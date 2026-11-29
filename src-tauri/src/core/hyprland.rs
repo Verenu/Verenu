@@ -379,6 +379,11 @@ fn window_rule_block() -> String {
     format!(r#"{start}
 hl.window_rule({{ name = "verenu-main", match = {{ class = "^(com\\.verenu\\.app|[Vv]erenu)$", title = "^Verenu$" }}, float = true, center = true, min_size = {{ 1100, 700 }} }})
 hl.window_rule({{ name = "verenu-pill", match = {{ class = "^(com\\.verenu\\.app|[Vv]erenu)$", title = "^Verenu Dictation Pill$" }}, float = true, pin = true, border_size = 0, no_blur = true, no_shadow = true, no_initial_focus = true }})
+-- Omarchy's titlebar plugin puts a bar on every floating window. The field only
+-- exists while the plugin is loaded, so guard it.
+if hl.plugin and hl.plugin.hyprbars then
+  hl.window_rule({{ name = "verenu-pill-titlebar", match = {{ class = "^(com\\.verenu\\.app|[Vv]erenu)$", title = "^Verenu Dictation Pill$" }}, ["hyprbars:no_bar"] = true }})
+end
 {end}"#)
 }
 
@@ -627,6 +632,7 @@ local verenu_quick_tap_generation = 0
 -- Super+Ctrl binds), not dictating.
 local verenu_combo = false
 local verenu_suppress_press = false
+local verenu_key_released = false
 local verenu_release_keycodes = { {release_keycodes} }
 _verenu_keys_down = _verenu_keys_down or {}
 local verenu_keys_down = _verenu_keys_down
@@ -673,6 +679,10 @@ _verenu_retire_binding = function()
   end
 end
 local verenu_press = function()
+  -- Hyprland runs this callback a second time when the last key of the chord
+  -- lifts, because the first run dispatched a global shortcut. The key event
+  -- always arrives first, so a run that follows a release is not a new press.
+  if verenu_key_released then return end
   if verenu_binding_generation ~= _verenu_binding_generation or _verenu_retiring_binding or verenu_release_armed or verenu_release_scheduled then return end
   -- A chord pressed right after a combo is almost always the next combo.
   if verenu_suppress_press then
@@ -716,6 +726,7 @@ local verenu_press = function()
 end
 hl.on("input.keyboard.key", function(keycode, _, state)
   if verenu_binding_generation ~= _verenu_binding_generation then return end
+  verenu_key_released = state == 0
   local is_release_key = false
   for _, release_keycode in ipairs(verenu_release_keycodes) do
     if keycode == release_keycode then is_release_key = true; break end
