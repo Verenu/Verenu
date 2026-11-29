@@ -82,6 +82,12 @@ impl HandsfreeConversionGuard {
     }
 
     fn suppresses(&mut self, event: HotkeyEvent, now: Instant) -> bool {
+        // On Linux the compositor reports one press per physical chord, so a new
+        // press proves the converted chord was let go. Its release or cancel is
+        // the user stopping the recording, even inside the window.
+        if cfg!(target_os = "linux") && matches!(event, HotkeyEvent::Press) {
+            self.until = None;
+        }
         let Some(until) = self.until else {
             return false;
         };
@@ -534,6 +540,17 @@ mod tests {
             HotkeyEvent::Cancel,
             now + HANDSFREE_CONVERSION_GUARD + Duration::from_millis(1),
         ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn handsfree_conversion_guard_lets_a_new_tap_stop_the_recording() {
+        let now = Instant::now();
+        let mut guard = HandsfreeConversionGuard::default();
+        guard.arm(now);
+
+        assert!(!guard.suppresses(HotkeyEvent::Press, now + Duration::from_millis(500)));
+        assert!(!guard.suppresses(HotkeyEvent::Cancel, now + Duration::from_millis(900)));
     }
 
     #[test]
