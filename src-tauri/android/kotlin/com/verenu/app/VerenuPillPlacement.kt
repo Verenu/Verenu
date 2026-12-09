@@ -14,6 +14,14 @@ internal object VerenuPillPlacement {
     )
     private val KEYBOARD_ROW = arrayOf("keyboard-left", "keyboard-center", "keyboard-right")
 
+    fun holdsKeyboardMic(
+        micFound: Boolean,
+        coverEnabled: Boolean,
+        position: String,
+        docked: Boolean,
+        micLocationKnown: Boolean,
+    ): Boolean = micFound || (coverEnabled && followsKeyboard(position) && !docked && micLocationKnown)
+
     fun isScreenPosition(position: String) =
         position == "punch-hole" || SCREEN_GRID.any { row -> position in row }
 
