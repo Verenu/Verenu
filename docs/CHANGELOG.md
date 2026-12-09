@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Updated serde_json and spake2 (now on curve25519-dalek 5.1) to address four security advisories, and replaced yanked serde, pin-project-lite, clipboard-win, and yoke-derive releases. Pairing with T3 is unchanged: the new spake2 produces the same shared key as the old one in both directions.
 - Fixed Linux dictation on Hyprland 0.57 starting a second recording as you let go of the shortcut, which then ran until you pressed the shortcut again. Holding one key and double-tapping the other now enters hands-free instead of toggling it on and off and discarding the clip as too short, and a tap stops hands-free recording even within three seconds of starting it.
 - The Linux dictation pill no longer gets a title bar from Omarchy's titlebar plugin.
 
