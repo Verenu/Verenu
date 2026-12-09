@@ -114,4 +114,13 @@ class VerenuPillPlacementTest {
         assertFalse(VerenuPillPlacement.followsKeyboard("screen-bottom"))
         assertFalse(VerenuPillPlacement.followsKeyboard("punch-hole"))
     }
+
+    @Test fun aMissedMicLookupStillHoldsThePillOnAKnownKeyboard() {
+        assertTrue(VerenuPillPlacement.holdsKeyboardMic(false, true, "keyboard-center", false, true))
+        assertTrue(VerenuPillPlacement.holdsKeyboardMic(true, true, "keyboard-center", false, false))
+        assertFalse(VerenuPillPlacement.holdsKeyboardMic(false, true, "keyboard-center", false, false))
+        assertFalse(VerenuPillPlacement.holdsKeyboardMic(false, false, "keyboard-center", false, true))
+        assertFalse(VerenuPillPlacement.holdsKeyboardMic(false, true, "screen-top", false, true))
+        assertFalse(VerenuPillPlacement.holdsKeyboardMic(false, true, "keyboard-center", true, true))
+    }
 }
