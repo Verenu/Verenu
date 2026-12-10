@@ -14,6 +14,18 @@ internal object VerenuPillPlacement {
     )
     private val KEYBOARD_ROW = arrayOf("keyboard-left", "keyboard-center", "keyboard-right")
 
+    // The saved position is only the fallback for keyboards without a mic key,
+    // so a screen position must not switch the cover off.
+    fun seeksKeyboardMic(coverEnabled: Boolean, keyboardVisible: Boolean, docked: Boolean): Boolean =
+        coverEnabled && keyboardVisible && !docked
+
+    fun holdsKeyboardMic(
+        micFound: Boolean,
+        coverEnabled: Boolean,
+        docked: Boolean,
+        micLocationKnown: Boolean,
+    ): Boolean = micFound || (coverEnabled && !docked && micLocationKnown)
+
     fun isScreenPosition(position: String) =
         position == "punch-hole" || SCREEN_GRID.any { row -> position in row }
 

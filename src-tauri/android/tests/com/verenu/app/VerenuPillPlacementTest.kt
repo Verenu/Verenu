@@ -114,4 +114,23 @@ class VerenuPillPlacementTest {
         assertFalse(VerenuPillPlacement.followsKeyboard("screen-bottom"))
         assertFalse(VerenuPillPlacement.followsKeyboard("punch-hole"))
     }
+
+    @Test fun aMissedMicLookupStillHoldsThePillOnAKnownKeyboard() {
+        assertTrue(VerenuPillPlacement.holdsKeyboardMic(false, true, false, true))
+        assertTrue(VerenuPillPlacement.holdsKeyboardMic(true, true, false, false))
+        assertFalse(VerenuPillPlacement.holdsKeyboardMic(false, true, false, false))
+        assertFalse(VerenuPillPlacement.holdsKeyboardMic(false, false, false, true))
+        assertFalse(VerenuPillPlacement.holdsKeyboardMic(false, true, true, true))
+    }
+
+    @Test fun aSavedScreenPositionDoesNotTurnTheMicCoverOff() {
+        assertTrue(VerenuPillPlacement.seeksKeyboardMic(coverEnabled = true, keyboardVisible = true, docked = false))
+        assertFalse(VerenuPillPlacement.seeksKeyboardMic(coverEnabled = false, keyboardVisible = true, docked = false))
+        assertFalse(VerenuPillPlacement.seeksKeyboardMic(coverEnabled = true, keyboardVisible = false, docked = false))
+        assertFalse(VerenuPillPlacement.seeksKeyboardMic(coverEnabled = true, keyboardVisible = true, docked = true))
+    }
+
+    @Test fun aScreenPlacedPillCoveringTheMicIsNotMovable() {
+        assertNull(VerenuPillPlacement.snapFor(10, 1200, onKeyboard("screen-right", covering = true)))
+    }
 }
