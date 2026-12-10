@@ -6,6 +6,8 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 - Updated serde_json and spake2 (now on curve25519-dalek 5.1) to address four security advisories, and replaced yanked serde, pin-project-lite, clipboard-win, and yoke-derive releases. Pairing with T3 is unchanged: the new spake2 produces the same shared key as the old one in both directions.
 - On Android, a drag that lands while Verenu briefly cannot find the keyboard's mic key no longer moves a pill that is set to cover it. Before this, the pill could be saved at a screen position and stop covering the mic until you changed the setting back.
+- On Android, "Cover the keyboard's mic button" works again when the pill position is set to a screen position. The pill now covers the mic whenever the keyboard has one, and the saved position is only used for keyboards without a mic key, as the setting describes. Phones that already saved a screen position by accident cover the mic again after updating, with no setting to change.
+- On Android, the pill no longer stays hidden as "offline" after Android briefly blocked Verenu's background network access. The offline check now follows the network Android reports instead of a lookup that returns nothing while the block is on.
 - Fixed Linux dictation on Hyprland 0.57 starting a second recording as you let go of the shortcut, which then ran until you pressed the shortcut again. Holding one key and double-tapping the other now enters hands-free instead of toggling it on and off and discarding the clip as too short, and a tap stops hands-free recording even within three seconds of starting it.
 - The Linux dictation pill no longer gets a title bar from Omarchy's titlebar plugin.
 
