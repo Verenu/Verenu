@@ -225,6 +225,14 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         hideOverlay()
     }
 
+    override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        val snoozeLeftMs = (snoozedUntilMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        writer.println("keyboardVisible=$keyboardVisible editable=$hasEditableFocus attached=$overlayAttached state=$overlayState")
+        writer.println("position=$pillPosition dock=$pillDockPosition cover=$coverKeyboardMic coverBounds=$coverBounds")
+        writer.println("hideOffline=$hidePillOffline online=$online snoozeLeftMs=$snoozeLeftMs backendUp=$backendWasUp")
+        writer.println("shouldShow=${shouldShowOverlay()} placementSyncAgeMs=${SystemClock.elapsedRealtime() - lastPlacementSyncMs}")
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString() ?: ""
@@ -522,20 +530,22 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     private fun startConnectivityWatch() {
         val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
-        online = hasInternet(cm)
+        online = cm.getNetworkCapabilities(cm.activeNetwork)?.let { hasInternet(it) } ?: false
+        // Judge the default network from the callback itself. activeNetwork is
+        // null while this app is network-blocked in the background, and no
+        // callback here fires when that block lifts, so it can leave the pill
+        // hidden while the phone is online.
         val callback = object : android.net.ConnectivityManager.NetworkCallback() {
-            private fun update() {
-                val now = hasInternet(cm)
+            private fun update(now: Boolean) {
                 if (now == online) return
                 online = now
                 mainHandler.post { refreshOverlayVisibility() }
             }
-            override fun onAvailable(network: android.net.Network) = update()
-            override fun onLost(network: android.net.Network) = update()
+            override fun onLost(network: android.net.Network) = update(false)
             override fun onCapabilitiesChanged(
                 network: android.net.Network,
                 capabilities: android.net.NetworkCapabilities,
-            ) = update()
+            ) = update(hasInternet(capabilities))
         }
         try {
             cm.registerDefaultNetworkCallback(callback)
@@ -555,8 +565,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    private fun hasInternet(cm: android.net.ConnectivityManager): Boolean {
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+    private fun hasInternet(caps: android.net.NetworkCapabilities): Boolean {
         return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
                 caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ||
@@ -622,6 +631,9 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     }
 
     private fun followsKeyboard() = pillPosition.startsWith("keyboard-")
+
+    private fun seeksKeyboardMic() =
+        VerenuPillPlacement.seeksKeyboardMic(coverKeyboardMic, keyboardVisible, isDocked())
 
     private fun isDocked(): Boolean =
         isDictationActive() && !(keyboardVisible && hasEditableFocus && imeTopPx() != null)
@@ -729,16 +741,16 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     }
 
     private fun refreshCover(view: VerenuOverlayView, preferPrediction: Boolean = false) {
-        val rect = if (coverKeyboardMic && followsKeyboard() && !isDocked() && keyboardVisible) {
+        val rect = if (seeksKeyboardMic()) {
             if (preferPrediction) predictedMicBounds() ?: keyboardMicBounds() else keyboardMicBounds()
         } else {
             null
         }
         if (Log.isLoggable(TAG, Log.DEBUG)) {
-            val state = "$rect/$coverKeyboardMic/${followsKeyboard()}/${isDocked()}/$keyboardVisible"
+            val state = "$rect/$coverKeyboardMic/$pillPosition/${isDocked()}/$keyboardVisible"
             if (state != lastCoverState) {
                 lastCoverState = state
-                Log.d(TAG, "cover state rect/enabled/follows/docked/kb=$state")
+                Log.d(TAG, "cover state rect/enabled/position/docked/kb=$state")
             }
         }
         coverBounds = rect
@@ -970,7 +982,9 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     private fun showOverlay() {
         if (overlayAttached) return
-        if (followsKeyboard() && !isDictationActive() && !imeLayoutKnown() && !imeBoundsSettled()) {
+        if ((followsKeyboard() || seeksKeyboardMic()) &&
+            !isDictationActive() && !imeLayoutKnown() && !imeBoundsSettled()
+        ) {
             if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "overlay waiting for keyboard bounds ime=${imeBoundsPx()}")
             return
         }
@@ -1137,7 +1151,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             coveringKeyboardMic = VerenuPillPlacement.holdsKeyboardMic(
                 micFound = coverBounds != null,
                 coverEnabled = coverKeyboardMic,
-                position = pillPosition,
                 docked = isDocked(),
                 micLocationKnown = keyboardVisible && predictedMicBounds() != null,
             ),
