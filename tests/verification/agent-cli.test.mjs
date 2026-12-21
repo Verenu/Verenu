@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import http from 'node:http';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { connect, detectedHarnesses, installSkill, invoke } from '../../Agent-Skills/verenu-control/scripts/verenu-agent.mjs';
 import { muteForRoute } from '../../Agent-Skills/verenu-control/scripts/audio-policy.mjs';
 
@@ -77,6 +77,57 @@ test('connection creates a private session grant and uses it for later requests'
       await fs.chmod(grantFile, 0o644);
       await assert.rejects(invoke('describe', {}, env), /private regular file/);
     }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a saved skill reuses one long-term grant until it is revoked', { skip: process.platform === 'win32' }, async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'verenu-agent-saved-'));
+  const instance = '80e46383-dfaf-4be9-8761-0b60477c9300';
+  let status = 'pending';
+  let requests = 0;
+  const server = http.createServer(async (req, res) => {
+    let input = '';
+    for await (const chunk of req) input += chunk;
+    if (req.url === '/v1/status') res.end(JSON.stringify({ version: 1, instance }));
+    else if (req.url === '/v1/authorize') { requests += 1; assert.equal(JSON.parse(input).persistent, true); res.end(JSON.stringify({ code: 'A1B2C3', expires_in_seconds: 120 })); }
+    else if (req.url === '/v1/authorization-status') res.end(JSON.stringify({ status }));
+    else if (req.url === '/v1/revoke') res.end(JSON.stringify({ revoked: true }));
+    else res.end(JSON.stringify({ version: 1, result: 'connected' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await fs.mkdir(path.join(home, '.claude'));
+    const [destination] = await installSkill(['claude'], { home, permanent: true });
+    const script = path.join(destination, 'scripts/verenu-agent.mjs');
+    const saved = await import(pathToFileURL(script).href);
+    await fs.writeFile(path.join(home, 'agent-session.json'), JSON.stringify({ version: 1, port: server.address().port, instance }), { mode: 0o600 });
+    const env = { HOME: home, VERENU_APP_DATA_DIR_OVERRIDE: home };
+    const grantFile = path.join(home, '.verenu-agent-state/agent-grants/claude.json');
+
+    // Only a saved copy remembers a grant, and temporary access never uses it.
+    await assert.rejects(connect(env, { persistent: true }), /VERENU_AGENT_GRANT_FILE/);
+    await assert.rejects(saved.connect(env), /VERENU_AGENT_GRANT_FILE/);
+    await assert.rejects(saved.invoke('describe', {}, env), /No agent grant/);
+
+    assert.equal((await saved.connect(env, { persistent: true })).code, 'A1B2C3');
+    assert.equal((await fs.stat(grantFile)).mode & 0o077, 0);
+    status = 'approved';
+    assert.deepEqual(await saved.connect(env, { persistent: true }), { status: 'approved' });
+    assert.equal(await saved.invoke('describe', {}, env), 'connected');
+    assert.equal(requests, 1);
+
+    status = 'denied_or_expired';
+    await assert.rejects(saved.connect(env, { persistent: true }), /Ask the user/);
+    assert.equal(requests, 1);
+    const { VERENU_AGENT_GRANT_FILE: _file, VERENU_AGENT_TOKEN: _token, VERENU_AGENT_PORT: _port, ...inherited } = process.env;
+    const child = spawn(process.execPath, [script, 'disconnect'], { env: { ...inherited, ...env } });
+    assert.equal(await new Promise((resolve) => child.on('close', resolve)), 0);
+    await assert.rejects(fs.stat(grantFile), /ENOENT/);
+    await saved.connect(env, { persistent: true });
+    assert.equal(requests, 2);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fs.rm(home, { recursive: true, force: true });
