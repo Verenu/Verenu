@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyIpcError, fixLabelForKind, formatIpcError, formatSyncError, settingsSectionForKind, severityForKind, type ErrorKind } from './errors';
+import { classifyIpcError, errorClass, fixLabelForKind, formatIpcError, formatSyncError, settingsSectionForKind, severityForKind, type ErrorKind } from './errors';
 
 describe('storage-full errors', () => {
   it('recognizes the backend marker', () => {
@@ -152,5 +152,14 @@ describe('callout presentation for classified errors', () => {
     for (const kind of ['quota', 'network', 'no-backend', 'mic-busy', 'sync-connection', 'timeout'] as ErrorKind[]) {
       expect(fixLabelForKind(kind) !== null).toBe(settingsSectionForKind(kind) !== null);
     }
+  });
+});
+
+describe('errorClass', () => {
+  it('names the kind of error and nothing from its text', () => {
+    expect(errorClass(new TypeError('dictated words'))).toBe('TypeError');
+    expect(errorClass(new DOMException('dictated words', 'AbortError'))).toBe('DOMException');
+    expect(errorClass('dictated words')).toBe('string');
+    expect(errorClass(undefined)).toBe('undefined');
   });
 });

@@ -421,7 +421,7 @@ pub fn run() {
             if let Err(error) = crate::data::store::migrate_contextual_formatting(&settings) {
                 log::warn!("Failed to migrate contextual formatting setting: {error}");
             }
-            let first_launch = {
+            {
                 if let Some(value) = settings.get(crate::data::store::HOTKEY) {
                     if let Ok(codes) = serde_json::from_value::<Vec<String>>(value) {
                         let normalized = crate::core::hotkey::normalize_codes(&codes);
@@ -481,10 +481,6 @@ pub fn run() {
                         }
                     });
                 }
-                let first_launch = !settings
-                    .get(crate::data::store::SETUP_COMPLETE)
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
                 app.manage(settings.clone());
                 let legal_app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -493,17 +489,14 @@ pub fn run() {
                         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                     }
                 });
-                #[cfg(desktop)]
                 app.manage(crate::analytics::Analytics::new(
-                    settings.snapshot().is_ok_and(|snapshot| crate::legal_consent::permits_network(&snapshot))
-                        && settings
-                        .get(crate::data::store::ANALYTICS_ENABLED)
-                        .and_then(|value| value.as_bool())
-                        .unwrap_or(false),
+                    settings.snapshot().map_or(
+                        crate::analytics::AnalyticsState::Paused,
+                        |snapshot| crate::legal_consent::analytics_state(&snapshot),
+                    ),
                     crate::app_data_dir(),
                 ));
-                first_launch
-            };
+            }
 
             #[cfg(desktop)]
             if let Err(error) = agent_api::start(app.handle().clone()) {
@@ -532,15 +525,8 @@ pub fn run() {
                 });
             }
 
-            #[cfg(desktop)]
-            if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
-                analytics.install_panic_hook();
-                let context_group_count = app
-                    .try_state::<crate::DbHandle>()
-                    .and_then(|db| crate::data::db::count_user_contexts(db.inner()).ok())
-                    .unwrap_or(0);
-                analytics.app_launched(first_launch, &settings, context_group_count);
-            }
+            crate::analytics::with(app.handle(), |analytics| analytics.install_panic_hook());
+            crate::analytics::announce_launch(app.handle());
 
             #[cfg(target_os = "windows")]
             {
@@ -1037,6 +1023,7 @@ pub fn run() {
                 log::info!("app exiting; unloading local models");
                 crate::media::realtime_reuse::evict_if_idle("unload_immediately", true);
                 crate::pipeline::failover::flush_on_exit(_app);
+                crate::analytics::with(_app, |analytics| analytics.finish_on_exit());
                 crate::system::shutdown_local_models(_app);
                 #[cfg(target_os = "windows")]
                 app_tray::cleanup_runtime_icon_files();

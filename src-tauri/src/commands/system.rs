@@ -1198,9 +1198,6 @@ pub fn get_dev_logging_enabled() -> bool {
 
 #[tauri::command]
 pub fn notify_update_available(app: AppHandle, version: String) -> Result<(), String> {
-    if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
-        analytics.updater_event("update_available", None, Some(&version));
-    }
     crate::system::notify::notify_update_available(&app, &version)
 }
 

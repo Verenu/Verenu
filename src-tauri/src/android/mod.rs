@@ -87,13 +87,6 @@ pub mod security_plugin {
         Ok(())
     }
 
-    pub async fn revoke_analytics<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-        let _: serde_json::Value = app.state::<SecurityHandle<R>>().0
-            .run_mobile_plugin_async("revokeAnalytics", serde_json::json!({}))
-            .await.map_err(|error| error.to_string())?;
-        Ok(())
-    }
-
     pub async fn delete_legal_identity<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         let _: serde_json::Value = app.state::<SecurityHandle<R>>().0
             .run_mobile_plugin_async("deleteLegalIdentity", serde_json::json!({}))

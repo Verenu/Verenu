@@ -1,106 +1,213 @@
 # Product analytics contract
 
-Verenu's desktop and Android product analytics are pseudonymous and enabled by
-default. They can be disabled during onboarding or at any time in Settings →
-Privacy.
-Verenu uses three unrelated random identifiers: a persisted analytics-only
-installation ID, a new process/session ID, and a per-dictation run ID. None is
-derived from an account, pairing UUID, device, package, network, or user
-content. The installation ID is deleted when analytics is disabled and a new
-one is generated if analytics is enabled again. This creates continuity for
-one installation, not identity for a human; separate devices/installations are
-never linked.
+Verenu sends pseudonymous product analytics from configured builds on Windows,
+macOS, Linux, and Android. Analytics turns on when the user accepts the terms,
+unless they turned it off themselves. It can be turned off during onboarding or
+in Settings > Privacy.
 
-Metric terminology is installation-based: a launched installation emits
-`app_launched`, an active installation emits `dictation_started`, and a
-successful active installation emits `dictation_inserted`. An activated
-installation has reached its first successful delivery. Lifetime installation
-counts are secondary because opting out deletes identity A and re-enabling
-creates identity B; the same physical installation can therefore be counted
-twice over its lifetime.
+This is schema version 5. All events go through `src-tauri/src/analytics.rs`,
+which owns the allowlists, consent state, identity, and delivery. The Android
+service reports to that code through the local bridge and never contacts PostHog.
+`scripts/check-analytics-contract.mjs` compares this page with the code and runs
+in `npm run test:ci`.
 
-Core definitions: a known installation has emitted any telemetry; a new
-installation is first seen through a newly generated analytics identity; a
-launched installation emitted `app_launched`; an active installation emitted
-`dictation_started`; a successful active installation emitted
-`dictation_inserted`; and a retained installation was previously activated and
-delivered again in the selected later period. These metrics describe
-installations, not people.
+## Consent states
 
-The contract is schema version 4. Product code does not call PostHog directly;
-all Android events go through `VerenuAnalytics.kt`, and all desktop
-events go through `src-tauri/src/analytics.rs`. Those boundaries own the
-allowlists, normalization, opt-out state, identity, and transport.
+| State | When | Effect |
+| --- | --- | --- |
+| Enabled | The current terms are accepted and `analytics_enabled` is not `false` | Events are recorded and sent |
+| Paused | The terms are unanswered, or a newer version needs an answer | Nothing is recorded or sent. The local ID, milestones, and unsent events stay for later |
+| Opted out | The user turned analytics off, skipped the terms, or asked for deletion | Nothing is recorded or sent. The local ID, milestones, and unsent events are deleted |
+
+The choice is applied as soon as it is saved. Accepting the terms reports the
+current launch, so the first session is complete. A dictation that began before
+a state change is not reported.
+
+Opting out does not delete events that PostHog already has. They stay under the
+old random ID. Turning analytics on again creates a new ID.
+
+## Identity
+
+| Identifier | Lifetime |
+| --- | --- |
+| Installation ID (`distinct_id`) | Random. Kept in the app-data folder until opt-out or data deletion |
+| `analytics_session_id` | One app launch |
+| `$session_id` | PostHog's own session. Changes after 30 idle minutes or 24 hours |
+| `run_id` | One dictation |
+
+No identifier comes from an account, device, pairing, network, or user content.
+Metrics count installations, not people. One device can count twice if the user
+opts out and back in.
 
 ## Events
 
-| Event | Fires when | Custom properties | Run ID | Funnel use |
-| --- | --- | --- | --- | --- |
-| `app_launched` | Desktop app startup | `first_launch` | no | activation |
-| `setup_started` | Onboarding opens | none | no | setup start |
-| `setup_step_viewed` | An onboarding step is shown | `setup_step` | no | setup funnel |
-| `setup_step_completed` | User advances from an onboarding step | `setup_step` | no | setup funnel |
-| `setup_step_duration` | User leaves a setup step | `setup_step`, `duration_bucket` | no | setup timing |
-| `setup_completed` | Setup settings and completion flag save | none | no | activation |
-| `setting_changed` | An approved setting changes | `setting`, `value` | no | adoption |
-| `settings_snapshot` | Once per desktop process at startup / first Android recording | approved settings below, `context_group_count`, `feature_breadth` | no | configuration context |
-| `dictation_started` | Recording start is accepted | `run_id`, `handsfree`, `noise_reduction` | yes | start |
-| `recording_finished` | Recording stop is accepted | `run_id`, `recording_duration_bucket` | yes | capture completion |
-| `dictation_stopped` | Stop request completes | `run_id` | yes | lifecycle |
-| `dictation_cancelled` | User cancellation completes | `run_id` | yes | intentional exit |
-| `pipeline_stage_started` | A new visible pipeline stage is observed | `run_id`, `pipeline_stage` | yes | stage timing proxy |
-| `pipeline_stage_completed` | A bounded pipeline stage completes | `run_id`, `pipeline_stage`, `duration_bucket`, `duration_ms` (0-300000), optional `provider`, `model` families | yes | performance/model adoption |
-| `insertion_attempted` | Delivery is attempted | `run_id` | yes | delivery |
-| `dictation_inserted` | Delivery succeeds | `run_id`, `delivery_method`, bounded `word_count` (0-10000) | yes | success/usage scale |
-| `dictation_outcome` | One final outcome is known, exactly once per started run | `run_id`, `outcome`, `status`, `reason`, bounded `total_duration_ms`, `recording_duration_ms`, `recording_duration_bucket`, `word_count`, provider/model families, `context_result`, `retry_attempt_bucket`, fallback booleans, `recovered` | yes | canonical delivery denominator |
-| `pipeline_failed` | A bounded pipeline failure is observed | `run_id`, `stage`, `category`, optional `provider`, `model` families | yes | reliability/model health |
-| `retry_attempted` | A bounded retry is taken | `run_id`, `attempt_bucket`, `retry_reason` | yes | recovery |
-| `fallback_used` | A transcription or cleanup fallback is used | `run_id`, `fallback` | yes | recovery |
-| `permission_event` | A supported permission request completes | `permission_type`, `permission_status` | no | setup/recovery |
-| `input_health` | A coarse capture/input state is observed | `input_outcome` | no | reliability |
-| `context_match` | Context resolution finishes | `run_id`, `match_result`, `match_source` | yes | context adoption |
-| `usage_milestone_reached` | A successful-dictation count milestone is reached once | `milestone` | no | habit formation |
-| `sync_flow`, `sync_started`, `sync_completed`, `sync_failed` | Sync or pairing lifecycle transition | `sync_status` | no | operational health |
-| `update_available`, update lifecycle events | A supported update transition occurs | `from_version`, `to_version` | no | release health |
-| `$exception` | A controlled application error family is reported | fixed Error Tracking fields below | optional | Error Tracking |
+| Event | Sent when |
+| --- | --- |
+| `app_launched` | Once per launch, or at the moment analytics becomes allowed. `first_launch` is true only for a new installation ID during setup |
+| `setup_started` | Setup is open |
+| `setup_step_viewed` | A setup step is shown |
+| `setup_step_completed` | The user moves forward from a step. `step_result` says if they completed it, skipped it, or jumped past it |
+| `setup_step_duration` | The user leaves a step |
+| `setup_provider_selected` | The user leaves the provider step |
+| `api_key_checked` | An API key is saved or checked |
+| `setup_completed` | Setup is saved |
+| `settings_snapshot` | At launch and when setup completes. Values are the ones the app uses, including defaults |
+| `setting_changed` | A tracked setting takes a new effective value after setup |
+| `dictation_started` | Recording starts |
+| `recording_finished` | Recording stops |
+| `dictation_cancelled` | The user cancels |
+| `pipeline_stage_started`, `pipeline_stage_completed` | A pipeline stage starts or ends. Duration is left out when the stage was skipped or served from cache |
+| `pipeline_failed` | A run fails. Discarded recordings never send this |
+| `retry_attempted` | A retry starts. The first retry is attempt 2 |
+| `fallback_used` | A backup replaces a provider or insertion method. Names the provider that failed and why |
+| `context_match` | The context for a dictation is resolved |
+| `insertion_attempted` | Text is ready to insert |
+| `dictation_inserted` | Text was inserted or copied |
+| `dictation_outcome` | The one final result of a run |
+| `usage_milestone_reached` | The installation reaches 5, 10, 25, 50, 100, 250, or 1,000 dictations |
+| `feature_used` | First use of a feature per launch. This measures adoption, not how often a feature is used |
+| `input_health` | The microphone or voice detection reports a state. Healthy states are sent once per launch |
+| `permission_event` | A system permission is requested or checked |
+| `sync_flow` | Pairing starts, completes, or fails |
+| `sync_started`, `sync_completed`, `sync_failed` | A sync runs. Each automatic result is sent once per launch |
+| `update_available`, `install_requested`, `install_failed` | An update is found, started, or fails |
+| `first_launch_after_update` | The first launch on a different version |
+| `$exception` | An application error. See [Error Tracking](#error-tracking) |
 
-Every event also carries `analytics_schema_version` (integer `4`) and
-`identity_schema_version` (integer `2`). The `analytics_install_id` is the
-PostHog `distinct_id`, persisted in the stable app-data directory on desktop
-and app-private SharedPreferences on Android. `analytics_session_id` is a
-fresh process/session ID and `run_id` is a per-dictation ID. The installation
-ID survives normal restarts, updates, and settings migrations, but not
-uninstall/data deletion or analytics opt-out. `first_seen_version` is stored
-once beside the installation ID and does not change on upgrade. Common safe
-release metadata is `app_version`, `platform`, `arch`, and `build_channel`
-(`debug` or `release`).
+`dictation_outcome` is the denominator for reliability. Every started run gets
+one. A run that is still open when the app quits normally ends as `interrupted`.
+A crash or a forced stop can still leave a run without an outcome. On Android,
+the run stays open until the accessibility service says what it did with the text.
 
-The current PostHog product dashboards filter to `analytics_schema_version=4`.
-This intentionally leaves pre-schema-4 history out of current outcome and
-reliability metrics rather than mixing incompatible payload shapes; the new
-tiles become populated as rebuilt beta clients emit the contract.
+A recording that is too short, too quiet, silent, rejected by voice detection, or
+transcribed as nothing is discarded, not failed. It always ends as
+`rejected_expected` with the cause in `reason`, however the recording was stopped.
+A refused password field on Android ends the same way.
 
-During the identity migration, an existing valid analytics installation ID is
-kept; if it has no prior first-seen sidecar, the first release observing it is
-recorded. Verenu does not reconstruct or merge the old process identities.
+`success_cleanup_unavailable` means cleanup was on but gave nothing usable, so
+the raw transcript was inserted. Before schema 5 those runs counted as
+`success_clean`. `total_duration_ms` includes speaking time;
+`processing_duration_ms` starts when recording stops.
 
-## Desktop ingestion budget
+## Properties
 
-Desktop `feature_used` events describe adoption: each normalized feature is
-reported once per analytics session, with the first run's correlation ID.
-They must not be interpreted as a count of feature invocations. Healthy
-`input_health` values (`microphone_available`, `capture_initialized`, and
-`vad_passed`) are also reported once per value per session. Unhealthy input
-events, dictation starts, deliveries, outcomes, stage timings, retries, and
-fallbacks retain their existing frequency.
+Unknown values become `unknown` or `other`. Counts and durations are clamped.
+Custom provider names and model IDs are never sent; they become `custom` and
+`custom_model`.
 
-Desktop exceptions are reported once per session for each sanitized combination
-of fingerprint, stage, severity, handled/recovered state, and recovery method.
-This prevents an error loop from generating an unbounded stream of identical
-reports while preserving escalation and different recovery paths. Exception
-counts measure distinct session/error states, not every occurrence. Restarting
-the app or toggling analytics resets this in-memory deduplication state. Android
-continues using its existing event frequency and per-run failure deduplication.
+<!-- generated:properties -->
+| Event | Properties |
+| --- | --- |
+| `app_launched` | `first_launch` |
+| `setup_started` | none |
+| `setup_completed` | none |
+| `setup_step_viewed` | `setup_step` |
+| `setup_step_completed` | `setup_step`, `step_result` |
+| `setup_provider_selected` | `provider` |
+| `api_key_checked` | `provider`, `key_result`, `during_setup` |
+| `setup_step_duration` | `setup_step`, `duration_bucket` |
+| `settings_snapshot` | `snapshot_reason`, `cleanup_enabled`, `voice_commands_enabled`, `dual_transcription_enabled`, `noise_reduction`, `auto_learn_enabled`, `contextual_formatting`, `pause_media`, `transcription_provider`, `cleanup_provider`, `cleanup_intensity`, `history_retention`, `local_model_memory_policy`, `context_group_count`, `feature_breadth`, `mic_mute_button_dictation` |
+| `setting_changed` | `setting`, `value` |
+| `dictation_started` | `run_id`, `handsfree`, `noise_reduction` |
+| `recording_finished` | `run_id`, `recording_duration_bucket` |
+| `dictation_cancelled` | `run_id`, `resumable` |
+| `feature_used` | `run_id`, `feature` |
+| `retry_attempted` | `run_id`, `attempt_bucket`, `retry_reason` |
+| `fallback_used` | `run_id`, `fallback`, `failed_provider`, `failed_model`, `fallback_reason` |
+| `permission_event` | `permission_type`, `permission_status` |
+| `input_health` | `input_outcome` |
+| `sync_flow` | `sync_status`, `sync_trigger` |
+| `sync_started` | `sync_status`, `sync_trigger` |
+| `sync_completed` | `sync_status`, `sync_trigger` |
+| `sync_failed` | `sync_status`, `sync_trigger` |
+| `update_available` | `from_version`, `to_version` |
+| `install_requested` | `from_version`, `to_version` |
+| `install_failed` | `from_version`, `to_version` |
+| `first_launch_after_update` | `from_version`, `to_version` |
+| `pipeline_stage_started` | `run_id`, `pipeline_stage` |
+| `pipeline_stage_completed` | `run_id`, `pipeline_stage`, `stage_result`, `duration_bucket`, `duration_ms`, `provider`, `model`, `secondary_provider`, `secondary_model` |
+| `pipeline_failed` | `run_id`, `stage`, `category`, `provider`, `model` |
+| `context_match` | `run_id`, `match_result`, `match_source` |
+| `insertion_attempted` | `run_id` |
+| `dictation_outcome` | `run_id`, `outcome`, `status`, `reason`, `failure_stage`, `handsfree`, `total_duration_ms`, `processing_duration_ms`, `recording_duration_ms`, `recording_duration_bucket`, `word_count`, `transcription_provider`, `transcription_model`, `secondary_transcription_provider`, `secondary_transcription_model`, `cleanup_provider`, `cleanup_model`, `context_result`, `retry_attempt_bucket`, `transcription_fallback_used`, `cleanup_fallback_used`, `clipboard_fallback_used`, `cleanup_unavailable`, `recovered` |
+| `dictation_inserted` | `run_id`, `delivery_method`, `word_count` |
+| `usage_milestone_reached` | `milestone` |
+<!-- /generated:properties -->
+
+Every event also carries `analytics_schema_version`, `identity_schema_version`,
+`platform`, `os_version` (major version only), `arch`, `app_version`,
+`first_seen_version`, `build_channel` (`debug` or `release`), and
+`release_channel` (`dev`, `nightly`, `beta`, or `stable`).
+
+<!-- generated:values -->
+| Property | Values |
+| --- | --- |
+| `provider`, `failed_provider`, `secondary_provider`, `transcription_provider`, `secondary_transcription_provider`, `cleanup_provider` | `custom`, `groq`, `openai`, `google`, `assemblyai`, `openrouter`, `xai`, `local`, `apple-intelligence`, `unknown` |
+| `model`, `failed_model`, `secondary_model`, `transcription_model`, `secondary_transcription_model`, `cleanup_model` | `apple_system`, `local_catalog`, `custom_model`, `transcription_whisper`, `openai_transcribe`, `openai_gpt_oss`, `chat_model`, `google_gemini`, `google_gemma`, `anthropic_claude`, `groq_qwen`, `qwen`, `meta_llama`, `mistral`, `deepseek`, `moonshot_kimi`, `xai_grok`, `assemblyai_universal`, `other`, `unknown` |
+| `setup_step` | `intro`, `analytics`, `provider`, `api_key`, `permissions`, `models`, `writing_style`, `language`, `audio_environment`, `audio`, `try_it`, `complete`, `done`, `unknown` |
+| `step_result` | `completed`, `skipped`, `jumped`, `unknown` |
+| `key_result` | `valid`, `invalid`, `unverified`, `saved`, `storage_failed`, `unknown` |
+| `snapshot_reason` | `app_launched`, `setup_completed`, `unknown` |
+| `cleanup_intensity`, `history_retention`, `local_model_memory_policy` | `none`, `rules`, `light`, `medium`, `high`, `7_days`, `30_days`, `90_days`, `forever`, `keep_loaded`, `unload_after_5m`, `unload_after_15m`, `unload_immediately`, `unknown` |
+| `setting` | `cleanup_enabled`, `voice_commands_enabled`, `dual_transcription_enabled`, `noise_reduction`, `auto_learn_enabled`, `contextual_formatting`, `pause_media`, `transcription_provider`, `cleanup_provider`, `cleanup_intensity`, `history_retention`, `local_model_memory_policy`, `mic_mute_button_dictation`, `unknown` |
+| `feature` | `dual_transcription`, `cleanup`, `transcription_fallback`, `cleanup_fallback`, `local_transcription`, `local_cleanup`, `noise_reduction`, `contextual_formatting`, `auto_learn`, `media_pause`, `hands_free`, `context_match`, `retry`, `clipboard_fallback`, `unknown` |
+| `attempt_bucket`, `retry_attempt_bucket` | `0`, `1`, `2`, `3`, `4+`, `unknown` |
+| `retry_reason` | `provider_failure`, `timeout`, `network`, `empty_response`, `output_rejected`, `user_requested`, `unknown` |
+| `fallback` | `transcription`, `cleanup`, `clipboard`, `unknown` |
+| `permission_type` | `microphone`, `accessibility`, `notifications`, `battery`, `unknown` |
+| `permission_status` | `missing`, `request_shown`, `granted`, `denied`, `settings_opened`, `recovered`, `still_missing`, `abandoned`, `unknown` |
+| `input_outcome` | `no_input_device`, `microphone_permission_missing`, `capture_initialized`, `capture_initialization_failed`, `zero_audio_detected`, `too_quiet`, `too_short`, `vad_passed`, `vad_rejected`, `vad_internal_failure`, `capture_stream_failed`, `unknown` |
+| `sync_status` | `started`, `completed`, `failed`, `pairing_started`, `pairing_completed`, `pairing_failed`, `unknown` |
+| `sync_trigger` | `manual`, `automatic`, `unknown` |
+| `pipeline_stage`, `stage`, `failure_stage` | `permission`, `capture`, `vad`, `preprocessing`, `transcription`, `dual_transcription`, `cleanup`, `formatting`, `insertion`, `clipboard`, `local_model`, `sync`, `unknown` |
+| `stage_result` | `completed`, `skipped`, `cached`, `failed`, `unknown` |
+| `category`, `fallback_reason` | `permission_missing`, `permission_denied`, `network`, `timeout`, `provider_unavailable`, `empty_response`, `audio_empty`, `audio_too_short`, `audio_too_quiet`, `vad_rejected`, `model_unavailable`, `local_model_failure`, `insertion_unavailable`, `insertion_failed`, `auth_failed`, `rate_limited`, `request_rejected`, `not_configured`, `audio_too_long`, `capture_failed`, `interrupted`, `output_rejected`, `storage_failed`, `cancelled`, `internal`, `unknown` |
+| `outcome` | `success_clean`, `success_after_retry`, `success_after_transcription_fallback`, `success_after_cleanup_fallback`, `success_after_clipboard_fallback`, `success_cleanup_unavailable`, `rejected_expected`, `cancelled_user`, `failure_terminal`, `interrupted`, `unknown` |
+| `status` | `success`, `rejected`, `cancelled`, `failure`, `interrupted`, `unknown` |
+| `reason` | `clean`, `retry_recovered`, `transcription_fallback_recovered`, `cleanup_fallback_recovered`, `clipboard_fallback_recovered`, `user_cancelled`, `permission_missing`, `permission_denied`, `network`, `timeout`, `provider_unavailable`, `empty_response`, `audio_empty`, `audio_too_short`, `audio_too_quiet`, `vad_rejected`, `model_unavailable`, `local_model_failure`, `insertion_unavailable`, `insertion_failed`, `auth_failed`, `rate_limited`, `request_rejected`, `not_configured`, `audio_too_long`, `capture_failed`, `interrupted`, `output_rejected`, `storage_failed`, `cancelled`, `internal`, `unknown` |
+| `context_result` | `matched`, `no_match`, `manual`, `unknown` |
+| `match_result` | `matched`, `no_match`, `unknown` |
+| `match_source` | `automatic`, `manual`, `unknown` |
+| `delivery_method` | `direct_insertion`, `clipboard_fallback`, `event_only`, `unknown` |
+| `milestone` | `dictations_5`, `dictations_10`, `dictations_25`, `dictations_50`, `dictations_100`, `dictations_250`, `dictations_1000`, `unknown` |
+| `duration_bucket`, `recording_duration_bucket` | `<1s`, `1-5s`, `5-15s`, `15-60s`, `60s+`, `unknown` |
+| `error_code` | `frontend_unhandled`, `frontend_handled`, `backend_panic`, `transcription_failed`, `cleanup_failed`, `insertion_failed`, `sync_transport_failed`, `update_check_failed`, `local_model_failed`, `capture_failed`, `database_operation_failed`, `update_install_failed`, `unknown_error` |
+| `error_category` | `permission_missing`, `permission_denied`, `network`, `timeout`, `provider_unavailable`, `empty_response`, `audio_empty`, `audio_too_short`, `audio_too_quiet`, `vad_rejected`, `model_unavailable`, `local_model_failure`, `insertion_unavailable`, `insertion_failed`, `auth_failed`, `rate_limited`, `request_rejected`, `not_configured`, `audio_too_long`, `capture_failed`, `interrupted`, `output_rejected`, `storage_failed`, `cancelled`, `internal`, `unknown`, `Error`, `TypeError`, `RangeError`, `ReferenceError`, `SyntaxError`, `URIError`, `EvalError`, `AggregateError`, `DOMException`, `string`, `other` |
+| `error_callsite` | `frontend_window`, `frontend_boundary`, `panic_hook`, `pipeline_transcription`, `pipeline_cleanup`, `pipeline_insertion`, `pipeline_capture`, `pipeline_finalize`, `sync_command`, `sync_session`, `updater`, `local_model`, `database_open`, `unknown_callsite` |
+| `recovery_method` | `retry`, `fallback`, `clipboard`, `none`, `unknown` |
+<!-- /generated:values -->
+
+`value` in `setting_changed` is a flag, a provider, or one of the setting
+categories above.
+
+## Error Tracking
+
+`$exception` is built from fixed codes. It never carries an error message, stack
+trace, URL, or user text. The interface sends only the class of a JavaScript
+error, such as `TypeError`.
+
+Fields are `$exception_fingerprint`, `$issue_name`, `$issue_description`,
+`$exception_level`, `$exception_list`, `error_domain`, `error_code`,
+`error_category`, `error_stage`, `error_severity`, `handled`, `recovered`,
+`recovery_method`, `run_id`, and `error_callsite`. The single stack frame names a
+fixed module, not a real trace.
+
+Unexpected dictation, sync, update, local model, database, and interface failures
+are reported. Silence, cancellation, and refused password fields are not errors.
+`warning` covers causes outside the app, such as a lost network, an invalid key,
+or a rate limit. `error` is a handled failure, and `fatal` is a crash. Each
+distinct error is sent once per launch, so counts measure affected launches.
+
+## Delivery
+
+Events are sent in order. Each one keeps its own timestamp and UUID, so a late
+event lands at the right time and a repeated one is dropped by PostHog. Unsent
+events wait in `analytics_queue.jsonl` in the app-data folder, up to 1,000, and
+are retried after 5 seconds to 5 minutes and at the next launch. On a normal quit
+the app waits up to two seconds for them. The project token is not written to
+that file. Consent is checked again for every request.
+
+## Ingestion budget
 
 These controls reduce ingestion; they do not impose an organization-wide free
 tier limit. PostHog charges for monthly ingestion, so deleting historical events
@@ -118,160 +225,36 @@ It exercises the production analytics boundary without contacting PostHog.
 It measures ingestion volume, not latency, actual billed usage, or compressed
 network traffic. Full dictation outcomes and deliveries are asserted separately.
 
-## Error Tracking
+The Rust test `telemetry_volume_workload` prints event and byte counts for 100
+synthetic dictations without contacting PostHog.
 
-Raw exception capture is disabled. The desktop boundary accepts only a typed
-`ErrorReport`; Android accepts only a fixed code and stage. The frontend sends
-only the two fixed signals `frontend_handled` and `frontend_unhandled`—never a
-JavaScript error object, message, rejection value, URL, or stack.
-
-`$exception` may carry `$exception_fingerprint`, `$issue_name`,
-`$issue_description`, `$exception_level`, `$exception_list`, `error_domain`,
-`error_code`, `error_stage`, `error_severity`, `handled`, `recovered`,
-`recovery_method`, `run_id`, and `error_callsite`. Every string is generated
-from a fixed allowlist. The single stack frame is a fixed module/callsite
-marker, not a raw native or WebView stack trace. Expected VAD rejection,
-permission denial, and user cancellation remain product events, not errors.
-Desktop sends these events through PostHog's documented manual Error Tracking
-endpoint; ordinary product events remain on the normal capture transport.
-
-Severity policy: `warning` is a handled operational condition, `error` is a
-handled terminal path, and `fatal` is an unhandled frontend signal or backend
-panic. A panic report is best-effort because an aborting process may exit before
-its asynchronous network request completes.
-
-## Allowed values
-
-`pipeline_stage`: `permission`, `capture`, `vad`, `preprocessing`,
-`transcription`, `dual_transcription`, `cleanup`, `formatting`, `insertion`,
-`clipboard`, `local_model`, `sync`, `unknown`.
-
-`delivery_method`: `direct_insertion`, `clipboard_fallback`, `event_only`,
-`unknown`.
-
-`outcome`: `success_clean`, `success_after_retry`,
-`success_after_transcription_fallback`, `success_after_cleanup_fallback`,
-`success_after_clipboard_fallback`, `rejected_expected`, `cancelled_user`,
-`failure_terminal`, `unknown`. Exactly one final `dictation_outcome` is emitted
-per run when a final outcome is reached; recovery flags promote a clean success
-to the most relevant recovered category.
-
-`dictation_outcome.status`: `success`, `rejected`, `cancelled`, `failure`,
-or `unknown`. `dictation_outcome.reason` is either `clean`,
-`retry_recovered`, `transcription_fallback_recovered`,
-`cleanup_fallback_recovered`, `clipboard_fallback_recovered`,
-`user_cancelled`, or one of the bounded failure categories below. Duration
-values are clamped to 15 minutes for total processing and 10 minutes for
-recording. `word_count` is clamped to 10,000. Provider and model fields are
-fixed families and default to `unknown`; they never contain configured model
-IDs or endpoints. Fallback booleans describe the run, while `recovered` is
-true only for a successful outcome after retry or fallback.
-
-`attempt_bucket`: `1`, `2`, `3`, `4+`.
-
-`fallback`: `transcription`, `cleanup`, `clipboard`, `unknown`.
-
-`match_result`: `matched`, `no_match`, `unknown`; `match_source`:
-`automatic`, `manual`, `unknown`.
-
-`milestone`: `dictations_5`, `dictations_10`, `dictations_25`, `unknown`.
-
-`provider`: `groq`, `openai`, `google`, `assemblyai`, `local`, `unknown`.
-`model` is a fixed family such as `transcription_whisper`, `google_gemini`,
-`groq_qwen`, `chat_model`, `assemblyai_universal`, `local_catalog`, or
-`unknown`; raw configured model IDs never leave Verenu. Provider/model fields
-are only attached to stage completion/failure events and are derived from the
-known pipeline provider string.
-
-`permission_type`: `microphone`, `accessibility`, `notifications`, `battery`,
-`unknown`.
-
-`permission_status`: `missing`, `request_shown`, `granted`, `denied`,
-`settings_opened`, `recovered`, `still_missing`, `abandoned`, `unknown`.
-
-`duration_bucket`: `<1s`, `1-5s`, `5-15s`, `15-60s`, `60s+`.
-
-`dictation_outcome.context_result`: `matched`, `no_match`, `manual`,
-`unknown`; `dictation_outcome.retry_attempt_bucket`: `1`, `2`, `3`, `4+`,
-`unknown`.
-
-`recording_duration_bucket`: `under_1s`, `1_5s`, `5_15s`, `15_30s`, `30_60s`,
-`60s_plus`.
-
-`input_outcome`: `microphone_available`, `no_input_device`,
-`microphone_permission_missing`, `capture_initialized`,
-`capture_initialization_failed`, `zero_audio_detected`, `too_quiet`,
-`too_short`, `vad_passed`, `vad_rejected`, `vad_internal_failure`,
-`capture_stream_failed`, `unknown`.
-
-`word_count` is a bounded locally computed count of whitespace-delimited words
-from the successfully processed dictation. It is a coarse output-size metric,
-not text, and is never computed remotely or sent with the source string.
-
-Settings properties are only the approved booleans `cleanup_enabled`, `voice_commands_enabled`,
-`dual_transcription_enabled`, `noise_reduction`, `mute_audio`, `exclusive_mic`,
-`pause_media`, `sound_effects`, `auto_learn_enabled`,
-`contextual_formatting`, `contextual_caps`, `auto_spacing`, and
-`autostart_enabled` and `mic_mute_button_dictation`; and the bounded categories `transcription_provider`,
-`cleanup_provider`, `cleanup_intensity`, `history_retention`, and
-`local_model_memory_policy`. Unknown category values become `unknown`.
-`context_group_count` is clamped to 0-200 and excludes the built-in Everywhere
-context. `feature_breadth` is a 0-10 count of meaningful capabilities: cleanup, voice commands,
-contexts, auto-learn, dual transcription, local models, contextual formatting,
-noise reduction, mute-button dictation, and sync. Neither field contains names
-or content.
-
-`usage_milestone_reached` is deliberately low volume. Its local counter is
-stored beside the analytics identity and only emits at thresholds 5, 10, and
-25 successful deliveries; opt-out deletes that state with the identity.
-
-## Privacy and controls
+## Privacy controls
 
 No event contains audio, transcripts, cleaned text, prompts, snippets,
-vocabulary, clipboard contents, focused application/accessibility content,
-package or window names, URLs, paths, microphone names, API keys, request or
-response bodies, exception text, raw stack traces, or provider model IDs.
+vocabulary, clipboard contents, app or window names, URLs, paths, microphone
+names, API keys, or error text.
 
-Every outbound event includes PostHog processing controls `$ip: "0.0.0.0"`,
-`$geoip_disable: true`, and `$process_person_profile: false`. These are added in
-the single Rust/Android analytics boundary after the event allowlist, so a new
-event cannot omit the GeoIP opt-out. The PostHog project also has the GeoIP
-transformation disabled and **Discard client IP data** enabled. The first
-control prevents enrichment, while the project setting prevents the connection
-IP from being retained. The HTTPS request necessarily reaches PostHog from the
-client's network address while analytics is enabled; disabling analytics is the
-only way to prevent that network connection.
+Every event includes `$ip: "0.0.0.0"`, `$geoip_disable: true`, and
+`$process_person_profile: false`. The PostHog project also discards client IP
+data and has GeoIP turned off. The HTTPS request still comes from the user's
+network address. Events from before those project settings may hold older GeoIP
+fields.
 
-This is a forward-looking privacy control. Events and person properties stored
-before the project transformation was disabled may still contain historical
-GeoIP fields. They are not silently rewritten or deleted here because PostHog
-does not expose a safe field-level removal operation through the connected
-project controls, and deleting persons would also destroy unrelated analytics
-history. No location signal replaces GeoIP.
+## Reading data across schema versions
 
-The Settings → Privacy toggle is persisted in Rust settings. It is read by the
-Android bridge and applied to every event at the boundary. Disabling opts out,
-resets the SDK identity, deletes the durable analytics identity metadata,
-clears boundary deduplication state, and prevents new events from being queued.
-Events already accepted by the SDK before opt-out may remain in its offline
-queue; the SDK opt-out/reset path is invoked immediately, and future events
-cannot be emitted while disabled.
-Re-enabling creates and persists a new installation identity plus a new session
-identity, intentionally breaking continuity across the opt-out boundary. This
-is pseudonymous analytics, not a claim of mathematical anonymity.
+Filter dashboards to `analytics_schema_version` 4 or later and to
+`build_channel = release`. Use `release_channel` to separate nightly, beta, and
+stable builds; older events have no value for it. Schema 5 changed these fields:
 
-Dashboard installation metrics use unique PostHog `distinct_id` values rather
-than raw event rows. The canonical dictation denominator is one
-`dictation_outcome` per `dictation_started` run; lifecycle events are
-diagnostic and must not be used as terminal-outcome denominators. Ratio tiles
-state their denominator explicitly; settings
-distribution tiles use the latest known allowlisted snapshot per installation
-within their documented lookback window.
-
-Desktop uses the same PostHog project and safe event contract through the Rust
-boundary. Windows and macOS share that implementation, while Android uses the
-same event identity model through `VerenuAnalytics`; no platform-specific
-identity or content collection is added.
+- `retry_attempt_bucket` was `4+` for runs with no retry. It is now `0`.
+- `settings_snapshot` sent saved values only, so an unset default looked off.
+- `setup_step_completed` did not separate skipped steps.
+- Provider errors were always `provider_unavailable`, and early exits `internal`.
+- Discarded recordings also sent `pipeline_failed`, or were counted as
+  cancellations when a quick tap ended them. For schema 4, exclude
+  `pipeline_failed` events whose `category` is `audio_too_short`,
+  `audio_too_quiet`, `audio_empty`, `vad_rejected`, or `empty_response`.
+- Android sent its own event shapes through a separate SDK with a separate ID.
 
 ## Release Error Tracking preparation
 

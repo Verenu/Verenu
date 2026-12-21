@@ -6,7 +6,14 @@ pub fn analytics_setup_event(
     event: String,
     step: Option<String>,
     duration_ms: Option<u64>,
+    result: Option<String>,
+    provider: Option<String>,
 ) -> Result<(), String> {
+    if event == "setup_provider_selected" {
+        let provider = provider.ok_or("Setup provider is required")?;
+        crate::analytics::with(&app, |analytics| analytics.setup_provider_selected(&provider));
+        return Ok(());
+    }
     let event_name = match event.as_str() {
         "setup_started" => "setup_started",
         "setup_step_viewed" => "setup_step_viewed",
@@ -40,14 +47,23 @@ pub fn analytics_setup_event(
     if event_name == "setup_step_duration" && duration_ms.is_none() {
         return Err("Setup step duration is required".to_owned());
     }
-    #[cfg(desktop)]
-    if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
+    let step_result = match result.as_deref() {
+        None => None,
+        Some("completed") => Some("completed"),
+        Some("skipped") => Some("skipped"),
+        Some("jumped") => Some("jumped"),
+        Some(_) => return Err("Unsupported analytics setup result".to_owned()),
+    };
+    crate::analytics::with(&app, |analytics| {
         if event_name == "setup_step_duration" {
             analytics
                 .setup_step_duration(allowed_step.unwrap_or("unknown"), duration_ms.unwrap_or(0));
         } else {
-            analytics.setup_event(event_name, allowed_step);
+            analytics.setup_event(event_name, allowed_step, step_result);
         }
+    });
+    if event_name == "setup_completed" {
+        crate::analytics::report_setup_settings(&app);
     }
     Ok(())
 }
@@ -57,15 +73,15 @@ pub fn analytics_frontend_exception(
     app: AppHandle,
     kind: String,
     handled: bool,
+    class: Option<String>,
 ) -> Result<(), String> {
     let code = match kind.as_str() {
         "frontend_unhandled" => "frontend_unhandled",
         "frontend_handled" => "frontend_handled",
         _ => return Err("Unsupported frontend analytics exception".to_owned()),
     };
-    #[cfg(desktop)]
-    if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
-        analytics.capture_frontend_exception(code, handled);
-    }
+    crate::analytics::with(&app, |analytics| {
+        analytics.capture_frontend_exception(code, handled, class.as_deref().unwrap_or_default());
+    });
     Ok(())
 }

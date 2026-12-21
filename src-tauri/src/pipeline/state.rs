@@ -150,7 +150,7 @@ pub(super) fn lock_state(state: &SharedState) -> anyhow::Result<MutexGuard<'_, A
         .map_err(|_| anyhow::anyhow!("Recording state lock was poisoned"))
 }
 
-pub(super) fn analytics_run_id(state: &SharedState) -> Option<String> {
+pub(crate) fn analytics_run_id(state: &SharedState) -> Option<String> {
     lock_state(state)
         .ok()
         .and_then(|st| st.analytics_run_id.clone())

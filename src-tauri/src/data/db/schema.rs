@@ -289,6 +289,10 @@ CREATE TABLE IF NOT EXISTS openrouter_pricing (
 );
 ";
 
+/// Set when this launch replaced a corrupt database, so it can be reported once
+/// analytics is ready.
+pub(crate) static REPLACED_CORRUPT_DATABASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn open_with_recovery(path: impl AsRef<std::path::Path>) -> Result<Db> {
     match open(path.as_ref()) {
         Ok(db) => Ok(db),
@@ -300,6 +304,7 @@ pub fn open_with_recovery(path: impl AsRef<std::path::Path>) -> Result<Db> {
             log::error!(
                 "database failed to open and was moved aside for diagnosis; starting with a fresh database: {first_err}"
             );
+            REPLACED_CORRUPT_DATABASE.store(true, std::sync::atomic::Ordering::Release);
             open(path.as_ref()).map_err(|second_err| {
                 anyhow::anyhow!(
                     "database failed to open ({first_err}); quarantined and fresh reopen also failed: {second_err}"

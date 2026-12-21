@@ -306,6 +306,7 @@ impl LocalTranscriptionManager {
                     .await;
 
                     if !was_cancelled {
+                        crate::analytics::local_model_failed(&app_handle, err);
                         let _ = app_handle.emit(
                             "verenu:error",
                             format!(
@@ -626,6 +627,7 @@ impl LocalTranscriptionManager {
                     "local-stt: model load failed id={model_id} elapsed_ms={} error={err:?}",
                     started_at.elapsed().as_millis()
                 );
+                crate::analytics::local_model_failed(app, &err);
                 let _ = app.emit(
                     "local-stt-model-state",
                     serde_json::json!({

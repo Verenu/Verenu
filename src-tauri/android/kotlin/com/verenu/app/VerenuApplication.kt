@@ -1,7 +1,7 @@
 package com.verenu.app
 
 import android.app.Application
-import android.util.Log
+import java.io.File
 
 class VerenuApplication : Application() {
   private val audioMute by lazy { VerenuAudioMute(this) }
@@ -11,21 +11,22 @@ class VerenuApplication : Application() {
   override fun onCreate() {
     super.onCreate()
     updateMediaMute(false)
-
-    val projectToken = configuredValue(
-      BuildConfig.POSTHOG_PROJECT_TOKEN,
-      "POSTHOG_PROJECT_TOKEN",
-    ) ?: return
-    val host = configuredValue(BuildConfig.POSTHOG_HOST, "POSTHOG_HOST") ?: return
-
-    VerenuAnalytics.initialize(this, projectToken, host)
+    removeOldAnalyticsData()
   }
 
-  private fun configuredValue(value: String?, variableName: String): String? {
-    if (!value.isNullOrBlank()) return value
-    if (BuildConfig.DEBUG) {
-      Log.w("VerenuApplication", "$variableName is not configured; product analytics are disabled")
-    }
-    return null
+  /** Older versions kept a second analytics identity and event queue outside the Rust backend. */
+  private fun removeOldAnalyticsData() {
+    val preferences = File(applicationInfo.dataDir, "shared_prefs").list().orEmpty()
+      .filter { it.endsWith(".xml") }
+      .map { it.removeSuffix(".xml") }
+    oldAnalyticsPreferences(preferences).forEach(::deleteSharedPreferences)
+    for (directory in OLD_ANALYTICS_CACHES) File(cacheDir, directory).deleteRecursively()
+  }
+
+  companion object {
+    val OLD_ANALYTICS_CACHES = listOf("posthog-disk-queue", "posthog-disk-replay-queue")
+
+    fun oldAnalyticsPreferences(names: List<String>): List<String> =
+      names.filter { it == "verenu_analytics_identity" || it.startsWith("posthog-android") }
   }
 }

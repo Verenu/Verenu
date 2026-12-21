@@ -387,3 +387,9 @@ export function fixLabelForKind(kind: ErrorKind): string | null {
   if (!settingsSectionForKind(kind)) return null;
   return FIX_LABELS[kind] ?? 'Fix in Settings';
 }
+
+/** The kind of a thrown value, for analytics. Never its message or stack. */
+export function errorClass(cause: unknown): string {
+  if (cause instanceof DOMException) return 'DOMException';
+  return cause instanceof Error ? cause.name : typeof cause;
+}

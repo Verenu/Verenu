@@ -48,24 +48,25 @@ impl SettingsSnapshot {
 }
 
 pub fn analytics_feature_breadth(settings: &SettingsSnapshot, context_group_count: i64) -> i64 {
+    // Each flag is paired with the value the app uses when it was never saved.
     let flags = [
-        CLEANUP_ENABLED,
-        VOICE_COMMANDS_ENABLED,
-        DUAL_TRANSCRIPTION_ENABLED,
-        NOISE_REDUCTION,
-        AUTO_LEARN_ENABLED,
-        CONTEXTUAL_FORMATTING,
-        PAUSE_MEDIA_DURING_DICTATION,
-        MIC_MUTE_BUTTON_DICTATION,
-        SYNC_ENABLED,
+        (CLEANUP_ENABLED, true),
+        (VOICE_COMMANDS_ENABLED, false),
+        (DUAL_TRANSCRIPTION_ENABLED, false),
+        (NOISE_REDUCTION, true),
+        (AUTO_LEARN_ENABLED, false),
+        (CONTEXTUAL_FORMATTING, true),
+        (PAUSE_MEDIA_DURING_DICTATION, false),
+        (MIC_MUTE_BUTTON_DICTATION, false),
+        (SYNC_ENABLED, false),
     ];
     let enabled_flags = flags
         .iter()
-        .filter(|key| {
+        .filter(|(key, default)| {
             settings
                 .get(key)
                 .and_then(|value| value.as_bool())
-                .unwrap_or(false)
+                .unwrap_or(*default)
         })
         .count() as i64;
     enabled_flags + i64::from(context_group_count > 0)

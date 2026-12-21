@@ -108,7 +108,7 @@ Verenu's own server (`api.verenu.com`) serves only public app metadata — relea
 
 ### Optional product analytics
 
-Supported builds may use PostHog for privacy-preserving product analytics. Analytics is enabled by default so we can understand coarse feature usage, settings adoption, and reliability, but you can turn it off during onboarding or at any time in **Settings → Privacy**.
+Supported builds may use PostHog for privacy-preserving product analytics. Analytics turns on when you accept the terms so we can understand coarse feature usage, settings adoption, and reliability, but you can turn it off during onboarding or at any time in **Settings → Privacy**.
 
 Analytics uses random installation, session, and dictation identifiers. The
 installation ID persists across launches until opt-out; it is not derived from

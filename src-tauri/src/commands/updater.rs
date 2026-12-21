@@ -27,9 +27,32 @@ pub async fn check_for_update(
     let channel = selected_update_channel(&app)?;
 
     match crate::api::updater::check(channel).await {
-        Ok(update) => Ok(update),
+        Ok(update) => {
+            if let Some(update) = &update {
+                crate::analytics::with(&app, |analytics| {
+                    analytics.updater_event(
+                        "update_available",
+                        Some(env!("CARGO_PKG_VERSION")),
+                        Some(&update.version),
+                    );
+                });
+            }
+            Ok(update)
+        }
         Err(e) => {
             log::warn!("Update check failed: {e}");
+            let category = crate::analytics::FailureCategory::from_provider_error("github", &e);
+            // Being offline is not an app error.
+            if !matches!(category, crate::analytics::FailureCategory::Network | crate::analytics::FailureCategory::Timeout) {
+                crate::analytics::with(&app, |analytics| {
+                    analytics.capture_failure(
+                        crate::analytics::ErrorDomain::Updater,
+                        "update_check_failed",
+                        category,
+                        "updater",
+                    );
+                });
+            }
             Err(crate::api::user_facing_error(&e))
         }
     }
@@ -67,11 +90,48 @@ fn update_channel(preference: Option<bool>, version: &str) -> crate::api::update
     }
 }
 
+/// The version in an official release download address, such as `v0.21.0`.
+fn version_from_download_url(url: &str) -> Option<&str> {
+    let tag = url.split("/releases/download/").nth(1)?.split('/').next()?;
+    Some(tag.strip_prefix('v').unwrap_or(tag))
+}
+
+#[cfg(test)]
+#[test]
+fn update_version_comes_from_the_release_tag() {
+    assert_eq!(
+        version_from_download_url("https://github.com/x/y/releases/download/v0.21.0/Verenu.AppImage"),
+        Some("0.21.0")
+    );
+    assert_eq!(version_from_download_url("https://example.com/file"), None);
+}
+
 #[tauri::command]
 pub async fn install_update(
     app: AppHandle,
     download_url: String,
 ) -> Result<InstallOutcome, String> {
+    let target = version_from_download_url(&download_url).map(str::to_owned);
+    let current = Some(env!("CARGO_PKG_VERSION"));
+    crate::analytics::with(&app, |analytics| {
+        analytics.updater_event("install_requested", current, target.as_deref());
+    });
+    let result = run_update_install(app.clone(), download_url).await;
+    if result.is_err() {
+        crate::analytics::with(&app, |analytics| {
+            analytics.updater_event("install_failed", current, target.as_deref());
+            analytics.capture_failure(
+                crate::analytics::ErrorDomain::Updater,
+                "update_install_failed",
+                crate::analytics::FailureCategory::Internal,
+                "updater",
+            );
+        });
+    }
+    result
+}
+
+async fn run_update_install(app: AppHandle, download_url: String) -> Result<InstallOutcome, String> {
     let _consent = crate::legal_consent::network_permit().await.map_err(|error| error.to_string())?;
     static INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _attempt = INSTALL_LOCK.try_lock().map_err(|_| {
@@ -212,6 +272,8 @@ pub async fn install_update(
         .await
         .map_err(|e| e.to_string())??;
 
+        // `exit` skips the normal shutdown path.
+        crate::analytics::with(&app, |analytics| analytics.finish_on_exit());
         log::logger().flush();
         std::process::exit(0)
     }

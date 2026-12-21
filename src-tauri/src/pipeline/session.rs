@@ -231,6 +231,9 @@ pub fn start_recording_session_ex_with_context(
             && !crate::commands::check_accessibility_permission(false)
         {
             release_starting_reservation(state);
+            crate::analytics::with(app, |analytics| {
+                analytics.permission_event("accessibility", "missing");
+            });
             return Err(
                 "Accessibility permission is required for Verenu on macOS. Open System Settings > Privacy & Security > Accessibility and enable Verenu."
                     .to_string(),
@@ -241,6 +244,9 @@ pub fn start_recording_session_ex_with_context(
             crate::system::mac_app::MicrophonePermission::Denied
             | crate::system::mac_app::MicrophonePermission::Restricted => {
                 release_starting_reservation(state);
+                crate::analytics::with(app, |analytics| {
+                    analytics.input_health("microphone_permission_missing");
+                });
                 return Err(
                     "Microphone access is blocked on macOS. Open System Settings > Privacy & Security > Microphone and enable Verenu."
                         .to_string(),
@@ -407,17 +413,9 @@ pub fn start_recording_session_ex_with_context(
                     log::warn!("Unable to lower output volume: {error}");
                 }
             }
-            let analytics_run_id: Option<String> = {
-                #[cfg(desktop)]
-                {
-                    app.try_state::<crate::analytics::Analytics>()
-                        .map(|analytics| analytics.new_run_id())
-                }
-                #[cfg(not(desktop))]
-                {
-                    None
-                }
-            };
+            let analytics_run_id = app
+                .try_state::<crate::analytics::Analytics>()
+                .map(|analytics| analytics.new_run_id());
             let level_arc = session.level.clone();
             let raw_level_arc = session.raw_level.clone();
             let envelope_arc = session.envelope.clone();
@@ -477,11 +475,11 @@ pub fn start_recording_session_ex_with_context(
                 };
                 st.analytics_run_id = analytics_run_id.clone();
             }
-            #[cfg(desktop)]
             if let (Some(analytics), Some(run_id)) = (
                 app.try_state::<crate::analytics::Analytics>(),
                 analytics_run_id.as_deref(),
             ) {
+                analytics.input_health("capture_initialized");
                 analytics.dictation_started(run_id, handless, noise_reduction);
                 if noise_reduction {
                     analytics.feature_used(run_id, "noise_reduction");
@@ -561,8 +559,74 @@ pub fn start_recording_session_ex_with_context(
             if let Some(claim) = mute_claim {
                 claim.release();
             }
+            report_start_failure(app, &e);
             Err(e.to_string())
         }
+    }
+}
+
+/// Reports a recording that never started. The error text stays local.
+fn report_start_failure(app: &AppHandle, error: &anyhow::Error) {
+    let outcome = start_failure_outcome(&format!("{error:#}"));
+    crate::analytics::with(app, |analytics| {
+        analytics.input_health(outcome);
+        if outcome == "capture_initialization_failed" {
+            analytics.capture_failure(
+                crate::analytics::ErrorDomain::Capture,
+                "capture_failed",
+                crate::analytics::FailureCategory::CaptureFailed,
+                "pipeline_capture",
+            );
+        }
+    });
+}
+
+fn start_failure_outcome(message: &str) -> &'static str {
+    let message = message.to_ascii_lowercase();
+    if message.contains("permission") || message.contains("access is blocked") || message.contains("access denied") {
+        "microphone_permission_missing"
+    } else if message.contains("no input device")
+        || message.contains("no default input")
+        || message.contains("no microphone")
+        || message.contains("not found")
+        || message.contains("no longer available")
+        || message.contains("zero channels")
+    {
+        "no_input_device"
+    } else {
+        "capture_initialization_failed"
+    }
+}
+
+/// Closes a cancelled run however the cancellation ends. The run is captured up
+/// front because a new dictation can replace the one in the shared state.
+struct CancelledRun<'a> {
+    app: &'a AppHandle,
+    run_id: Option<String>,
+}
+
+impl CancelledRun<'_> {
+    fn report(&self, report: impl FnOnce(&crate::analytics::Analytics, &str)) {
+        if let Some(run_id) = &self.run_id {
+            crate::analytics::with(self.app, |analytics| {
+                if analytics.run_is_open(run_id) {
+                    report(analytics, run_id);
+                }
+            });
+        }
+    }
+
+    fn failed(&self, category: crate::analytics::FailureCategory) {
+        self.report(|analytics, run_id| {
+            analytics.pipeline_failed(run_id, crate::analytics::Stage::Capture, category);
+            analytics.delivery_outcome(run_id, "failure_terminal");
+        });
+    }
+}
+
+impl Drop for CancelledRun<'_> {
+    fn drop(&mut self) {
+        self.report(|analytics, run_id| analytics.dictation_cancelled(run_id, false));
     }
 }
 
@@ -574,11 +638,21 @@ pub async fn cancel_recording_with_resume(
     prepend_audio: Option<CapturedAudio>,
     recording_context: ResolvedContextIdentity,
 ) {
-    let Some(stopped_capture) =
-        stop_and_capture_audio(app, session, exclusive_mic_session_id).await
-    else {
-        return;
+    let run = CancelledRun { app, run_id: super::state::analytics_run_id(state) };
+    let stopped_capture = match stop_and_capture_audio(app, session, exclusive_mic_session_id).await {
+        Ok(capture) => capture,
+        Err(category) => {
+            if category == crate::analytics::FailureCategory::AudioTooShort {
+                run.report(|analytics, run_id| analytics.recording_discarded(run_id, category));
+            } else {
+                run.failed(category);
+            }
+            return;
+        }
     };
+    run.report(|analytics, run_id| {
+        analytics.recording_finished(run_id, stopped_capture.audio.duration_ms);
+    });
     if stopped_capture.recovery_write_failed {
         log::warn!("recording: cancelled capture not offered for resume after recovery failure");
         if state_is_idle(state) {
@@ -594,6 +668,7 @@ pub async fn cancel_recording_with_resume(
         ..
     } = stopped_capture;
     if stream_error {
+        run.failed(crate::analytics::FailureCategory::CaptureFailed);
         super::failover::abandon_live();
         if state_is_idle(state) {
             super::show_error_pill(app, super::stages_transcription::AUDIO_STREAM_ERROR_MESSAGE)
@@ -626,6 +701,13 @@ pub async fn cancel_recording_with_resume(
 
     if captured_audio.duration_ms < MIN_RECORDING_MS || gate_rms < min_rms {
         log::info!("recording: cancelled — capture discarded (duration/quiet gate)");
+        // The same result as a stopped recording that fails this gate.
+        run.report(|analytics, run_id| {
+            analytics.recording_discarded(
+                run_id,
+                super::stages_transcription::gate_rejection(captured_audio.duration_ms, rms),
+            );
+        });
         super::failover::abandon_live();
         if start_stop_sounds_enabled(app) {
             crate::media::sound::play(crate::media::sound::SoundCue::Cancel);
@@ -723,13 +805,14 @@ pub fn stash_cancelled_capture(
     };
     match outcome {
         StashOutcome::Stashed(capture) => {
-            #[cfg(desktop)]
             if let (Some(analytics), Some(run_id)) = (
                 app.try_state::<crate::analytics::Analytics>(),
                 super::state::analytics_run_id(state).as_deref(),
             ) {
-                analytics.dictation_cancelled(run_id, true);
-                analytics.delivery_outcome(run_id, "cancelled_user");
+                match capture.origin {
+                    CaptureOrigin::UserCancelled => analytics.dictation_cancelled(run_id, true),
+                    CaptureOrigin::Interrupted => analytics.delivery_outcome(run_id, "interrupted"),
+                }
             }
             if start_stop_sounds_enabled(app) {
                 crate::media::sound::play(crate::media::sound::SoundCue::Cancel);

@@ -33,7 +33,7 @@
   import { startDownloadManagerListeners } from './lib/downloadManager.svelte';
   import { refreshTranscriptionModel } from './lib/transcriptionModelStore.svelte';
   import { startProviderStatusChecks } from './lib/serviceStatus';
-  import { classifyIpcError, fixLabelForKind, settingsSectionForKind, severityForKind, type ErrorKind } from './lib/errors';
+  import { classifyIpcError, errorClass, fixLabelForKind, settingsSectionForKind, severityForKind, type ErrorKind } from './lib/errors';
   import { SETTINGS_SAVE_ERROR_EVENT } from './lib/settings';
   import type { SettingsSectionId } from './lib/settingsSections';
   import { scrollEdges } from './lib/scrollFade';
@@ -370,13 +370,17 @@
       const message = (event as CustomEvent<unknown>).detail;
       showErrorToast(typeof message === 'string' ? message : '');
     };
-    const reportFrontendException = (kind: 'frontend_unhandled' | 'frontend_handled', handled: boolean) => {
+    const reportFrontendException = (cause: unknown) => {
       if (isTauriRuntime()) {
-        void invoke('analytics_frontend_exception', { kind, handled }).catch(() => {});
+        void invoke('analytics_frontend_exception', {
+          kind: 'frontend_unhandled',
+          handled: false,
+          class: errorClass(cause),
+        }).catch(() => {});
       }
     };
-    const onWindowError = () => reportFrontendException('frontend_unhandled', false);
-    const onUnhandledRejection = () => reportFrontendException('frontend_unhandled', false);
+    const onWindowError = (event: ErrorEvent) => reportFrontendException(event.error);
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => reportFrontendException(event.reason);
     window.addEventListener(SETTINGS_SAVE_ERROR_EVENT, onSettingsSaveError);
     window.addEventListener('error', onWindowError);
     window.addEventListener('unhandledrejection', onUnhandledRejection);

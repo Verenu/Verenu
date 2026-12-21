@@ -708,7 +708,7 @@ pub fn is_connectivity_error(e: &anyhow::Error) -> bool {
         || msg.contains("failed to resolve")
 }
 
-fn extract_http_status_code(msg: &str) -> Option<u16> {
+pub(crate) fn extract_http_status_code(msg: &str) -> Option<u16> {
     for marker in ["status=", "status:", "status ", "HTTP "] {
         if let Some(idx) = msg.find(marker) {
             let digits: String = msg[idx + marker.len()..]

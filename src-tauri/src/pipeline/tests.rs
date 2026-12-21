@@ -11,8 +11,8 @@ fn cleanup_cache_key_uses_shared_context_identity() {
 }
 #[path = "apple_cleanup_tests.rs"]
 mod apple_cleanup_tests;
-use super::gates::strip_provider_artifacts;
-use super::stages_transcription::speech_gate_accepts;
+use super::gates::{strip_provider_artifacts, MIN_RECORDING_MS};
+use super::stages_transcription::{gate_rejection, speech_gate_accepts, stop_failure};
 use super::{
     append_cleanup_api_used, apply_app_style_overrides, effective_recording_rms,
     ensure_terminal_punctuation, has_spoken_content, is_transcription_hallucination,
@@ -2389,4 +2389,23 @@ async fn paste_chunks_pipeline_passes_delivery_preference_to_injection() {
         assert_eq!(injections[0].paste_in_chunks, cfg!(desktop) && enabled);
     }
     reset();
+}
+
+#[test]
+fn gate_rejection_names_the_cause_with_length_first() {
+    use crate::analytics::FailureCategory;
+    assert_eq!(gate_rejection(MIN_RECORDING_MS - 1, 0.0), FailureCategory::AudioTooShort);
+    assert_eq!(gate_rejection(MIN_RECORDING_MS - 1, 0.5), FailureCategory::AudioTooShort);
+    assert_eq!(gate_rejection(MIN_RECORDING_MS, 0.0), FailureCategory::AudioEmpty);
+    assert_eq!(gate_rejection(MIN_RECORDING_MS, 0.0001), FailureCategory::AudioTooQuiet);
+}
+
+#[test]
+fn a_tap_without_samples_is_too_short_but_a_silent_microphone_is_a_failure() {
+    use crate::analytics::FailureCategory;
+    let no_audio = anyhow::Error::from(crate::media::audio::NoAudioCaptured);
+    assert_eq!(stop_failure(&no_audio, MIN_RECORDING_MS - 1), FailureCategory::AudioTooShort);
+    assert_eq!(stop_failure(&no_audio, MIN_RECORDING_MS), FailureCategory::CaptureFailed);
+    let broken = anyhow::anyhow!("Audio processing worker panicked");
+    assert_eq!(stop_failure(&broken, 10), FailureCategory::CaptureFailed);
 }

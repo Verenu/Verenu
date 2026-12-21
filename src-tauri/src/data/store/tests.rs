@@ -1,11 +1,11 @@
 use super::*;
 
 #[test]
-fn feature_breadth_counts_voice_commands_and_only_boolean_flags() {
+fn feature_breadth_counts_effective_flags_and_ignores_non_boolean_values() {
     let commands =
         SettingsSnapshot::from_pairs([(VOICE_COMMANDS_ENABLED.into(), Value::Bool(true))]);
-    assert_eq!(analytics_feature_breadth(&commands, 0), 1);
-    assert_eq!(analytics_feature_breadth(&commands, 1), 2);
+    assert_eq!(analytics_feature_breadth(&commands, 0), 4);
+    assert_eq!(analytics_feature_breadth(&commands, 1), 5);
     for value in [
         Value::Bool(false),
         Value::Null,
@@ -13,7 +13,7 @@ fn feature_breadth_counts_voice_commands_and_only_boolean_flags() {
         Value::from(1),
     ] {
         let settings = SettingsSnapshot::from_pairs([(VOICE_COMMANDS_ENABLED.into(), value)]);
-        assert_eq!(analytics_feature_breadth(&settings, -1), 0);
+        assert_eq!(analytics_feature_breadth(&settings, -1), 3);
     }
     let all = SettingsSnapshot::from_pairs(
         [

@@ -1,8 +1,8 @@
 # Privacy & Data
 
 Verenu doesn't run an account system. Configured desktop and Android builds
-include optional pseudonymous product analytics, enabled by default. Disable
-it during onboarding or in Settings -> Privacy. Dictated content and private
+include optional pseudonymous product analytics, which turns on when you accept
+the terms. Disable it during onboarding or in Settings -> Privacy. Dictated content and private
 account or device identifiers are excluded; random analytics identifiers are
 sent. See the [analytics contract](ANALYTICS.md) for the exact event and identity
 rules.
@@ -29,8 +29,9 @@ rules.
 
 Configured builds send approved usage events, safe settings summaries, and
 sanitized failure categories. Analytics uses a persisted random installation
-ID, a fresh session ID, and per-dictation run IDs. The installation ID allows
-cross-launch usage measurement and is deleted when analytics is disabled.
+ID, session IDs, and per-dictation run IDs. The installation ID allows
+cross-launch usage measurement and is deleted from your device, with any unsent
+events, when analytics is disabled. Events already sent are not deleted.
 Re-enabling creates a new ID. These IDs are not derived from accounts,
 hardware, pairing identity, or user content. See [Data and privacy](DATA_AND_PRIVACY.md)
 and the [analytics contract](ANALYTICS.md) for exclusions and opt-out behavior.

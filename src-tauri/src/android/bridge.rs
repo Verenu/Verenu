@@ -134,6 +134,125 @@ pub(crate) fn clear_outbox_for_tests() {
     outbox().lock().unwrap_or_else(|e| e.into_inner()).current = None;
 }
 
+/// How the accessibility service left the text it was asked to insert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InsertionReport {
+    Inserted,
+    CopiedInstead,
+    Refused,
+    NoTarget,
+    Failed,
+}
+
+impl InsertionReport {
+    fn from_ack(success: bool, copied: bool, error: &str) -> Self {
+        match error {
+            _ if success => Self::Inserted,
+            _ if copied => Self::CopiedInstead,
+            "password_field" => Self::Refused,
+            "no_target" | "expired" => Self::NoTarget,
+            _ => Self::Failed,
+        }
+    }
+
+    fn close_run(self, analytics: &crate::analytics::Analytics, run: &HandedOffRun) {
+        use crate::analytics::{FailureCategory, Stage};
+        let id = run.id.as_str();
+        if !analytics.run_is_open(id) {
+            return;
+        }
+        let failed = |category| {
+            analytics.pipeline_failed(id, Stage::Insertion, category);
+            analytics.delivery_outcome(id, "failure_terminal");
+        };
+        let delivered = |method| {
+            analytics.dictation_inserted(id, method, run.words);
+            analytics.delivery_outcome(id, "success_clean");
+        };
+        match self {
+            Self::Inserted => delivered("direct_insertion"),
+            Self::CopiedInstead => {
+                analytics.fallback_used(id, "clipboard");
+                delivered("clipboard_fallback");
+            }
+            Self::Refused => analytics.recording_discarded(id, FailureCategory::InsertionUnavailable),
+            Self::NoTarget => failed(FailureCategory::InsertionUnavailable),
+            Self::Failed => failed(FailureCategory::InsertionFailed),
+        }
+    }
+}
+
+/// A dictation whose text is with the accessibility service.
+struct HandedOffRun {
+    seq: u64,
+    id: String,
+    words: i64,
+    failed_once: bool,
+}
+
+/// The service can answer before the pipeline has handed over the run, so an
+/// early answer waits here.
+#[derive(Default)]
+struct Handoff {
+    run: Option<HandedOffRun>,
+    early: Option<(u64, InsertionReport)>,
+}
+
+impl Handoff {
+    /// Returns every run that is now finished.
+    fn track(&mut self, run: HandedOffRun) -> Vec<(HandedOffRun, InsertionReport)> {
+        let mut finished = Vec::new();
+        // The newer text replaced the older one before it was inserted.
+        if let Some(replaced) = self.run.take() {
+            let report = if replaced.failed_once { InsertionReport::Failed } else { InsertionReport::NoTarget };
+            finished.push((replaced, report));
+        }
+        match self.early.take() {
+            Some((seq, report)) if seq == run.seq => finished.push((run, report)),
+            _ => self.run = Some(run),
+        }
+        finished
+    }
+
+    fn answered(&mut self, seq: u64, report: InsertionReport, retryable: bool) -> Option<(HandedOffRun, InsertionReport)> {
+        match self.run.as_mut() {
+            Some(run) if run.seq == seq => {
+                if retryable {
+                    run.failed_once = true;
+                    return None;
+                }
+                self.run.take().map(|run| (run, report))
+            }
+            _ => {
+                if !retryable {
+                    self.early = Some((seq, report));
+                }
+                None
+            }
+        }
+    }
+}
+
+fn handoff() -> std::sync::MutexGuard<'static, Handoff> {
+    static HANDOFF: OnceLock<Mutex<Handoff>> = OnceLock::new();
+    HANDOFF.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Keeps a run open until the accessibility service says what it did with the text.
+pub(crate) fn track_insertion_run(analytics: &crate::analytics::Analytics, id: String, words: i64) {
+    let seq = {
+        let guard = outbox().lock().unwrap_or_else(|e| e.into_inner());
+        match &guard.current {
+            Some(entry) => entry.seq,
+            None => guard.next_seq.wrapping_sub(1),
+        }
+    };
+    let finished = handoff().track(HandedOffRun { seq, id, words, failed_once: false });
+    for (run, report) in finished {
+        report.close_run(analytics, &run);
+    }
+}
+
 fn keystore_pending_cell() -> &'static Mutex<Option<(String, String)>> {
     static PENDING: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
     PENDING.get_or_init(|| Mutex::new(None))
@@ -363,10 +482,6 @@ fn state_payload(state: &BridgeState) -> Value {
         .map(|snap| json!({ "seq": snap.seq, "text": snap.text, "ageMs": snap.age_ms }));
     let last_error =
         last_bridge_error().map(|(message, age_ms)| json!({ "message": message, "ageMs": age_ms }));
-    let analytics_enabled = settings
-        .as_ref()
-        .map(analytics_enabled_value)
-        .unwrap_or(false);
     let sync_muting_enabled = sync_muting_enabled_value(settings.as_ref());
     let pill_position = settings
         .as_ref()
@@ -415,7 +530,6 @@ fn state_payload(state: &BridgeState) -> Value {
         "audioLevel": last_audio_level(),
         "audioEnvelope": take_audio_envelope(),
         "keystorePending": has_keystore_rotation(),
-        "analyticsEnabled": analytics_enabled,
         "pillPosition": pill_position,
         "pillDockPosition": pill_dock_position,
         "coverKeyboardMic": cover_keyboard_mic,
@@ -445,84 +559,6 @@ fn sync_muting_enabled_value(settings: Option<&crate::data::store::SettingsSnaps
             .unwrap_or(false)
     };
     enabled(crate::data::store::SYNC_MUTING_ENABLED)
-}
-
-fn analytics_settings_from_snapshot(
-    settings: &crate::data::store::SettingsSnapshot,
-    context_group_count: i64,
-) -> Value {
-    let bool_value = |key: &str| settings.get(key).and_then(Value::as_bool);
-    let category_value = |key: &str| {
-        let value = settings.get(key).and_then(Value::as_str).unwrap_or("");
-        let normalized =
-            match key {
-                crate::data::store::TRANSCRIPTION_PROVIDER
-                | crate::data::store::CLEANUP_PROVIDER => match value {
-                    "groq" | "openai" | "google" | "assemblyai" | "openrouter" | "xai"
-                    | "local" => value,
-                    _ => "unknown",
-                },
-                crate::data::store::CLEANUP_INTENSITY => match value {
-                    "none" | "rules" | "light" | "medium" | "high" => value,
-                    _ => "unknown",
-                },
-                crate::data::store::HISTORY_RETENTION => match value {
-                    "7 days" | "30 days" | "90 days" | "Forever" => value,
-                    _ => "unknown",
-                },
-                crate::data::store::LOCAL_MODEL_MEMORY_POLICY => match value {
-                    "keep_loaded" | "unload_after_5m" | "unload_after_15m"
-                    | "unload_immediately" => value,
-                    _ => "unknown",
-                },
-                _ => "unknown",
-            };
-        Some(normalized)
-    };
-    let context_group_count = context_group_count.clamp(0, 200);
-    let feature_breadth =
-        crate::data::store::analytics_feature_breadth(settings, context_group_count);
-    json!({
-        "cleanup_enabled": bool_value(crate::data::store::CLEANUP_ENABLED),
-        "voice_commands_enabled": bool_value(crate::data::store::VOICE_COMMANDS_ENABLED),
-        "dual_transcription_enabled": bool_value(crate::data::store::DUAL_TRANSCRIPTION_ENABLED),
-        "noise_reduction": bool_value(crate::data::store::NOISE_REDUCTION),
-        "mute_audio": bool_value(crate::data::store::MUTE_AUDIO),
-        "exclusive_mic": bool_value(crate::data::store::EXCLUSIVE_MIC),
-        "pause_media": bool_value(crate::data::store::PAUSE_MEDIA_DURING_DICTATION),
-        "sound_effects": bool_value(crate::data::store::PLAY_START_STOP_SOUNDS),
-        "auto_learn_enabled": bool_value(crate::data::store::AUTO_LEARN_ENABLED),
-        "contextual_formatting": bool_value(crate::data::store::CONTEXTUAL_FORMATTING),
-        "contextual_caps": bool_value(crate::data::store::CONTEXTUAL_CAPS),
-        "auto_spacing": bool_value(crate::data::store::AUTO_SPACING),
-        "autostart_enabled": bool_value(crate::data::store::AUTOSTART_ENABLED),
-        "transcription_provider": category_value(crate::data::store::TRANSCRIPTION_PROVIDER),
-        "cleanup_provider": category_value(crate::data::store::CLEANUP_PROVIDER),
-        "cleanup_intensity": category_value(crate::data::store::CLEANUP_INTENSITY),
-        "history_retention": category_value(crate::data::store::HISTORY_RETENTION),
-        "local_model_memory_policy": category_value(crate::data::store::LOCAL_MODEL_MEMORY_POLICY),
-        "mic_mute_button_dictation": bool_value(crate::data::store::MIC_MUTE_BUTTON_DICTATION),
-        "context_group_count": context_group_count,
-        "feature_breadth": feature_breadth,
-    })
-}
-
-fn analytics_settings_payload(app: &AppHandle) -> Value {
-    let Ok(settings) = crate::data::store::settings_snapshot(app) else {
-        return json!({});
-    };
-    let context_group_count = app
-        .try_state::<crate::DbHandle>()
-        .and_then(|db| crate::data::db::count_user_contexts(db.inner()).ok())
-        .unwrap_or(0);
-    analytics_settings_from_snapshot(&settings, context_group_count)
-}
-
-fn analytics_enabled_value(settings: &crate::data::store::SettingsSnapshot) -> bool {
-    crate::legal_consent::permits_network(settings) && settings
-        .get(crate::data::store::ANALYTICS_ENABLED)
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
 }
 
 fn pill_stage_cell() -> &'static Mutex<String> {
@@ -710,11 +746,24 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             note_audio_level(0.0);
             let action = app.state::<crate::pipeline::SharedState>();
             match crate::commands::start_input_recording(app.clone(), action).await {
-                Ok(()) => ok(json!({
-                    "analyticsSettings": analytics_settings_payload(&app),
-                })),
+                Ok(()) => ok(json!({})),
                 Err(e) => err(500, "Internal Server Error", &e),
             }
+        }
+        // Android refused the foreground service that recording needs.
+        ("POST", "/v1/recording/service-failed") => {
+            if let Some(app) = &state.app {
+                crate::analytics::with(app, |analytics| {
+                    analytics.input_health("capture_initialization_failed");
+                    analytics.capture_failure(
+                        crate::analytics::ErrorDomain::Capture,
+                        "capture_failed",
+                        crate::analytics::FailureCategory::PermissionDenied,
+                        "pipeline_capture",
+                    );
+                });
+            }
+            ok(json!({}))
         }
         ("POST", "/v1/recording/stop") => {
             let Some(app) = state.app.clone() else {
@@ -784,7 +833,8 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let error = str_field("error");
             let package = str_field("package");
             let discard = bool_field("discard");
-            match ack_outbox(seq, success || discard) {
+            let outcome = ack_outbox(seq, success || discard);
+            match outcome {
                 AckOutcome::Stale { expected } => {
                     return err(
                         409,
@@ -805,7 +855,15 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                 if package.is_empty() { "-" } else { &package },
                 if error.is_empty() { "-" } else { &error },
             );
+            let finished = handoff().answered(
+                seq,
+                InsertionReport::from_ack(success, bool_field("copied"), &error),
+                outcome == AckOutcome::KeptForRetry,
+            );
             if let Some(app) = state.app.clone() {
+                if let Some((run, report)) = finished {
+                    crate::analytics::with(&app, |analytics| report.close_run(analytics, &run));
+                }
                 let _ = app.emit(
                     "verenu:android-insertion-result",
                     json!({ "seq": seq, "success": success, "strategy": strategy, "package": package, "error": if error.is_empty() { Value::Null } else { Value::String(error) } }),
@@ -1143,57 +1201,53 @@ mod tests {
         assert_eq!(dictation_package(), None);
     }
 
-    #[test]
-    fn analytics_settings_are_allowlisted_and_normalized() {
-        let settings = SettingsSnapshot::from_pairs([
-            (crate::data::store::CLEANUP_ENABLED.to_string(), json!(true)),
-            (crate::data::store::SYNC_ENABLED.to_string(), json!(false)),
-            (
-                crate::data::store::TRANSCRIPTION_PROVIDER.to_string(),
-                json!("custom-model"),
-            ),
-            (
-                crate::data::store::CLEANUP_INTENSITY.to_string(),
-                json!("medium"),
-            ),
-            (
-                crate::data::store::CLEANUP_PROMPT_OVERRIDE.to_string(),
-                json!("fake transcript"),
-            ),
-            (
-                crate::data::store::TRANSCRIPTION_MODEL.to_string(),
-                json!("sk-test-api-key"),
-            ),
-            (
-                crate::data::store::MICROPHONE_DEVICE.to_string(),
-                json!("C:\\Users\\fake\\mic"),
-            ),
-        ]);
-        let payload = analytics_settings_from_snapshot(&settings, 0);
-        assert_eq!(payload["cleanup_enabled"], true);
-        assert_eq!(payload["transcription_provider"], "unknown");
-        assert_eq!(payload["cleanup_intensity"], "medium");
-        assert!(payload.get("sync_enabled").is_none());
-        let serialized = payload.to_string();
-        assert!(!serialized.contains("fake transcript"));
-        assert!(!serialized.contains("sk-test-api-key"));
-        assert!(!serialized.contains("C:\\\\Users"));
-        assert!(!serialized.contains("custom-model"));
+    fn handed_off(seq: u64, id: &str) -> HandedOffRun {
+        HandedOffRun { seq, id: id.into(), words: 3, failed_once: false }
     }
 
     #[test]
-    fn analytics_defaults_off_and_preserves_an_explicit_opt_out() {
-        assert!(!analytics_enabled_value(&SettingsSnapshot::from_pairs([])));
-        let disabled = SettingsSnapshot::from_pairs([(
-            crate::data::store::ANALYTICS_ENABLED.to_string(),
-            json!(false),
-        )]);
-        assert!(!analytics_enabled_value(&disabled));
-        let enabled_without_consent = SettingsSnapshot::from_pairs([(
-            crate::data::store::ANALYTICS_ENABLED.to_string(),
-            json!(true),
-        )]);
-        assert!(!analytics_enabled_value(&enabled_without_consent));
+    fn each_handed_off_run_finishes_once_whatever_order_the_answers_arrive_in() {
+        let mut handoff = Handoff::default();
+        assert!(handoff.track(handed_off(1, "a")).is_empty());
+        assert!(handoff.answered(1, InsertionReport::Failed, true).is_none());
+        let (run, report) = handoff.answered(1, InsertionReport::Inserted, false).unwrap();
+        assert_eq!((run.id.as_str(), report), ("a", InsertionReport::Inserted));
+
+        // The service answered before the pipeline handed the run over.
+        assert!(handoff.answered(2, InsertionReport::CopiedInstead, false).is_none());
+        let finished = handoff.track(handed_off(2, "b"));
+        assert_eq!(finished.len(), 1);
+        assert_eq!((finished[0].0.id.as_str(), finished[0].1), ("b", InsertionReport::CopiedInstead));
+
+        // A newer dictation replaces text that was never inserted.
+        assert!(handoff.track(handed_off(3, "c")).is_empty());
+        let finished = handoff.track(handed_off(4, "d"));
+        assert_eq!((finished[0].0.id.as_str(), finished[0].1), ("c", InsertionReport::NoTarget));
+        assert_eq!(handoff.run.as_ref().unwrap().id, "d");
+    }
+
+    #[test]
+    fn insertion_answers_map_to_one_outcome() {
+        for (success, copied, error, outcome, reason) in [
+            (true, false, "", "success_clean", "clean"),
+            (false, true, "field_limit", "success_after_clipboard_fallback", "clipboard_fallback_recovered"),
+            (false, false, "password_field", "rejected_expected", "insertion_unavailable"),
+            (false, false, "no_target", "failure_terminal", "insertion_unavailable"),
+            (false, false, "", "failure_terminal", "insertion_failed"),
+        ] {
+            let dir = std::env::temp_dir().join(format!("verenu-bridge-{}", mint_token()));
+            let analytics = crate::analytics::Analytics::new(false, dir);
+            let id = analytics.new_run_id();
+            analytics.dictation_started(&id, false, false);
+            let report = InsertionReport::from_ack(success, copied, error);
+            report.close_run(&analytics, &handed_off(1, &id));
+            report.close_run(&analytics, &handed_off(1, &id));
+            let events = analytics.captured_events();
+            let outcomes: Vec<_> = events.iter().filter(|(name, _)| *name == "dictation_outcome").collect();
+            assert_eq!(outcomes.len(), 1);
+            assert_eq!(outcomes[0].1["outcome"], outcome);
+            assert_eq!(outcomes[0].1["reason"], reason);
+        }
     }
 
     #[test]

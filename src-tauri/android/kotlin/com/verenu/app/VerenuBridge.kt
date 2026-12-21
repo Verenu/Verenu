@@ -37,7 +37,6 @@ data class BridgeStateSnapshot(
     val overlay: BridgeOverlay,
     val pendingInsertion: BridgePendingInsertion?,
     val targetPackage: String,
-    val analyticsEnabled: Boolean,
     val pillPosition: String = VerenuPillPlacement.DEFAULT_POSITION,
     val pillDockPosition: String = VerenuPillPlacement.DEFAULT_DOCK_POSITION,
     val coverKeyboardMic: Boolean = true,
@@ -145,7 +144,6 @@ class VerenuBridge(appContext: Context) {
                 )
             },
             targetPackage = json.optString("targetPackage", ""),
-            analyticsEnabled = json.optBoolean("analyticsEnabled", false),
             pillPosition = VerenuPillPlacement.sanitizePosition(json.optString("pillPosition")),
             pillDockPosition = VerenuPillPlacement.sanitizeDockPosition(json.optString("pillDockPosition")),
             coverKeyboardMic = json.optBoolean("coverKeyboardMic", true),
@@ -196,6 +194,8 @@ class VerenuBridge(appContext: Context) {
                 .put("supportsSetText", supportsSetText),
         )
 
+    fun reportServiceFailure(): JSONObject? = request("POST", "/v1/recording/service-failed")
+
     fun stopRecording(): JSONObject? = request("POST", "/v1/recording/stop")
 
     fun cancelRecording(): JSONObject? = request("POST", "/v1/recording/cancel")
@@ -209,6 +209,7 @@ class VerenuBridge(appContext: Context) {
         error: String?,
         pkg: String,
         discard: Boolean = false,
+        copied: Boolean = false,
     ): JSONObject? =
         request(
             "POST", "/v1/insertion/ack",
@@ -218,7 +219,8 @@ class VerenuBridge(appContext: Context) {
                 .put("strategy", strategy)
                 .put("error", error ?: "")
                 .put("package", pkg)
-                .put("discard", discard),
+                .put("discard", discard)
+                .put("copied", copied),
         )
 
     fun formatInsertion(

@@ -7,12 +7,27 @@ pub async fn save_api_key(app: AppHandle, provider: String, key: String) -> Resu
     } else { None };
     let settings = store::settings_handle(&app)?;
     let expected = custom_endpoint(&settings.snapshot()?, &provider);
-    run_blocking("save_api_key", move || {
+    let clearing = key.trim().is_empty();
+    let (report_app, report_provider) = (app.clone(), provider.clone());
+    let result = run_blocking("save_api_key", move || {
         with_custom_endpoint(&settings, &provider, expected.as_ref(), || {
             crate::data::credentials::save(&app, &provider, &key)
         })
     })
-    .await
+    .await;
+    if !clearing {
+        report_key_result(&report_app, &report_provider, if result.is_ok() { "saved" } else { "storage_failed" });
+    }
+    result
+}
+
+/// Sends only the provider name and the result category, never the key.
+pub(crate) fn report_key_result(app: &AppHandle, provider: &str, result: &'static str) {
+    let during_setup = !store::settings_snapshot(app)
+        .ok()
+        .and_then(|settings| settings.get(store::SETUP_COMPLETE).and_then(|value| value.as_bool()))
+        .unwrap_or(false);
+    crate::analytics::with(app, |analytics| analytics.api_key_checked(provider, result, during_setup));
 }
 
 #[tauri::command]
@@ -131,6 +146,17 @@ pub async fn validate_api_key(
     provider: String,
     key: String,
 ) -> Result<KeyValidationResult, String> {
+    let result = check_api_key(&app, &provider, &key).await;
+    let status = match result.as_ref().map(|result| result.status.as_str()) {
+        Ok("valid") => "valid",
+        Ok("invalid") => "invalid",
+        _ => "unverified",
+    };
+    report_key_result(&app, &provider, status);
+    result
+}
+
+async fn check_api_key(app: &AppHandle, provider: &str, key: &str) -> Result<KeyValidationResult, String> {
     let _consent = crate::legal_consent::network_permit().await.map_err(|error| error.to_string())?;
     let trimmed = key.trim();
     if trimmed.is_empty() {
@@ -141,9 +167,9 @@ pub async fn validate_api_key(
         });
     }
 
-    if crate::api::custom::is_custom_id(&provider) {
+    if crate::api::custom::is_custom_id(provider) {
         let customs = crate::api::custom::parse_stored(
-            store::settings_snapshot(&app)?.get(store::CUSTOM_PROVIDERS),
+            store::settings_snapshot(app)?.get(store::CUSTOM_PROVIDERS),
         );
         let custom = customs
             .iter()
@@ -167,14 +193,14 @@ pub async fn validate_api_key(
         });
     }
     let client = crate::api::client::get();
-    let request = match provider.as_str() {
+    let request = match provider {
         store::ASSEMBLYAI => client
             .get("https://api.assemblyai.com/v2/transcript?limit=1")
             .header("authorization", trimmed),
         store::OPENROUTER => client
             .get("https://openrouter.ai/api/v1/key")
             .bearer_auth(trimmed),
-        _ => match models_list_request(client, &provider, trimmed, None) {
+        _ => match models_list_request(client, provider, trimmed, None) {
             Some(request) => request,
             None => return Err(format!("Unknown provider: {provider}")),
         },
