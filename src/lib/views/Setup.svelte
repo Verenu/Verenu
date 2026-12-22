@@ -332,11 +332,14 @@
     return null;
   }
 
-  function sendSetupEvent(event: string, setupStep?: string | null, durationMs?: number) {
+  type StepResult = 'completed' | 'skipped' | 'jumped';
+
+  function sendSetupEvent(event: string, setupStep?: string | null, durationMs?: number, result?: StepResult) {
     void invoke('analytics_setup_event', {
       event,
       step: setupStep ?? null,
       durationMs: durationMs ?? null,
+      result: result ?? null,
     }).catch(() => {});
   }
 
@@ -354,7 +357,7 @@
     duration: 190,
   });
 
-  async function animateTo(target: number, dir: 'forward' | 'back') {
+  async function animateTo(target: number, dir: 'forward' | 'back', result: StepResult = 'completed') {
     if (animating) return;
     holdSavedProgress = false;
     const currentStep = setupStepName(step);
@@ -362,7 +365,10 @@
     if (currentStep && enteredAt !== undefined) {
       sendSetupEvent('setup_step_duration', currentStep, Math.max(0, Math.round(performance.now() - enteredAt)));
     }
-    if (dir === 'forward') sendSetupEvent('setup_step_completed', currentStep);
+    if (dir === 'forward') {
+      sendSetupEvent('setup_step_completed', currentStep, undefined, result);
+      if (step === providerStep) void invoke('analytics_setup_event', { event: 'setup_provider_selected', provider: keyProvider }).catch(() => {});
+    }
     direction = dir;
     animating = true;
     step = target;
@@ -373,8 +379,9 @@
     if (queued !== null) jumpToStep(queued);
   }
 
-  const goNext = () => animateTo(step + 1, 'forward');
-  const skip = goNext;
+  const skip = () => animateTo(step + 1, 'forward', 'skipped');
+  // Leaving the key step without a key is a skip, whichever button was used.
+  const goNext = () => (step === apiKeyStep && !keySaved ? skip() : animateTo(step + 1, 'forward'));
 
   function goBack() {
     if (step > 0) void animateTo(step - 1, 'back');
@@ -398,7 +405,7 @@
       return;
     }
     if (target === step) return;
-    void animateTo(target, target < step ? 'back' : 'forward');
+    void animateTo(target, target < step ? 'back' : 'forward', 'jumped');
   }
 
   function chooseCloudProviderFromModels(localSupport: 'unsupported' | 'unknown') {

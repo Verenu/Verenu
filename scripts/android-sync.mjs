@@ -26,14 +26,6 @@ function loadDotEnv() {
   }
 }
 
-function kotlinString(value) {
-  return JSON.stringify(value);
-}
-
-function buildConfigString(value) {
-  return kotlinString(JSON.stringify(value));
-}
-
 loadDotEnv();
 
 const srcTauri = join(root, 'src-tauri');
@@ -198,27 +190,9 @@ function patchGradle() {
       gradle.slice(at + anchor.length);
   }
   gradle = gradle.replace(/targetSdk\s*=\s*\d+/, 'targetSdk = 36');
-  if (!gradle.includes('POSTHOG_PROJECT_TOKEN')) {
-    const anchor = 'defaultConfig {';
-    const at = gradle.indexOf(anchor);
-    if (at === -1) fail('gradle anchor `defaultConfig {` not found; check the Tauri CLI template.');
-    const projectToken = process.env.POSTHOG_PROJECT_TOKEN
-      ? buildConfigString(process.env.POSTHOG_PROJECT_TOKEN)
-      : kotlinString('null');
-    const host = process.env.POSTHOG_HOST
-      ? buildConfigString(process.env.POSTHOG_HOST)
-      : kotlinString('null');
-    gradle =
-      gradle.slice(0, at + anchor.length) +
-      `\n        // PostHog credentials are loaded from .env during android:sync.\n        buildConfigField("String", "POSTHOG_PROJECT_TOKEN", ${projectToken})\n        buildConfigField("String", "POSTHOG_HOST", ${host})` +
-      gradle.slice(at + anchor.length);
-  }
+  // Older syncs added the PostHog SDK. Analytics now goes through the Rust backend.
+  gradle = gradle.split('\n').filter((line) => !/POSTHOG_|posthog|PostHog|org\.json:json|JSONObject behavior/.test(line)).join('\n');
   const dependencies = [
-    {
-      marker: 'testImplementation("org.json:json:',
-      declaration: 'testImplementation("org.json:json:20240303")',
-      comment: 'Real JSONObject behavior for analytics sanitizer JVM regressions.',
-    },
     {
       marker: 'junit:junit',
       declaration: 'testImplementation("junit:junit:4.13.2")',
@@ -228,11 +202,6 @@ function patchGradle() {
       marker: 'security-crypto',
       declaration: 'implementation("androidx.security:security-crypto:1.1.0-alpha06")',
       comment: 'Verenu: Keystore-backed credential storage.',
-    },
-    {
-      marker: 'com.posthog:posthog-android',
-      declaration: 'implementation("com.posthog:posthog-android:3.64.0")',
-      comment: 'PostHog Android SDK.',
     },
   ];
   for (const dependency of dependencies) {

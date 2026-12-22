@@ -1337,6 +1337,9 @@ impl SyncManager {
         }
         self.clear_pending_if_generation(generation).await;
         self.inner.clear_pairing_status(generation);
+        crate::analytics::with(&self.inner.app, |analytics| {
+            analytics.sync_event("sync_flow", "pairing_completed", "manual");
+        });
         self.inner
             .app
             .emit(
@@ -1353,7 +1356,7 @@ impl SyncManager {
         if should_auto_initiate(&self.device_uuid(), &uuid) {
             let manager = self.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = manager.sync_to_peer(&uuid).await;
+                let _ = manager.sync_to_peer(&uuid, "automatic").await;
             });
         }
         Ok(())
@@ -1580,7 +1583,7 @@ impl SyncManager {
         }
         let mut failures = Vec::new();
         for uuid in targets {
-            if let Err(error) = self.sync_to_peer(&uuid).await {
+            if let Err(error) = self.sync_to_peer(&uuid, "manual").await {
                 failures.push(error.to_string());
             }
         }
@@ -1689,7 +1692,7 @@ impl SyncManager {
                 .remove(&uuid);
             let manager = self.clone();
             tauri::async_runtime::spawn(async move {
-                if manager.sync_to_peer(&uuid).await.is_err() {
+                if manager.sync_to_peer(&uuid, "automatic").await.is_err() {
                     manager
                         .inner
                         .pending_changes
@@ -1701,7 +1704,8 @@ impl SyncManager {
         }
     }
 
-    pub async fn sync_to_peer(&self, peer_uuid: &str) -> Result<()> {
+    /// `trigger` is `manual` for Sync now and `automatic` for background syncs.
+    pub async fn sync_to_peer(&self, peer_uuid: &str, trigger: &'static str) -> Result<()> {
         crate::legal_consent::require_consent()?;
         if peer_uuid == self.device_uuid() {
             return Err(anyhow!("Cannot sync this device with itself"));
@@ -1730,6 +1734,9 @@ impl SyncManager {
         }?;
 
         self.set_status(peer_uuid, PeerState::Connecting, None);
+        crate::analytics::with(&self.inner.app, |analytics| {
+            analytics.sync_event("sync_started", "started", trigger);
+        });
         let mut result = Err(anyhow!("no connection candidates"));
         for addr in addrs.iter().copied() {
             match self.run_client_session(&peer, addr).await {
@@ -1744,6 +1751,18 @@ impl SyncManager {
                 }
             }
         }
+        crate::analytics::with(&self.inner.app, |analytics| match &result {
+            Ok(_) => analytics.sync_event("sync_completed", "completed", trigger),
+            Err(_) => {
+                analytics.sync_event("sync_failed", "failed", trigger);
+                analytics.capture_failure(
+                    crate::analytics::ErrorDomain::Sync,
+                    "sync_transport_failed",
+                    crate::analytics::FailureCategory::Network,
+                    "sync_session",
+                );
+            }
+        });
         match result {
             Ok(summary) => {
                 self.remember_routes(peer_uuid, &addrs);
@@ -1944,6 +1963,9 @@ impl Inner {
                 if status.generation == generation {
                     status.phase = "failed";
                     status.error = Some(error);
+                    crate::analytics::with(&self.app, |analytics| {
+                        analytics.sync_event("sync_flow", "pairing_failed", "manual");
+                    });
                 }
             }
         }
@@ -2167,7 +2189,7 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
     let inner = inner.clone();
     let uuid = uuid.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = SyncManager { inner }.sync_to_peer(&uuid).await;
+        let _ = SyncManager { inner }.sync_to_peer(&uuid, "automatic").await;
     });
 }
 

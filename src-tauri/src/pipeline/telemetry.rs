@@ -1,4 +1,4 @@
-use crate::analytics::{Analytics, FailureCategory, Stage};
+use crate::analytics::{Analytics, FailureCategory, Stage, StageResult};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -7,6 +7,8 @@ pub(super) struct PipelineTelemetry {
     analytics: Option<Analytics>,
     run_id: Option<String>,
     stage: Mutex<(Stage, Instant)>,
+    /// Cleanup often has nothing to do, so it counts as skipped until it starts.
+    cleanup_result: Mutex<StageResult>,
     finished: AtomicBool,
     started: Instant,
     log_stages: Mutex<Vec<serde_json::Value>>,
@@ -20,6 +22,7 @@ impl PipelineTelemetry {
             analytics,
             run_id,
             stage: Mutex::new((Stage::Capture, Instant::now())),
+            cleanup_result: Mutex::new(StageResult::Skipped),
             finished: AtomicBool::new(false),
             started: Instant::now(),
             log_stages: Mutex::new(Vec::new()),
@@ -30,7 +33,7 @@ impl PipelineTelemetry {
 
     fn with_run(&self, f: impl FnOnce(&Analytics, &str)) {
         if let (Some(analytics), Some(run_id)) = (&self.analytics, &self.run_id) {
-            if !analytics.run_has_final_outcome(run_id) {
+            if analytics.run_is_open(run_id) {
                 f(analytics, run_id);
             }
         }
@@ -54,10 +57,15 @@ impl PipelineTelemetry {
                 let name = if matches!(current.0, Stage::Insertion) { "injection" } else { current.0.as_str() };
                 stages.push(serde_json::json!({"stage": name, "duration_ms": elapsed.as_millis().min(u64::MAX as u128) as u64, "status": "ok"}));
             }
+            let result = match current.0 {
+                Stage::Cleanup => self.cleanup_result.lock().map_or(StageResult::Completed, |result| *result),
+                _ => StageResult::Completed,
+            };
             self.with_run(|analytics, id| {
-                analytics.pipeline_stage_completed_with_model(
+                analytics.pipeline_stage_finished(
                     id,
                     current.0,
+                    result,
                     elapsed.as_millis(),
                     provider_model,
                 );
@@ -86,7 +94,43 @@ impl PipelineTelemetry {
         self.with_run(|analytics, id| analytics.fallback_used(id, kind));
     }
 
+    pub(super) fn cleanup_ran(&self) {
+        self.set_cleanup_result(StageResult::Completed);
+    }
+
+    pub(super) fn cleanup_cached(&self) {
+        self.set_cleanup_result(StageResult::Cached);
+    }
+
+    fn set_cleanup_result(&self, result: StageResult) {
+        if let Ok(mut current) = self.cleanup_result.lock() {
+            *current = result;
+        }
+    }
+
+    /// Records why a provider that was called gave no result.
+    pub(super) fn provider_failed(&self, stage: Stage, provider: &str, model: &str, error: &anyhow::Error) {
+        let category = FailureCategory::from_provider_error(provider, error);
+        self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, true));
+    }
+
+    /// Records a called provider whose answer could not be used.
+    pub(super) fn provider_unusable(&self, stage: Stage, provider: &str, model: &str, category: FailureCategory) {
+        self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, true));
+    }
+
+    /// Records a provider that was passed over without being called.
+    pub(super) fn provider_skipped(&self, stage: Stage, provider: &str, model: &str, category: FailureCategory) {
+        self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, false));
+    }
+
+    pub(super) fn words(&self, words: usize) {
+        self.with_run(|analytics, id| analytics.words_recognized(id, words as i64));
+    }
+
     pub(super) fn cleanup_unavailable(&self) {
+        self.set_cleanup_result(StageResult::Failed);
+        self.with_run(|analytics, id| analytics.cleanup_unavailable(id));
         if let Ok(mut failures) = self.log_failures.lock() {
             failures.push(serde_json::json!({"stage": "cleanup", "message": "Cleanup was unavailable. Your transcript was preserved."}));
         }
@@ -119,7 +163,54 @@ impl PipelineTelemetry {
         });
     }
 
-    pub(super) fn failed(&self, category: FailureCategory, rejected: bool) {
+    /// Leaves the run open for the Android service, which reports the insertion.
+    #[cfg(target_os = "android")]
+    pub(super) fn handed_off(&self, words: i64) {
+        if self.finished.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.complete_stage(None);
+        self.with_run(|analytics, id| {
+            crate::android::bridge::track_insertion_run(analytics, id.to_owned(), words);
+        });
+    }
+
+    /// Ends the run with the provider error that stopped transcription. If every
+    /// provider answered but heard nothing, that is an expected rejection.
+    pub(super) fn transcription_failed(&self) {
+        let mut category = None;
+        self.with_run(|analytics, id| category = analytics.stage_failure(id, Stage::Transcription));
+        match category {
+            None | Some(FailureCategory::EmptyResponse) => self.discarded(FailureCategory::EmptyResponse),
+            Some(category) => self.failed(category),
+        }
+    }
+
+    pub(super) fn failed_at(&self, stage: Stage, category: FailureCategory) {
+        if let Ok(mut current) = self.stage.lock() {
+            *current = (stage, Instant::now());
+        }
+        self.failed(category);
+    }
+
+    /// Ends the run because the recording held nothing to insert.
+    pub(super) fn discarded(&self, category: FailureCategory) {
+        if self.finished.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.with_run(|analytics, id| analytics.recording_discarded(id, category));
+    }
+
+    /// Ends the run because stopping the microphone gave no recording.
+    pub(super) fn capture_ended(&self, category: FailureCategory) {
+        if category == FailureCategory::AudioTooShort {
+            self.discarded(category);
+        } else {
+            self.failed_at(Stage::Capture, category);
+        }
+    }
+
+    pub(super) fn failed(&self, category: FailureCategory) {
         if self.finished.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -131,14 +222,7 @@ impl PipelineTelemetry {
         }
         self.with_run(|analytics, id| {
             analytics.pipeline_failed(id, stage, category);
-            analytics.delivery_outcome(
-                id,
-                if rejected {
-                    "rejected_expected"
-                } else {
-                    "failure_terminal"
-                },
-            );
+            analytics.delivery_outcome(id, "failure_terminal");
         });
     }
 
@@ -148,7 +232,6 @@ impl PipelineTelemetry {
         }
         self.with_run(|analytics, id| {
             analytics.dictation_cancelled(id, false);
-            analytics.delivery_outcome(id, "cancelled_user");
         });
     }
 
@@ -196,7 +279,7 @@ impl PipelineTelemetry {
 
 impl Drop for PipelineTelemetry {
     fn drop(&mut self) {
-        self.failed(FailureCategory::Internal, false);
+        self.failed(FailureCategory::Internal);
     }
 }
 
@@ -286,7 +369,7 @@ mod tests {
             let (analytics, telemetry) = run();
             match expected {
                 "cancelled" => telemetry.cancelled(),
-                "rejected" => telemetry.failed(FailureCategory::VadRejected, true),
+                "rejected" => telemetry.discarded(FailureCategory::VadRejected),
                 _ => {}
             }
             drop(telemetry);
@@ -298,6 +381,7 @@ mod tests {
             assert_eq!(outcomes.len(), 1);
             assert_eq!(outcomes[0].1["status"], expected);
             assert!(!events.iter().any(|e| e.0 == "dictation_inserted"));
+            assert_eq!(events.iter().any(|e| e.0 == "pipeline_failed"), expected == "failure");
             if expected == "failure" {
                 let failure = events.iter().find(|e| e.0 == "pipeline_failed").unwrap();
                 assert_eq!(failure.1["stage"], "capture");
@@ -343,7 +427,7 @@ mod tests {
             .collect();
         assert_eq!(recovery.len(), 3);
         assert!(recovery.iter().all(|e| e.1["run_id"] == original));
-        assert!(!analytics.run_has_final_outcome(&next));
+        assert!(analytics.run_is_open(&next));
         let outcome = events.iter().find(|e| e.0 == "dictation_outcome").unwrap();
         assert_eq!(outcome.1["run_id"], original);
         assert_eq!(outcome.1["transcription_fallback_used"], true);
@@ -362,7 +446,7 @@ mod tests {
         assert_eq!(outcome.1["recovered"], true);
 
         let (analytics, telemetry) = run();
-        telemetry.failed(FailureCategory::InsertionFailed, false);
+        telemetry.failed(FailureCategory::InsertionFailed);
         telemetry.delivered("clipboard_fallback", 7);
         drop(telemetry);
         assert!(!analytics

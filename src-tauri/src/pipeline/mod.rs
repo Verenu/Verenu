@@ -201,10 +201,16 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
 
     let _media_pause_guard = crate::system::media_control::DictationMediaPauseGuard::new();
     show_pill(&app, "processing");
+    let telemetry = PipelineTelemetry::new(
+        app.try_state::<crate::analytics::Analytics>()
+            .map(|a| a.inner().clone()),
+        state::analytics_run_id(&state),
+    );
 
     let settings_store = match store::settings_snapshot(&app) {
         Ok(s) => s,
         Err(e) => {
+            telemetry.failed_at(Stage::Preprocessing, FailureCategory::StorageFailed);
             let _ = stop_and_capture_audio(&app, session, exclusive_mic_session_id).await;
             hide_pill(&app);
             return Err(anyhow::anyhow!(e));
@@ -217,11 +223,14 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
         "pipeline: input gate active_gain={active_gain:.2} sensitivity_level={sensitivity_level} min_rms={min_rms:.6}"
     );
 
-    let Some(stopped_capture) =
-        stop_and_capture_audio(&app, session, exclusive_mic_session_id).await
-    else {
-        return Err(anyhow::anyhow!("Failed to stop recording"));
-    };
+    let stopped_capture =
+        match stop_and_capture_audio(&app, session, exclusive_mic_session_id).await {
+            Ok(capture) => capture,
+            Err(category) => {
+                telemetry.capture_ended(category);
+                return Err(anyhow::anyhow!("Failed to stop recording"));
+            }
+        };
     let StoppedCapture {
         audio: mut captured_audio,
         nvidia_reuse,
@@ -232,13 +241,17 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
         ..
     } = stopped_capture;
     if stream_error {
+        telemetry.input_health("capture_stream_failed");
+        telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
         show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
         return Err(anyhow::anyhow!(AUDIO_STREAM_ERROR_MESSAGE));
     }
+    telemetry.recording_finished(captured_audio.duration_ms);
     let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
     if captured_audio.duration_ms < MIN_RECORDING_MS || gate_rms < min_rms {
         state::note_sensitivity_rejection(&state);
         hide_pill(&app);
+        telemetry.discarded(gate_rejection(captured_audio.duration_ms, rms));
         if captured_audio.duration_ms < MIN_RECORDING_MS {
             anyhow::bail!("Recording too short");
         }
@@ -272,14 +285,16 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
     let cfg = store::load_pipeline_config(&settings_store);
 
     if let Err(message) = validate_transcription_chain(&cfg, None) {
+        telemetry.failed_at(Stage::Preprocessing, FailureCategory::NotConfigured);
         hide_pill(&app);
         anyhow::bail!(message);
     }
 
     emit_pill_stage(&app, "transcribing");
+    telemetry.start_stage(Stage::Transcription);
     let mut transcribed: Option<String> = None;
     let mut last_err: Option<anyhow::Error> = None;
-    for (provider_id, model) in transcription_model_chain(&cfg) {
+    for (index, (provider_id, model)) in transcription_model_chain(&cfg).into_iter().enumerate() {
         let language = cfg.transcription_language.clone();
         let key = cfg.key_for_request(&provider_id);
         match transcribe_any(
@@ -300,11 +315,21 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
         .await
         {
             Ok(text) if !text.is_empty() => {
+                if index > 0 {
+                    telemetry.fallback("transcription");
+                }
+                telemetry.complete_stage(Some(&format!("{provider_id}/{model}/transcription")));
                 transcribed = Some(text);
                 break;
             }
-            Ok(_) => {}
+            Ok(_) => telemetry.provider_unusable(
+                Stage::Transcription,
+                &provider_id,
+                &model,
+                FailureCategory::EmptyResponse,
+            ),
             Err(e) => {
+                telemetry.provider_failed(Stage::Transcription, &provider_id, &model, &e);
                 let retryable = crate::api::is_retryable_provider_error(&e);
                 log::warn!(
                     "pipeline: transcription provider failed gen=0 provider={} model={} retryable={} error={}",
@@ -326,16 +351,22 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
             let normalized = strip_trailing_hallucination(&strip_hallucinated_suffix(&normalized));
             let normalized = crate::system::text::collapse_degenerate_word_runs(&normalized);
             if !has_spoken_content(&normalized) || is_transcription_hallucination(&normalized) {
+                telemetry.discarded(FailureCategory::EmptyResponse);
                 state::note_sensitivity_rejection(&state);
                 hide_pill(&app);
                 anyhow::bail!("Recording was too quiet — nothing was transcribed");
             }
+            telemetry.insertion_attempted();
+            telemetry.delivered("event_only", normalized.split_whitespace().count() as i64);
             state::note_sensitivity_success(&state);
             Ok(normalized)
         }
-        None => Err(last_err.unwrap_or_else(|| {
-            anyhow::anyhow!("Transcription failed: no model in chain produced output")
-        })),
+        None => {
+            telemetry.transcription_failed();
+            Err(last_err.unwrap_or_else(|| {
+                anyhow::anyhow!("Transcription failed: no model in chain produced output")
+            }))
+        }
     }
 }
 
@@ -540,7 +571,7 @@ async fn run_pipeline_with_delivery(
                 recording
             })
         } else { None };
-        Some(StoppedCapture {
+        Ok(StoppedCapture {
             audio: input.audio,
             nvidia_reuse: audio_cfg.noise_reduction && audio_cfg.nvidia_reuse_enabled && !audio_cfg.nvidia_reuse_realtime_enabled,
             realtime_reuse,
@@ -552,12 +583,18 @@ async fn run_pipeline_with_delivery(
     } else if let Some(session) = session {
         stop_and_capture_audio(&app, session, exclusive_mic_session_id).await
     } else {
-        None
+        Err(FailureCategory::Internal)
     };
-    let Some(stopped_capture) = capture else {
-        telemetry.input_health("capture_stream_failed");
-        state::leave_stopping_if_owned(&state, generation);
-        return;
+    let stopped_capture = match capture {
+        Ok(capture) => capture,
+        Err(category) => {
+            if category == FailureCategory::CaptureFailed {
+                telemetry.input_health("capture_stream_failed");
+            }
+            telemetry.capture_ended(category);
+            state::leave_stopping_if_owned(&state, generation);
+            return;
+        }
     };
     let StoppedCapture {
         audio: mut captured_audio,
@@ -570,6 +607,7 @@ async fn run_pipeline_with_delivery(
     } = stopped_capture;
     if stream_error {
         telemetry.input_health("capture_stream_failed");
+        telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
         failover::abandon_live();
         show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
         state::leave_stopping_if_owned(&state, generation);
@@ -582,6 +620,7 @@ async fn run_pipeline_with_delivery(
                 Ok(merged) => merged,
                 Err(err) => {
                     log::error!("pipeline: {err}");
+                    telemetry.failed_at(Stage::Capture, FailureCategory::AudioTooLong);
                     reject_with_pill(&app, "Failed to prepare recording audio");
                     failover::abandon_live();
                     state::leave_stopping_if_owned(&state, generation);
@@ -602,16 +641,7 @@ async fn run_pipeline_with_delivery(
         silence_floor,
         active_gain,
     ) {
-        let too_short = captured_audio.duration_ms < MIN_RECORDING_MS;
-        telemetry.input_health(if too_short { "too_short" } else { "too_quiet" });
-        telemetry.failed(
-            if too_short {
-                FailureCategory::AudioTooShort
-            } else {
-                FailureCategory::AudioTooQuiet
-            },
-            true,
-        );
+        telemetry.discarded(gate_rejection(captured_audio.duration_ms, rms));
         state::note_sensitivity_rejection(&state);
         failover::abandon_live();
         state::leave_stopping_if_owned(&state, generation);
@@ -739,12 +769,15 @@ async fn run_pipeline_with_delivery(
         Some("context"),
         None,
     );
-    let Some((mut cfg, profile)) =
-        open_config_and_context(&app, &process_name, resolved_context.as_ref()).await
-    else {
-        state::leave_processing_if_owned(&state, generation);
-        return;
-    };
+    let (mut cfg, profile) =
+        match open_config_and_context(&app, &process_name, resolved_context.as_ref()).await {
+            Ok(config) => config,
+            Err(category) => {
+                telemetry.failed_at(Stage::Preprocessing, category);
+                state::leave_processing_if_owned(&state, generation);
+                return;
+            }
+        };
     cfg.t3_skill_catalog = resolved_context_identity.t3_skills.clone();
     emit_pill_context(&app, &resolved_context_identity.label);
     log::debug!(
@@ -815,8 +848,7 @@ async fn run_pipeline_with_delivery(
         active_gain,
         vad_result.as_ref(),
     ) {
-        telemetry.input_health("vad_rejected");
-        telemetry.failed(FailureCategory::VadRejected, true);
+        telemetry.discarded(FailureCategory::VadRejected);
         state::note_sensitivity_rejection(&state);
         state::leave_processing_if_owned(&state, generation);
         return;
@@ -864,7 +896,7 @@ async fn run_pipeline_with_delivery(
         return;
     };
     let Some((raw_unorm, api_used, alternate)) = transcribe_outcome else {
-        telemetry.failed(FailureCategory::ProviderUnavailable, false);
+        telemetry.transcription_failed();
         if state::leave_processing_if_owned(&state, generation) {
             emit_pipeline_failed(&app);
         }
@@ -910,6 +942,7 @@ async fn run_pipeline_with_delivery(
         preview_text(&raw, 140)
     );
     let raw_words = raw.split_whitespace().count();
+    telemetry.words(raw_words);
     if let Some(span) = transcription_span {
         let _ = diagnostics::finish_span_with(
             &span,
@@ -938,7 +971,7 @@ async fn run_pipeline_with_delivery(
     );
 
     if !has_spoken_content(&raw) || is_transcription_hallucination(&raw) {
-        telemetry.failed(FailureCategory::EmptyResponse, true);
+        telemetry.discarded(FailureCategory::EmptyResponse);
         log::warn!(
             "pipeline: transcription had no spoken content or matched a hallucination pattern, dropping silently raw=\"{}\"",
             preview_text(&raw, 60)
@@ -995,7 +1028,7 @@ async fn run_pipeline_with_delivery(
     };
     let Some((final_text, dict_entries, cleanup_cache_key, cleanup_cache_result_hash, cleanup_api_used, snippet_expansions)) = cleanup_outcome
     else {
-        telemetry.failed(FailureCategory::Internal, false);
+        telemetry.failed(FailureCategory::Internal);
         if state::leave_processing_if_owned(&state, generation) {
             emit_pipeline_failed(&app);
         }
@@ -1003,7 +1036,7 @@ async fn run_pipeline_with_delivery(
     };
     telemetry.complete_stage((!cleanup_api_used.is_empty()).then_some(cleanup_api_used.as_str()));
     if !has_deliverable_cleanup(&final_text, &cfg, &cleanup_api_used) {
-        telemetry.failed(FailureCategory::EmptyResponse, true);
+        telemetry.discarded(FailureCategory::EmptyResponse);
         if state::leave_processing_if_owned(&state, generation) { hide_pill(&app); }
         return;
     }
@@ -1083,6 +1116,7 @@ async fn run_pipeline_with_delivery(
                 let _ = diagnostics::finish_span(span, OperationOutcome::Failure);
             }
             log::error!("pipeline finalize failed: {e}");
+            telemetry.failed_at(Stage::Formatting, FailureCategory::StorageFailed);
             state::leave_finalizing(&state, generation);
             return;
         }
@@ -1209,7 +1243,7 @@ pub async fn retry_transcription_impl(
     let run_id = analytics.as_ref().map(|a| {
         let id = a.new_run_id();
         a.dictation_started(&id, false, false);
-        a.retry_attempted(&id, 1, "unknown");
+        a.retry_attempted(&id, 2, "user_requested");
         id
     });
     if let Ok(mut st) = lock_state(state) {
@@ -1228,6 +1262,7 @@ pub async fn retry_transcription_impl(
     let settings_store = match store::settings_snapshot(app) {
         Ok(settings) => settings,
         Err(error) => {
+            telemetry.failed_at(Stage::Preprocessing, FailureCategory::StorageFailed);
             hide_pill(app);
             return Err(anyhow::Error::msg(error));
         }
@@ -1235,6 +1270,7 @@ pub async fn retry_transcription_impl(
     let mut cfg = store::load_pipeline_config(&settings_store);
 
     if let Err(message) = validate_transcription_chain(&cfg, None) {
+        telemetry.failed_at(Stage::Preprocessing, FailureCategory::NotConfigured);
         show_error_pill(app, &message).await;
         anyhow::bail!(message);
     }
@@ -1254,6 +1290,7 @@ pub async fn retry_transcription_impl(
     let Some((raw_unorm, api_used, alternate)) =
         run_transcription(app, &capture.audio, &cfg, 0, &telemetry).await
     else {
+        telemetry.transcription_failed();
         hide_pill(app);
         anyhow::bail!("Retry transcription failed");
     };
@@ -1268,8 +1305,9 @@ pub async fn retry_transcription_impl(
         strip_trailing_hallucination(&strip_hallucinated_suffix(&raw))
     };
     let raw = crate::system::text::collapse_degenerate_word_runs(&raw);
+    telemetry.words(raw.split_whitespace().count());
     if !has_spoken_content(&raw) || is_transcription_hallucination(&raw) {
-        telemetry.failed(FailureCategory::EmptyResponse, true);
+        telemetry.discarded(FailureCategory::EmptyResponse);
         log::warn!(
             "pipeline: retry transcription had no spoken content or matched a hallucination pattern, dropping raw=\"{}\"",
             preview_text(&raw, 60)
@@ -1313,7 +1351,7 @@ pub async fn retry_transcription_impl(
     };
     telemetry.complete_stage((!cleanup_api_used.is_empty()).then_some(cleanup_api_used.as_str()));
     if !has_deliverable_cleanup(&final_text, &cfg, &cleanup_api_used) {
-        telemetry.failed(FailureCategory::EmptyResponse, true);
+        telemetry.discarded(FailureCategory::EmptyResponse);
         hide_pill(app);
         anyhow::bail!("No spoken content remained after cleanup");
     }
@@ -1346,7 +1384,11 @@ pub async fn retry_transcription_impl(
             context: capture.context,
         },
     )
-    .await?;
+    .await;
+    if result.is_err() {
+        telemetry.failed_at(Stage::Formatting, FailureCategory::StorageFailed);
+    }
+    let result = result?;
     state::note_sensitivity_success(state);
     Ok(result)
 }

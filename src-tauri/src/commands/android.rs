@@ -250,6 +250,14 @@ pub async fn android_request_permission(
             serde_json::json!({ "permission": permission }),
         )
         .await?;
+        let (key, kind) = match permission {
+            AndroidPermission::Microphone => ("microphone", "microphone"),
+            AndroidPermission::AccessibilityService => ("accessibility_service", "accessibility"),
+            AndroidPermission::BatteryExemption => ("battery_exemption", "battery"),
+            AndroidPermission::Notifications => ("notifications", "notifications"),
+        };
+        let status = if snapshot[key] == "granted" { "granted" } else { "denied" };
+        crate::analytics::with(&app, |analytics| analytics.permission_event(kind, status));
         app.emit("verenu:android-permission-snapshot", snapshot)
             .map_err(|error| error.to_string())?;
         return Ok(());

@@ -524,9 +524,8 @@ pub async fn request_microphone_permission(app: tauri::AppHandle) -> Result<Stri
     }
     #[cfg(not(target_os = "macos"))]
     {
-        if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
-            analytics.permission_event("microphone", "granted");
-        }
+        // Windows and Linux have no microphone prompt to answer, so there is no
+        // permission result to report. Start failures report a missing device.
         Ok("authorized".to_string())
     }
 }
@@ -572,6 +571,13 @@ pub async fn request_microphone_permission_snapshot(
         } else {
             write_microphone_request_trace("already_decided", before, None, None);
         }
+        let status = crate::system::mac_app::microphone_permission_status();
+        crate::analytics::with(&app, |analytics| {
+            analytics.permission_event(
+                "microphone",
+                if status == crate::system::mac_app::MicrophonePermission::Authorized { "granted" } else { "denied" },
+            );
+        });
     }
     Ok(macos_permission_snapshot(provider).await)
 }

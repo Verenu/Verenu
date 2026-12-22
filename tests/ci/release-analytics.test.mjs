@@ -86,3 +86,8 @@ test('nightly release validates analytics before notes and tags, then builds the
   assert.equal(build.env.VERENU_REQUIRE_POSTHOG, '1');
   assert.deepEqual(nightly.jobs.build.strategy.matrix.include.map(entry => entry['os-name']), ['windows', 'macos', 'linux']);
 });
+
+test('the analytics document matches the allowlists in the code', () => {
+  const result = spawnSync(process.execPath, [path.join(root, 'scripts/check-analytics-contract.mjs')], { cwd: root, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+});

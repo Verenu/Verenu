@@ -277,6 +277,11 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                         }
                     } else if has_session && pipeline::promote_recording_to_handless(&state_hk) {
                         handsfree_conversion_guard.arm(Instant::now());
+                        if let Some(run_id) = pipeline::analytics_run_id(&state_hk) {
+                            crate::analytics::with(&app_hk, |analytics| {
+                                analytics.handsfree_started(&run_id);
+                            });
+                        }
                         crate::core::hotkey::set_handless_active(true);
                         pipeline::update_pill_state(&app_hk, "handsfree");
                     } else if !has_session {

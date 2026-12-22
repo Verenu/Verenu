@@ -49,11 +49,6 @@ class VerenuSecurityPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  @Command
-  fun revokeAnalytics(invoke: Invoke) {
-    synchronized(VerenuKeystore.consentLock) { VerenuAnalytics.setEnabled(false) }
-    invoke.resolve()
-  }
   companion object {
     const val TAG = "VerenuSecurity"
   }

@@ -44,7 +44,7 @@
     <div class="analytics-details">
       <div>
         <span class="detail-title">What we collect</span>
-        <span>Coarse feature usage, reliability and failure categories, settings adoption, pipeline timings, and basic app/OS metadata.</span>
+        <span>Coarse feature usage, reliability and failure categories, settings adoption, pipeline timings, setup progress, the providers you use, and basic app/OS metadata.</span>
       </div>
       <div>
         <span class="detail-title">What we never collect</span>
@@ -52,7 +52,7 @@
       </div>
       <div>
         <span class="detail-title">How identity works</span>
-        <span>Temporary random pseudonymous IDs are used for one app process and are not tied to an account or device ID.</span>
+        <span>A random ID links events from this installation. It is not tied to an account or device, and turning analytics off deletes it from this device.</span>
       </div>
     </div>
   </div>

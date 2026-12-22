@@ -883,9 +883,11 @@ pub async fn save_model_settings_if_unchanged(
     let refresh_icons = keys.iter().any(|key| crate::app_tray::setting_updates_runtime_icons(key));
     #[cfg(target_os = "windows")]
     let refresh_titlebar = keys.iter().any(|key| key == store::APPEARANCE_MODE || key == store::CUSTOM_THEME);
+    let settings_before = settings.snapshot().ok();
     run_blocking("save_model_settings_if_unchanged", move || {
         commit_model_settings(&settings, expected, values)
     }).await?;
+    crate::analytics::settings_changed(&app, settings_before);
     let db = app.state::<DbHandle>().inner().clone();
     let stamped = run_blocking("save_model_settings_stamp", move || {
         let conn = db.lock().map_err(|_| "database lock poisoned".to_string())?;
@@ -1069,7 +1071,6 @@ async fn save_setting_inner(
     let _consent = if enables_network_setting(&key, &value) {
         Some(crate::legal_consent::network_permit().await.map_err(|error| error.to_string())?)
     } else { None };
-    let analytics_enabled = if key == store::ANALYTICS_ENABLED { value.as_bool() } else { None };
     if key == store::HOTKEY {
         let keys: Vec<String> = serde_json::from_value(value).map_err(|_| "Invalid hotkey value")?;
         return match expected {
@@ -1117,6 +1118,7 @@ async fn save_setting_inner(
         None
     };
     let settings = store::settings_handle(&app)?;
+    let settings_before = settings.snapshot().ok();
     let _cache_send_guard = if disable_cleanup_cache || enable_cleanup_cache {
         Some(crate::sync::engine::cleanup_cache_send_gate().write().await)
     } else {
@@ -1209,12 +1211,10 @@ async fn save_setting_inner(
     if let Some(allowed) = local_downloads_setting {
         crate::legal_consent::set_local_downloads_allowed(allowed);
     }
-    #[cfg(desktop)]
-    if let (Some(enabled), Some(analytics)) = (analytics_enabled, app.try_state::<crate::analytics::Analytics>()) {
-        analytics.set_enabled(enabled && crate::legal_consent::require_consent().is_ok());
+    if key == store::ANALYTICS_ENABLED {
+        crate::analytics::refresh(&app);
     }
-    #[cfg(not(desktop))]
-    let _ = analytics_enabled;
+    crate::analytics::settings_changed(&app, settings_before);
     if disable_cleanup_cache || enable_cleanup_cache {
         let db = db_state(&app);
         run_blocking("set_cleanup_cache_enabled", move || {
@@ -1340,7 +1340,7 @@ fn enables_network_setting(key: &str, value: &serde_json::Value) -> bool {
 #[cfg(test)]
 #[test]
 fn network_settings_require_consent_when_enabled() {
-    assert_eq!(read_all_settings(&store::SettingsSnapshot::from_pairs([])).analytics_enabled, Some(false));
+    assert_eq!(read_all_settings(&store::SettingsSnapshot::from_pairs([])).analytics_enabled, Some(true));
     for key in [store::ANALYTICS_ENABLED, store::SYNC_ENABLED, store::SYNC_MUTING_ENABLED, store::VERENU_SERVICE_CHECKS_ENABLED, store::MODEL_DETAILS_ONLINE, store::LOCAL_MODEL_DOWNLOADS_ENABLED, store::BETA_UPDATES_ENABLED, store::DUAL_TRANSCRIPTION_ENABLED, store::CLEANUP_ENABLED] {
         assert!(enables_network_setting(key, &serde_json::json!(true)));
         assert!(!enables_network_setting(key, &serde_json::json!(false)));
@@ -1465,7 +1465,7 @@ macro_rules! all_settings {
 
 macro_rules! snapshot_value {
     ($s:ident, bool_val, $key:path) => { $s.get($key).and_then(serde_json::Value::as_bool) };
-    ($s:ident, bool_default_off, $key:path) => { Some($s.get($key).and_then(serde_json::Value::as_bool).unwrap_or(false)) };
+    ($s:ident, bool_default_on, $key:path) => { Some($s.get($key).and_then(serde_json::Value::as_bool).unwrap_or(true)) };
     ($s:ident, str_val, $key:path) => { $s.get($key).and_then(|v| v.as_str().map(String::from)) };
     ($s:ident, f64_val, $key:path) => { $s.get($key).and_then(serde_json::Value::as_f64) };
     ($s:ident, u64_val, $key:path) => { $s.get($key).and_then(serde_json::Value::as_u64) };
@@ -1526,7 +1526,7 @@ all_settings! {
     setup_progress = json_val(store::SETUP_PROGRESS),
     autostart_enabled = bool_val(store::AUTOSTART_ENABLED),
     auto_learn_enabled = bool_val(store::AUTO_LEARN_ENABLED),
-    analytics_enabled = bool_default_off(store::ANALYTICS_ENABLED),
+    analytics_enabled = bool_default_on(store::ANALYTICS_ENABLED),
     force_setup_on_launch = bool_val(store::FORCE_SETUP_ON_LAUNCH),
     contextual_caps_enabled = bool_val(store::CONTEXTUAL_CAPS),
     auto_spacing_enabled = bool_val(store::AUTO_SPACING),

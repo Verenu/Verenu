@@ -158,6 +158,9 @@ pub(super) async fn guard_cleanup_refusal(
         "pipeline: cleanup output looks like a refusal, leaked model internals, or fabricated content, retrying once with hardened prompt provider={provider_id} model={model}"
     );
 
+    if let Some(telemetry) = telemetry {
+        telemetry.retry(2, "output_rejected");
+    }
     let retried = if provider_id == store::LOCAL {
         run_local_cleanup_request(
             app,
@@ -252,7 +255,13 @@ async fn run_cleanup_provider_chain(
         .into_iter()
         .enumerate()
     {
+        let skipped = |category| {
+            if let Some(telemetry) = telemetry {
+                telemetry.provider_skipped(Stage::Cleanup, &provider_id, &model, category);
+            }
+        };
         if !candidate_available_offline(&provider_id, offline) {
+            skipped(FailureCategory::Network);
             continue;
         }
         if !crate::api::cleanup::chain_entry_supports_cleanup(
@@ -265,11 +274,13 @@ async fn run_cleanup_provider_chain(
                 provider_id,
                 model
             );
+            skipped(FailureCategory::RequestRejected);
             continue;
         }
         let is_local = provider_id == store::LOCAL;
         let is_apple = provider_id == store::APPLE_INTELLIGENCE;
         if !cfg.provider_has_auth(&provider_id) && !is_local && !is_apple {
+            skipped(FailureCategory::NotConfigured);
             continue;
         }
         let key = cfg.key_for_request(&provider_id);
@@ -370,10 +381,21 @@ async fn run_cleanup_provider_chain(
                     );
                 }
                 Ok(_) => {
+                    if let Some(telemetry) = telemetry {
+                        telemetry.provider_unusable(
+                            Stage::Cleanup,
+                            &provider_id,
+                            &model,
+                            FailureCategory::EmptyResponse,
+                        );
+                    }
                     last_cleanup_err = None;
                     break;
                 }
                 Err(e) => {
+                    if let Some(telemetry) = telemetry {
+                        telemetry.provider_failed(Stage::Cleanup, &provider_id, &model, &e);
+                    }
                     let retryable =
                         crate::api::is_retryable_provider_error(&e) || is_cleanup_soft_timeout(&e);
                     log::warn!(
@@ -528,6 +550,9 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
     let snippet_expansions = if pure_expansion.is_some() { 1 } else {
         db_snippets.iter().map(|snippet| snippet.use_count).sum::<i64>() - initial_snippet_uses
     };
+    if let (true, Some(telemetry)) = (basic_active, telemetry) {
+        telemetry.cleanup_ran();
+    }
     if cfg.cleanup_intensity == "rules" || (commands_active && expanded.trim().is_empty()) {
         return Ok((expanded, dict_entries, String::new(), String::new(), String::new(), snippet_expansions));
     }
@@ -668,6 +693,9 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
                 alternate.map(|candidate| candidate.text.as_str()),
             ) {
                 record_lookup(true);
+                if let Some(telemetry) = telemetry {
+                    telemetry.cleanup_cached();
+                }
                 return Ok((overridden, dict_entries, cache_key, result_hash, String::new(), snippet_expansions));
             }
             record_lookup(false);
@@ -682,6 +710,9 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
             cache_key.len()
         );
         let provider_started = std::time::Instant::now();
+        if let Some(telemetry) = telemetry {
+            telemetry.cleanup_ran();
+        }
         let (cleanup_res, last_cleanup_err, saw_soft_timeout) = run_cleanup_provider_chain(
             &expanded,
             alternate.map(|candidate| candidate.text.as_str()),
@@ -742,6 +773,14 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
         }
         if guarded.is_none() {
             if let Some(telemetry) = telemetry {
+                if let Some((provider, model)) = cleanup_api_used.split_once('/') {
+                    telemetry.provider_unusable(
+                        Stage::Cleanup,
+                        provider,
+                        model,
+                        FailureCategory::OutputRejected,
+                    );
+                }
                 telemetry.cleanup_unavailable();
             }
         }

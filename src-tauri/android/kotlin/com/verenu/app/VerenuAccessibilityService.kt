@@ -143,9 +143,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     @Volatile private var lastInsertedPackage = ""
     @Volatile private var lastInsertionAckAttemptMs = 0L
     @Volatile private var transientShownAtMs = 0L
-    @Volatile private var currentRunId = ""
-    @Volatile private var recordingStartedAtMs = 0L
-    @Volatile private var lastPipelineStage = ""
     @Volatile private var lastBackendLaunchMs = 0L
     private var overlayParams: WindowManager.LayoutParams? = null
     private var overlayMoveAnimator: ValueAnimator? = null
@@ -1330,7 +1327,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             mainHandler.post {
                 cancelRequestInFlight = false
                 if (resp?.optBoolean("ok") == true) {
-                    VerenuAnalytics.dictationCancelled(currentRunId)
                     stopDictationService()
                     setOverlayState(VerenuOverlayView.State.CANCELLED)
                 } else {
@@ -1343,24 +1339,20 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     override fun onPillRetry() {
         when (errorAction) {
             ErrorAction.RETRY_START -> {
-                VerenuAnalytics.retryAttempted(currentRunId, "start")
                 setOverlayState(VerenuOverlayView.State.IDLE)
                 startDictation()
                 return
             }
             ErrorAction.RETRY_STOP -> {
-                VerenuAnalytics.retryAttempted(currentRunId, "stop")
                 setOverlayState(VerenuOverlayView.State.RECORDING)
                 stopDictation()
                 return
             }
             ErrorAction.RETRY_CANCEL -> {
-                VerenuAnalytics.retryAttempted(currentRunId, "cancel")
                 requestCancel()
                 return
             }
             ErrorAction.RETRY_INSERTION -> {
-                VerenuAnalytics.retryAttempted(currentRunId, "insertion")
                 lastInsertAttemptMs = 0L
                 setOverlayState(VerenuOverlayView.State.INSERTING)
                 return
@@ -1377,7 +1369,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             return
         }
         handler.post {
-            VerenuAnalytics.retryAttempted(currentRunId, "transcription")
             val resp = try {
                 bridge.retryTranscription()
             } catch (e: Exception) {
@@ -1510,6 +1501,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 return@post
             }
             if (!startDictationService()) {
+                bridge.reportServiceFailure()
                 mainHandler.post {
                     holdRelease.startFinished(recording = false)
                     showOverlayError("Could not start the microphone", ErrorAction.RETRY_START)
@@ -1524,14 +1516,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             }
             mainHandler.post {
                 if (resp?.optBoolean("ok") == true) {
-                    currentRunId = VerenuAnalytics.newRunId()
-                    recordingStartedAtMs = System.currentTimeMillis()
-                    lastPipelineStage = "recording"
-                    VerenuAnalytics.dictationStarted(
-                        currentRunId,
-                        setText,
-                        resp.optJSONObject("analyticsSettings"),
-                    )
                     setOverlayState(VerenuOverlayView.State.RECORDING)
                     if (holdRelease.startFinished(recording = true)) stopDictation()
                 } else {
@@ -1561,11 +1545,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             mainHandler.post {
                 stopRequestInFlight = false
                 if (resp?.optBoolean("ok") == true) {
-                    VerenuAnalytics.recordingFinished(
-                        currentRunId,
-                        System.currentTimeMillis() - recordingStartedAtMs,
-                    )
-                    VerenuAnalytics.dictationStopped(currentRunId)
                     stopDictationService()
                     setOverlayState(VerenuOverlayView.State.TRANSCRIBING)
                 } else {
@@ -1792,7 +1771,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     }
 
     private fun onBridgeState(snapshot: BridgeStateSnapshot) {
-        VerenuAnalytics.setEnabled(snapshot.analyticsEnabled)
         applyPlacementSettings(snapshot)
         if (snapshot.keystorePending) {
             try {
@@ -1814,7 +1792,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
         val bridgeError = snapshot.lastError
         if (bridgeError != null && isDictationActive() && bridgeError.ageMs < 120_000L) {
-            VerenuAnalytics.pipelineFailed(currentRunId, bridgeError.message, snapshot.pillStage)
             stopDictationService()
             mainHandler.post {
                 showOverlayError(bridgeError.message)
@@ -1823,10 +1800,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
 
         if (isDictationActive()) {
-            if (snapshot.pillStage != lastPipelineStage) {
-                lastPipelineStage = snapshot.pillStage
-                VerenuAnalytics.pipelineStageStarted(currentRunId, snapshot.pillStage)
-            }
             when (snapshot.pillStage) {
                 "cleaning" -> if (overlayState == VerenuOverlayView.State.TRANSCRIBING) {
                     setOverlayState(VerenuOverlayView.State.CLEANING)
@@ -1892,7 +1865,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         if (node != null && insertionTargetAvailable(node)) {
             lastInsertAttemptMs = now
             val insertedPackage = node.packageName?.toString().orEmpty()
-            VerenuAnalytics.insertionAttempted(currentRunId)
             val (strategy, ok) = try {
                 performInsertion(node, budget, current.seq, current.text)
             } catch (e: Exception) {
@@ -1912,14 +1884,9 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 if (blockedPassword) "password_field" else if (lengthLimited) "field_limit" else null,
                 insertedPackage,
                 discard = blockedPassword || manualCopy,
+                copied = manualCopy,
             )
             if (ok || manualCopy) {
-                VerenuAnalytics.dictationInserted(
-                    currentRunId,
-                    if (ok) strategy else "clipboard_fallback",
-                    current.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() },
-                )
-                if (!ok && manualCopy) VerenuAnalytics.fallbackUsed(currentRunId, "manual_copy")
                 lastInsertedSeq = current.seq
                 lastInsertedStrategy = if (ok) strategy else "clipboard_fallback"
                 lastInsertedPackage = insertedPackage
@@ -1937,7 +1904,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                     }
                 }
             } else if (ack?.optBoolean("ok") == true || !ok) {
-                VerenuAnalytics.pipelineFailed(currentRunId, "insertion failed", "inserting")
                 stopDictationService()
                 if (blockedPassword) {
                     mainHandler.post {
@@ -1970,12 +1936,12 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 if (waitedMs >= INSERT_GIVE_UP_MS) "expired" else "no_target",
                 foregroundPackage,
                 discard = true,
+                copied = copied,
             )
             lastInsertedSeq = current.seq
             lastInsertedStrategy = "clipboard_fallback"
             lastInsertedPackage = foregroundPackage
             stopDictationService()
-            VerenuAnalytics.pipelineFailed(currentRunId, "no insertion target", "inserting")
             mainHandler.post {
                 showOverlayError(
                     if (copied) "No text field — copied instead" else "No text field to paste into",

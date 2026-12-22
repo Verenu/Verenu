@@ -225,6 +225,12 @@ pub(super) async fn finalize_pipeline_completion(
     let inject_stage = std::time::Instant::now();
     if let Some(telemetry) = ctx.telemetry {
         telemetry.insertion_attempted();
+        if ctx.cfg.contextual_formatting_enabled && !ctx.event_only {
+            telemetry.feature("contextual_formatting");
+        }
+        if ctx.cfg.auto_learn_enabled && !ctx.event_only {
+            telemetry.feature("auto_learn");
+        }
     }
     let protected_initial_case =
         dictionary_protects_initial_case(&delivered_text, ctx.dict_entries)
@@ -260,7 +266,7 @@ pub(super) async fn finalize_pipeline_completion(
         if let Err(e) = injection::copy_to_clipboard(&delivered_text).await {
             log::warn!("pipeline: clipboard fallback write failed: {e}");
             if let Some(telemetry) = ctx.telemetry {
-                telemetry.failed(FailureCategory::InsertionFailed, false);
+                telemetry.failed(FailureCategory::InsertionFailed);
             }
         }
         show_copied_pill(app, "Text copied — press Ctrl+V to paste");
@@ -331,8 +337,11 @@ pub(super) async fn finalize_pipeline_completion(
     let injected_text = injected.text;
     let history_log = if let Some(telemetry) = ctx.telemetry {
         match injected.case_decision {
-            "inject_failed" => telemetry.failed(FailureCategory::InsertionFailed, false),
-            "android_accessibility_handoff" => {}
+            "inject_failed" => telemetry.failed(FailureCategory::InsertionFailed),
+            #[cfg(target_os = "android")]
+            "android_accessibility_handoff" => {
+                telemetry.handed_off(entry.words);
+            }
             "clipboard_fallback" => telemetry.delivered("clipboard_fallback", entry.words),
             _ => telemetry.delivered(
                 if ctx.event_only {

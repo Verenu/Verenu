@@ -226,6 +226,7 @@ impl LocalLlmManager {
                     .await;
 
                     if !was_cancelled {
+                        crate::analytics::local_model_failed(&app_handle, err);
                         let _ = app_handle.emit(
                             "verenu:error",
                             format!(
@@ -312,6 +313,7 @@ impl LocalLlmManager {
                     .await;
 
                     if !was_cancelled {
+                        crate::analytics::local_model_failed(&app_handle, err);
                         let _ = app_handle.emit(
                             "verenu:error",
                             format!(

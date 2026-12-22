@@ -316,17 +316,18 @@ These are plain GET requests with no request body. They never include your dicta
 ### Optional desktop and Android product analytics
 
 Product analytics requires a configured PostHog ingestion token and host.
-Desktop builds use the shared Rust transport; Android uses its native SDK
-boundary. It is enabled by default in configured builds and can be disabled
-during onboarding or in Settings -> Privacy.
+Every platform uses the same Rust code. Analytics turns on when you accept the
+terms and can be turned off during onboarding or in Settings -> Privacy. Nothing
+is sent before you accept.
 
 Analytics sends approved usage events, safe settings summaries, and sanitized
-failure reports. It uses a persisted random installation ID, a fresh process
-session ID, and per-dictation run IDs. The installation ID allows cross-launch
+failure reports, with the app version, platform, and major OS version. It uses a
+persisted random installation ID, session IDs, and per-dictation run IDs. The installation ID allows cross-launch
 usage measurement. These IDs are not derived from accounts, hardware, pairing
-identity, or user content. Opt-out deletes the installation identity and stops
-new events; re-enabling creates a new identity. Previously queued Android
-events may remain in its offline queue.
+identity, or user content. Unsent events wait in `analytics_queue.jsonl` in the
+app-data folder. Opt-out deletes the installation identity and unsent events and
+stops new ones; re-enabling creates a new identity. Events that PostHog already
+received stay there under the old random ID, including after "Delete my data".
 
 Dictated audio and text, prompts, clipboard contents, history, vocabulary,
 snippets, app/window contents, URLs, credentials, microphone names, and raw
@@ -374,7 +375,7 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Export data | backup file on local disk | nothing unless you share the file yourself |
 | Logs export | log file on local disk | nothing unless you share the file yourself |
 | Optional agent control | settings, Contexts, and explicitly requested history stay in the local app and local caller; the failure journal is opt-in and metadata-only | local loopback only, except when its prompt-test operation calls the configured AI provider |
-| Optional desktop/Android product analytics | random installation identity, first-seen version, milestone state, and local queues | approved events with random installation/session/run IDs and sanitized failure reports; see [contract](ANALYTICS.md) |
+| Optional desktop/Android product analytics | random installation identity, first-seen version, last-run version, milestone state, and unsent events | approved events with random installation/session/run IDs and sanitized failure reports; see [contract](ANALYTICS.md) |
 
 ## If You Change Privacy Behavior
 

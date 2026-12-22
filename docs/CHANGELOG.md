@@ -4,6 +4,10 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Product analytics now turns on when you accept the terms, as setup and Settings > Privacy already said. A choice to turn it off is kept, and nothing is sent before you accept. Turning it off deletes the local analytics ID and any unsent events.
+- On Android, analytics no longer uses a separate PostHog SDK, which contacted PostHog before you accepted, kept its own ID, and could send queued events after you opted out. Android now uses the same code and rules as desktop, and old SDK data is removed on update.
+- Analytics now records why a dictation failed and which provider failed, separates failed cleanup from a clean result, counts short, quiet, and silent recordings as discarded instead of failed, and reports skipped setup steps and settings correctly. Events are kept on disk while offline and sent in order. See the [analytics contract](ANALYTICS.md) for the full list.
+- "Delete my data" and the setup page now describe the analytics ID correctly, and say that events already sent are not deleted.
 - Updated serde_json and spake2 (now on curve25519-dalek 5.1) to address four security advisories, and replaced yanked serde, pin-project-lite, clipboard-win, and yoke-derive releases. Pairing with T3 is unchanged: the new spake2 produces the same shared key as the old one in both directions.
 - On Android, a drag that lands while Verenu briefly cannot find the keyboard's mic key no longer moves a pill that is set to cover it. Before this, the pill could be saved at a screen position and stop covering the mic until you changed the setting back.
 - On Android, "Cover the keyboard's mic button" works again when the pill position is set to a screen position. The pill now covers the mic whenever the keyboard has one, and the saved position is only used for keyboards without a mic key, as the setting describes. Phones that already saved a screen position by accident cover the mic again after updating, with no setting to change.

@@ -38,9 +38,10 @@ pub(super) async fn stop_and_capture_audio(
     app: &AppHandle,
     mut session: audio::RecordingSession,
     exclusive_mic_session_id: Option<u64>,
-) -> Option<StoppedCapture> {
+) -> Result<StoppedCapture, FailureCategory> {
     let nvidia_reuse = session.nvidia_reuse;
     let realtime_reuse = session.realtime_reuse.take();
+    let held_ms = session.started_at.elapsed().as_millis() as u64;
     let stop_result = tokio::task::spawn_blocking(move || {
         let _mic_release = ExclusiveMicReleaseGuard(exclusive_mic_session_id);
         session.stop()
@@ -61,12 +62,12 @@ pub(super) async fn stop_and_capture_audio(
         Ok(Err(e)) => {
             log::error!("audio stop: {e}");
             hide_pill(app);
-            return None;
+            return Err(stop_failure(&e, held_ms));
         }
         Err(e) => {
             log::error!("audio stop task panicked: {e}");
             hide_pill(app);
-            return None;
+            return Err(FailureCategory::Internal);
         }
     };
     match termination {
@@ -88,7 +89,7 @@ pub(super) async fn stop_and_capture_audio(
             )
             .await;
             super::failover::abandon_live();
-            return None;
+            return Err(FailureCategory::AudioTooLong);
         }
         audio::RecordingTermination::DroppedSamples => {
             log::warn!("pipeline: rejected recording because audio samples were dropped");
@@ -97,14 +98,14 @@ pub(super) async fn stop_and_capture_audio(
                 "Recording was interrupted because audio fell behind and samples were dropped. Please try again.",
             )
             .await;
-            return None;
+            return Err(FailureCategory::CaptureFailed);
         }
         audio::RecordingTermination::RecoveryWriteFailed => {
             log::warn!("pipeline: recovery recording could not be kept durable");
             disable_recovery_after_write_failure(app);
         }
     }
-    Some(StoppedCapture {
+    Ok(StoppedCapture {
         nvidia_reuse,
         realtime_reuse,
         audio: CapturedAudio::from_samples(samples_16k, sample_rate, duration_ms),
@@ -138,6 +139,27 @@ pub(super) fn validate_captured_audio(
         return false;
     }
     true
+}
+
+/// A tap that ends before the microphone delivers a sample is a short recording,
+/// not a broken microphone.
+pub(super) fn stop_failure(error: &anyhow::Error, held_ms: u64) -> FailureCategory {
+    if error.is::<audio::NoAudioCaptured>() && held_ms < MIN_RECORDING_MS {
+        FailureCategory::AudioTooShort
+    } else {
+        FailureCategory::CaptureFailed
+    }
+}
+
+/// Why the length and volume gate turned a recording away.
+pub(super) fn gate_rejection(duration_ms: u64, rms: f32) -> FailureCategory {
+    if duration_ms < MIN_RECORDING_MS {
+        FailureCategory::AudioTooShort
+    } else if rms == 0.0 {
+        FailureCategory::AudioEmpty
+    } else {
+        FailureCategory::AudioTooQuiet
+    }
 }
 
 pub(super) fn passes_speech_gate(
@@ -176,19 +198,19 @@ pub(super) async fn open_config_and_context(
     app: &AppHandle,
     process_name: &str,
     context: Option<&db::Context>,
-) -> Option<(store::PipelineConfig, String)> {
+) -> Result<(store::PipelineConfig, String), FailureCategory> {
     let settings_store = match store::settings_snapshot(app) {
         Ok(s) => s,
         Err(e) => {
             log::error!("store: {e}");
             hide_pill(app);
-            return None;
+            return Err(FailureCategory::StorageFailed);
         }
     };
     let mut cfg = store::load_pipeline_config(&settings_store);
     if let Err(message) = validate_transcription_chain(&cfg, None) {
         show_error_pill(app, &message).await;
-        return None;
+        return Err(FailureCategory::NotConfigured);
     }
     let mapping = resolve_app_mapping(Some(&settings_store), process_name);
     let everywhere_context = db::query_context(app.state::<DbHandle>().inner(), db::EVERYWHERE_CONTEXT_ID).ok();
@@ -204,7 +226,7 @@ pub(super) async fn open_config_and_context(
         cfg.cleanup_intensity,
         cfg.default_tone,
     );
-    Some((cfg, profile))
+    Ok((cfg, profile))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -352,6 +374,7 @@ pub(super) async fn run_transcription(
     let primary_text =
         prepare_transcript_text(&raw, alternate_result.is_some(), corroborated_candidate);
     if primary_text.is_empty() {
+        telemetry.discarded(FailureCategory::EmptyResponse);
         show_error_pill(
             app,
             "Nothing transcribed - please try speaking more clearly",
@@ -410,8 +433,9 @@ async fn run_dual_transcription_candidates(
     let mut offline = crate::system::connectivity::recently_confirmed_offline();
     loop {
         while next_index < chain.len() && successes.len() + in_flight.len() < 2 {
-            let (provider, _) = &chain[next_index];
+            let (provider, model) = &chain[next_index];
             if !candidate_available_offline(provider, offline) {
+                telemetry.provider_skipped(Stage::Transcription, provider, model, FailureCategory::Network);
                 next_index += 1;
                 continue;
             }
@@ -453,6 +477,7 @@ async fn run_dual_transcription_candidates(
                 }
             }
             Ok((index, provider, model, Ok(_))) => {
+                telemetry.provider_unusable(Stage::Transcription, &provider, &model, FailureCategory::EmptyResponse);
                 log::warn!(
                     "pipeline: dual transcription candidate empty index={} provider={} model={}",
                     index,
@@ -461,6 +486,7 @@ async fn run_dual_transcription_candidates(
                 );
             }
             Ok((index, provider, model, Err(error))) => {
+                telemetry.provider_failed(Stage::Transcription, &provider, &model, &error);
                 log::warn!(
                     "pipeline: dual transcription candidate failed index={} provider={} model={} error={}",
                     index,
@@ -614,6 +640,7 @@ async fn run_primary_transcription_chain(
             .enumerate()
     {
         if !candidate_available_offline(&provider_id, offline) {
+            telemetry.provider_skipped(Stage::Transcription, &provider_id, &model, FailureCategory::Network);
             continue;
         }
         let key = cfg.key_for_request(&provider_id);
@@ -645,8 +672,14 @@ async fn run_primary_transcription_chain(
                 );
                 return Ok((raw, provider_id, model));
             }
-            Ok(_) => {}
+            Ok(_) => telemetry.provider_unusable(
+                Stage::Transcription,
+                &provider_id,
+                &model,
+                FailureCategory::EmptyResponse,
+            ),
             Err(e) => {
+                telemetry.provider_failed(Stage::Transcription, &provider_id, &model, &e);
                 let retryable = crate::api::is_retryable_provider_error(&e);
                 if provider_id != store::LOCAL
                     && (crate::api::is_connectivity_error(&e) || e.to_string().contains("timeout"))

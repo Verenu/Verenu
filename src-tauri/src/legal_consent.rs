@@ -210,8 +210,7 @@ async fn skip_legal_locked(app: AppHandle) -> Result<ConsentState, String> {
         (SYNC_PENDING, serde_json::json!(false)),
         (EVER_ACCEPTED, serde_json::json!(ever_accepted)),
     ])?;
-    #[cfg(target_os = "android")]
-    crate::android::security_plugin::revoke_analytics(&app).await?;
+    crate::analytics::refresh(&app);
     {
         use tauri::Manager;
         if let Some(manager) = app.try_state::<crate::local_llm::LocalLlmManager>() {
@@ -232,13 +231,6 @@ async fn skip_legal_locked(app: AppHandle) -> Result<ConsentState, String> {
             sync.cancel_pairing().await.map_err(|error| error.to_string())?;
             sync.suspend_discovery().await.map_err(|error| error.to_string())?;
             sync.wait_for_sessions_to_stop().await.map_err(|error| error.to_string())?;
-        }
-    }
-    #[cfg(desktop)]
-    {
-        use tauri::Manager;
-        if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
-            analytics.set_enabled(false);
         }
     }
     get_consent_state(app).await
@@ -415,18 +407,7 @@ pub(crate) async fn accept_legal(app: AppHandle, terms_version: String, privacy_
             if let Err(error) = sync.resume_discovery().await { log::warn!("sync: discovery resume failed: {error}"); }
         }
     }
-    #[cfg(desktop)]
-    {
-        use tauri::Manager;
-        if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
-            analytics.set_enabled(
-                settings
-                    .get(crate::data::store::ANALYTICS_ENABLED)
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-            );
-        }
-    }
+    crate::analytics::refresh(&app);
     get_consent_state(app).await
 }
 
@@ -619,8 +600,53 @@ pub(crate) fn permits_network(settings: &SettingsSnapshot) -> bool {
             .unwrap_or(false)
 }
 
+/// Analytics is on once the current terms are accepted, unless the user turned
+/// it off. Skipping the terms counts as turning it off.
+pub(crate) fn analytics_state(settings: &SettingsSnapshot) -> crate::analytics::AnalyticsState {
+    use crate::analytics::AnalyticsState;
+    let flag = |key: &str| settings.get(key).and_then(|value| value.as_bool());
+    if flag(crate::data::store::ANALYTICS_ENABLED) == Some(false)
+        || flag(SKIPPED) == Some(true)
+        || flag(DELETE_PENDING) == Some(true)
+    {
+        AnalyticsState::OptedOut
+    } else if permits_network(settings) {
+        AnalyticsState::Enabled
+    } else {
+        AnalyticsState::Paused
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn analytics_turns_on_with_acceptance_and_respects_an_explicit_choice() {
+        use crate::analytics::AnalyticsState;
+        let accepted = [
+            (ACCEPTED_TERMS, json!(TERMS_VERSION)),
+            (ACCEPTED_PRIVACY, json!(PRIVACY_VERSION)),
+        ];
+        let state = |values: &[(&str, serde_json::Value)]| {
+            analytics_state(&SettingsSnapshot::from_pairs(
+                values.iter().map(|(key, value)| ((*key).to_owned(), value.clone())),
+            ))
+        };
+        let with = |key: &'static str, value: serde_json::Value| {
+            let mut values = accepted.to_vec();
+            values.push((key, value));
+            state(&values)
+        };
+        assert_eq!(state(&[]), AnalyticsState::Paused);
+        assert_eq!(state(&[(crate::data::store::ANALYTICS_ENABLED, json!(true))]), AnalyticsState::Paused);
+        assert_eq!(state(&accepted), AnalyticsState::Enabled);
+        assert_eq!(with(crate::data::store::ANALYTICS_ENABLED, json!(true)), AnalyticsState::Enabled);
+        assert_eq!(with(crate::data::store::ANALYTICS_ENABLED, json!(false)), AnalyticsState::OptedOut);
+        assert_eq!(with(SKIPPED, json!(true)), AnalyticsState::OptedOut);
+        assert_eq!(with(DELETE_PENDING, json!(true)), AnalyticsState::OptedOut);
+        // New terms pause analytics without throwing the identity away.
+        assert_eq!(with(ACCEPTED_TERMS, json!("2020-01-01")), AnalyticsState::Paused);
+    }
+
     #[test]
     fn local_download_toggle_blocks_downloads_even_with_consent() {
         enable_test_consent();

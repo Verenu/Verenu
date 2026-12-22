@@ -498,7 +498,20 @@ pub struct RecordingSession {
     pub active: Arc<AtomicBool>,
     pub speech_detected: Arc<AtomicBool>,
     pub stream_error: Arc<AtomicBool>,
+    pub(crate) started_at: std::time::Instant,
 }
+
+/// The microphone delivered no samples before the recording stopped.
+#[derive(Debug)]
+pub(crate) struct NoAudioCaptured;
+
+impl std::fmt::Display for NoAudioCaptured {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("No audio captured")
+    }
+}
+
+impl std::error::Error for NoAudioCaptured {}
 
 pub struct RecordingResult {
     pub samples_16k: Vec<f32>,
@@ -670,6 +683,7 @@ impl RecordingSession {
             active: Arc::new(AtomicBool::new(true)),
             speech_detected: Arc::new(AtomicBool::new(false)),
             stream_error: Arc::new(AtomicBool::new(false)),
+            started_at: std::time::Instant::now(),
         }
     }
 
@@ -1113,7 +1127,7 @@ impl RecordingSession {
             };
             let result =
                 if samples_16k.is_empty() && termination != RecordingTermination::StreamError {
-                    Err(anyhow::anyhow!("No audio captured"))
+                    Err(NoAudioCaptured.into())
                 } else {
                     Ok(RecordingResult {
                         samples_16k,
@@ -1146,6 +1160,7 @@ impl RecordingSession {
             active,
             speech_detected,
             stream_error,
+            started_at: std::time::Instant::now(),
         })
     }
 

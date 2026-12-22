@@ -72,29 +72,19 @@ pub async fn sync_start_pairing(app: AppHandle, device_uuid: String) -> Result<S
         .start_pairing(device_uuid)
         .await
         .map_err(|e| e.to_string());
-    if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
-        analytics.sync_event(
-            "sync_flow",
-            if result.is_ok() {
-                "pairing_started"
-            } else {
-                "pairing_failed"
-            },
-        );
-        if result.is_err() {
-            analytics.capture_sanitized_exception(crate::analytics::ErrorReport {
-                domain: crate::analytics::ErrorDomain::Sync,
-                code: "sync_transport_failed",
-                stage: Some(crate::analytics::Stage::Sync),
-                severity: crate::analytics::ErrorSeverity::Warning,
-                handled: true,
-                recovered: false,
-                recovery_method: None,
-                run_id: None,
-                callsite: "sync_command",
-            });
+    crate::analytics::with(&app, |analytics| {
+        if result.is_ok() {
+            analytics.sync_event("sync_flow", "pairing_started", "manual");
+        } else {
+            analytics.sync_event("sync_flow", "pairing_failed", "manual");
+            analytics.capture_failure(
+                crate::analytics::ErrorDomain::Sync,
+                "sync_transport_failed",
+                crate::analytics::FailureCategory::Internal,
+                "sync_command",
+            );
         }
-    }
+    });
     result
 }
 
@@ -130,42 +120,10 @@ pub async fn sync_remove_device(app: AppHandle, device_uuid: String) -> Result<(
 #[tauri::command]
 pub async fn sync_now(app: AppHandle, device_uuid: Option<String>) -> Result<(), String> {
     crate::legal_consent::require_consent().map_err(|e| e.to_string())?;
-    let sync_manager = manager(&app)?;
-    if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
-        analytics.sync_event("sync_started", "started");
-    }
-    let result = sync_manager
+    manager(&app)?
         .sync_now(device_uuid)
         .await
-        .map_err(|e| e.to_string());
-    if let Some(analytics) = app.try_state::<crate::analytics::Analytics>() {
-        analytics.sync_event(
-            if result.is_ok() {
-                "sync_completed"
-            } else {
-                "sync_failed"
-            },
-            if result.is_ok() {
-                "completed"
-            } else {
-                "failed"
-            },
-        );
-        if result.is_err() {
-            analytics.capture_sanitized_exception(crate::analytics::ErrorReport {
-                domain: crate::analytics::ErrorDomain::Sync,
-                code: "sync_transport_failed",
-                stage: Some(crate::analytics::Stage::Sync),
-                severity: crate::analytics::ErrorSeverity::Error,
-                handled: true,
-                recovered: false,
-                recovery_method: None,
-                run_id: None,
-                callsite: "sync_command",
-            });
-        }
-    }
-    result
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
