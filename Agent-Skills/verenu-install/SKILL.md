@@ -33,3 +33,6 @@ not rely on the script's terminal prompts.
 
 Follow the control skill's grant and verification instructions for the user's
 actual request. Saving a skill does not enable agent access to Verenu.
+After saving on Linux or macOS, ask whether the user also wants to give this
+agent long-term access so it does not have to ask each time. Request it only if
+they agree, using the saved copy as its instructions describe.

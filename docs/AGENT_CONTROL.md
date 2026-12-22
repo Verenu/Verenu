@@ -16,9 +16,22 @@ Start Verenu normally. The agent creates a private session directory, sets
 `VERENU_AGENT_GRANT_FILE` to a new file there, and runs the CLI `connect`
 command. The CLI returns a code; compare it with the request in Verenu before
 approving. The agent runs `status` after approval and uses the same grant file
-for later commands. Grants expire after one hour or when Verenu closes. Revoke
+for later commands. Temporary grants expire after one hour or when Verenu closes. Revoke
 all agents from Settings > Privacy, or use `disconnect` for the current agent.
 The grant file is private: do not print its contents or send it in chat.
+
+In the approval dialog, **Allow selected** grants the switched-on permissions.
+**Allow all** grants every listed permission in one step, including credentials,
+deletion, and provider tests that may cost money.
+
+On Linux and macOS, `connect --long-term` requests access that survives restarts
+until it is revoked. Once the control skill is saved in a harness, the agent asks
+whether you want long-term access. The saved copy then keeps one grant per harness
+in `~/.verenu-agent-state/agent-grants/<harness>.json`, and later sessions reuse it
+without another approval. `VERENU_AGENT_GRANT_FILE` takes precedence when set.
+If you deny or revoke that grant, the CLI does not request another until
+`disconnect` clears it. Skills saved from an older version need
+`install-skill --permanent --harness <id> --replace` to gain this behavior.
 
 The code identifies the request, not the executable or its publisher. Approve
 only when it matches the code from the agent you intended to connect. Local
@@ -45,7 +58,7 @@ exporting them in a different terminal does not give an existing agent session
 access. Keep the variables in the invoking shell; do not print the
 token, put it in a command argument, or commit it. The approval dialog selects
 permissions for each agent, including separate transcript, credential, and
-destructive permissions. Grants expire after one hour or when Verenu closes.
+destructive permissions. Temporary grants expire after one hour or when Verenu closes.
 The explicit environment grant has all permissions. Restarting without these variables revokes
 access. Invalid configuration or an occupied port fails startup; no port fallback
 or automatic credential discovery occurs for environment grants. Ordinary launches

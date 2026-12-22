@@ -10,18 +10,34 @@ features, or recommendations for Context groups, also read
 `setup/SKILL.md` next to this file before collecting evidence or making changes.
 
 1. Locate this skill's `scripts/verenu-agent.mjs`. Run it with Node 20+ and
-   `--help`, then `describe`. If this session has no grant, create a private
-   session directory and set `VERENU_AGENT_GRANT_FILE` to a new file inside it.
+   `--help`, then `status`. A saved skill finds its own long-term grant, so if
+   `status` says `approved`, continue without asking for access again. If this
+   session has no grant, first settle temporary or long-term access as described
+   below. For temporary access, create a private session directory and set
+   `VERENU_AGENT_GRANT_FILE` to a new file inside it.
    Run `connect`, tell the user the returned code, and ask them to compare it
    with the approval prompt in Verenu. After they approve, run `status` and
    continue only if it says `approved`. Pass the same grant-file path on each
-   CLI invocation. If the request is rejected or expires, remove the grant file
-   and make a fresh request. `disconnect` revokes and removes the session grant.
-   Default to temporary access. Only when the user requests long-term access,
-   use `connect --long-term`. On Linux or macOS, create an owner-only directory
-   under `$HOME/.verenu-agent-state/agent-grants/` with `umask 077` and use a
-   purpose-specific absolute grant-file path there. The CLI checks the directory
-   and its ancestors; if it rejects them, choose a trusted private location.
+   CLI invocation. If a temporary request is rejected or expires, remove its
+   grant file and make a fresh request. Handle a saved long-term grant as
+   described below instead. `disconnect` revokes and removes the grant.
+   When this skill is saved in the current harness on Linux or macOS and has no
+   grant, ask once before connecting: "Do you want to give me long-term access
+   to Verenu, so I don't have to ask each time? It lasts until you revoke it in
+   Settings > Privacy." Also ask this right after saving the skill. If they
+   agree, run the saved copy's `connect --long-term` without setting
+   `VERENU_AGENT_GRANT_FILE`; it stores one grant for this harness and later
+   sessions reuse it. If they decline or do not answer, use temporary access
+   and do not ask again in this session. If the saved grant was denied, expired,
+   or revoked, tell the user and ask before requesting it again; `disconnect`
+   clears the old grant first. To change a saved grant's permissions, also
+   `disconnect` and reconnect.
+   When the skill is not saved, default to temporary access and use
+   `connect --long-term` only when the user requests it. In that case create an
+   owner-only directory under `$HOME/.verenu-agent-state/agent-grants/` with
+   `umask 077` and use a purpose-specific absolute grant-file path there. The CLI
+   checks the directory and its ancestors; if it rejects them, choose a trusted
+   private location.
    Record the path, never the token, for future sessions. For later authorized
    work, look for existing purpose-specific grant files under
    `$HOME/.verenu-agent-state/agent-grants/`, not in the app profile directory.

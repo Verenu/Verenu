@@ -67,6 +67,23 @@ export async function installSkill(selected, { home = os.homedir(), permanent = 
   return destinations;
 }
 
+// A saved skill keeps one long-term grant per harness, so later sessions reuse it.
+export async function savedGrantFile(env = process.env) {
+  const home = env.HOME || os.homedir();
+  const source = await fs.realpath(skillRoot);
+  for (const { id, skills } of harnesses) {
+    const installed = await fs.realpath(path.join(home, skills, 'verenu-control')).catch(() => null);
+    if (installed === source) return path.join(home, '.verenu-agent-state', 'agent-grants', `${id}.json`);
+  }
+  return null;
+}
+
+async function withGrantFile(env) {
+  if (env.VERENU_AGENT_GRANT_FILE || env.VERENU_AGENT_TOKEN || env.VERENU_AGENT_PORT) return env;
+  const saved = await savedGrantFile(env);
+  return saved && await exists(saved) ? { ...env, VERENU_AGENT_GRANT_FILE: saved } : env;
+}
+
 function sessionPaths(env) {
   if (env.VERENU_APP_DATA_DIR_OVERRIDE) return [path.join(env.VERENU_APP_DATA_DIR_OVERRIDE, 'agent-session.json')];
   const home = env.HOME || os.homedir();
@@ -114,9 +131,10 @@ async function verifyInstance(port, instance) {
   if (!response.ok || status.version !== 1 || status.instance !== instance) throw new Error('Verenu restarted; request a new agent grant.');
 }
 
-async function grant(env = process.env) {
+async function grant(baseEnv = process.env) {
+  const env = await withGrantFile(baseEnv);
   if (env.VERENU_AGENT_TOKEN || env.VERENU_AGENT_PORT) return { token: env.VERENU_AGENT_TOKEN, port: Number(env.VERENU_AGENT_PORT) };
-  if (!env.VERENU_AGENT_GRANT_FILE) throw new Error('No agent grant. Set VERENU_AGENT_GRANT_FILE to a private session path and run connect.');
+  if (!env.VERENU_AGENT_GRANT_FILE) throw new Error('No agent grant. Set VERENU_AGENT_GRANT_FILE to a private session path and run connect, or run connect --long-term from a saved skill.');
   await verifyPrivateDirectory(path.dirname(env.VERENU_AGENT_GRANT_FILE));
   const file = await fs.open(env.VERENU_AGENT_GRANT_FILE, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
@@ -142,9 +160,23 @@ async function authorizationRequest(port, endpoint, token, persistent = false) {
   return body;
 }
 
-export async function connect(env = process.env, { persistent = false } = {}) {
+export async function connect(baseEnv = process.env, { persistent = false } = {}) {
+  let env = baseEnv;
   if (persistent && process.platform === 'win32') throw new Error('Long-term grants require private file permissions and are not yet supported on Windows');
   if (env.VERENU_AGENT_TOKEN || env.VERENU_AGENT_PORT) throw new Error('Unset the environment grant before requesting an approval grant');
+  if (persistent && !env.VERENU_AGENT_GRANT_FILE) {
+    const saved = await savedGrantFile(env);
+    if (saved) {
+      env = { ...env, VERENU_AGENT_GRANT_FILE: saved };
+      if (await exists(saved)) {
+        const { token, port } = await grant(env);
+        const result = await authorizationRequest(port, 'authorization-status', token);
+        if (result.status === 'denied_or_expired') throw new Error('Saved access was denied, expired, or revoked. Ask the user before requesting it again, then run disconnect followed by connect --long-term.');
+        return result;
+      }
+      await fs.mkdir(path.dirname(saved), { recursive: true, mode: 0o700 });
+    }
+  }
   if (!env.VERENU_AGENT_GRANT_FILE) throw new Error('Set VERENU_AGENT_GRANT_FILE to a private session path first');
   if (!path.isAbsolute(env.VERENU_AGENT_GRANT_FILE)) throw new Error('Agent grant file path must be absolute');
   await verifyPrivateDirectory(path.dirname(env.VERENU_AGENT_GRANT_FILE));
@@ -211,8 +243,11 @@ Set VERENU_AGENT_GRANT_FILE to a new file in a private session directory, run co
 and give the user the returned code to compare with the prompt in Verenu. After
 approval, run status. Use the same grant-file path for every command. Access lasts
 one hour or until revoked; disconnect revokes and deletes the grant file.
-Use connect --long-term only when requested. It remains valid across restarts
-until revoked, and its grant file must stay in a private directory.
+Use connect --long-term only after the user agrees to it. It remains valid across
+restarts until revoked, and its grant file must stay in a private directory.
+When this skill is saved in a harness, connect --long-term needs no grant-file
+path. The grant is stored per harness and every later command finds it. Long-term
+access is not available on Windows.
 Never print or share the grant-file contents.
 
 For scripted launches, a shared environment grant is also supported:
@@ -241,7 +276,7 @@ Text history requires include_text:true on each history.page request. Output may
     }
     const { token, port } = await grant();
     const result = await authorizationRequest(port, command === 'status' ? 'authorization-status' : 'revoke', token);
-    if (command === 'disconnect' && process.env.VERENU_AGENT_GRANT_FILE) await fs.unlink(process.env.VERENU_AGENT_GRANT_FILE);
+    if (command === 'disconnect') await fs.unlink((await withGrantFile(process.env)).VERENU_AGENT_GRANT_FILE);
     console.log(JSON.stringify(result, null, 2)); return;
   }
   if (command === 'harnesses') { console.log(JSON.stringify(await detectedHarnesses(), null, 2)); return; }

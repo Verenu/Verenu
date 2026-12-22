@@ -53,7 +53,8 @@
   </div>
   <div class="ui-modal-foot"><div class="ui-modal-actions">
     <button bind:this={denyButton} type="button" class="btn-ghost" disabled={busy} onclick={ondeny}>Deny</button>
-    <button type="button" class="btn-primary" disabled={busy} onclick={() => onapprove(selected)}>Allow access</button>
+    <button type="button" class="btn-ghost" disabled={busy} onclick={() => onapprove(permissions.map(({ id }) => id))}>Allow all</button>
+    <button type="button" class="btn-primary" disabled={busy} onclick={() => onapprove(selected)}>Allow selected</button>
   </div></div>
 </div>
 
