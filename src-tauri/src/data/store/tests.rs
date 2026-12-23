@@ -398,7 +398,7 @@ fn setting_audit_legacy_model_keys_migrate_to_default() {
     ]);
     let cfg = load_pipeline_config(&store);
     assert_eq!(cfg.transcription_default_model, "openai/gpt-4o-transcribe");
-    assert_eq!(cfg.cleanup_default_model, "openai/gpt-4o-mini");
+    assert_eq!(cfg.cleanup_default_model, "openai/gpt-6-luna");
 }
 
 #[test]

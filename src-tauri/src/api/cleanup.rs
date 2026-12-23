@@ -694,12 +694,9 @@ fn openai_compat_model_supports_no_reasoning(provider_label: &str, model: &str) 
             || model.starts_with("grok-3-mini"));
     }
     if provider == "openai" {
-        if model.starts_with('o')
+        return !(model.starts_with('o')
             || ((model.starts_with("gpt-5") || model.starts_with("gpt-6"))
-                && !is_openai_no_reasoning_model(&model))
-        {
-            return false;
-        }
+                && !is_openai_no_reasoning_model(&model)));
     }
     true
 }
