@@ -78,12 +78,37 @@ pub fn default_cleanup_model_for(provider: &str) -> &'static str {
     match provider {
         APPLE_INTELLIGENCE => crate::api::apple_intelligence::MODEL,
         LOCAL => "gemma-4-e2b",
-        OPENAI => "gpt-4o-mini",
+        OPENAI => "gpt-6-luna",
         GOOGLE => "gemini-3.5-flash-lite",
-        OPENROUTER => "openai/gpt-4o-mini",
-        XAI => "grok-4-fast-non-reasoning",
+        OPENROUTER => "openai/gpt-6-luna",
+        XAI => "grok-4.3",
         _ => GROQ_QWEN_3_8_27B_MODEL,
     }
+}
+
+pub fn migrate_deprecated_cleanup_model_id(id: &str) -> String {
+    let migrated = migrate_deprecated_model_id(id);
+    let Some((provider, model)) = parse_model_id(&migrated) else {
+        return migrated;
+    };
+    let replacement = match (provider.as_str(), model.as_str()) {
+        (
+            OPENAI,
+            "gpt-4o"
+            | "gpt-4o-2024-08-06"
+            | "gpt-4o-2024-11-20"
+            | "gpt-4o-mini"
+            | "gpt-4o-mini-2024-07-18"
+            | "gpt-4.1"
+            | "gpt-4.1-2025-04-14"
+            | "gpt-4.1-mini"
+            | "gpt-4.1-mini-2025-04-14",
+        ) => "gpt-6-luna",
+        (GOOGLE, "gemini-3.5-flash") => "gemini-helium",
+        (XAI, "grok-4-fast-non-reasoning" | "grok-4-1-fast-non-reasoning") => "grok-4.3",
+        _ => return migrated,
+    };
+    format!("{provider}/{replacement}")
 }
 
 pub fn migrate_deprecated_model_id(id: &str) -> String {
@@ -384,12 +409,12 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
         default_transcription_model_for,
     );
 
-    let cleanup_default_model = resolve_default(
+    let cleanup_default_model = migrate_deprecated_cleanup_model_id(&resolve_default(
         &cleanup_default_from_new,
         &legacy_cleanup_model,
         &cleanup_provider,
         default_cleanup_model_for,
-    );
+    ));
 
     let transcription_fallback_models = parse_string_array(TRANSCRIPTION_FALLBACK_MODELS)
         .into_iter()
@@ -401,7 +426,7 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
         .unwrap_or(false);
     let cleanup_fallback_models = parse_string_array(CLEANUP_FALLBACK_MODELS)
         .into_iter()
-        .map(|id| migrate_deprecated_model_id(&id))
+        .map(|id| migrate_deprecated_cleanup_model_id(&id))
         .collect();
     let cleanup_prompt_override = store
         .get(CLEANUP_PROMPT_OVERRIDE)

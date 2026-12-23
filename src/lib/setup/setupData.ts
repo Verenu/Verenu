@@ -26,7 +26,7 @@ export const providers: SetupProvider[] = [
     id: 'openai',
     name: 'OpenAI',
     badge: '',
-    desc: 'gpt-4o-transcribe and gpt-4o-mini. The most polished cleanup, but it bills per use.',
+    desc: 'GPT-4o Transcribe and GPT-6 Luna, billed per use.',
   },
   {
     id: 'local',

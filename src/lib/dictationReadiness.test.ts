@@ -56,11 +56,11 @@ describe('dictation configuration readiness', () => {
       ['transcription', 'xai', 'xai/grok-voice-transcribe-2.0'],
       ['transcription', 'local', 'local/parakeet-v3'],
       ['cleanup', 'groq', 'groq/qwen/qwen3.8-27b'],
-      ['cleanup', 'openai', 'openai/gpt-4o-mini'],
+      ['cleanup', 'openai', 'openai/gpt-6-luna'],
       ['cleanup', 'google', 'google/gemini-3.5-flash-lite'],
       ['cleanup', 'assemblyai', 'assemblyai/qwen/qwen3.8-27b'],
-      ['cleanup', 'openrouter', 'openrouter/openai/gpt-4o-mini'],
-      ['cleanup', 'xai', 'xai/grok-4-fast-non-reasoning'],
+      ['cleanup', 'openrouter', 'openrouter/openai/gpt-6-luna'],
+      ['cleanup', 'xai', 'xai/grok-4.3'],
       ['cleanup', 'local', 'local/gemma-4-e2b'],
     ] as const;
     for (const [task, provider, expected] of backendDefaults) {

@@ -19,7 +19,7 @@ describe('Google provider cost estimates', () => {
       usage('gemini-3.5-flash', 'cleanup', 4_000_000, 4_000_000),
     ]);
 
-    expect(summary.rows[0].cost).toBeCloseTo(18.9, 8);
+    expect(summary.rows[0].cost).toBeCloseTo(9, 8);
     expect(summary.rows[1].cost).toBeCloseTo(2.8, 8);
   });
 
@@ -67,33 +67,47 @@ describe('Insights pricing', () => {
     expect(estimateCost([{ ...apple, task: 'transcription' }]).hasUnpriced).toBe(true);
   });
 
-  it('preserves first-match priority for duplicate and competing qualified IDs', () => {
+  it('uses the exact OpenRouter slug and preserves first-match priority for duplicates', () => {
     const rates = [' Other/Example ', ' GOOGLE/EXAMPLE ', 'vendor/example', 'google/example']
       .map((model_id, i) => ({ model_id, prompt_usd_per_token: (i + 1) / 1e6, completion_usd_per_token: 0 }));
     const priced = (model: string, task: 'cleanup' | 'transcription' = 'cleanup') =>
-      estimateCost([usage(model, task, 4_000_000)], { fetched_at: 1, rates }).rows[0].cost;
-    expect(priced(' vendor/EXAMPLE ')).toBe(2);
+      estimateCost([{ ...usage(model, task, 4_000_000), provider: 'openrouter' }], { fetched_at: 1, rates }).rows[0].cost;
+    expect(priced(' vendor/EXAMPLE ')).toBe(3);
     expect(priced('google/example')).toBe(2);
-    expect(priced('missing/example')).toBe(2);
+    expect(priced('openrouter/google/example')).toBe(2);
+    expect(priced('missing/example')).toBeNull();
     expect(estimateCost([{ ...usage('example', 'cleanup', 4_000_000), provider: 'groq' }],
-      { fetched_at: 1, rates }).rows[0].cost).toBe(1);
+      { fetched_at: 1, rates }).rows[0].cost).toBeNull();
     expect(priced('google/example', 'transcription')).toBeNull();
     expect(priced('missing')).toBeNull();
   });
 
-  it('uses the OpenRouter rate for a fully qualified cleanup model id', () => {
-    const summary = estimateCost([{
-      model: 'qwen/qwen3.8-27b',
-      provider: 'groq',
-      task: 'cleanup',
-      calls: 1,
-      audio_ms: 0,
-      input_chars: 4_000_000,
-      output_chars: 4_000_000,
-    }], snapshot);
-
-    expect(summary.rows[0].cost).toBeCloseTo(3.42);
+  it('keeps direct and router prices distinct for the same model ID', () => {
+    const qwen = usage('qwen/qwen3.8-27b', 'cleanup', 4_000_000, 4_000_000);
+    const summary = estimateCost([
+      { ...qwen, provider: 'groq' },
+      { ...qwen, provider: 'openrouter' },
+    ], snapshot);
+    expect(summary.rows[0]).toMatchObject({ provider: 'groq', cost: 4.8 });
+    expect(summary.rows[1].cost).toBeCloseTo(3.42);
     expect(summary.hasUnpriced).toBe(false);
+  });
+
+  it.each([
+    ['openai', 'gpt-6-luna', 0.60],
+    ['openai', 'gpt-6.1-terra', 6.00],
+    ['google', 'gemini-helium', 9.00],
+    ['xai', 'grok-4.3', 3.75],
+    ['openrouter', 'openai/gpt-6-luna', 0.60],
+    ['openrouter', 'deepseek/deepseek-v4.1-flash-1214', 0.12],
+    ['openrouter', 'nvidia/nemotron-3.5-lightning', 0.125],
+    ['openai', 'gpt-4.1-mini-2025-04-14', 2.00],
+    ['openai', 'gpt-4o-mini-2024-07-18', 0.75],
+    ['openai', 'gpt-5.1', 11.25],
+    ['groq', 'openai/gpt-oss-120b', 1.04],
+  ] as const)('prices %s %s with no network snapshot', (provider, model, price) => {
+    const summary = estimateCost([{ ...usage(model, 'cleanup', 4_000_000, 4_000_000), provider }]);
+    expect(summary.rows[0].cost).toBeCloseTo(price, 8);
   });
 
   it('matches provider-qualified usage IDs without duplicating the provider', () => {

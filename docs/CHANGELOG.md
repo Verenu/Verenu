@@ -4,6 +4,8 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Refreshed cloud cleanup recommendations with GPT-6 Luna, Gemini Helium, Grok 4.3, and low-cost OpenRouter options. Insights now uses OpenRouter rates only for OpenRouter calls. Transcription choices are unchanged.
+
 - Product analytics now turns on when you accept the terms, as setup and Settings > Privacy already said. A choice to turn it off is kept, and nothing is sent before you accept. Turning it off deletes the local analytics ID and any unsent events.
 - On Android, analytics no longer uses a separate PostHog SDK, which contacted PostHog before you accepted, kept its own ID, and could send queued events after you opted out. Android now uses the same code and rules as desktop, and old SDK data is removed on update.
 - Analytics now records why a dictation failed and which provider failed, separates failed cleanup from a clean result, counts short, quiet, and silent recordings as discarded instead of failed, and reports skipped setup steps and settings correctly. Events are kept on disk while offline and sent in order. See the [analytics contract](ANALYTICS.md) for the full list.

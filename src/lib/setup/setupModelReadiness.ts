@@ -6,7 +6,7 @@ export function setupDefaultModels(provider: string) {
   return provider === 'local'
     ? { transcriptionDefaultModel: 'local/parakeet-v3', cleanupDefaultModel: 'local/qwen2.5-3b-instruct' }
     : provider === 'openai'
-      ? { transcriptionDefaultModel: 'openai/gpt-4o-transcribe', cleanupDefaultModel: 'openai/gpt-4o-mini' }
+      ? { transcriptionDefaultModel: 'openai/gpt-4o-transcribe', cleanupDefaultModel: 'openai/gpt-6-luna' }
       : provider === 'google'
         ? { transcriptionDefaultModel: 'google/gemini-3.5-transcribe', cleanupDefaultModel: 'google/gemini-3.5-flash-lite' }
         : { transcriptionDefaultModel: 'groq/whisper-large-v3-turbo', cleanupDefaultModel: 'groq/qwen/qwen3.8-27b' };

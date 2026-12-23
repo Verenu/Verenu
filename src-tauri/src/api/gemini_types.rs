@@ -55,6 +55,8 @@ pub struct GeminiContent {
 #[derive(Deserialize, Debug)]
 pub struct GeminiPart {
     pub text: Option<String>,
+    #[serde(default)]
+    pub thought: bool,
 }
 
 use serde::Serialize;

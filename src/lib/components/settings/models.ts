@@ -53,23 +53,23 @@ export const CATALOG: CatalogEntry[] = [
   { provider: 'apple-intelligence', id: 'system', label: 'Apple Intelligence', tasks: ['cleanup'], tags: [] },
   { provider: 'groq', id: 'whisper-large-v3', label: 'Whisper Large v3', tasks: ['transcription'], tags: ['accurate'], tier: 'premium' },
   { provider: 'groq', id: 'whisper-large-v3-turbo', label: 'Whisper Large v3 Turbo', tasks: ['transcription'], tags: ['fast', 'cheap'], tier: 'standard' },
-  { provider: 'groq', id: GROQ_QWEN_3_8_27B_MODEL, label: 'Qwen3.8 27B', tasks: ['cleanup'], tags: ['accurate'], tier: 'premium' },
-  { provider: 'groq', id: GROQ_QWEN_3_6_27B_MODEL, label: 'Qwen3.6 27B', tasks: ['cleanup'], tags: ['fast', 'cheap'], tier: 'standard' },
+  { provider: 'groq', id: GROQ_QWEN_3_8_27B_MODEL, label: 'Qwen3.8 27B', tasks: ['cleanup'], tags: ['fast'], tier: 'standard' },
   { provider: 'openai', id: 'gpt-4o-mini-transcribe', label: 'GPT-4o mini Transcribe', tasks: ['transcription'], tags: ['fast', 'cheap'], tier: 'standard' },
   { provider: 'openai', id: 'gpt-4o-transcribe', label: 'GPT-4o Transcribe', tasks: ['transcription'], tags: ['accurate'], tier: 'premium' },
   { provider: 'openai', id: 'whisper-1', label: 'Whisper v1', tasks: ['transcription'], tags: ['cheap'] },
-  { provider: 'openai', id: 'gpt-4o-mini', label: 'GPT-4o mini', tasks: ['cleanup'], tags: ['fast', 'cheap'], tier: 'standard' },
-  { provider: 'openai', id: 'gpt-4o', label: 'GPT-4o', tasks: ['cleanup'], tags: ['accurate'], tier: 'premium' },
+  { provider: 'openai', id: 'gpt-6-luna', label: 'GPT-6 Luna', tasks: ['cleanup'], tags: ['fast', 'cheap'], tier: 'standard' },
+  { provider: 'openai', id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', tasks: ['cleanup'], tags: ['accurate'], tier: 'premium' },
   { provider: 'google', id: 'gemini-3.5-transcribe', label: 'Gemini 3.5 Transcribe', tasks: ['transcription'], tags: ['accurate'], tier: 'premium' },
-  { provider: 'google', id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', tasks: ['cleanup'], tags: ['accurate'], tier: 'premium' },
+  { provider: 'google', id: 'gemini-helium', label: 'Gemini Helium', tasks: ['cleanup'], tags: ['accurate'], tier: 'premium' },
   { provider: 'google', id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', tasks: ['transcription', 'cleanup'], tags: ['fast', 'cheap'], tier: 'standard' },
-  { provider: 'google', id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite', tasks: ['cleanup'], tags: ['fast', 'cheap'] },
   { provider: 'assemblyai', id: 'universal-3-5-pro', label: 'Universal 3.5 Pro', tasks: ['transcription'], tags: ['accurate'], tier: 'premium' },
   { provider: 'assemblyai', id: 'universal-2', label: 'Universal-2', tasks: ['transcription'], tags: ['fast', 'cheap'], tier: 'standard' },
   { provider: 'openrouter', id: 'openai/whisper-large-v3', label: 'Whisper Large v3', tasks: ['transcription'], tags: ['accurate'] },
-  { provider: 'openrouter', id: 'openai/gpt-4o-mini', label: 'GPT-4o mini', tasks: ['cleanup'], tags: ['fast', 'cheap'] },
+  { provider: 'openrouter', id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', tasks: ['cleanup'], tags: ['fast', 'cheap'], tier: 'standard' },
+  { provider: 'openrouter', id: 'deepseek/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash 1214', tasks: ['cleanup'], tags: ['fast', 'cheap'] },
+  { provider: 'openrouter', id: 'nvidia/nemotron-3.5-lightning', label: 'Nemotron 3.5 Lightning', tasks: ['cleanup'], tags: ['fast', 'cheap'] },
   { provider: 'xai', id: 'grok-voice-transcribe-2.0', label: 'Grok Voice Transcribe 2.0', tasks: ['transcription'], tags: ['accurate'] },
-  { provider: 'xai', id: 'grok-4-fast-non-reasoning', label: 'Grok 4 Fast', tasks: ['cleanup'], tags: ['fast'] },
+  { provider: 'xai', id: 'grok-4.3', label: 'Grok 4.3', tasks: ['cleanup'], tags: ['fast'], tier: 'standard' },
   { provider: 'local', id: 'parakeet-v3', label: 'Parakeet V3', tasks: ['transcription'], tags: ['accurate'] },
   { provider: 'local', id: 'apple-speech', label: 'Apple Speech', tasks: ['transcription'], tags: [] },
   { provider: 'local', id: 'whisper-small', label: 'Whisper Small', tasks: ['transcription'], tags: [] },
@@ -160,6 +160,27 @@ export function migrateDeprecatedGoogleModel(model: string): string {
   return normalized === 'gemini-3.7-flash' || normalized === 'gemini-2.5-pro' || normalized === 'gemini-2.5-flash'
     ? 'gemini-3.5-flash-lite'
     : normalized;
+}
+
+export function migrateDeprecatedCleanupModel(provider: ProviderId, model: string): string {
+  if (provider === 'groq') return migrateDeprecatedGroqCleanupModel(model);
+  if (provider === 'google') return model === 'gemini-3.5-flash' ? 'gemini-helium' : migrateDeprecatedGoogleModel(model);
+  if (provider === 'openai' && [
+    'gpt-4o', 'gpt-4o-2024-08-06', 'gpt-4o-2024-11-20',
+    'gpt-4o-mini', 'gpt-4o-mini-2024-07-18',
+    'gpt-4.1', 'gpt-4.1-2025-04-14', 'gpt-4.1-mini', 'gpt-4.1-mini-2025-04-14',
+  ].includes(model)) {
+    return 'gpt-6-luna';
+  }
+  if (provider === 'xai' && ['grok-4-fast-non-reasoning', 'grok-4-1-fast-non-reasoning'].includes(model)) {
+    return 'grok-4.3';
+  }
+  return model;
+}
+
+export function migrateCleanupModelId(id: string): string {
+  const parsed = splitModelId(id);
+  return parsed ? modelId(parsed.provider, migrateDeprecatedCleanupModel(parsed.provider, parsed.model)) : id;
 }
 
 export const emptyProviderModelMap = (): ProviderModelMap => ({
