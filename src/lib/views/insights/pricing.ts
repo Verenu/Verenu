@@ -24,13 +24,31 @@ export const PRICING: Record<string, Rate> = {
   'gpt-4o-mini-transcribe': { kind: 'audio', usd_per_hour: 0.18 },
 
   'llama-3.3-70b-versatile': { kind: 'token', usd_per_m_in: 0.59, usd_per_m_out: 0.79 },
+  'llama-3.1-8b-instant': { kind: 'token', usd_per_m_in: 0.05, usd_per_m_out: 0.08 },
+  'gpt-oss-20b': { kind: 'token', usd_per_m_in: 0.17, usd_per_m_out: 0.36 },
+  'gpt-oss-120b': { kind: 'token', usd_per_m_in: 0.33, usd_per_m_out: 0.71 },
   'qwen3.6-27b': { kind: 'token', usd_per_m_in: 0.60, usd_per_m_out: 3.00 },
   'qwen3.8-27b': { kind: 'token', usd_per_m_in: 0.80, usd_per_m_out: 4.00 },
   'gpt-4o-mini': { kind: 'token', usd_per_m_in: 0.15, usd_per_m_out: 0.6 },
-  'gemini-3.5-flash': { kind: 'token', usd_per_m_in: 2.70, usd_per_m_out: 16.20 },
+  'gpt-4o': { kind: 'token', usd_per_m_in: 2.50, usd_per_m_out: 10.00 },
+  'gpt-4.1': { kind: 'token', usd_per_m_in: 2.00, usd_per_m_out: 8.00 },
+  'gpt-4.1-mini': { kind: 'token', usd_per_m_in: 0.40, usd_per_m_out: 1.60 },
+  'gpt-5.1': { kind: 'token', usd_per_m_in: 1.25, usd_per_m_out: 10.00 },
+  'gpt-6-luna': { kind: 'token', usd_per_m_in: 0.10, usd_per_m_out: 0.50 },
+  'gpt-6.1-terra': { kind: 'token', usd_per_m_in: 1.00, usd_per_m_out: 5.00 },
+  'gemini-helium': { kind: 'token', usd_per_m_in: 1.50, usd_per_m_out: 7.50 },
+  'gemini-3.5-flash': { kind: 'token', usd_per_m_in: 1.50, usd_per_m_out: 7.50 },
   'gemini-3.5-flash-lite': { kind: 'token', usd_per_m_in: 0.30, usd_per_m_out: 2.50 },
   'gemini-2.5-flash': { kind: 'token', usd_per_m_in: 0.15, usd_per_m_out: 1.25 },
   'gemini-2.5-flash-lite': { kind: 'token', usd_per_m_in: 0.10, usd_per_m_out: 0.40 },
+  'grok-4.3': { kind: 'token', usd_per_m_in: 1.25, usd_per_m_out: 2.50 },
+};
+
+const OPENROUTER_FALLBACK_PRICING: Record<string, Rate> = {
+  'openai/gpt-4o-mini': { kind: 'token', usd_per_m_in: 0.15, usd_per_m_out: 0.60 },
+  'openai/gpt-6-luna': { kind: 'token', usd_per_m_in: 0.10, usd_per_m_out: 0.50 },
+  'deepseek/deepseek-v4.1-flash-1214': { kind: 'token', usd_per_m_in: 0.02, usd_per_m_out: 0.10 },
+  'nvidia/nemotron-3.5-lightning': { kind: 'token', usd_per_m_in: 0.025, usd_per_m_out: 0.10 },
 };
 
 const TASK_OVERRIDES: Record<string, Rate> = {
@@ -48,30 +66,20 @@ function shortModelId(model: string): string {
 }
 
 function indexRates(snapshot: PricingSnapshot | null) {
-  const exact = new Map<string, number>();
-  const short = new Map<string, number>();
-  snapshot?.rates.forEach((rate, i) => {
+  const rates = new Map<string, PricingRate>();
+  snapshot?.rates.forEach((rate) => {
     const id = normalizeModelId(rate.model_id);
-    if (!exact.has(id)) exact.set(id, i);
-    const name = shortModelId(id);
-    if (!short.has(name)) short.set(name, i);
+    if (!rates.has(id)) rates.set(id, rate);
   });
-  return { rates: snapshot?.rates ?? [], exact, short };
+  return rates;
 }
 
 type RateIndex = ReturnType<typeof indexRates>;
 
-function lookupOpenRouterRate(usage: InsightsProviderUsage, index: RateIndex): Rate | null {
-  if (usage.task === 'transcription') return null;
-  const model = normalizeModelId(usage.model);
-  const short = shortModelId(model);
-  const provider = String(usage.provider ?? '').trim().toLowerCase();
-  const first = Math.min(
-    index.exact.get(model) ?? Infinity,
-    (provider ? index.exact.get(`${provider}/${short}`) : undefined) ?? Infinity,
-  );
-  const published = index.rates[Number.isFinite(first) ? first : (index.short.get(short) ?? -1)];
-  if (!published) return null;
+function lookupOpenRouterRate(model: string, index: RateIndex): Rate | null {
+  const id = model.replace(/^openrouter\//, '');
+  const published = index.get(id);
+  if (!published) return OPENROUTER_FALLBACK_PRICING[id] ?? null;
   return {
     kind: 'token',
     usd_per_m_in: published.prompt_usd_per_token * 1e6,
@@ -80,9 +88,14 @@ function lookupOpenRouterRate(usage: InsightsProviderUsage, index: RateIndex): R
 }
 
 function lookupRate(usage: InsightsProviderUsage, index: RateIndex): Rate | null {
-  const key = shortModelId(normalizeModelId(usage.model));
-  const openRouterRate = lookupOpenRouterRate(usage, index);
-  if (openRouterRate) return openRouterRate;
+  const model = normalizeModelId(usage.model);
+  if (usage.provider === 'openrouter' && usage.task === 'cleanup') {
+    return lookupOpenRouterRate(model, index);
+  }
+  const short = shortModelId(model);
+  const key = usage.provider === 'openai' && usage.task === 'cleanup'
+    ? short.replace(/^(gpt-4(?:o|\.1)(?:-mini)?)-\d{4}-\d{2}-\d{2}$/, '$1')
+    : short;
   const task = String(usage.task ?? '').trim().toLowerCase();
   return TASK_OVERRIDES[`${key}#${task}`] ?? PRICING[key] ?? null;
 }

@@ -444,7 +444,7 @@ fn deprecated_groq_cleanup_models_migrate_to_no_thinking_qwen() {
         cfg.cleanup_fallback_models,
         vec![
             format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}"),
-            "openai/gpt-4o-mini".to_string()
+            "openai/gpt-6-luna".to_string()
         ]
     );
 }
@@ -470,7 +470,7 @@ fn deprecated_groq_llama_70b_migrates_to_qwen() {
         cfg.cleanup_fallback_models,
         vec![
             format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}"),
-            "openai/gpt-4o-mini".to_string()
+            "openai/gpt-6-luna".to_string()
         ]
     );
 }
@@ -496,9 +496,30 @@ fn deprecated_qwen_36_migrates_to_qwen_38() {
         cfg.cleanup_fallback_models,
         vec![
             format!("{GROQ}/{GROQ_QWEN_3_8_27B_MODEL}"),
-            "openai/gpt-4o-mini".to_string()
+            "openai/gpt-6-luna".to_string()
         ]
     );
+}
+
+#[test]
+fn cleanup_migration_updates_only_retired_direct_provider_ids() {
+    let store = SettingsSnapshot::from_pairs([
+        (CLEANUP_DEFAULT_MODEL.into(), json!("openai/gpt-4o-mini-2024-07-18")),
+        (CLEANUP_FALLBACK_MODELS.into(), json!([
+            "xai/grok-4-1-fast-non-reasoning",
+            "google/gemini-3.5-flash",
+            "openrouter/openai/gpt-4o-mini",
+            "google/gemini-2.5-flash-lite"
+        ])),
+        (TRANSCRIPTION_DEFAULT_MODEL.into(), json!("openai/gpt-4o-mini-transcribe")),
+    ]);
+    let cfg = load_pipeline_config(&store);
+    assert_eq!(cfg.cleanup_default_model, "openai/gpt-6-luna");
+    assert_eq!(cfg.cleanup_fallback_models, [
+        "xai/grok-4.3", "google/gemini-helium", "openrouter/openai/gpt-4o-mini",
+        "google/gemini-2.5-flash-lite",
+    ]);
+    assert_eq!(cfg.transcription_default_model, "openai/gpt-4o-mini-transcribe");
 }
 
 #[test]

@@ -131,9 +131,9 @@ const defaultProviderModels = {
 };
 
 const defaultCleanupModels = {
-  groq: ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'],
-  openai: ['gpt-4o-mini', 'gpt-4o'],
-  google: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite'],
+  groq: ['qwen/qwen3.8-27b'],
+  openai: ['gpt-6-luna', 'gpt-6.1-terra'],
+  google: ['gemini-3.5-flash-lite', 'gemini-helium'],
   local: [],
 };
 

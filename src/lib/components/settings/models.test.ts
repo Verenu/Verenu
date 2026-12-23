@@ -3,6 +3,7 @@ import {
   buildRecommended,
   CATALOG,
   catalogFor,
+  migrateCleanupModelId,
   migrateDeprecatedGroqCleanupModel,
   migrateDeprecatedGoogleModel,
   modelDisplayLabel,
@@ -12,15 +13,10 @@ import {
 } from './models';
 
 describe('buildRecommended', () => {
-  it('gives every task/provider pair both tiers', () => {
+  it('gives every built-in cleanup provider a standard recommendation', () => {
     for (const section of providerSections) {
-      if (section.id === 'openrouter' || section.id === 'xai') continue;
-      for (const task of section.tasks) {
-        const tiers = recommendedModels[task][section.id];
-        expect(tiers, `${section.id} has no ${task} entry`).toBeDefined();
-        expect(tiers?.premium, `${section.id} ${task} premium`).toBeTruthy();
-        expect(tiers?.standard, `${section.id} ${task} standard`).toBeTruthy();
-      }
+      if (!section.tasks.includes('cleanup')) continue;
+      expect(recommendedModels.cleanup[section.id]?.standard, section.id).toBeTruthy();
     }
   });
 
@@ -51,22 +47,32 @@ describe('catalogFor', () => {
     expect(catalogFor('cleanup', 'assemblyai')).toEqual([]);
   });
 
-  it('keeps cleanup on the policy-compatible Gemini 3.5 Flash family', () => {
+  it('recommends Helium for quality cleanup and retains Flash-Lite for speech and standard cleanup', () => {
     const ids = (task: 'transcription' | 'cleanup') =>
       catalogFor(task, 'google').map((entry) => entry.id);
     expect(ids('transcription')).toContain('gemini-3.5-flash-lite');
     expect(ids('cleanup')).toContain('gemini-3.5-flash-lite');
-    expect(ids('cleanup')).toContain('gemini-3.5-flash');
-    expect(ids('cleanup')).toContain('gemini-2.5-flash-lite');
+    expect(ids('cleanup')).toContain('gemini-helium');
+    expect(ids('transcription')).not.toContain('gemini-helium');
+    expect(ids('cleanup')).not.toContain('gemini-2.5-flash-lite');
     expect(ids('cleanup')).not.toContain('gemini-3.7-flash');
     expect(recommendedModels.cleanup.google).toEqual({
-      premium: 'gemini-3.5-flash',
+      premium: 'gemini-helium',
       standard: 'gemini-3.5-flash-lite',
     });
     expect(recommendedModels.cleanup.groq).toEqual({
-      premium: 'qwen/qwen3.8-27b',
-      standard: 'qwen/qwen3.6-27b',
+      standard: 'qwen/qwen3.8-27b',
     });
+  });
+
+  it.each([
+    ['openai/gpt-4o-mini-2024-07-18', 'openai/gpt-6-luna'],
+    ['openai/gpt-4o-mini-transcribe', 'openai/gpt-4o-mini-transcribe'],
+    ['openrouter/openai/gpt-4o-mini', 'openrouter/openai/gpt-4o-mini'],
+    ['google/gemini-3.5-flash', 'google/gemini-helium'],
+    ['xai/grok-4-fast-non-reasoning', 'xai/grok-4.3'],
+  ])('normalizes saved cleanup ID %s to %s', (saved, expected) => {
+    expect(migrateCleanupModelId(saved)).toBe(expected);
   });
 
   it('migrates unsupported Google cleanup models to Flash-Lite', () => {
@@ -86,7 +92,6 @@ describe('catalogFor', () => {
 
 describe('modelDisplayLabel', () => {
   const LEGACY_LABELS: Record<string, string> = {
-    'groq/qwen/qwen3.6-27b': 'Qwen3.6 27B',
     'assemblyai/universal-3-5-pro': 'Universal 3.5 Pro',
     'assemblyai/universal-2': 'Universal-2',
     'local/gemma-4-e2b': 'Gemma 4 E2B',

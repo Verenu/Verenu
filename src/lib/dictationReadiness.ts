@@ -1,6 +1,7 @@
 import {
   ALL_PROVIDER_IDS,
   migrateDeprecatedGoogleModel,
+  migrateCleanupModelId,
   migrateDeprecatedGroqCleanupModel,
   modelId,
   splitModelId,
@@ -48,11 +49,11 @@ const DEFAULT_MODELS: Record<string, Partial<Record<ReadinessIssue['task'], stri
   local: { transcription: 'local/parakeet-v3', cleanup: 'local/gemma-4-e2b' },
   'apple-intelligence': { cleanup: 'apple-intelligence/system' },
   groq: { transcription: 'groq/whisper-large-v3-turbo', cleanup: 'groq/qwen/qwen3.8-27b' },
-  openai: { transcription: 'openai/gpt-4o-transcribe', cleanup: 'openai/gpt-4o-mini' },
+  openai: { transcription: 'openai/gpt-4o-transcribe', cleanup: 'openai/gpt-6-luna' },
   google: { transcription: 'google/gemini-3.5-transcribe', cleanup: 'google/gemini-3.5-flash-lite' },
   assemblyai: { transcription: 'assemblyai/universal-3-5-pro', cleanup: 'assemblyai/qwen/qwen3.8-27b' },
-  openrouter: { transcription: 'openrouter/openai/whisper-large-v3', cleanup: 'openrouter/openai/gpt-4o-mini' },
-  xai: { transcription: 'xai/grok-voice-transcribe-2.0', cleanup: 'xai/grok-4-fast-non-reasoning' },
+  openrouter: { transcription: 'openrouter/openai/whisper-large-v3', cleanup: 'openrouter/openai/gpt-6-luna' },
+  xai: { transcription: 'xai/grok-voice-transcribe-2.0', cleanup: 'xai/grok-4.3' },
 };
 
 function parseConfiguredModel(value: string | null | undefined): string | null {
@@ -123,7 +124,7 @@ type DualTranscriptionInput = Pick<ReadinessInput,
 
 function normalizedTranscriptionModelChain(input: DualTranscriptionInput): string[] {
   const models = [input.transcriptionModel, ...(input.transcriptionFallbacks ?? [])]
-    .map(migrateCandidate)
+    .map(value => migrateCandidate('transcription', value))
     .map(parseConfiguredModel)
     .filter((model): model is string => model !== null);
   return [...new Set(models)];
@@ -205,6 +206,7 @@ function supportsBuiltinCleanupModel(provider: string, rawModel: string): boolea
   if (provider === 'assemblyai') return false;
   if (provider === 'local') return true;
   if (provider === 'google') {
+    if (model === 'gemini-helium') return true;
     if (model.includes('gemini-3')) {
       return model.includes('gemini-3.5-flash-lite') || model.includes('gemini-3.5-flash');
     }
@@ -220,19 +222,21 @@ function supportsBuiltinCleanupModel(provider: string, rawModel: string): boolea
       const separator = model.lastIndexOf('/');
       const bare = separator < 0 ? model : model.slice(separator + 1);
       const openAiOSeries = /^o\d/.test(bare);
-      return !(
+      return model === 'openai/gpt-6-luna' || !(
         model.endsWith(':thinking') || bare.includes('-thinking') || bare.includes('reasoner') ||
         bare.includes('-r1') || openAiOSeries ||
-        (bare.startsWith('gpt-5') && !bare.startsWith('gpt-5.1'))
+        (bare.startsWith('gpt-5') && !bare.startsWith('gpt-5.1')) || bare.startsWith('gpt-6')
       );
     }
     if (provider === 'xai') {
-      if (model.includes('non-reasoning')) return true;
+      if (model === 'grok-4.3' || model.includes('non-reasoning')) return true;
       return !(
         model.includes('reasoning') || model.startsWith('grok-4') || model.startsWith('grok-3-mini')
       );
     }
-    return !model.startsWith('o') && !(model.startsWith('gpt-5') && !model.startsWith('gpt-5.1'));
+    return ['gpt-6-luna', 'gpt-6.1-terra'].includes(model)
+      || (!model.startsWith('o') && !model.startsWith('gpt-6')
+        && !(model.startsWith('gpt-5') && !model.startsWith('gpt-5.1')));
   }
 
   return false;
@@ -241,10 +245,10 @@ function supportsBuiltinCleanupModel(provider: string, rawModel: string): boolea
 function candidatesFor(task: ReadinessIssue['task'], input: ReadinessInput): string[] {
   const primary = task === 'transcription' ? input.transcriptionModel : input.cleanupModel;
   const fallbacks = task === 'transcription' ? input.transcriptionFallbacks : input.cleanupFallbacks;
-  return [...new Set([primary, ...(fallbacks ?? [])].map(migrateCandidate).filter(Boolean))];
+  return [...new Set([primary, ...(fallbacks ?? [])].map(value => migrateCandidate(task, value)).filter(Boolean))];
 }
 
-function migrateCandidate(value: string): string {
+function migrateCandidate(task: ReadinessIssue['task'], value: string): string {
   const normalized = value.trim();
   const slash = normalized.indexOf('/');
   if (slash <= 0) return normalized;
@@ -252,6 +256,7 @@ function migrateCandidate(value: string): string {
   const provider = normalized.slice(0, slash).trim().toLowerCase();
   const model = normalized.slice(slash + 1).trim();
   if (!model || (!ALL_PROVIDER_IDS.some(id => id === provider) && !isCustomProviderId(provider))) return normalized;
+  if (task === 'cleanup') return migrateCleanupModelId(`${provider}/${model}`);
   if (provider === 'google') return `${provider}/${migrateDeprecatedGoogleModel(model)}`;
   if (provider === 'groq') return `${provider}/${migrateDeprecatedGroqCleanupModel(model)}`;
   return `${provider}/${model}`;

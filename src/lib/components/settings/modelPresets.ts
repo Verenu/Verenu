@@ -7,7 +7,6 @@ import { isTrustworthy, type ModelCatalogCache } from '../../modelCatalogStore.s
 import type { LocalSttModelInfo } from '../../tauri';
 import type { CustomProvider } from '../../customProviders.svelte';
 import {
-  GROQ_QWEN_3_8_27B_MODEL,
   modelId,
   recommendedModels,
   CATALOG,
@@ -288,10 +287,7 @@ function cleanupModelFor(provider: UiProviderId | undefined, tier: 'standard' | 
   if (!provider) return null;
   const entry = recommendedModels.cleanup[provider];
   if (!entry) return null;
-  if (provider === 'groq' && tier === 'standard') {
-    return modelId(provider, GROQ_QWEN_3_8_27B_MODEL);
-  }
-  return modelId(provider, entry[tier]);
+  return modelId(provider, entry[tier] ?? entry.standard ?? entry.premium);
 }
 
 export function eligibleSystemSpeechId(options: PresetOptions): string | null {
@@ -346,7 +342,7 @@ export function buildPresets(status: KeyStatus, hardware: Hardware, localSupport
 }
 
 const TRANSCRIPTION_ORDER: UiProviderId[] = ['groq', 'openai', 'google', 'assemblyai', 'openrouter', 'xai'];
-const CLEANUP_FAST_ORDER: UiProviderId[] = ['groq', 'openai', 'google', 'openrouter', 'xai'];
+const CLEANUP_FAST_ORDER: UiProviderId[] = ['openai', 'openrouter', 'google', 'groq', 'xai'];
 const CLEANUP_ACCURATE_ORDER: UiProviderId[] = ['openai', 'google', 'groq', 'openrouter', 'xai'];
 
 function cloudCandidates(status: KeyStatus, task: TaskType, tier: 'standard' | 'premium', options: PresetOptions): string[] {
@@ -356,7 +352,6 @@ function cloudCandidates(status: KeyStatus, task: TaskType, tier: 'standard' | '
       ? task === 'transcription' ? transcriptionModelFor(provider, tier) : cleanupModelFor(provider, tier)
       : null;
     const siblings = CATALOG.filter(entry => entry.provider === provider && entry.tasks.includes(task))
-      .filter(entry => entry.id !== recommendedModels.cleanup.groq?.standard || task !== 'cleanup')
       .map(entry => modelId(provider, entry.id));
     return [...new Set([...(preferred ? [preferred] : []), ...siblings])]
       .filter(id => usableRecommendation(id, task, options)).slice(0, 1);

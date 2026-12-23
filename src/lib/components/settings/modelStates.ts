@@ -13,6 +13,7 @@ import {
   CATALOG,
   catalogEntry,
   catalogFor,
+  migrateDeprecatedCleanupModel,
   modelDisplayLabel,
   modelId,
   providerDisplayLabel,
@@ -178,6 +179,7 @@ export function discoveredRows(ctx: PickerContext): ModelRow[] {
     if (!hasSnapshot(cache)) continue;
     for (const id of cache!.ids) {
       if (catalogEntry(provider, id)) continue;
+      if (ctx.task === 'cleanup' && migrateDeprecatedCleanupModel(provider, id) !== id) continue;
       const info = cache!.metadata?.[id];
       if (!info?.tasks.includes(ctx.task)) continue;
       const keyed = ctx.apiKeyStatus[provider];
@@ -200,6 +202,7 @@ export function unverifiedRows(ctx: PickerContext): ModelRow[] {
     if (!hasSnapshot(cache)) continue;
     for (const id of cache!.ids) {
       if (catalogEntry(provider, id)) continue;
+      if (ctx.task === 'cleanup' && migrateDeprecatedCleanupModel(provider, id) !== id) continue;
       if (cache!.metadata?.[id]) continue;
       if (otherModality.test(id)) continue;
       const looksTranscription = transcriptionish.test(id);

@@ -70,7 +70,8 @@
     mergeProviderModelMap,
     modelId,
     recommendedModels,
-    migrateDeprecatedGroqCleanupModel,
+    migrateCleanupModelId,
+    migrateDeprecatedCleanupModel,
     migrateDeprecatedGoogleModel,
     splitModelId,
     type TaskType,
@@ -563,12 +564,12 @@
     }
     transcriptionModelsByProvider = mergeProviderModelMap(all.transcription_models_by_provider);
     const rawCleanupModelsByProvider = mergeProviderModelMap(all.cleanup_models_by_provider);
-    cleanupModelsByProvider = {
-      ...rawCleanupModelsByProvider,
-      groq: rawCleanupModelsByProvider.groq
-        .map(migrateDeprecatedGroqCleanupModel)
-        .filter((model, index, models) => models.indexOf(model) === index),
-    };
+    const migratedCleanupModels = { ...rawCleanupModelsByProvider };
+    for (const provider of Object.keys(migratedCleanupModels) as ProviderId[]) {
+      migratedCleanupModels[provider] = [...new Set(rawCleanupModelsByProvider[provider]
+        .map(id => migrateDeprecatedCleanupModel(provider, id)))];
+    }
+    cleanupModelsByProvider = migratedCleanupModels;
     const cleanupModelMapChanged = JSON.stringify(cleanupModelsByProvider) !== JSON.stringify(rawCleanupModelsByProvider);
 
     const rawLegacyTranscription = String(all.transcription_model ?? '');
@@ -581,16 +582,10 @@
       : 'groq/qwen/qwen3.8-27b';
 
     transcriptionDefaultModel = migrateDeprecatedGoogleModel(all.transcription_default_model ?? legacyTranscription);
-    cleanupDefaultModel = migrateDeprecatedGoogleModel(all.cleanup_default_model ?? legacyCleanup);
+    cleanupDefaultModel = migrateCleanupModelId(all.cleanup_default_model ?? legacyCleanup);
     const parsedTranscriptionDefault = splitModelId(transcriptionDefaultModel);
     if (parsedTranscriptionDefault?.provider === 'google') {
       transcriptionDefaultModel = modelId('google', migrateDeprecatedGoogleModel(parsedTranscriptionDefault.model));
-    }
-    const parsedCleanupDefault = splitModelId(cleanupDefaultModel);
-    if (parsedCleanupDefault?.provider === 'groq') {
-      cleanupDefaultModel = modelId('groq', migrateDeprecatedGroqCleanupModel(parsedCleanupDefault.model));
-    } else if (parsedCleanupDefault?.provider === 'google') {
-      cleanupDefaultModel = modelId('google', migrateDeprecatedGoogleModel(parsedCleanupDefault.model));
     }
 
     if (Array.isArray(all.transcription_fallback_models)) {
@@ -605,17 +600,9 @@
     }
     dualTranscriptionEnabled = all.dual_transcription_enabled === true;
     if (Array.isArray(all.cleanup_fallback_models)) {
-      cleanupFallbackModels = all.cleanup_fallback_models
+      cleanupFallbackModels = [...new Set(all.cleanup_fallback_models
         .filter((id) => !!splitModelId(id))
-        .map((id) => {
-          const parsed = splitModelId(id);
-          if (parsed?.provider === 'groq') {
-            return modelId('groq', migrateDeprecatedGroqCleanupModel(parsed.model));
-          }
-          return parsed?.provider === 'google'
-            ? modelId('google', migrateDeprecatedGoogleModel(parsed.model))
-            : id;
-        });
+        .map(migrateCleanupModelId))].filter(id => id !== cleanupDefaultModel);
     }
     if (typeof advancedRaw === 'boolean') {
       advancedModelUi = advancedRaw;

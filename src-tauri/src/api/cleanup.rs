@@ -242,10 +242,18 @@ pub async fn cleanup_with_alternate_and_evidence(
 struct ChatReq {
     model: String,
     messages: Vec<Msg>,
-    max_tokens: u32,
-    temperature: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_completion_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_cache_key: Option<&'static str>,
 }
@@ -629,7 +637,7 @@ async fn checked_cleanup_response(
 fn ensure_openai_compat_reasoning_policy(provider_label: &str, model: &str) -> Result<()> {
     if !openai_compat_model_supports_no_reasoning(provider_label, model) {
         anyhow::bail!(
-            "{} model '{model}' cannot satisfy Verenu's dictation reasoning policy; choose Qwen 3.6/3.8, GPT-5.1, or an ordinary non-reasoning model.",
+            "{} model '{model}' cannot satisfy Verenu's dictation reasoning policy; choose a model that supports cleanup without reasoning.",
             provider_label
         )
     }
@@ -646,8 +654,15 @@ fn is_openai_o_series(model: &str) -> bool {
     chars.next() == Some('o') && chars.next().is_some_and(|c| c.is_ascii_digit())
 }
 
-fn is_openai_gpt_51_no_reasoning_model(model: &str) -> bool {
-    model.trim().to_ascii_lowercase().starts_with("gpt-5.1")
+fn is_openai_no_reasoning_model(model: &str) -> bool {
+    model.starts_with("gpt-5.1") || model == "gpt-6-luna" || model == "gpt-6.1-terra"
+}
+
+fn openrouter_disables_reasoning(model: &str) -> bool {
+    matches!(
+        model,
+        "openai/gpt-6-luna" | "deepseek/deepseek-v4.1-flash-1214" | "nvidia/nemotron-3.5-lightning"
+    )
 }
 
 fn openai_compat_model_supports_no_reasoning(provider_label: &str, model: &str) -> bool {
@@ -661,15 +676,17 @@ fn openai_compat_model_supports_no_reasoning(provider_label: &str, model: &str) 
     }
     if provider == "openrouter" {
         let bare = model.rsplit('/').next().unwrap_or(&model);
-        return !(model.ends_with(":thinking")
-            || bare.contains("-thinking")
-            || bare.contains("reasoner")
-            || bare.contains("-r1")
-            || is_openai_o_series(bare)
-            || (bare.starts_with("gpt-5") && !is_openai_gpt_51_no_reasoning_model(bare)));
+        return openrouter_disables_reasoning(&model)
+            || !(model.ends_with(":thinking")
+                || bare.contains("-thinking")
+                || bare.contains("reasoner")
+                || bare.contains("-r1")
+                || is_openai_o_series(bare)
+                || (bare.starts_with("gpt-5") && !bare.starts_with("gpt-5.1"))
+                || bare.starts_with("gpt-6"));
     }
     if provider == "xai" {
-        if model.contains("non-reasoning") {
+        if model == "grok-4.3" || model.contains("non-reasoning") {
             return true;
         }
         return !(model.contains("reasoning")
@@ -677,10 +694,9 @@ fn openai_compat_model_supports_no_reasoning(provider_label: &str, model: &str) 
             || model.starts_with("grok-3-mini"));
     }
     if provider == "openai" {
-        // OpenAI's o-series and GPT-5 before 5.1 do not support none. GPT-5.1
-        // does; all ordinary GPT-4.x chat models are non-reasoning.
         if model.starts_with('o')
-            || (model.starts_with("gpt-5") && !is_openai_gpt_51_no_reasoning_model(&model))
+            || ((model.starts_with("gpt-5") || model.starts_with("gpt-6"))
+                && !is_openai_no_reasoning_model(&model))
         {
             return false;
         }
@@ -793,8 +809,11 @@ async fn google_cleanup(
         .into_iter()
         .next()
         .and_then(|c| c.content)
-        .and_then(|c| c.parts.into_iter().next())
-        .and_then(|p| p.text)
+        .and_then(|c| {
+            c.parts
+                .into_iter()
+                .find_map(|part| if part.thought { None } else { part.text })
+        })
         .map(|t| t.trim().to_owned())
         .ok_or_else(|| anyhow::anyhow!("No candidates or parts in Google response"))?;
     log::debug!(
@@ -819,11 +838,17 @@ fn build_openai_compat_request_with_alternate(
     provider_label: &str,
 ) -> ChatReq {
     let user_content = format_transcript_input(text, alternate_transcript);
-    let lower_model = model.to_ascii_lowercase();
+    let lower_model = model.trim().to_ascii_lowercase();
+    let openai_no_thinking =
+        provider_label.eq_ignore_ascii_case("OpenAI") && is_openai_no_reasoning_model(&lower_model);
+    let openrouter_no_thinking = provider_label.eq_ignore_ascii_case("OpenRouter")
+        && openrouter_disables_reasoning(&lower_model);
+    let omit_temperature =
+        openai_no_thinking || (openrouter_no_thinking && lower_model == "openai/gpt-6-luna");
     let is_no_thinking = (provider_label.eq_ignore_ascii_case("Groq")
         && is_groq_qwen_no_reasoning_model(&lower_model))
-        || (provider_label.eq_ignore_ascii_case("OpenAI")
-            && is_openai_gpt_51_no_reasoning_model(&lower_model));
+        || openai_no_thinking
+        || (provider_label.eq_ignore_ascii_case("xAI") && lower_model == "grok-4.3");
     ChatReq {
         model: model.to_owned(),
         messages: vec![
@@ -836,9 +861,12 @@ fn build_openai_compat_request_with_alternate(
                 content: user_content,
             },
         ],
-        max_tokens,
-        temperature: 0.0,
+        max_tokens: (!openai_no_thinking).then_some(max_tokens),
+        max_completion_tokens: openai_no_thinking.then_some(max_tokens),
+        temperature: (!omit_temperature).then_some(0.0),
         reasoning_effort: is_no_thinking.then_some("none"),
+        reasoning: openrouter_no_thinking.then(|| serde_json::json!({ "enabled": false })),
+        provider: openrouter_no_thinking.then(|| serde_json::json!({ "require_parameters": true })),
         prompt_cache_key: provider_label
             .eq_ignore_ascii_case("OpenAI")
             .then_some("verenu-cleanup-v2"),
@@ -1140,6 +1168,56 @@ mod tests {
         let json = serde_json::to_value(&body).unwrap();
         assert_eq!(json["reasoning_effort"], "none");
         assert!(json.get("include_reasoning").is_none());
+    }
+
+    #[test]
+    fn refreshed_cleanup_models_use_provider_specific_reasoning_controls() {
+        for (provider, model) in [
+            ("OpenAI", "gpt-6-luna"),
+            ("OpenAI", "gpt-6.1-terra"),
+            ("xAI", "grok-4.3"),
+            ("OpenRouter", "openai/gpt-6-luna"),
+            ("OpenRouter", "deepseek/deepseek-v4.1-flash-1214"),
+            ("OpenRouter", "nvidia/nemotron-3.5-lightning"),
+        ] {
+            ensure_openai_compat_reasoning_policy(provider, model).unwrap();
+            let body = serde_json::to_value(build_openai_compat_request_with_alternate(
+                "hello", model, "prompt", 128, None, provider,
+            ))
+            .unwrap();
+            if provider == "OpenRouter" {
+                assert_eq!(body["reasoning"]["enabled"], false);
+                assert_eq!(body["provider"]["require_parameters"], true);
+                if model == "openai/gpt-6-luna" {
+                    assert!(body.get("temperature").is_none());
+                } else {
+                    assert_eq!(body["temperature"], 0.0);
+                }
+            } else {
+                assert_eq!(body["reasoning_effort"], "none");
+            }
+            if provider == "OpenAI" {
+                assert_eq!(body["max_completion_tokens"], 128);
+                assert!(body.get("max_tokens").is_none());
+                assert!(body.get("temperature").is_none());
+            } else {
+                assert_eq!(body["max_tokens"], 128);
+            }
+        }
+        assert!(ensure_openai_compat_reasoning_policy("xAI", "grok-4.7").is_err());
+        crate::api::prompts::ensure_gemini_generation_model("gemini-helium").unwrap();
+        let helium = serde_json::to_value(build_google_cleanup_request(
+            "hello",
+            "prompt",
+            "gemini-helium",
+            128,
+        ))
+        .unwrap();
+        assert_eq!(
+            helium["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            "minimal"
+        );
+        assert!(helium["generationConfig"].get("temperature").is_none());
     }
 
     #[test]

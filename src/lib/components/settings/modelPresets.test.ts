@@ -101,8 +101,19 @@ describe('automatic selection and prepared recovery', () => {
     const presets = buildPresets({ ...noKeys, groq: true, openai: true }, desktop, true, { installedLocal });
     const target = presets.find(p => p.id === 'cloud-balanced')!.target!;
     expect(target.transcriptionFallbacks).toEqual(['openai/gpt-4o-transcribe', 'local/parakeet-v3', 'local/moonshine-tiny']);
-    expect(target.cleanupFallbacks).toEqual(['openai/gpt-4o-mini', 'local/qwen2.5-1.5b-instruct']);
+    expect(target.cleanupDefaultModel).toBe('openai/gpt-6-luna');
+    expect(target.cleanupFallbacks).toEqual(['groq/qwen/qwen3.8-27b', 'local/qwen2.5-1.5b-instruct']);
     expect(target.requiredLocalModels).toEqual([]);
+  });
+  it.each([
+    ['google', 'google/gemini-3.5-flash-lite', 'google/gemini-helium'],
+    ['openai', 'openai/gpt-6-luna', 'openai/gpt-6.1-terra'],
+    ['openrouter', 'openrouter/openai/gpt-6-luna', 'openrouter/openai/gpt-6-luna'],
+    ['xai', 'xai/grok-4.3', 'xai/grok-4.3'],
+    ['groq', 'groq/qwen/qwen3.8-27b', 'groq/qwen/qwen3.8-27b'],
+  ])('selects compatible cleanup for %s-only users', (provider, standard, quality) => {
+    const presets = buildPresets({ ...noKeys, [provider]: true }, desktop, false);
+    expect(presets.map(preset => preset.target?.cleanupDefaultModel)).toEqual([standard, standard, quality]);
   });
   it('retains dual comparison and does not duplicate its primary', () => {
     const quality = buildPresets({ ...noKeys, groq: true }, desktop, true, { installedLocal }).find(p => p.id === 'cloud-accurate')!.target!;
