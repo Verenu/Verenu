@@ -12,7 +12,7 @@ fn cleanup_cache_key_uses_shared_context_identity() {
 #[path = "apple_cleanup_tests.rs"]
 mod apple_cleanup_tests;
 use super::gates::{strip_provider_artifacts, MIN_RECORDING_MS};
-use super::stages_transcription::{gate_rejection, speech_gate_accepts, stop_failure};
+use super::stages_transcription::{capture_is_usable, gate_rejection, speech_gate_accepts, stop_failure};
 use super::{
     append_cleanup_api_used, apply_app_style_overrides, effective_recording_rms,
     ensure_terminal_punctuation, has_spoken_content, is_transcription_hallucination,
@@ -2408,4 +2408,11 @@ fn a_tap_without_samples_is_too_short_but_a_silent_microphone_is_a_failure() {
     assert_eq!(stop_failure(&no_audio, MIN_RECORDING_MS), FailureCategory::CaptureFailed);
     let broken = anyhow::anyhow!("Audio processing worker panicked");
     assert_eq!(stop_failure(&broken, 10), FailureCategory::CaptureFailed);
+}
+
+#[test]
+fn a_microphone_failure_keeps_speech_that_passes_the_recording_gate() {
+    assert!(capture_is_usable(300_000, 0.05, 0.0015));
+    assert!(!capture_is_usable(MIN_RECORDING_MS - 1, 0.05, 0.0015));
+    assert!(!capture_is_usable(300_000, 0.0, 0.0015));
 }

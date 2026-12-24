@@ -15,7 +15,7 @@
   import SubAppSheet from './lib/components/SubAppSheet.svelte';
   import Callout from './lib/components/Callout.svelte';
   import LegalConsentScreen from './lib/legal/LegalConsentScreen.svelte';
-  import { consentStore, handleConsentError, loadConsent } from './lib/legal/consentStore.svelte';
+  import { consentBlocked, consentStore, handleConsentError, loadConsent } from './lib/legal/consentStore.svelte';
   import ConsentFlowDialog from './lib/legal/ConsentFlowDialog.svelte';
   import DeletionPendingScreen from './lib/legal/DeletionPendingScreen.svelte';
   import { needsConsentPrompt } from './lib/legal/consent';
@@ -239,6 +239,11 @@
   let connectivityInFlight = false;
   async function pingConnectivity() {
     if (connectivityInFlight) return;
+    // The backend refuses the check without consent, which says nothing about the network.
+    if (consentBlocked()) {
+      appStore.isOnline = true;
+      return;
+    }
     connectivityInFlight = true;
     try {
       const online = await invoke<boolean>('check_connectivity');

@@ -240,14 +240,17 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
         stream_error,
         ..
     } = stopped_capture;
+    let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
     if stream_error {
         telemetry.input_health("capture_stream_failed");
-        telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
-        show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
-        return Err(anyhow::anyhow!(AUDIO_STREAM_ERROR_MESSAGE));
+        if !capture_is_usable(captured_audio.duration_ms, gate_rms, min_rms) {
+            telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
+            show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
+            return Err(anyhow::anyhow!(AUDIO_STREAM_ERROR_MESSAGE));
+        }
+        app.emit("verenu:error", AUDIO_STREAM_PARTIAL_MESSAGE).ok();
     }
     telemetry.recording_finished(captured_audio.duration_ms);
-    let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
     if captured_audio.duration_ms < MIN_RECORDING_MS || gate_rms < min_rms {
         state::note_sensitivity_rejection(&state);
         hide_pill(&app);
@@ -605,14 +608,6 @@ async fn run_pipeline_with_delivery(
         stream_error,
         ..
     } = stopped_capture;
-    if stream_error {
-        telemetry.input_health("capture_stream_failed");
-        telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
-        failover::abandon_live();
-        show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
-        state::leave_stopping_if_owned(&state, generation);
-        return;
-    }
     let has_prepend = prepend_audio.is_some();
     if let Some(prev) = prepend_audio {
         let (merged, merged_rms, merged_raw_rms) =
@@ -631,8 +626,20 @@ async fn run_pipeline_with_delivery(
         rms = merged_rms;
         raw_rms = merged_raw_rms;
     }
-    telemetry.recording_finished(captured_audio.duration_ms);
     let silence_floor = silence_floor_gate_rms_for_sensitivity(active_gain, sensitivity_level);
+    if stream_error {
+        telemetry.input_health("capture_stream_failed");
+        let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
+        if !capture_is_usable(captured_audio.duration_ms, gate_rms, silence_floor) {
+            telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
+            failover::abandon_live();
+            show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
+            state::leave_stopping_if_owned(&state, generation);
+            return;
+        }
+        app.emit("verenu:error", AUDIO_STREAM_PARTIAL_MESSAGE).ok();
+    }
+    telemetry.recording_finished(captured_audio.duration_ms);
     if !validate_captured_audio(
         &app,
         &captured_audio,

@@ -398,7 +398,7 @@
 <div class="setting-row" data-setting-target="privacy-local-downloads">
   <div>
     <div class="label">Local model downloads</div>
-    <div class="desc">Downloads speech and cleanup models from Hugging Face, and the local runtime from GitHub, when you choose a local model. Turn this off to block those downloads. Models already on this device keep working.</div>
+    <div class="desc">Downloads speech and cleanup models from Hugging Face or blob.handy.computer, and the local runtime from GitHub, when you choose a local model. Turn this off to block those downloads. Models already on this device keep working.</div>
   </div>
   <Toggle checked={localModelDownloads && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleLocalModelDownloads(true)) : handleLocalModelDownloads(false))} label="Local model downloads" bind:error={localModelDownloadsError} />
 </div>

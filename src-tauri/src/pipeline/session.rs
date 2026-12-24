@@ -422,6 +422,7 @@ pub fn start_recording_session_ex_with_context(
             let active_arc = session.active.clone();
             let speech_detected_arc = session.speech_detected.clone();
             let stream_error_arc = session.stream_error.clone();
+            let ended_early_arc = session.ended_early.clone();
             {
                 let mut st = match lock_state(state) {
                     Ok(st) => st,
@@ -520,10 +521,11 @@ pub fn start_recording_session_ex_with_context(
             if options.show_recording_pill {
                 show_pill(app, pill_state);
             }
-            spawn_stream_error_watcher(
+            spawn_capture_end_watcher(
                 app.clone(),
                 state.clone(),
                 stream_error_arc,
+                ended_early_arc,
                 active_arc.clone(),
             );
             spawn_level_emitter(
@@ -667,16 +669,6 @@ pub async fn cancel_recording_with_resume(
         stream_error,
         ..
     } = stopped_capture;
-    if stream_error {
-        run.failed(crate::analytics::FailureCategory::CaptureFailed);
-        super::failover::abandon_live();
-        if state_is_idle(state) {
-            super::show_error_pill(app, super::stages_transcription::AUDIO_STREAM_ERROR_MESSAGE)
-                .await;
-        }
-        return;
-    }
-
     let active_gain = store::settings_snapshot(app)
         .map(|s| store::load_audio_config(&s).mic_gain)
         .unwrap_or(store::default_mic_gain());
@@ -698,6 +690,18 @@ pub async fn cancel_recording_with_resume(
 
     let min_rms = recording_gate_rms(active_gain);
     let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
+
+    if stream_error
+        && !super::stages_transcription::capture_is_usable(captured_audio.duration_ms, gate_rms, min_rms)
+    {
+        run.failed(crate::analytics::FailureCategory::CaptureFailed);
+        super::failover::abandon_live();
+        if state_is_idle(state) {
+            super::show_error_pill(app, super::stages_transcription::AUDIO_STREAM_ERROR_MESSAGE)
+                .await;
+        }
+        return;
+    }
 
     if captured_audio.duration_ms < MIN_RECORDING_MS || gate_rms < min_rms {
         log::info!("recording: cancelled — capture discarded (duration/quiet gate)");
@@ -857,17 +861,19 @@ pub(super) fn release_starting_reservation_for_claim(
     }
 }
 
-fn spawn_stream_error_watcher(
+/// Runs the pipeline when capture ends without the user stopping it.
+fn spawn_capture_end_watcher(
     app: AppHandle,
     state: SharedState,
     stream_error: Arc<std::sync::atomic::AtomicBool>,
+    ended_early: Arc<std::sync::atomic::AtomicBool>,
     active: Arc<std::sync::atomic::AtomicBool>,
 ) {
     tauri::async_runtime::spawn(async move {
         loop {
-            if stream_error.load(Ordering::Acquire) {
+            if stream_error.load(Ordering::Acquire) || ended_early.load(Ordering::Acquire) {
                 log::warn!(
-                    "pipeline: input stream ended unexpectedly; stopping the active dictation"
+                    "pipeline: capture ended unexpectedly; stopping the active dictation"
                 );
                 crate::core::hotkey::set_handless_active(false);
                 super::run_pipeline(app, state).await;

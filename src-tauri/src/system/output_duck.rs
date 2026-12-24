@@ -343,6 +343,14 @@ impl Drop for DuckGuard {
     }
 }
 
+const RECOVERY_RETRY_MIN: Duration = Duration::from_secs(2);
+const RECOVERY_RETRY_MAX: Duration = Duration::from_secs(60);
+
+/// Each retry starts a process, and an unplugged output may never come back.
+fn next_recovery_delay(delay: Duration) -> Duration {
+    (delay * 2).min(RECOVERY_RETRY_MAX)
+}
+
 pub(crate) fn start_recovery() {
     let Ok(directory) = state_directory() else {
         return;
@@ -354,6 +362,7 @@ pub(crate) fn start_recovery() {
         return;
     }
     std::thread::spawn(move || {
+        let mut delay = RECOVERY_RETRY_MIN;
         loop {
             if let Ok(mut child) = std::env::current_exe().and_then(|exe| {
                 Command::new(exe)
@@ -372,7 +381,8 @@ pub(crate) fn start_recovery() {
             if !pending {
                 break;
             }
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(delay);
+            delay = next_recovery_delay(delay);
         }
         RECOVERY_RUNNING.store(false, Ordering::Release);
     });
@@ -568,6 +578,17 @@ fn run_guardian(settings: DuckSettings) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn recovery_retries_back_off_to_a_minute() {
+        let mut delay = RECOVERY_RETRY_MIN;
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            waits.push(delay.as_secs());
+            delay = next_recovery_delay(delay);
+        }
+        assert_eq!(waits, [2, 4, 8, 16, 32, 60, 60]);
+    }
 
     #[test]
     fn preserves_the_device_channel_order() {

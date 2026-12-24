@@ -213,6 +213,33 @@ pub fn list_input_devices() -> Vec<String> {
     names
 }
 
+/// The profile that gives an output-only card its microphone, or `None` when the
+/// active profile already captures. Playback is kept when the card offers a
+/// profile with both directions.
+#[cfg(target_os = "linux")]
+fn capture_profile_to_activate(params: &serde_json::Value) -> Option<u64> {
+    use serde_json::Value;
+    let current = params.get("Profile")?.as_array()?.first()?;
+    let current_name = current.get("name").and_then(Value::as_str).unwrap_or_default();
+    let captures = current_name.contains("input:")
+        || current
+            .get("classes")
+            .and_then(Value::as_array)
+            .is_some_and(|classes| classes.iter().any(|class| class.get(0).and_then(Value::as_str) == Some("Audio/Source")));
+    if captures {
+        return None;
+    }
+    let profiles = params.get("EnumProfile")?.as_array()?;
+    let index_of = |name: &str| {
+        profiles
+            .iter()
+            .find(|profile| profile.get("name").and_then(Value::as_str) == Some(name))?
+            .get("index")?
+            .as_u64()
+    };
+    index_of(&format!("{current_name}+input:analog-stereo")).or_else(|| index_of("input:analog-stereo"))
+}
+
 /// WirePlumber can remember an output-only profile for a card that Verenu has
 /// configured as its microphone. In that state PipeWire exposes no source and
 /// CPAL's ALSA `default` device fails later, during `snd_pcm_hw_params`, with a
@@ -279,33 +306,9 @@ fn ensure_configured_capture_profile() {
         return;
     };
     let params = card.get("info").and_then(|info| info.get("params"));
-    let current_profile = params
-        .and_then(|params| params.get("Profile"))
-        .and_then(Value::as_array)
-        .and_then(|profiles| profiles.first())
-        .and_then(|profile| profile.get("index"))
-        .and_then(Value::as_u64);
-    let Some(profiles) = params
-        .and_then(|params| params.get("EnumProfile"))
-        .and_then(Value::as_array)
-    else {
+    let Some(profile_id) = params.and_then(capture_profile_to_activate) else {
         return;
     };
-
-    let selected = profiles
-        .iter()
-        .find(|profile| {
-            profile.get("name").and_then(Value::as_str) == Some("input:analog-stereo")
-        });
-    let Some(selected) = selected else {
-        return;
-    };
-    let Some(profile_id) = selected.get("index").and_then(Value::as_u64) else {
-        return;
-    };
-    if current_profile == Some(profile_id) {
-        return;
-    }
 
     let result = Command::new("wpctl")
         .args(["set-profile", &card_id.to_string(), &profile_id.to_string()])
@@ -498,6 +501,8 @@ pub struct RecordingSession {
     pub active: Arc<AtomicBool>,
     pub speech_detected: Arc<AtomicBool>,
     pub stream_error: Arc<AtomicBool>,
+    /// Capture stopped by itself, at the duration limit or after losing samples.
+    pub(crate) ended_early: Arc<AtomicBool>,
     pub(crate) started_at: std::time::Instant,
 }
 
@@ -683,6 +688,7 @@ impl RecordingSession {
             active: Arc::new(AtomicBool::new(true)),
             speech_detected: Arc::new(AtomicBool::new(false)),
             stream_error: Arc::new(AtomicBool::new(false)),
+            ended_early: Arc::new(AtomicBool::new(false)),
             started_at: std::time::Instant::now(),
         }
     }
@@ -721,9 +727,17 @@ impl RecordingSession {
         #[cfg(target_os = "linux")]
         let echo_source = if echo_cancellation {
             if device_name.is_some() {
-                anyhow::bail!("Echo cancellation currently requires the default microphone");
+                log::warn!("audio: echo cancellation needs the default microphone; recording without it");
+                None
+            } else {
+                match crate::media::pipewire_echo::EchoSource::start() {
+                    Ok(source) => Some(source),
+                    Err(error) => {
+                        log::warn!("audio: echo cancellation is unavailable; recording without it: {error}");
+                        None
+                    }
+                }
             }
-            Some(crate::media::pipewire_echo::EchoSource::start()?)
         } else {
             None
         };
@@ -763,6 +777,7 @@ impl RecordingSession {
         let active = Arc::new(AtomicBool::new(true));
         let speech_detected = Arc::new(AtomicBool::new(false));
         let stream_error = Arc::new(AtomicBool::new(false));
+        let ended_early = Arc::new(AtomicBool::new(false));
         let display_gain = (DISPLAY_GAIN * gain).max(0.0);
 
         let level_w = Arc::clone(&level);
@@ -776,6 +791,7 @@ impl RecordingSession {
         let processed_display_gain = if gain > 0.0 { display_gain / gain } else { 0.0 };
 
         let limit_stop_tx = stop_tx.clone();
+        let ended_early_w = Arc::clone(&ended_early);
         std::thread::spawn(move || {
             let queue = Arc::new(ArrayQueue::<f32>::new(AUDIO_QUEUE_CAPACITY_SAMPLES));
             let dropped_samples = Arc::new(AtomicU64::new(0));
@@ -904,6 +920,7 @@ impl RecordingSession {
                                 termination = RecordingTermination::DroppedSamples;
                             }
                             if termination != RecordingTermination::Complete {
+                                ended_early_w.store(true, Ordering::Release);
                                 let _ = limit_stop_tx.send(());
                                 break;
                             }
@@ -1160,6 +1177,7 @@ impl RecordingSession {
             active,
             speech_detected,
             stream_error,
+            ended_early,
             started_at: std::time::Instant::now(),
         })
     }
@@ -1426,6 +1444,66 @@ mod tests {
             );
         }
         assert!(high.gain > normal.gain);
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn capture_profile_changes_only_when_the_card_has_no_input() {
+        use serde_json::json;
+        let profiles = json!([
+            {"index": 0, "name": "off"},
+            {"index": 1, "name": "output:analog-stereo+input:analog-stereo"},
+            {"index": 2, "name": "output:analog-stereo"},
+            {"index": 3, "name": "input:analog-stereo"},
+            {"index": 4, "name": "output:iec958-stereo"}
+        ]);
+        let pick = |current: serde_json::Value| {
+            super::capture_profile_to_activate(&json!({"Profile": [current], "EnumProfile": profiles}))
+        };
+        assert_eq!(pick(json!({"index": 1, "name": "output:analog-stereo+input:analog-stereo"})), None);
+        assert_eq!(pick(json!({"index": 3, "name": "input:analog-stereo"})), None);
+        assert_eq!(pick(json!({"index": 9, "name": "pro-audio", "classes": [1, ["Audio/Source", 1]]})), None);
+        assert_eq!(pick(json!({"index": 2, "name": "output:analog-stereo", "classes": [1, ["Audio/Sink", 1]]})), Some(1));
+        assert_eq!(pick(json!({"index": 4, "name": "output:iec958-stereo"})), Some(3));
+        assert_eq!(pick(json!({"index": 0, "name": "off"})), Some(3));
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable audio server and microphone"]
+    fn private_recording_ends_itself_at_the_limit_and_keeps_its_audio() {
+        let session = super::RecordingSession::start(None, false, 1.0, None, Some(8_000), false, None)
+            .expect("start recording");
+        let ended = session.ended_early.clone();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(ended.load(super::Ordering::Acquire));
+        let result = session.stop().expect("finish recording");
+        assert_eq!(result.termination, super::RecordingTermination::DurationLimit);
+        assert_eq!(result.samples_16k.len(), 8_000);
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "stops the audio server; requires a disposable PulseAudio server and microphone"]
+    fn private_lost_audio_server_keeps_the_earlier_audio() {
+        let session = super::RecordingSession::start(None, false, 1.0, None, None, false, None)
+            .expect("start recording");
+        let failed = session.stream_error.clone();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(std::process::Command::new("pulseaudio").arg("--kill").status().unwrap().success());
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(failed.load(super::Ordering::Acquire));
+        let result = session.stop().expect("finish recording");
+        assert_eq!(result.termination, super::RecordingTermination::StreamError);
+        assert!(result.duration_ms >= 1_000);
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a disposable audio server and microphone"]
+    fn private_echo_cancellation_with_a_named_microphone_still_records() {
+        let session = super::RecordingSession::start(Some("default".into()), false, 1.0, None, None, true, None)
+            .expect("start recording without echo cancellation");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let result = session.stop().expect("finish recording");
+        assert_eq!(result.termination, super::RecordingTermination::Complete);
+        assert!(!result.samples_16k.is_empty());
     }
     #[cfg(target_os = "linux")]
     #[test]
