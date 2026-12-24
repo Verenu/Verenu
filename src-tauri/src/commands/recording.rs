@@ -63,7 +63,12 @@ pub async fn start_input_recording(
                 emit_globally: false,
                 start_cue_delay_ms: None,
                 durable: false,
-                on_capture_end: pipeline::CaptureEnd::LeaveToCaller,
+                // Android dictates through this command and has no caller waiting for the text.
+                on_capture_end: if cfg!(target_os = "android") {
+                    pipeline::CaptureEnd::Insert
+                } else {
+                    pipeline::CaptureEnd::LeaveToCaller
+                },
             },
         )
     })
