@@ -45,7 +45,7 @@
       </div>
       <div class="legal-block">
         <span class="legal-heading">If you skip</span>
-        <span>Dictation still works. Analytics and online features stay off. You can turn them on later in Settings → Privacy.</span>
+        <span>Dictation works only with a speech model already on this device. Analytics and online features stay off, including cloud transcription, model downloads, sync, and updates. AI cleanup is off too, even with an on-device model. You can turn them on later in Settings → Privacy.</span>
       </div>
       <LegalLinks />
     </div>

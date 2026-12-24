@@ -240,14 +240,17 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
         stream_error,
         ..
     } = stopped_capture;
+    let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
     if stream_error {
         telemetry.input_health("capture_stream_failed");
-        telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
-        show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
-        return Err(anyhow::anyhow!(AUDIO_STREAM_ERROR_MESSAGE));
+        if !capture_is_usable(captured_audio.duration_ms, gate_rms, min_rms) {
+            telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
+            show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
+            return Err(anyhow::anyhow!(AUDIO_STREAM_ERROR_MESSAGE));
+        }
+        app.emit("verenu:error", AUDIO_STREAM_PARTIAL_MESSAGE).ok();
     }
     telemetry.recording_finished(captured_audio.duration_ms);
-    let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
     if captured_audio.duration_ms < MIN_RECORDING_MS || gate_rms < min_rms {
         state::note_sensitivity_rejection(&state);
         hide_pill(&app);
@@ -371,11 +374,21 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
 }
 
 pub async fn run_pipeline(app: AppHandle, state: SharedState) {
-    run_pipeline_with_delivery(app, state, false, None).await;
+    run_pipeline_with_delivery(app, state, false, None, None).await;
 }
 
 pub async fn run_pipeline_event_only(app: AppHandle, state: SharedState) {
-    run_pipeline_with_delivery(app, state, true, None).await;
+    run_pipeline_with_delivery(app, state, true, None, None).await;
+}
+
+/// Finishes the recording that owns `ended_early`, if it is still the current one.
+async fn run_pipeline_for_ended_capture(
+    app: AppHandle,
+    state: SharedState,
+    event_only: bool,
+    ended_early: Arc<std::sync::atomic::AtomicBool>,
+) {
+    run_pipeline_with_delivery(app, state, event_only, None, Some(ended_early)).await;
 }
 
 struct ProvidedCapture {
@@ -420,6 +433,7 @@ pub(crate) async fn run_provided_audio(
             context,
             process_name,
         }),
+        None,
     )
     .await;
     Ok(())
@@ -468,6 +482,7 @@ async fn run_pipeline_with_delivery(
     state: SharedState,
     event_only: bool,
     provided: Option<ProvidedCapture>,
+    ended_early: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) {
     let started_at = std::time::Instant::now();
     let handoff = if let Some(input) = &provided {
@@ -480,7 +495,7 @@ async fn run_pipeline_with_delivery(
             input.context.clone(),
         ))
     } else {
-        state::take_recording_for_stopping(&state).map(
+        state::take_recording_for_stopping(&state, ended_early.as_ref()).map(
             |(session, target, mic, generation, prepend, context)| {
                 (Some(session), target, mic, generation, prepend, context)
             },
@@ -495,6 +510,9 @@ async fn run_pipeline_with_delivery(
         resolved_context_identity,
     )) = handoff
     else {
+        if ended_early.is_some() {
+            return;
+        }
         log::debug!("pipeline: no session - recording never started or was already consumed");
         if should_hide_orphaned_pill(
             lock_state(&state).is_ok_and(|st| st.lifecycle.is_idle()),
@@ -504,6 +522,9 @@ async fn run_pipeline_with_delivery(
         }
         return;
     };
+    if ended_early.is_some() {
+        crate::core::hotkey::set_handless_active(false);
+    }
     let trace = diagnostics::start_trace("dictation", None);
     let mut trace_guard = PipelineDiagnosticsGuard::new(trace);
     let telemetry = PipelineTelemetry::new(
@@ -605,14 +626,6 @@ async fn run_pipeline_with_delivery(
         stream_error,
         ..
     } = stopped_capture;
-    if stream_error {
-        telemetry.input_health("capture_stream_failed");
-        telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
-        failover::abandon_live();
-        show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
-        state::leave_stopping_if_owned(&state, generation);
-        return;
-    }
     let has_prepend = prepend_audio.is_some();
     if let Some(prev) = prepend_audio {
         let (merged, merged_rms, merged_raw_rms) =
@@ -631,8 +644,20 @@ async fn run_pipeline_with_delivery(
         rms = merged_rms;
         raw_rms = merged_raw_rms;
     }
-    telemetry.recording_finished(captured_audio.duration_ms);
     let silence_floor = silence_floor_gate_rms_for_sensitivity(active_gain, sensitivity_level);
+    if stream_error {
+        telemetry.input_health("capture_stream_failed");
+        let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
+        if !capture_is_usable(captured_audio.duration_ms, gate_rms, silence_floor) {
+            telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
+            failover::abandon_live();
+            show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
+            state::leave_stopping_if_owned(&state, generation);
+            return;
+        }
+        app.emit("verenu:error", AUDIO_STREAM_PARTIAL_MESSAGE).ok();
+    }
+    telemetry.recording_finished(captured_audio.duration_ms);
     if !validate_captured_audio(
         &app,
         &captured_audio,

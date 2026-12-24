@@ -473,9 +473,6 @@ mod speech_manifest_tests {
     use super::load_bundles;
     use crate::local_stt::model::{built_in_model_manifests, manifest_by_id, LocalSttEngineType};
 
-    /// Speech models with no verified Hugging Face source. They stay listed but cannot be downloaded.
-    const UNAVAILABLE: &[&str] = &["moonshine-tiny", "moonshine-small", "moonshine-medium", "cohere"];
-
     fn is_lower_hex(value: &str, len: usize) -> bool {
         value.len() == len && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
@@ -508,22 +505,21 @@ mod speech_manifest_tests {
     }
 
     #[test]
-    fn every_speech_model_without_a_url_is_bundled_or_listed_as_unavailable() {
+    fn every_speech_model_has_one_download_source() {
         for manifest in built_in_model_manifests() {
-            if manifest.url.is_some() || matches!(
-                manifest.engine_type,
-                LocalSttEngineType::FluidAudio | LocalSttEngineType::CtcBooster | LocalSttEngineType::AppleSpeech
-            ) {
+            if manifest.engine_type == LocalSttEngineType::AppleSpeech {
+                continue;
+            }
+            if matches!(manifest.engine_type, LocalSttEngineType::FluidAudio | LocalSttEngineType::CtcBooster) {
+                assert!(super::has_bundle(manifest.id), "{} has no bundle", manifest.id);
                 continue;
             }
             assert!(
-                super::has_bundle(manifest.id) || UNAVAILABLE.contains(&manifest.id),
-                "{} has no download source",
+                manifest.url.is_some() != super::has_bundle(manifest.id),
+                "{} needs exactly one download source",
                 manifest.id
             );
-        }
-        for id in UNAVAILABLE {
-            assert!(!super::has_bundle(id), "{id} should not have a bundle yet");
+            assert_eq!(manifest.url.is_some(), manifest.sha256.is_some(), "{}", manifest.id);
         }
     }
 }

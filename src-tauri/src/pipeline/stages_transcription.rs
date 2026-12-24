@@ -23,6 +23,17 @@ pub(crate) struct StoppedCapture {
 pub(crate) const AUDIO_STREAM_ERROR_MESSAGE: &str =
     "Microphone input stopped unexpectedly. Check that your microphone is connected, then try again.";
 
+/// Shown when the microphone failed but the speech before that is still used.
+pub(crate) const AUDIO_STREAM_PARTIAL_MESSAGE: &str =
+    "Microphone input stopped unexpectedly. Verenu is using what it recorded before that.";
+
+const NO_AUDIO_MESSAGE: &str = "Your microphone did not send any audio. Check it, then try again.";
+
+/// Whether a recording cut short by a microphone failure still holds speech worth keeping.
+pub(super) fn capture_is_usable(duration_ms: u64, gate_rms: f32, min_rms: f32) -> bool {
+    duration_ms >= MIN_RECORDING_MS && gate_rms >= min_rms
+}
+
 fn disable_recovery_after_write_failure(app: &AppHandle) {
     super::failover::abandon_live();
     if let Some(state) = app.try_state::<SharedState>() {
@@ -57,12 +68,18 @@ pub(super) async fn stop_and_capture_audio(
         rms,
         raw_rms,
         termination,
+        recovery_write_failed,
     } = match stop_result {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
             log::error!("audio stop: {e}");
-            hide_pill(app);
-            return Err(stop_failure(&e, held_ms));
+            let category = stop_failure(&e, held_ms);
+            if category == FailureCategory::CaptureFailed && e.is::<audio::NoAudioCaptured>() {
+                show_error_pill(app, NO_AUDIO_MESSAGE).await;
+            } else {
+                hide_pill(app);
+            }
+            return Err(category);
         }
         Err(e) => {
             log::error!("audio stop task panicked: {e}");
@@ -77,19 +94,14 @@ pub(super) async fn stop_and_capture_audio(
         }
         audio::RecordingTermination::DurationLimit => {
             log::warn!(
-                "pipeline: rejected recording that exceeded max duration limit max_seconds={}",
+                "pipeline: recording reached the duration limit max_seconds={}",
                 audio::MAX_RECORDING_SECONDS
             );
-            show_error_pill(
-                app,
-                &format!(
-                    "Recording exceeded the {} minute limit. Please split it into shorter dictations.",
-                    audio::MAX_RECORDING_SECONDS / 60
-                ),
-            )
-            .await;
-            super::failover::abandon_live();
-            return Err(FailureCategory::AudioTooLong);
+            let notice = format!(
+                "Recording stopped at the {} minute limit. Verenu is using what it recorded.",
+                audio::MAX_RECORDING_SECONDS / 60
+            );
+            app.emit("verenu:error", notice).ok();
         }
         audio::RecordingTermination::DroppedSamples => {
             log::warn!("pipeline: rejected recording because audio samples were dropped");
@@ -100,10 +112,10 @@ pub(super) async fn stop_and_capture_audio(
             .await;
             return Err(FailureCategory::CaptureFailed);
         }
-        audio::RecordingTermination::RecoveryWriteFailed => {
-            log::warn!("pipeline: recovery recording could not be kept durable");
-            disable_recovery_after_write_failure(app);
-        }
+    }
+    if recovery_write_failed {
+        log::warn!("pipeline: recovery recording could not be kept durable");
+        disable_recovery_after_write_failure(app);
     }
     Ok(StoppedCapture {
         nvidia_reuse,
@@ -111,7 +123,7 @@ pub(super) async fn stop_and_capture_audio(
         audio: CapturedAudio::from_samples(samples_16k, sample_rate, duration_ms),
         rms,
         raw_rms,
-        recovery_write_failed: termination == audio::RecordingTermination::RecoveryWriteFailed,
+        recovery_write_failed,
         stream_error: termination == audio::RecordingTermination::StreamError,
     })
 }
