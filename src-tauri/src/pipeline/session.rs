@@ -146,12 +146,25 @@ mod output_volume_policy_tests {
     }
 }
 
+/// What to do with a recording whose capture ends before anyone stops it.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum CaptureEnd {
+    /// Finish it as a normal dictation.
+    #[default]
+    Insert,
+    /// Finish it and return the text through events only.
+    EventOnly,
+    /// Keep it until the caller that started it stops it.
+    LeaveToCaller,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct RecordingStartOptions {
     pub show_recording_pill: bool,
     pub emit_globally: bool,
     pub start_cue_delay_ms: Option<u64>,
     pub durable: bool,
+    pub on_capture_end: CaptureEnd,
 }
 
 pub fn start_recording_session(
@@ -180,6 +193,7 @@ pub fn start_recording_session(
             emit_globally: false,
             start_cue_delay_ms,
             durable: pill_state == "recording" || pill_state == "handsfree",
+            on_capture_end: CaptureEnd::Insert,
         },
     ) {
         log::error!("start recording: {e}");
@@ -527,6 +541,7 @@ pub fn start_recording_session_ex_with_context(
                 stream_error_arc,
                 ended_early_arc,
                 active_arc.clone(),
+                options.on_capture_end,
             );
             spawn_level_emitter(
                 app.clone(),
@@ -868,18 +883,27 @@ fn spawn_capture_end_watcher(
     stream_error: Arc<std::sync::atomic::AtomicBool>,
     ended_early: Arc<std::sync::atomic::AtomicBool>,
     active: Arc<std::sync::atomic::AtomicBool>,
+    on_capture_end: CaptureEnd,
 ) {
+    if on_capture_end == CaptureEnd::LeaveToCaller {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         loop {
+            // Read before the reasons: each is set before `active` is cleared.
+            let still_active = active.load(Ordering::Acquire);
             if stream_error.load(Ordering::Acquire) || ended_early.load(Ordering::Acquire) {
-                log::warn!(
-                    "pipeline: capture ended unexpectedly; stopping the active dictation"
-                );
-                crate::core::hotkey::set_handless_active(false);
-                super::run_pipeline(app, state).await;
+                log::warn!("pipeline: capture ended unexpectedly; stopping the active dictation");
+                super::run_pipeline_for_ended_capture(
+                    app,
+                    state,
+                    on_capture_end == CaptureEnd::EventOnly,
+                    ended_early,
+                )
+                .await;
                 break;
             }
-            if !active.load(Ordering::Acquire) {
+            if !still_active {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;

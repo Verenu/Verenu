@@ -63,6 +63,7 @@ pub async fn start_input_recording(
                 emit_globally: false,
                 start_cue_delay_ms: None,
                 durable: false,
+                on_capture_end: pipeline::CaptureEnd::LeaveToCaller,
             },
         )
     })
@@ -126,6 +127,7 @@ pub async fn start_setup_try_recording(
                     None
                 },
                 durable: false,
+                on_capture_end: pipeline::CaptureEnd::EventOnly,
             },
         )
     })
@@ -275,6 +277,7 @@ pub async fn resume_cancelled_capture(
                 None
             },
             durable: true,
+            on_capture_end: pipeline::CaptureEnd::Insert,
         },
         Some(capture.context.clone()),
     );

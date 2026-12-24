@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { appStore } from './lib/stores';
   import { cleanupPromptEditor } from './lib/stores.svelte';
   import { isWindows, isLinuxDesktop } from './lib/platform';
@@ -240,20 +240,23 @@
   async function pingConnectivity() {
     if (connectivityInFlight) return;
     // The backend refuses the check without consent, which says nothing about the network.
-    if (consentBlocked()) {
-      appStore.isOnline = true;
-      return;
-    }
+    if (!consentStore.loaded || consentBlocked()) return;
     connectivityInFlight = true;
     try {
       const online = await invoke<boolean>('check_connectivity');
-      appStore.isOnline = online;
+      appStore.isOnline = online || consentBlocked();
     } catch {
-      appStore.isOnline = false;
+      appStore.isOnline = consentBlocked();
     } finally {
       connectivityInFlight = false;
     }
   }
+
+  $effect(() => {
+    if (!consentStore.loaded) return;
+    if (consentBlocked()) appStore.isOnline = true;
+    else void untrack(pingConnectivity);
+  });
 
   function openNotificationDestination(destination: string) {
     if (destination === 'models') {

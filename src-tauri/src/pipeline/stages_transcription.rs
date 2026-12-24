@@ -68,6 +68,7 @@ pub(super) async fn stop_and_capture_audio(
         rms,
         raw_rms,
         termination,
+        recovery_write_failed,
     } = match stop_result {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
@@ -111,10 +112,10 @@ pub(super) async fn stop_and_capture_audio(
             .await;
             return Err(FailureCategory::CaptureFailed);
         }
-        audio::RecordingTermination::RecoveryWriteFailed => {
-            log::warn!("pipeline: recovery recording could not be kept durable");
-            disable_recovery_after_write_failure(app);
-        }
+    }
+    if recovery_write_failed {
+        log::warn!("pipeline: recovery recording could not be kept durable");
+        disable_recovery_after_write_failure(app);
     }
     Ok(StoppedCapture {
         nvidia_reuse,
@@ -122,7 +123,7 @@ pub(super) async fn stop_and_capture_audio(
         audio: CapturedAudio::from_samples(samples_16k, sample_rate, duration_ms),
         rms,
         raw_rms,
-        recovery_write_failed: termination == audio::RecordingTermination::RecoveryWriteFailed,
+        recovery_write_failed,
         stream_error: termination == audio::RecordingTermination::StreamError,
     })
 }

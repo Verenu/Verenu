@@ -374,11 +374,21 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
 }
 
 pub async fn run_pipeline(app: AppHandle, state: SharedState) {
-    run_pipeline_with_delivery(app, state, false, None).await;
+    run_pipeline_with_delivery(app, state, false, None, None).await;
 }
 
 pub async fn run_pipeline_event_only(app: AppHandle, state: SharedState) {
-    run_pipeline_with_delivery(app, state, true, None).await;
+    run_pipeline_with_delivery(app, state, true, None, None).await;
+}
+
+/// Finishes the recording that owns `ended_early`, if it is still the current one.
+async fn run_pipeline_for_ended_capture(
+    app: AppHandle,
+    state: SharedState,
+    event_only: bool,
+    ended_early: Arc<std::sync::atomic::AtomicBool>,
+) {
+    run_pipeline_with_delivery(app, state, event_only, None, Some(ended_early)).await;
 }
 
 struct ProvidedCapture {
@@ -423,6 +433,7 @@ pub(crate) async fn run_provided_audio(
             context,
             process_name,
         }),
+        None,
     )
     .await;
     Ok(())
@@ -471,6 +482,7 @@ async fn run_pipeline_with_delivery(
     state: SharedState,
     event_only: bool,
     provided: Option<ProvidedCapture>,
+    ended_early: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) {
     let started_at = std::time::Instant::now();
     let handoff = if let Some(input) = &provided {
@@ -483,7 +495,7 @@ async fn run_pipeline_with_delivery(
             input.context.clone(),
         ))
     } else {
-        state::take_recording_for_stopping(&state).map(
+        state::take_recording_for_stopping(&state, ended_early.as_ref()).map(
             |(session, target, mic, generation, prepend, context)| {
                 (Some(session), target, mic, generation, prepend, context)
             },
@@ -498,6 +510,9 @@ async fn run_pipeline_with_delivery(
         resolved_context_identity,
     )) = handoff
     else {
+        if ended_early.is_some() {
+            return;
+        }
         log::debug!("pipeline: no session - recording never started or was already consumed");
         if should_hide_orphaned_pill(
             lock_state(&state).is_ok_and(|st| st.lifecycle.is_idle()),
@@ -507,6 +522,9 @@ async fn run_pipeline_with_delivery(
         }
         return;
     };
+    if ended_early.is_some() {
+        crate::core::hotkey::set_handless_active(false);
+    }
     let trace = diagnostics::start_trace("dictation", None);
     let mut trace_guard = PipelineDiagnosticsGuard::new(trace);
     let telemetry = PipelineTelemetry::new(

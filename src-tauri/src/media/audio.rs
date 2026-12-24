@@ -525,6 +525,8 @@ pub struct RecordingResult {
     pub rms: f32,
     pub raw_rms: f32,
     pub termination: RecordingTermination,
+    /// The on-disk recovery copy is incomplete.
+    pub recovery_write_failed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -533,17 +535,19 @@ pub enum RecordingTermination {
     DurationLimit,
     DroppedSamples,
     StreamError,
-    RecoveryWriteFailed,
 }
+
+/// Samples, why capture ended, raw input level, and whether the recovery copy failed.
+type ProcessedAudio = (Vec<f32>, RecordingTermination, f32, bool);
 
 struct ProcessingWorker {
     stop: Arc<AtomicBool>,
     wake: Arc<WorkerWake>,
-    handle: Option<std::thread::JoinHandle<(Vec<f32>, RecordingTermination, f32)>>,
+    handle: Option<std::thread::JoinHandle<ProcessedAudio>>,
 }
 
 impl ProcessingWorker {
-    fn finish(mut self) -> std::thread::Result<(Vec<f32>, RecordingTermination, f32)> {
+    fn finish(mut self) -> std::thread::Result<ProcessedAudio> {
         self.stop.store(true, Ordering::Relaxed);
         self.wake.notify();
         self.handle.take().expect("processing worker handle").join()
@@ -756,16 +760,6 @@ impl RecordingSession {
                 .context("No input device available")?
         };
         let config = device.default_input_config()?;
-        #[cfg(target_os = "linux")]
-        let using_echo = echo_source.is_some();
-        #[cfg(not(target_os = "linux"))]
-        let using_echo = false;
-        let sample_rate = if using_echo { 48_000 } else { config.sample_rate().0 };
-        let channels = if using_echo { 1 } else { config.channels() as usize };
-        if channels == 0 {
-            return Err(anyhow::anyhow!("Audio device reported zero channels"));
-        }
-
         let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(1);
         let (result_tx, result_rx) = mpsc::sync_channel(1);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
@@ -787,16 +781,55 @@ impl RecordingSession {
         let active_w = Arc::clone(&active);
         let speech_detected_w = Arc::clone(&speech_detected);
         let stream_error_w = Arc::clone(&stream_error);
+        let queue = Arc::new(ArrayQueue::<f32>::new(AUDIO_QUEUE_CAPACITY_SAMPLES));
+        let dropped_samples = Arc::new(AtomicU64::new(0));
+        let wake = Arc::new(WorkerWake::new());
+
+        // Started before the sample rate is chosen, so a failure can still use the device.
+        #[cfg(target_os = "linux")]
+        let echo_capture = echo_source.and_then(|source| {
+            let queue = Arc::clone(&queue);
+            let dropped = Arc::clone(&dropped_samples);
+            let level = Arc::clone(&level_w);
+            let raw_level = Arc::clone(&raw_level_w);
+            let capture_started = Arc::clone(&capture_started_w);
+            let wake = Arc::clone(&wake);
+            let stream_error = Arc::clone(&stream_error_w);
+            let active = Arc::clone(&active_w);
+            crate::media::pipewire_echo::EchoCapture::start(source, move |data| {
+                enqueue_f32_buffer(data, 1, CaptureBuffer {
+                    queue: &queue, dropped: &dropped, level: &level,
+                    raw_level: &raw_level, display_gain, wake: &wake,
+                    capture_started: &capture_started,
+                });
+            }, move || {
+                stream_error.store(true, Ordering::Release);
+                active.store(false, Ordering::Release);
+            })
+            .map_err(|error| {
+                log::warn!("audio: echo cancellation did not start; recording without it: {error}");
+                // Its reader has exited and may have reported this as a lost microphone.
+                stream_error_w.store(false, Ordering::Release);
+                active_w.store(true, Ordering::Release);
+            })
+            .ok()
+        });
+        #[cfg(target_os = "linux")]
+        let using_echo = echo_capture.is_some();
+        #[cfg(not(target_os = "linux"))]
+        let using_echo = false;
+        let sample_rate = if using_echo { 48_000 } else { config.sample_rate().0 };
+        let channels = if using_echo { 1 } else { config.channels() as usize };
+        if channels == 0 {
+            return Err(anyhow::anyhow!("Audio device reported zero channels"));
+        }
         envelope_w.set_sample_rate(sample_rate);
         let processed_display_gain = if gain > 0.0 { display_gain / gain } else { 0.0 };
 
         let limit_stop_tx = stop_tx.clone();
         let ended_early_w = Arc::clone(&ended_early);
         std::thread::spawn(move || {
-            let queue = Arc::new(ArrayQueue::<f32>::new(AUDIO_QUEUE_CAPACITY_SAMPLES));
-            let dropped_samples = Arc::new(AtomicU64::new(0));
             let stop_processing = Arc::new(AtomicBool::new(false));
-            let wake = Arc::new(WorkerWake::new());
             let worker_wake = Arc::clone(&wake);
 
             let worker_queue = Arc::clone(&queue);
@@ -989,46 +1022,14 @@ impl RecordingSession {
                         recovery_write_failed = true;
                     }
                 }
-                if recovery_write_failed && termination == RecordingTermination::Complete {
-                    termination = RecordingTermination::RecoveryWriteFailed;
-                }
-
                 log_input_levels(&input_levels, gain);
-                (samples_16k, termination, input_levels.rms())
+                (samples_16k, termination, input_levels.rms(), recovery_write_failed)
             });
             let worker = ProcessingWorker {
                 stop: Arc::clone(&stop_processing),
                 wake: Arc::clone(&wake),
                 handle: Some(worker),
             };
-
-            #[cfg(target_os = "linux")]
-            let echo_capture = if let Some(source) = echo_source {
-                let queue = Arc::clone(&queue);
-                let dropped = Arc::clone(&dropped_samples);
-                let level = Arc::clone(&level_w);
-                let raw_level = Arc::clone(&raw_level_w);
-                let capture_started = Arc::clone(&capture_started_w);
-                let wake = Arc::clone(&wake);
-                let stream_error = Arc::clone(&stream_error_w);
-                let active = Arc::clone(&active_w);
-                match crate::media::pipewire_echo::EchoCapture::start(source, move |data| {
-                    enqueue_f32_buffer(data, 1, CaptureBuffer {
-                        queue: &queue, dropped: &dropped, level: &level,
-                        raw_level: &raw_level, display_gain, wake: &wake,
-                        capture_started: &capture_started,
-                    });
-                }, move || {
-                    stream_error.store(true, Ordering::Release);
-                    active.store(false, Ordering::Release);
-                }) {
-                    Ok(capture) => Some(capture),
-                    Err(error) => {
-                        let _ = ready_tx.send(Err(error));
-                        return;
-                    }
-                }
-            } else { None };
 
             let level_cb = Arc::clone(&level_w);
             let queue_cb = Arc::clone(&queue);
@@ -1113,12 +1114,12 @@ impl RecordingSession {
             #[cfg(target_os = "linux")]
             drop(echo_capture);
 
-            active_w.store(false, Ordering::Relaxed);
+            active_w.store(false, Ordering::Release);
             level_w.store(0f32.to_bits(), Ordering::Relaxed);
             raw_level_w.store(0f32.to_bits(), Ordering::Relaxed);
             stop_processing.store(true, Ordering::Relaxed);
 
-            let (samples_16k, termination, raw_rms) = match worker.finish() {
+            let (samples_16k, termination, raw_rms, recovery_write_failed) = match worker.finish() {
                 Ok(samples) => samples,
                 Err(_) => {
                     let _ =
@@ -1153,6 +1154,7 @@ impl RecordingSession {
                         rms: overall_rms,
                         raw_rms,
                         termination,
+                        recovery_write_failed,
                     })
                 };
 
@@ -1604,7 +1606,7 @@ mod tests {
                     std::thread::yield_now();
                 }
                 drop(worker_retained);
-                (Vec::new(), super::RecordingTermination::Complete, 0.0)
+                (Vec::new(), super::RecordingTermination::Complete, 0.0, false)
             })),
         };
         drop(worker);

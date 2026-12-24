@@ -544,7 +544,13 @@ pub(super) type StoppingHandoff = (
     ResolvedContextIdentity,
 );
 
-pub(super) fn take_recording_for_stopping(state: &SharedState) -> Option<StoppingHandoff> {
+/// Takes the recording to stop it. With `only_if`, takes nothing unless that
+/// flag belongs to the current recording, so a late watcher leaves a newer
+/// recording or pending start alone.
+pub(super) fn take_recording_for_stopping(
+    state: &SharedState,
+    only_if: Option<&Arc<std::sync::atomic::AtomicBool>>,
+) -> Option<StoppingHandoff> {
     let mut st = match lock_state(state) {
         Ok(st) => st,
         Err(e) => {
@@ -552,6 +558,15 @@ pub(super) fn take_recording_for_stopping(state: &SharedState) -> Option<Stoppin
             return None;
         }
     };
+    if let Some(ended_early) = only_if {
+        let owned = matches!(
+            &st.lifecycle,
+            DictationLifecycle::Recording { session, .. } if Arc::ptr_eq(&session.ended_early, ended_early)
+        );
+        if !owned {
+            return None;
+        }
+    }
     let target = st.target.clone();
     match std::mem::replace(&mut st.lifecycle, DictationLifecycle::Idle) {
         DictationLifecycle::Recording {
@@ -1060,11 +1075,34 @@ mod tests {
     }
 
     #[test]
+    fn a_late_capture_watcher_leaves_a_newer_recording_or_start_alone() {
+        let old = audio::RecordingSession::lifecycle_fixture().ended_early.clone();
+        let state = fresh_state();
+        reserve_starting(&state).unwrap();
+        assert!(take_recording_for_stopping(&state, Some(&old)).is_none());
+        assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { .. }));
+
+        let session = audio::RecordingSession::lifecycle_fixture();
+        let current = session.ended_early.clone();
+        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Recording {
+            session,
+            mute_claim: None,
+            exclusive_mic_session_id: None,
+            handless: false,
+            handless_from_hold: false,
+            prepend_audio: None,
+        };
+        assert!(take_recording_for_stopping(&state, Some(&old)).is_none());
+        assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Recording { .. }));
+        assert!(take_recording_for_stopping(&state, Some(&current)).is_some());
+    }
+
+    #[test]
     fn take_recording_for_stopping_cancels_a_pending_start() {
         let state = fresh_state();
         reserve_starting(&state).unwrap();
 
-        assert!(take_recording_for_stopping(&state).is_none());
+        assert!(take_recording_for_stopping(&state, None).is_none());
         assert!(lock_state(&state).unwrap().lifecycle.is_idle());
     }
 
@@ -1161,7 +1199,7 @@ mod tests {
                 prepend_audio: None,
             };
             if transcribing {
-                assert!(take_recording_for_stopping(&state).is_some());
+                assert!(take_recording_for_stopping(&state, None).is_some());
             } else {
                 assert!(take_recording_plain(&state).is_some());
             }
