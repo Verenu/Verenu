@@ -1253,7 +1253,7 @@ fn snapshot_locked(state: &DiagnosticsStore, now: u64) -> DiagnosticsSnapshot {
             collector_samples: state.collector_samples,
             collector_duration_us_total: state.collector_duration_us_total,
             collector_duration_us_average: (state.collector_samples > 0)
-                .then(|| state.collector_duration_us_total as f64 / state.collector_samples as f64),
+                .then_some(state.collector_duration_us_total as f64 / state.collector_samples as f64),
             last_event_at_ms: state.last_event_at_ms,
         },
     }
@@ -1357,7 +1357,7 @@ fn update_operation_metric(
         OperationOutcome::Running | OperationOutcome::Unknown => {}
     }
     state.metric.average_duration_ms = (state.metric.calls > 0)
-        .then(|| state.metric.total_duration_ms as f64 / state.metric.calls as f64);
+        .then_some(state.metric.total_duration_ms as f64 / state.metric.calls as f64);
     state.metric.p95_duration_ms = percentile_95(&state.durations);
 }
 
