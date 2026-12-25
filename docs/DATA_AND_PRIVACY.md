@@ -66,6 +66,31 @@ erasure of database pages or delete transcription history.
 Reuse and provider-duration counters stay in process memory and reset on app
 restart. They contain no dictated text and are not sent as analytics.
 
+### Dictation archive
+
+A developer option, off by default, keeps a full record of every dictation in
+`dictation-archive/` under the app data directory. While it is on, each record
+holds the raw transcript, the inputs used to build the cleanup prompt, the exact
+request bodies sent to cleanup models and their replies, the models and
+providers, the settings that change the prompt, the app and Context, the output,
+timings, and errors. Failed and cancelled dictations are recorded too. A second
+switch, also off by default, keeps a WAV copy of the audio.
+
+- The archive ignores History retention. Records stay until you delete the
+  archive, delete the matching history entry, or use "Delete my data".
+- Turning the option off stops new records and keeps existing ones.
+- Turning it on copies existing history into the archive. Imported records list
+  the fields that history never stored under `missing`; nothing is inferred.
+- It is a separate database. Sync, Verenu backups, diagnostics, and analytics
+  never read it. Whole-disk and operating system backups can still copy it.
+- API keys are not part of a request body. Verenu also replaces the keys in use,
+  and any field named like a credential, before writing a record. A password or
+  key that you dictate aloud is ordinary transcript text and is kept.
+- Clipboard text inserted into a dictation is replaced by a marker, as in
+  history. It is not sent to cleanup models or recorded.
+- Dictation into Verenu's own fields runs no cleanup and is not recorded.
+- Export writes readable text, and audio if kept, to your Downloads folder.
+
 ### Logs
 
 - Recent logs stay local unless you explicitly export them.

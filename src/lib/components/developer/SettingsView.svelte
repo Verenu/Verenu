@@ -4,6 +4,7 @@
   import { expoOut } from 'svelte/easing';
   import Toggle from '../Toggle.svelte';
   import Dropdown from '../Dropdown.svelte';
+  import DictationArchive from './DictationArchive.svelte';
   import { appStore } from '../../stores';
   import { checkStatus } from '../../serviceStatus';
   import { ensureNotificationPermission } from '../../notifications';
@@ -119,6 +120,8 @@
     <div class="setting-row" data-setting-target="developer-dev-mode-startup"><div><div class="label">Dev mode on startup</div><div class="desc">Keep Developer visible after every launch.</div></div><Toggle checked={devStartup} onchange={setDevStartup} label="Enable dev mode on startup" /></div>
     <div class="setting-row" data-setting-target="developer-setup"><div><div class="label">Force setup on launch</div><div class="desc">Show onboarding without erasing settings.</div></div><Toggle checked={forceSetup} onchange={setForceSetup} label="Force setup" /></div>
   </section>
+
+  <DictationArchive />
 
   <section data-setting-target="developer-simulations">
     <header class="dx-label"><span>Simulate</span><b>reversible</b></header>

@@ -348,6 +348,7 @@ pub async fn request_cleanup_with_alternate(
         repeat_penalty: 1.1,
         stop,
     };
+    crate::api::cleanup_capture::request(|| serde_json::json!(body));
     let mut attempt = send_chat_completion(endpoint, &body).await?;
     let input_texts = alternate_text
         .map(|alternate| vec![primary_text, alternate])

@@ -47,6 +47,11 @@ pub fn get_dictation_log(db: &Db, id: i64) -> Result<Option<serde_json::Value>> 
     payload.map(|s| serde_json::from_str(&s).map_err(Into::into)).transpose()
 }
 
+pub fn transcription_uuid(db: &Db, id: i64) -> Result<Option<String>> {
+    let conn = lock_conn(db)?;
+    Ok(conn.query_row("SELECT uuid FROM transcriptions WHERE id = ?1", [id], |r| r.get(0)).optional()?)
+}
+
 pub fn delete_history_entry(db: &Db, id: i64) -> Result<()> {
     let mut conn = lock_conn(db)?;
     let tx = conn.transaction()?;

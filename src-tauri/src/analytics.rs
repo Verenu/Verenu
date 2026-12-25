@@ -260,7 +260,7 @@ pub enum StageResult {
 }
 
 impl StageResult {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Completed => "completed",
             Self::Skipped => "skipped",

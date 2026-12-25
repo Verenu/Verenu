@@ -465,6 +465,7 @@ async fn run_dual_transcription_candidates(
                 gen,
                 telemetry.usage_collector(),
             );
+            telemetry.archive(|draft| draft.secret(&cfg.key_for_request(&chain[next_index].0)));
             next_index += 1;
             if provider == store::LOCAL {
                 break;
@@ -656,6 +657,7 @@ async fn run_primary_transcription_chain(
             continue;
         }
         let key = cfg.key_for_request(&provider_id);
+        telemetry.archive(|draft| draft.secret(&key));
         match crate::api::usage::scope(Some(telemetry.usage_collector()), "transcription", &provider_id, &model, transcribe_any(
             app,
             audio,

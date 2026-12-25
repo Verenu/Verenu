@@ -14,6 +14,7 @@ pub(super) struct PipelineTelemetry {
     log_stages: Mutex<Vec<serde_json::Value>>,
     log_failures: Mutex<Vec<serde_json::Value>>,
     usage: crate::api::usage::Collector,
+    archive: Option<crate::data::archive::Draft>,
 }
 
 impl PipelineTelemetry {
@@ -28,7 +29,38 @@ impl PipelineTelemetry {
             log_stages: Mutex::new(Vec::new()),
             log_failures: Mutex::new(Vec::new()),
             usage: Default::default(),
+            archive: None,
         }
+    }
+
+    pub(super) fn with_archive(mut self, archive: Option<crate::data::archive::Draft>) -> Self {
+        self.archive = archive;
+        self
+    }
+
+    /// Adds to the opt-in dictation archive. The closure only runs while it is on.
+    pub(super) fn archive(&self, record: impl FnOnce(&crate::data::archive::Draft)) {
+        if let Some(draft) = &self.archive {
+            record(draft);
+        }
+    }
+
+    pub(super) fn cleanup_calls(&self) -> Option<crate::api::cleanup_capture::Calls> {
+        self.archive.as_ref().map(|draft| draft.calls.clone())
+    }
+
+    fn archive_error(&self, stage: &str, provider: Option<(&str, &str)>, category: FailureCategory, message: Option<String>) {
+        self.archive(|draft| draft.error(serde_json::json!({
+            "stage": stage,
+            "provider": provider.map(|(provider, _)| provider),
+            "model": provider.map(|(_, model)| model),
+            "category": category.as_str(),
+            "message": message,
+        })));
+    }
+
+    fn archive_outcome(&self, outcome: &str) {
+        self.archive(|draft| draft.set("outcome", serde_json::json!(outcome)));
     }
 
     fn with_run(&self, f: impl FnOnce(&Analytics, &str)) {
@@ -111,16 +143,19 @@ impl PipelineTelemetry {
     /// Records why a provider that was called gave no result.
     pub(super) fn provider_failed(&self, stage: Stage, provider: &str, model: &str, error: &anyhow::Error) {
         let category = FailureCategory::from_provider_error(provider, error);
+        self.archive_error(stage.as_str(), Some((provider, model)), category, Some(crate::system::logger::redact_message(&error.to_string())));
         self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, true));
     }
 
     /// Records a called provider whose answer could not be used.
     pub(super) fn provider_unusable(&self, stage: Stage, provider: &str, model: &str, category: FailureCategory) {
+        self.archive_error(stage.as_str(), Some((provider, model)), category, None);
         self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, true));
     }
 
     /// Records a provider that was passed over without being called.
     pub(super) fn provider_skipped(&self, stage: Stage, provider: &str, model: &str, category: FailureCategory) {
+        self.archive_error(stage.as_str(), Some((provider, model)), category, Some("Skipped without being called.".into()));
         self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, false));
     }
 
@@ -154,6 +189,7 @@ impl PipelineTelemetry {
             return;
         }
         self.complete_stage(None);
+        self.archive_outcome("delivered");
         self.with_run(|analytics, id| {
             if method == "clipboard_fallback" {
                 analytics.fallback_used(id, "clipboard");
@@ -170,6 +206,7 @@ impl PipelineTelemetry {
             return;
         }
         self.complete_stage(None);
+        self.archive_outcome("delivered");
         self.with_run(|analytics, id| {
             crate::android::bridge::track_insertion_run(analytics, id.to_owned(), words);
         });
@@ -198,6 +235,8 @@ impl PipelineTelemetry {
         if self.finished.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.archive_outcome("discarded");
+        self.archive_error("gate", None, category, None);
         self.with_run(|analytics, id| analytics.recording_discarded(id, category));
     }
 
@@ -215,6 +254,8 @@ impl PipelineTelemetry {
             return;
         }
         let stage = self.stage.lock().map(|v| v.0).unwrap_or(Stage::Unknown);
+        self.archive_outcome("failed");
+        self.archive_error(stage.as_str(), None, category, None);
         if matches!(stage, Stage::Insertion) {
             if let Ok(mut failures) = self.log_failures.lock() {
                 failures.push(serde_json::json!({"stage": "injection", "message": "Verenu could not insert the text."}));
@@ -230,6 +271,7 @@ impl PipelineTelemetry {
         if self.finished.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.archive_outcome("cancelled");
         self.with_run(|analytics, id| {
             analytics.dictation_cancelled(id, false);
         });
@@ -280,6 +322,13 @@ impl PipelineTelemetry {
 impl Drop for PipelineTelemetry {
     fn drop(&mut self) {
         self.failed(FailureCategory::Internal);
+        if let Some(draft) = self.archive.take() {
+            let stages = self.log_stages.lock().map(|v| v.clone()).unwrap_or_default();
+            draft.set("timings", serde_json::json!({"total_ms": self.started.elapsed().as_millis() as u64, "stages": stages}));
+            let result = self.cleanup_result.lock().map_or(StageResult::Skipped, |result| *result);
+            draft.set("cleanup_result", serde_json::json!(result.as_str()));
+            draft.save();
+        }
     }
 }
 

@@ -200,6 +200,13 @@ pub(super) async fn finalize_pipeline_completion(
         }
     };
 
+    if let Some(telemetry) = ctx.telemetry {
+        telemetry.archive(|draft| {
+            // The clipboard text stays out, as it does in history.
+            draft.set("output", serde_json::json!(private_text));
+            draft.set("history_uuid", serde_json::json!(db::transcription_uuid(db_handle.inner(), entry.id).ok().flatten()));
+        });
+    }
     let calls = db::build_api_calls(
         entry.id,
         &entry.created_at,
