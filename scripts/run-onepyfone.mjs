@@ -3,6 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cargoJobsEnvironment } from './cargo-jobs.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,7 +20,7 @@ if (!python) {
 
 const child = spawn(python.command, [...python.prefixArgs, scriptPath, ...extraArgs], {
   cwd: repoRoot,
-  env: process.env,
+  env: { ...process.env, ...cargoJobsEnvironment() },
   stdio: 'inherit',
 });
 

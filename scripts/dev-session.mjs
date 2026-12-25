@@ -10,6 +10,7 @@ import { sourceIdentity } from './verification/identity.mjs';
 import { syncBuildIdentityFile } from './verification/build-identity.mjs';
 import { cargoTargetDirectory } from './verification/session.mjs';
 import { stopOwnedGroups } from './verification/process.mjs';
+import { cargoJobsEnvironment } from './cargo-jobs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -188,6 +189,7 @@ async function start() {
     if (args.includes('--native-test')) { delete env.VITE_VERENU_SESSION; env.VITE_VERENU_NATIVE_TEST = '1'; }
     if (seedDirectory) env.VERENU_DEV_SEED_DIR = path.resolve(seedDirectory);
     env.VITE_VERENU_SESSION_ID = id;
+    Object.assign(env, cargoJobsEnvironment(env));
     env.VERENU_DEV_SHARE_URL = shareUrl || '';
     delete env.VERENU_ALLOW_ENV_CREDENTIALS;
     const config = path.join(directory, 'tauri-session.json');
