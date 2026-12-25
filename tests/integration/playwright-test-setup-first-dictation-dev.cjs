@@ -49,6 +49,18 @@ const downloadingState = {
   const localTry = { transcription_provider: 'local', setup_progress: { step: TRY_STEP, provider: 'local' } };
 
   const cases = {
+    async 'Home stays hidden while setup is still loading'() {
+      const page = await open();
+      let release;
+      const held = new Promise(done => { release = done; });
+      await page.route(/views\/Setup\.svelte/, async route => { await held; await route.continue(); });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.locator('.deferred-loading')).toBeAttached({ timeout: 15_000 });
+      await expect(page.locator('.body')).toBeHidden();
+      release();
+      await expect(page.locator('.setup-overlay')).toBeVisible();
+      return page;
+    },
     async 'skipping the key warns first, then the test asks for a key'() {
       const page = await open();
       await toKeyStep(page);
@@ -150,8 +162,13 @@ const downloadingState = {
   };
 
   const failures = [];
-  await Promise.all(Object.entries(cases).map(async ([name, run]) => {
-    try { await (await run()).close(); } catch (error) { failures.push(`${name}: ${error.message}`); }
+  // A few at a time: more pages than this starve the dev server on a busy machine.
+  const queue = Object.entries(cases);
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [name, run] = next;
+      try { await (await run()).close(); } catch (error) { failures.push(`${name}: ${error.message}`); }
+    }
   }));
   await browser.close();
   failures.push(...pageErrors);
