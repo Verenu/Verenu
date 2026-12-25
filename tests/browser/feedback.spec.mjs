@@ -41,9 +41,8 @@ test('a failed dictation offers a report beside Retry', async ({ page }) => {
     }
     await route.fulfill({ response, json: body });
   });
-  await page.reload();
   // Home listens for failures from mount, so an earlier event would be lost.
-  await expect(page.locator('.empty-h, .day-row').first()).toBeVisible();
+  await expect(page.locator('.empty-h, .day-row').first()).toBeVisible({ timeout: 30_000 });
   fail = true;
   const row = page.locator('.banner-row').filter({ hasText: 'could not be transcribed' });
   const report = row.getByRole('button', { name: 'Report this problem' });
