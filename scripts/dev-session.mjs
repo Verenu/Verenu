@@ -67,6 +67,9 @@ async function start() {
   const startupTimeout = Number(option('--startup-timeout', '900'));
   if (!Number.isFinite(startupTimeout) || startupTimeout <= 0) throw new Error('--startup-timeout must be a positive number of seconds');
   const seedDirectory = option('--seed-dir', null);
+  const prebuilt = process.env.VERENU_DEV_PREBUILT_BINARY;
+  // Native-test permissions are resolved at compile time.
+  if (prebuilt && args.includes('--native-test')) throw new Error('--native-test cannot use VERENU_DEV_PREBUILT_BINARY');
   const syntheticSeed = args.includes('--synthetic-seed');
   if (syntheticSeed && (seedDirectory || args.includes('--private-history'))) throw new Error('--synthetic-seed cannot copy installed data');
   const directory = path.join(stateRoot, id);
@@ -101,8 +104,8 @@ async function start() {
     return cleanupPromise;
   };
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { void cleanup(); });
-  function run(component, command, argv, env) {
-    const child = spawn(command, argv, { cwd: root, env, stdio: ['ignore', 'inherit', 'inherit'], detached: process.platform !== 'win32' });
+  function run(component, command, argv, env, cwd = root) {
+    const child = spawn(command, argv, { cwd, env, stdio: ['ignore', 'inherit', 'inherit'], detached: process.platform !== 'win32' });
     children.push(child);
     child.once('error', (error) => {
       if (manifest) manifest.childFailure = {
@@ -194,7 +197,18 @@ async function start() {
     await fs.writeFile(config, JSON.stringify({ identifier: `com.verenu.session.${id.toLowerCase()}`, build: { devUrl: localUrl, beforeDevCommand: '' }, app: { withGlobalTauri: args.includes('--native-test'), windows: [{ label: 'main', title: 'Verenu dev worker', url: '/', width: 1320, height: 860, visible: args.includes('--native-test') }], security: { devCsp: null, ...(args.includes('--native-test') ? { capabilities: ['default', 'pill', { identifier: 'native-test', windows: ['main'], local: true, remote: { urls: [`${localUrl}/*`] }, permissions: ['wdio:default', 'wdio-webdriver:default'] }] } : {}) } } }));
     if (closing) return;
     run('frontend', process.execPath, [path.join(root, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', String(webPort), '--strictPort'], env);
-    run('tauri', process.execPath, [path.join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), 'dev', '--features', args.includes('--native-test') ? 'native-testing' : 'dev-session', '--no-watch', '--config', config], env);
+    if (prebuilt) {
+      // `tauri dev` waits for the frontend before launching; do the same here.
+      const frontendDeadline = Date.now() + 60_000;
+      while (!closing && !await fetch(localUrl, { signal: AbortSignal.timeout(5000) }).then((response) => response.ok, () => false)) {
+        if (Date.now() > frontendDeadline) throw new Error('Frontend startup timed out');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (closing) return;
+      run('tauri', path.resolve(prebuilt), [], { ...env, VERENU_DEV_TAURI_CONFIG: config }, path.join(root, 'src-tauri'));
+    } else {
+      run('tauri', process.execPath, [path.join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), 'dev', '--features', args.includes('--native-test') ? 'native-testing' : 'dev-session', '--no-watch', '--config', config], env);
+    }
     console.log(`Session ${id}\nLocal: ${localUrl}\nPhone: ${shareUrl || 'Use --share to create a private Tailscale URL'}\nAccess links: ${path.join(directory, 'access.json')}\nManifest: ${path.join(directory, 'session.json')}\nWaiting for this worktree's Rust backend...`);
     const deadline = Date.now() + startupTimeout * 1000;
     while (!closing) {
