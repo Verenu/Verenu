@@ -192,7 +192,7 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --features dev-session dev_session_ --lib
 
       - name: Save the FluidAudio helper build
-        if: runner.os == 'macOS' && steps.fluid.outputs.cache-hit != 'true'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request' && steps.fluid.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/verenu/fluid-speech
