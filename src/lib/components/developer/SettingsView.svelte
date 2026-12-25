@@ -121,8 +121,6 @@
     <div class="setting-row" data-setting-target="developer-setup"><div><div class="label">Force setup on launch</div><div class="desc">Show onboarding without erasing settings.</div></div><Toggle checked={forceSetup} onchange={setForceSetup} label="Force setup" /></div>
   </section>
 
-  <DictationArchive />
-
   <section data-setting-target="developer-simulations">
     <header class="dx-label"><span>Simulate</span><b>reversible</b></header>
     <div class="row">
@@ -156,6 +154,8 @@
     {#if appStore.updateReinstall.message}<p class="msg" role="status" transition:fade={{ duration: motionMs(MOTION_MS.fast) }}>{appStore.updateReinstall.message}</p>{/if}
     {#if statusRaw}<pre class="out">{statusRaw}</pre>{/if}
   </section>
+
+  <DictationArchive />
 </div>
 
 {#if privacyOpen}
