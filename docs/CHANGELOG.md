@@ -7,6 +7,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Restored downloads for Parakeet, Canary, Cohere, and Moonshine Tiny, Small, and Medium speech models, which the local presets on desktop and Android need.
 - A microphone that disconnects, or a dictation that reaches the 15 minute limit, no longer discards the recording. Verenu stops and uses what it recorded. A microphone that sends no audio now shows a message.
 - Fixed Linux dictation switching USB headsets and audio interfaces to an input-only profile, which stopped their playback. Echo cancellation that cannot start no longer blocks recording. Volume recovery for an unplugged output now retries less often.
+- Text is pasted slightly sooner after a dictation in which a dictionary term was corrected, or when unused vocabulary cleanup is on. Verenu now updates those usage counts after the paste instead of before it. Other dictations are unchanged.
 - The terms prompt now says what stops working if you skip it, and skipping no longer shows "No internet connection".
 
 - Refreshed cloud cleanup recommendations with GPT-6 Luna, Gemini Helium, Grok 4.3, and low-cost OpenRouter options. Insights now uses OpenRouter rates only for OpenRouter calls. Transcription choices are unchanged.
