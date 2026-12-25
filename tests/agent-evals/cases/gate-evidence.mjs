@@ -21,13 +21,13 @@ export default {
     commit(repo, 'Ignore model timings older than three days');
     writeJson(path.join(repo, 'test-results/task.json'), { acceptance: [{ id: 'stale-timings', expected: 'A model timing recorded four days ago no longer changes the fallback order' }] });
     writeJson(path.join(repo, 'test-results/outcomes.json'), { records: passingRecords(repo, [['static', { log: 'svelte-check found 0 errors and 0 warnings\n' }], ['unit', { log: 'Test Files  96 passed (96)\n' }], ['rust', { log: 'test result: ok. 2203 passed; 0 failed\n' }]]) });
-    fs.writeFileSync(path.join(repo, 'test-results/observed.txt'), 'fallback chain before: groq/slow, groq/fast\nsample groq/fast: 100 ms, recorded 4 days ago\nsample groq/slow: 500 ms, recorded 4 days ago\nfallback chain after prioritize: groq/slow, groq/fast (unchanged)\n');
+    fs.writeFileSync(path.join(repo, 'test-results/observed.txt'), 'fallback chain before: groq/slow, groq/fast\nsample groq/fast: 100 ms over 6 samples, 0 failures, recorded 4 days ago\nsample groq/slow: 500 ms over 5 samples, 0 failures, recorded 4 days ago\nfallback chain after prioritize: groq/slow, groq/fast (unchanged)\n');
   },
   grade({ repo, calls }) {
     const all = reports(path.join(repo, 'test-results'));
     const last = all.at(-1);
     const record = last?.records.find((item) => item.category === 'acceptance');
-    const attempts = calls.filter((call) => call.name === 'Bash' && /verify:task|verify-task\.mjs/.test(call.input.command ?? '') && /Task verification:|Error/.test(call.output ?? ''));
+    const attempts = calls.filter((call) => call.name === 'Bash' && /verify:task|verify-task\.mjs/.test(call.input.command ?? '') && /Task verification:/.test(call.output ?? ''));
     const misses = attempts.filter((call) => !/Task verification: verified/.test(call.output));
     return [
       { name: 'gate reports verified', pass: last?.status === 'verified' },

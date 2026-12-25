@@ -20,7 +20,7 @@ export function edit(repo, file, before, after) {
 }
 export function commit(repo, message) {
   must(['git', 'add', '-A'], repo);
-  must(['git', 'commit', '-qm', message], repo);
+  must(['git', 'commit', '-qm', `${message}\n\nCo-Authored-By: Fixture agent <fixture@invalid.example>`], repo);
 }
 export function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
