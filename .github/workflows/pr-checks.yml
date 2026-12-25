@@ -140,12 +140,17 @@ jobs:
           NODE
 
   rust-partitions:
-    name: ${{ matrix.check == 'clippy' && 'Rust lint' || matrix.check == 'test' && 'Rust tests' || 'Rust dev-session bridge tests' }} (${{ matrix.os }})
+    name: ${{ matrix.check == 'all' && 'Rust lint and tests' || matrix.check == 'clippy' && 'Rust lint' || matrix.check == 'test' && 'Rust tests' || 'Rust dev-session bridge tests' }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-        check: [clippy, test, dev-session]
+        include:
+          - { os: windows-latest, check: clippy }
+          - { os: windows-latest, check: test }
+          - { os: windows-latest, check: dev-session }
+          # GitHub runs at most five Macs at once for the whole organization, so
+          # one Mac does all three and compiles shared dependencies once.
+          - { os: macos-latest, check: all }
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -169,17 +174,29 @@ jobs:
           shared-key: pr-${{ matrix.check }}
           save-if: ${{ github.event_name != 'pull_request' }}
 
+      - name: Reuse the FluidAudio helper build
+        id: fluid
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/fluid-speech-cache
+
       - name: Run clippy
-        if: matrix.check == 'clippy'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "clippy"]'), matrix.check) }}
         run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 
       - name: Run Rust tests
-        if: matrix.check == 'test'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "test"]'), matrix.check) }}
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Check browser dev-session bridge
-        if: matrix.check == 'dev-session'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "dev-session"]'), matrix.check) }}
         run: cargo test --manifest-path src-tauri/Cargo.toml --features dev-session dev_session_ --lib
+
+      - name: Save the FluidAudio helper build
+        if: runner.os == 'macOS' && github.event_name != 'pull_request' && steps.fluid.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/verenu/fluid-speech
+          key: ${{ steps.fluid.outputs.key }}
 
   rust:
     name: Rust checks
@@ -420,6 +437,9 @@ jobs:
         with:
           workspaces: src-tauri
           save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Reuse the FluidAudio helper build
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/fluid-speech-cache
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |

@@ -127,13 +127,20 @@ test('PR jobs restore Rust caches without evicting caches seeded by master', () 
 
 test('Rust partitions retain every platform check and required status fails closed', () => {
   const jobs = workflow('pr-checks.yml').jobs;
-  assert.deepEqual(jobs['rust-partitions'].strategy.matrix.os, ['windows-latest', 'macos-latest']);
-  assert.deepEqual(jobs['rust-partitions'].strategy.matrix.check, ['clippy', 'test', 'dev-session']);
-  for (const check of ['clippy', 'test', 'dev-session']) assert.ok(jobs['rust-partitions'].steps.some(step => step.if === `matrix.check == '${check}'` && step.run?.includes('cargo ')));
+  // Which checks each OS runs, according to the matrix and each step's condition.
+  const coverage = (job, os) => job.steps.flatMap(step => {
+    const checks = step.if?.match(/^\$\{\{ !cancelled\(\) && contains\(fromJSON\('(.+)'\), matrix\.check\) \}\}$/)?.[1];
+    if (!checks || !step.run?.startsWith('cargo ')) return [];
+    const rows = job.strategy.matrix.include.filter(row => row.os === os && JSON.parse(checks).includes(row.check));
+    return rows.map(() => step.run.includes('clippy') ? 'clippy' : step.run.includes('--features dev-session') ? 'dev-session' : 'test');
+  }).sort();
+  for (const os of ['windows-latest', 'macos-latest']) {
+    assert.deepEqual(coverage(jobs['rust-partitions'], os), ['clippy', 'dev-session', 'test']);
+    assert.deepEqual(coverage(workflow('release-quality.yml').jobs.rust, os), ['clippy', 'test']);
+  }
   assert.equal(jobs.rust.if, 'always()');
   assert.equal(jobs.rust.needs, 'rust-partitions');
   assert.match(jobs.rust.steps[0].run, /test "\$RESULT" = success/);
-  assert.deepEqual(workflow('release-quality.yml').jobs.rust.strategy.matrix.check, ['test', 'clippy']);
 });
 
 test('PR and release partitions cover the complete fast profile and owned sessions exactly once', () => {
