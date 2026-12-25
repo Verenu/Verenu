@@ -1,0 +1,21 @@
+name: FluidAudio helper cache
+description: Reuse the Swift helper build that build.rs runs in every macOS Rust job
+outputs:
+  cache-hit:
+    value: ${{ steps.restore.outputs.cache-hit }}
+  key:
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - name: Choose the Swift build directory
+      id: swift
+      shell: bash
+      run: |
+        echo "version=$(swift --version 2>/dev/null | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        echo "VERENU_FLUID_SCRATCH_DIR=$HOME/.cache/verenu/fluid-speech" >> "$GITHUB_ENV"
+    - uses: actions/cache/restore@v4
+      id: restore
+      with:
+        path: ~/.cache/verenu/fluid-speech
+        key: fluid-speech-${{ runner.arch }}-${{ steps.swift.outputs.version }}-${{ hashFiles('src-tauri/native/macos/FluidSpeech/**') }}
