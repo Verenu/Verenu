@@ -164,9 +164,11 @@ PR Rust dev/test builds omit debugger symbols to reduce build, link, and cache
 work. Debug assertions, overflow checks, and the test suite remain enabled;
 release artifacts and local developer profiles keep their existing settings.
 
-`tauri dev` recompiles the app for each session because it embeds the session's
-config. To avoid that, build once and point sessions at the binary. Rebuild it
-after any source edit; a stale binary fails the source identity check.
+Browser sessions compile one shared Tauri config and load their own identifier
+and URL at startup, so a session on unchanged source reuses the last build.
+Native-test sessions still compile their own config. To skip Cargo entirely,
+build once and point sessions at the binary. Rebuild it after any source edit; a
+stale binary fails the source identity check.
 
 ```bash
 node scripts/build-dev-session.mjs --out /tmp/session-backend

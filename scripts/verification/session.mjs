@@ -175,7 +175,7 @@ export async function startOwnedSession({ id, fixtures, native = false, director
           if (error.identityMismatch) throw error;
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
     throw new Error('Owned session startup timed out');
   } catch (error) {
