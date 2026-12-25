@@ -59,6 +59,14 @@ describe('feedback buttons', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
+  it('includes an app version that loads after the failed dictation is shown', async () => {
+    appStore.appVersion = '';
+    renderHistory();
+    appStore.appVersion = '1.2.3';
+    await fireEvent.click(screen.getByRole('button', { name: 'Report this problem' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(LINK));
+  });
+
   it('does not offer a report for a cancelled dictation', () => {
     renderHistory({ failedEntry: null, cancelledEntry: failed });
     expect(screen.queryByRole('button', { name: 'Report this problem' })).toBeNull();

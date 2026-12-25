@@ -31,17 +31,20 @@ test('Settings opens the feedback form with only the app version and OS', async 
 });
 
 test('a failed dictation offers a report beside Retry', async ({ page }) => {
-  let sent = false;
+  let fail = false;
   await page.route('**/__verenu_dev/events?*', async route => {
     const response = await route.fetch();
     const body = await response.json();
-    if (!sent) {
-      sent = true;
+    if (fail) {
+      fail = false;
       body.events.push({ id: 0, event: 'verenu:pipeline-failed', payload: new Date().toISOString() });
     }
     await route.fulfill({ response, json: body });
   });
   await page.reload();
+  // Home listens for failures from mount, so an earlier event would be lost.
+  await expect(page.locator('.empty-h, .day-row').first()).toBeVisible();
+  fail = true;
   const row = page.locator('.banner-row').filter({ hasText: 'could not be transcribed' });
   const report = row.getByRole('button', { name: 'Report this problem' });
   const retry = row.getByRole('button', { name: 'Retry' });

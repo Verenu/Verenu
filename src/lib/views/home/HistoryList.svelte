@@ -45,10 +45,15 @@
   export let onViewLogs: (entry: Entry) => void = () => {};
   export let onDelete: (entry: Entry) => void = () => {};
 
-  $: feedbackLink = feedbackUrl(appStore.appVersion);
   $: hasBanner = !!failedEntry || !!cancelledEntry;
   $: filtersActive = search.trim().length > 0 || appFilter !== null;
   $: firstLabel = recents.length > 0 ? fmtDate(recents[0].created_at) : '';
+
+  // Built on click: the app version loads after this list first renders.
+  function reportFailure() {
+    const url = feedbackUrl(appStore.appVersion);
+    if (url) void openExternal(url);
+  }
 
   function durationText(entry: Entry): string {
     if (
@@ -396,10 +401,10 @@
           <div class="day-time">{fmtTime(failedEntry.created_at)}</div>
           <div class="day-text error-msg">Your last dictation could not be transcribed. Retry to use the same recording.<ConsentHint feature="Retrying with a cloud provider" thenEnable={onRetry} /></div>
           <div class="row-actions">
-            {#if feedbackLink}
+            {#if feedbackUrl(appStore.appVersion)}
               <button
                 class="report-btn"
-                onclick={() => feedbackLink && openExternal(feedbackLink)}
+                onclick={reportFailure}
                 title="Report this problem in your browser"
                 aria-label="Report this problem"
               >
