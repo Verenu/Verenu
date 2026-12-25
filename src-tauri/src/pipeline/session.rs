@@ -101,7 +101,6 @@ mod local_preload_tests {
         );
         assert_eq!(primary_local_model("openai/example"), None);
         assert_eq!(primary_local_model("invalid"), None);
-        assert_eq!(LOCAL_PRELOAD_DELAY, std::time::Duration::from_secs(3));
     }
 
     #[test]

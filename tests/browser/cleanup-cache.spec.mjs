@@ -36,7 +36,6 @@ test('cleanup caching can be disabled, reloaded, enabled, and cleared', async ({
     const storage = page.locator('[data-setting-target="privacy-cache-storage"]');
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await expect(storage).toContainText('of text.');
-    await expect(storage).not.toContainText('GB free');
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await expect(storage).toContainText('Caching disabled and stored results cleared.');

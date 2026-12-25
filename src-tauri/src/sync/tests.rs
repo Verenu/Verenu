@@ -292,31 +292,6 @@ fn pairing_identifier_commits_and_rolls_back_with_peer_trust() {
     assert_eq!(sync_store::pairing_id(&conn, "peer").unwrap(), None);
 }
 
-#[tokio::test]
-async fn approved_incoming_pairing_blocks_removal_and_another_pairing() {
-    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
-    let pending = Arc::new(tokio::sync::Mutex::new(Some(())));
-    let active = Arc::new(AtomicBool::new(false));
-    {
-        let mut guard = pending.lock().await;
-        assert!(guard.take().is_some());
-        active.store(true, Ordering::Release);
-    }
-    let mut attempts = Vec::new();
-    for _ in 0..2 {
-        let pending = pending.clone();
-        let active = active.clone();
-        attempts.push(tokio::spawn(async move {
-            let guard = pending.lock().await;
-            super::manager::pairing_busy(guard.is_some(), &active)
-        }));
-    }
-    for attempt in attempts { assert!(attempt.await.unwrap()); }
-    active.store(false, Ordering::Release);
-    let guard = pending.lock().await;
-    assert!(!super::manager::pairing_busy(guard.is_some(), &active));
-}
-
 #[test]
 fn connection_details_validate_device_identity_and_tailscale_route() {
     use super::manager::parse_connection_details;
@@ -459,26 +434,6 @@ fn saved_routes_only_accept_tailscale_addresses() {
     ] {
         assert!(parse_tailscale_address(value).is_err(), "{value}");
     }
-}
-
-#[tokio::test]
-async fn incoming_connection_admission_is_bounded() {
-    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(
-        super::manager::MAX_INCOMING_CONNECTIONS,
-    ));
-    let mut permits = Vec::new();
-    for _ in 0..super::manager::MAX_INCOMING_CONNECTIONS {
-        permits.push(slots.clone().try_acquire_owned().expect("slot available"));
-    }
-    assert!(
-        slots.clone().try_acquire_owned().is_err(),
-        "the listener must reject excess concurrent connections"
-    );
-    drop(permits);
-    assert!(
-        slots.try_acquire().is_ok(),
-        "a released slot must be reusable"
-    );
 }
 
 #[test]

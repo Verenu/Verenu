@@ -60,6 +60,7 @@ async function snapshot(root, rootStart) {
         readdir(`/proc/${pid}/task`),
       ]);
     } catch (error) {
+      await processIdentity(pid); // Reports an exit as an exit.
       throw new Error(`Cannot read process ${pid} memory or tasks (${error.code || 'unknown error'})`);
     }
     const pss = /^Pss:\s+(\d+) kB$/m.exec(rollup);
@@ -70,6 +71,7 @@ async function snapshot(root, rootStart) {
         const children = await readFile(`/proc/${pid}/task/${tid}/children`, 'utf8');
         for (const child of children.trim().split(/\s+/).filter(Boolean)) pending.push(Number(child));
       } catch (error) {
+        await processIdentity(pid);
         throw new Error(`Cannot read process ${pid} children (${error.code || 'unknown error'}); the process tree may have changed`);
       }
     }

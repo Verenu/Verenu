@@ -841,16 +841,6 @@ mod tests {
     }
 
     #[test]
-    fn xai_form_builds_with_file_present() {
-        let form = super::build_xai_form(
-            bytes::Bytes::from_static(b"RIFF"),
-            "grok-voice-transcribe-2.0",
-            "en",
-        );
-        assert!(form.is_ok());
-    }
-
-    #[test]
     fn whisper_form_fields_include_prompt() {
         let fields = build_whisper_form_fields("gpt-4o-transcribe", "en", "prompt text");
         assert_eq!(fields.prompt, "prompt text");

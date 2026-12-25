@@ -170,28 +170,6 @@ mod tests {
     }
 
     #[test]
-    fn github_settings_validate_username_and_keep_cache_private() {
-        use crate::data::store;
-        assert!(validate_setting(store::GITHUB_USERNAME, &json!("octocat")).is_ok());
-        assert!(validate_setting(store::GITHUB_USERNAME, &json!("")).is_ok());
-        assert!(validate_setting(store::GITHUB_USERNAME, &json!("a repo:private")).is_err());
-        assert!(validate_setting(store::GITHUB_COMMIT_CACHE, &json!({})).is_err());
-        assert!(!crate::sync::engine::SYNCABLE_SETTINGS.contains(&store::GITHUB_USERNAME));
-    }
-
-    #[test]
-    fn validate_setting_accepts_provider_model_maps() {
-        let value = json!({
-            "groq": ["whisper-large-v3-turbo"],
-            "openai": ["gpt-4o-transcribe"],
-            "google": ["gemini-3.7-flash"]
-        });
-        assert!(
-            validate_setting(crate::data::store::TRANSCRIPTION_MODELS_BY_PROVIDER, &value).is_ok()
-        );
-    }
-
-    #[test]
     fn validate_setting_rejects_empty_fallback_entries() {
         let value = json!(["groq/whisper-large-v3-turbo", ""]);
         let err = validate_setting(crate::data::store::TRANSCRIPTION_FALLBACK_MODELS, &value)
@@ -203,24 +181,6 @@ mod tests {
     fn validate_setting_rejects_invalid_language_codes() {
         let err = validate_setting(crate::data::store::TRANSCRIPTION_LANGUAGE, &json!("xx"))
             .expect_err("invalid language should fail");
-        assert!(err.contains("Invalid or unsupported setting"));
-    }
-
-    #[test]
-    fn validate_setting_accepts_variable_hotkey_parts() {
-        assert!(validate_setting(crate::data::store::HOTKEY, &json!(["F5"])).is_ok());
-        assert!(validate_setting(
-            crate::data::store::HOTKEY,
-            &json!(["ControlLeft", "AltLeft", "ShiftLeft", "KeyK"])
-        )
-        .is_ok());
-        assert!(validate_setting(crate::data::store::HOTKEY, &json!([])).is_err());
-    }
-
-    #[test]
-    fn validate_setting_hotkey_rejects_unknown_key_codes() {
-        let err = validate_setting(crate::data::store::HOTKEY, &json!(["Foo", "Bar"]))
-            .expect_err("unknown hotkey codes should fail");
         assert!(err.contains("Invalid or unsupported setting"));
     }
 

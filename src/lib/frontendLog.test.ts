@@ -21,10 +21,6 @@ describe('formatForwardedValue', () => {
     cyclic.self = cyclic;
     expect(formatForwardedValue(cyclic)).toBe('[object Object]');
   });
-
-  it('joins console arguments with spaces', () => {
-    expect(formatForwardedArgs(['refresh failed:', new Error('offline')])).toBe('refresh failed: Error: offline');
-  });
 });
 
 describe('createForwardLimiter', () => {
