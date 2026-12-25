@@ -206,6 +206,16 @@ pub fn notify_cleanup_failed(app: &AppHandle) {
     );
 }
 
+#[cfg(target_os = "linux")]
+pub fn notify_echo_cancellation_problem(app: &AppHandle, message: &str) {
+    let _ = show(
+        app,
+        "Echo cancellation did not run",
+        message,
+        NotificationDestination::Home,
+    );
+}
+
 pub fn notify_model_download_complete(app: &AppHandle, model_name: &str) {
     let _ = show(
         app,

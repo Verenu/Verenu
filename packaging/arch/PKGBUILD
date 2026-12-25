@@ -19,6 +19,7 @@ depends=(
 )
 optdepends=(
   'gnome-keyring: Secret Service provider for API key storage'
+  'pipewire-audio: echo cancellation'
   'wireplumber: PipeWire session manager'
   'xdg-desktop-portal-hyprland: XDG portal backend for Omarchy and Hyprland'
   'polkit: administrator authorization for built-in package updates'

@@ -446,6 +446,7 @@ fn allowed(command: &str) -> bool {
             | "lint_cleanup_prompt"
             | "test_cleanup_prompt"
             | "get_microphones"
+            | "get_echo_cancellation_problem"
             | "get_memory_mb"
             | "get_hardware_capabilities"
             | "local_models_supported_on_this_platform"

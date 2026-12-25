@@ -874,6 +874,7 @@ pub fn run() {
             commands::lint_cleanup_prompt,
             commands::test_cleanup_prompt,
             commands::get_microphones,
+            commands::get_echo_cancellation_problem,
             commands::get_memory_mb,
             commands::get_hardware_capabilities,
             commands::set_diagnostics_monitoring,
