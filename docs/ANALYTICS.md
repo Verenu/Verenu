@@ -102,6 +102,12 @@ Only installations whose first launch was reported are tracked, so an update
 does not turn an existing installation into a new one. Progress is kept in
 `analytics_first_dictation` in the app-data folder and deleted on opt-out.
 
+`setup_blocked` is sent when a cause has lasted a second on screen. A missing
+permission must last 30 seconds, because everyone arrives at that step without
+permissions. A missing key counts once the user tries to continue without one, or
+reaches the test step. Someone who fixes the cause can still finish setup, so
+compare it with `setup_completed` and `setup_closed`.
+
 A download that is still running when the app quits has a start and no end. If
 the app is killed, or swiped away on Android, `setup_closed` is not sent. The step
 on screen is held in memory only. There is no event for turning analytics off.
@@ -174,7 +180,7 @@ Every event also carries `analytics_schema_version`, `identity_schema_version`,
 | `setup_step` | `intro`, `analytics`, `provider`, `api_key`, `permissions`, `models`, `writing_style`, `language`, `audio_environment`, `audio`, `try_it`, `complete`, `done`, `unknown` |
 | `step_result` | `completed`, `skipped`, `jumped`, `unknown` |
 | `key_result` | `valid`, `invalid`, `unverified`, `saved`, `storage_failed`, `unknown` |
-| `block_reason` | `no_key`, `invalid_key`, `key_not_saved`, `model_not_selected`, `model_not_downloaded`, `model_downloading`, `model_download_failed`, `microphone_permission`, `accessibility_permission`, `no_microphone`, `microphone_failed`, `settings_not_saved`, `unknown` |
+| `block_reason` | `no_key`, `invalid_key`, `key_not_saved`, `model_not_selected`, `model_not_downloaded`, `model_downloading`, `model_download_failed`, `microphone_permission`, `accessibility_permission`, `no_microphone`, `microphone_failed`, `shortcut_unavailable`, `settings_not_saved`, `unknown` |
 | `close_kind` | `window_closed`, `app_quit`, `unknown` |
 | `download_kind` | `speech_model`, `cleanup_model`, `cleanup_engine`, `unknown` |
 | `download_failure` | `network`, `timeout`, `source_unavailable`, `disk_full`, `integrity_failed`, `downloads_off`, `storage_failed`, `internal`, `unknown` |

@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { invoke, listen } from '../../tauri';
 	import { isAndroid } from '../../platform';
+	import type { CorePermission } from '../setupBlock';
 	import {
 		ANDROID_PERMISSION_ORDER,
 		FALLBACK_RATIONALE,
@@ -14,7 +15,10 @@
 		type PermissionGrant,
 	} from '../../android/permissions';
 
-	let { allCoreGranted = $bindable(false) }: { allCoreGranted?: boolean } = $props();
+	let { allCoreGranted = $bindable(false), missingPermission = $bindable(null) }: {
+		allCoreGranted?: boolean;
+		missingPermission?: CorePermission | null;
+	} = $props();
 
 	let snapshot = $state<AndroidPermissionSnapshot>({
 		microphone: 'not_asked',
@@ -31,6 +35,7 @@
 
 	$effect(() => {
 		allCoreGranted = functional;
+		missingPermission = functional ? null : missing[0] === 'microphone' ? 'microphone' : 'accessibility';
 	});
 
 	async function refresh() {

@@ -21,7 +21,9 @@
   } from '../setup/setupData';
   import { buildPresets, getHardware, type Preset } from '../components/settings/modelPresets';
   import { customProviderStore } from '../customProviders.svelte';
+  import { desktopShortcut } from '../shortcutStatus.svelte';
   import { tryItReadiness } from '../setup/tryItReadiness';
+  import { setupBlockDelayMs, setupBlockReason, type CorePermission } from '../setup/setupBlock';
   import { splitModelId } from '../components/settings/models';
   import { parseSetupProgress, resumeStep } from '../setup/setupProgress';
   import { credentialStatusWithin } from '../setup/credentialStatus';
@@ -105,6 +107,7 @@
   let keyValidation = $state<{ status: 'idle' | 'checking' | 'valid' | 'invalid' | 'unknown'; message: string }>({ status: 'idle', message: '' });
 
   let allCoreGranted = $state(false);
+  let missingPermission = $state<CorePermission | null>(null);
   let modelPreset = $state<Preset | null>(null);
   let providerExplicitlySelected = $state(false);
   let holdSavedProgress = $state(false);
@@ -400,6 +403,26 @@
       result: result ?? null,
     }).catch(() => {});
   }
+
+  const blockReason = $derived(setupBlockReason({
+    step: setupStepName(step),
+    // An unavailable cleanup model also sets `saveError`, but nothing failed to save.
+    saveFailed: !!tryItSaveError || (!!saveError && appleReadiness.ready),
+    keySaveFailed: !!keyError,
+    keySkipWarned: keySkipWarning,
+    missingPermission,
+    shortcutUnavailable: !isAndroid && desktopShortcut('dictation')?.active === null,
+    readiness: engineReadiness,
+  }));
+  $effect(() => {
+    const setupStep = setupStepName(step);
+    const reason = blockReason;
+    if (!reason) return;
+    const timer = setTimeout(() => {
+      void invoke('analytics_setup_event', { event: 'setup_blocked', step: setupStep, reason }).catch(() => {});
+    }, setupBlockDelayMs(setupStep));
+    return () => clearTimeout(timer);
+  });
 
   function delay(ms: number) { return new Promise((r) => setTimeout(r, ms)); }
 
@@ -913,9 +936,9 @@
         localModelId={localSpeechModelId}
       />
     {:else if isMac && step === permissionStep}
-      <PermissionsStep {provider} bind:allCoreGranted />
+      <PermissionsStep {provider} bind:allCoreGranted bind:missingPermission />
     {:else if isAndroid && step === permissionStep}
-      <AndroidPermissionsStep bind:allCoreGranted />
+      <AndroidPermissionsStep bind:allCoreGranted bind:missingPermission />
     {:else if step === modelsStep}
       <ModelsStep
         {provider}
