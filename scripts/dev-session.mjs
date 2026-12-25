@@ -8,6 +8,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { sourceIdentity } from './verification/identity.mjs';
 import { syncBuildIdentityFile } from './verification/build-identity.mjs';
+import { runCargoSeed } from './cargo-seed.mjs';
 import { cargoTargetDirectory } from './verification/session.mjs';
 import { stopOwnedGroups } from './verification/process.mjs';
 
@@ -193,6 +194,7 @@ async function start() {
     const config = path.join(directory, 'tauri-session.json');
     await fs.writeFile(config, JSON.stringify({ identifier: `com.verenu.session.${id.toLowerCase()}`, build: { devUrl: localUrl, beforeDevCommand: '' }, app: { withGlobalTauri: args.includes('--native-test'), windows: [{ label: 'main', title: 'Verenu dev worker', url: '/', width: 1320, height: 860, visible: args.includes('--native-test') }], security: { devCsp: null, ...(args.includes('--native-test') ? { capabilities: ['default', 'pill', { identifier: 'native-test', windows: ['main'], local: true, remote: { urls: [`${localUrl}/*`] }, permissions: ['wdio:default', 'wdio-webdriver:default'] }] } : {}) } } }));
     if (closing) return;
+    runCargoSeed('restore');
     run('frontend', process.execPath, [path.join(root, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', String(webPort), '--strictPort'], env);
     run('tauri', process.execPath, [path.join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), 'dev', '--features', args.includes('--native-test') ? 'native-testing' : 'dev-session', '--no-watch', '--config', config], env);
     console.log(`Session ${id}\nLocal: ${localUrl}\nPhone: ${shareUrl || 'Use --share to create a private Tailscale URL'}\nAccess links: ${path.join(directory, 'access.json')}\nManifest: ${path.join(directory, 'session.json')}\nWaiting for this worktree's Rust backend...`);
@@ -201,7 +203,7 @@ async function start() {
       if (Date.now() > deadline) throw new Error('Rust session startup timed out');
       const ready = await fs.readFile(path.join(directory, 'ready'), 'utf8').catch(() => null);
       if (closing) break;
-      if (ready) { manifest.status = 'ready'; await save(); console.log(`Session ${id} ready. Open an access link from access.json.`); break; }
+      if (ready) { manifest.status = 'ready'; await save(); console.log(`Session ${id} ready. Open an access link from access.json.`); runCargoSeed('save'); break; }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     if (!closing) await new Promise((resolve) => { for (const child of children) child.once('exit', resolve); process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
