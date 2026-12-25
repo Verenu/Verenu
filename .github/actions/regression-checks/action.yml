@@ -140,7 +140,7 @@ runs:
             npm run test:session:owned -- --suite "$SESSION_SUITE" --shard "$SESSION_SHARD" --project "$SESSION_PROJECT" --report "tests/reports/$REPORT_PREFIX-session.json"
           '
     - name: Save apt packages
-      if: steps.apt-cache.outputs.cache-hit != 'true'
+      if: github.event_name == 'push' && steps.apt-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}/apt-archives/*.deb
