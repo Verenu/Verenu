@@ -50,7 +50,9 @@ test('required CI aggregate cannot pass when a job fails, skips or is cancelled'
   assert.equal(gate.if, 'always()');
   for (const job of ['frontend', 'dependency-audits', 'rust', 'all-in-one-fast', 'owned-sessions', 'workflow-tests', 'android', 'native', 'linux-arm64']) assert.ok(gate.needs.includes(job));
   assert.equal(jobs['linux-arm64']['runs-on'], 'ubuntu-24.04-arm');
-  assert.ok(jobs['linux-arm64'].steps.some(step => step.run?.includes('tauri build -- --bundles deb')));
+  const packaging = jobs['linux-arm64'].steps.find(step => step.run?.includes('tauri build -- --bundles deb')).run;
+  // Only pull requests may skip the optimized build.
+  assert.match(packaging, /\$\{\{ github\.event_name == 'pull_request' && '--debug' \|\| '' \}\}$/);
   assert.match(jobs['linux-arm64'].steps.find(step => step.uses === 'actions/upload-artifact@v4').with.path, /_arm64\.deb/);
   for (const aggregate of [gate, jobs['all-in-one-fast']]) {
     assert.equal(aggregate.if, 'always()');
