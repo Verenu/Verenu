@@ -184,7 +184,9 @@ npm run test:session:owned -- --suite browser --project phone --shard 1/4
 The fast profile also runs in separate suite partitions, with Linux Clippy and
 native regression checks on their own runner. A workflow contract checks that
 the partitions cover every fast suite and Playwright case exactly once. Windows
-and macOS Clippy, Rust tests, and dev-session tests run independently. The existing
+Clippy, Rust tests, and dev-session tests run independently. macOS runs all three
+and the native WebView test on one runner because GitHub limits concurrent Macs,
+and reuses a cached build of the FluidAudio Swift helper. The existing
 `All-in-one fast profile` status aggregates those jobs. Nightly release checks
 use the same partitions against the exact release snapshot.
 

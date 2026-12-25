@@ -29,7 +29,12 @@ fn build_fluid_helper() {
     println!("cargo:rerun-if-env-changed=APPLE_SIGNING_IDENTITY");
     println!("cargo:rerun-if-changed=build_support/speech_signing.rs");
     let output = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo output"));
-    let scratch = output.join("fluid-speech");
+    // CI points this at a cached directory because the Swift build takes minutes
+    // and Cargo caches drop OUT_DIR. SwiftPM still rebuilds whatever changed.
+    println!("cargo:rerun-if-env-changed=VERENU_FLUID_SCRATCH_DIR");
+    let scratch = std::env::var_os("VERENU_FLUID_SCRATCH_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| output.join("fluid-speech"));
     let package = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
         .join("native/macos/FluidSpeech");
     let status = Command::new("swift")

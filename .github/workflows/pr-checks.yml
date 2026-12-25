@@ -140,12 +140,18 @@ jobs:
           NODE
 
   rust-partitions:
-    name: ${{ matrix.check == 'clippy' && 'Rust lint' || matrix.check == 'test' && 'Rust tests' || 'Rust dev-session bridge tests' }} (${{ matrix.os }})
+    name: ${{ matrix.check == 'all' && 'Rust and native checks' || matrix.check == 'clippy' && 'Rust lint' || matrix.check == 'test' && 'Rust tests' || 'Rust dev-session bridge tests' }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-        check: [clippy, test, dev-session]
+        include:
+          - { os: windows-latest, check: clippy }
+          - { os: windows-latest, check: test }
+          - { os: windows-latest, check: dev-session }
+          # GitHub runs at most five Macs at once for the whole organization, so
+          # one Mac does all three and the native WebView test, and compiles
+          # shared dependencies once.
+          - { os: macos-latest, check: all }
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -169,17 +175,51 @@ jobs:
           shared-key: pr-${{ matrix.check }}
           save-if: ${{ github.event_name != 'pull_request' }}
 
+      - name: Reuse the FluidAudio helper build
+        id: fluid
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/fluid-speech-cache
+
       - name: Run clippy
-        if: matrix.check == 'clippy'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "clippy"]'), matrix.check) }}
         run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 
       - name: Run Rust tests
-        if: matrix.check == 'test'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "test"]'), matrix.check) }}
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Check browser dev-session bridge
-        if: matrix.check == 'dev-session'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "dev-session"]'), matrix.check) }}
         run: cargo test --manifest-path src-tauri/Cargo.toml --features dev-session dev_session_ --lib
+
+      - name: Set up Node for the native WebView test
+        if: ${{ !cancelled() && matrix.check == 'all' }}
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Test native WebView and IPC
+        if: ${{ !cancelled() && matrix.check == 'all' }}
+        shell: bash
+        run: |
+          npm ci
+          npm run test:native:webview -- --report tests/reports/native.json
+
+      - name: Upload native WebView report
+        if: ${{ always() && matrix.check == 'all' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-pr-reports-${{ matrix.os }}
+          path: tests/reports/
+          if-no-files-found: error
+
+      - name: Save the FluidAudio helper build
+        if: runner.os == 'macOS' && github.event_name != 'pull_request' && steps.fluid.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/verenu/fluid-speech
+          key: ${{ steps.fluid.outputs.key }}
 
   rust:
     name: Rust checks
@@ -409,7 +449,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # macOS runs this test in the Rust and native checks job.
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
