@@ -19,6 +19,9 @@ inputs:
   fast-suites:
     description: Comma-separated OnePyFone suites; empty runs the full fast profile
     default: ''
+  rust-cache:
+    description: Shared Rust cache name; empty skips the cache for suites that compile no Rust
+    default: ''
 runs:
   using: composite
   steps:
@@ -34,9 +37,24 @@ runs:
         cache: npm
     - uses: dtolnay/rust-toolchain@stable
     - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      if: inputs.rust-cache != ''
       with:
         workspaces: src-tauri
-        save-if: ${{ github.event_name != 'pull_request' }}
+        shared-key: ${{ inputs.rust-cache }}
+        save-if: ${{ github.event_name == 'push' }}
+    - name: Keep apt packages in a cacheable directory
+      id: apt
+      shell: bash
+      run: |
+        archives="$RUNNER_TEMP/apt-archives"
+        mkdir -p "$archives/partial"
+        printf 'Dir::Cache::Archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' "$archives" | sudo tee /etc/apt/apt.conf.d/99verenu-archives >/dev/null
+        echo "image=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v4
+      id: apt-cache
+      with:
+        path: ${{ runner.temp }}/apt-archives/*.deb
+        key: apt-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt.outputs.image }}-${{ hashFiles('.github/actions/regression-checks/action.yml') }}
     - name: Install Linux build and fixture tools
       shell: bash
       run: |
@@ -121,6 +139,12 @@ runs:
             unset passphrase
             npm run test:session:owned -- --suite "$SESSION_SUITE" --shard "$SESSION_SHARD" --project "$SESSION_PROJECT" --report "tests/reports/$REPORT_PREFIX-session.json"
           '
+    - name: Save apt packages
+      if: github.event_name == 'push' && steps.apt-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/apt-archives/*.deb
+        key: ${{ steps.apt-cache.outputs.cache-primary-key }}
     - name: Upload safe regression reports
       if: always() && inputs.profile != 'linux'
       uses: actions/upload-artifact@v4

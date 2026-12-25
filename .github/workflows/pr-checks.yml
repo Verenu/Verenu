@@ -80,7 +80,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
 
       - name: Audit npm dependencies
         run: npm audit --omit=dev --audit-level=moderate
@@ -159,6 +158,13 @@ jobs:
         with:
           components: clippy
 
+      # Matching the nightly's toolchain setup lets it reuse this cache.
+      - name: Set up macOS Rust
+        if: runner.os != 'Windows'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
       - name: Check Rust toolchain
         run: rustc --version
 
@@ -167,7 +173,7 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: pr-${{ matrix.check }}
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
 
       - name: Run clippy
         if: matrix.check == 'clippy'
@@ -236,9 +242,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { label: preflight-contract, suites: 'preflight,contract' }
+          - { label: preflight-contract, suites: 'preflight,contract', rust-cache: fast-rust }
           - { label: unit-frontend, suites: 'unit,frontend' }
-          - { label: rust, suites: 'rust' }
+          - { label: rust, suites: 'rust', rust-cache: fast-rust }
           - { label: ui, suites: 'ui' }
           - { label: accessibility-state, suites: 'accessibility,state' }
           - { label: performance, suites: 'performance' }
@@ -252,6 +258,7 @@ jobs:
           report-prefix: pr-fast-${{ matrix.label }}
           profile: fast
           fast-suites: ${{ matrix.suites }}
+          rust-cache: ${{ matrix.rust-cache }}
 
   linux-regressions:
     name: Linux native regressions
@@ -263,6 +270,7 @@ jobs:
         with:
           report-prefix: pr-linux
           profile: linux
+          rust-cache: linux-regressions
 
   all-in-one-fast:
     name: All-in-one fast profile
@@ -308,6 +316,7 @@ jobs:
           suite: ${{ matrix.suite }}
           shard: ${{ matrix.shard }}
           project: ${{ matrix.project }}
+          rust-cache: session
 
   workflow-tests:
     name: Workflow and test infrastructure
@@ -348,7 +357,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           workspaces: src-tauri
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
       - run: npm ci
       - run: npm run build
       - name: Run Android unit tests
@@ -375,7 +384,7 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: pr-linux-arm64
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
@@ -419,7 +428,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           workspaces: src-tauri
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |

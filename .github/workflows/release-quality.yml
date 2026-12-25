@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# Same values as pr-checks.yml, so these jobs restore the caches master saved.
+# Saving separate copies here pushed the repository past GitHub's 10 GB limit.
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
 jobs:
   dependency-audits:
     name: Release dependency audits
@@ -22,7 +28,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - name: Audit npm dependencies
         run: npm audit --omit=dev --audit-level=moderate
       - uses: dtolnay/rust-toolchain@stable
@@ -41,9 +46,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { label: preflight-contract, suites: 'preflight,contract' }
+          - { label: preflight-contract, suites: 'preflight,contract', rust-cache: fast-rust }
           - { label: unit-frontend, suites: 'unit,frontend' }
-          - { label: rust, suites: 'rust' }
+          - { label: rust, suites: 'rust', rust-cache: fast-rust }
           - { label: ui, suites: 'ui' }
           - { label: accessibility-state, suites: 'accessibility,state' }
           - { label: performance, suites: 'performance' }
@@ -57,6 +62,7 @@ jobs:
           report-prefix: release-fast-${{ matrix.label }}
           profile: fast
           fast-suites: ${{ matrix.suites }}
+          rust-cache: ${{ matrix.rust-cache }}
   linux:
     name: Release Linux native regressions
     runs-on: ubuntu-24.04
@@ -69,6 +75,7 @@ jobs:
         with:
           report-prefix: release-linux
           profile: linux
+          rust-cache: linux-regressions
   owned:
     name: ${{ matrix.suite == 'node' && 'Release Rust-backed Node integration tests' || format('Release Rust-backed {0} browser tests', matrix.project) }} (shard ${{ matrix.shard }})
     runs-on: ubuntu-24.04
@@ -103,6 +110,7 @@ jobs:
           suite: ${{ matrix.suite }}
           shard: ${{ matrix.shard }}
           project: ${{ matrix.project }}
+          rust-cache: session
   rust:
     name: Release ${{ matrix.check == 'clippy' && 'Rust lint' || 'Rust tests' }} (${{ matrix.os }})
     strategy:
@@ -127,7 +135,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           workspaces: src-tauri
-          shared-key: release-${{ matrix.check }}
+          shared-key: pr-${{ matrix.check }}
+          save-if: false
       - name: Run Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
         if: matrix.check == 'test'
