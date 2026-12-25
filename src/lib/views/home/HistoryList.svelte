@@ -6,6 +6,8 @@
   import { expoOut } from 'svelte/easing';
   import { appStore } from '../../stores';
   import { motionMs } from '../../motion';
+  import { feedbackUrl } from '../../feedback';
+  import { openExternal } from '../../openExternal';
   import { fmtDuration } from '../insights/helpers';
   import HistoryToolbar from './HistoryToolbar.svelte';
   import HistoryRowMenu from './HistoryRowMenu.svelte';
@@ -43,6 +45,7 @@
   export let onViewLogs: (entry: Entry) => void = () => {};
   export let onDelete: (entry: Entry) => void = () => {};
 
+  $: feedbackLink = feedbackUrl(appStore.appVersion);
   $: hasBanner = !!failedEntry || !!cancelledEntry;
   $: filtersActive = search.trim().length > 0 || appFilter !== null;
   $: firstLabel = recents.length > 0 ? fmtDate(recents[0].created_at) : '';
@@ -392,15 +395,27 @@
         >
           <div class="day-time">{fmtTime(failedEntry.created_at)}</div>
           <div class="day-text error-msg">Your last dictation could not be transcribed. Retry to use the same recording.<ConsentHint feature="Retrying with a cloud provider" thenEnable={onRetry} /></div>
-          <button
-            class="retry-btn"
-            class:consent-dim={consentBlocked()}
-            aria-disabled={consentBlocked() || undefined}
-            onclick={() => requireConsent(onRetry)}
-            disabled={retrying}
-          >
-            {retrying ? '…' : 'Retry'}
-          </button>
+          <div class="row-actions">
+            {#if feedbackLink}
+              <button
+                class="report-btn"
+                onclick={() => feedbackLink && openExternal(feedbackLink)}
+                title="Report this problem in your browser"
+                aria-label="Report this problem"
+              >
+                Report
+              </button>
+            {/if}
+            <button
+              class="retry-btn"
+              class:consent-dim={consentBlocked()}
+              aria-disabled={consentBlocked() || undefined}
+              onclick={() => requireConsent(onRetry)}
+              disabled={retrying}
+            >
+              {retrying ? '…' : 'Retry'}
+            </button>
+          </div>
         </div>
       {/if}
     </div>
@@ -627,7 +642,8 @@
     font-style: italic;
   }
 
-  .retry-btn {
+  .retry-btn,
+  .report-btn {
     all: unset;
     cursor: pointer;
     font-size: 11px;
@@ -645,7 +661,10 @@
     background: var(--accent);
     color: var(--on-accent);
   }
-  .retry-btn:focus-visible {
+  .report-btn { color: var(--ink-mute); }
+  .report-btn:hover { background: var(--control-active); color: var(--ink-strong); }
+  .retry-btn:focus-visible,
+  .report-btn:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
