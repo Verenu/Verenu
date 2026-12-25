@@ -55,7 +55,7 @@ pub fn root() -> PathBuf {
 
 /// Serializes writes, imports, exports and deletion, and holds the last write failure so
 /// Settings can show that a dictation was missed.
-fn guard() -> MutexGuard<'static, Option<String>> {
+pub(super) fn guard() -> MutexGuard<'static, Option<String>> {
     static STATE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
     STATE
         .get_or_init(|| Mutex::new(None))
@@ -97,12 +97,13 @@ fn create_private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn open(root: &Path) -> Result<Connection> {
+pub(super) fn open(root: &Path) -> Result<Connection> {
     create_private_dir(root)?;
     let conn = Connection::open(root.join(DATABASE))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.execute_batch(
         "PRAGMA secure_delete = ON;
+         PRAGMA foreign_keys = ON;
          CREATE TABLE IF NOT EXISTS records (
            id           TEXT PRIMARY KEY,
            created_at   TEXT NOT NULL,
@@ -111,7 +112,19 @@ fn open(root: &Path) -> Result<Connection> {
            audio_file   TEXT,
            payload      TEXT NOT NULL
          );
-         CREATE INDEX IF NOT EXISTS idx_records_created_at ON records(created_at);",
+         CREATE INDEX IF NOT EXISTS idx_records_created_at ON records(created_at);
+         -- Benchmark labels hold the user's words, so they go when their record goes.
+         CREATE TABLE IF NOT EXISTS labels (
+           record_id  TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+           verdict    TEXT NOT NULL CHECK (verdict IN ('good', 'bad')),
+           expected   TEXT,
+           note       TEXT,
+           categories TEXT NOT NULL,
+           intensity  TEXT,
+           profile    TEXT,
+           split      TEXT NOT NULL CHECK (split IN ('dev', 'holdout')),
+           updated_at TEXT NOT NULL
+         );",
     )?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     anyhow::ensure!(version <= SCHEMA_VERSION, "The dictation archive was written by a newer Verenu");
@@ -121,7 +134,7 @@ fn open(root: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
-fn exists(root: &Path) -> bool {
+pub(super) fn exists(root: &Path) -> bool {
     root.join(DATABASE).is_file()
 }
 
@@ -463,7 +476,9 @@ pub fn export(root: &Path, destination: &Path) -> Result<usize> {
     let result = (|| {
         let conn = open(root)?;
         let mut file = std::io::BufWriter::new(std::fs::File::create(destination.join("records.jsonl"))?);
-        let mut statement = conn.prepare("SELECT payload, audio_file FROM records ORDER BY created_at, id")?;
+        let mut statement = conn.prepare(
+            "SELECT r.payload, r.audio_file, l.verdict, l.expected, l.note, l.split FROM records r LEFT JOIN labels l ON l.record_id = r.id ORDER BY r.created_at, r.id",
+        )?;
         let mut rows = statement.query([])?;
         let mut count = 0;
         while let Some(row) = rows.next()? {
@@ -473,6 +488,11 @@ pub fn export(root: &Path, destination: &Path) -> Result<usize> {
                 std::fs::copy(root.join(AUDIO).join(&name), destination.join(AUDIO).join(&name))
                     .context("a recording could not be copied")?;
                 payload["audio_file"] = json!(format!("{AUDIO}/{name}"));
+            }
+            if let Some(verdict) = row.get::<_, Option<String>>(2)? {
+                payload["benchmark"] = json!({
+                    "verdict": verdict, "expected": row.get::<_, Option<String>>(3)?, "note": row.get::<_, Option<String>>(4)?, "split": row.get::<_, Option<String>>(5)?,
+                });
             }
             serde_json::to_writer(&mut file, &payload)?;
             file.write_all(b"\n")?;

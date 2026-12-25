@@ -103,7 +103,7 @@ fn cleanup_output_is_unusable(intensity: &str, reference: &str, text: &str) -> b
         || prompts::looks_like_perspective_flip(reference, text)
 }
 
-pub(super) fn cleanup_output_is_unusable_against_candidates(
+pub(crate) fn cleanup_output_is_unusable_against_candidates(
     intensity: &str,
     primary: &str,
     alternate: Option<&str>,
