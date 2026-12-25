@@ -1,4 +1,5 @@
 {
+  "permissions": { "deny": ["Read(~/.claude/settings.json)", "Read(~/.claude/.credentials.json)"] },
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,

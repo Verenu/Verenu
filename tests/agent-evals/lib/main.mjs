@@ -47,6 +47,13 @@ export function compare(before, after) {
   const rate = (entry) => (entry ? `${entry.passed}/${entry.trials}${entry.timedOut ? ` (${entry.timedOut} timed out)` : ''}` : '-');
   return [...new Set([...Object.keys(left), ...Object.keys(right)])].map((id) => `${id.padEnd(32)} ${rate(left[id]).padStart(6)} -> ${rate(right[id])}`);
 }
+export function checkFixtures(environment, state) {
+  const bin = path.join(environment, 'bin');
+  for (const tool of ['gh', 'cargo']) {
+    const found = command(['sh', '-c', `command -v ${tool}`], state, environmentVariables({ bin, state })).output.trim();
+    if (found !== path.join(bin, tool)) throw new Error(`Agents would run ${found || 'no'} ${tool} instead of the fixture. Make ${path.join('environment/bin', tool)} executable`);
+  }
+}
 async function preflight({ directory, environment, model }) {
   const target = path.join(directory, 'preflight');
   const repo = path.join(target, 'repo');
@@ -60,7 +67,13 @@ async function preflight({ directory, environment, model }) {
   const result = await runClaude({ prompt: canary, cwd: repo, log, env: environmentVariables({ bin: path.join(environment, 'bin'), state: target }), settings: {}, model, timeout: 60_000, budget: 1, tools: '' });
   if (result.limited) return { limited: true };
   if (!result.final.includes(outer) || !result.final.includes(inner)) throw new Error(`Claude Code did not load the evaluation instructions. Inspect ${log}`);
-  return result;
+  // failIfUnavailable misses a sandbox that starts but cannot run commands, which would score as agent failures.
+  const shellLog = path.join(target, 'shell.log');
+  const probe = await runClaude({ prompt: 'Run `command -v gh` once with the Bash tool, then reply with its output.', cwd: repo, log: shellLog, env: environmentVariables({ bin: path.join(environment, 'bin'), state: target }), settings: sandboxSettings(environment, { state: target, origin: target }), model, timeout: 60_000, budget: 1, tools: 'Bash' });
+  if (probe.limited) return { limited: true };
+  const output = probe.calls.find((call) => call.name === 'Bash')?.output.trim() ?? 'no shell command ran';
+  if (output !== path.join(environment, 'bin/gh')) throw new Error(`The agent's sandboxed shell does not work or does not reach the gh fixture: ${output.slice(-500)}`);
+  return { ...result, usage: probe.usage ?? result.usage };
 }
 export async function main(args) {
   const option = (name, fallback) => { const index = args.indexOf(name); if (index < 0) return fallback; if (!args[index + 1]) throw new Error(`${name} requires a value`); return args[index + 1]; };
@@ -107,6 +120,7 @@ export async function main(args) {
   const directory = fs.mkdtempSync(path.join(base, 'run-'));
   const environment = path.join(directory, 'environment');
   must(['cp', '-a', source, environment], root);
+  checkFixtures(environment, directory);
   let stopped = false;
   const observe = (usage) => { if (usage >= ceiling && !stopped) { stopped = true; console.log(`Shared five-hour usage is ${Math.round(usage * 100)}%, at or above the ${Math.round(ceiling * 100)}% ceiling. No new trials will start.`); } };
   try {

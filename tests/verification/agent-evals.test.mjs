@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { environmentVariables, parseTranscript } from '../agent-evals/lib/claude.mjs';
-import { compare, summarize } from '../agent-evals/lib/main.mjs';
+import { environmentVariables, parseTranscript, signIn } from '../agent-evals/lib/claude.mjs';
+import { checkFixtures, compare, summarize } from '../agent-evals/lib/main.mjs';
 import { asksUser, visibleText } from '../agent-evals/lib/util.mjs';
 
 const evals = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../agent-evals');
@@ -34,6 +35,31 @@ test('agents do not inherit credentials or the parent session', () => {
     assert.ok(!Object.keys(env).some((name) => name.endsWith('_EVAL_TEST')));
     assert.ok(env.PATH.startsWith('/fixture/bin'));
   } finally { for (const name of ['CLAUDE', 'GH', 'ANTHROPIC']) delete process.env[`${name}_EVAL_TEST`]; }
+});
+
+test('only the sign-in token is taken from user settings', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'verenu-sign-in-'));
+  const saved = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  try {
+    assert.deepEqual(signIn(home), {});
+    fs.mkdirSync(path.join(home, '.claude'));
+    fs.writeFileSync(path.join(home, '.claude/settings.json'), JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'placeholder', OTHER: 'x' } }));
+    assert.deepEqual(signIn(home), { CLAUDE_CODE_OAUTH_TOKEN: 'placeholder' });
+  } finally {
+    if (saved !== undefined) process.env.CLAUDE_CODE_OAUTH_TOKEN = saved;
+    fs.rmSync(home, { recursive: true });
+  }
+});
+
+test('agents reach the gh and cargo fixtures, never the real tools', { skip: process.platform === 'win32' }, () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'verenu-fixtures-'));
+  try {
+    checkFixtures(path.join(evals, 'environment'), state);
+    fs.cpSync(path.join(evals, 'environment/bin'), path.join(state, 'bin'), { recursive: true });
+    fs.chmodSync(path.join(state, 'bin/gh'), 0o644);
+    assert.throws(() => checkFixtures(state, state), /instead of the fixture/);
+  } finally { fs.rmSync(state, { recursive: true }); }
 });
 
 test('questions handed back to the user are told apart from reports', () => {

@@ -14,7 +14,8 @@ npm run test:agent-evals -- --compare test-results/RUN_A test-results/RUN_B
 
 `--tools-only` runs the cases that need no model and finishes in seconds.
 `--claude` uses the signed-in Claude Code CLI and its subscription. It needs
-Linux with `bwrap`, `socat`, and `jq`.
+Linux with `bwrap`, `socat`, and `jq`. Ubuntu's `bwrap-userns-restrict` AppArmor
+profile can stop the sandboxed shell; the runner checks for that before any trial.
 
 ## Change something and measure it
 
@@ -53,6 +54,9 @@ only one side of a comparison times out, run both sides again.
 - The runner first checks that Claude Code loads both instruction files. Claude
   Code skips `CLAUDE.md` inside scratchpads, and a sandbox below the home
   directory would also load the real `~/.claude/CLAUDE.md`.
+- It also checks that the agent's shell runs and finds the `gh` fixture.
+- A sign-in token kept in `~/.claude/settings.json` is passed to Claude Code
+  only. No other user setting is used, and the agent cannot read that file.
 
 Transcripts and patches go to `test-results/`, which Git ignores.
 
