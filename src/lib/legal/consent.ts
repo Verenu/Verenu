@@ -4,6 +4,9 @@ import { invoke } from '../tauri';
  * Typed adapter over the legal consent commands described in
  * docs/legal-consent-api.md. Everything in the UI goes through these five
  * functions, so a contract change touches only this file.
+ *
+ * These versions are a fallback for when the backend cannot answer. The backend reports the
+ * current ones, which can be newer than this build.
  */
 export const TERMS_VERSION = '2026-11-03';
 export const PRIVACY_VERSION = '2026-11-03.1';
@@ -25,6 +28,9 @@ export interface ConsentState {
   acceptedAt: number | null;
   syncPending: boolean;
 }
+
+/** Sent when the backend finds newer terms, so the review screen appears without a restart. */
+export const CONSENT_CHANGED_EVENT = 'verenu:consent-changed';
 
 export const getConsentState = () => invoke<ConsentState>('get_consent_state');
 /**

@@ -1,4 +1,5 @@
 use crate::data::store::SettingsSnapshot;
+use crate::legal_versions::{Check, Versions};
 use rand::RngCore;
 use serde::Serialize;
 use std::sync::Mutex;
@@ -143,8 +144,8 @@ fn possible_prior_acceptance(settings: &SettingsSnapshot) -> bool {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ConsentState {
     status: &'static str,
-    terms_version: &'static str,
-    privacy_version: &'static str,
+    terms_version: String,
+    privacy_version: String,
     accepted_at: Option<i64>,
     sync_pending: bool,
 }
@@ -175,10 +176,11 @@ pub(crate) async fn get_consent_state(app: AppHandle) -> Result<ConsentState, St
     } else {
         "unanswered"
     };
+    let required = crate::legal_versions::required(&settings);
     Ok(ConsentState {
         status,
-        terms_version: TERMS_VERSION,
-        privacy_version: PRIVACY_VERSION,
+        terms_version: required.terms,
+        privacy_version: required.privacy,
         accepted_at,
         sync_pending: settings
             .get(SYNC_PENDING)
@@ -351,13 +353,14 @@ pub(crate) async fn retry_pending_deletion(app: AppHandle) -> Result<(), String>
 #[tauri::command]
 pub(crate) async fn accept_legal(app: AppHandle, terms_version: String, privacy_version: String) -> Result<ConsentState, String> {
     let _sync_guard = SYNC_LOCK.lock().await;
-    if !shown_versions_are_current(&terms_version, &privacy_version) {
-        return Err("consent_version_conflict".into());
-    }
     if !matches!(crate::legal_deletion::marker_path(&crate::app_data_dir()).try_exists(), Ok(false)) {
         return Err("Data deletion is still pending".into());
     }
     let settings = crate::data::store::settings_handle(&app)?;
+    let shown = Versions { terms: terms_version, privacy: privacy_version };
+    if shown != crate::legal_versions::required(&settings.snapshot()?) {
+        return Err("consent_version_conflict".into());
+    }
     if settings
         .get(DELETE_PENDING)
         .and_then(|v| v.as_bool())
@@ -376,17 +379,22 @@ pub(crate) async fn accept_legal(app: AppHandle, terms_version: String, privacy_
     let result = if crate::is_dev_session() {
         AcceptanceResult::Pending
     } else {
-        post_acceptance("https://api.verenu.com/v1/legal/accept", &id, &secret, &terms_version, &privacy_version, accepted_at).await
+        post_acceptance("https://api.verenu.com/v1/legal/accept", &id, &secret, &shown, accepted_at).await
     };
     if result == AcceptanceResult::Conflict {
+        // Ask for the newer versions instead of ending the prompt. An outdated earlier
+        // acceptance unlocks nothing, so it is kept rather than wiped.
+        if adopt_newer_versions(&app).await || has_outdated_acceptance(&settings.snapshot()?) {
+            return Err("consent_version_conflict".into());
+        }
         return match skip_legal_locked(app.clone()).await {
             Ok(_) => Err("consent_version_conflict".into()),
             Err(error) => Err(format!("consent_version_conflict: {error}")),
         };
     }
     settings.save_values([
-        (ACCEPTED_TERMS, serde_json::json!(TERMS_VERSION)),
-        (ACCEPTED_PRIVACY, serde_json::json!(PRIVACY_VERSION)),
+        (ACCEPTED_TERMS, serde_json::json!(shown.terms)),
+        (ACCEPTED_PRIVACY, serde_json::json!(shown.privacy)),
         (ACCEPTED_AT, serde_json::json!(accepted_at)),
         (SKIPPED, serde_json::json!(false)),
         (SYNC_PENDING, serde_json::json!(result != AcceptanceResult::Synced)),
@@ -411,8 +419,117 @@ pub(crate) async fn accept_legal(app: AppHandle, terms_version: String, privacy_
     get_consent_state(app).await
 }
 
-fn shown_versions_are_current(terms: &str, privacy: &str) -> bool {
-    terms == TERMS_VERSION && privacy == PRIVACY_VERSION
+fn has_outdated_acceptance(settings: &SettingsSnapshot) -> bool {
+    settings.get(ACCEPTED_AT).and_then(|value| value.as_i64()).is_some() && !permits_network(settings)
+}
+
+/// Told to reload the consent state when it changes without a user action.
+pub(crate) const CONSENT_CHANGED_EVENT: &str = "verenu:consent-changed";
+
+/// Follows up a refused acceptance, which already contacted the service. Returns true when newer
+/// versions are now required. The caller holds `SYNC_LOCK`.
+async fn adopt_newer_versions(app: &AppHandle) -> bool {
+    let Some(url) = crate::legal_versions::endpoint() else { return false; };
+    let Ok(settings) = crate::data::store::settings_snapshot(app) else { return false; };
+    match crate::legal_versions::check(&url, &crate::legal_versions::required(&settings)).await {
+        Check::Newer(versions) => {
+            require_newer_versions(app, versions).await;
+            true
+        }
+        Check::Same | Check::Failed(_) => false,
+    }
+}
+
+/// Puts the app in the same state as an update that ships new terms. The stored acceptance stays.
+/// The caller holds `SYNC_LOCK`, so an acceptance cannot interleave.
+async fn require_newer_versions(app: &AppHandle, versions: Versions) {
+    use tauri::{Emitter, Manager};
+    log::info!("legal: review needed for terms {} and privacy {}", versions.terms, versions.privacy);
+    crate::legal_versions::announce(versions);
+    crate::analytics::refresh(app);
+    let _ = app.emit(CONSENT_CHANGED_EVENT, ());
+    if let Some(sync) = app.try_state::<crate::sync::SyncManager>() {
+        // Let a sync start-up that began with consent finish, so it cannot outlive the suspend.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), NETWORK_GATE.write()).await;
+        if let Err(error) = sync.suspend_discovery().await {
+            log::warn!("sync: discovery suspend failed: {error}");
+        }
+    }
+}
+
+fn dictation_active(app: &AppHandle) -> bool {
+    use tauri::Manager;
+    app.try_state::<crate::pipeline::SharedState>().is_some_and(|state| {
+        !state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).lifecycle.is_idle()
+    })
+}
+
+/// Looks for new terms once per launch, retrying with growing gaps until the server answers.
+#[derive(Default)]
+struct LaunchCheck {
+    done: bool,
+    failures: u32,
+    not_before: Option<std::time::Instant>,
+}
+
+impl LaunchCheck {
+    fn due(&self, now: std::time::Instant) -> bool {
+        !self.done && self.not_before.is_none_or(|time| now >= time)
+    }
+
+    fn failed(&mut self, now: std::time::Instant) {
+        let minutes = 1u64 << self.failures.min(6);
+        self.failures += 1;
+        self.not_before = Some(now + std::time::Duration::from_secs(60 * minutes.min(60)));
+    }
+
+    async fn run(&mut self, app: &AppHandle) {
+        if !self.due(std::time::Instant::now()) { return; }
+        let Some(url) = crate::legal_versions::endpoint() else {
+            self.done = true;
+            return;
+        };
+        let Ok(settings) = crate::data::store::settings_snapshot(app) else { return; };
+        // Without a current acceptance the prompt is already up or was skipped, and no request may be sent.
+        let service_checks = settings.get(crate::data::store::VERENU_SERVICE_CHECKS_ENABLED)
+            .and_then(|value| value.as_bool()).unwrap_or(true);
+        if !service_checks || !permits_network(&settings) { return; }
+        let result = {
+            let Ok(_permit) = network_permit().await else { return; };
+            crate::legal_versions::check(&url, &crate::legal_versions::required(&settings)).await
+        };
+        match result {
+            Check::Same => self.done = true,
+            Check::Failed(reason) => {
+                log::info!("legal: version check changed nothing: {reason}");
+                self.failed(std::time::Instant::now());
+            }
+            Check::Newer(versions) => {
+                // A pause cancels network work in progress, so let the current dictation finish.
+                while dictation_active(app) {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+                let _sync_guard = SYNC_LOCK.lock().await;
+                require_newer_versions(app, versions).await;
+                self.done = true;
+            }
+        }
+    }
+}
+
+/// Checks for new terms and retries an acceptance the server has not recorded yet.
+pub(crate) fn start_background(app: AppHandle) {
+    let interval = std::time::Duration::from_secs(if crate::is_dev_session() { 1 } else { 60 });
+    tauri::async_runtime::spawn(async move {
+        let mut launch_check = LaunchCheck::default();
+        loop {
+            // First, so an unsent acceptance of superseded terms leads to the review screen
+            // instead of a refusal that clears it.
+            launch_check.run(&app).await;
+            if !crate::is_dev_session() { retry_pending_acceptance(app.clone()).await; }
+            tokio::time::sleep(interval).await;
+        }
+    });
 }
 
 async fn sync_acceptance(
@@ -433,7 +550,9 @@ async fn sync_acceptance_to(
     endpoint: &str,
 ) -> bool {
     let Ok(_permit) = network_permit().await else { return false; };
-    match post_acceptance(endpoint, id, secret, TERMS_VERSION, PRIVACY_VERSION, accepted_at).await {
+    let Ok(snapshot) = settings.snapshot() else { return false; };
+    // Permitted, so the accepted pair is the required one.
+    match post_acceptance(endpoint, id, secret, &crate::legal_versions::required(&snapshot), accepted_at).await {
         AcceptanceResult::Conflict => true,
         AcceptanceResult::Synced => {
             let _ = settings.save_value(SYNC_PENDING, serde_json::json!(false));
@@ -446,7 +565,7 @@ async fn sync_acceptance_to(
 #[derive(Debug, PartialEq, Eq)]
 enum AcceptanceResult { Synced, Pending, Conflict }
 
-async fn post_acceptance(endpoint: &str, id: &str, secret: &str, terms: &str, privacy: &str, accepted_at: i64) -> AcceptanceResult {
+async fn post_acceptance(endpoint: &str, id: &str, secret: &str, versions: &Versions, accepted_at: i64) -> AcceptanceResult {
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
         .build()
@@ -456,7 +575,7 @@ async fn post_acceptance(endpoint: &str, id: &str, secret: &str, terms: &str, pr
     };
     let result = client.post(endpoint)
         .bearer_auth(secret)
-        .json(&serde_json::json!({ "userId": id, "termsVersion": terms, "privacyVersion": privacy, "acceptedAt": accepted_at }))
+        .json(&serde_json::json!({ "userId": id, "termsVersion": versions.terms, "privacyVersion": versions.privacy, "acceptedAt": accepted_at }))
         .send().await;
     match result {
         Ok(response) if response.status() == reqwest::StatusCode::CONFLICT => AcceptanceResult::Conflict,
@@ -465,7 +584,7 @@ async fn post_acceptance(endpoint: &str, id: &str, secret: &str, terms: &str, pr
     }
 }
 
-pub(crate) async fn retry_pending_acceptance(app: AppHandle) {
+async fn retry_pending_acceptance(app: AppHandle) {
     let _sync_guard = SYNC_LOCK.lock().await;
     let Ok(settings) = crate::data::store::settings_handle(&app) else {
         return;
@@ -491,6 +610,7 @@ pub(crate) async fn retry_pending_acceptance(app: AppHandle) {
         return;
     };
     if secret.len() == 64 && sync_acceptance(&settings, id, &secret, accepted_at).await {
+        if adopt_newer_versions(&app).await { return; }
         drop(_sync_guard);
         let _ = skip_legal(app).await;
     }
@@ -591,8 +711,9 @@ async fn legal_secret(app: &AppHandle) -> Result<String, String> {
 
 /// Fail closed when either document changes or deletion is pending.
 pub(crate) fn permits_network(settings: &SettingsSnapshot) -> bool {
-    settings.get(ACCEPTED_TERMS).and_then(|v| v.as_str()) == Some(TERMS_VERSION)
-        && settings.get(ACCEPTED_PRIVACY).and_then(|v| v.as_str()) == Some(PRIVACY_VERSION)
+    let required = crate::legal_versions::required(settings);
+    settings.get(ACCEPTED_TERMS).and_then(|v| v.as_str()) == Some(required.terms.as_str())
+        && settings.get(ACCEPTED_PRIVACY).and_then(|v| v.as_str()) == Some(required.privacy.as_str())
         && !settings.get(SKIPPED).and_then(|v| v.as_bool()).unwrap_or(false)
         && !settings
             .get(DELETE_PENDING)
@@ -660,11 +781,81 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The announced pair is process-wide, so these cases run in their own process.
+    #[tokio::test]
+    async fn new_terms_pause_the_app_until_accepted_and_failed_checks_do_not() {
+        const CHILD: &str = "VERENU_LEGAL_VERSIONS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "legal_consent::tests::new_terms_pause_the_app_until_accepted_and_failed_checks_do_not"])
+                .env(CHILD, "1")
+                .status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        use crate::legal_versions::{announce, check, required, tests::{http, serve_once}};
+        let test_dir = std::env::temp_dir().join(format!("verenu-legal-versions-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&test_dir).unwrap();
+        let settings = crate::data::store::SettingsHandle::empty_for_test(test_dir.join("settings.json"));
+        settings.set(ACCEPTED_TERMS, json!(TERMS_VERSION)).unwrap();
+        settings.set(ACCEPTED_PRIVACY, json!(PRIVACY_VERSION)).unwrap();
+        settings.set(ACCEPTED_AT, json!(1)).unwrap();
+        install_network_settings(settings.clone());
+        require_consent().unwrap();
+
+        let ask = |status: &'static str, body: String| {
+            let settings = settings.clone();
+            async move {
+                let (url, server) = serve_once(http(status, &body));
+                let result = check(&url, &required(&settings.snapshot().unwrap())).await;
+                server.join().unwrap();
+                result
+            }
+        };
+        let pair = |terms: &str, privacy: &str| json!({ "termsVersion": terms, "privacyVersion": privacy }).to_string();
+
+        // Same, older, and garbage answers leave the acceptance and the network alone.
+        assert_eq!(ask("200 OK", pair(TERMS_VERSION, PRIVACY_VERSION)).await, Check::Same);
+        for (status, body) in [("200 OK", pair("2020-01-01", "2020-01-01")), ("200 OK", "garbage".into()), ("503 Down", String::new())] {
+            assert!(matches!(ask(status, body).await, Check::Failed(_)));
+        }
+        require_consent().unwrap();
+        assert!(!has_outdated_acceptance(&settings.snapshot().unwrap()));
+
+        let Check::Newer(newer) = ask("200 OK", pair(TERMS_VERSION, "2026-11-03.2")).await else { panic!("expected newer versions") };
+        announce(newer.clone());
+        assert!(require_consent().is_err());
+        let snapshot = settings.snapshot().unwrap();
+        assert!(has_outdated_acceptance(&snapshot));
+        assert_eq!(analytics_state(&snapshot), crate::analytics::AnalyticsState::Paused);
+        assert_eq!(snapshot.get(ACCEPTED_PRIVACY), Some(&json!(PRIVACY_VERSION)), "the earlier acceptance is kept");
+        assert_eq!(required(&snapshot), newer);
+
+        settings.set(ACCEPTED_PRIVACY, json!("2026-11-03.2")).unwrap();
+        require_consent().unwrap();
+        // The unsent acceptance reports the versions that were accepted, not the built-in ones.
+        let (url, server) = serve_once(http("409 Conflict", ""));
+        assert!(sync_acceptance_to(&settings, "synthetic-id", "synthetic-secret", 1, &url).await);
+        assert!(server.join().unwrap().starts_with("POST"));
+        // A server that later falls back does not ask again.
+        assert!(matches!(ask("200 OK", pair(TERMS_VERSION, PRIVACY_VERSION)).await, Check::Failed(_)));
+        require_consent().unwrap();
+        std::fs::remove_dir_all(test_dir).unwrap();
+    }
+
     #[test]
-    fn acceptance_rejects_versions_not_shown_to_the_user() {
-        assert!(shown_versions_are_current(TERMS_VERSION, PRIVACY_VERSION));
-        assert!(!shown_versions_are_current(TERMS_VERSION, "2026-11-03"));
-        assert!(!shown_versions_are_current("old", PRIVACY_VERSION));
+    fn the_launch_check_backs_off_and_stops_after_an_answer() {
+        let start = std::time::Instant::now();
+        let mut launch_check = LaunchCheck::default();
+        assert!(launch_check.due(start));
+        for minutes in [1, 2, 4, 8, 16, 32, 60, 60] {
+            launch_check.failed(start);
+            let wait = std::time::Duration::from_secs(60 * minutes);
+            assert!(!launch_check.due(start + wait - std::time::Duration::from_secs(1)));
+            assert!(launch_check.due(start + wait));
+        }
+        launch_check.done = true;
+        assert!(!launch_check.due(start + std::time::Duration::from_secs(86_400)));
     }
 
     #[tokio::test]
@@ -687,7 +878,7 @@ mod tests {
             assert!(request.contains(PRIVACY_VERSION));
             socket.write_all(b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         });
-        let result = post_acceptance(&format!("http://{address}"), "synthetic-id", "synthetic-secret", TERMS_VERSION, PRIVACY_VERSION, 1).await;
+        let result = post_acceptance(&format!("http://{address}"), "synthetic-id", "synthetic-secret", &Versions::built_in(), 1).await;
         server.join().unwrap();
         assert_eq!(result, AcceptanceResult::Conflict);
         assert!(!permits_network(&SettingsSnapshot::from_pairs([])));

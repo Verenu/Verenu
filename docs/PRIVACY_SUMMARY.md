@@ -23,7 +23,7 @@ rules.
 - **Cleanup context** goes along with cleanup requests, including context instructions, cleanup settings, and model metadata
 - **Context website checks** send the domain you typed (nothing else) to DNS when you attach a website to a context group, to confirm it actually exists before saving it
 - **Update checks** request GitHub release metadata without sending dictated text, history, or keys
-- **Verenu service checks** optionally request public provider status and health data from `api.verenu.com`; disable them in Settings → Privacy
+- **Verenu service checks** optionally request public provider status, health data, and the current terms and privacy versions from `api.verenu.com`; disable them in Settings → Privacy
 
 ## Optional product analytics
 

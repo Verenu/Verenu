@@ -372,7 +372,7 @@
 <div class="setting-row" data-setting-target="privacy-service-checks">
   <div>
     <div class="label">Allow Verenu service checks</div>
-    <div class="desc">Checks provider status, service health, and global messages in the background. Turn this off to stop background requests to api.verenu.com. Dictation requests to your selected AI provider are unaffected.</div>
+    <div class="desc">Checks provider status, health, messages, and new terms in the background. Turn this off to stop background requests to api.verenu.com. Dictation requests to your selected AI provider are unaffected.</div>
     <ConsentHint feature="Service checks" thenEnable={() => handleServiceChecks(true)} />
   </div>
   <Toggle checked={serviceChecksEnabled && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleServiceChecks(true)) : handleServiceChecks(false))} label="Allow Verenu service checks" bind:error={serviceChecksError} />
