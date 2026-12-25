@@ -86,6 +86,10 @@ npm run test:smoke
   remains unresolved unless its cause is established. A diagnosed invocation
   or setup error before the check exercised its target may be corrected and the
   check rerun; record both attempts and the evidence for the diagnosis.
+- A platform nobody can reach from here, or a one-off timeout with no cause in
+  its logs, is reported and handed off, not waited on. List it as unverified in
+  the pull request and mark the pull request ready. See "Incomplete is a
+  finished state for some gaps" in `Agent-Skills/verify-work/SKILL.md`.
 - Native WebView/IPC tests do not prove OS shortcuts, permissions, clipboard
   insertion, or focus restoration. Record separate platform checks.
 

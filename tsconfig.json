@@ -11,12 +11,10 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
-    "ignoreDeprecations": "6.0",
 
     /* Aliases */
-    "baseUrl": ".",
     "paths": {
-      "$lib": ["src/lib"]
+      "$lib": ["./src/lib"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.svelte"],

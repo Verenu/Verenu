@@ -48,6 +48,35 @@ export function nativeRequirements(files, extra = []) {
   }
   return result.filter((row, index) => result.findIndex(other => other.platform === row.platform && other.scope === row.scope) === index);
 }
+export function observedRecords(args, acceptance, identity, describe) {
+  const records = [];
+  for (let index = 0; index < args.length; index++) {
+    const value = args[index + 1];
+    if (args[index] === '--observed') {
+      const [, criterion, observed] = /^([^=]+)=(.+)$/s.exec(value ?? '') ?? [];
+      if (!observed) throw new Error('--observed needs ID=OUTCOME, followed by --artifact PATH');
+      if (!acceptance.some((item) => item.id === criterion)) throw new Error(`Unknown acceptance criterion ${criterion}. The task defines: ${acceptance.map((item) => item.id).join(', ') || 'none'}`);
+      records.push({ category: 'acceptance', criterion, status: 'passed', observed, fingerprint: identity.fingerprint, worktree: identity.worktree, artifacts: [] });
+    } else if (args[index] === '--artifact') {
+      if (!records.length || !value) throw new Error('--artifact needs a PATH and follows the --observed outcome it supports');
+      records.at(-1).artifacts.push(describe(value));
+    }
+  }
+  const bare = records.find((record) => !record.artifacts.length);
+  if (bare) throw new Error(`--observed ${bare.criterion} needs at least one --artifact PATH`);
+  return records;
+}
+export function nextSteps(issues, platform) {
+  const steps = [];
+  const missing = issues.filter((issue) => issue.criterion && issue.status === 'incomplete');
+  for (const issue of missing) steps.push(`Record ${issue.criterion}: --observed "${issue.criterion}=WHAT YOU SAW" --artifact PATH`);
+  const elsewhere = issues.filter((issue) => issue.platform && issue.platform !== platform);
+  if (elsewhere.length) {
+    const gaps = elsewhere.map((issue) => `${issue.platform} ${issue.scope}`).join(', ');
+    steps.push(`This machine cannot produce: ${gaps}. List these as unverified in the pull request.${elsewhere.length === issues.length ? ' They are the only gaps left, so hand the work off ready for review.' : ''}`);
+  }
+  return steps;
+}
 export function evaluate(required, records, identity, acceptance = [], native = []) {
   const issues = [];
   for (const category of required) {
@@ -65,14 +94,14 @@ export function evaluate(required, records, identity, acceptance = [], native = 
   }
   for (const { platform, scope } of native) {
     if (!records.some(record => record.category === 'native-integration' && record.status === 'passed' && !record.flaky && record.platform === platform && record.scope?.includes(scope) && record.fingerprint === identity.fingerprint && record.worktree === identity.worktree)) {
-      issues.push({ category: 'native-integration', status: 'incomplete', reason: `No current ${platform} evidence for ${scope}` });
+      issues.push({ category: 'native-integration', status: 'incomplete', platform, scope, reason: `No current ${platform} evidence for ${scope}` });
     }
   }
   for (const criterion of acceptance) {
     const outcomes = records.filter((record) => record.category === 'acceptance' && record.criterion === criterion.id);
     if (outcomes.some((record) => record.status === 'failed')) issues.push({ category: 'acceptance', status: 'failed', reason: `Acceptance criterion failed: ${criterion.id}` });
     if (!criterion.id || !criterion.expected || outcomes.some(record => record.flaky || record.status !== 'passed' || record.fingerprint !== identity.fingerprint || record.worktree !== identity.worktree) || !outcomes.some((record) => record.status === 'passed' && record.fingerprint === identity.fingerprint && record.worktree === identity.worktree && record.observed && record.artifacts?.length)) {
-      issues.push({ category: 'acceptance', status: 'incomplete', reason: `Acceptance criterion lacks current outcome evidence: ${criterion.id || '(missing id)'}` });
+      issues.push({ category: 'acceptance', status: 'incomplete', criterion: criterion.id, reason: `Acceptance criterion lacks current outcome evidence: ${criterion.id || '(missing id)'}` });
     }
   }
   return { status: issues.some((issue) => issue.status === 'failed') ? 'failed' : issues.length ? 'incomplete' : 'verified', issues };

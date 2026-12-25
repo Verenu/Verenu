@@ -65,7 +65,7 @@ npm run verify:task -- --inspect-only --task test-results/task.json
 ```
 
 `--inspect-only` evaluates evidence without launching checks. `--base REF` changes
-the comparison branch. Explicit requirements extend automatic selection. A
+the comparison branch, and falls back to `origin/REF` when there is no local branch. Explicit requirements extend automatic selection. A
 private task file contains acceptance criteria:
 
 ```json
@@ -86,7 +86,16 @@ deletions, and modes. Reports include that fingerprint and the worktree.
 Commit SHA and dirty flags do not identify uncommitted changes. Further edits
 invalidate evidence. Rust workers embed the fingerprint at compilation.
 
-Observed outcomes supplied through `--evidence` use this shape:
+Record an observed outcome from the command line. The gate fills in the
+fingerprint, worktree, and hash:
+
+```bash
+npm run verify:task -- --inspect-only --task test-results/task.json --evidence test-results/outcomes.json \
+  --observed "persist=The edited name remained after restarting Rust" --artifact test-results/restart.png
+```
+
+The report it writes contains every record, so later runs can pass that report to
+`--evidence`. Outcomes supplied through `--evidence` use this shape:
 
 ```json
 {

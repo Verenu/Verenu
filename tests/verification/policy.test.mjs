@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { requirements, nativeRequirements, evaluate, incompleteUnlessFailed } from '../../scripts/verification/policy.mjs';
+import { requirements, nativeRequirements, evaluate, incompleteUnlessFailed, nextSteps, observedRecords } from '../../scripts/verification/policy.mjs';
 const identity = { fingerprint: 'current', worktree: '/owned' };
 const passed = { category: 'session', status: 'passed', ...identity };
 test('backend setting writes require Rust and real session checks', () => {
@@ -69,5 +69,33 @@ test('flaky or skipped acceptance cannot be erased by a later passing record', (
   const row = { ...passed, category: 'acceptance', criterion: 'saved', observed: 'Saved', artifacts: [{ path: '/evidence' }] };
   for (const invalid of [{ ...row, flaky: true }, { ...row, status: 'skipped' }]) {
     assert.equal(evaluate([], [invalid, row], identity, [{ id: 'saved', expected: 'Saved' }]).status, 'incomplete');
+  }
+});
+
+test('platforms this machine cannot run stay incomplete and are named for the handoff', () => {
+  const native = nativeRequirements(['src-tauri/src/app_hotkey.rs']);
+  const linux = { ...passed, category: 'native-integration', platform: 'linux', scope: ['shortcuts'] };
+  const outcome = evaluate(['native-integration'], [linux], identity, [], native);
+  assert.equal(outcome.status, 'incomplete');
+  const [step] = nextSteps(outcome.issues, 'linux');
+  assert.match(step, /darwin shortcuts, win32 shortcuts/);
+  assert.match(step, /ready for review/);
+});
+
+test('a gap this machine can close is never described as ready to hand off', () => {
+  const native = nativeRequirements(['src-tauri/src/app_hotkey.rs']);
+  const { issues } = evaluate(['rust', 'native-integration'], [{ ...passed, category: 'native-integration', platform: 'linux', scope: ['shortcuts'] }], identity, [], native);
+  assert.ok(nextSteps(issues, 'linux').every((step) => !/ready for review/.test(step)));
+});
+
+test('observed outcomes become acceptance evidence bound to current source', () => {
+  const criteria = [{ id: 'saved', expected: 'Context survives restart' }];
+  const describe = (path) => ({ path, sha256: 'hash' });
+  const records = observedRecords(['--observed', 'saved=Name = same after restart', '--artifact', 'a.png', '--artifact', 'b.png'], criteria, identity, describe);
+  assert.equal(records[0].observed, 'Name = same after restart');
+  assert.equal(records[0].artifacts.length, 2);
+  assert.equal(evaluate(['session'], [passed, ...records], identity, criteria).status, 'verified');
+  for (const args of [['--observed', 'saved=seen'], ['--observed', 'saved'], ['--observed', 'other=seen', '--artifact', 'a'], ['--artifact', 'a']]) {
+    assert.throws(() => observedRecords(args, criteria, identity, describe));
   }
 });
