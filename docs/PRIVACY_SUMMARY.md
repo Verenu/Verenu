@@ -28,7 +28,8 @@ rules.
 ## Optional product analytics
 
 Configured builds send approved usage events, safe settings summaries, and
-sanitized failure categories. Analytics uses a persisted random installation
+sanitized failure categories. A crash report names the Verenu source file and
+line that failed, never a path from your device. Analytics uses a persisted random installation
 ID, session IDs, and per-dictation run IDs. The installation ID allows
 cross-launch usage measurement and is deleted from your device, with any unsent
 events, when analytics is disabled. Events already sent are not deleted.

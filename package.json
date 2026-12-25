@@ -66,6 +66,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
+    "@jridgewell/sourcemap-codec": "^1.5.5",
     "@playwright/test": "^1.63.0",
     "@sveltejs/vite-plugin-svelte": "^7.1.1",
     "@tauri-apps/api": "^2.11.0",

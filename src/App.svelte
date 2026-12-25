@@ -33,6 +33,7 @@
   import { startDownloadManagerListeners } from './lib/downloadManager.svelte';
   import { refreshTranscriptionModel } from './lib/transcriptionModelStore.svelte';
   import { startProviderStatusChecks } from './lib/serviceStatus';
+  import { crashFrames } from './lib/crashFrames';
   import { classifyIpcError, errorClass, fixLabelForKind, settingsSectionForKind, severityForKind, type ErrorKind } from './lib/errors';
   import { SETTINGS_SAVE_ERROR_EVENT } from './lib/settings';
   import type { SettingsSectionId } from './lib/settingsSections';
@@ -378,16 +379,17 @@
       const message = (event as CustomEvent<unknown>).detail;
       showErrorToast(typeof message === 'string' ? message : '');
     };
-    const reportFrontendException = (cause: unknown) => {
+    const reportFrontendException = (cause: unknown, event?: ErrorEvent) => {
       if (isTauriRuntime()) {
         void invoke('analytics_frontend_exception', {
           kind: 'frontend_unhandled',
           handled: false,
           class: errorClass(cause),
+          frames: crashFrames(cause, event),
         }).catch(() => {});
       }
     };
-    const onWindowError = (event: ErrorEvent) => reportFrontendException(event.error);
+    const onWindowError = (event: ErrorEvent) => reportFrontendException(event.error, event);
     const onUnhandledRejection = (event: PromiseRejectionEvent) => reportFrontendException(event.reason);
     window.addEventListener(SETTINGS_SAVE_ERROR_EVENT, onSettingsSaveError);
     window.addEventListener('error', onWindowError);
