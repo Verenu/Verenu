@@ -2,7 +2,7 @@
   import { formatIpcError } from '../errors';
   import { invoke } from '../tauri';
   import { consentBlocked, handleConsentError, requireConsent } from '../legal/consentStore.svelte';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { appStore } from '../stores';
   import { loadSettingsSnapshot, saveSetting, type CleanupIntensity, type ProviderId, type ProviderModelMap, type ToneId } from '../settings';
   import { refreshTranscriptionModel } from '../transcriptionModelStore.svelte';
@@ -10,7 +10,7 @@
   import { isMac, isAndroid } from '../platform';
   import { motionMs, pageSwap } from '../motion';
   import { loadHotkey } from '../hotkey.svelte';
-  import { localSttStore, refreshLocalModels, refreshLocalState } from '../localSttStore.svelte';
+  import { downloadLocalModel, localSttStore, refreshLocalModels, refreshLocalState } from '../localSttStore.svelte';
   import { localLlmStore, refreshLocalLlmModels, refreshLocalLlmState, refreshLocalLlmRuntimeInfo } from '../localLlmStore.svelte';
   import {
     providers,
@@ -19,7 +19,9 @@
     SETUP_APPEARANCE_MODE,
     type WizardProviderId,
   } from '../setup/setupData';
-  import type { Preset } from '../components/settings/modelPresets';
+  import { buildPresets, getHardware, type Preset } from '../components/settings/modelPresets';
+  import { customProviderStore } from '../customProviders.svelte';
+  import { tryItReadiness } from '../setup/tryItReadiness';
   import { splitModelId } from '../components/settings/models';
   import { parseSetupProgress, resumeStep } from '../setup/setupProgress';
   import { credentialStatusWithin } from '../setup/credentialStatus';
@@ -127,7 +129,7 @@
   let analyticsError = $state(false);
   const setupStepEnteredAt = new Map<number, number>();
 
-  let providerDisplayName = $derived(providers.find((p) => p.id === provider)?.name ?? '');
+  const providerName = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
   let cleanupName = $derived(cleanupIntensity === 'rules' ? 'Basic' : cleanupCards.find((c) => c.id === cleanupIntensity)?.name ?? '');
   let defaultModels = $derived(applyAppleCleanupDefaults(setupDefaultModels(provider), useAppleCleanup));
   let effectiveTarget = $derived(applyAppleCleanup(modelPreset?.target, useAppleCleanup));
@@ -162,6 +164,38 @@
   let toneName = $derived(toneCards.find((t) => t.id === tone)?.name ?? '');
   let languageLabel = $derived(getTranscriptionLanguageLabel(language));
 
+  // The speech-only setup offered to anyone who has no API key. Null where
+  // on-device models cannot run.
+  let onDevicePreset = $state<Preset | null>(null);
+  const onDeviceModel = $derived(localAiSupported ? onDevicePreset?.target?.requiredLocalModels[0] ?? null : null);
+  let keySkipWarning = $state(false);
+  let speechModelsLoaded = $state(false);
+  let trySucceeded = $state(false);
+  let tryItSave = $state<'idle' | 'saving' | 'saved' | 'failed'>('idle');
+  let tryItSaveError = $state('');
+  let pendingSave: Promise<unknown> = Promise.resolve();
+
+  const transcriptionModel = $derived(preserveModels
+    ? retainedModels.transcriptionDefaultModel
+    : effectiveTarget?.transcriptionDefaultModel ?? defaultModels.transcriptionDefaultModel);
+  const transcriptionFallbacks = $derived(preserveModels
+    ? (setupBaseline?.transcription_fallback_models as string[] | null) ?? []
+    : effectiveTarget?.transcriptionFallbacks ?? []);
+  const localSpeechModelId = $derived(transcriptionModel.startsWith('local/') ? transcriptionModel.slice(6) : 'parakeet-v3');
+  const engineReadiness = $derived(tryItReadiness({
+    transcriptionModel,
+    transcriptionFallbacks,
+    keys: providerKeyStatus,
+    rejectedKeyProvider: keyValidation.status === 'invalid' ? keyProvider : null,
+    speechModels: localSttStore.models,
+    speechModelsLoaded,
+    transcriptionState: localSttStore.state,
+    downloadErrors: localSttStore.downloadError,
+    customProviders: customProviderStore.providers,
+  }));
+  // The recorder reads saved settings, so a test means nothing until they are written.
+  const tryReadiness = $derived(engineReadiness.kind === 'ready' && tryItSave !== 'saved' ? { kind: 'checking' as const } : engineReadiness);
+
   let setupMounted = true;
   onDestroy(() => { setupMounted = false; });
 
@@ -170,9 +204,10 @@
     preserveModels = localStorage.getItem('verenu-setup-reconcile') === '1';
     void loadHotkey();
     void Promise.allSettled([
-      refreshLocalModels(), refreshLocalState(),
+      refreshLocalModels().finally(() => { speechModelsLoaded = true; }), refreshLocalState(),
       refreshLocalLlmModels(), refreshLocalLlmState(), refreshLocalLlmRuntimeInfo(),
     ]);
+    if (!isAndroid) void loadOnDevicePreset();
     if (isAndroid && typeof window !== 'undefined' && !('__TAURI_INTERNALS__' in window)) {
       localAiSupported = true;
     } else if (isAndroid) {
@@ -257,6 +292,28 @@
     };
   });
 
+  async function loadOnDevicePreset() {
+    try {
+      const supported = await invoke<boolean>('local_models_supported_on_this_platform');
+      if (supported !== true) return;
+      const presets = buildPresets(providerKeyStatus, await getHardware(), true, { localOnly: true, includeTranscriptionOnly: true });
+      onDevicePreset = presets.find((candidate) => candidate.id === 'local-transcription-only') ?? null;
+    } catch {}
+  }
+
+  /** Switch to on-device speech and start its download, so no key is needed. */
+  function useOnDeviceModel() {
+    if (!onDevicePreset || !onDeviceModel) return;
+    preserveModels = false;
+    preserveProvider = false;
+    providerExplicitlySelected = true;
+    provider = 'local';
+    modelPreset = onDevicePreset;
+    keySkipWarning = false;
+    const { id } = onDeviceModel;
+    if (!localSttStore.models.some((model) => model.id === id && model.is_downloaded)) void downloadLocalModel(id);
+  }
+
   async function resumeSavedProgress(saved: ReturnType<typeof parseSetupProgress>, keyStatus: Partial<Record<ProviderId, boolean>> | null) {
     if (!saved) return;
     if (!preserveModels && !preserveProvider && saved.provider && providers.some((p) => p.id === saved.provider) && (saved.provider !== 'local' || localAiSupported)) {
@@ -306,6 +363,7 @@
       keyValidation = { status: 'idle', message: '' };
       apiKeyMode = 'fork';
     }
+    if (previousProvider !== keyProvider) keySkipWarning = false;
     previousProvider = keyProvider;
     keySaved = keyProvider === 'local' ? true : !!providerKeyStatus[keyProvider];
     if (keyProvider === 'local') {
@@ -380,8 +438,13 @@
   }
 
   const skip = () => animateTo(step + 1, 'forward', 'skipped');
-  // Leaving the key step without a key is a skip, whichever button was used.
-  const goNext = () => (step === apiKeyStep && !keySaved ? skip() : animateTo(step + 1, 'forward'));
+  function goNext() {
+    // Nothing works without a key, so say so once before letting them go.
+    if (step === apiKeyStep && !keySaved) { keySkipWarning = true; return; }
+    // Leaving the test without a working dictation is a skip.
+    if (step === onboardingTryItStep && !trySucceeded) { void skip(); return; }
+    void animateTo(step + 1, 'forward');
+  }
 
   function goBack() {
     if (step > 0) void animateTo(step - 1, 'back');
@@ -515,15 +578,99 @@
     return map;
   }
 
+  function setupValues(baseline: Record<string, unknown>): Record<string, unknown> {
+    const target = effectiveTarget;
+    const transcriptionDefaultModel = target?.transcriptionDefaultModel ?? defaultModels.transcriptionDefaultModel;
+    const cleanupDefaultModel = target?.cleanupDefaultModel ?? defaultModels.cleanupDefaultModel;
+    const cleanupEnabled = effectiveCleanupEnabled;
+    const silenceOtherAudio = !usesHeadphones;
+    const values: Record<string, unknown> = {
+      cleanup_intensity: cleanupIntensity, default_tone: tone, cleanup_enabled: cleanupEnabled,
+      transcription_provider: splitModelId(transcriptionDefaultModel)?.provider ?? provider,
+      transcription_model: transcriptionDefaultModel,
+      transcription_default_model: transcriptionDefaultModel,
+      transcription_models_by_provider: modelsByProvider(transcriptionDefaultModel, ...(target?.transcriptionFallbacks ?? [])),
+      transcription_fallback_models: target?.transcriptionFallbacks ?? [],
+      dual_transcription_enabled: target?.dualTranscription ?? false, transcription_language: language,
+      cleanup_provider: splitModelId(cleanupDefaultModel)?.provider ?? provider,
+      cleanup_model: cleanupDefaultModel, cleanup_default_model: cleanupDefaultModel,
+      cleanup_models_by_provider: cleanupModelsByProvider(cleanupDefaultModel, ...(target?.cleanupFallbacks ?? [])),
+      cleanup_fallback_models: cleanupEnabled ? (target?.cleanupFallbacks ?? []) : [],
+      appearance_mode: baseline.appearance_mode ?? SETUP_APPEARANCE_MODE, mute_audio: silenceOtherAudio,
+      pause_media_during_dictation: silenceOtherAudio,
+      noise_reduction: baseline.noise_reduction ?? true,
+      contextual_formatting_enabled: baseline.contextual_formatting_enabled ?? true,
+      contextual_caps_enabled: baseline.contextual_caps_enabled ?? true,
+      auto_spacing_enabled: baseline.auto_spacing_enabled ?? true,
+      caps_lock_uppercase_enabled: baseline.caps_lock_uppercase_enabled ?? true,
+      auto_learn_enabled: baseline.auto_learn_enabled ?? true,
+    };
+    if (preserveModels) {
+      for (const key of modelKeys) values[key] = baseline[key];
+    } else if (preserveProvider) {
+      values.transcription_provider = baseline.transcription_provider;
+    }
+    if (preserveDisabledIntensity) values.cleanup_intensity = baseline.cleanup_intensity;
+    return values;
+  }
+
+  async function saveChoices(baseline: Record<string, unknown>) {
+    const values = setupValues(baseline);
+    ++appStore.cleanupChangeVersion;
+    await invoke('save_model_settings_if_unchanged', { expected: baseline, values });
+    setupBaseline = values;
+    window.dispatchEvent(new Event('verenu:setting-saved'));
+    void refreshTranscriptionModel().catch((error) => console.error('Failed to refresh transcription model:', error));
+    const version = ++appStore.cleanupChangeVersion;
+    const saved = await invoke<boolean | null>('get_setting', { key: 'cleanup_enabled' });
+    if (version === appStore.cleanupChangeVersion) appStore.cleanupEnabled = saved ?? true;
+  }
+
+  function saveFailureMessage(err: unknown): string {
+    setupConflict = String(err).includes('changed while you were editing');
+    if (setupConflict) localStorage.setItem('verenu-setup-reconcile', '1');
+    return setupConflict
+      ? 'Settings changed outside setup. Reload setup to review them; your current choices will be discarded.'
+      : formatIpcError(err, 'Could not save your setup choices');
+  }
+
+  /** The test dictation runs on saved settings, so save the choices before it. */
+  function saveForTryIt() {
+    tryItSave = 'saving';
+    tryItSaveError = '';
+    pendingSave = pendingSave.then(async () => {
+      if (!setupBaseline || setupConflict) return;
+      try {
+        await saveChoices(setupBaseline);
+        tryItSave = 'saved';
+      } catch (err) {
+        console.error('Failed to save setup choices before the test:', err);
+        tryItSave = 'failed';
+        tryItSaveError = saveFailureMessage(err);
+      }
+    });
+  }
+
+  const settingsLoaded = $derived(setupBaseline !== null);
+  $effect(() => {
+    if (step !== onboardingTryItStep || !settingsLoaded) return;
+    // Switching engine from this step needs another save.
+    void transcriptionModel;
+    untrack(saveForTryIt);
+  });
+
   async function finish() {
     if (finishing) return;
     if (setupConflict) return;
-    if (!setupBaseline) {
-      saveError = 'Could not load your settings. Reload setup and try again.';
-      return;
-    }
     finishing = true;
     saveError = '';
+    await pendingSave;
+    if (setupConflict) { finishing = false; return; }
+    if (!setupBaseline) {
+      saveError = 'Could not load your settings. Reload setup and try again.';
+      finishing = false;
+      return;
+    }
     const readiness = activeAppleCleanup && aiCleanupSelected
       ? appleCleanupReadiness(activeAppleCleanup, aiCleanupSelected, await refreshAppleIntelligence())
       : appleReadiness;
@@ -532,61 +679,14 @@
       finishing = false;
       return;
     }
-    const target = effectiveTarget;
-    const providerDefaultTranscription = defaultModels.transcriptionDefaultModel;
-    const providerDefaultCleanup = defaultModels.cleanupDefaultModel;
-
-    const transcriptionDefaultModel = target?.transcriptionDefaultModel ?? providerDefaultTranscription;
-    const cleanupDefaultModel = target?.cleanupDefaultModel ?? providerDefaultCleanup;
-    const transcriptionProvider = splitModelId(transcriptionDefaultModel)?.provider ?? provider;
-    const cleanupProvider = splitModelId(cleanupDefaultModel)?.provider ?? provider;
-
-    const cleanupEnabled = effectiveCleanupEnabled;
-    const silenceOtherAudio = !usesHeadphones;
 
     try {
-      const values: Record<string, unknown> = {
-        cleanup_intensity: cleanupIntensity, default_tone: tone, cleanup_enabled: cleanupEnabled,
-        transcription_provider: transcriptionProvider, transcription_model: transcriptionDefaultModel,
-        transcription_default_model: transcriptionDefaultModel,
-        transcription_models_by_provider: modelsByProvider(transcriptionDefaultModel, ...(target?.transcriptionFallbacks ?? [])),
-        transcription_fallback_models: target?.transcriptionFallbacks ?? [],
-        dual_transcription_enabled: target?.dualTranscription ?? false, transcription_language: language,
-        cleanup_provider: cleanupProvider, cleanup_model: cleanupDefaultModel, cleanup_default_model: cleanupDefaultModel,
-        cleanup_models_by_provider: cleanupModelsByProvider(cleanupDefaultModel, ...(target?.cleanupFallbacks ?? [])),
-        cleanup_fallback_models: cleanupEnabled ? (target?.cleanupFallbacks ?? []) : [],
-        appearance_mode: setupBaseline.appearance_mode ?? SETUP_APPEARANCE_MODE, mute_audio: silenceOtherAudio,
-        pause_media_during_dictation: silenceOtherAudio,
-        noise_reduction: setupBaseline.noise_reduction ?? true,
-        contextual_formatting_enabled: setupBaseline.contextual_formatting_enabled ?? true,
-        contextual_caps_enabled: setupBaseline.contextual_caps_enabled ?? true,
-        auto_spacing_enabled: setupBaseline.auto_spacing_enabled ?? true,
-        caps_lock_uppercase_enabled: setupBaseline.caps_lock_uppercase_enabled ?? true,
-        auto_learn_enabled: setupBaseline.auto_learn_enabled ?? true,
-      };
-      if (preserveModels) {
-        for (const key of modelKeys) values[key] = setupBaseline[key];
-      } else if (preserveProvider) {
-        values.transcription_provider = setupBaseline.transcription_provider;
-      }
-      if (preserveDisabledIntensity) values.cleanup_intensity = setupBaseline.cleanup_intensity;
-      ++appStore.cleanupChangeVersion;
-      await invoke('save_model_settings_if_unchanged', { expected: setupBaseline, values });
-      setupBaseline = values;
-      window.dispatchEvent(new Event('verenu:setting-saved'));
-      void refreshTranscriptionModel().catch((error) => console.error('Failed to refresh transcription model:', error));
-      const version = ++appStore.cleanupChangeVersion;
-      const saved = await invoke<boolean | null>('get_setting', { key: 'cleanup_enabled' });
-      if (version === appStore.cleanupChangeVersion) appStore.cleanupEnabled = saved ?? true;
+      await saveChoices(setupBaseline);
       if (!isAndroid) await invoke('initialize_autostart');
     } catch (err) {
       console.error('Failed to save setup settings:', err);
       if (handleConsentError(err, finish)) { saveError = ''; finishing = false; return; }
-      setupConflict = String(err).includes('changed while you were editing');
-      if (setupConflict) localStorage.setItem('verenu-setup-reconcile', '1');
-      saveError = setupConflict
-        ? 'Settings changed outside setup. Reload setup to review them; your current choices will be discarded.'
-        : formatIpcError(err, 'Could not save your setup choices');
+      saveError = saveFailureMessage(err);
       finishing = false;
       return;
     }
@@ -610,28 +710,31 @@
 
   type HeaderInfo = { title: string; subtitle: string; name: string } | null;
   function headerFor(s: number): HeaderInfo {
-    if (s === providerStep) return { name: 'Provider', title: 'Choose your AI provider', subtitle: 'This powers both transcription and text cleanup. You can switch anytime in Settings.' };
+    if (s === providerStep) return { name: 'Provider', title: 'Choose your AI provider', subtitle: 'It turns your speech into text. You can switch anytime in Settings.' };
     if (s === analyticsStep) return { name: 'Analytics', title: 'Choose whether to share product analytics', subtitle: 'This helps us find reliability problems and improve Verenu. You can change it anytime in Settings.' };
     if (s === apiKeyStep) {
       const keyProviderName = providers.find((p) => p.id === keyProvider)?.name ?? keyProvider;
       if (keyProvider === 'local') {
-        return { name: 'Local', title: 'Set up private, on-device dictation', subtitle: 'Download the speech model here. Nothing is sent to a cloud provider.' };
+        return { name: 'Local', title: 'Download the speech model', subtitle: 'It runs on this device, so your voice never leaves it.' };
       }
       if (apiKeyMode === 'tutorial') {
         return { name: 'API Key', title: `Creating a ${keyProviderName} API key`, subtitle: 'Follow along in your browser, then come back and paste the key.' };
       }
       if (apiKeyMode === 'paste') {
-        return { name: 'API Key', title: `Paste your ${keyProviderName} API key`, subtitle: 'Stored in your OS credential manager — it never leaves this machine.' };
+        return { name: 'API Key', title: `Paste your ${keyProviderName} API key`, subtitle: `Kept in your system's password store, and only sent to ${keyProviderName}.` };
       }
-      return { name: 'API Key', title: `Connect ${keyProviderName}`, subtitle: 'Verenu needs a key to send audio for transcription.' };
+      return { name: 'API Key', title: `Connect ${keyProviderName}`, subtitle: `${keyProviderName} turns your speech into text. A key lets Verenu use your account.` };
     }
     if (isMac && s === permissionStep) return { name: 'Permissions', title: 'Check your macOS permissions', subtitle: 'Verenu needs these to hear your voice and type for you.' };
     if (isAndroid && s === permissionStep) return { name: 'Permissions', title: 'Grant a few permissions', subtitle: 'Verenu needs these to hear you, show the pill above your keyboard, and keep recordings alive.' };
+    if (s === modelsStep && provider !== 'local' && !preserveModels && !Object.entries(presetKeyStatus).some(([id, present]) => id !== 'local' && present)) {
+      return { name: 'Models', title: 'Models come with your key', subtitle: 'Add a key to choose between speed and accuracy, or continue and do it later.' };
+    }
     if (s === modelsStep) return { name: 'Models', title: 'Speed or accuracy?', subtitle: provider === 'local' ? 'Choose speech recognition only, or add optional cleanup models.' : 'Pick the balance you want. Each option sets transcription and optional cleanup models for you.' };
     if (s === writingStyleStep) return { name: 'Writing Style', title: 'How should your dictation sound?', subtitle: 'Cleanup applies to every dictation; tone applies only to AI cleanup.' };
-    if (s === languageStep) return { name: 'Language', title: 'What language will you dictate in?', subtitle: "This is the language Verenu expects to hear. The app's own interface stays in English." };
+    if (s === languageStep) return { name: 'Language', title: 'What language will you dictate in?', subtitle: 'Verenu listens for this language.' };
     if (s === audioEnvStep) return { name: 'Audio', title: 'Headphones or speakers?', subtitle: 'This decides whether Verenu needs to silence your other audio while you dictate.' };
-    if (s === onboardingTryItStep) return { name: 'Try It', title: 'Give it a try', subtitle: 'Test the full pipeline, end to end, before you go.' };
+    if (s === onboardingTryItStep) return { name: 'Try It', title: 'Give it a try', subtitle: engineReadiness.kind === 'ready' ? 'Say something and watch it turn into text.' : engineReadiness.kind === 'downloading' ? 'Your speech model is still on its way.' : 'One thing is missing before you can dictate.' };
     return null;
   }
 
@@ -643,6 +746,7 @@
     rightDisabled: boolean;
     rightLg: boolean;
     rightGlow: boolean;
+    rightQuiet: boolean;
     onRight: () => void;
   };
 
@@ -654,6 +758,7 @@
       rightDisabled: false,
       rightLg: false,
       rightGlow: false,
+      rightQuiet: false,
       ...partial,
     };
   }
@@ -665,11 +770,17 @@
     if (step === providerStep) return bar({ rightLabel: 'Next', onRight: goNext });
     if (step === apiKeyStep) {
       if (keyProvider === 'local') return bar({ rightLabel: 'Continue', onRight: goNext });
-      if (keySaving) return bar({ leftLabel: 'Skip for now', rightLabel: 'Saving…', rightDisabled: true, onRight: () => {} });
-      if (apiKeyDraft.trim()) return bar({ leftLabel: 'Skip for now', rightLabel: 'Save Key', onRight: saveKey });
-      if (apiKeyMode === 'fork' && !keySaved) return bar({ rightLabel: "I'll add it later", onRight: goNext });
-      if (apiKeyMode === 'paste') return bar({ leftLabel: 'Skip for now', rightLabel: 'Continue', onRight: goNext });
-      return bar({ leftLabel: 'Skip for now', rightLabel: 'Continue', onRight: goNext });
+      if (keySaving) return bar({ rightLabel: 'Saving…', rightDisabled: true, onRight: () => {} });
+      if (apiKeyDraft.trim()) return bar({ leftLabel: keySaved ? null : 'Skip for now', onLeft: goNext, rightLabel: 'Save Key', onRight: saveKey });
+      if (keySaved) return bar({ rightLabel: 'Continue', onRight: goNext });
+      if (keySkipWarning) {
+        return onDeviceModel
+          ? bar({ leftLabel: 'Skip anyway', rightLabel: 'Use on-device model', onRight: useOnDeviceModel })
+          : bar({ leftLabel: 'Skip anyway', rightLabel: 'Add API key', onRight: () => { keySkipWarning = false; apiKeyMode = 'paste'; } });
+      }
+      if (apiKeyMode === 'fork') return bar({ rightLabel: "I'll add it later", rightQuiet: true, onRight: goNext });
+      if (apiKeyMode === 'tutorial') return bar({ leftLabel: 'Skip for now', onLeft: goNext, rightLabel: 'I have my key', onRight: () => { apiKeyMode = 'paste'; } });
+      return bar({ leftLabel: 'Skip for now', onLeft: goNext, rightLabel: 'Save Key', rightDisabled: true, onRight: saveKey });
     }
     if (isMac && step === permissionStep) {
       return bar({
@@ -695,7 +806,7 @@
         onRight: goNext,
       });
     }
-    if (step === onboardingTryItStep) return bar({ leftLabel: 'Skip for now', rightLabel: 'Next', onRight: goNext });
+    if (step === onboardingTryItStep) return bar({ rightLabel: 'Next', rightQuiet: !trySucceeded, onRight: goNext });
     return bar({ rightLabel: 'Next', onRight: goNext });
   });
 
@@ -704,7 +815,7 @@
     if (consentBlocked() && localAiSupported && provider !== 'local' && !providerExplicitlySelected) provider = 'local';
   });
 
-  const canGoBack = $derived(step > 0 && step <= onboardingTotalSteps);
+  const canGoBack = $derived(step > 0 && !finishing);
 
   $effect(() => {
     step;
@@ -762,7 +873,9 @@
       <button class="btn-primary ui-focus-ring" onclick={() => { localStorage.setItem('verenu-setup-reconcile', '1'); window.location.reload(); }}>Reload setup</button>
     {:else}
       <button
-        class="btn-primary ui-focus-ring"
+        class="ui-focus-ring"
+        class:btn-primary={!actionBar.rightQuiet}
+        class:btn-ghost={actionBar.rightQuiet}
         class:btn-lg={actionBar.rightLg}
         class:btn-primary--glow={actionBar.rightGlow}
         onclick={actionBar.onRight}
@@ -774,7 +887,7 @@
   {#key step}
   <div class="step-wrap" bind:this={stepWrapEl} in:pageSwap={stepInParams} out:pageSwap={stepOutParams}>
     {#if step === 0}
-      <IntroStep />
+      <IntroStep onDeviceSizeMb={onDeviceModel?.sizeMb ?? null} />
     {:else if step === analyticsStep}
       <AnalyticsStep enabled={analyticsEnabled && !consentBlocked()} onchange={(v) => (v ? requireConsent(() => handleAnalytics(true)) : handleAnalytics(false))} bind:error={analyticsError} />
     {:else if step === providerStep}
@@ -795,6 +908,9 @@
         {keySaving}
         {keyError}
         {keyValidation}
+        skipWarning={keySkipWarning}
+        onDeviceSizeMb={onDeviceModel?.sizeMb ?? null}
+        localModelId={localSpeechModelId}
       />
     {:else if isMac && step === permissionStep}
       <PermissionsStep {provider} bind:allCoreGranted />
@@ -819,7 +935,17 @@
     {:else if step === audioEnvStep}
       <AudioEnvironmentStep bind:usesHeadphones />
     {:else if step === onboardingTryItStep}
-      <TryItStep />
+      <TryItStep
+        readiness={tryReadiness}
+        providerName={providerName(keyProvider)}
+        bind:succeeded={trySucceeded}
+        saveError={tryItSaveError}
+        onRetrySave={saveForTryIt}
+        onAddKey={() => { apiKeyMode = 'paste'; jumpToStep(apiKeyStep); }}
+        onUseOnDevice={onDeviceModel ? useOnDeviceModel : undefined}
+        onChooseProvider={() => jumpToStep(providerStep)}
+        onReviewModels={() => jumpToStep(modelsStep >= 0 ? modelsStep : providerStep)}
+      />
     {:else if step === onboardingDoneStep}
       <DoneStep
         providerName={providers.find((p) => p.id === doneProvider)?.name ?? doneProvider}

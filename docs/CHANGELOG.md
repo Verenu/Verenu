@@ -4,6 +4,11 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Setup no longer asks you to test dictation when it cannot work. The "Give it a try" step now shows what is missing instead: a button to add a key, the speech model's download progress, or why a download failed with a retry. It switches to the test by itself once the speech engine is ready.
+- The setup test now uses the provider and language you picked. Before this, choices were saved only at the end of setup, so the test always used Groq and failed for everyone who chose OpenAI, Gemini, or an on-device model.
+- Leaving the API key step without a key now warns that dictation will not work, and offers a free on-device model that needs no key.
+- Setup is shorter and plainer. The first screen says what Verenu does and what you need, and the final screen shows a check mark only when dictation is ready. Letting go of the keys before the microphone opens no longer leaves the setup test recording.
+
 - Restored downloads for Parakeet, Canary, Cohere, and Moonshine Tiny, Small, and Medium speech models, which the local presets on desktop and Android need.
 - A microphone that disconnects, or a dictation that reaches the 15 minute limit, no longer discards the recording. Verenu stops and uses what it recorded. A microphone that sends no audio now shows a message.
 - Fixed Linux dictation switching USB headsets and audio interfaces to an input-only profile, which stopped their playback. Echo cancellation that cannot start no longer blocks recording. Volume recovery for an unplugged output now retries less often.

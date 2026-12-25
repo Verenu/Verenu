@@ -14,25 +14,25 @@ export const providers: SetupProvider[] = [
     id: 'groq',
     name: 'Groq',
     badge: 'Recommended',
-    desc: 'A free key with generous limits, running on LPUs — the fastest option here.',
+    desc: 'Free key, and the fastest option here.',
   },
   {
     id: 'google',
     name: 'Google Gemini',
     badge: '',
-    desc: 'Gemini Flash-Lite for fast, low-cost transcription cleanup on a generous free tier.',
+    desc: 'Free key with a daily limit.',
   },
   {
     id: 'openai',
     name: 'OpenAI',
     badge: '',
-    desc: 'GPT-4o Transcribe and GPT-6 Luna, billed per use.',
+    desc: 'Paid. OpenAI bills you for what you use.',
   },
   {
     id: 'local',
     name: 'On this device',
     badge: 'Beta',
-    desc: 'Parakeet V3 runs on your machine and nothing leaves it. Needs a model download first.',
+    desc: 'Free, private, and works offline. No key, just one download.',
   },
 ];
 
@@ -90,7 +90,7 @@ export const providerGuides: Record<WizardProviderId, ProviderGuide> = {
 type CleanupCard = { id: CleanupIntensity; name: string; desc: string };
 
 export const cleanupCards: CleanupCard[] = [
-  { id: 'none', name: 'Off', desc: 'Keep the raw transcript. A second call is used only to reconcile two transcripts.' },
+  { id: 'none', name: 'Off', desc: 'Keep your words exactly as transcribed.' },
   { id: 'light', name: 'Light', desc: 'Remove speech artifacts and fix basics. Keep wording, order, and structure.' },
   { id: 'medium', name: 'Medium', desc: 'Improve flow and remove redundancy while preserving every distinct detail.' },
   { id: 'high', name: 'Strong', desc: 'Rewrite concisely while preserving facts, constraints, qualifiers, and emphasis.' },
