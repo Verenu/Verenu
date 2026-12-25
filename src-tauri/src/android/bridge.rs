@@ -762,6 +762,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                         "pipeline_capture",
                     );
                 });
+                crate::analytics::recording_refused(app, crate::analytics::StartRefusal::ServiceDenied);
             }
             ok(json!({}))
         }

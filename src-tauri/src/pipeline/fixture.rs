@@ -90,7 +90,7 @@ pub async fn run_pipeline_fixture(
     if request.rms < MIN_RECORDING_RMS {
         anyhow::bail!("Audio too quiet - check your mic");
     }
-    if let Err(message) = validate_transcription_chain(&request.config, None) {
+    if let Err(ChainProblem { message, .. }) = validate_transcription_chain(&request.config, None) {
         anyhow::bail!(message);
     }
 

@@ -160,10 +160,18 @@ fn transcription_chain_root(
         .unwrap_or_else(crate::local_stt::LocalTranscriptionManager::models_root)
 }
 
+/// Why no speech engine can run: the message for the user and the fixed
+/// category for analytics.
+#[derive(Debug)]
+pub(super) struct ChainProblem {
+    pub(super) category: FailureCategory,
+    pub(super) message: String,
+}
+
 pub(super) fn validate_transcription_chain(
     cfg: &store::PipelineConfig,
     local_manager: Option<&crate::local_stt::LocalTranscriptionManager>,
-) -> Result<(), String> {
+) -> Result<(), ChainProblem> {
     let root = transcription_chain_root(local_manager);
     let mut selected_local_missing = false;
 
@@ -196,9 +204,15 @@ pub(super) fn validate_transcription_chain(
     if has_usable_candidate {
         Ok(())
     } else if selected_local_missing {
-        Err("Download the selected local model.".to_string())
+        Err(ChainProblem {
+            category: FailureCategory::ModelNotDownloaded,
+            message: crate::local_stt::MODEL_NOT_DOWNLOADED.to_string(),
+        })
     } else {
-        Err("No configured transcription backend is available".to_string())
+        Err(ChainProblem {
+            category: FailureCategory::NotConfigured,
+            message: "No configured transcription backend is available".to_string(),
+        })
     }
 }
 

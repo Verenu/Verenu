@@ -220,9 +220,9 @@ pub(super) async fn open_config_and_context(
         }
     };
     let mut cfg = store::load_pipeline_config(&settings_store);
-    if let Err(message) = validate_transcription_chain(&cfg, None) {
+    if let Err(ChainProblem { category, message }) = validate_transcription_chain(&cfg, None) {
         show_error_pill(app, &message).await;
-        return Err(FailureCategory::NotConfigured);
+        return Err(category);
     }
     let mapping = resolve_app_mapping(Some(&settings_store), process_name);
     let everywhere_context = db::query_context(app.state::<DbHandle>().inner(), db::EVERYWHERE_CONTEXT_ID).ok();

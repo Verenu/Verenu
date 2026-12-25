@@ -180,9 +180,11 @@ impl LocalLlmManager {
 
         let manager = self.clone();
         let app_handle = app.clone();
+        let report = crate::analytics::ModelDownload::start(app, crate::analytics::DownloadKind::CleanupModel);
         tauri::async_runtime::spawn(async move {
             let started_at = Instant::now();
             let result = download_model(&app_handle, &manifest, &root, Arc::clone(&cancel)).await;
+            report.end(&app_handle, &result, cancel.load(Ordering::Relaxed));
             if let Ok(mut guard) = manager.download_task.lock() {
                 *guard = None;
             }
@@ -281,9 +283,11 @@ impl LocalLlmManager {
 
         let manager = self.clone();
         let app_handle = app.clone();
+        let report = crate::analytics::ModelDownload::start(app, crate::analytics::DownloadKind::CleanupEngine);
         tauri::async_runtime::spawn(async move {
             let started_at = Instant::now();
             let result = ensure_llama_server_binary(&app_handle, &cancel).await;
+            report.end(&app_handle, &result, cancel.load(Ordering::Relaxed));
             if let Ok(mut guard) = manager.runtime_download.lock() {
                 *guard = None;
             }

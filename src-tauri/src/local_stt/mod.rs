@@ -16,6 +16,10 @@ pub mod model;
 pub mod transcribe;
 pub mod vocabulary;
 
+/// Shown when the selected model has no files on this device.
+/// Analytics matches it exactly to name the cause.
+pub(crate) const MODEL_NOT_DOWNLOADED: &str = "Download the selected local model.";
+
 pub fn fluid_supported() -> bool {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {

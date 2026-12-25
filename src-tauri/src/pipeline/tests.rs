@@ -1870,6 +1870,15 @@ async fn pipeline_fixture_reports_missing_selected_local_model() {
     config.key_openai.clear();
     config.key_google.clear();
 
+    // Analytics separates a missing download from a missing key.
+    let problem = super::chains::validate_transcription_chain(&config, None).unwrap_err();
+    assert_eq!(problem.category, crate::analytics::FailureCategory::ModelNotDownloaded);
+    let mut keyless = config.clone();
+    keyless.transcription_provider = "groq".into();
+    keyless.transcription_default_model = "groq/whisper-large-v3".into();
+    let problem = super::chains::validate_transcription_chain(&keyless, None).unwrap_err();
+    assert_eq!(problem.category, crate::analytics::FailureCategory::NotConfigured);
+
     let err = run_pipeline_fixture(base_request(config))
         .await
         .expect_err("missing local model should fail with a download message");
