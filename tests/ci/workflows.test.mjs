@@ -361,7 +361,13 @@ test('PR checks compile and run Android native regressions and native WebViews',
   assert.ok(jobs.android.steps.some(step => step.run === 'npm run test:android'));
   assert.equal(jobs.android.steps.find(step => step.uses === 'android-actions/setup-android@v3').with.packages, 'platform-tools');
   assert.equal(jobs.android.steps.find(step => step.with?.name === 'android-unit-reports').with['if-no-files-found'], 'ignore');
-  assert.deepEqual(jobs.native.strategy.matrix.os, ['windows-latest', 'macos-latest', 'ubuntu-latest']);
+  assert.deepEqual(jobs.native.strategy.matrix.os, ['windows-latest', 'ubuntu-latest']);
+  // macOS runs the native test in the combined Rust job, so each change needs one Mac.
+  const rust = jobs['rust-partitions'];
+  assert.deepEqual(rust.strategy.matrix.include.filter(row => row.os === 'macos-latest'), [{ os: 'macos-latest', check: 'all' }]);
+  const macNative = rust.steps.find(step => step.run?.includes('test:native:webview'));
+  assert.equal(macNative.if, "${{ !cancelled() && matrix.check == 'all' }}");
+  assert.equal(macNative['continue-on-error'], undefined);
   assert.ok(jobs.native.steps.some(step => step.uses === 'dtolnay/rust-toolchain@1.99.1' && step.if === "runner.os == 'Windows'"));
   assert.ok(jobs.native.steps.some(step => step.uses === 'dtolnay/rust-toolchain@stable' && step.if === "runner.os != 'Windows'"));
   const windowsBuild = jobs.native.steps.find(step => step.name === 'Build Windows native test dependencies');

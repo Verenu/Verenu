@@ -175,8 +175,8 @@ The fast profile also runs in separate suite partitions, with Linux Clippy and
 native regression checks on their own runner. A workflow contract checks that
 the partitions cover every fast suite and Playwright case exactly once. Windows
 Clippy, Rust tests, and dev-session tests run independently. macOS runs all three
-on one runner because GitHub limits concurrent Macs, and reuses a cached build of
-the FluidAudio Swift helper. The existing
+and the native WebView test on one runner because GitHub limits concurrent Macs,
+and reuses a cached build of the FluidAudio Swift helper. The existing
 `All-in-one fast profile` status aggregates those jobs. Nightly release checks
 use the same partitions against the exact release snapshot.
 
