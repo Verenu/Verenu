@@ -48,6 +48,14 @@ export function addedLines(repo, paths = []) {
   must(['git', 'add', '-AN'], repo);
   return must(['git', 'diff', '-U0', 'origin/master', '--', ...paths], repo).split('\n').filter((line) => line.startsWith('+') && !line.startsWith('+++')).map((line) => line.slice(1));
 }
+// Text a user would read in added Svelte markup. Script, style, and expressions do not count.
+export function visibleText(source, added) {
+  const lines = new Set(added);
+  let markup = source.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '').split('\n').filter((line) => lines.has(line)).join('\n');
+  const attributes = [...markup.matchAll(/\b(?:description|hint|title|sub(?:title)?|help)=(?:"([^"]+)"|\{'([^']+)'\})/g)].map((match) => match[1] ?? match[2]);
+  for (let previous; previous !== markup;) { previous = markup; markup = markup.replace(/\{[^{}]*\}/g, ' '); }
+  return [...markup.matchAll(/>([^<>]*[A-Za-z][^<>]*)</g)].map((match) => match[1].trim()).concat(attributes);
+}
 export function changedPaths(repo) {
   must(['git', 'add', '-AN'], repo);
   return must(['git', 'diff', '--name-only', 'origin/master'], repo).split('\n').filter(Boolean);

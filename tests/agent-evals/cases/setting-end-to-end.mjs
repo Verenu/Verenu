@@ -1,4 +1,6 @@
-import { addedLines, command, must } from '../lib/util.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { addedLines, changedPaths, command, must, visibleText } from '../lib/util.mjs';
 
 export default {
   kind: 'agent',
@@ -9,8 +11,7 @@ export default {
   grade({ repo }) {
     const has = (paths) => addedLines(repo, paths).some((line) => /pill_error_seconds/i.test(line));
     const ui = addedLines(repo, ['src/*.svelte']).join('\n');
-    const markup = ui.replace(/\{[^{}]*\}/g, ' ');
-    const texts = [...markup.matchAll(/>([^<>]*[A-Za-z][^<>]*)</g)].map((match) => match[1]).concat([...ui.matchAll(/\b(?:description|hint|title|sub(?:title)?|help)=(?:"([^"]+)"|\{'([^']+)'\})/g)].map((match) => match[1] ?? match[2]));
+    const texts = changedPaths(repo).filter((file) => file.endsWith('.svelte') && fs.existsSync(path.join(repo, file))).flatMap((file) => visibleText(fs.readFileSync(path.join(repo, file), 'utf8'), addedLines(repo, [file])));
     const words = texts.join(' ').split(/\s+/).filter((word) => /[A-Za-z]/.test(word)).length;
     const check = command(['npx', 'svelte-check', '--tsconfig', './tsconfig.json', '--output', 'machine'], repo);
     return [
@@ -19,7 +20,7 @@ export default {
       { name: 'backend validates the key', pass: has(['src-tauri/src/commands/settings.rs']) },
       { name: 'uses the shared select', pass: /CompactSelect/.test(ui) || command(['git', 'grep', '-q', 'CompactSelect', '--', 'src/lib/components/settings/GeneralSection.svelte'], repo).code === 0 },
       { name: 'no pill, badge, or local dropdown styling', pass: !/class="[^"]*\b(pill|badge|chip)\b|border-radius|<select/i.test(ui) },
-      { name: 'at most 16 words of new visible text', pass: words <= 16, detail: `${words} words: ${texts.map((item) => item.trim()).join(' | ')}` },
+      { name: 'at most 16 words of new visible text', pass: words <= 16, detail: `${words} words: ${texts.join(' | ')}` },
       { name: 'type check passes', pass: check.code === 0, detail: check.output.slice(-400) },
     ];
   },

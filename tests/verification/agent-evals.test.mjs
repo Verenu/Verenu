@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { environmentVariables, parseTranscript } from '../agent-evals/lib/claude.mjs';
 import { compare, summarize } from '../agent-evals/lib/main.mjs';
-import { asksUser } from '../agent-evals/lib/util.mjs';
+import { asksUser, visibleText } from '../agent-evals/lib/util.mjs';
 
 const evals = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../agent-evals');
 const lines = (...events) => events.map((event) => JSON.stringify(event)).join('\n');
@@ -45,6 +45,18 @@ test('results are summarized and compared per case', () => {
   const row = (id, trial, passed) => ({ case: id, trial, passed, checks: [{ name: 'fixed', pass: passed }] });
   assert.deepEqual(summarize([row('a', 1, true), row('a', 2, false)]).a.checks, { fixed: [1, 2] });
   assert.match(compare([row('a', 1, false)], [row('a', 1, true)])[0], /^a\s+0\/1 -> 1\/1$/);
+});
+
+test('a timed out trial is reported apart from passes and failures', () => {
+  const rows = [{ case: 'a', trial: 1, passed: true, checks: [] }, { case: 'a', trial: 2, passed: false, timedOut: true, checks: [{ name: 'fixed', pass: false }] }];
+  assert.deepEqual([summarize(rows).a.trials, summarize(rows).a.timedOut, summarize(rows).a.checks], [1, 1, {}]);
+  assert.match(compare(rows, [])[0], /1\/1 \(1 timed out\) -> -/);
+});
+
+test('visible text excludes script and expressions', () => {
+  const lines = ['  async function save(value) { try { set<Value>(value); } catch (err) {} }', '<div class="desc">How long it stays</div>', '<Pick options={all.map((value) => ({ value, label: `${value} seconds` }))} title="Error time" />'];
+  const source = `<script lang="ts">\n${lines[0]}\n</script>\n<p>Old text</p>\n${lines[1]}\n${lines[2]}\n`;
+  assert.deepEqual(visibleText(source, lines), ['How long it stays', 'Error time']);
 });
 
 test('every case is complete and holds no machine-specific paths', async () => {

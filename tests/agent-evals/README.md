@@ -40,6 +40,10 @@ reads the five-hour usage Claude Code reports, stops starting trials at
 as they complete. Run the same command with `--resume DIR` to do only the rest.
 A trial that Claude ends early because of a limit is not scored.
 
+A trial that reaches `--timeout` (1800 seconds by default) is counted apart as
+"timed out", because a busy machine can cause it. Always report that count. If
+only one side of a comparison times out, run both sides again.
+
 ## Isolation
 
 - Shell commands run in Claude Code's sandbox without network access. They can
