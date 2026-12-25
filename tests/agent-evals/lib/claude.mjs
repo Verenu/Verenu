@@ -1,6 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { readJson } from './util.mjs';
 
 export const limitExit = 3;
 const blockedTools = ['WebFetch', 'WebSearch', 'Agent', 'ToolSearch', 'mcp__*', 'RemoteTrigger', 'SendMessage', 'ScheduleWakeup', 'CronCreate', 'EnterWorktree', 'PushNotification', 'SavePlugin'];
@@ -8,6 +10,11 @@ const blockedTools = ['WebFetch', 'WebSearch', 'Agent', 'ToolSearch', 'mcp__*', 
 export function environmentVariables({ bin, state }) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|T3|GH_|GITHUB_|ANTHROPIC_|OPENAI_|GEMINI_|GROQ_|CEREBRAS_|OPENROUTER_)/.test(name)));
   return { ...env, PATH: [bin, path.dirname(process.execPath), process.env.PATH].join(path.delimiter), EVAL_STATE: state, GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
+}
+// Trials skip user settings, so a token kept there would not reach them. Claude Code removes it from the agent's shell.
+export function signIn(home = os.homedir()) {
+  const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? readJson(path.join(home, '.claude/settings.json'), {}).env?.CLAUDE_CODE_OAUTH_TOKEN;
+  return token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {};
 }
 export function parseTranscript(text) {
   const calls = new Map();
@@ -45,7 +52,7 @@ export function runClaude({ prompt, cwd, log, env, settings, systemPrompt, model
   return new Promise((resolve) => {
     let text = '';
     let timedOut = false;
-    const child = spawn('nice', ['-n', '10', 'claude', ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const child = spawn('nice', ['-n', '10', 'claude', ...args], { cwd, env: { ...env, ...signIn() }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     const stop = (signal) => { try { process.kill(-child.pid, signal); } catch {} };
     const timer = setTimeout(() => { timedOut = true; stop('SIGTERM'); setTimeout(() => stop('SIGKILL'), 5000).unref(); }, timeout);
     const abort = () => stop('SIGTERM');
