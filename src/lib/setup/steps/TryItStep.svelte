@@ -56,6 +56,9 @@
   let localRecording = false;
   let localStartInFlight = false;
   let stopWhenStarted = false;
+  let heldSince = 0;
+  // Matches the shortest recording the pipeline accepts (MIN_RECORDING_MS).
+  const MIN_HOLD_MS = 700;
   let pressedHotkeyCodes = new Set<string>();
   let destroyed = false;
 
@@ -63,7 +66,7 @@
   const errorTitle = $derived(
     ['no-speech', 'nothing-transcribed'].includes(errorKind)
       ? "We didn't hear any speech"
-      : errorKind === 'too-quiet' ? 'The microphone was too quiet' : 'That recording did not go through',
+      : errorKind === 'too-short' ? 'Hold a little longer' : errorKind === 'too-quiet' ? 'The microphone was too quiet' : 'That recording did not go through',
   );
   const errorDetail = $derived(errorMessage);
   const fixSection = $derived(settingsSectionForKind(errorKind));
@@ -71,7 +74,11 @@
 
   function showRecordingError(err: unknown) {
     errorKind = classifyIpcError(err).kind;
-    errorMessage = formatIpcError(err, 'Could not complete this recording');
+    errorMessage = formatIpcError(err);
+  }
+
+  function showTapHint() {
+    showRecordingError('Recording too short');
   }
 
   function tryItFieldFocused() {
@@ -86,6 +93,7 @@
     if (!canTry || localRecording || localStartInFlight || destroyed) return;
     localStartInFlight = true;
     stopWhenStarted = false;
+    heldSince = performance.now();
     errorMessage = '';
     try {
       await invoke('start_setup_try_recording');
@@ -105,6 +113,7 @@
   }
 
   async function stopLocalRecording() {
+    if ((localRecording || localStartInFlight) && performance.now() - heldSince < MIN_HOLD_MS) showTapHint();
     // Keys released while the microphone was still opening.
     if (localStartInFlight && !localRecording) stopWhenStarted = true;
     if (!localRecording) return;
@@ -142,6 +151,7 @@
   onMount(() => {
     let unlistenTranscribed: (() => void) | undefined;
     let unlistenError: (() => void) | undefined;
+    let unlistenTap: (() => void) | undefined;
 
     listen<string>('verenu:transcribed', (ev) => {
       if (destroyed) return;
@@ -171,6 +181,14 @@
       else unlistenError = unsub;
     });
 
+    // The shortcut also reaches Verenu system-wide, where a tap records nothing.
+    listen('verenu:tap-hint', () => {
+      if (!destroyed && canTry) showTapHint();
+    }).then((unsub) => {
+      if (destroyed) unsub();
+      else unlistenTap = unsub;
+    });
+
     function handleBlur() {
       void stopLocalRecording();
       pressedHotkeyCodes.clear();
@@ -185,6 +203,7 @@
       if (localRecording || localStartInFlight) void invoke('stop_setup_try_recording');
       unlistenTranscribed?.();
       unlistenError?.();
+      unlistenTap?.();
       window.removeEventListener('keydown', handleSetupTryKeydown, { capture: true });
       window.removeEventListener('keyup', handleSetupTryKeyup, { capture: true });
       window.removeEventListener('blur', handleBlur);

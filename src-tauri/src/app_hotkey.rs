@@ -346,6 +346,7 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                 }
 
                 HotkeyEvent::Cancel | HotkeyEvent::ChordCancel => {
+                    let quick_tap = matches!(event, HotkeyEvent::Cancel);
                     crate::media::sound::cancel_pending_start();
                     if pipeline::consume_handless_hold_stop(&state_hk) {
                         log::debug!(
@@ -368,6 +369,9 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                             state_hk.clone(),
                         ));
                     } else {
+                        if quick_tap {
+                            pipeline::note_quick_tap(&app_hk, &state_hk);
+                        }
                         let taken = pipeline::take_recording_for_cancel(&state_hk);
                         if let Some((
                             session,

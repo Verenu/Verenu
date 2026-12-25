@@ -345,6 +345,15 @@ pub fn query_distinct_apps(db: &Db) -> Result<Vec<String>> {
     Ok(rows)
 }
 
+/// Dictations that produced text, including any whose history was deleted since.
+pub fn completed_dictations(db: &Db) -> Result<i64> {
+    Ok(lock_conn(db)?.query_row(
+        "SELECT COALESCE(SUM(total_transcriptions), 0) FROM transcription_daily_stats",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn query_stats(db: &Db) -> Result<Stats> {
     let conn = lock_conn(db)?;
 

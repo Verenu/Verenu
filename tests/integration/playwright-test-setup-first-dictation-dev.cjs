@@ -183,6 +183,28 @@ const downloadingState = {
       await expect.poll(async () => (await commands(page)).includes('stop_setup_try_recording')).toBe(true);
       return page;
     },
+    async 'a quick tap explains how to hold, and the next hold clears it'() {
+      const page = await open({ settings: { __provider_connected: { groq: true }, setup_progress: { step: TRY_STEP, provider: 'groq' } } });
+      const hint = page.locator('.tryit-error');
+      await expect(page.locator('.tryit-field')).toBeFocused();
+      const press = async ms => {
+        await page.evaluate(hold => new Promise(done => {
+          const key = (type, code) => document.activeElement.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true }));
+          key('keydown', 'ControlLeft'); key('keydown', 'MetaLeft');
+          setTimeout(() => { key('keyup', 'MetaLeft'); key('keyup', 'ControlLeft'); done(); }, hold);
+        }), ms);
+      };
+      await press(80);
+      await expect(hint).toContainText('Hold a little longer');
+      await expect(hint).toContainText('double-tap it for hands-free');
+      await expect(hint).not.toContainText('Could not');
+      await press(900);
+      await expect(hint).toHaveCount(0);
+      // The same tap caught by the system-wide shortcut.
+      await emit(page, 'verenu:tap-hint', null);
+      await expect(hint).toContainText('Hold a little longer');
+      return page;
+    },
     async 'a model still downloading shows progress, not the microphone test'() {
       const page = await open({ settings: localTry, localSttState: downloadingState });
       await emit(page, 'local-stt-model-download-progress', { model_id: MODEL, downloaded_bytes: 42, total_bytes: 100, progress: 0.42 });
