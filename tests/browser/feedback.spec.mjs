@@ -48,8 +48,9 @@ test('a failed dictation offers a report beside Retry', async ({ page }) => {
   await expect(report).toBeInViewport({ ratio: 1 });
   await expect(retry).toBeInViewport({ ratio: 1 });
   const [text, left, right] = await Promise.all([row.locator('.day-text'), report, retry].map(item => item.boundingBox()));
-  expect(text.x + text.width).toBeLessThanOrEqual(left.x);
-  expect(left.x + left.width <= right.x || left.y + left.height <= right.y).toBe(true);
+  expect(text.width, 'The message stays readable beside or above its actions').toBeGreaterThan(140);
+  expect(text.x + text.width <= left.x || text.y + text.height <= left.y).toBe(true);
+  expect(left.x + left.width).toBeLessThanOrEqual(right.x);
   await page.screenshot({ path: path.join(directory, `feedback-failed-${test.info().project.name}.png`) });
   await expectForm(page, report);
   await page.unrouteAll({ behavior: 'ignoreErrors' });

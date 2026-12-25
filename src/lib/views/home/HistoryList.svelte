@@ -390,7 +390,7 @@
       {/if}
       {#if failedEntry}
         <div
-          class="day-row banner-row"
+          class="day-row banner-row failed-row"
           transition:fly={{ y: -10, duration: motionMs(400), easing: expoOut }}
         >
           <div class="day-time">{fmtTime(failedEntry.created_at)}</div>
@@ -734,6 +734,12 @@
       grid-template-columns: 68px 1fr auto;
       gap: 10px;
     }
+  }
+
+  /* Two actions leave no room for the message beside them on a small window. */
+  @media (max-width: 560px) {
+    .day-row.failed-row { grid-template-columns: 68px 1fr; }
+    .failed-row .row-actions { grid-column: 2; }
   }
 
   .day-row.first-in-table {
