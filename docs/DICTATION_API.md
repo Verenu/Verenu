@@ -1,0 +1,189 @@
+# Use Verenu dictation in your app
+
+Your app can ask Verenu to record, transcribe and clean up speech, and get the
+text back. The user approves your app once, sees when it records, and can remove
+its access at any time.
+
+Your app gets the final text of the dictations it starts. It cannot read
+history, settings, Contexts, API keys or the clipboard.
+
+| Your app | Use |
+| --- | --- |
+| Node or Electron, on Linux, Windows or macOS | [The JavaScript client](#javascript) |
+| Any other desktop language | [The HTTP API](#http-api) |
+| Android | [The dictation activity](#android) |
+| Browser extension | [A native messaging host](#browser-extensions) |
+| Website | Not possible, [on purpose](#websites) |
+
+Verenu must be installed and running. It uses the models, Contexts, vocabulary
+and cleanup settings the user already has.
+
+## JavaScript
+
+The client is one file with no dependencies: copy
+[`packages/verenu-client`](../packages/verenu-client) into your project. It needs
+Node 20 or later. In Electron, use it from the main process.
+
+```js
+import { Verenu } from 'verenu-client';
+
+const verenu = new Verenu({ name: 'My app', tokenFile: '/path/in/your/app/data/verenu-token' });
+
+// First time only: Verenu asks the user. Show the code so they can compare it.
+await verenu.connect({ onCode: (code) => showMessage(`Allow My app in Verenu. Code: ${code}`) });
+
+const dictation = await verenu.start();
+stopButton.onclick = () => dictation.stop();
+cancelButton.onclick = () => dictation.cancel();
+const text = await dictation.text;
+```
+
+Await `dictation.text` instead of assuming your stop button ends the recording:
+the user can also stop or cancel from Verenu. `start()` also accepts `onState`,
+`onLevel` (0 to 1, for a level meter) and an abort `signal`. Every failure is a
+`VerenuError` with a [`code`](#errors).
+
+Try the [example](../packages/verenu-client/example/dictate.mjs) with Verenu open:
+
+```bash
+node packages/verenu-client/example/dictate.mjs
+```
+
+## HTTP API
+
+Verenu listens on `127.0.0.1` on a port that changes each time it starts.
+Requests and replies are JSON.
+
+### 1. Find Verenu
+
+Read `agent-session.json` from Verenu's data folder:
+
+- Linux: `$XDG_CONFIG_HOME/Verenu`, or `~/.config/Verenu`
+- macOS: `~/Library/Application Support/Verenu`
+- Windows: `%APPDATA%\Verenu`
+
+```json
+{"version":1,"port":49213,"instance":"2f6b…"}
+```
+
+Then call `GET /v1/status`. Continue only if `instance` in the reply is the same.
+The file stays behind when Verenu closes, and another program may use that port
+later, so do this before you send a token.
+
+### 2. Ask for access
+
+Make a token from 32 random bytes, written as 64 hexadecimal characters.
+
+```http
+POST /v1/authorize
+
+{"token":"<token>","persistent":true,
+ "client":{"name":"My app","kind":"app","scopes":["dictation"]}}
+```
+
+The reply has a `code`. Show it, so the user can compare it with the request in
+Verenu. The request expires after two minutes. Ask for the result about once a
+second:
+
+```http
+POST /v1/authorization-status
+
+{"token":"<token>"}
+```
+
+`status` is `pending`, `approved` or `denied_or_expired`. After approval, store
+the token where only this user can read it. Anyone who has it can record through
+Verenu. A denied token cannot be used again, so do not ask again until the user
+chooses to connect.
+
+With `"persistent":false`, access ends after one hour or when Verenu closes.
+`POST /v1/revoke` with `{"token":"<token>"}` gives access up.
+
+### 3. Dictate
+
+Send `Authorization: Bearer <token>` with these requests.
+
+| `POST` | Body | Result |
+| --- | --- | --- |
+| `/v1/dictation/ready` | `{}` | `ready`, `busy`, and `reason` when not ready. Does not open the microphone. |
+| `/v1/dictation/start` | `{}` | `session`, `state`, `max_seconds` |
+| `/v1/dictation/status` | `{"session":"…","since":1,"wait_ms":5000}` | See below |
+| `/v1/dictation/stop` | `{"session":"…"}` | Ends the recording and starts processing |
+| `/v1/dictation/cancel` | `{"session":"…"}` | Throws the recording away |
+
+`status`, `stop` and `cancel` reply with:
+
+```json
+{"version":1,"session":"…","seq":3,"state":"done","text":"Hello, world."}
+```
+
+`state` goes from `recording` to `processing`, then to `done`, `failed` or
+`cancelled`. `seq` goes up when the state changes. Pass the last one as `since`
+with `wait_ms` (up to 25000) and the reply waits for the next change. `level` is
+the microphone level from 0 to 1 while recording.
+
+**Keep calling `status` while recording.** If Verenu does not hear from your app
+for 15 seconds, it assumes the app is gone and cancels. The result stays
+available for 60 seconds.
+
+### Errors
+
+A failed request has a status other than 200 and a body such as
+`{"error":"Verenu is already recording.","code":"busy"}`. Use `code`, not the
+sentence.
+
+| `code` | Meaning |
+| --- | --- |
+| `unauthorized` | No access, or the user removed it. Connect again if the user wants to. |
+| `permission_required` | The token has access to something else, not dictation. |
+| `busy` | Verenu is already recording or processing, for the user or for another app. |
+| `not_ready` | See `reason`: `not_configured`, `consent_required` or `mic_unavailable`. The user has to fix it in Verenu. |
+| `not_found` | The session does not exist, belongs to another app, or has expired. |
+| `rate_limited` | Too many access requests were denied. Wait. |
+| `forbidden` | The request came from a web page, or had the wrong `Host`. |
+| `invalid` | The request is malformed. |
+
+A dictation that ended without text has its `code` in the status reply:
+
+| `state` | `code` |
+| --- | --- |
+| `failed` | `too_short`, `too_quiet`, `no_speech`, `transcription_failed`, `capture_failed`, `internal` |
+| `cancelled` | `cancelled_by_app`, `cancelled_by_user`, `client_gone`, `revoked` |
+
+The JavaScript client adds `not_running` and `denied`.
+
+## Android
+
+Android apps start a Verenu screen for a result instead of using HTTP. See
+[Dictation for other apps](ANDROID.md#dictation-for-other-apps).
+
+## Browser extensions
+
+An extension cannot call the HTTP API: Verenu refuses every request a browser
+sends. Ship a small native messaging host with your extension. The browser starts
+that host only for the extension IDs in its manifest, and the host uses the HTTP
+API like any other app. Let the user start each recording with a real click in
+your extension's own interface or on a button you check with `event.isTrusted`,
+and never let a page's script start one.
+
+Verenu's own Chrome extension works this way, with Verenu itself as the host. That
+host accepts only that extension.
+
+## Websites
+
+A website cannot use this API, and there is no setting to allow it. Any page the
+user visits could otherwise ask for the microphone without the browser's own
+permission prompt.
+
+## What the user sees
+
+- A request that names your app and shows the code, with **Deny** and **Allow**.
+- Verenu's recording pill with your app's name for the whole dictation. The user
+  can stop or cancel there. Your app cannot hide it.
+- Your app under **Settings > Integrations**, with when it last used dictation and
+  a button to remove it. Removing it stops a recording that is running.
+
+Dictations your app starts appear in the user's history like any other. The name
+is what your app says it is, so the user should compare the code before allowing
+it. Programs that already run as the same user on the computer can read that
+user's files; this permission does not protect against them.
