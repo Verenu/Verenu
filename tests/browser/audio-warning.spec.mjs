@@ -3,7 +3,7 @@ import { defaultMicGain } from '../../src/lib/components/settings/audioGain.ts';
 
 async function openAudio(page) {
   await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Audio' }).click();
+  await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' }).click();
   await expect(page.getByRole('slider', { name: 'Microphone gain', exact: true })).toBeVisible();
 }
 
@@ -12,19 +12,19 @@ async function expectFullWidthAdvice(page) {
   const advice = row.getByRole('note');
   await expect(advice).toBeVisible();
   await advice.evaluate(async (element) => {
-    const panel = element.closest('.panel-inner') ?? element;
+    const panel = element.closest('.row-callout') ?? element;
     await Promise.all(panel.getAnimations({ subtree: true })
       .map(animation => animation.finished.catch(() => {})));
   });
-  const outer = await row.boundingBox();
-  const padding = await row.evaluate(element => {
-    const style = getComputedStyle(element);
-    return { left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight) };
+  // One reading, so a layout change between two cannot look like a misalignment.
+  const { content, bounds } = await advice.evaluate(element => {
+    const box = node => { const { x, width } = node.getBoundingClientRect(); return { x, width }; };
+    const outer = element.closest('[data-setting-target="audio-gain"]');
+    const style = getComputedStyle(outer), row = box(outer);
+    const left = parseFloat(style.paddingLeft), right = parseFloat(style.paddingRight);
+    return { content: { x: row.x + left, width: row.width - left - right }, bounds: box(element) };
   });
-  const content = outer && { x: outer.x + padding.left, width: outer.width - padding.left - padding.right };
-  const bounds = await advice.boundingBox();
-  expect(content, 'Audio row has rendered bounds').not.toBeNull();
-  expect(bounds, 'Advice has rendered bounds').not.toBeNull();
+  expect(bounds.width, 'Advice has rendered bounds').toBeGreaterThan(0);
   expect(Math.abs(bounds.x - content.x), 'Warning aligns with the Audio content left edge').toBeLessThanOrEqual(1);
   expect(Math.abs(bounds.x + bounds.width - content.x - content.width), 'Warning fills the Audio content right edge').toBeLessThanOrEqual(1);
   expect(await advice.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'Advice wraps within its border').toBe(true);
@@ -47,7 +47,7 @@ test('microphone gain waits for saved settings before accepting input', async ({
       await held;
       await route.continue();
     });
-    await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Audio' }).click();
+    await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' }).click();
     await pending;
     const gain = page.locator('input.gain-slider');
     await expect(gain).toBeDisabled();
@@ -92,10 +92,10 @@ test('audio settings recover from a load failure without allowing edits during r
     return route.continue();
   });
   try {
-    const audio = page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Audio' });
+    const audio = page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' });
     await audio.click();
     await expect(page.locator('input.gain-slider')).toBeDisabled();
-    await expect(page.getByRole('alert').filter({ hasText: 'Could not load Audio settings' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Could not load sound settings' })).toBeVisible();
     const noise = page.locator('button[role="switch"][aria-label="Noise reduction"]');
     const noiseState = await noise.getAttribute('aria-checked');
     const bounds = await noise.boundingBox();
@@ -110,7 +110,7 @@ test('audio settings recover from a load failure without allowing edits during r
     mode = 'normal';
     release();
     await expect(page.getByRole('slider', { name: 'Microphone gain', exact: true })).toBeEnabled();
-    await expect(page.getByRole('alert').filter({ hasText: 'Could not load Audio settings' })).toHaveCount(0);
+    await expect(page.getByRole('alert').filter({ hasText: 'Could not load sound settings' })).toHaveCount(0);
   } finally {
     release();
     await page.unrouteAll({ behavior: 'wait' });

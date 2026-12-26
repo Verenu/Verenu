@@ -10,7 +10,7 @@ import {
 } from './diagnostics';
 
 export type FindingSeverity = 'bad' | 'warn' | 'info';
-export type FindingView = 'pipeline' | 'failures' | 'logs' | 'resources';
+export type FindingView = 'dictations' | 'logs' | 'resources';
 
 export interface Finding {
   id: string;
@@ -68,6 +68,7 @@ export function stageStats(traces: readonly PipelineTrace[]): StageStat[] {
 }
 
 export function stageLabel(stage: string): string {
+  if (stage === 'vad') return 'Speech check';
   const clean = stage.replace(/[_-]+/g, ' ').trim();
   return clean ? clean[0].toUpperCase() + clean.slice(1) : stage;
 }
@@ -131,42 +132,11 @@ function repeatedLogs(logs: readonly StructuredLogEntry[]): { message: string; c
   return top && top.count >= 20 ? top : null;
 }
 
-export function analyze(snapshot: DiagnosticsSnapshot, frontend: readonly FrontendIpcMetric[], now = Date.now()): Finding[] {
+export function analyze(snapshot: DiagnosticsSnapshot, frontend: readonly FrontendIpcMetric[]): Finding[] {
   const findings: Finding[] = [];
   const add = (finding: Finding) => findings.push(finding);
   const idle = snapshot.active_pipelines.length === 0 && snapshot.runtime.audio?.active !== true;
   const traces = completedTraces(snapshot);
-
-  const isRecent = (lastSeen: number) => now - lastSeen < 10 * 60_000;
-  const groups = [...snapshot.failure_groups].sort(
-    (a, b) => Number(isRecent(b.last_seen_ms)) - Number(isRecent(a.last_seen_ms)) || b.count - a.count || b.last_seen_ms - a.last_seen_ms,
-  );
-  for (const group of groups.slice(0, 3)) {
-    const recent = isRecent(group.last_seen_ms);
-    add({
-      id: `failure:${group.fingerprint}`,
-      severity: recent ? 'bad' : 'warn',
-      title: `${whereLabel(group)} failing`,
-      metric: `${group.count}×`,
-      detail: group.representative_cause,
-      view: 'failures',
-    });
-  }
-
-  const last = traces[traces.length - 1];
-  if (last?.duration_ms) {
-    const [stage, ms] = [...stageDurations(last)].sort((a, b) => b[1] - a[1])[0] ?? [];
-    if (stage && ms && ms / last.duration_ms >= 0.5 && ms >= 800) {
-      add({
-        id: 'slow-stage',
-        severity: 'warn',
-        title: `${stageLabel(stage)} dominates the last dictation`,
-        metric: `${Math.round((ms / last.duration_ms) * 100)}%`,
-        detail: `${formatDuration(ms)} of ${formatDuration(last.duration_ms)}. Cheapest win is a faster model or provider for this stage.`,
-        view: 'pipeline',
-      });
-    }
-  }
 
   const stats = stageStats(traces);
   for (const stat of stats) {
@@ -177,7 +147,7 @@ export function analyze(snapshot: DiagnosticsSnapshot, frontend: readonly Fronte
         title: `${stageLabel(stat.stage)} is inconsistent`,
         metric: formatDuration(stat.p95Ms),
         detail: `p95 is ${(stat.p95Ms / stat.avgMs).toFixed(1)}× the ${formatDuration(stat.avgMs)} average across ${stat.runs} runs.`,
-        view: 'pipeline',
+        view: 'dictations',
       });
     }
   }
@@ -229,7 +199,7 @@ export function analyze(snapshot: DiagnosticsSnapshot, frontend: readonly Fronte
     add({
       id: `chatty:${chatty.operation}`,
       severity: 'warn',
-      title: `${chatty.operation} is chatty`,
+      title: `${chatty.operation} runs very often`,
       metric: `${Math.round(chatty.calls_per_minute)}/min`,
       detail: `${formatDuration(chatty.total_duration_ms)} total across ${chatty.calls} calls. Poll less or push events instead.`,
       view: 'resources',
@@ -276,15 +246,6 @@ export function analyze(snapshot: DiagnosticsSnapshot, frontend: readonly Fronte
   return findings.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
 }
 
-export type Verdict = 'waiting' | 'healthy' | 'attention' | 'failing';
-
-export function verdictFor(snapshot: DiagnosticsSnapshot, findings: readonly Finding[]): Verdict {
-  if (snapshot.generated_at_ms === 0) return 'waiting';
-  if (findings.some((f) => f.severity === 'bad')) return 'failing';
-  if (findings.some((f) => f.severity === 'warn')) return 'attention';
-  return 'healthy';
-}
-
 function clock(ms: number): string {
   return new Date(ms).toISOString().slice(11, 19);
 }
@@ -325,12 +286,17 @@ export function formatFailures(snapshot: DiagnosticsSnapshot): string {
   return lines.join('\n');
 }
 
+export interface ReportSummary { verdict: string; problems: readonly { title: string; count: number; error: string; lastSeen: number; current: boolean }[] }
+
 /** Compact plain text meant to be pasted straight into an agent. Metadata only. */
-export function buildReport(snapshot: DiagnosticsSnapshot, frontend: readonly FrontendIpcMetric[], findings: readonly Finding[], now = Date.now()): string {
+export function buildReport(snapshot: DiagnosticsSnapshot, frontend: readonly FrontendIpcMetric[], findings: readonly Finding[], summary: ReportSummary, now = Date.now()): string {
   const out: string[] = [`# Verenu diagnostics ${new Date(now).toISOString()}`];
 
-  out.push('', '## Findings');
-  out.push(...(findings.length ? findings.map((f) => `- [${f.severity}] ${f.title} (${f.metric}): ${f.detail}`) : ['- none']));
+  out.push('', summary.verdict, '', '## Problems');
+  out.push(...(summary.problems.length
+    ? summary.problems.map((p) => `- ${p.current ? '' : '[worked again since] '}${p.title} (${p.count}x, last ${clock(p.lastSeen)}): ${p.error}`)
+    : ['- none']));
+  if (findings.length) out.push('', '## Measurements', ...findings.map((f) => `- [${f.severity}] ${f.title} (${f.metric}): ${f.detail}`));
 
   const resource = snapshot.current_resource;
   if (resource) {
@@ -373,11 +339,10 @@ export function clockTime(ms: number | null | undefined): string {
 
 export function ago(ms: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - ms) / 1000));
-  if (s < 5) return 'now';
-  if (s < 90) return `${s}s ago`;
-  if (s < 5400) return `${Math.round(s / 60)}m ago`;
-  if (s < 129_600) return `${Math.round(s / 3600)}h ago`;
-  return `${Math.round(s / 86_400)}d ago`;
+  if (s < 45) return 'just now';
+  if (s < 5400) return `${Math.max(1, Math.round(s / 60))} min ago`;
+  if (s < 129_600) return `${Math.round(s / 3600)} hours ago`;
+  return `${Math.round(s / 86_400)} days ago`;
 }
 
 export function subsystemLabel(value: string): string {

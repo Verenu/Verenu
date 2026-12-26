@@ -97,7 +97,7 @@ const KIND_HINTS: ReadonlyArray<readonly [ErrorKind, readonly string[]]> = [
   ['model-unavailable', ['unknown local model', 'unknown local cleanup model', 'invalid model identifier']],
   ['database', ['database is locked', 'database lock', 'database disk image is malformed', 'no such table', 'sqlite']],
   ['credential-store', ['keychain', 'secret service', 'credential store', 'credential manager', 'secure credential backend', 'keystore']],
-  ['clipboard', ['wayland clipboard unavailable', 'could not write wayland clipboard', 'could not read wayland clipboard', 'clipboard access denied']],
+  ['clipboard', ['wayland clipboard unavailable', 'could not write wayland clipboard', 'could not read wayland clipboard', 'clipboard access denied', "on 'clipboard'"]],
   ['hotkey', ['unrecognized key code', 'hotkey may already be in use', 'failed to save hotkey']],
   ['file-permission', ['permission denied', 'access is denied', 'os error 5', 'os error 13']],
   ['file-missing', ['no such file or directory', 'os error 2', 'system cannot find the file', 'downloaded update installer is missing']],
@@ -118,11 +118,11 @@ const KIND_MESSAGES: Partial<Record<ErrorKind, string>> = {
   'too-short': isAndroid
     ? 'That was too short. Tap Stop after you finish speaking.'
     : 'That was too quick. Hold the shortcut until you finish speaking, or double-tap it for hands-free.',
-  'too-quiet': 'The microphone captured very quiet audio. Check that it is unmuted, move closer, or raise its gain in Settings > Audio.',
+  'too-quiet': 'The microphone captured very quiet audio. Check that it is unmuted, move closer, or raise its gain in Settings > Microphone & sound.',
   'nothing-transcribed': 'No speech was transcribed. Check your microphone and selected language, then try again.',
   'no-speech': 'No speech was detected in this recording. Check that your microphone is unmuted, move closer, then try again.',
-  'local-model-missing': 'The selected local model is not ready. Download it in Settings > Models, or choose a cloud model.',
-  'no-backend': 'No transcription model is available. Choose a model in Settings > Models and add its API key if it uses a cloud provider.',
+  'local-model-missing': 'The selected local model is not ready. Download it in Settings > Models & providers, or choose a cloud model.',
+  'no-backend': 'No transcription model is available. Choose a model in Settings > Models & providers and add its API key if it uses a cloud provider.',
   'invalid-backup': "That file isn't a valid Verenu backup.",
   'unsupported-backup':
     "This backup was made by a newer Verenu version and can't be read. Update Verenu to import it.",
@@ -131,7 +131,7 @@ const KIND_MESSAGES: Partial<Record<ErrorKind, string>> = {
   'mic-unavailable': 'No microphone detected. Reconnect your mic or choose another input in Settings > General.',
   'mic-busy': 'The audio device is busy. Stop other apps using it, then try recording again.',
   'audio-device': 'The audio system could not open the microphone. Reconnect it or choose another input in Settings > General.',
-  'missing-key': 'No API key is saved for the selected provider. Add it in Settings > Providers, or choose a local model.',
+  'missing-key': 'No API key is saved for the selected provider. Add it in Settings > Models & providers, or choose a local model.',
   'retry-expired': 'This recording is no longer available to retry or resume. Start a new dictation.',
   'recording-interrupted': 'The recording could not be completed. Check your microphone connection, then start a new dictation.',
   'recording-too-large': 'The provider could not accept a recording this large. Try a shorter dictation or choose another transcription provider.',
@@ -139,9 +139,9 @@ const KIND_MESSAGES: Partial<Record<ErrorKind, string>> = {
   'pairing-code': 'The pairing code did not match. Enter the six-digit code shown on the other device, or start pairing again.',
   'sync-connection': 'Verenu could not reach the other device. Open Verenu on both devices and check that they share the same local network or a saved Tailscale connection. A firewall may be blocking sync. Allow Verenu through both firewalls, then try again.',
   'sync-protocol': 'The devices could not complete a secure sync. Update Verenu on both devices and try again. If it persists, remove and pair the device again.',
-  'local-runtime': 'The local cleanup engine could not start. Check its installation in Settings > Models, or choose a cloud cleanup model.',
-  'model-download': 'The downloaded model failed its integrity check. Retry the download in Settings > Models.',
-  'model-unavailable': 'The selected model is not available. Choose another model in Settings > Models.',
+  'local-runtime': 'The local cleanup engine could not start. Check its installation in Settings > Models & providers, or choose a cloud cleanup model.',
+  'model-download': 'The downloaded model failed its integrity check. Retry the download in Settings > Models & providers.',
+  'model-unavailable': 'The selected model is not available. Choose another model in Settings > Models & providers.',
   database: 'Verenu could not access its local data. Try again. If it keeps happening, restart Verenu.',
   'credential-store': 'Verenu could not access secure key storage. Unlock your system keyring or approve the credential access prompt, then try again.',
   clipboard: 'Verenu could not access the clipboard. Check your system clipboard permissions, then try again.',
@@ -149,7 +149,7 @@ const KIND_MESSAGES: Partial<Record<ErrorKind, string>> = {
   'file-permission': 'Verenu does not have permission to access the file or folder. Check its permissions or choose another location, then try again.',
   timeout: 'The request took too long to finish. Check your connection, then try again.',
   network: 'Verenu could not connect to the service. Check your internet connection and any VPN or firewall, then try again.',
-  'provider-response': 'The provider did not return a usable result. Try again, or choose another model in Settings > Models.',
+  'provider-response': 'The provider did not return a usable result. Try again, or choose another model in Settings > Models & providers.',
   'provider-unavailable': 'The provider is temporarily unavailable. Wait a moment, then try again or choose another provider.',
 };
 
@@ -195,11 +195,11 @@ function messageForKind(kind: ErrorKind, raw: string): string {
       if (raw.includes('AUTH_401')) {
         const provider = raw.match(/provider=(Groq|OpenAI|Google|Gemini|AssemblyAI|OpenRouter|xAI)\b/i)?.[1] ?? 'The provider';
         if (lower.includes('category=invalid_or_revoked_key')) {
-          return `${provider} API key looks invalid or revoked. Replace it in Settings > Providers.`;
+          return `${provider} API key looks invalid or revoked. Replace it in Settings > Models & providers.`;
         }
         return lower.includes('category=scope_or_account_restriction')
           ? `${provider} rejected this key for account or model access. Check the key's permissions and your provider account's access to the selected model.`
-          : `${provider} rejected authentication. Replace the key in Settings > Providers and check your provider account's access.`;
+          : `${provider} rejected authentication. Replace the key in Settings > Models & providers and check your provider account's access.`;
       }
       return stripInternalMarkers(raw);
     }
@@ -252,13 +252,13 @@ export function classifyIpcError(err: unknown): ClassifiedError {
   const status = safe.match(/(?:HTTP\s+|status[=:]?\s+|status[=:])(4\d\d|5\d\d)\b/i)?.[1];
   if (status && !lower.includes('auth_401')) {
     const code = Number(status);
-    if (code === 401 || code === 403) return { kind: 'auth-401', message: 'The provider rejected access. Check your API key and account access in Settings > Providers.' };
+    if (code === 401 || code === 403) return { kind: 'auth-401', message: 'The provider rejected access. Check your API key and account access in Settings > Models & providers.' };
     if (code === 429) return { kind: 'quota', message: messageForKind('quota', safe) };
     if (code === 408 || code === 504) return { kind: 'timeout', message: KIND_MESSAGES.timeout! };
     if (code >= 500) return { kind: 'provider-unavailable', message: KIND_MESSAGES['provider-unavailable']! };
-    if (code === 404) return { kind: 'model-unavailable', message: 'The requested model or download was not found. Refresh the model list in Settings > Models and choose an available model.' };
+    if (code === 404) return { kind: 'model-unavailable', message: 'The requested model or download was not found. Refresh the model list in Settings > Models & providers and choose an available model.' };
     if (code === 413) return { kind: 'recording-too-large', message: KIND_MESSAGES['recording-too-large']! };
-    return { kind: 'provider-response', message: `The provider rejected the request (HTTP ${code}). Check the selected model and language in Settings > Models, then try again.` };
+    return { kind: 'provider-response', message: `The provider rejected the request (HTTP ${code}). Check the selected model and language in Settings > Models & providers, then try again.` };
   }
   for (const [kind, hints] of KIND_HINTS) {
     if (hints.some((hint) => lower.includes(hint))) {

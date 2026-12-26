@@ -70,3 +70,13 @@ export function expiryText(grant: AccessGrant): string {
   const time = new Date(grant.expires_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return `Temporary, until ${time}`;
 }
+
+/** An app picks its own name, so the approval says where the request comes from. */
+export function askerText(client: AccessClient | null): string {
+  const who = !client ? 'An agent on this computer' : client.kind === 'browser_app' ? 'An app in your browser' : 'Another app on this device';
+  return `${who} is asking, not Verenu itself.`;
+}
+
+export function durationText(persistent: boolean): string {
+  return persistent ? 'Access lasts until you remove it in Settings, Integrations.' : 'Access ends after one hour or when Verenu quits.';
+}

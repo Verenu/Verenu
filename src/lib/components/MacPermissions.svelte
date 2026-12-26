@@ -58,12 +58,11 @@
 
   type Props = {
     allGranted?: boolean;
-    missingPermission?: 'microphone' | 'accessibility' | null;
     variant?: 'setup' | 'settings';
     provider?: ProviderId | null;
   };
 
-  let { allGranted = $bindable(false), missingPermission = $bindable(null), variant = 'settings', provider = null }: Props = $props();
+  let { allGranted = $bindable(false), variant = 'settings', provider = null }: Props = $props();
 
   let snapshot = $state<MacPermissionSnapshot>({
     accessibility: isMac ? 'unknown' : 'authorized',
@@ -154,7 +153,6 @@
 
   $effect(() => {
     allGranted = snapshot.allCoreGranted;
-    missingPermission = allGranted ? null : snapshot.microphone === 'authorized' ? 'accessibility' : 'microphone';
   });
 
   $effect(() => {
@@ -172,7 +170,7 @@
 
   function permissionLabel(status: MacPermissionStatus) {
     switch (status) {
-      case 'authorized': return 'Granted';
+      case 'authorized': return 'On';
       case 'not_determined': return 'Not yet asked';
       case 'denied': return 'Denied';
       case 'restricted': return 'Restricted by org';
@@ -183,7 +181,7 @@
 
   function keychainLabel(status: KeychainStatus) {
     switch (status) {
-      case 'available': return 'Available';
+      case 'available': return 'On';
       case 'configuration_error': return 'Configuration error';
       case 'authentication_required': return 'Authentication required';
       case 'interaction_unavailable': return 'Interaction unavailable';
@@ -457,7 +455,7 @@
     <div class="perm-row perm-row-animated">
       <div class="perm-row-main">
         <div class="perm-row-title">Accessibility</div>
-        <div class="perm-row-desc">Lets Verenu type your dictation into other apps. The global hotkey (default <strong>⌥ Space</strong>) needs no extra permission.</div>
+        {#if accessibilityPermission !== 'authorized'}<div class="perm-row-desc">Lets Verenu type your dictation into other apps. The global hotkey (default <strong>⌥ Space</strong>) needs no extra permission.</div>{/if}
       </div>
       <div class="perm-row-side">
         {@render statusIndicator(accessibilityPermission, permissionLabel(accessibilityPermission))}
@@ -477,7 +475,7 @@
     <div class="perm-row perm-row-animated">
       <div class="perm-row-main">
         <div class="perm-row-title">Microphone</div>
-        <div class="perm-row-desc">Needed to capture your voice. macOS prompts on first recording if not yet granted.</div>
+        {#if microphonePermission !== 'authorized'}<div class="perm-row-desc">Records your voice while you dictate.</div>{/if}
       </div>
       <div class="perm-row-side">
         {@render statusIndicator(microphonePermission, permissionLabel(microphonePermission))}
@@ -500,10 +498,10 @@
     <div class="perm-row perm-row-animated">
       <div class="perm-row-main">
         <div class="perm-row-title">Notifications</div>
-        <div class="perm-row-desc">Optional status and update alerts. Authorization is independent from alert, sound, and badge settings.</div>
+        {#if notificationIndicatorStatus(notificationPermission.authorization) !== 'authorized'}<div class="perm-row-desc">Optional. Tells you about updates and problems.</div>{/if}
       </div>
       <div class="perm-row-side">
-        {@render statusIndicator(notificationIndicatorStatus(notificationPermission.authorization), notificationPermission.authorization === 'authorized' || notificationPermission.authorization === 'provisional' ? 'Granted' : notificationPermission.authorization === 'not_determined' ? 'Not yet asked' : notificationPermission.authorization === 'denied' ? 'Denied' : 'Unavailable')}
+        {@render statusIndicator(notificationIndicatorStatus(notificationPermission.authorization), notificationPermission.authorization === 'authorized' || notificationPermission.authorization === 'provisional' ? 'On' : notificationPermission.authorization === 'not_determined' ? 'Not yet asked' : notificationPermission.authorization === 'denied' ? 'Denied' : 'Unavailable')}
         {#if notificationPermission.authorization === 'not_determined'}
           <button class="perm-action" onclick={requestNotificationPrompt} disabled={notificationRequesting}>
             {notificationRequesting ? 'Requesting…' : 'Request access'}
@@ -518,15 +516,9 @@
       <div class="perm-row">
         <div class="perm-row-main">
           <div class="perm-row-title">Keychain Access</div>
-          <div class="perm-row-desc">
-            {#if keychainStatus === 'available'}
-              Verenu successfully created, read, and removed a private test item using its normal credential storage path.
-            {:else if keychainStatus === 'unknown' || keychainStatus === 'not_checked'}
-              Verenu checks its own API-key and sync-identity storage paths automatically.
-            {:else}
-              The explicit Keychain storage test failed. Details shows the native operation and OSStatus.
-            {/if}
-          </div>
+          {#if keychainStatus !== 'available'}
+            <div class="perm-row-desc">{keychainStatus === 'unknown' || keychainStatus === 'not_checked' ? 'Keeps your API keys.' : 'Verenu could not store a test key. Details below says why.'}</div>
+          {/if}
         </div>
         <div class="perm-row-side">
           {@render statusIndicator(keychainStatus, keychainLabel(keychainStatus))}

@@ -102,7 +102,7 @@
     background: var(--paper-2);
     color: var(--ink-soft);
     font-family: var(--sans);
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: var(--callout-line-height);
     text-align: left;
   }
@@ -111,7 +111,7 @@
     --callout-control: 26px;
     padding: 8px 12px;
     border-radius: var(--r-sm);
-    font-size: 12px;
+    font-size: 12.5px;
   }
 
   .callout-warning {

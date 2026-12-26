@@ -13,9 +13,9 @@
   <div class="shortcut-recovery">
     <Callout
       severity="warning"
-      title="Dictation shortcut unavailable"
       action={{ label: 'Open shortcut settings', onclick: () => openSetupSettings('general') }}
     >
+      <h2>Dictation shortcut unavailable</h2>
       <p>{isLinux
         ? 'Global dictation shortcuts require working Hyprland desktop integration. Xfce/X11 shortcut capture is not supported.'
         : 'The desktop has not registered a dictation shortcut. Check its configuration and permissions.'}</p>
@@ -26,4 +26,5 @@
 
 <style>
   .shortcut-recovery { margin-bottom: 16px; }
+  h2 { margin: 0 0 2px; color: var(--ink); font-size: inherit; font-weight: 600; line-height: inherit; }
 </style>

@@ -112,7 +112,7 @@ for (const task of ['transcription', 'cleanup']) {
       await trigger.click();
       await expect(dialog.locator('.row-main[aria-current="true"]')).toContainText(nextModel);
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-      await page.locator(`[data-setting-target="models-${task}"]`).getByRole('button', { name: /Add fallback/ }).click();
+      await page.locator(`[data-setting-target="models-${task}"]`).getByRole('button', { name: /Add backup/ }).click();
       await dialog.getByRole('navigation', { name: 'Filter by provider' }).getByRole('button', { name: /Synthetic picker provider/ }).click();
       const fallback = model;
       await dialog.locator('.picker-search').fill(fallback);

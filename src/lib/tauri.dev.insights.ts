@@ -1,4 +1,15 @@
+import type { InsightsPlaces, InsightsPlace, InsightsPayload, InsightsRecords, InsightsSpeed, InsightsVocabulary } from './views/insights/types';
+
 type DevPayload = ReturnType<typeof baseInsights>;
+type DevDetail = Pick<InsightsPayload, 'places' | 'records' | 'fillers' | 'vocabulary' | 'speed'>;
+
+const NO_DETAIL: DevDetail = {
+  places: { top: [], count: 0, dictations: 0, unknown: 0, prev_comparable: false },
+  records: { best_day: null, longest: null, fastest: null },
+  fillers: { top: [], said: 0, removed: 0 },
+  vocabulary: { terms: 0, added_in_range: 0, used: [], suggestions: [] },
+  speed: { measured: 0, median_ms: 0, p90_ms: 0, waits: new Array(11).fill(0), models: [], fallbacks: 0, cleanup_failures: 0, insert_failures: 0, smooth: 0 },
+};
 
 export function devInsightsPricing(): unknown {
   return { fetched_at: 0, rates: [] };
@@ -39,6 +50,7 @@ function emptyScenario(p: DevPayload): DevPayload {
     cleanup: { ...p.cleanup, raw_words: 0, clean_words: 0, edits_applied: 0, vocabulary_replacements: 0, snippet_expansions: 0, activity_tracked_dictations: 0, text_dictations: 0 },
     words: { top: [], unique_words: 0, longest_word: null, avg_word_length: 0 },
     contexts: [],
+    ...NO_DETAIL,
   };
 }
 
@@ -59,9 +71,22 @@ function singleScenario(p: DevPayload): DevPayload {
     history_started_on: today?.day ?? null,
     hourly,
     providers: [{ model: 'whisper-large-v3-turbo', provider: 'groq', task: 'transcription', calls: 1, audio_ms: 6_000, input_chars: 0, output_chars: 0 }],
-    cleanup: { raw_words: 13, clean_words: 12, edits_applied: 1, dictionary_fixes: 0, auto_learned_terms: 0, vocabulary_replacements: 0, snippet_expansions: 0, activity_incomplete: false, activity_tracked_dictations: 1, text_dictations: 1 },
+    cleanup: { raw_words: 12, clean_words: 11, edits_applied: 1, dictionary_fixes: 0, auto_learned_terms: 0, vocabulary_replacements: 0, snippet_expansions: 0, activity_incomplete: false, activity_tracked_dictations: 1, text_dictations: 1 },
     words: { top: [{ word: 'hello', count: 1 }], unique_words: 9, longest_word: 'dictation', avg_word_length: 4.2 },
     contexts: p.contexts.slice(0, 1).map((c) => ({ ...c, words: 12, transcriptions: 1 })),
+    places: { top: [{ name: 'code', kind: 'app', words: 12, transcriptions: 1, speaking_ms: 6_000, prev_words: 0 }], count: 1, dictations: 1, unknown: 0, prev_comparable: false },
+    records: {
+      best_day: today ? { day: today.day, words: 12, duration_ms: 6_000 } : null,
+      longest: today ? { day: today.day, words: 12, duration_ms: 6_000 } : null,
+      fastest: null,
+    },
+    fillers: { top: [{ word: 'um', said: 1, removed: 1 }], said: 1, removed: 1 },
+    vocabulary: NO_DETAIL.vocabulary,
+    speed: {
+      measured: 1, median_ms: 1_340, p90_ms: 1_340, waits: [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+      models: [{ task: 'transcription', provider: 'groq', model: 'whisper-large-v3-turbo', dictations: 1, median_ms: 410, p90_ms: 410 }],
+      fallbacks: 0, cleanup_failures: 0, insert_failures: 0, smooth: 1,
+    },
   };
 }
 
@@ -69,7 +94,12 @@ function freshScenario(p: DevPayload): DevPayload {
   return {
     ...p,
     totals: { ...p.totals, words_prev_range: 0, best_wpm: 0, avg_wpm: 0 },
-    cleanup: { ...p.cleanup, activity_incomplete: true, activity_tracked_dictations: 0, text_dictations: 0 },
+    cleanup: { ...p.cleanup, raw_words: 0, clean_words: 0, edits_applied: 0, activity_incomplete: true, activity_tracked_dictations: 0, text_dictations: 0 },
+    words: { top: [], unique_words: 0, longest_word: null, avg_word_length: 0 },
+    // Daily totals outlive the text, the apps, and the logs.
+    ...NO_DETAIL,
+    records: p.records,
+    vocabulary: { ...p.vocabulary, used: [], suggestions: [] },
   };
 }
 
@@ -87,7 +117,7 @@ function extremeScenario(p: DevPayload): DevPayload {
       ...p.providers.map((row) => ({ ...row, calls: row.calls * k, audio_ms: row.audio_ms * k, input_chars: row.input_chars * k, output_chars: row.output_chars * k })),
       { model: 'some-provider/an-extremely-long-model-identifier-that-keeps-going-v9000-preview-instruct', provider: 'openrouter', task: 'cleanup', calls: 3, audio_ms: 0, input_chars: 900, output_chars: 800 },
     ],
-    cleanup: { ...p.cleanup, raw_words: words * 2, clean_words: words, edits_applied: 98_765_432, vocabulary_replacements: 1_234_567, snippet_expansions: 765_432 },
+    cleanup: { ...p.cleanup, raw_words: words, clean_words: Math.round(words / 2), edits_applied: 98_765_432, vocabulary_replacements: 1_234_567, snippet_expansions: 765_432 },
     words: {
       top: [
         { word: 'pneumonoultramicroscopicsilicovolcanoconiosis', count: 9_876_543 },
@@ -99,58 +129,68 @@ function extremeScenario(p: DevPayload): DevPayload {
       avg_word_length: 23.9,
     },
     contexts: p.contexts.map((c) => ({ ...c, words: c.words * k, transcriptions: c.transcriptions * k })),
+    places: {
+      ...p.places,
+      count: 214,
+      dictations: p.places.dictations * k,
+      top: p.places.top.map((place, i) => ({
+        ...place,
+        name: i === 1 ? 'an-extremely-long-subdomain-that-never-ends.documentation.internal.example-company.com' : place.name,
+        kind: i === 1 ? 'site' : place.kind,
+        words: place.words * k,
+        transcriptions: place.transcriptions * k,
+        speaking_ms: place.speaking_ms * k,
+        prev_words: i === 0 ? 3 : place.prev_words * k,
+      })),
+    },
+    records: {
+      best_day: p.records.best_day && { ...p.records.best_day, words: 18_452_310 },
+      longest: p.records.longest && { ...p.records.longest, words: 48_120, duration_ms: 19_400_000 },
+      fastest: p.records.fastest && { ...p.records.fastest, words: 999, duration_ms: 48_000 },
+    },
+    fillers: { said: 61_234_567, removed: 60_123_456, top: p.fillers.top.map((f) => ({ ...f, said: f.said * k, removed: f.removed * k })) },
+    vocabulary: {
+      terms: 12_480, added_in_range: 9_321,
+      used: p.vocabulary.used.map((u, i) => ({ ...u, text: i === 0 ? 'Donaudampfschifffahrtsgesellschaftskapitän and a very long phrase after it' : u.text, hits: u.hits * k })),
+      suggestions: p.vocabulary.suggestions.map((c, i) => (i === 0 ? { ...c, wrong: 'pneumonoultramicroscopic silico volcano coniosis again', correct: 'pneumonoultramicroscopicsilicovolcanoconiosis', seen: 48_211 } : c)),
+    },
+    speed: {
+      ...p.speed, measured: 2_000, median_ms: 38_400, p90_ms: 126_000,
+      waits: [0, 0, 0, 0, 0, 0, 1, 0, 2, 4, 1_993],
+      models: [...p.speed.models, { task: 'cleanup', provider: 'openrouter', model: 'some-provider/an-extremely-long-model-identifier-that-keeps-going-v9000-preview-instruct', dictations: 3, median_ms: 92_000, p90_ms: 640_000 }],
+      fallbacks: 1_204, cleanup_failures: 611, insert_failures: 143, smooth: 42,
+    },
   };
 }
 
 function baseInsights(days: number, contextId: number | null, contextIds: number[]) {
-  const span = days > 0 ? days : 120;
+  const YEAR = 365;
+  // Verenu was installed this many days ago, so part of the year has no history.
+  const HISTORY = 240;
+  const span = days > 0 ? days : HISTORY;
   const scale = contextId === null ? 1 : 1 / (1 + (contextId % 5));
   const noise = (n: number) =>
     ((Math.sin((n + (contextId ?? 0) * 7) * 12.9898) * 43758.5453) % 1 + 1) % 1;
 
   const today = new Date();
-  const daily = Array.from({ length: span }, (_, i) => {
-    const date = new Date(today);
-    date.setDate(today.getDate() - (span - 1 - i));
-    const weekend = date.getDay() === 0 || date.getDay() === 6;
-    const r = noise(i + 1);
-    const idle = r < (weekend ? 0.45 : 0.12);
-    const words = idle ? 0 : Math.round(400 + r * (weekend ? 1400 : 4200));
-    const transcriptions = words === 0 ? 0 : Math.max(1, Math.round(words / 95));
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return {
-      day: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
-      words,
-      transcriptions,
-      speaking_ms: Math.round((words / 145) * 60_000),
-    };
-  });
-  const streakStart = new Date(today);
-  streakStart.setDate(today.getDate() - 364);
-  const streakSpan = 365;
-  const streakDaily = Array.from({ length: streakSpan }, (_, i) => {
-    const date = new Date(today);
-    date.setTime(streakStart.getTime());
-    date.setDate(streakStart.getDate() + i);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const streakDaily = Array.from({ length: YEAR }, (_, i) => {
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (YEAR - 1 - i));
     const weekend = date.getDay() === 0 || date.getDay() === 6;
     const r = noise(i + 101);
-    const idle = r < (weekend ? 0.45 : 0.12);
-    const words = idle ? 0 : Math.round(400 + r * (weekend ? 1400 : 4200));
-    const transcriptions = words === 0 ? 0 : Math.max(1, Math.round(words / 95));
-    const pad = (n: number) => String(n).padStart(2, '0');
+    const last = i === YEAR - 1;
+    const idle = i < YEAR - HISTORY || (!last && r < (weekend ? 0.45 : 0.12));
+    const words = idle ? 0 : Math.round((400 + r * (weekend ? 1400 : 4200)) * scale);
     return {
       day: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
       words,
-      transcriptions,
-      speaking_ms: Math.round((words / 145) * 60_000),
+      transcriptions: words === 0 ? 0 : Math.max(1, Math.round(words / 95)),
+      // Nobody talks at one pace every day.
+      speaking_ms: Math.round((words / (134 + noise(i + 900) * 28)) * 60_000),
     };
   });
-
-  for (const d of daily) {
-    d.words = Math.round(d.words * scale);
-    d.transcriptions = d.words === 0 ? 0 : Math.max(1, Math.round(d.transcriptions * scale));
-    d.speaking_ms = Math.round(d.speaking_ms * scale);
-  }
+  // The same days as the year calendar, so every chart tells one story.
+  const daily = streakDaily.slice(-span).map((entry) => ({ ...entry }));
 
   const wordsInRange = daily.reduce((sum, d) => sum + d.words, 0);
   const transcriptions = daily.reduce((sum, d) => sum + d.transcriptions, 0);
@@ -188,11 +228,11 @@ function baseInsights(days: number, contextId: number | null, contextIds: number
     range_days: days,
     generated_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
     totals: {
-      total_words: contextId === null ? wordsInRange + 218_400 : wordsInRange,
+      total_words: streakDaily.reduce((sum, d) => sum + d.words, 0),
       total_transcriptions: transcriptions,
       total_speaking_ms: speakingMs,
       avg_words_per_transcription: transcriptions ? Math.round(wordsInRange / transcriptions) : 0,
-      avg_wpm: 148,
+      avg_wpm: speakingMs > 0 ? wordsInRange / (speakingMs / 60_000) : 0,
       best_wpm: 197,
       words_in_range: wordsInRange,
       words_prev_range: Math.round(wordsInRange * 0.91),
@@ -207,7 +247,7 @@ function baseInsights(days: number, contextId: number | null, contextIds: number
     },
     daily,
     streak_daily: streakDaily,
-    history_started_on: (streakDaily[Math.max(0, streakDaily.length - 240)]?.day ?? null) as string | null,
+    history_started_on: (streakDaily[Math.max(0, streakDaily.length - HISTORY)]?.day ?? null) as string | null,
     hourly,
     providers: [
       {
@@ -239,8 +279,8 @@ function baseInsights(days: number, contextId: number | null, contextIds: number
       },
     ],
     cleanup: {
-      raw_words: Math.round(wordsInRange * 1.08),
-      clean_words: wordsInRange,
+      raw_words: wordsInRange,
+      clean_words: Math.round(wordsInRange * 0.926),
       edits_applied: Math.round(wordsInRange * 0.031),
       dictionary_fixes: Math.round(wordsInRange * 0.009),
       auto_learned_terms: 24,
@@ -255,10 +295,10 @@ function baseInsights(days: number, contextId: number | null, contextIds: number
         { word: 'transcription', count: 412 },
         { word: 'component', count: 388 },
         { word: 'settings', count: 341 },
-        { word: 'basically', count: 297 },
+        { word: 'release', count: 297 },
         { word: 'pipeline', count: 264 },
         { word: 'window', count: 231 },
-        { word: 'actually', count: 210 },
+        { word: 'review', count: 210 },
         { word: 'clipboard', count: 188 },
         { word: 'dictation', count: 165 },
         { word: 'backend', count: 142 },
@@ -270,6 +310,110 @@ function baseInsights(days: number, contextId: number | null, contextIds: number
       avg_word_length: 4.7,
     } as { top: Array<{ word: string; count: number }>; unique_words: number; longest_word: string | null; avg_word_length: number },
     contexts: contextId === null ? splitByContext(wordsInRange, transcriptions, contextIds) : [],
+    ...devDetail(days, contextId, wordsInRange, transcriptions, speakingMs, streakDaily, contextIds),
+  };
+}
+
+function devDetail(
+  days: number,
+  contextId: number | null,
+  words: number,
+  dictations: number,
+  speakingMs: number,
+  yearDaily: Array<{ day: string; words: number; speaking_ms: number }>,
+  contextIds: number[],
+): DevDetail {
+  const part = (share: number) => Math.round(words * share);
+  // [name, kind, share of words, pace against the average, change since the previous period]
+  const spots: Array<[string, InsightsPlace['kind'], number, number, number]> = [
+    ['code', 'app', 0.31, 1.04, 1.22],
+    ['slack', 'app', 0.19, 1.12, 0.94],
+    ['mail.google.com', 'site', 0.14, 0.93, 1.41],
+    ['thunderbird', 'app', 0.09, 0.9, 0.71],
+    ['github.com', 'site', 0.08, 0.97, 1.08],
+    ['obsidian', 'app', 0.07, 0.86, 0],
+    ['discord', 'app', 0.05, 1.19, 0.88],
+    ['docs.google.com', 'site', 0.03, 0.88, 1.02],
+    ['zed', 'app', 0.02, 1.01, 0.4],
+    ['en.wikipedia.org', 'site', 0.01, 0.92, 1.6],
+  ];
+  const places: InsightsPlaces = {
+    top: spots.map(([name, kind, share, pace, change]) => ({
+      name,
+      kind,
+      words: part(share),
+      transcriptions: Math.max(1, Math.round(dictations * share)),
+      speaking_ms: Math.round((speakingMs * share) / pace),
+      prev_words: days === 0 || change === 0 ? 0 : Math.round(part(share) / change),
+    })),
+    count: spots.length,
+    dictations,
+    unknown: 0,
+    prev_comparable: days !== 0,
+  };
+  const best = yearDaily.reduce((top, day) => (day.words > top.words ? day : top));
+  const records: InsightsRecords = {
+    best_day: { day: best.day, words: best.words, duration_ms: best.speaking_ms },
+    longest: { day: yearDaily[yearDaily.length - 41].day, words: 1_286, duration_ms: 534_000 },
+    fastest: { day: yearDaily[yearDaily.length - 12].day, words: 74, duration_ms: 21_900 },
+  };
+  const per = (rate: number) => Math.round((words / 1000) * rate);
+  const heard: Array<[string, number, number]> = [
+    ['um', 4.1, 1], ['uh', 2.4, 1], ['ah', 0.9, 0.88], ['hmm', 0.5, 1], ['er', 0.3, 1],
+  ];
+  const top = heard
+    .map(([word, rate, removed]) => ({ word, said: per(rate), removed: Math.round(per(rate) * removed) }))
+    .sort((a, b) => b.removed - a.removed);
+  const everywhere = contextIds[0] ?? 1;
+  const vocabulary: InsightsVocabulary = {
+    terms: contextId === null ? 86 : 23,
+    added_in_range: days === 7 ? 3 : 14,
+    used: contextId === null ? [
+      { kind: 'dictionary', text: 'Verenu', hits: per(0.9) },
+      { kind: 'dictionary', text: 'PostgreSQL', hits: per(0.6) },
+      { kind: 'snippet', text: 'meeting link', hits: per(0.4) },
+      { kind: 'dictionary', text: 'Hyprland', hits: per(0.3) },
+      { kind: 'dictionary', text: 'kubectl', hits: per(0.2) },
+      { kind: 'snippet', text: 'my address', hits: per(0.1) },
+    ] : [],
+    suggestions: [
+      { context_id: contextId ?? everywhere, wrong: 'cooper netties', correct: 'Kubernetes', seen: 6 },
+      { context_id: contextId ?? everywhere, wrong: 'type script', correct: 'TypeScript', seen: 4 },
+      { context_id: contextId ?? everywhere, wrong: 'fig ma', correct: 'Figma', seen: 2 },
+    ],
+  };
+  const measured = Math.min(2_000, dictations);
+  const shape = [0.02, 0.21, 0.34, 0.2, 0.1, 0.05, 0.03, 0.02, 0.01, 0.01];
+  const waits = shape.map((share) => Math.round(measured * share));
+  waits.push(Math.max(0, measured - waits.reduce((sum, n) => sum + n, 0)));
+  const fallbacks = Math.round(measured * 0.014);
+  const cleanupFailures = Math.round(measured * 0.008);
+  const insertFailures = Math.round(measured * 0.003);
+  const speed: InsightsSpeed = {
+    measured,
+    median_ms: 1_380,
+    p90_ms: 2_610,
+    waits,
+    models: [
+      { task: 'transcription', provider: 'groq', model: 'whisper-large-v3-turbo', dictations: measured, median_ms: 420, p90_ms: 890 },
+      { task: 'cleanup', provider: 'groq', model: 'qwen/qwen3.8-27b', dictations: Math.round(measured * 0.86), median_ms: 610, p90_ms: 1_240 },
+      { task: 'cleanup', provider: 'google', model: 'gemini-3.5-flash-lite', dictations: Math.round(measured * 0.14), median_ms: 980, p90_ms: 1_910 },
+    ],
+    fallbacks,
+    cleanup_failures: cleanupFailures,
+    insert_failures: insertFailures,
+    smooth: measured - fallbacks - cleanupFailures - insertFailures,
+  };
+  return {
+    places,
+    records,
+    fillers: {
+      top,
+      said: top.reduce((sum, f) => sum + f.said, 0),
+      removed: top.reduce((sum, f) => sum + f.removed, 0),
+    },
+    vocabulary,
+    speed,
   };
 }
 

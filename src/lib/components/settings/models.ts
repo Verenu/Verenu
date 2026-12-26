@@ -178,6 +178,11 @@ export function migrateDeprecatedCleanupModel(provider: ProviderId, model: strin
   return model;
 }
 
+export function migrateSpeechModelId(id: string): string {
+  const parsed = splitModelId(id);
+  return parsed?.provider === 'google' ? modelId('google', migrateDeprecatedGoogleModel(parsed.model)) : id;
+}
+
 export function migrateCleanupModelId(id: string): string {
   const parsed = splitModelId(id);
   return parsed ? modelId(parsed.provider, migrateDeprecatedCleanupModel(parsed.provider, parsed.model)) : id;
@@ -228,7 +233,7 @@ export function mergeProviderModelMap(raw: unknown): ProviderModelMap {
 }
 
 export function taskLabel(type: TaskType): string {
-  return type === 'transcription' ? 'Transcription' : 'Clean-up';
+  return type === 'transcription' ? 'Transcription' : 'Cleanup';
 }
 
 export function providerDisplayLabel(provider: ProviderId): string {

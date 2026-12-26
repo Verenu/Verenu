@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Callout from '../Callout.svelte';
+  import Row from '../Row.svelte';
   import Toggle from '../Toggle.svelte';
   import IntegrationConfirmDialog from '../settings/IntegrationConfirmDialog.svelte';
   import { invoke } from '../../tauri';
@@ -79,37 +80,31 @@
   });
 </script>
 
-<section class="archive" aria-label="Dictation archive" data-setting-target="developer-dictation-archive">
-  <div class="setting-row">
-    <div>
-      <div class="label">Keep every dictation</div>
-      <div class="desc">
-        Records the transcript, the exact cleanup prompt and messages, model, settings, app, output, timings, and errors, including dictations that fail or are cancelled while processing.
-        <strong>It ignores History retention{retention === 'Forever' ? '' : ` (${retention})`}: records stay until you delete them.</strong>
-        They stay on this device and are left out of sync, backups, analytics, and diagnostics. API keys are never recorded. Backups you make of the whole computer can still copy them.
-      </div>
-    </div>
-    <Toggle checked={enabled} onchange={(value) => void setEnabled(value)} disabled={!!busy} label="Keep every dictation" />
+<section class="ui-group archive" aria-label="Dictation archive" data-setting-target="developer-dictation-archive">
+  <div class="ui-group-head"><h2 class="ui-group-title">Dictation archive</h2></div>
+  <div class="ui-card">
+    <Row label="Keep every dictation">
+      <Toggle checked={enabled} onchange={(value) => void setEnabled(value)} disabled={!!busy} label="Keep every dictation" />
+      {#snippet below()}
+        <p class="about">Records the transcript, the exact cleanup prompt, settings, result, timing, and errors, also for dictations that fail. <strong>It ignores History retention{retention === 'Forever' ? '' : ` (${retention})`}: records stay until you delete them.</strong></p>
+        <p class="about">Everything stays on this device and is left out of sync, backups, analytics, and diagnostics. API keys are never recorded. Backups of the whole computer can still copy it.</p>
+      {/snippet}
+    </Row>
+    <Row label="Keep the audio too" description="Saves your voice as well, about 2 MB per minute.{enabled ? '' : ' Turn on Keep every dictation first.'}">
+      <Toggle checked={enabled && audio} onchange={(value) => void setAudio(value)} disabled={!enabled || !!busy} label="Keep the audio too" />
+    </Row>
+    <Row label="Archive on this device">
+      {#snippet below()}
+        <p class="about" aria-live="polite">{archiveSummary(status)}</p>
+        <div class="actions">
+          <button type="button" class="btn-ghost btn-compact" disabled={!!busy || !enabled} onclick={() => void importHistory()}>{busy === 'import' ? 'Importing' : 'Import history'}</button>
+          <button type="button" class="btn-ghost btn-compact" disabled={!!busy || !status?.records} onclick={() => void exportArchive()}>{busy === 'export' ? 'Exporting' : 'Export'}</button>
+          <button type="button" bind:this={deleteButton} class="btn-danger btn-compact" disabled={!!busy || !status?.records} onclick={() => (confirmDelete = true)}>Delete</button>
+        </div>
+      {/snippet}
+    </Row>
   </div>
-  <div class="setting-row">
-    <div>
-      <div class="label">Keep the audio too</div>
-      <div class="desc">Saves your voice as well, at about 2 MB per minute. {enabled ? '' : 'Turn on Keep every dictation first.'}</div>
-    </div>
-    <Toggle checked={enabled && audio} onchange={(value) => void setAudio(value)} disabled={!enabled || !!busy} label="Keep the audio too" />
-  </div>
-  <div class="setting-row usage">
-    <div>
-      <div class="label">Archive on this device</div>
-      <div class="desc" aria-live="polite">{archiveSummary(status)}</div>
-    </div>
-    <div class="actions">
-      <button class="btn-ghost btn-compact" disabled={!!busy || !enabled} onclick={() => void importHistory()}>{busy === 'import' ? 'Importing' : 'Import history'}</button>
-      <button class="btn-ghost btn-compact" disabled={!!busy || !status?.records} onclick={() => void exportArchive()}>{busy === 'export' ? 'Exporting' : 'Export'}</button>
-      <button bind:this={deleteButton} class="btn-danger btn-compact" disabled={!!busy || !status?.records} onclick={() => (confirmDelete = true)}>Delete</button>
-    </div>
-  </div>
-  {#if message}<p class="msg" role="status">{message}</p>{/if}
+  {#if message}<p class="message" role="status">{message}</p>{/if}
   {#if failure}<Callout severity="error" title="That did not work" compact>{failure}</Callout>{/if}
   {#if status?.last_error}<Callout severity="warning" title="A dictation is missing from the archive" compact>{status.last_error}</Callout>{/if}
 </section>
@@ -127,12 +122,9 @@
 {/if}
 
 <style>
-  .desc strong { font-weight:600; color:var(--ink); }
-  .actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
-  .msg { margin:12px 0 0; font-size:12px; color:var(--ink-mute); overflow-wrap:anywhere; }
-  .archive :global(.callout) { margin-top:12px; }
-  @media (max-width: 760px) {
-    .usage { flex-direction:column; align-items:stretch; }
-    .actions { justify-content:flex-start; }
-  }
+  .about { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; margin: 0 0 6px; max-width: 72ch; }
+  .about strong { color: var(--ink-strong); font-weight: 600; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 4px; }
+  .message { color: var(--ink-mute); font-size: var(--fs-small); margin: 10px 2px 0; overflow-wrap: anywhere; }
+  .archive :global(.callout) { margin-top: 12px; }
 </style>

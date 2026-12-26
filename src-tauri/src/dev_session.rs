@@ -337,6 +337,7 @@ impl Bridge {
             (name.starts_with("verenu:")
                 || name.starts_with("local-stt-")
                 || name.starts_with("local-llm-")
+                || name == "audio-level"
                 || name == "open-flow:open-settings-section")
                 && name.len() < 100,
             "Unsupported event name"
@@ -575,6 +576,7 @@ fn allowed(command: &str) -> bool {
             | "start_setup_try_recording"
             | "stop_and_transcribe_input"
             | "stop_setup_try_recording"
+            | "discard_setup_try_recording"
             | "stop_recording"
     )
 }
@@ -645,7 +647,10 @@ async fn invoke(State(bridge): State<Bridge>, Json(mut command): Json<Command>) 
     );
     let stops_mic = matches!(
         command.command.as_str(),
-        "stop_setup_try_recording" | "stop_and_transcribe_input" | "stop_recording"
+        "stop_setup_try_recording"
+            | "discard_setup_try_recording"
+            | "stop_and_transcribe_input"
+            | "stop_recording"
     );
     if starts_mic || stops_mic {
         if !bridge.host_mic {

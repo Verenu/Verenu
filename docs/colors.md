@@ -6,51 +6,58 @@ Verenu uses neutral gray surfaces and text with restrained accent color usage. L
 
 | Token | Light | Dark | Usage |
 |---|---:|---:|---|
-| `--sidebar-bg` | `#fbfbf9` | `#10100f` | Sidebar and navigation rail |
-| `--paper` | `#fcfcfa` | `#161514` | Main page background |
-| `--paper-2` | `#f5f4f2` | `#1d1b1a` | Secondary surfaces |
-| `--paper-3` | `#e6e4e0` | `#292726` | Tertiary and active surfaces |
-| `--bg-elev` | `#fffffe` | `#1c1b1a` | Elevated cards and menus |
+| `--sidebar-bg` | `#f4f3f1` | `#0f0e0d` | Sidebar and navigation rail |
+| `--paper` | `#fbfaf9` | `#151413` | Main page background |
+| `--paper-2` | `#f5f4f2` | `#1d1c1b` | Quiet fills: badges, icon tiles, notes |
+| `--paper-3` | `#eae8e6` | `#292726` | Tracks behind segmented controls and meters |
+| `--card` | `#ffffff` | between paper and elevated | Cards, inputs, secondary buttons |
+| `--bg-elev` | `#ffffff` | `#1e1d1c` | Menus, dialogs, and popovers |
+| `--control-hover` / `--control-active` | `#ecebe8` / `#e3e1de` | `#232221` / `#2c2a29` | Hovered and selected rows |
 
-The sidebar and page colors intentionally differ by only a few RGB points. The divider supplies structure without turning settings into a collection of cards.
+The sidebar is visibly darker than the page in both themes, so the page reads as the lit surface.
 
 ## Text and lines
 
 | Token | Light | Dark | Usage |
 |---|---:|---:|---|
-| `--ink` | `#111110` | `#f5f4f0` | Primary text |
-| `--ink-strong` | `#252424` | `#fbfaf6` | Strong labels |
-| `--ink-soft` | `#4a4947` | `#d2cfc8` | Secondary text |
-| `--ink-mute` | `#757471` | `#9c9993` | Descriptions and inactive items |
-| `--ink-faint` | `#9b9a96` | `#706d69` | Low-priority text |
-| `--line` | `#e3e2e0` | `#2b2928` | Standard divider |
-| `--line-soft` | `#ededea` | `#242321` | Subtle divider |
-| `--line-strong` | `#d3d2cf` | `#3d3a38` | Strong border |
+| `--ink` | `#141312` | `#f4f3f0` | Titles and figures |
+| `--ink-strong` | `#232120` | `#fbfbf9` | Labels |
+| `--ink-soft` | `#413f3d` | `#cecbc8` | Body text |
+| `--ink-mute` | `#6b6966` | `#9c9995` | Descriptions. The lightest color allowed for text someone must read. |
+| `--ink-faint` | `#83817d` | `#807d79` | Placeholders and decorative icons |
+| `--line` | `#e6e4e2` | `#2b2928` | Card edges and dividers |
+| `--line-soft` | `#efedeb` | `#222220` | Dividers inside a card |
+| `--line-strong` | `#d4d2cf` | `#3c3a38` | Edges of controls |
 
 ## Accent
 
-Black in light mode and white in dark mode are the default accents, used sparingly for primary actions, selection indicators, focus rings, and status details. Users can replace them in **Settings -> Appearance**. A custom color updates the semantic accent tokens and the full accent scale in both themes, while the neutral surfaces stay unchanged.
+Ink is the default accent: black in light mode, white in dark mode. Users can replace it in **Settings -> Appearance**. Custom accents are stored as a six-digit hex color, and the app derives readable soft, ink, and foreground variants. Exact `#000000` and `#FFFFFF` picks are treated as adaptive defaults and stored as unset.
 
-| Token | Light default | Usage |
-|---|---:|---|
-| `--accent` | `#000000` | Primary accent |
-| `--accent-ink` | `#000000` | Accent text |
-| `--accent-soft` | `#ededeb` | Soft accent background |
-| `--accent-theme-default` | `#000000` | Stable Default swatch (not overridden by custom accents) |
-| `--hero-accent` | `#ffffff` | Home hotkey tile accent on its always-dark surface |
+| Token | Usage |
+|---|---|
+| `--accent`, `--accent-ink`, `--accent-soft`, `--on-accent` | Toggles, selection |
+| `--focus` | Focus outlines. The accent, moved toward the text color when it is too pale or too dark to see |
+| `--accent-theme-default` | Stable Default swatch (not overridden by custom accents) |
+| `--hero-accent` | Accent on an always-dark surface |
 
-Custom accents are stored as a six-digit hex color. The app derives readable soft, ink, and foreground variants against the active light or dark theme. Resetting the picker removes the override and restores the neutral theme-specific defaults. Exact `#000000` / `#FFFFFF` picks are treated as adaptive defaults and stored as unset.
+## Voice
+
+`--voice` (`#3a62d8` light, `#8fa9ff` dark) and `--voice-soft` mark things that are live or measured: recording, progress, and the emphasized series in a chart. They are not for buttons, links, or selection. When someone picks an accent or a theme with one, `--voice` follows it, so a page never shows two competing hues. It is adjusted per theme until it reads clearly on that theme's cards, and a theme without an accent keeps the standard blue.
+
+## Status
+
+`--success`, `--warning`, and `--danger` each have a `-bg` and a `-line` pair. Always pair a status color with a word or an icon.
 
 ## Typography
 
-- Serif: Fraunces
-- Sans: Inter Tight
-- Mono: JetBrains Mono
+- Sans: Inter, with optical sizing, so titles use its display cut
+- Mono: JetBrains Mono, for keys, ids, and code only
+- Serif: Fraunces, for the Verenu wordmark only
 
 ## Design principles
 
 1. Neutral near-white and charcoal surfaces create structure without reading as cream, beige, orange, or brown.
 2. Accent color is reserved for important actions and feedback.
 3. Text size, weight, and muted color establish hierarchy before borders do.
-4. Sidebar and content surfaces remain subtly distinct in both themes.
+4. Sidebar and content surfaces are clearly distinct in both themes.
 5. Semantic tokens are the source of truth for component colors.

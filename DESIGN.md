@@ -14,23 +14,92 @@ This is the source of truth for shared frontend controls. Use it before adding o
 | [`src/lib/components/Callout.svelte`](src/lib/components/Callout.svelte) | The shared warning surface for provider, key, quota, outage, and model-readiness messages. |
 | [`src/lib/components/Disclosure.svelte`](src/lib/components/Disclosure.svelte) | The animated "show more" trigger and region. Use it instead of a native `<details>`. |
 | [`src/lib/components/RollingNumber.svelte`](src/lib/components/RollingNumber.svelte) | A numeric readout whose digits roll when the value changes, for sliders and counters. |
+| [`PageHeader`](src/lib/components/PageHeader.svelte), [`Group`](src/lib/components/Group.svelte), [`Row`](src/lib/components/Row.svelte) | Every page's title block, titled cards, and label-plus-control rows. |
+| [`Segmented`](src/lib/components/Segmented.svelte), [`Tabs`](src/lib/components/Tabs.svelte) | Two to four short choices, and switching views inside a page. |
+| [`Dialog`](src/lib/components/Dialog.svelte) | Every modal: focus trap, Escape, backdrop, phone bottom sheet. |
+| [`InfoTip`](src/lib/components/InfoTip.svelte), [`EmptyState`](src/lib/components/EmptyState.svelte), [`Icon`](src/lib/components/Icon.svelte) | Help on demand, empty lists, and icons from `src/lib/icons.ts`. |
 | [`docs/colors.md`](docs/colors.md) | Palette and typography reference. |
 
 Do not define `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.ui-dropdown-*`, or their basic interactive states inside a Svelte component. Add a semantic modifier only for layout or content that the primitive cannot know, such as a menu width or text truncation.
 
+## The look in one page
+
+- **Surfaces.** The sidebar is the darkest plane, the page is lit, cards sit on the page with a 1px `--line` edge and almost no shadow. Do not nest a card in a card; divide with `--line-soft`.
+- **Type.** Use the steps in `theme.css`: `--fs-caption` 11.5, `--fs-small` 12.5, `--fs-body` 13.5, `--fs-lead` 15, `--fs-heading` 17, `--fs-title` 24, `--fs-display` 32. Nothing is smaller than 11.5px. Weights are 400, 500, 600. Leave letter spacing alone below 17px. Figures use `ui-num`.
+- **Space.** `--s-1` to `--s-10` on a 4px grid. Rows are at least 52px tall, groups are 28px apart, a page header is followed by 24px.
+- **Corners.** `--r-xs` 6 for chips and menu options, `--r-sm` 8 for controls, `--r-md` 12 for cards, `--r-lg` 16 for dialogs. Inner corners are concentric.
+- **Color.** Ink does the work. `--voice` is only for live and measured things. Status colors always come with a word or icon. Never write a hex value in a component; custom and Omarchy themes replace the tokens.
+- **Copy.** A label, then at most one short sentence. Anything longer goes in `help` on a `Row`, which shows an info button. Delete text that repeats the label.
+- **Motion.** Things respond on press, move a few pixels, and settle in under 260ms. Animate only `transform` and `opacity`. No blur, backdrop filters, or animated shadows: WebKitGTK repaints them in software. Exits are faster than entrances. `--ui-ease-spring` is for thumbs, checks, and the pill. Under reduced motion, movement becomes a short fade.
+
+```svelte
+<PageHeader title="Sync" />
+<Group title="Devices">
+  <Row label="Mute my other devices while I dictate">
+    <Toggle checked={muting} label="Mute my other devices while I dictate" onchange={save} />
+  </Row>
+</Group>
+```
+
+## Show less
+
+A page opens with one answer and a few controls. Everything else is one click away. Check each page against these before you check its colors.
+
+- **A row is a label and a control.** No caption by default. Write one only when leaving it out could cost someone money, privacy, or data, or when it shows a live value, a state, or an error. If a label needs a caption to be understood, fix the label.
+- **No page or section descriptions.** The title and the content say it.
+- **Fold what most people never touch.** Use `SettingsFold` in Settings and `Disclosure` elsewhere. Open the fold by itself when something inside it needs attention or search points at it.
+- **An info icon is for a fact people look up,** such as what analytics includes. At most two or three on a page.
+- **Show one number once.** A figure worth a card is worth the top of the page. The rest belongs on a detail screen.
+- **Do not link to what the sidebar already shows.**
+- **Say an inherited value in lighter text,** such as "Medium (default)". Pass it to `CompactSelect` as `display`. "Default" alone hides the answer.
+- **Report a failed action in a message over the page** with `verenu:error`, so nothing on it moves. An inline callout is for a page that could not load. A message with Undo goes to the same place: `use:portal` with `.notices`, for about 8 seconds.
+- **Put a form error under its field.** At the bottom of a dialog it points at the wrong thing.
+- **If it looks like a row, all of it is clickable.** A row that opens or goes somewhere is one button, not a label beside a small chevron.
+- **Never highlight a suggestion nobody asked for.** A search list highlights an option only after typing or an arrow key, so Enter cannot add something by surprise.
+- **Say what does not apply beside the heading,** such as "Not used while cleanup is off". A banner that appears above a list moves the list out from under the pointer.
+- **Keep the keyboard's place.** When an action removes the button that was pressed, move focus to the next one like it.
+
+## Speed limits
+
+Measured in WebKitGTK, where these caused the click lag people noticed.
+
+- Do not put a `box-shadow`, a `filter`, or a rounded `border` on anything that repeats more than about 30 times on a page. Use a background, or `outline` with `outline-offset: -1px`. Draw a grid of hundreds of squares as one SVG path per shade.
+- Cards get a 1px border or `--shadow-card`. The large shadows are for the one open popover or dialog.
+- One page is mounted at a time. A leaving page does not animate, and at most about 12 elements animate at once.
+- An open window that nobody is using repaints zero times a second: no looping animations and no ticking counters.
+- A page paints before its data arrives, and no command it waits for takes more than about 50 ms.
+
+## Charts
+
+Insights sets the pattern. The title of a chart says what it shows ("You talk most around 2 PM"). The series that matters uses `--voice` and the rest use neutrals. Every chart has a readable axis or labels, a tooltip that also works from the keyboard, and a sensible picture with one day of data. A figure that is an estimate says so in one short line.
+
 ## Page layout
 
-Home, Insights, Style, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title and one line of description on the left and, where it has usage figures, a number-over-label readout on the right. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
+Home, Insights, Style, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title on the left and at most one control or readout on the right. The content follows without a description. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
 
-### Providers and Models
+### Models & providers
 
-Providers is two groups: a single card of connected rows, then a grid of tiles for built-in providers that have no key yet. A row states capability in words with `ProviderCaps` (pass `iconOnly` only beside a visible label) and usage with `providerUse` and `usageLabel` from `providerUsage.ts`. Do not add another button named "Add provider" to the page; a tile is named for its provider.
+One page, id `models`. The old Providers id, `keys`, still opens it, so keep that alias for saved links and setup. The order answers four questions: does it work, what can run dictation, what happens when that stops, and how do I choose exact models.
 
-Models leads with the dictation flow: the Transcription and Clean-up `ModelTaskTile`s in step order with a connector between them, and "Advanced models" directly below because it unlocks their buttons. Setups follow as `ModelPresetPicker layout="cards"`; setup onboarding keeps the default `rows` layout. In `cards`, a preset's details panel spans the row under its group.
+- **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. When speech and cleanup go to different services, or an undo is on offer, one sentence from `dictationRoute` says where the voice and the text go and what that costs. With one service for both, its row says "In use" and the sentence stays away. It reads both steps, so never write "stays on this computer" by hand.
+- **Rows, not cards.** Every choice is a `ServiceRow` with a name, a short price, and its state. Where the voice goes is in the open row. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
+- **Plain words.** Say service, backup, speech, and cleanup. "API key" appears once, in `ServiceConnect`, beside its explanation. Model names appear only when a size is in use and inside More options.
+- **More options.** Exact models, one row for speech and one for cleanup, their backups in order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`.
+
+### Dictation pill
+
+One capsule covers every state. Its twelve strokes are the only ink: they are voice bars, spokes while transcribing, a ring while cleaning up, a ring that closes stroke by stroke while an on-device model loads, and a check, sign, or line at the end. A new state is a new arrangement of the same strokes in `src/lib/pill/glyphs.ts`, not a new component.
+
+- Positions belong in `layout.ts`, which is pure and tested for overlap on every edge. Do not place anything from CSS.
+- Everything that moves is a spring in `engine.ts`, so any state can interrupt any other. Do not add CSS transitions to the capsule, its words, or its position.
+- Show words only when they say something the strokes cannot: news, trouble, or a choice. A normal dictation shows none after the first ten.
+- The loading ring is paced by how long that kind of model took last time (`loadTimes.ts`), and it always stops short of closing. Only the backend's ready signal closes it, so it never claims a model is ready early. A load that was quick last time gets no words unless it runs long.
+- Buttons never move while they can be pressed.
+- Colors come from the `--pill-*` tokens, plus `--voice` while speech is heard and `--danger` or `--warning` with a sign and words.
 
 ### Appearance
 
-Appearance is its own Settings section. It opens with a live preview drawn from the active theme tokens, then shows mode, accent, themes, and interface font. Mode, theme, and font choices are `look-card` picture cards: the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. General keeps a compact System, Light, and Dark switch that links to the full page.
+Appearance is its own Settings section. It shows mode, pill position, accent, interface font, and one row of themes with the rest behind "Show all themes". A choice applies to the whole window at once, so there is no separate preview. A mode is a small picture of the app and a theme is a swatch of its own colors. On both, the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. General keeps a compact System, Light, and Dark switch.
 
 ## Standard controls
 
@@ -53,8 +122,9 @@ Appearance is its own Settings section. It opens with a live preview drawn from 
 | Variant | Use for | Shared behavior |
 | --- | --- | --- |
 | `btn-primary` | The main action in a local context, such as Save, Add, or Confirm. | Ink surface, strong contrast, hover, disabled state, focus ring. |
-| `btn-ghost` | Secondary actions, utilities, external links, and dismiss actions. | Transparent surface, bordered hover state, disabled state, focus ring. |
+| `btn-ghost` | Secondary actions, utilities, external links, and dismiss actions. | Card surface with a visible edge, disabled state, focus ring. |
 | `btn-danger` | Confirmed destructive actions only. | Warning surface, filled destructive hover, disabled state, focus ring. |
+| `btn-quiet` | The lowest-emphasis action beside other buttons, such as Reset. | No edge until hover. |
 | `btn-compact` | A space-constrained button that still has a complete label. | Reduces height, padding, and type size. It is a size modifier, not a visual variant. |
 
 Do not use a standard button for navigation rows, selection cards, tabs, microphone recording, or the dictation pill. Those controls communicate different states and are intentionally specialized.
@@ -72,7 +142,7 @@ For a plain single-choice select, use [`CompactSelect.svelte`](src/lib/component
 />
 ```
 
-`CompactSelect` also accepts a per-option `description`, a fixed trigger `width` (use it where the label changes with the value, so neighboring text never moves), `menuMinWidth`, and a `menuId`.
+`CompactSelect` also accepts a per-option `description`, a fixed trigger `width` (use it where the label changes with the value, so neighboring text never moves), `menuMinWidth`, and a `menuId`. Pass `second` for one more choice under its own heading in the same menu, as the Insights period menu does for the context group. Show that choice next to the page title while it is active, since the button keeps showing the first one.
 
 When a dropdown needs more than a label per option (icons, search, descriptions), compose it from the structural classes with the same anatomy: `ui-dropdown-trigger ui-dropdown-trigger--compact` on the trigger, `ui-dropdown-menu ui-dropdown-menu--padded` on the menu, and the same fly transition. This centralizes visual treatment while allowing each feature to retain typed values, option descriptions, width constraints, and keyboard behavior.
 
@@ -144,12 +214,15 @@ Every warning, error, or notice about a provider, API key, quota, outage, or mod
 
 | Token or helper | Value | Use |
 | --- | --- | --- |
-| `--ui-duration-fast` | `150ms` | Hover, focus, chevron rotation, button feedback. |
-| `--ui-duration-base` | `220ms` | A shared CSS duration reserved for more deliberate control transitions. |
+| `--ui-duration-press` | `90ms` | Press feedback. |
+| `--ui-duration-fast` | `140ms` | Hover, focus, chevron rotation. |
+| `--ui-duration-base` | `200ms` | Thumbs, tabs, and other control movement. |
+| `--ui-duration-panel` | `260ms` | Panels and sheets. |
 | `--ui-ease-out` | `cubic-bezier(0.22, 1, 0.36, 1)` | CSS control transitions. |
-| `MOTION_MS.fast` | `150` | Short Svelte transitions. |
-| `MOTION_MS.base` | `220` | Standard Svelte transitions. |
-| `MOTION_MS.panel` | `280` | Menu and panel entrance transitions. |
+| `--ui-ease-spring` | `cubic-bezier(0.34, 1.4, 0.64, 1)` | A small overshoot for thumbs, checks, and the pill. |
+| `MOTION_MS.fast` | `140` | Short Svelte transitions. |
+| `MOTION_MS.base` | `200` | Standard Svelte transitions. |
+| `MOTION_MS.panel` | `260` | Menu and panel entrance transitions. |
 
 Shared controls must use opacity, color, border, or transform for motion. Do not animate layout properties in CSS. `src/lib/motion.ts` scales transition duration and distance for users who prefer reduced motion; `src/ui.css` shortens its CSS durations to match.
 
@@ -168,7 +241,7 @@ Audit performed 2026-08-05. The app contains 172 `<button>` elements, two visual
 | Inspector actions | `btn-insp-edit`, `btn-insp-delete`, `mapping-delete-btn`, `remove-dot` | Destructive or contextual row actions. Keep feature-local confirmation state. |
 | Modal controls | `modal-backdrop`, `icon-btn`, `prompt-modal-close`, `prompt-btn`, `prompt-btn-ghost`, `snippet-nudge` | Modal mechanics and layout vary. Reuse standard action variants for modal footer actions. |
 | Form and settings utilities | `appearance-option`, `look-card`, `accent-swatch`, `quick-btn`, `badge key-badge keybind-btn`, `cleanup-off-link`, `language-btn`, `mic-btn`, `models-dropdown-btn`, `notification-test-dropdown-button`, `simulation-provider-button`, `profile-drop-btn`, `cleanup-drop-btn` | Dropdown triggers use the global anatomy. The accent swatches and Appearance picture cards are semantic selection controls. Other controls remain semantic. |
-| Setup flow | `btn-skip`, `btn-open`, `btn-got-key`, `show-btn`, `help-btn`, `tryit-reset`, `lang-clear` | Setup flow has deliberate pacing and spatial constraints. Do not swap in a primary button without checking the flow. |
+| Setup flow | `main`, `later`, `speak` on shared button variants; the keys drawn by `stage/Keys.svelte` | One page in `src/lib/views/Setup.svelte`. Its rules size every screen's heading, text, and buttons, so screens in `src/lib/setup/scenes/` add no button styles. Each screen has one `data-primary` button, which Enter presses. Screens rise in reading order through the `setup-rise` rules there, so scenes add no entrance animations. The first choices use the shared `Row`, `Segmented`, and `CompactSelect`. |
 | Downloads and providers | `card-btn`, `accent`, `ghost`, `show-more-btn`, `custom-add-btn`, `custom-toggle-btn`, `simple-name`, `model-name`, `add-fallback-btn`, `preset-action-btn`, `prompt-edit-btn` | Feature-specific actions. Reassess only after three matching uses emerge. |
 | Permissions and system actions | `perm-action`, `permission-details-toggle`, `permission-refresh-btn`, `btn-repair`, `version-tap`, `desc` | System and permission states need their own semantics and feedback. |
 | History and feedback | `copy-btn`, `copy-logs-btn`, `retry-btn`, `load-warning-retry`, `load-older-btn`, `clear-btn`, `sort-pill`, `status-link`, `update-btn`, `update-dismiss`, `toast-close` | Feedback and one-off recovery actions. Prefer `btn-ghost` if a new use has no unique feedback state. |

@@ -226,7 +226,7 @@
       key = '';
       await onchange();
       closeDrawer();
-      onnotice('Provider saved. Choose its models in Models.');
+      onnotice('Provider saved. Choose Use in the list to dictate with it.');
     } catch (e) {
       error = formatIpcError(e, 'Could not save this provider');
     } finally { busy = false; }
@@ -303,7 +303,7 @@
       </div>
       <div class="cap" class:on={editing.supports_cleanup}>
         <ProviderCaps cleanup iconOnly />
-        <span class="cap-title">Clean-up</span>
+        <span class="cap-title">Cleanup</span>
         <Toggle checked={editing.supports_cleanup} disabled={editing.protocol === 'anthropic' || busy} label="Enable custom cleanup" onchange={v => setCapability('cleanup', v)} />
       </div>
     </div>
@@ -456,7 +456,7 @@
   .head-left .drawer-close { margin-left: -8px; }
   .drawer-close:hover:not(:disabled) { background: var(--control-hover); color: var(--ink); }
   .drawer-close:active:not(:disabled) { transform: scale(0.92); }
-  .drawer-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .drawer-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; overscroll-behavior: contain; }
   .views { display: grid; min-height: 100%; }
   .views > :global(*) { grid-area: 1 / 1; min-width: 0; }
@@ -479,12 +479,12 @@
   .card { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; box-sizing: border-box; text-align: left; padding: 9px 12px; border: 0; background: transparent; color: var(--ink); cursor: pointer; min-width: 0; font: inherit; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   .card:hover { background: var(--control-hover); }
   .card:active { background: var(--control-active); }
-  .card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 12px; }
+  .card:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 12px; }
   .card-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .disclosure { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 6px; padding: 10px 2px; border: 0; background: none; color: var(--ink-soft); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
   .disclosure:hover { color: var(--ink); }
   .disclosure span:last-child { margin-left: auto; font-weight: 400; color: var(--ink-mute); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-  .disclosure:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
   .disclosed { display: grid; gap: 10px; }
   .no-match { display: grid; justify-items: start; gap: 8px; padding: 6px 2px; font-size: 12px; color: var(--ink-soft); }
   .no-match p { margin: 0; overflow-wrap: anywhere; }

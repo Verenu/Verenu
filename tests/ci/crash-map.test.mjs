@@ -53,8 +53,8 @@ test('the built interface ships a crash map that finds real source lines, and no
     assert.deepEqual(Object.keys(map), ['files', 'chunks']);
 
     // A string that is in exactly one source line must map back to that line.
-    const marker = 'Could not save your API key on this device';
-    const source = readFileSync(join(root, 'src/lib/views/Setup.svelte'), 'utf8').split(/\r?\n/);
+    const marker = 'Could not save your key on this device';
+    const source = readFileSync(join(root, 'src/lib/setup/setupFlow.svelte.ts'), 'utf8').split(/\r?\n/);
     const wanted = source.findIndex((line) => line.includes(marker)) + 1;
     const hit = readdirSync(join(outDir, 'assets')).filter((name) => name.endsWith('.js')).flatMap((name) => {
       const lines = readFileSync(join(outDir, 'assets', name), 'utf8').split('\n');
@@ -62,8 +62,8 @@ test('the built interface ships a crash map that finds real source lines, and no
     });
     assert.ok(hit.some((position) => {
       const found = sourceAt(map, ...position);
-      return found.file === 'src/lib/views/Setup.svelte' && found.line === wanted;
-    }), `${marker} did not map to Setup.svelte:${wanted}`);
+      return found.file === 'src/lib/setup/setupFlow.svelte.ts' && found.line === wanted;
+    }), `${marker} did not map to setupFlow.svelte.ts:${wanted}`);
   } finally {
     rmSync(outDir, { recursive: true, force: true });
   }

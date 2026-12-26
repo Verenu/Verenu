@@ -79,7 +79,6 @@ the relevant subsystem:
   Windows. Starts the dev server, then exercises dictation/correction so you can
   watch promotion behavior. Run: `pwsh tests/manual/auto-learn-harness.ps1`.
 - `tests/manual/hotkey.cjs` — manual hotkey/injection probe against the dev server.
-- `tests/manual/setup-layout-bounds.js` — manual setup-wizard layout-bounds check.
 - Pill cross-monitor placement (no script, requires real mixed-DPI hardware):
   on a Windows dual-monitor setup with different scale factors (e.g. 1440p +
   1080p), dictate on one monitor, switch focus to the other, dictate again,

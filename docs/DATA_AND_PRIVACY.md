@@ -475,6 +475,7 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Connectivity check | current app state stays local | native OS network-state check; a short active probe only after a real request fails |
 | Provider status check | current app state stays local | optional periodic GET to `api.verenu.com/v1/provider-status` (every 30 to 35 min, skipped while idle in the tray, plus an immediate recheck after a provider-side pipeline failure) |
 | API health check | current app state stays local | on-demand GET to `api.verenu.com/v1/health`; no automatic polling |
+| Feedback form | nothing is stored | app version and OS name in the link; your answers and browser details go to PostHog from your browser |
 | Terms and privacy version check | the versions you accepted | GET to `api.verenu.com/v1/legal/versions` at launch, retried while it fails, and after a refused acceptance |
 | Feedback form | nothing is stored | app version and OS name in the link; your answers and browser details go to PostHog from your browser |
 | Export data | backup file on local disk | nothing unless you share the file yourself |

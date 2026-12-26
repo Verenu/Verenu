@@ -5,7 +5,6 @@ const at = (step: string | null, change: Partial<SetupBlockInput> = {}) => setup
   step,
   saveFailed: false,
   keySaveFailed: false,
-  keySkipWarned: false,
   missingPermission: null,
   shortcutUnavailable: false,
   readiness: { kind: 'ready' },
@@ -17,6 +16,7 @@ describe('setupBlockReason', () => {
     expect(at('try_it', { readiness: { kind: 'needs-key', provider: 'groq' } })).toBe('no_key');
     expect(at('try_it', { readiness: { kind: 'key-rejected', provider: 'groq' } })).toBe('invalid_key');
     expect(at('try_it', { readiness: { kind: 'needs-model' } })).toBe('model_not_selected');
+    expect(at('try_it', { readiness: { kind: 'needs-engine' } })).toBe('model_not_selected');
     expect(at('try_it', { readiness: { kind: 'needs-download', modelId: 'm' } })).toBe('model_not_downloaded');
     expect(at('try_it', { readiness: { kind: 'downloading', modelId: 'm' } })).toBe('model_downloading');
     expect(at('try_it', { readiness: { kind: 'unsupported-language', modelId: 'm' } })).toBe('language_not_supported');
@@ -35,12 +35,12 @@ describe('setupBlockReason', () => {
     expect(at('try_it', { readiness })).toBe('model_download_failed');
   });
 
-  it('only counts a missing key once the user tries to go on', () => {
+  it('does not count a missing key while the user can still enter one', () => {
     const readiness = { kind: 'needs-key', provider: 'groq' } as const;
     expect(at('api_key', { readiness })).toBeNull();
-    expect(at('api_key', { readiness, keySkipWarned: true })).toBe('no_key');
     expect(at('api_key', { readiness, keySaveFailed: true })).toBe('key_not_saved');
-    expect(at('provider', { readiness, keySkipWarned: true })).toBeNull();
+    expect(at('api_key', { readiness: { kind: 'key-rejected', provider: 'groq' } })).toBe('invalid_key');
+    expect(at('provider', { readiness })).toBeNull();
   });
 
   it('names the missing permission and gives time to grant it', () => {

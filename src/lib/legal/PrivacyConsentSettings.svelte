@@ -1,11 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { formatIpcError } from '../errors';
-  import { modalFocusTrap } from '../modalFocus';
-  import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../motion';
+  import Dialog from '../components/Dialog.svelte';
+  import Disclosure from '../components/Disclosure.svelte';
   import LegalLinks from './LegalLinks.svelte';
   import { CONSENT_STATUS_LABEL, getInstallId } from './consent';
   import { acceptConsent, consentStore, loadConsent, requestDataDeletion } from './consentStore.svelte';
+
+  /** Settings places the status and the delete action in different groups; onboarding and tests use both. */
+  let { show = 'all', heading = 'Terms and data', first = true }: { show?: 'all' | 'terms' | 'install' | 'delete'; heading?: string; first?: boolean } = $props();
 
   let installId = $state('');
   let installIdError = $state('');
@@ -24,12 +27,6 @@
       ? new Date(consentStore.state.acceptedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
       : null,
   );
-
-  const statusDetail = $derived.by(() => {
-    if (status !== 'accepted') return '.';
-    const when = acceptedOn ? ` on ${acceptedOn}` : '';
-    return `${when}${consentStore.state?.syncPending ? ', will sync when you are online' : ''}.`;
-  });
 
   onMount(() => {
     void loadConsent();
@@ -59,28 +56,30 @@
   }
 </script>
 
-<h3 class="settings-subhead first">Terms and data</h3>
+{#if show === 'all' || show === 'terms'}
+<h3 class="settings-subhead" class:first>{heading}</h3>
 
 <div class="setting-row" data-setting-target="privacy-consent-status">
   <div>
-    <div class="label">Terms and Privacy Policy</div>
+    <div class="label">Terms and privacy</div>
     <div class="desc">
-      <span data-testid="consent-status">{status ? CONSENT_STATUS_LABEL[status] : 'Loading…'}</span>{statusDetail}
-      {#if status === 'skipped'}Analytics and Verenu service checks are off until you accept.{/if}
+      <span data-testid="consent-status" title={status === 'accepted' && acceptedOn ? `Accepted on ${acceptedOn}` : undefined}>{status ? CONSENT_STATUS_LABEL[status] : 'Loading…'}</span>{#if status === 'accepted' && consentStore.state?.syncPending}, will sync when you are online{/if}{#if status === 'skipped'}. Analytics and Verenu service checks are off until you accept.{/if}
     </div>
-    <div class="consent-links"><LegalLinks /></div>
     {#if consentStore.notice}<div class="desc consent-error" role="alert" data-testid="consent-notice">{consentStore.notice}</div>{/if}
     {#if consentStore.error}<div class="desc consent-error" role="alert">{consentStore.error}</div>{/if}
   </div>
-  {#if canAccept}
-    <button class="btn-primary" onclick={acceptConsent} disabled={consentStore.busy}>Accept terms</button>
-  {/if}
+  <div class="consent-actions">
+    <LegalLinks compact />
+    {#if canAccept}<button class="btn-primary" onclick={acceptConsent} disabled={consentStore.busy}>Accept terms</button>{/if}
+  </div>
 </div>
+{/if}
 
+{#if show === 'all' || show === 'install'}
 <div class="setting-row" data-setting-target="privacy-install-id">
   <div>
     <div class="label">Install ID</div>
-    <div class="desc">A random ID for this installation. Share it with support if you need help. It cannot be used to access or delete your data.</div>
+    <div class="desc">Support may ask for this.</div>
     {#if installIdError}<div class="desc consent-error" role="alert">{installIdError}</div>{/if}
     <code class="install-id" data-testid="install-id">{installId || '…'}</code>
     {#if copyError}<div class="desc consent-error" role="alert">Could not copy. Select the ID and copy it manually.</div>{/if}
@@ -89,7 +88,9 @@
     <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
   </button>
 </div>
+{/if}
 
+{#if show === 'all' || show === 'delete'}
 <div class="setting-row" data-setting-target="privacy-delete-data">
   <div>
     <div class="label">Delete my data</div>
@@ -97,7 +98,7 @@
       {#if pending}
         <span data-testid="deletion-pending">Deletion pending.</span> Local data on this device is being removed, and Verenu is waiting for the server to confirm it deleted your record. This stays here until the server confirms.
       {:else}
-        Deletes your history, settings, dictionary, and saved API keys on this device, and the acceptance record Verenu holds for this install. Analytics events already sent stay under a random ID and are not deleted. Verenu restarts when it is done. This cannot be undone.
+        History, settings, words, and API keys. This cannot be undone.
       {/if}
     </div>
   </div>
@@ -108,39 +109,37 @@
     disabled={pending || consentStore.busy}
   >{pending ? 'Deletion pending' : 'Delete my data'}</button>
 </div>
+{/if}
 
 {#if confirmOpen}
-  <button class="ui-modal-backdrop" aria-label="Close dialog" tabindex="-1" onclick={() => (confirmOpen = false)} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
-  <div
-    class="ui-modal-card"
-    use:modalFocusTrap={{ active: confirmOpen, initialFocus: () => cancelButton, restoreFocus: () => deleteButton }}
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="delete-data-title"
-    tabindex="-1"
-    in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-    out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
+  <Dialog
+    title="Delete your data?"
+    busy={consentStore.busy}
+    initialFocus={() => cancelButton}
+    restoreFocus={() => deleteButton}
+    onclose={() => (confirmOpen = false)}
   >
-    <div class="ui-modal-head"><h2 id="delete-data-title" class="ui-modal-title">Delete your data?</h2></div>
-    <div class="ui-modal-body">
+    <p class="ui-modal-copy">
+      Deletes your history, settings, words, and API keys on this device. This cannot be undone. Verenu restarts when it is done.
+    </p>
+    <Disclosure label="What happens to analytics" id="delete-analytics">
       <p class="ui-modal-copy">
-        This deletes your history, settings, dictionary, and saved API keys on this device, and the record Verenu holds for this install, including your recorded acceptance. It also deletes the random analytics ID on this device. Analytics events already sent stay with PostHog under that random ID. Verenu restarts when it is done. It cannot be undone, and analytics and Verenu service checks stay off until you accept again.
+        Verenu also deletes the record it holds for this install, including your accepted terms, and the random analytics ID on this device. Events already sent stay with PostHog under that random ID. Analytics and Verenu service checks stay off until you accept the terms again.
       </p>
-      {#if consentStore.error}<p class="ui-modal-copy consent-error" role="alert">{consentStore.error}</p>{/if}
-    </div>
-    <div class="ui-modal-foot">
-      <div class="ui-modal-actions">
-        <button bind:this={cancelButton} class="btn-ghost" onclick={() => (confirmOpen = false)}>Cancel</button>
-        <button class="btn-danger btn-compact" onclick={confirmDelete} disabled={consentStore.busy}>
-          {consentStore.busy ? 'Deleting…' : 'Delete my data'}
-        </button>
-      </div>
-    </div>
-  </div>
+    </Disclosure>
+    {#if consentStore.error}<p class="ui-modal-copy consent-error" role="alert">{consentStore.error}</p>{/if}
+    {#snippet footer()}
+      <button bind:this={cancelButton} class="btn-ghost" onclick={() => (confirmOpen = false)} disabled={consentStore.busy}>Cancel</button>
+      <button class="btn-danger" onclick={confirmDelete} disabled={consentStore.busy}>
+        {consentStore.busy ? 'Deleting…' : 'Delete my data'}
+      </button>
+    {/snippet}
+  </Dialog>
 {/if}
 
 <style>
-  .consent-links { margin-top: 8px; }
+  .consent-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
   .install-id { display: inline-block; margin-top: 8px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-sm, 6px); background: var(--paper-2); color: var(--ink-soft); font-size: 12px; user-select: all; word-break: break-all; }
-  .consent-error { color: var(--accent); }
+  .consent-error { color: var(--danger); }
+  p + :global(.disclosure) { margin-top: var(--s-2); }
 </style>

@@ -292,10 +292,14 @@ describe('browser apps', () => {
   const none = { apps: [], browsers: [chrome, { ...chrome, id: 'vivaldi', name: 'Vivaldi', detected: false }] };
   const one = { apps: [id], browsers: [{ ...chrome, registered: true }] };
 
+  /** The row stays short until someone wants to add or remove an app. */
+  const open = async (name = 'Add a browser app') => fireEvent.click(await screen.findByRole('button', { name }));
+
   it('adds an app by its ID and removes it', async () => {
     replies.browser_apps_status = none;
     replies.browser_apps_set = (args: { apps: string[] }) => (args.apps.length ? one : none);
     render(BrowserApps);
+    await open();
     await screen.findByText(/Google Chrome: found/);
     expect(screen.queryByText(/Vivaldi: /)).toBeNull();
     const add = screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement;
@@ -305,6 +309,7 @@ describe('browser apps', () => {
     await fireEvent.click(add);
     await screen.findByText(/Google Chrome: set up/);
     expect(input.value).toBe('');
+    expect(screen.getByText('1 app added')).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: `Remove ${id}` }));
     await screen.findByText(/Google Chrome: found/);
     expect(calls('browser_apps_set')).toEqual([{ apps: [id] }, { apps: [] }]);
@@ -314,6 +319,7 @@ describe('browser apps', () => {
     replies.browser_apps_status = none;
     replies.browser_apps_set = new Error('That is not an app ID.');
     render(BrowserApps);
+    await open();
     const input = await screen.findByLabelText('App ID') as HTMLInputElement;
     await fireEvent.input(input, { target: { value: 'nope' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -324,11 +330,13 @@ describe('browser apps', () => {
   it('explains sandboxed browsers and an empty computer', async () => {
     replies.browser_apps_status = { apps: [id], browsers: [{ id: 'chromium-snap', name: 'Chromium (Snap)', detected: true, registered: false, supported: false }] };
     const view = render(BrowserApps);
+    await open('Manage browser apps');
     await screen.findByText(/Chromium \(Snap\): not supported/);
     expect(screen.queryByRole('button', { name: 'Set up again' })).toBeNull();
     view.unmount();
     replies.browser_apps_status = { apps: [], browsers: [] };
     render(BrowserApps);
+    await open();
     await screen.findByText(/^No supported browser found\./);
   });
 
@@ -336,8 +344,10 @@ describe('browser apps', () => {
     replies.browser_apps_status = { apps: [id], browsers: [chrome] };
     replies.browser_apps_set = one;
     render(BrowserApps);
-    await screen.findByText(/Google Chrome: not set up/);
+    await screen.findByText('Not set up in Google Chrome.');
     await fireEvent.click(screen.getByRole('button', { name: 'Set up again' }));
+    await waitFor(() => expect(screen.queryByText('Not set up in Google Chrome.')).toBeNull());
+    await open('Manage browser apps');
     await screen.findByText(/Google Chrome: set up/);
     expect(calls('browser_apps_set')).toEqual([{ apps: [id] }]);
   });

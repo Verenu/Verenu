@@ -62,8 +62,8 @@ test('theme editor previews, stays open during navigation, cancels and saves', a
   }
 });
 
-test('appearance tab saves accent and font, filters themes, and General keeps a quick mode switch', async ({ page, session }) => {
-  const keys = ['appearance_mode', 'accent_color', 'interface_font'];
+test('appearance tab saves accent and font, undoes a theme, and General keeps a quick mode switch', async ({ page, session }) => {
+  const keys = ['appearance_mode', 'accent_color', 'custom_theme', 'interface_font'];
   const previous = Object.fromEntries(await Promise.all(keys.map(async key => [key, await session.invoke('get_setting', { key })])));
   try {
     await openAppearance(page);
@@ -75,9 +75,17 @@ test('appearance tab saves accent and font, filters themes, and General keeps a 
     await expect.poll(() => session.invoke('get_setting', { key: 'interface_font' })).toBe('mono');
     await expect(page.locator('html')).toHaveAttribute('data-font', 'mono');
 
-    await page.getByRole('radio', { name: 'Light themes' }).click();
-    await expect(page.getByRole('button', { name: 'Solarized Light', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Tokyo Night', exact: true })).toHaveCount(0);
+    const before = await session.invoke('get_setting', { key: 'appearance_mode' }) ?? 'system';
+    await page.getByRole('button', { name: 'Show all themes', exact: true }).click();
+    const solarized = page.getByRole('button', { name: 'Solarized Light', exact: true });
+    await solarized.click();
+    await expect(solarized).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => session.invoke('get_setting', { key: 'appearance_mode' })).toBe('custom');
+    // The session's own Dev tests button can cover this one at phone width.
+    await page.getByRole('button', { name: 'Undo', exact: true }).press('Enter');
+    await expect(solarized).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(async () => await session.invoke('get_setting', { key: 'appearance_mode' }) ?? 'system').toBe(before);
+    expect(await session.invoke('get_setting', { key: 'accent_color' })).toBe('#8B6FD6');
 
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-font', 'mono');
@@ -88,10 +96,10 @@ test('appearance tab saves accent and font, filters themes, and General keeps a 
     await quick.getByRole('radio', { name: 'Light', exact: true }).click();
     await expect.poll(() => session.invoke('get_setting', { key: 'appearance_mode' })).toBe('light');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await quick.getByRole('button', { name: 'Appearance', exact: true }).click();
+    await page.locator('[data-debug-id="settings.appearance"]').click();
     await expect(page.getByRole('heading', { name: 'Appearance', level: 2 })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Reset', exact: true }).click();
+    await page.getByRole('button', { name: 'Reset look', exact: true }).click();
     await expect.poll(() => session.invoke('get_setting', { key: 'interface_font' })).toBe('default');
     expect(await session.invoke('get_setting', { key: 'appearance_mode' })).toBe('system');
     expect(await session.invoke('get_setting', { key: 'accent_color' })).toBeNull();
@@ -124,13 +132,13 @@ test('Reset waits for an in-flight font save instead of half resetting', async (
     });
     await page.getByRole('radio', { name: 'Mono', exact: true }).click();
     await saving;
-    await expect(page.getByRole('button', { name: 'Reset', exact: true })).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.getByRole('button', { name: 'Reset look', exact: true })).toHaveAttribute('aria-disabled', 'true');
     // aria-disabled keeps it focusable, so dispatch the click to prove the handler itself refuses.
-    await page.getByRole('button', { name: 'Reset', exact: true }).dispatchEvent('click');
+    await page.getByRole('button', { name: 'Reset look', exact: true }).dispatchEvent('click');
     release();
     await expect.poll(() => session.invoke('get_setting', { key: 'interface_font' })).toBe('mono');
     expect(await session.invoke('get_setting', { key: 'accent_color' })).toBe('#8B6FD6');
-    await expect(page.getByRole('button', { name: 'Reset', exact: true })).toHaveAttribute('aria-disabled', 'false');
+    await expect(page.getByRole('button', { name: 'Reset look', exact: true })).toHaveAttribute('aria-disabled', 'false');
   } finally {
     release();
     await page.unrouteAll({ behavior: 'wait' });
@@ -166,7 +174,7 @@ test('font choices wait while Reset is saving', async ({ page, session }) => {
       await held;
       await route.continue();
     });
-    await page.getByRole('button', { name: 'Reset', exact: true }).click();
+    await page.getByRole('button', { name: 'Reset look', exact: true }).click();
     await saving;
     const mono = page.getByRole('radio', { name: 'Mono', exact: true });
     await expect(mono).toHaveAttribute('aria-disabled', 'true');

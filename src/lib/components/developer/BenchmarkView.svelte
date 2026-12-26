@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Callout from '../Callout.svelte';
   import CompactSelect from '../CompactSelect.svelte';
+  import EmptyState from '../EmptyState.svelte';
   import BenchmarkCaseDialog from './BenchmarkCaseDialog.svelte';
   import { invoke } from '../../tauri';
   import { CATEGORIES, categoryLabel, type BenchmarkCandidate, type BenchmarkPage } from '../../cleanupBenchmark';
@@ -31,16 +32,14 @@
 </script>
 
 <div class="benchmark" data-setting-target="developer-benchmark">
-  <p class="intro">
-    Mark dictations that cleanup got wrong and write what they should have said. The types are guesses from the wording, to help you find hard ones.
-    About a third of your cases are held back, so prompt changes can be tested on dictations they were never tuned for.
-  </p>
+  <p class="intro">Mark dictations that cleanup got wrong and write what they should have said. A third of your cases are held back, so a new prompt is also tested on ones it was never tuned for.</p>
   <div class="bar">
     <CompactSelect value={filter} options={filters} label="Show" onchange={choose} width={210} />
     {#if page}<span class="count">{page.labelled} {page.labelled === 1 ? 'case' : 'cases'}, {page.holdout} held back</span>{/if}
   </div>
   {#if failure}<Callout severity="error" title="Dictations could not be loaded" compact>{failure}</Callout>{/if}
   {#if page}
+    <div class="ui-card list">
     {#each page.items as item (item.id)}
       <button type="button" class="row" onclick={() => (open = item)}>
         <span class="output">{item.output}</span>
@@ -50,8 +49,9 @@
         </span>
       </button>
     {:else}
-      <p class="dx-empty">{filter ? 'Nothing matches this filter.' : 'Turn on Keep every dictation in Developer Settings to collect dictations here.'}</p>
+      <EmptyState title={filter ? 'Nothing matches this filter' : 'No dictations to judge yet'} description={filter ? '' : 'Turn on Keep every dictation in Developer Settings to collect them here.'} />
     {/each}
+    </div>
     {#if page.items.length < page.total}<button type="button" class="btn-ghost btn-compact more" onclick={() => void load(true)}>Show more</button>{/if}
   {/if}
 </div>
@@ -61,15 +61,17 @@
 {/if}
 
 <style>
-  .intro { margin:0 0 16px; font-size:12.5px; line-height:1.5; color:var(--ink-mute); max-width:68ch; }
-  .bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; }
-  .count { font-size:12px; color:var(--ink-mute); }
-  .row { all:unset; box-sizing:border-box; display:grid; gap:4px; width:100%; padding:11px 6px; border-bottom:1px solid var(--line-soft); border-radius:var(--r-sm); cursor:pointer; transition:background var(--ui-duration-fast, 150ms) ease; }
-  .row:hover { background:var(--control-hover); }
-  .row:focus-visible { outline:2px solid var(--ink-strong); outline-offset:-2px; }
-  .output { font-size:13px; line-height:1.45; color:var(--ink); display:-webkit-box; -webkit-line-clamp:2; line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
-  .meta { font-size:11.5px; color:var(--ink-mute); }
-  .meta b { margin-right:6px; font-weight:500; color:var(--ink-soft); }
-  .meta b.bad { color:var(--danger); }
-  .more { margin-top:12px; }
+  .intro { color: var(--ink-mute); font-size: 13px; line-height: 1.5; margin: 0 0 16px; max-width: 68ch; text-wrap: pretty; }
+  .bar { align-items: center; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; margin-bottom: 12px; }
+  .count { color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+  .list { overflow: hidden; }
+  .row { background: transparent; border: 0; color: inherit; cursor: pointer; display: grid; font: inherit; gap: 4px; padding: 11px var(--s-4); text-align: left; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); width: 100%; }
+  .row + .row { border-top: 1px solid var(--line-soft); }
+  .row:hover { background: var(--control-hover); }
+  .row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .output { color: var(--ink-strong); display: -webkit-box; font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.45; overflow: hidden; overflow-wrap: anywhere; }
+  .meta { color: var(--ink-mute); font-size: var(--fs-small); }
+  .meta b { color: var(--ink-soft); font-weight: 600; margin-right: 6px; }
+  .meta b.bad { color: var(--danger); }
+  .more { margin-top: 12px; }
 </style>

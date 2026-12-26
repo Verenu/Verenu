@@ -117,3 +117,8 @@ export async function keyProviders(page, session, providers) {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(keyed) });
   });
 }
+
+// Dictating adds to a lifetime counter, which these direct inserts skip. Home hides its stats while it is zero.
+export function countWords(db, words) {
+  db.prepare('INSERT INTO lifetime_stats(id,total_words) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET total_words=total_words+excluded.total_words').run(words);
+}

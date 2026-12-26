@@ -3,17 +3,17 @@ import { cubicIn, cubicOut } from 'svelte/easing';
 export { SETTINGS_SECTION_ORDER } from './settingsSections';
 
 export const MOTION_MS = {
-  fast: 150,
-  base: 220,
-  panel: 280,
-  page: 340,
+  fast: 140,
+  base: 200,
+  panel: 260,
+  page: 220,
 } as const;
 
 export const MOTION_PX = {
   nudge: 6,
   lift: 8,
-  panel: 14,
-  page: 18,
+  panel: 12,
+  page: 8,
 } as const;
 
 export const NAV_ORDER = ['home', 'insights', 'dictionary', 'snippets', 'style'] as const;

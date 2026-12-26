@@ -2,9 +2,12 @@
   import { formatIpcError } from '../errors';
   import { onMount, tick } from 'svelte';
   import { emit, invoke, listen } from '../tauri';
-  import { fade } from 'svelte/transition';
   import { appStore, fetchSnippets, cancelSnippetsFetch, type Snippet } from '../stores';
   import { motionMs } from '../motion';
+  import Callout from '../components/Callout.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+  import PageHeader from '../components/PageHeader.svelte';
+  import './listPage.css';
   import type { SortKey } from './snippets/helpers';
   import SnippetToolbar from './snippets/SnippetToolbar.svelte';
   import SnippetList from './snippets/SnippetList.svelte';
@@ -127,170 +130,36 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="content-inner">
-  <h1 class="page-h">Snippets</h1>
-  <p class="page-sub">Speak a trigger and Verenu expands it during dictation.</p>
+<div class="content-inner list-page">
+  <PageHeader title="Snippets" description="Say a short phrase and Verenu writes the full text for you." titleClass="page-h" />
   {#if appStore.snippetsFetchStatus === 'error' && appStore.snippets.length > 0}
-    <div class="load-warning" role="alert" aria-live="assertive">
-      <span>{appStore.snippetsFetchError || 'Could not load your snippets. Try again.'}</span>
-      <button type="button" class="load-warning-retry" onclick={() => fetchSnippets()}>Retry</button>
-    </div>
+    <div class="page-notice"><Callout severity="error" action={{ label: 'Try again', onclick: () => { void fetchSnippets(); } }}>{appStore.snippetsFetchError || 'Could not load your snippets. Try again.'}</Callout></div>
   {/if}
 
   <SnippetToolbar bind:search bind:sort onNew={openAdd} />
 
   {#if appStore.snippetsFetchStatus === 'loading' && appStore.snippets.length === 0}
-    <div class="empty-state" role="status" aria-live="polite" in:fade={{ duration: 250 }}>
-      <p class="empty-h">Loading snippets…</p>
-      <p class="empty-sub">Fetching snippets from the backend.</p>
-    </div>
+    <p class="fetch-status" role="status" aria-live="polite">Loading your snippets…</p>
   {:else if appStore.snippetsFetchStatus === 'error' && appStore.snippets.length === 0}
-    <div class="empty-state empty-state-error" role="alert" in:fade={{ duration: 250 }}>
-      <p class="empty-h">Could not load snippets</p>
-      <p class="empty-sub">{appStore.snippetsFetchError || 'Could not load your snippets. Try again.'}</p>
-      <button type="button" class="btn-ghost" onclick={() => fetchSnippets()}>Try again</button>
+    <div class="ui-card" role="alert">
+      <EmptyState icon="warning" title="Could not load your snippets" description={appStore.snippetsFetchError || 'Try again.'}>
+        {#snippet actions()}<button type="button" class="btn-ghost btn-compact" onclick={() => fetchSnippets()}>Try again</button>{/snippet}
+      </EmptyState>
     </div>
   {:else if appStore.snippets.length === 0}
-    <div class="empty-state" in:fade={{ duration: 250 }}>
-      <p class="empty-h">No snippets yet</p>
-      <p class="empty-sub">Add a trigger phrase and Verenu will expand it automatically during dictation.</p>
-      <button class="btn-primary" onclick={openAdd}>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-        New snippet
-      </button>
-    </div>
+    <div class="ui-card"><EmptyState icon="scissors" title="No snippets yet" description="Add one for text you write often, such as your address or a sign-off." /></div>
   {:else}
-    {#if appStore.snippetsFetchStatus === 'loading'}
-      <p class="fetch-status" role="status" aria-live="polite">Refreshing snippets…</p>
-    {:else if appStore.snippetsFetchStatus === 'error'}
-      <p class="fetch-status fetch-status-error" role="alert">Refresh failed: {appStore.snippetsFetchError}</p>
-    {/if}
-    <div class="snip-layout">
-      <SnippetList
-        {filtered}
-        {visibleFiltered}
-        {search}
-        selectedId={selected?.id ?? null}
-        onSelect={selectRow}
-        onClearSearch={() => search = ''}
-      />
-      <SnippetInspector
-        {selected}
-        {inspectorDir}
-        {deleteTarget}
-        onEdit={openEdit}
-        onDelete={confirmDelete}
-      />
+    <div class="list-layout">
+      <SnippetList {filtered} {visibleFiltered} {search} selectedId={selected?.id ?? null} onSelect={selectRow} onClearSearch={() => { search = ''; }} />
+      <SnippetInspector {selected} {inspectorDir} {deleteTarget} onEdit={openEdit} onDelete={confirmDelete} />
     </div>
   {/if}
 </div>
 
 {#if modal}
-  <SnippetModal
-    mode={modal.mode}
-    snippet={modal.snippet}
-    onClose={closeModal}
-    onSaved={handleSaved}
-  />
+  <SnippetModal mode={modal.mode} snippet={modal.snippet} onClose={closeModal} onSaved={handleSaved} />
 {/if}
 
 <style>
-  .content-inner {
-    width: min(100%, var(--page-max));
-    margin-inline: auto;
-    padding: var(--page-pad-y) var(--page-pad-x) 36px;
-    min-width: 0;
-  }
-
-  :global(.app.app-linux) .page-h { margin-top: var(--native-chrome-below-clearance); }
-
-  .page-h {
-    font-family: var(--sans);
-    font-size: 23px;
-    font-weight: 600;
-    letter-spacing: -0.025em;
-    margin: 0 0 4px;
-    line-height: 1.1;
-    color: var(--ink);
-  }
-
-  .page-sub { color: var(--ink-mute); font-size: 12.5px; margin: 0 0 22px; }
-
-  .fetch-status {
-    margin: 0 0 10px;
-    font-size: 12px;
-    color: var(--ink-mute);
-  }
-
-  .fetch-status-error {
-    color: var(--danger);
-  }
-
-  .load-warning {
-    margin: 0 0 16px;
-    padding: 8px 10px;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--danger-line);
-    background: var(--danger-bg);
-    color: var(--danger);
-    font-size: 11.5px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-
-  .load-warning-retry {
-    border: 1px solid var(--danger-line);
-    background: transparent;
-    color: var(--danger);
-    font-family: var(--sans);
-    font-size: 11px;
-    border-radius: 6px;
-    padding: 4px 8px;
-    cursor: pointer;
-  }
-
-  .load-warning-retry:hover {
-    background: color-mix(in oklab, var(--danger-bg) 60%, transparent);
-  }
-
-  .snip-layout {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 18px;
-    align-items: start;
-  }
-
-  .empty-state {
-    padding: 52px 4px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 6px;
-  }
-
-  .empty-h {
-    font-family: var(--sans);
-    font-style: normal;
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--ink-soft);
-    margin: 0;
-  }
-
-  .empty-sub {
-    font-size: 12.5px;
-    color: var(--ink-mute);
-    line-height: 1.5;
-    margin: 0 0 10px;
-    max-width: 360px;
-  }
-
-  @media (max-width: 1060px) {
-    .snip-layout {
-      grid-template-columns: 1fr;
-    }
-  }
+  .content-inner { width: min(100%, var(--page-max)); min-width: 0; margin-inline: auto; padding: var(--page-pad-y) var(--page-pad-x) 36px; }
 </style>

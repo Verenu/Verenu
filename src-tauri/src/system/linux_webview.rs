@@ -1,4 +1,4 @@
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use webkit2gtk::{SettingsExt, WebContextExt, WebViewExt};
 
 #[derive(Default)]
@@ -266,4 +266,33 @@ pub fn set_input_region(window: &tauri::WebviewWindow, rect: Option<[i32; 4]>) -
     gtk_window.input_shape_combine_region(Some(&region));
     surface.input_shape_combine_region(&region, 0, 0);
     true
+}
+
+/// Prepares the pill's window: reports when the pointer leaves it, and tells an
+/// X11 window manager that it is a notification that never takes the keyboard.
+/// Wayland compositors get the latter from their window rules.
+///
+/// Must run on the GTK main thread, before the window is first shown.
+pub fn configure_overlay(window: &tauri::WebviewWindow) {
+    use gtk::prelude::{GtkWindowExt, WidgetExt};
+
+    // WebKitGTK repeats the last pointer position when the pointer leaves
+    // instead of telling the page, so the page would believe it is still there.
+    let app = window.app_handle().clone();
+    if let Err(error) = window.with_webview(move |platform| {
+        platform.inner().connect_leave_notify_event(move |_, _| {
+            app.emit_to("pill", "pill-pointer-left", ()).ok();
+            gtk::glib::Propagation::Proceed
+        });
+    }) {
+        log::warn!("Could not follow the pointer over the pill: {error}");
+    }
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return;
+    }
+    if let Ok(gtk_window) = window.gtk_window() {
+        gtk_window.set_accept_focus(false);
+        gtk_window.set_focus_on_map(false);
+        gtk_window.set_type_hint(gtk::gdk::WindowTypeHint::Notification);
+    }
 }

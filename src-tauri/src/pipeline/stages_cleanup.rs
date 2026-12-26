@@ -152,7 +152,12 @@ async fn run_local_cleanup_request(
         .state::<crate::local_llm::LocalLlmManager>()
         .inner()
         .clone();
-    manager
+    let state = manager.state();
+    let already_warm = state.is_loaded && state.current_model_id.as_deref() == Some(model);
+    if !already_warm {
+        super::pill_model_loading(app);
+    }
+    let result = manager
         .cleanup_with_prompt_and_alternate(
             app,
             model,
@@ -160,8 +165,14 @@ async fn run_local_cleanup_request(
             &prompt,
             alternate_transcript,
             max_output_tokens,
+            || super::pill_model_ready(app),
         )
-        .await
+        .await;
+    if !already_warm {
+        // Also covers a model that could not be loaded.
+        super::pill_model_ready(app);
+    }
+    result
 }
 
 fn cleanup_output_is_unusable(intensity: &str, reference: &str, text: &str) -> bool {

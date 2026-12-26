@@ -1,0 +1,288 @@
+import { test, expect } from './fixtures.mjs';
+
+const LONG = 'The transcription provider rejected this request because the saved key has expired. Open settings, add a new key, then retry. '.repeat(3);
+
+/** Opens pill.html against a stand-in for the native side. */
+async function openPill(page, session, { edge = 'bottom', runs = 99 } = {}) {
+  await page.setViewportSize({ width: 400, height: 200 });
+  await page.addInitScript(({ edge, runs }) => {
+    localStorage.setItem('verenu:pill-runs', String(runs));
+    let id = 0;
+    const callbacks = new Map();
+    const listeners = new Map();
+    const calls = [];
+    window.__TAURI_INTERNALS__ = {
+      transformCallback(callback) { callbacks.set(++id, callback); return id; },
+      unregisterCallback() {},
+      invoke(command, args) {
+        if (command === 'plugin:event|listen') {
+          listeners.set(args.event, [...(listeners.get(args.event) ?? []), callbacks.get(args.handler)]);
+          return Promise.resolve(args.handler);
+        }
+        calls.push([command, args]);
+        return Promise.resolve(null);
+      },
+    };
+    const emit = (event, payload) => { for (const handler of listeners.get(event) ?? []) handler({ event, payload, id: 0 }); };
+    const snapshot = {
+      state: 'idle', context: null, cleanup: null, message: null, stage: null, edge, monitor_scale: null,
+      revision: 0, state_revision: 0, context_revision: 0, message_revision: 0, stage_revision: 0,
+    };
+    window.native = {
+      calls, emit,
+      ready: () => calls.some(([command]) => command === 'frontend_ready'),
+      send(change) {
+        const revision = ++snapshot.revision;
+        for (const key of ['state', 'context', 'message', 'stage']) if (key in change) snapshot[`${key}_revision`] = revision;
+        Object.assign(snapshot, change);
+        emit('pill-snapshot', { ...snapshot });
+      },
+    };
+  }, { edge, runs });
+  await page.goto(new URL('/pill.html', session.access.localAccessUrl).toString());
+  await page.waitForFunction(() => window.native.ready());
+  return {
+    send: change => page.evaluate(change => window.native.send(change), change),
+    calls: name => page.evaluate(name => window.native.calls.filter(([command]) => command === name).map(([, args]) => args ?? null), name),
+    clear: () => page.evaluate(() => { window.native.calls.length = 0; }),
+    stage: page.locator('.stage'),
+    box: () => page.locator('.pill').evaluate(node => { const { x, y, width, height } = node.getBoundingClientRect(); return { x, y, width, height }; }),
+  };
+}
+
+/**
+ * Resolves once the capsule has kept one box, and stopped fading, for a few frames. Frames and not
+ * milliseconds, because on a busy machine they come late and the capsule waits for them halfway.
+ */
+async function settle(pill) {
+  await pill.stage.evaluate(async stage => {
+    const capsule = stage.querySelector('.pill');
+    let last = '';
+    for (let same = 0; same < 4;) {
+      await new Promise(done => requestAnimationFrame(done));
+      const now = JSON.stringify([capsule.getBoundingClientRect(), stage.style.opacity]);
+      same = now === last ? same + 1 : 0;
+      last = now;
+    }
+  });
+  return pill.box();
+}
+
+for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
+  test.describe(`at ${scale}x`, () => {
+    test.use({ deviceScaleFactor: scale });
+    for (const edge of ['bottom', 'left']) {
+      test(`draws twelve crisp bars that follow the voice on the ${edge} edge`, async ({ page, session }) => {
+        const pill = await openPill(page, session, { edge });
+        await pill.send({ state: 'handsfree' });
+        await expect(pill.stage).toHaveAttribute('data-state', 'handsfree');
+        const box = await settle(pill);
+        await page.evaluate(() => {
+          let sample = 0;
+          setInterval(() => window.native.emit('audio-envelope',
+            Array.from({ length: 5 }, () => 0.05 + 0.4 * Math.abs(Math.sin(sample++ * 0.13)))), 50);
+        });
+        // Reads one line of pixels through the middle of every bar.
+        const read = () => page.evaluate(({ box, edge }) => {
+          const canvas = document.querySelector('canvas');
+          const ratio = devicePixelRatio;
+          const across = edge === 'bottom';
+          const middle = Math.round((across ? box.y + box.height / 2 : box.x + box.width / 2) * ratio);
+          const [from, to] = across ? [box.x + 28, box.x + box.width - 32] : [box.y + 28, box.y + box.height - 32];
+          const start = Math.round(from * ratio);
+          const length = Math.round(to * ratio) - start;
+          const context = canvas.getContext('2d');
+          const line = across ? context.getImageData(start, middle, length, 1) : context.getImageData(middle, start, 1, length);
+          const values = Array.from({ length }, (_, i) => line.data[i * 4] + line.data[i * 4 + 1] + line.data[i * 4 + 2]);
+          const body = values[0];
+          const far = Math.max(...values.map(value => Math.abs(value - body)));
+          const cover = values.map(value => Math.abs(value - body) / far);
+          const bars = [];
+          let run = 0;
+          for (const value of [...cover, 0]) { if (value > 0.5) run++; else if (run) { bars.push(run); run = 0; } }
+          return { bars, soft: cover.filter(value => value > 0.08 && value < 0.92).length };
+        }, { box, edge });
+        await expect.poll(async () => (await read()).bars.length).toBe(12);
+        await expect.poll(async () => (await read()).soft).toBe(0);
+        const { bars } = await read();
+        expect(new Set(bars).size).toBe(1);
+      });
+    }
+  });
+}
+
+test('closes when the system says the pointer left, even without a page event', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  await pill.send({ state: 'handsfree', context: 'Everywhere', cleanup: 'light' });
+  const box = await settle(pill);
+  await page.mouse.move(box.x + box.width / 2 - 3, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(async () => (await pill.box()).width).toBeGreaterThan(box.width * 1.2);
+  await page.evaluate(() => {
+    window.native.emit('pill-pointer-left', null);
+    // WebKitGTK repeats the last position around the time the pointer leaves.
+    document.querySelector('.pill').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+  });
+  await expect.poll(async () => Math.abs((await pill.box()).width - box.width), { timeout: 1200 }).toBeLessThan(1);
+  await settle(pill);
+  expect(Math.abs((await pill.box()).width - box.width)).toBeLessThan(1);
+});
+
+test('opens on every edge without leaving the window or moving hands-free buttons', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  const names = ['Cancel', 'Confirm'];
+  for (const edge of ['bottom', 'top', 'left', 'right']) {
+    await pill.send({ edge, state: 'idle' });
+    await expect(pill.stage).toHaveAttribute('data-state', 'idle');
+    await page.waitForTimeout(250);
+    await pill.send({ state: 'handsfree', context: 'Everywhere', cleanup: 'light' });
+    const box = await settle(pill);
+    const gap = { bottom: 200 - box.y - box.height, top: box.y, left: box.x, right: 400 - box.x - box.width }[edge];
+    expect(Math.abs(gap - 14)).toBeLessThan(0.6);
+    expect(box.width > box.height).toBe(edge === 'bottom' || edge === 'top');
+    const spots = () => Promise.all(names.map(name => page.getByRole('button', { name, exact: true }).boundingBox()));
+    const before = await spots();
+    await page.mouse.move(box.x + box.width / 2 - 3, box.y + box.height / 2);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(async () => (await pill.box()).width * (await pill.box()).height).toBeGreaterThan(box.width * box.height * 1.2);
+    await settle(pill);
+    const after = await spots();
+    after.forEach((spot, i) => {
+      expect(Math.abs(spot.x - before[i].x)).toBeLessThan(1);
+      expect(Math.abs(spot.y - before[i].y)).toBeLessThan(1);
+    });
+    await expect(page.locator('.word', { hasText: 'Light cleanup' }).first()).toBeAttached();
+    await page.mouse.move(200, 100);
+    await page.mouse.move(edge === 'left' ? 399 : 0, edge === 'top' ? 199 : 0);
+  }
+});
+
+test('a long error stays inside the window, scrolls, and retries', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  await pill.send({ state: 'error', message: LONG });
+  const box = await settle(pill);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  const words = page.locator('.word.scroll.more');
+  await expect(words).toHaveCount(1);
+  await words.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await expect(words).toHaveCount(0);
+  await page.getByRole('button', { name: 'Retry' }).click();
+  expect(await pill.calls('retry_transcription')).toHaveLength(1);
+});
+
+test('takes clicks only where the capsule rests, tied to the state on screen', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  await pill.send({ state: 'recording' });
+  await expect(pill.stage).toHaveAttribute('data-state', 'recording');
+  await expect.poll(async () => (await pill.calls('set_pill_interactive')).at(-1)).toEqual({ interactive: false, expectedState: 'recording' });
+  await pill.send({ state: 'cancelled' });
+  const box = await settle(pill);
+  const rect = (await pill.calls('set_pill_hit_rect')).at(-1);
+  for (const key of ['x', 'y', 'width', 'height']) expect(Math.abs(rect[key] - box[key])).toBeLessThan(1);
+  expect((await pill.calls('set_pill_interactive')).at(-1)).toEqual({ interactive: true, expectedState: 'cancelled' });
+});
+
+test('Done leaves on its own and cannot be pointed at', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  await pill.send({ state: 'done' });
+  await expect(pill.stage).toHaveAttribute('data-state', 'done');
+  await expect(page.locator('.pill.live')).toHaveCount(0);
+  await expect(pill.stage).toHaveAttribute('data-state', 'idle');
+  expect(await pill.calls('hide_dictation_pill')).toEqual([{ expectedState: 'done' }]);
+});
+
+test('names the working states for a new user', async ({ page, session }) => {
+  const pill = await openPill(page, session, { runs: 0 });
+  await pill.send({ state: 'recording' });
+  await expect(pill.stage).toHaveAttribute('data-state', 'recording');
+  await pill.send({ state: 'processing', stage: 'transcribing' });
+  await expect(page.getByRole('status')).toHaveText('Transcribing');
+  await pill.send({ stage: 'cleaning' });
+  await expect(page.getByRole('status')).toHaveText('Cleaning up');
+});
+
+test('a loading model closes a ring, says which model, and never finishes on its own', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  /** How many of the ring's twelve pieces are lit, read from the pixels. */
+  const lit = () => page.locator('canvas').evaluate((canvas) => {
+    const box = document.querySelector('.pill').getBoundingClientRect();
+    const k = canvas.width / 400;
+    const paint = canvas.getContext('2d');
+    const at = (x, y) => paint.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data;
+    const body = at(box.x + 16, box.y + 16);
+    let count = 0;
+    for (let i = 0; i < 12; i++) {
+      const angle = ((i + 0.5) * Math.PI) / 6;
+      const ink = at(box.x + 16 + Math.cos(angle) * 6.2, box.y + 16 + Math.sin(angle) * 6.2);
+      if (Math.abs(ink[0] - body[0]) > 120) count++;
+    }
+    return count;
+  });
+  await page.evaluate(() => localStorage.setItem('verenu:pill-load-ms', '{"speech":1300,"cleanup":700}'));
+  await pill.send({ state: 'processing', stage: 'transcribing' });
+  await pill.send({ state: 'loading_local_model' });
+  await expect(page.getByRole('status')).toHaveText('');
+  await expect(page.getByRole('status')).toHaveText('Loading speech model');
+  await page.waitForTimeout(4500);
+  expect(await lit()).toBe(11);
+  await pill.send({ state: 'processing' });
+  await expect(page.getByRole('status')).toHaveText('Transcribing');
+  await pill.send({ stage: 'cleaning' });
+  await pill.send({ state: 'loading_local_model' });
+  await expect(page.getByRole('status')).toHaveText('Loading cleanup model');
+});
+
+test('a load that was quick last time passes without words', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  await page.evaluate(() => localStorage.setItem('verenu:pill-load-ms', '{"speech":700}'));
+  await pill.send({ state: 'processing', stage: 'transcribing' });
+  await pill.send({ state: 'loading_local_model' });
+  await page.waitForTimeout(700);
+  await expect(page.getByRole('status')).toHaveText('');
+  expect((await pill.box()).width).toBeLessThan(40);
+  await expect(page.getByRole('status')).toHaveText('Loading speech model');
+});
+
+test.describe('with reduced motion', () => {
+  test.use({ reducedMotion: 'reduce' });
+  test('changes size only while nothing is visible', async ({ page, session }) => {
+    const pill = await openPill(page, session);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await pill.send({ state: 'recording' });
+    await expect(pill.stage).toHaveAttribute('data-state', 'recording');
+    await page.waitForTimeout(400);
+    const seen = page.evaluate(async () => {
+      const sizes = new Set();
+      const end = performance.now() + 700;
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame);
+        const box = document.querySelector('.pill').getBoundingClientRect();
+        if (Number(document.querySelector('.stage').style.opacity) > 0.1) sizes.add(`${Math.round(box.width)}x${Math.round(box.height)}`);
+      }
+      return [...sizes];
+    });
+    await pill.send({ state: 'error', message: 'Connection failed' });
+    expect(await seen).toHaveLength(2);
+  });
+
+  test('keeps the capsule on screen when only the mark inside changes', async ({ page, session }) => {
+    const pill = await openPill(page, session);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await pill.send({ state: 'processing', stage: 'transcribing' });
+    await expect(pill.stage).toHaveAttribute('data-state', 'transcribing');
+    await page.waitForTimeout(500);
+    const faintest = page.evaluate(async () => {
+      let least = 1;
+      const end = performance.now() + 700;
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame);
+        least = Math.min(least, Number(document.querySelector('.stage').style.opacity));
+      }
+      return least;
+    });
+    await pill.send({ stage: 'cleaning' });
+    expect(await faintest).toBeGreaterThan(0.95);
+    await expect(pill.stage).toHaveAttribute('data-state', 'cleaning');
+  });
+});

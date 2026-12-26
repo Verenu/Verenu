@@ -145,7 +145,7 @@ describe('re-enabling after Skip requires Accept', () => {
     render(ConsentFlowDialog);
     render(PrivacySection);
     await loadConsent();
-    const toggle = await screen.findByRole('switch', { name: 'Share pseudonymous product analytics' });
+    const toggle = await screen.findByRole('switch', { name: 'Share usage analytics' });
     await waitFor(() => expect(toggle.getAttribute('aria-disabled')).toBe('true'));
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     await fireEvent.click(toggle);
@@ -162,7 +162,7 @@ describe('re-enabling after Skip requires Accept', () => {
     render(ConsentFlowDialog);
     render(PrivacySection);
     await loadConsent();
-    await fireEvent.click(await screen.findByRole('switch', { name: 'Share pseudonymous product analytics' }));
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Share usage analytics' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Not now' }));
     expect(savedAnalytics()).toBe(false);
     expect(ran('accept_legal')).toHaveLength(0);
@@ -178,7 +178,7 @@ describe('HTTP 409 on acceptance (obsolete versions)', () => {
     await loadConsent();
     // The service moves to newer documents after the dialog was prepared with the old ones.
     serverVersions = { terms: '2026-11-03', privacy: '2026-11-04' };
-    await fireEvent.click(await screen.findByRole('switch', { name: 'Share pseudonymous product analytics' }));
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Share usage analytics' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
 
     const flow = await screen.findByTestId('consent-flow');
@@ -202,7 +202,7 @@ describe('HTTP 409 on acceptance (obsolete versions)', () => {
     render(ConsentFlowDialog);
     render(PrivacySection);
     await loadConsent();
-    await fireEvent.click(await screen.findByRole('switch', { name: 'Share pseudonymous product analytics' }));
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Share usage analytics' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
     const flow = await screen.findByTestId('consent-flow');
     await waitFor(() => expect(within(flow).getByTestId('consent-notice')).toBeTruthy());
@@ -228,6 +228,7 @@ describe('Settings > Privacy over IPC', () => {
     render(ConsentFlowDialog);
     render(PrivacySection);
     await loadConsent();
+    await fireEvent.click(screen.getByRole('button', { name: 'More options' }));
     await waitFor(() => expect(screen.getByTestId('install-id').textContent).toBe(INSTALL_ID));
   }
 
@@ -245,7 +246,7 @@ describe('Settings > Privacy over IPC', () => {
     expect(ran('delete_my_data')).toHaveLength(0);
     const dialog = screen.getByRole('dialog', { name: 'Delete your data?' });
     // The backend wipes local data and restarts the app, so the dialog must say so before it runs.
-    expect(dialog.textContent).toMatch(/history, settings, dictionary, and saved API keys on this device/);
+    expect(dialog.textContent).toMatch(/history, settings, words, and API keys on this device/);
     expect(dialog.textContent).toMatch(/restarts/);
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete my data' }));
     await waitFor(() => expect(ran('delete_my_data')).toHaveLength(1));

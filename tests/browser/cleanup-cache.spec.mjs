@@ -32,6 +32,7 @@ test('cleanup caching can be disabled, reloaded, enabled, and cleared', async ({
     expect((await session.invoke('get_cleanup_cache_status')).entry_count).toBeGreaterThan(0);
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.privacy"]').click();
+    await page.getByRole('button', { name: 'More options', exact: true }).click();
     const toggle = page.getByRole('switch', { name: 'Cleanup cache', exact: true });
     const storage = page.locator('[data-setting-target="privacy-cache-storage"]');
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
@@ -46,12 +47,13 @@ test('cleanup caching can be disabled, reloaded, enabled, and cleared', async ({
     await page.reload();
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.privacy"]').click();
+    await page.getByRole('button', { name: 'More options', exact: true }).click();
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await seedCache();
     expect((await session.invoke('get_cleanup_cache_status')).entry_count).toBeGreaterThan(0);
-    await page.getByRole('button', { name: 'Clear Cache', exact: true }).click();
+    await page.getByRole('button', { name: 'Clear cache', exact: true }).click();
     await expect(storage).toContainText('Cache cleared.');
     await expect(storage).toContainText('0 cached results');
     expect((await session.invoke('get_cleanup_cache_status')).entry_count).toBe(0);
