@@ -7,7 +7,7 @@ import { createPillVisualizer, type PillVisualizer } from '../pillVisualizer';
 import { pillBarHeight, pillBarSizing } from '../pillSizing';
 import { isListening, isWorking, type PillView } from './controller';
 import type { PillEdge } from './edge';
-import { createGlyphs, FIELDS, STROKES, type GlyphName } from './glyphs';
+import { clockwise, createGlyphs, FIELDS, STROKES, type GlyphName } from './glyphs';
 import {
   BUTTONS, CANVAS_H, CANVAS_W, EDGE_GAP, LINE, RADIUS, describe, originX, originY,
   type ButtonName, type Layout, type Tone,
@@ -36,6 +36,9 @@ const CLEAR = 0.1;
 /** Working states explain themselves after this long, or for a new user. */
 const SLOW_MS = 1500;
 const NOTE_MS = 1700;
+/** A load expected to be quick only gets words once it is not. */
+const QUICK_LOAD_MS = 1200;
+const LOAD_WORDS_MS = 400;
 
 // Indices into the spring field. Strokes sit around the glyph centre, CX and CY, and
 // VEIL fades them on their own.
@@ -195,12 +198,25 @@ export function createPillEngine(
   /* ---------- aiming ---------- */
   let voicing = false;
   let chasing = 0;
+  /** A model is loading, for this many seconds, and how much of its finish is left to show. */
+  let filling = false;
+  let filled = 0;
+  let bloom = 0;
 
   function aimInk(l: Layout, ox: number, oy: number, jump: boolean) {
     const g = glyphs[l.glyph];
     const bars = l.glyph === 'row' || l.glyph === 'column' || l.glyph === 'stack';
     voicing = isListening(state) && bars;
     chasing = l.glyph === 'spokes' ? 0.95 : l.glyph === 'ring' ? 0.8 : 0;
+    if (l.glyph === 'dial') {
+      if (!filling) filled = 0;
+      filling = true;
+    } else if (filling) {
+      // The model is ready: the whole circle lights up, then starts to turn from the top.
+      filling = false;
+      bloom = 1;
+      turn = 1 / 3;
+    }
     const row = l.glyph === 'row';
     const dx = row ? CANVAS_W / 2 + nudgeX : bars ? grid(ox + l.gx) : ox + l.gx;
     const dy = row ? grid(oy + l.gy) : bars ? CANVAS_H / 2 + nudgeY : oy + l.gy;
@@ -215,12 +231,13 @@ export function createPillEngine(
       // The nearest equivalent angle, so a stroke never spins to get there.
       aim(ANGLE + i, g[o + 2] + Math.PI * Math.round((p[ANGLE + i] - g[o + 2]) / Math.PI), feel);
       aim(THICK + i, g[o + 4], feel);
-      if (!voicing) aim(HALF + i, g[o + 3], feel);
-      else aim(HALF + i, t[HALF + i], 'voice');
+      if (voicing || filling) aim(HALF + i, t[HALF + i], 'voice');
+      else aim(HALF + i, g[o + 3], feel);
       strength[i] = g[o + 5];
-      aim(GLOW + i, chasing ? t[GLOW + i] : strength[i], chasing ? 'voice' : 'glow');
-      ambient[HALF + i] = voicing ? 1 : 0;
-      ambient[GLOW + i] = chasing ? 1 : 0;
+      const lit = chasing > 0 || filling;
+      aim(GLOW + i, lit ? t[GLOW + i] : strength[i], lit ? 'voice' : 'glow');
+      ambient[HALF + i] = voicing || filling ? 1 : 0;
+      ambient[GLOW + i] = lit ? 1 : 0;
       if (jump) for (const k of [X, Y, ANGLE, THICK, HALF, GLOW]) snap(k + i, t[k + i]);
     }
   }
@@ -365,7 +382,8 @@ export function createPillEngine(
     return 'ink';
   }
 
-  const LABELS = { loading_model: 'Loading model', transcribing: 'Transcribing', cleaning: 'Cleaning up', pasting: 'Pasting' } as const;
+  const LOADING = { speech: 'Loading speech model', cleanup: 'Loading cleanup model' } as const;
+  const LABELS = { transcribing: 'Transcribing', cleaning: 'Cleaning up', pasting: 'Pasting' } as const;
 
   let wasWorking = false;
   let interactive = false;
@@ -385,8 +403,8 @@ export function createPillEngine(
       layout = null;
     }
 
-    const label = isWorking(state) && (state === 'loading_model' || slow || explain())
-      ? LABELS[state as keyof typeof LABELS] : '';
+    const label = state === 'loading_model' ? (slow ? LOADING[view.loading] : '')
+      : isWorking(state) && (slow || explain()) ? LABELS[state as keyof typeof LABELS] : '';
     const next = describe({
       edge, state, note: note(), label, message: view.message, muted: isListening(state) && view.audio === 'muted',
       copied: view.copied, open: view.canUndo && (pointed || state !== 'done'), tone: tone(),
@@ -506,9 +524,26 @@ export function createPillEngine(
   /** Light runs round the strokes. Nothing rotates. */
   function sampleWork(dt: number) {
     turn += dt / (reduced ? 1.8 : chasing);
+    bloom = Math.max(0, bloom - dt / 0.4);
     for (let i = 0; i < STROKES; i++) {
       const f = (turn + i / STROKES) % 1;
-      t[GLOW + i] = 0.24 + 0.76 * f * f;
+      t[GLOW + i] = Math.max(0.24 + 0.76 * f * f, bloom);
+    }
+  }
+  /**
+   * Dots light up clockwise and join into an arc. The pace comes from the last
+   * load and keeps slowing, so the last dot waits for the model itself.
+   */
+  function sampleLoad(dt: number) {
+    filled += dt;
+    const reach = (STROKES - 0.6) * (1 - Math.exp((-2000 * filled) / view.loadMs));
+    const breath = reduced ? 0 : 0.16 * (1 - Math.cos(filled * 4.6));
+    for (let i = 0; i < STROKES; i++) {
+      const part = Math.max(0, Math.min(1, reach - clockwise(i)));
+      const on = part * part * (3 - 2 * part);
+      const next = clockwise(i) === Math.floor(reach) ? breath : 0;
+      t[GLOW + i] = Math.min(1, 0.28 + 0.72 * on + next);
+      t[HALF + i] = reduced ? glyphs.ring[i * FIELDS + 3] : glyphs.ring[i * FIELDS + 3] * on;
     }
   }
 
@@ -633,6 +668,7 @@ export function createPillEngine(
     }
     const dt = passed ? Math.min(passed, 50) / 1000 : 0.008;
     if (voicing) sampleVoice(now, dt);
+    else if (filling) sampleLoad(dt);
     else if (chasing) sampleWork(dt);
     const waiting = state !== 'idle' && !swapping && openGates();
     const still = springs.advance(dt);
@@ -647,11 +683,12 @@ export function createPillEngine(
     if (still && !waiting && state === 'idle' && !swapping) {
       frame = 0;
       voicing = false;
+      filling = false;
       chasing = 0;
       onHidden?.();
       return;
     }
-    const alive = !still || waiting || swapping || voicing || chasing > 0;
+    const alive = !still || waiting || swapping || voicing || filling || chasing > 0;
     frame = alive ? requestAnimationFrame(tick) : 0;
   }
 
@@ -697,14 +734,16 @@ export function createPillEngine(
       if (rescaled) resize();
       if (state !== from) {
         stopTimers();
-        slow = false;
+        // Once there are words they stay, so the capsule does not shrink between steps.
+        slow = slow && isWorking(state);
         if (!isListening(state)) noteFor = null;
         if (isListening(state) && !isListening(from)) {
           visualizer.reset();
           details = false;
         }
-        if (isWorking(state) && state !== 'loading_model') {
-          slowTimer = setTimeout(() => { slow = true; update(); }, SLOW_MS);
+        if (isWorking(state) && !slow) {
+          const wait = state !== 'loading_model' ? SLOW_MS : view.loadMs < QUICK_LOAD_MS ? QUICK_LOAD_MS : LOAD_WORDS_MS;
+          slowTimer = setTimeout(() => { slow = true; update(); }, wait);
         }
       }
       // Only news gets words: a context that differs from the last dictation's.

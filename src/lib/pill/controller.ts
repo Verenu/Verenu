@@ -5,6 +5,7 @@
 import { createTimers } from '../timers';
 import { createPillSnapshotReceiver } from '../pillSnapshot';
 import { createAudioStatus, type AudioStatus } from './audioStatus';
+import { loadTimes, type ModelKind } from './loadTimes';
 import { normalizePillEdge, type PillEdge } from './edge';
 
 export type PillState =
@@ -28,6 +29,9 @@ export type PillView = {
   /** Draws a made-up voice, for the preview in Settings. */
   demo: boolean;
   monitorScale: number | null;
+  /** The local model being waited for, and how long that took last time. */
+  loading: ModelKind;
+  loadMs: number;
 };
 
 export type PillCommand =
@@ -56,19 +60,24 @@ export const isWorking = (state: PillState) =>
   state === 'loading_model' || STAGES.includes(state as Stage);
 const isCancelled = (state: PillState) => state === 'cancelled' || state === 'interrupted';
 
-export function createPillController({ change, invoke }: {
+export function createPillController({ change, invoke, loads = loadTimes }: {
   change: (view: Readonly<PillView>) => void;
   invoke: (command: PillCommand, args?: Record<string, unknown>) => Promise<unknown>;
+  loads?: typeof loadTimes;
 }) {
   const timers = createTimers<'appear' | 'stage' | 'leave' | 'preview' | 'trouble'>();
   const view: PillView = {
     state: 'idle', edge: 'bottom', context: null, cleanup: null, message: '',
     audio: 'starting', trouble: false, canUndo: false, copied: false, demo: false, monitorScale: null,
+    loading: 'speech', loadMs: 0,
   };
   /** The state the backend is in, which is what it checks replies against. */
   let backendState = 'idle';
   let stageShownAt = 0;
   let nextStage: Stage | null = null;
+  /** What the backend is working on, which a model load only interrupts. */
+  let backendStage: Stage = 'transcribing';
+  let loadingSince = 0;
   let held = false;
   let leaveMs = 0;
 
@@ -159,9 +168,15 @@ export function createPillController({ change, invoke }: {
         return;
       case 'processing':
         // A stage follows in its own update; until then this is the first one.
-        if (!wasWorking || view.state === 'loading_model') showStage('transcribing');
+        if (view.state === 'loading_model') {
+          loads.remember(view.loading, performance.now() - loadingSince);
+          showStage(backendStage);
+        } else if (!wasWorking) showStage('transcribing');
         return;
       case 'loading_local_model':
+        view.loading = backendStage === 'cleaning' ? 'cleanup' : 'speech';
+        view.loadMs = loads.expected(view.loading);
+        loadingSince = performance.now();
         show('loading_model');
         return;
       case 'preview':
@@ -195,7 +210,8 @@ export function createPillController({ change, invoke }: {
   }
 
   const receive = createPillSnapshotReceiver({
-    placement: ({ edge, monitor_scale: scale }) => {
+    placement: ({ edge, monitor_scale: scale, stage }) => {
+      backendStage = STAGES.includes(stage as Stage) ? stage as Stage : 'transcribing';
       view.edge = normalizePillEdge(edge);
       view.monitorScale = typeof scale === 'number' && scale >= 0.5 && scale <= 8 ? scale : null;
     },

@@ -56,6 +56,8 @@ mod pill {
         crate::android::bridge::note_pill_stage(stage);
     }
 
+    pub(crate) fn pill_model_loading(_app: &AppHandle) {}
+    pub(crate) fn pill_model_ready(_app: &AppHandle) {}
     pub(crate) fn emit_pill_context(_app: &AppHandle, _context: &str) {}
     pub(crate) fn emit_pill_cleanup(_app: &AppHandle, _cleanup: &str) {}
     pub(crate) fn dismiss_pill(_app: &AppHandle, _expected_state: Option<&str>) {}
@@ -113,7 +115,7 @@ pub(crate) use pill::initialize_pill;
 pub(crate) use pill::native_test_pill;
 pub(crate) use pill::{
     current_pill_state, dismiss_pill, emit_pill_cleanup, emit_pill_context, emit_pill_stage,
-    hide_pill, preview_pill_edge, replay_pill_state,
+    hide_pill, pill_model_loading, pill_model_ready, preview_pill_edge, replay_pill_state,
     set_pill_hit_rect, set_pill_interactive, show_clipboard_warning_pill, show_copied_pill,
     show_pill, update_pill_state,
 };

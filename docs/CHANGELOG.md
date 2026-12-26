@@ -20,6 +20,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - On Linux, the sidebar no longer redraws the window several times a second while nothing happens. Checking saved provider keys no longer takes a quarter of a second, and opening Insights no longer blocks other database work.
 - The dictation pill is one shape that changes as you dictate, instead of two pills that swap. The voice bars turn into the busy mark, then the check. It is smaller, opens and closes faster, and keeps its frame rate when the computer is busy.
 - Choose where the pill sits under Settings > Appearance > Pill position: bottom, top, left, or right. On the sides it stands upright and opens toward the middle of the screen. Linux desktops that place windows themselves, such as GNOME and KDE on Wayland, do not let apps choose, and Verenu says so there.
+- The pill shows when an on-device speech or cleanup model is loading, with a ring that closes when the model is ready. Longer loads say which model it is. Before, only speech models showed this, and the message stayed up through the first transcription.
 - Point at the check after a dictation to undo the paste. It works while the app you dictated into is still focused, and is not offered in terminals.
 - In hands-free, point at the pill to see the context and cleanup level in use.
 - The pill now takes clicks only on the pill itself. The empty space around it no longer blocks the window underneath.

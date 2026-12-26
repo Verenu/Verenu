@@ -70,11 +70,12 @@ One page, id `models`. The old Providers id, `keys`, still opens it, so keep tha
 
 ### Dictation pill
 
-One capsule covers every state. Its twelve strokes are the only ink: they are voice bars, spokes while transcribing, a ring while cleaning up, and a check, sign, or line at the end. A new state is a new arrangement of the same strokes in `src/lib/pill/glyphs.ts`, not a new component.
+One capsule covers every state. Its twelve strokes are the only ink: they are voice bars, spokes while transcribing, a ring while cleaning up, a ring that closes stroke by stroke while an on-device model loads, and a check, sign, or line at the end. A new state is a new arrangement of the same strokes in `src/lib/pill/glyphs.ts`, not a new component.
 
 - Positions belong in `layout.ts`, which is pure and tested for overlap on every edge. Do not place anything from CSS.
 - Everything that moves is a spring in `engine.ts`, so any state can interrupt any other. Do not add CSS transitions to the capsule, its words, or its position.
 - Show words only when they say something the strokes cannot: news, trouble, or a choice. A normal dictation shows none after the first ten.
+- The loading ring is paced by how long that kind of model took last time (`loadTimes.ts`), and it always stops short of closing. Only the backend's ready signal closes it, so it never claims a model is ready early. A load that was quick last time gets no words unless it runs long.
 - Buttons never move while they can be pressed.
 - Colors come from the `--pill-*` tokens, plus `--voice` while speech is heard and `--danger` or `--warning` with a sign and words.
 

@@ -213,6 +213,48 @@ test('names the working states for a new user', async ({ page, session }) => {
   await expect(page.getByRole('status')).toHaveText('Cleaning up');
 });
 
+test('a loading model closes a ring, says which model, and never finishes on its own', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  /** How many of the ring's twelve pieces are lit, read from the pixels. */
+  const lit = () => page.locator('canvas').evaluate((canvas) => {
+    const box = document.querySelector('.pill').getBoundingClientRect();
+    const k = canvas.width / 400;
+    const paint = canvas.getContext('2d');
+    const at = (x, y) => paint.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data;
+    const body = at(box.x + 16, box.y + 16);
+    let count = 0;
+    for (let i = 0; i < 12; i++) {
+      const angle = ((i + 0.5) * Math.PI) / 6;
+      const ink = at(box.x + 16 + Math.cos(angle) * 6.2, box.y + 16 + Math.sin(angle) * 6.2);
+      if (Math.abs(ink[0] - body[0]) > 120) count++;
+    }
+    return count;
+  });
+  await page.evaluate(() => localStorage.setItem('verenu:pill-load-ms', '{"speech":1300,"cleanup":700}'));
+  await pill.send({ state: 'processing', stage: 'transcribing' });
+  await pill.send({ state: 'loading_local_model' });
+  await expect(page.getByRole('status')).toHaveText('');
+  await expect(page.getByRole('status')).toHaveText('Loading speech model');
+  await page.waitForTimeout(4500);
+  expect(await lit()).toBe(11);
+  await pill.send({ state: 'processing' });
+  await expect(page.getByRole('status')).toHaveText('Transcribing');
+  await pill.send({ stage: 'cleaning' });
+  await pill.send({ state: 'loading_local_model' });
+  await expect(page.getByRole('status')).toHaveText('Loading cleanup model');
+});
+
+test('a load that was quick last time passes without words', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  await page.evaluate(() => localStorage.setItem('verenu:pill-load-ms', '{"speech":700}'));
+  await pill.send({ state: 'processing', stage: 'transcribing' });
+  await pill.send({ state: 'loading_local_model' });
+  await page.waitForTimeout(700);
+  await expect(page.getByRole('status')).toHaveText('');
+  expect((await pill.box()).width).toBeLessThan(40);
+  await expect(page.getByRole('status')).toHaveText('Loading speech model');
+});
+
 test.describe('with reduced motion', () => {
   test.use({ reducedMotion: 'reduce' });
   test('changes size only while nothing is visible', async ({ page, session }) => {

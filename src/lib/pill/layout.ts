@@ -159,7 +159,8 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
   let dismiss = false;
   let words = input.message;
   switch (state) {
-    case 'loading_model': case 'transcribing': out.glyph = 'spokes'; words = input.label; break;
+    case 'loading_model': out.glyph = 'dial'; words = input.label; break;
+    case 'transcribing': out.glyph = 'spokes'; words = input.label; break;
     case 'cleaning': case 'pasting': out.glyph = 'ring'; words = input.label; break;
     case 'done': words = input.open ? 'Pasted' : ''; if (input.open) action = 'unpaste'; break;
     case 'undone': words = 'Paste undone'; break;

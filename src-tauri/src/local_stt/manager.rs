@@ -437,9 +437,11 @@ impl LocalTranscriptionManager {
         language: &str,
         vocabulary: &super::vocabulary::Vocabulary,
         cancellation: &std::sync::atomic::AtomicBool,
+        on_ready: impl FnOnce(),
     ) -> anyhow::Result<String> {
         let _use_guard = self.preload_gate.blocking_read();
         self.ensure_loaded(app, model_id)?;
+        on_ready();
         self.touch_activity();
         let mut guard = self
             .engine

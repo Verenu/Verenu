@@ -8,7 +8,7 @@ export const STROKES = 12;
 export const FIELDS = 6;
 
 export type GlyphName =
-  | 'row' | 'column' | 'stack' | 'spokes' | 'ring' | 'check' | 'bang' | 'flat' | 'broken' | 'micoff';
+  | 'row' | 'column' | 'stack' | 'dial' | 'spokes' | 'ring' | 'check' | 'bang' | 'flat' | 'broken' | 'micoff';
 type Stroke = [x: number, y: number, angle: number, half: number, thickness: number, strength?: number];
 
 const glyph = (stroke: (i: number) => Stroke) => {
@@ -29,6 +29,8 @@ const piece = (x1: number, y1: number, x2: number, y2: number, n: number, i: num
     x1 + ((x2 - x1) * (i + 1)) / n, y1 + ((y2 - y1) * (i + 1)) / n, thickness);
 
 const clock = (i: number) => Math.PI - ((i + 0.5) * Math.PI * 2) / STROKES;
+/** Where a stroke comes on the clock, counted clockwise from twelve. */
+export const clockwise = (i: number) => (20 - i) % STROKES;
 
 /** `bar` and `pitch` come from the monitor's pixel grid, so bars stay crisp. */
 export function createGlyphs(bar = 3, pitch = 5): Record<GlyphName, Float64Array> {
@@ -38,6 +40,8 @@ export function createGlyphs(bar = 3, pitch = 5): Record<GlyphName, Float64Array
     column: glyph((i) => [0, offset(i), 0, 0, bar]),
     // The middle six, where there is only room for a short stack.
     stack: glyph((i) => [0, offset(Math.min(8, Math.max(3, i))), 0, 0, bar, i < 3 || i > 8 ? 0 : 1]),
+    // Twelve dots that join into a ring as a model loads.
+    dial: glyph((i) => [Math.cos(clock(i)) * 6.2, Math.sin(clock(i)) * 6.2, clock(i) - Math.PI / 2, 0, 1.8]),
     spokes: glyph((i) => [Math.cos(clock(i)) * 5.8, Math.sin(clock(i)) * 5.8, clock(i), 1.2, 1.6]),
     ring: glyph((i) => [Math.cos(clock(i)) * 6.2, Math.sin(clock(i)) * 6.2, clock(i) - Math.PI / 2, 1.62, 1.8]),
     check: glyph((i) => i < 4 ? piece(-5, 0.3, -1.6, 3.8, 4, i, 2) : piece(-1.6, 3.8, 5.2, -3.8, 8, i - 4, 2)),

@@ -4,12 +4,17 @@ import { createPillController, DONE_MS, DONE_UNDO_MS, TAP_DELAY_MS } from './con
 beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }); });
 afterEach(() => { vi.useRealTimers(); });
 
+const loads = { expected: vi.fn(() => 3000), remember: vi.fn() };
+
 function setup() {
+  loads.expected.mockClear();
+  loads.remember.mockClear();
   const states: string[] = [];
   const invoke = vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(async () => undefined);
   const pill = createPillController({
     change: (view) => { if ((states[states.length - 1] ?? 'idle') !== view.state) states.push(view.state); },
     invoke,
+    loads,
   });
   let revision = 0;
   const snapshot = { state: 'idle', context: null as string | null, message: null as string | null, stage: null as string | null,
@@ -164,4 +169,37 @@ it('does not carry the preview voice into the next dictation', () => {
   send({ state: 'recording' });
   vi.advanceTimersByTime(TAP_DELAY_MS);
   expect(pill.view).toMatchObject({ state: 'recording', audio: 'starting' });
+});
+
+it('waits for a speech model, then transcribes, and remembers how long it took', () => {
+  const { pill, states, send } = setup();
+  send({ state: 'processing', stage: 'transcribing' });
+  send({ state: 'loading_local_model' });
+  expect(pill.view).toMatchObject({ state: 'loading_model', loading: 'speech', loadMs: 3000 });
+  vi.advanceTimersByTime(1800);
+  send({ state: 'processing' });
+  expect(states).toEqual(['transcribing', 'loading_model', 'transcribing']);
+  expect(loads.remember).toHaveBeenCalledWith('speech', 1800);
+});
+
+it('goes back to cleaning up after a cleanup model has loaded', () => {
+  const { pill, states, send } = setup();
+  send({ state: 'processing', stage: 'transcribing' });
+  vi.advanceTimersByTime(600);
+  send({ stage: 'cleaning' });
+  send({ state: 'loading_local_model' });
+  expect(pill.view.loading).toBe('cleanup');
+  vi.advanceTimersByTime(900);
+  send({ state: 'processing' });
+  expect(states).toEqual(['transcribing', 'cleaning', 'loading_model', 'cleaning']);
+  expect(loads.remember).toHaveBeenCalledWith('cleanup', 900);
+});
+
+it('does not learn a load time from a load that failed', () => {
+  const { send } = setup();
+  send({ state: 'processing', stage: 'transcribing' });
+  send({ state: 'loading_local_model' });
+  vi.advanceTimersByTime(900);
+  send({ state: 'error', message: 'Download the selected local model.' });
+  expect(loads.remember).not.toHaveBeenCalled();
 });
