@@ -4,6 +4,15 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Redesigned the whole app around one look: warmer colors, Inter, a clear type scale, and the same headers, cards, rows, buttons, dialogs, and icons on every page. The light, dark, accent, custom, and Omarchy themes all follow it.
+- Pages now switch at once. Before, the old page stayed on screen and animated beside the new one, which froze Linux for about a tenth of a second around Insights.
+- Home shows today's words, one next step when something is missing, and a history that is quicker to scan, search, filter by app, and copy from.
+- Rebuilt Insights. It opens with your words and time saved, then habits, apps and sites, words, speed, and cost. New: personal records, the next word milestone, a year calendar, busiest hour and day, filler words removed, corrections you keep making with a button to add them to vocabulary, how long you wait per model, and cost per 1,000 words. Everything comes from history already on the device.
+- Context groups now show where a group applies, what it changes, and what comes from Everywhere, side by side, with one click to go back. New groups can start from an app or a template. Style uses the same choices and example sentences.
+- Settings > Appearance shows a small, real picture of the app that follows the look you pick, applies every choice at once, and can undo up to 20 changes. The theme editor says in plain words when something is hard to read and can fix it.
+- Settings > Sync says whether sync works, which devices are connected, and what to do when something is wrong. Pairing is a couple of short steps.
+- Fixed the Linux close button, which let the page show through it while scrolling. Verenu now draws its own window buttons.
+- On Linux, the sidebar no longer redraws the window several times a second while nothing happens. Checking saved provider keys no longer takes a quarter of a second, and opening Insights no longer blocks other database work.
 - The dictation pill is one shape that changes as you dictate, instead of two pills that swap. The voice bars turn into the busy mark, then the check. It is smaller, opens and closes faster, and keeps its frame rate when the computer is busy.
 - Choose where the pill sits under Settings > Appearance > Pill position: bottom, top, left, or right. On the sides it stands upright and opens toward the middle of the screen. Linux desktops that place windows themselves, such as GNOME and KDE on Wayland, do not let apps choose, and Verenu says so there.
 - Point at the check after a dictation to undo the paste. It works while the app you dictated into is still focused, and is not offered in terminals.
