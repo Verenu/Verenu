@@ -88,7 +88,7 @@
     themeActive ? activeThemeName : modes.find((mode) => mode.id === appStore.appearanceMode)?.label ?? 'System',
   );
   const lookDetail = $derived.by(() => {
-    const font = INTERFACE_FONT_OPTIONS.find((option) => option.id === appStore.interfaceFont)?.label ?? 'Inter Tight';
+    const font = INTERFACE_FONT_OPTIONS.find((option) => option.id === appStore.interfaceFont)?.label ?? 'Inter';
     const accent = appStore.accentColor ?? 'Default accent';
     if (themeActive) return [activeSaved ? 'Your theme' : activePresetLabel ? 'Built-in theme' : 'Custom theme', accent, font];
     const base = appStore.appearanceMode === 'system' ? systemDescription : modeDescriptions[appStore.appearanceMode] ?? '';
@@ -774,7 +774,7 @@
     letter-spacing: -0.01em;
     width: 44px;
   }
-  .font-default .font-sample { font-family: 'Inter Tight Variable', 'Inter Tight', ui-sans-serif, sans-serif; }
+  .font-default .font-sample { font-family: 'Inter Variable', 'Inter', ui-sans-serif, sans-serif; }
   .font-system .font-sample { font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, sans-serif; }
   .font-mono .font-sample { font-family: var(--mono); font-size: 16px; letter-spacing: -0.03em; }
   .font-card .card-check { top: 50%; margin-top: -9px; right: 12px; }

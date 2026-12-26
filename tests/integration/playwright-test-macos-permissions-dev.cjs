@@ -11,6 +11,8 @@ async function reachPermissionsStep(page) {
   await page.getByRole('button', { name: 'Next' }).click();
   await page.getByRole('button', { name: 'Next' }).click();
   await page.getByRole('button', { name: /^(Continue|I'll add it later)$/ }).click();
+  const skipAnyway = page.getByRole('button', { name: 'Skip anyway', exact: true });
+  if (await skipAnyway.count()) await skipAnyway.click();
   await page.getByRole('heading', { name: 'Check your macOS permissions' }).waitFor({ state: 'visible', timeout: TIMEOUT });
 }
 

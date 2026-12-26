@@ -17,9 +17,6 @@
   import { presetForUrl, displayHost } from '../../customProviderPresets';
   import { presetLogoHtml } from '../../customProviderLogos';
   import { invoke } from '../../tauri';
-  import { handleConsentError } from '../../legal/consentStore.svelte';
-  import GatedButton from '../../legal/GatedButton.svelte';
-  import ConsentHint from '../../legal/ConsentHint.svelte';
   import { isAndroid } from '../../platform';
   import { getProviderLogo, getProviderPlate } from '../../setup/ProviderLogos';
   import { refreshCatalog } from '../../modelCatalogStore.svelte';
@@ -131,7 +128,6 @@
       const result = await invoke<{ status: 'valid' | 'invalid' | 'unknown'; message: string }>('validate_api_key', { provider, key });
       validation = { status: result.status, message: result.message };
     } catch (err) {
-      if (handleConsentError(err)) return { error: 'Accept the Terms and Privacy Policy, then try again.' };
       validation = { status: 'unknown', message: formatIpcError(err, 'Could not verify this API key') };
     }
     if (validation.status === 'invalid') return { error: validation.message || 'The provider rejected this key.' };
@@ -205,13 +201,12 @@
 
 <div class="page-head">
   <h2 class="settings-h page-title">Providers</h2>
-  <GatedButton class="btn-primary btn-compact add" data-setting-target="custom-providers" onclick={() => drawer?.openPicker()}>
+  <button type="button" class="btn-primary btn-compact add ui-focus-ring" data-setting-target="custom-providers" onclick={() => drawer?.openPicker()}>
     {@render plus()}
     Add provider
-  </GatedButton>
+  </button>
 </div>
 <p class="panel-note">A provider is an AI service that runs your models. {isAndroid ? 'Keys are encrypted in the Android Keystore.' : 'Keys stay on this device and are never shown again.'}</p>
-<ConsentHint banner feature="Adding or changing cloud providers" thenEnable={() => drawer?.openPicker()} />
 
 <div class="providers" class:loading={!loaded}>
   <div class="group-head">
@@ -245,7 +240,7 @@
             </div>
             <div class="caps"><ProviderCaps transcription={item.transcription} cleanup={item.cleanup} /></div>
             <div class="actions">
-              <GatedButton class="icon-btn" aria-label={item.builtin ? `Replace ${item.name} key` : `Edit ${item.name}`} title={item.builtin ? 'Replace key' : 'Edit'} disabled={busy} onclick={() => edit(item)}>{@render pencil()}</GatedButton>
+              <button type="button" class="icon-btn ui-focus-ring" aria-label={item.builtin ? `Replace ${item.name} key` : `Edit ${item.name}`} title={item.builtin ? 'Replace key' : 'Edit'} disabled={busy} onclick={() => edit(item)}>{@render pencil()}</button>
               <button type="button" class="icon-btn danger" aria-label={`Remove ${item.name}`} title="Remove" aria-expanded={confirming === item.id} disabled={busy} onclick={() => (confirming = confirming === item.id ? null : item.id)}>{@render trash()}</button>
             </div>
           </div>
@@ -266,7 +261,7 @@
     <div class="empty" in:fade={{ duration: motionMs(MOTION_MS.base) }}>
       <p class="empty-title">Nothing connected yet</p>
       <p class="empty-copy">Cloud models need a provider. On-device models work without one.</p>
-      {#if !available.length}<GatedButton class="btn-primary btn-compact" onclick={() => drawer?.openPicker()}>Choose a provider</GatedButton>{/if}
+      {#if !available.length}<button type="button" class="btn-primary btn-compact ui-focus-ring" onclick={() => drawer?.openPicker()}>Choose a provider</button>{/if}
     </div>
   {/if}
 
@@ -291,19 +286,19 @@
           in:fade={{ duration: motionMs(MOTION_MS.base) }}
           out:scale={{ start: 0.96, duration: motionMs(MOTION_MS.fast), easing: cubicOut }}
         >
-          <GatedButton class="avail-tile" aria-label={`Add ${item.label}`} onclick={() => drawer?.edit({ kind: 'builtin', id: item.id })}>
+          <button type="button" class="avail-tile ui-focus-ring" aria-label={`Add ${item.label}`} onclick={() => drawer?.edit({ kind: 'builtin', id: item.id })}>
             <ProviderTile name={item.label} logo={getProviderLogo(item.id)} plate={getProviderPlate(item.id)} />
             <span class="avail-text">
               <span class="avail-name">{item.label}</span>
               <span class="avail-caps">{capsText(item)}</span>
             </span>
             <span class="avail-plus" aria-hidden="true">{@render plus()}</span>
-          </GatedButton>
+          </button>
         </div>
       {/each}
       {#if allowCustom}
         <div class="avail-cell wide">
-          <GatedButton class="avail-tile more" aria-label="Browse other providers" onclick={() => drawer?.openPicker()}>
+          <button type="button" class="avail-tile more ui-focus-ring" aria-label="Browse other providers" onclick={() => drawer?.openPicker()}>
             <span class="more-mark" aria-hidden="true">
               <svg viewBox="0 0 16 16" width="16" height="16"><circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/></svg>
             </span>
@@ -314,7 +309,7 @@
             <span class="avail-plus" aria-hidden="true">
               <svg viewBox="0 0 16 16" width="12" height="12"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </span>
-          </GatedButton>
+          </button>
         </div>
       {/if}
     </div>

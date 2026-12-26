@@ -15,6 +15,7 @@
     languageLabel,
     usesHeadphones,
     hasKey,
+    keyRejected,
     modelsReady,
     modelReadinessMessage,
     presetName,
@@ -28,6 +29,8 @@
     languageLabel: string;
     usesHeadphones: boolean;
     hasKey: boolean;
+    /** The saved key was checked and refused during this setup run. */
+    keyRejected: boolean;
     modelsReady: boolean;
     modelReadinessMessage: string;
     onReviewModels: () => void;
@@ -37,6 +40,7 @@
   const keyLabels = $derived(hotkeyLabels());
   const shortcutUnavailable = $derived(!isAndroid && desktopShortcut('dictation')?.active === null);
   const cleanupOff = $derived(cleanupName === 'Off');
+  const needsSetup = $derived(!hasKey || keyRejected || !modelsReady || shortcutUnavailable);
   const isLocal = $derived(providerName === 'On this device' || providerName === 'Local');
 
 
@@ -60,7 +64,7 @@
   );
 </script>
 
-<div class="step done-step" class:needs-setup={!hasKey || !modelsReady || shortcutUnavailable}>
+<div class="step done-step" class:needs-setup={needsSetup}>
   <div class="done-check-wrap">
     <svg class="done-check" width="64" height="64" viewBox="0 0 64 64" fill="none">
       <circle cx="32" cy="32" r="28" stroke="var(--accent-soft)" stroke-width="6"/>
@@ -82,21 +86,21 @@
       />
     </svg>
   </div>
-  <h2 class="done-title">{!hasKey || !modelsReady || shortcutUnavailable ? 'Your choices are saved when you finish.' : "You're all set."}</h2>
-  <p class="done-sub">{!hasKey || !modelsReady || shortcutUnavailable
-    ? 'You can finish setup now. Add the missing requirement before dictating.'
+  <h2 class="done-title">{needsSetup ? 'Almost ready' : "You're all set."}</h2>
+  <p class="done-sub">{needsSetup
+    ? 'You can finish setup now, but fix this before you dictate.'
     : isAndroid
       ? 'Verenu is ready. Open any text field and use the pill above your keyboard.'
-      : 'Verenu is ready in your system tray. Use the same three-step rhythm anywhere you can type.'}</p>
+      : 'Verenu runs in the background. Dictate in any app where you can type.'}</p>
   <ShortcutRecovery />
 
-  {#if !hasKey}
+  {#if !hasKey || keyRejected}
     <Callout
       class="done-warning"
       severity="warning"
-      title="No API key set"
-      action={{ label: 'Add API key', onclick: () => openSetupSettings('keys'), disabled: modelRecoveryDisabled }}
-    >Add one before cloud dictation.</Callout>
+      title={keyRejected ? `${providerName} rejected your key` : 'No API key set'}
+      action={{ label: keyRejected ? 'Replace API key' : 'Add API key', onclick: () => openSetupSettings('keys'), disabled: modelRecoveryDisabled }}
+    >{keyRejected ? 'Dictation will not work until you replace it.' : `${providerName} needs a key to turn your speech into text.`}</Callout>
   {/if}
   {#if !modelsReady}
     <Callout
@@ -154,6 +158,8 @@
 
   .done-check-wrap { margin-bottom: 0; line-height: 0; }
   .done-check { width: 52px; height: 52px; }
+
+  .needs-setup .done-check-wrap, .needs-setup .done-quickstart { display: none; }
 
   .done-title { font-family: var(--sans); font-size: 22px; font-weight: 600; color: var(--ink-strong); margin: 0; }
 
@@ -233,8 +239,6 @@
 
   @media (max-height: 660px) {
     .done-step { gap: 9px; }
-    .needs-setup .done-check-wrap { display: none; }
-    .needs-setup .done-quickstart { display: none; }
     .done-check { width: 44px; height: 44px; }
     .summary-group { padding-block: 6px; }
   }
@@ -242,6 +246,7 @@
   @media (max-width: 560px) {
     .summary-group { grid-template-columns: 70px minmax(0, 1fr); }
     .summary-meta { grid-column: 2; text-align: left; }
-    .quick-arrow { padding: 0 3px; }
+    .done-quickstart { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .quick-arrow { display: none; }
   }
 </style>

@@ -23,10 +23,6 @@
     return ordered.filter((l) => l.label.toLowerCase().includes(q) || l.code.includes(q));
   });
 
-  const selectedLabel = $derived(
-    transcriptionLanguages.find((l) => l.code === language)?.label ?? 'English'
-  );
-
   function pick(code: TranscriptionLanguageCode) {
     language = code;
   }
@@ -104,10 +100,6 @@
     </div>
   </div>
 
-  <p class="lang-note">
-    Verenu will expect to hear <strong>{selectedLabel}</strong> when you dictate.
-    This does not change the language of the app itself — the interface stays in English.
-  </p>
 </div>
 
 <style>
@@ -194,8 +186,6 @@
 
   .lang-empty { margin: 0; padding: 18px 12px; font-size: 12.5px; color: var(--ink-faint); text-align: center; }
 
-  .lang-note { margin: 0; font-size: 12px; color: var(--ink-mute); line-height: 1.55; }
-  .lang-note strong { color: var(--ink-soft); font-weight: 600; }
 
   @media (max-height: 660px) {
     .lang-list { height: 196px; }
