@@ -91,7 +91,7 @@ if (!doc.includes(`schema version ${version}`)) fail(`${docPath} does not name s
 for (const control of ['"$ip"', '"$geoip_disable"', '"$process_person_profile"', 'create_new(true)']) {
   if (!production.includes(control)) fail(`analytics.rs lost a privacy control: ${control}`);
 }
-if (!transport.includes('network_permit()')) fail('delivery no longer checks consent');
+if (!transport.includes('verenu_permit()')) fail('delivery no longer checks consent');
 for (const source of ['MachineGuid', 'ANDROID_ID', 'hostname', 'pairing_uuid']) {
   if (production.includes(source)) fail(`identity uses a device source: ${source}`);
 }
