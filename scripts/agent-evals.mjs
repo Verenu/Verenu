@@ -8,10 +8,17 @@ import { stopOwned } from './verification/process.mjs';
 import { replacePromptArgument } from './verification/prompt.mjs';
 
 const args = process.argv.slice(2);
+if (args.includes('--claude') || args.includes('--tools-only') || args.includes('--compare')) {
+  const { main } = await import('../tests/agent-evals/lib/main.mjs');
+  process.exit(await main(args));
+}
 const tasks = JSON.parse(await fs.readFile(new URL('../tests/agent-evals/tasks.json', import.meta.url), 'utf8')).tasks;
 const option = (name, fallback) => { const index = args.indexOf(name); if (index < 0) return fallback; if (!args[index + 1]) throw new Error(`${name} requires a value`); return args[index + 1]; };
 if (args.includes('--list') || args.includes('--help')) {
   console.log('npm run test:agent-evals -- --agent-command \'["agent-cli","{prompt}"]\' [--trials 3] [--task ID] [--timeout 900]');
+  console.log('npm run test:agent-evals -- --claude [--case ID,ID] [--trials 3] [--jobs 4] [--model sonnet] [--project-ref REF] [--environment DIR] [--resume DIR]');
+  console.log('npm run test:agent-evals -- --tools-only [--project-ref REF]');
+  console.log('npm run test:agent-evals -- --compare RESULTS_A RESULTS_B');
   console.log(tasks.map((task) => `${task.id}: ${task.request}`).join('\n'));
   process.exit(0);
 }
