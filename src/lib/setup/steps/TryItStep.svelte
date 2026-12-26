@@ -56,6 +56,14 @@
   let localRecording = false;
   let localStartInFlight = false;
   let stopWhenStarted = false;
+  let heldSince = 0;
+  let tapHintTimer: number | undefined;
+  // Set for the second half of a double-tap, and when the window lost focus mid-hold.
+  let ignoreShortHold = false;
+  // Matches the shortest recording the pipeline accepts (MIN_RECORDING_MS).
+  const MIN_HOLD_MS = 700;
+  // Longer than the double-tap window, so a double-tap never sees the hint.
+  const TAP_HINT_DELAY_MS = 500;
   let pressedHotkeyCodes = new Set<string>();
   let destroyed = false;
 
@@ -63,7 +71,7 @@
   const errorTitle = $derived(
     ['no-speech', 'nothing-transcribed'].includes(errorKind)
       ? "We didn't hear any speech"
-      : errorKind === 'too-quiet' ? 'The microphone was too quiet' : 'That recording did not go through',
+      : errorKind === 'too-short' ? 'Hold a little longer' : errorKind === 'too-quiet' ? 'The microphone was too quiet' : 'That recording did not go through',
   );
   const errorDetail = $derived(errorMessage);
   const fixSection = $derived(settingsSectionForKind(errorKind));
@@ -71,7 +79,27 @@
 
   function showRecordingError(err: unknown) {
     errorKind = classifyIpcError(err).kind;
-    errorMessage = formatIpcError(err, 'Could not complete this recording');
+    errorMessage = formatIpcError(err);
+  }
+
+  function showTapHint() {
+    showRecordingError('Recording too short');
+  }
+
+  function cancelTapHint() {
+    const waiting = tapHintTimer !== undefined;
+    window.clearTimeout(tapHintTimer);
+    tapHintTimer = undefined;
+    return waiting;
+  }
+
+  function showTapHintSoon() {
+    cancelTapHint();
+    if (ignoreShortHold) return;
+    tapHintTimer = window.setTimeout(() => {
+      tapHintTimer = undefined;
+      if (!destroyed && canTry) showTapHint();
+    }, TAP_HINT_DELAY_MS);
   }
 
   function tryItFieldFocused() {
@@ -105,6 +133,7 @@
   }
 
   async function stopLocalRecording() {
+    if ((localRecording || localStartInFlight) && performance.now() - heldSince < MIN_HOLD_MS) showTapHintSoon();
     // Keys released while the microphone was still opening.
     if (localStartInFlight && !localRecording) stopWhenStarted = true;
     if (!localRecording) return;
@@ -122,6 +151,10 @@
     if (!isSetupTryChord()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (!event.repeat) {
+      heldSince = performance.now();
+      ignoreShortHold = cancelTapHint();
+    }
     void startLocalRecording();
   }
 
@@ -142,9 +175,11 @@
   onMount(() => {
     let unlistenTranscribed: (() => void) | undefined;
     let unlistenError: (() => void) | undefined;
+    let unlistenTap: (() => void) | undefined;
 
     listen<string>('verenu:transcribed', (ev) => {
       if (destroyed) return;
+      cancelTapHint();
       errorMessage = '';
       if (ev.payload) {
         succeeded = true;
@@ -165,13 +200,24 @@
     listen<string>('verenu:error', (ev) => {
       // Without a working engine the panel above already says what is missing.
       if (destroyed || !canTry) return;
-      showRecordingError(ev.payload);
+      // Android has no shortcut to hold or double-tap, so nothing to wait for.
+      if (!isAndroid && classifyIpcError(ev.payload).kind === 'too-short') showTapHintSoon();
+      else showRecordingError(ev.payload);
     }).then((unsub) => {
       if (destroyed) unsub();
       else unlistenError = unsub;
     });
 
+    // The shortcut also reaches Verenu system-wide, where a tap records nothing.
+    listen('verenu:tap-hint', () => {
+      if (!destroyed && canTry) showTapHint();
+    }).then((unsub) => {
+      if (destroyed) unsub();
+      else unlistenTap = unsub;
+    });
+
     function handleBlur() {
+      if (localRecording || localStartInFlight) ignoreShortHold = true;
       void stopLocalRecording();
       pressedHotkeyCodes.clear();
     }
@@ -182,9 +228,11 @@
 
     return () => {
       destroyed = true;
+      cancelTapHint();
       if (localRecording || localStartInFlight) void invoke('stop_setup_try_recording');
       unlistenTranscribed?.();
       unlistenError?.();
+      unlistenTap?.();
       window.removeEventListener('keydown', handleSetupTryKeydown, { capture: true });
       window.removeEventListener('keyup', handleSetupTryKeyup, { capture: true });
       window.removeEventListener('blur', handleBlur);

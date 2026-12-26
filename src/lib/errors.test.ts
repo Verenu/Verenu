@@ -30,7 +30,7 @@ describe('actionable errors', () => {
     ['Failed to start recording: No input device available', 'mic-unavailable', 'Settings > General'],
     ["ALSA function 'snd_pcm_hw_params' failed with error 'No such device'", 'audio-device', 'microphone'],
     ['Failed to start recording: Device or resource busy', 'mic-busy', 'Stop other apps'],
-    ['Recording too short', 'too-short', 'longer phrase'],
+    ['Recording too short', 'too-short', 'Hold the shortcut'],
     ['No speech detected', 'no-speech', 'unmuted'],
     ['Audio too quiet - check your mic', 'too-quiet', 'unmuted'],
     ['Nothing transcribed - please try speaking more clearly', 'nothing-transcribed', 'selected language'],

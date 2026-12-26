@@ -26,6 +26,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - The setup test now uses the provider and language you picked. Before this, choices were saved only at the end of setup, so the test always used Groq and failed for everyone who chose OpenAI, Gemini, or an on-device model.
 - Leaving the API key step without a key now warns that dictation will not work, and offers a free on-device model that needs no key.
 - Setup is shorter and plainer. The first screen says what Verenu does and what you need, and the final screen shows a check mark only when dictation is ready. Letting go of the keys before the microphone opens no longer leaves the setup test recording.
+- Tapping the dictation shortcut instead of holding it now tells you what to do: hold while you speak, or double-tap for hands-free. Setup shows this under the test field. After setup, a small notice appears at most three times, never once you have finished three dictations, and never for a double-tap.
 
 - Product analytics now turns on when you accept the terms, as setup and Settings > Privacy already said. A choice to turn it off is kept, and nothing is sent before you accept. Turning it off deletes the local analytics ID and any unsent events.
 - On Android, analytics no longer uses a separate PostHog SDK, which contacted PostHog before you accepted, kept its own ID, and could send queued events after you opted out. Android now uses the same code and rules as desktop, and old SDK data is removed on update.
