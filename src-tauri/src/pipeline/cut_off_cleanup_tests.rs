@@ -38,7 +38,8 @@ fn chinese(sentences: usize) -> Dictation {
 }
 
 /// Serves transcription, Anthropic cleanup, and the local model server. A
-/// cut-off reply stops at the request's own `max_tokens`. The last reply repeats.
+/// cut-off reply stops at the request's own `max_tokens`, or halfway if that
+/// would fit the whole reply. The last reply repeats.
 fn provider(dictation: &Dictation, replies: Vec<Reply>) -> (String, Arc<Mutex<Vec<String>>>) {
     crate::legal_consent::enable_test_consent();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -79,8 +80,7 @@ fn provider(dictation: &Dictation, replies: Vec<Reply>) -> (String, Arc<Mutex<Ve
                     Reply::Complete(reason) => (cleaned.clone(), reason),
                     Reply::CutOff(reason) => {
                         let limit = body["max_tokens"].as_u64().unwrap() as f64;
-                        let kept = (limit * chars_per_token) as usize;
-                        assert!(kept < cleaned.chars().count(), "reply fits its limit");
+                        let kept = ((limit * chars_per_token) as usize).min(cleaned.chars().count() / 2);
                         (cleaned.chars().take(kept).collect(), Some(reason))
                     }
                 };

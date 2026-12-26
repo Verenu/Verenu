@@ -34,10 +34,19 @@ struct ModelPricingFields {
 
 pub async fn fetch_model_pricing() -> Result<Vec<ModelPricing>> {
     let _consent = crate::legal_consent::network_permit().await?;
+    let response = fetch_models(MODELS_URL).await?;
+
+    let rates = parse_model_pricing(response.data);
+    if rates.is_empty() {
+        anyhow::bail!("OpenRouter returned no usable model pricing");
+    }
+    Ok(rates)
+}
+
+async fn fetch_models(url: &str) -> Result<ModelsResponse> {
     let response = tokio::time::timeout(
         std::time::Duration::from_secs(15),
-        client::get()
-            .get(MODELS_URL)
+        client::get_gzip(url)
             .header(
                 reqwest::header::USER_AGENT,
                 format!("Verenu/{}", env!("CARGO_PKG_VERSION")),
@@ -47,16 +56,10 @@ pub async fn fetch_model_pricing() -> Result<Vec<ModelPricing>> {
     .await
     .context("OpenRouter pricing request timed out")??
     .error_for_status()
-    .context("OpenRouter pricing request returned an error")?
-    .json::<ModelsResponse>()
-    .await
-    .context("OpenRouter pricing response was invalid")?;
-
-    let rates = parse_model_pricing(response.data);
-    if rates.is_empty() {
-        anyhow::bail!("OpenRouter returned no usable model pricing");
-    }
-    Ok(rates)
+    .context("OpenRouter pricing request returned an error")?;
+    client::gzip_json(response)
+        .await
+        .context("OpenRouter pricing response was invalid")
 }
 
 fn parse_model_pricing(records: Vec<ModelRecord>) -> Vec<ModelPricing> {
@@ -103,6 +106,18 @@ fn parse_model_pricing(records: Vec<ModelRecord>) -> Vec<ModelPricing> {
 #[cfg(test)]
 mod tests {
     use super::{parse_model_pricing, ModelPricingFields, ModelRecord};
+
+    #[tokio::test]
+    async fn model_list_is_requested_and_decoded_as_gzip() {
+        use crate::api::client::test_server::{gzip, serve_once};
+        let body = gzip(br#"{"data":[{"id":"a/b","pricing":{"prompt":"0.1","completion":"0.2"}}]}"#);
+        let (url, request) = serve_once(Some("gzip"), body).await;
+
+        let models = super::fetch_models(&url).await.unwrap();
+
+        assert_eq!(parse_model_pricing(models.data)[0].model_id, "a/b");
+        assert!(request.await.unwrap().contains("accept-encoding: gzip\r\n"));
+    }
 
     fn record(id: &str, prompt: &str, completion: &str) -> ModelRecord {
         ModelRecord {

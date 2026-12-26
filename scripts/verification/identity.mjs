@@ -61,6 +61,12 @@ export function sourceFileChanges(before, after, limit = 200) {
   });
   return { count: changed.length, files: changed.slice(0, limit), truncated: changed.length > limit };
 }
+export function baseRef(base, cwd = root) {
+  for (const ref of [base, `origin/${base}`]) {
+    try { git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], cwd); return ref; } catch {}
+  }
+  throw new Error(`Base ${base} does not exist locally or on origin. Run git fetch origin, or pass --base REF.`);
+}
 // Tracked paths the Rust crate compiles from. Everything else (frontend, docs,
 // tests) reaches the worker at runtime and must not force a recompile.
 const rustInputs = ['src-tauri/', '.cargo/', 'resources/', 'tests/fixtures/', 'Agent-Skills/verenu-install/', 'Agent-Skills/verenu-control/'];
@@ -75,7 +81,7 @@ export function rustFingerprint(files) {
   return hash.digest('hex');
 }
 export function changedFiles(base = 'master', cwd = root) {
-  const ancestor = git(['merge-base', 'HEAD', base], cwd).trim();
+  const ancestor = git(['merge-base', 'HEAD', baseRef(base, cwd)], cwd).trim();
   return [...new Set([...git(['diff', '--name-only', '-z', ancestor], cwd).split('\0'), ...git(['ls-files', '-z', '--others', '--exclude-standard'], cwd).split('\0')].filter(Boolean))].sort();
 }
 export function artifact(file) {

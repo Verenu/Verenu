@@ -62,10 +62,26 @@ fn token_limited_provider(merged: String, tokens: usize) -> (String, Arc<Mutex<V
 async fn merge(spoken: &str, heard: (&str, &str), tokens: usize) -> (String, String, Vec<Call>) {
     let primary = spoken.replacen(heard.0, heard.1, 1);
     assert_ne!(primary, spoken);
+    let alternate = TranscriptCandidate {
+        text: spoken.to_owned(),
+        provider: "fixture".into(),
+        model: "alternate".into(),
+    };
+    run("none", &primary, Some(&alternate), spoken, tokens).await
+}
+
+/// Sends `primary` through three cleanup models that would each reply `spoken`.
+async fn run(
+    intensity: &str,
+    primary: &str,
+    alternate: Option<&TranscriptCandidate>,
+    spoken: &str,
+    tokens: usize,
+) -> (String, String, Vec<Call>) {
     let (base_url, calls) = token_limited_provider(spoken.to_owned(), tokens);
     let id = crate::api::custom::new_custom_id();
     let mut config = base_config();
-    config.cleanup_intensity = "none".into();
+    config.cleanup_intensity = intensity.into();
     config.cleanup_cache_enabled = false;
     config.cleanup_default_model = format!("{id}/first");
     config.cleanup_fallback_models = vec![format!("{id}/second"), format!("{id}/third")];
@@ -74,16 +90,11 @@ async fn merge(spoken: &str, heard: (&str, &str), tokens: usize) -> (String, Str
         "requires_key": false, "supports_cleanup": true,
     }))
     .unwrap()];
-    let alternate = TranscriptCandidate {
-        text: spoken.to_owned(),
-        provider: "fixture".into(),
-        model: "alternate".into(),
-    };
     let db = db::open(":memory:").unwrap();
     let result = run_cleanup_and_snippets_for_db(
         &db,
-        &primary,
-        Some(&alternate),
+        primary,
+        alternate,
         &config,
         "casual",
         None,
@@ -148,4 +159,29 @@ async fn long_dual_transcripts_merge_in_one_cleanup_call() {
         }
     }
     assert!(failures.is_empty(), "merge was cut off for {failures:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn long_light_and_medium_cleanup_finishes_in_one_call() {
+    let _guard = harness_test_lock().lock().expect("harness lock");
+    reset();
+    let chinese: String = "我们应该把计划会议改到星期四，因为设计团队还需要时间完成文件。"
+        .chars()
+        .cycle()
+        .take(599)
+        .chain(['。'])
+        .collect();
+    let cases = [
+        ("English 1100", format!("{}.", english(1100)), 1430),
+        ("Chinese 600", chinese, 600),
+    ];
+    for intensity in ["light", "medium"] {
+        for (name, spoken, tokens) in &cases {
+            let (text, model, calls) = run(intensity, spoken, None, spoken, *tokens).await;
+            assert_eq!(calls.len(), 1, "{intensity} {name} was cut off");
+            assert_eq!(calls[0].generated, *tokens, "{intensity} {name}");
+            assert!(model.ends_with("/first"), "{intensity} {name}");
+            assert_eq!(&text, spoken, "{intensity} {name}");
+        }
+    }
 }

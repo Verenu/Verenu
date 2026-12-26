@@ -8,6 +8,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { rustFingerprint, sourceSnapshot } from './verification/identity.mjs';
 import { syncBuildIdentityFile } from './verification/build-identity.mjs';
+import { runCargoSeed } from './cargo-seed.mjs';
 import { cargoTargetDirectory } from './verification/session.mjs';
 import { sessionLaunch, sessionTauriConfig, sharedTauriConfig } from './verification/session-config.mjs';
 import { stopOwnedGroups } from './verification/process.mjs';
@@ -205,6 +206,7 @@ async function start() {
     await fs.writeFile(shared, JSON.stringify(sharedTauriConfig));
     const launch = sessionLaunch({ native, prebuilt, config, shared });
     if (closing) return;
+    runCargoSeed('restore');
     run('frontend', process.execPath, [path.join(root, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', String(webPort), '--strictPort'], env);
     if (launch.waitForFrontend) {
       const frontendDeadline = Date.now() + 60_000;
@@ -223,7 +225,7 @@ async function start() {
       if (Date.now() > deadline) throw new Error('Rust session startup timed out');
       const ready = await fs.readFile(path.join(directory, 'ready'), 'utf8').catch(() => null);
       if (closing) break;
-      if (ready) { manifest.status = 'ready'; await save(); console.log(`Session ${id} ready. Open an access link from access.json.`); break; }
+      if (ready) { manifest.status = 'ready'; await save(); console.log(`Session ${id} ready. Open an access link from access.json.`); runCargoSeed('save'); break; }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (!closing) await new Promise((resolve) => { for (const child of children) child.once('exit', resolve); process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
