@@ -5,7 +5,7 @@
   import { openCleanupPromptEditor } from '../stores.svelte';
   import type { ToneId } from '../settings';
   import { splitModelId } from '../components/settings/models';
-  import { classifyIpcError, formatIpcError } from '../errors';
+  import { formatIpcError } from '../errors';
   import { contextsStore, EVERYWHERE_ID, loadContexts, loadStyleDefaults, orderedContexts, saveEverywhereStyle } from '../contextsStore.svelte';
   import { everywhereStyle, groupStyle, readsInstructions } from '../contextStyle';
   import { CLEANUP_LEVELS, cleanupName, TONES, toneName, writtenExample } from '../styleExamples';
@@ -40,7 +40,7 @@
   });
 
   async function choose(change: Parameters<typeof saveEverywhereStyle>[0]) {
-    try { await saveEverywhereStyle(change); } catch (reason) { error = classifyIpcError(reason).message; }
+    try { await saveEverywhereStyle(change); } catch { /* The shared save message has already said so. */ }
   }
 
   async function editPrompt(id: string, event: MouseEvent, kind: 'cleanup' | 'tone') {

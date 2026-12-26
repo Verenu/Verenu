@@ -147,7 +147,7 @@
 <style>
   .sizes { list-style: none; margin: 0; padding: 0; }
   .size { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px var(--s-4); padding: 12px 0; }
-  .size:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+  .size:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
   .size + .size { border-top: 1px solid var(--line-soft); }
   .size:last-child { padding-bottom: 0; }
   .size-text { display: grid; gap: 1px; min-width: 0; }

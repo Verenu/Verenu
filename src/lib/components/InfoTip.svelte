@@ -47,7 +47,7 @@
 <style>
   .info-tip { display: inline-flex; padding: 3px; margin: -3px; border: 0; border-radius: 50%; background: transparent; color: var(--ink-faint); cursor: help; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
   .info-tip:hover, .info-tip:focus-visible { color: var(--ink-strong); }
-  .info-tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+  .info-tip:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
   .info-tip-bubble { position: fixed; z-index: 200; pointer-events: none; }
   .info-tip-bubble.above { transform: translateY(-100%); }
   .info-tip-text { display: block; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-elev); box-shadow: var(--shadow-popover); color: var(--ink-soft); font-size: var(--fs-small); font-weight: 400; line-height: 1.45; letter-spacing: 0; text-wrap: pretty; }

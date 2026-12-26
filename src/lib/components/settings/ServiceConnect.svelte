@@ -115,7 +115,7 @@
   .key-field { position: relative; flex: 1 1 200px; min-width: 0; }
   .reveal { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; }
   .key-input { width: 100%; height: 36px; box-sizing: border-box; padding: 0 38px 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--card); color: var(--ink); font: inherit; font-size: var(--fs-body); }
-  .key-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .key-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   .key-input[aria-invalid] { border-color: var(--danger); }
   .key-note { margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; text-wrap: pretty; }
 </style>

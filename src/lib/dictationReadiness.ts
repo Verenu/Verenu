@@ -4,6 +4,7 @@ import {
   migrateCleanupModelId,
   migrateDeprecatedGroqCleanupModel,
   modelId,
+  providerDisplayLabel,
   splitModelId,
 } from './components/settings/models';
 import { isCustomProviderId } from './customProviders.svelte';
@@ -196,7 +197,7 @@ function evaluateModel(task: ReadinessIssue['task'], value: string, input: Model
     return { ready: false, message: label + ' model ' + id + ' is not supported for cleanup.', section: 'models' };
   }
   if (!input.keys[provider]) {
-    return { ready: false, message: label + ' needs an API key for ' + provider + '.', section: 'keys' };
+    return { ready: false, message: label + ' needs an API key for ' + providerDisplayLabel(provider as (typeof ALL_PROVIDER_IDS)[number]) + '.', section: 'keys' };
   }
   return { ready: true };
 }

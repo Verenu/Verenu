@@ -685,7 +685,7 @@
   .row-main:focus-visible,
   .row-tool:focus-visible,
   .list-more:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
     border-radius: 6px;
   }
@@ -855,7 +855,7 @@
   }
 
   .picker-close:hover { background: var(--control-hover); color: var(--ink); }
-  .picker-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .picker-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   .catalog-note {
     flex-shrink: 0;

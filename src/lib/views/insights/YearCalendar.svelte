@@ -105,7 +105,7 @@
 <style>
   .calendar { position: relative; min-width: 0; touch-action: pan-y; }
   .calendar:focus { outline: none; }
-  .calendar:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: 4px; }
+  .calendar:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 4px; }
   svg { display: block; max-width: 100%; overflow: visible; }
   text { fill: var(--ink-mute); font-size: 11.5px; }
   .none { fill: var(--line-soft); }

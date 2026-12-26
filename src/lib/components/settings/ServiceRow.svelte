@@ -69,7 +69,7 @@
   .head { position: relative; display: grid; grid-template-columns: 36px minmax(0, 0.8fr) minmax(0, 1.25fr) minmax(0, 0.95fr) 116px 14px; align-items: center; column-gap: 12px; min-height: 56px; padding: 8px 14px; pointer-events: none; }
   .hit { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; pointer-events: auto; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   .hit:hover { background: var(--control-hover); }
-  .hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: var(--r-md); }
+  .hit:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; border-radius: var(--r-md); }
   .service:first-child .hit { border-radius: calc(var(--r-md) - 1px) calc(var(--r-md) - 1px) 0 0; }
   .head > span { position: relative; min-width: 0; }
   .mark { display: grid; place-items: center; }

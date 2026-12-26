@@ -81,6 +81,6 @@
   .choice { background: none; border: 1px solid var(--line-strong); border-radius: var(--r-sm); color: var(--ink-soft); cursor: pointer; font: inherit; font-size: var(--fs-small); padding: 6px 12px; transition: background-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out); }
   .choice:hover { background: var(--control-hover); }
   .choice[aria-pressed='true'] { background: var(--control-active); border-color: var(--ink-strong); color: var(--ink); font-weight: 600; }
-  .choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .choice:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .problem { color: var(--ink-mute); flex: 1 1 100%; font-size: var(--fs-small); margin: 0; }
 </style>

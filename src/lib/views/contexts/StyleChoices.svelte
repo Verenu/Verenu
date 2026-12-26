@@ -44,7 +44,7 @@
   .style-card:hover { background: var(--control-hover); }
   .style-card-wrap:first-child .style-card { border-radius: calc(var(--r-md) - 1px) calc(var(--r-md) - 1px) 0 0; }
   .style-card-wrap:last-child .style-card { border-radius: 0 0 calc(var(--r-md) - 1px) calc(var(--r-md) - 1px); }
-  .style-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .style-card:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
   .style-radio { display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid var(--line-strong); border-radius: 50%; transition: border-color var(--ui-duration-fast) var(--ui-ease-out); }
   .style-radio::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); opacity: 0; transform: scale(0.4); transition: opacity var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-fast) var(--ui-ease-out); }

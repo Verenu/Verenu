@@ -9,7 +9,7 @@
 .list-row + .list-row::before { position: absolute; inset: 0 0 auto var(--s-4); height: 1px; background: var(--line-soft); content: ''; }
 .list-row:hover { background: var(--control-hover); }
 .list-row.is-selected { background: var(--control-active); }
-.list-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.list-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .list-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
 .list-row-title { min-width: 0; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
 .list-row-detail { min-width: 0; max-width: 100%; overflow: hidden; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }

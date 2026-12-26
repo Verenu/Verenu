@@ -121,7 +121,7 @@
   .spot.left span, .spot.right span { width: var(--mark-short); height: var(--mark-long); }
   .spot:hover:not(.selected) span { opacity: 1; background: var(--control-hover); }
   .spot.selected span { opacity: 0; }
-  .spot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .spot:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .spot:not([aria-disabled='true']) { cursor: pointer; }
 
   .mark {

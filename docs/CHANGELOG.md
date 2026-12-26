@@ -11,6 +11,11 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Context groups now show where a group applies, what it changes, and what comes from Everywhere, side by side, with one click to go back. New groups can start from an app or a template. Style uses the same choices and example sentences.
 - Settings > Appearance shows a small, real picture of the app that follows the look you pick, applies every choice at once, and can undo up to 20 changes. The theme editor says in plain words when something is hard to read and can fix it.
 - Settings > Sync says whether sync works, which devices are connected, and what to do when something is wrong. Pairing is a couple of short steps.
+- Settings opens in the main window with its own sidebar and a search that reads whole sentences. Models and Providers are one page that says where your voice goes, what it costs, and what is wrong.
+- Settings > Developer opens with what is failing and how often, and shows every recent dictation step by step: recording, transcription, cleanup, and insertion. **Copy report** copies all of it with keys, file paths, and quoted text removed.
+- Settings > Integrations lists each tool on one row with its state and one button. The approval window says who is asking and what it may do.
+- Focus outlines, legal links, and small labels stay readable with pale, dark, and custom accents, and there is a "Skip to content" link for the keyboard.
+- Menus, dialogs, and the terms in setup now stay fully on screen in small windows and on phones.
 - Fixed the Linux close button, which let the page show through it while scrolling. Verenu now draws its own window buttons.
 - On Linux, the sidebar no longer redraws the window several times a second while nothing happens. Checking saved provider keys no longer takes a quarter of a second, and opening Insights no longer blocks other database work.
 - The dictation pill is one shape that changes as you dictate, instead of two pills that swap. The voice bars turn into the busy mark, then the check. It is smaller, opens and closes faster, and keeps its frame rate when the computer is busy.

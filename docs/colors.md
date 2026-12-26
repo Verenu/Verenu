@@ -35,7 +35,8 @@ Ink is the default accent: black in light mode, white in dark mode. Users can re
 
 | Token | Usage |
 |---|---|
-| `--accent`, `--accent-ink`, `--accent-soft`, `--on-accent` | Toggles, selection, focus rings |
+| `--accent`, `--accent-ink`, `--accent-soft`, `--on-accent` | Toggles, selection |
+| `--focus` | Focus outlines. The accent, moved toward the text color when it is too pale or too dark to see |
 | `--accent-theme-default` | Stable Default swatch (not overridden by custom accents) |
 | `--hero-accent` | Accent on an always-dark surface |
 

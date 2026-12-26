@@ -92,7 +92,7 @@
   .providers label { display: flex; align-items: center; gap: 12px; min-height: 46px; border-bottom: 1px solid var(--line); cursor: pointer; }
   .providers input { appearance: none; -webkit-appearance: none; flex: none; width: 16px; height: 16px; margin: 0; border: 1.5px solid var(--ink-faint); border-radius: 50%; }
   .providers input:checked { border: 5px solid var(--accent); }
-  .providers input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .providers input:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
   .name { color: var(--ink); font-weight: 500; font-size: 15px; }
   .cost { margin-left: auto; color: var(--ink-mute); font-size: 14px; }
   .field { position: relative; }
@@ -101,7 +101,7 @@
     background: var(--card); color: var(--ink); font: 15px var(--sans); user-select: text; -webkit-user-select: text;
   }
   .key-input::placeholder { color: var(--ink-mute); }
-  .key-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .key-input:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
   .key-input[aria-invalid='true'] { border-color: var(--danger); }
   .field button { position: absolute; top: 6px; right: 6px; height: 36px; }
   .bad { color: var(--danger); }

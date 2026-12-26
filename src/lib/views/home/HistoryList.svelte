@@ -500,7 +500,7 @@
 
   .day-more { margin: 4px 0 0; padding: 0; border: 0; background: none; color: var(--ink-mute); font: 500 var(--fs-small)/18px var(--sans); }
   .day-more:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-  .day-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+  .day-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 2px; }
 
   /* The time gives its place to the actions, so a row never changes size. */
   .day-end { position: relative; height: 21px; text-align: right; }
@@ -543,7 +543,9 @@
   @media (hover: none) {
     .day-end { display: flex; align-items: center; gap: 4px; }
     .day-actions { position: static; margin: -10px -8px -10px 0; gap: 0; opacity: 1; }
+    /* A tap leaves its hover fill behind, which would sit on the text below. */
     .day-actions .icon-btn { width: 40px; height: 40px; }
+    .day-actions .icon-btn:not(:active) { background: none; }
     .day-row:hover::before { content: none; }
     .day-row:hover .day-time,
     .day-row .day-end.copied .day-actions { opacity: 1; }

@@ -112,7 +112,7 @@
   .entry + .entry { border-top: 1px solid var(--line-soft); }
   .line { align-items: baseline; background: transparent; border: 0; color: inherit; cursor: pointer; display: grid; font-family: var(--mono); font-size: var(--fs-caption); gap: 10px; grid-template-columns: auto 40px minmax(0, 1fr) auto; line-height: 1.5; padding: 5px 12px; text-align: left; width: 100%; }
   @media (hover: hover) { .line:hover { background: var(--control-hover); } }
-  .line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .line:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   time { color: var(--ink-mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .level { color: var(--ink-mute); }
   .message { color: var(--ink-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

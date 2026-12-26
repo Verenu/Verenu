@@ -39,7 +39,7 @@
   .swatch { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); border-radius: 50%; cursor: pointer; }
   .swatch:active { transform: scale(0.94); }
   .swatch.is-selected { outline: 2px solid var(--ink); outline-offset: 2px; }
-  .swatch:focus-within, button.swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .swatch:focus-within, button.swatch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .swatch-default, .swatch-custom { border-color: var(--line-strong); background: var(--card); color: var(--ink-mute); }
   .swatch-custom input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
   .swatch-custom :global(svg) { pointer-events: none; }

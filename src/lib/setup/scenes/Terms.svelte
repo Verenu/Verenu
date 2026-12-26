@@ -19,12 +19,12 @@
     <Toggle checked={flow.shareAnalytics} label="Share product analytics if I accept" onchange={(value) => (flow.shareAnalytics = value)} />
     <span aria-hidden="true">Share product analytics if I accept</span>
   </div>
+  <div class="links"><LegalLinks /></div>
   <!-- Neither answer is the better one, so neither looks like it. -->
   <div class="acts even">
     <button class="btn-ghost main" disabled={consentStore.busy} onclick={() => flow.answerTerms(true)}>Accept</button>
     <button class="btn-ghost main" disabled={consentStore.busy} onclick={() => flow.answerTerms(false)}>Skip</button>
   </div>
-  <div class="links"><LegalLinks /></div>
   {#if consentStore.deletionConfirmed}<Callout severity="info" compact data-testid="deletion-confirmed">Deletion confirmed. The server confirmed it deleted the record it held for this install.</Callout>{/if}
   {#if consentStore.notice}<Callout severity="warning" compact data-testid="consent-notice">{consentStore.notice}</Callout>{/if}
   {#if error}<Callout severity="error" compact role="alert">{error}</Callout>{/if}
@@ -37,4 +37,15 @@
   .even { max-width: 360px; margin-top: 6px; }
   .even .main { flex: 1 1 0; }
   .links { margin-top: 4px; }
+  /* A short window has width to spare, so everything, the switch and the links included, fits above the answers. */
+  @media (max-height: 699px) and (min-width: 760px) {
+    .terms { grid-column: 1 / -1; }
+    .terms p { max-width: 96ch; font-size: 14px; }
+  }
+  /* On a short window the answers stay in reach while the text scrolls behind them. */
+  @media (max-height: 699px) {
+    .terms { gap: 10px; }
+    .even { position: sticky; z-index: 1; bottom: calc(-24px - var(--safe-bottom, 0px)); max-width: none; margin-top: 0; padding-block: 12px; background: var(--paper); }
+    .even .main { max-width: 176px; }
+  }
 </style>

@@ -370,7 +370,7 @@
   .settings-search-result:hover { background: var(--control-hover); }
 
   .settings-search-result:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
 
@@ -440,7 +440,7 @@
   .settings-nav-item:hover { color: var(--ink-strong); background: var(--control-hover); }
 
   .settings-nav-item:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
 

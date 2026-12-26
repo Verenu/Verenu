@@ -298,7 +298,7 @@
   .field { align-items: center; border-radius: var(--r-xs); display: flex; gap: 10px; height: 38px; position: relative; }
   .field + .field { border-top: 1px solid var(--line-soft); }
   .well { border-radius: var(--r-xs); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent); cursor: pointer; flex: none; height: 24px; overflow: hidden; position: relative; width: 36px; }
-  .well:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .well:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
   .well input { cursor: pointer; height: 100%; inset: 0; opacity: 0; position: absolute; width: 100%; }
   .field-label { color: var(--ink); flex: 1; font-size: 13px; }
   .hex { align-items: center; color: var(--ink-mute); display: flex; font: var(--fs-small) var(--mono); justify-content: flex-end; width: 74px; }
@@ -309,7 +309,7 @@
   .invalid .hex input { color: var(--danger); }
   .auto { align-items: center; background: transparent; border: 0; border-radius: var(--r-xs); color: var(--ink-mute); cursor: pointer; display: flex; height: 24px; justify-content: center; padding: 0; width: 24px; }
   .auto:hover { background: var(--control-hover); color: var(--ink); }
-  .auto:focus-visible { outline: 2px solid var(--accent); }
+  .auto:focus-visible { outline: 2px solid var(--focus); }
 
   /* Always there, so a warning does not push the buttons around. */
   .readable { align-items: center; border-radius: var(--r-sm); color: var(--ink-mute); display: flex; font-size: var(--fs-small); gap: 8px; line-height: 1.4; min-height: 32px; }

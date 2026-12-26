@@ -59,9 +59,9 @@
   .tabs:focus { outline: none; }
   .tab { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--ink-mute); font-size: 13.5px; font-weight: 500; white-space: nowrap; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
   .tab:hover, .tab.active { color: var(--ink-strong); }
-  .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+  .tab:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 4px; }
   .tab-line { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--ink); transform-origin: left; }
-  .tab-count { min-width: 18px; padding: 1px 5px; border-radius: var(--r-full); background: var(--paper-3); color: var(--ink-soft); font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; }
+  .tab-count { min-width: 18px; padding: 1px 5px; border-radius: var(--r-full); background: var(--paper-3); color: var(--ink-soft); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; text-align: center; }
   .tab-count.alert { background: var(--danger-bg); color: var(--danger); }
   :global(.app[data-android='true']) .tab { min-height: 48px; font-size: 15px; }
 </style>

@@ -37,7 +37,7 @@ for (const preference of ['no-preference', 'reduce']) {
   });
 }
 
-// Records, once per frame, the things that used to jump: window scroll, the rail lists, and the history search field.
+// Records, once per frame, the things that used to jump: window scroll, the rail lists, and the Home header.
 async function watchFrames(page) {
   await page.evaluate(() => {
     const frames = [];
@@ -54,10 +54,9 @@ async function watchFrames(page) {
         scroll: Math.max(window.scrollY, document.body.scrollTop, document.documentElement.scrollTop),
         appRail: box('.rail-list-app'),
         settingsRail: box('.rail-list-settings'),
-        search: box('.history-search-group'),
         notices: document.querySelectorAll('.readiness-notice, .loading-state').length,
         rows: document.querySelectorAll('.page-wrapper[data-page="home"] .day-row').length,
-        hero: box('.page-wrapper[data-page="home"] .hero-photo'),
+        hint: box('.page-wrapper[data-page="home"] .home-head .hint'),
       });
       requestAnimationFrame(tick);
     };
@@ -97,7 +96,7 @@ test('opening and closing Settings never scrolls the window or shifts the rail l
   expect(spread(frames.filter(frame => frame.appRail).map(frame => frame.appRail.y))).toBeLessThan(1);
 });
 
-test('returning to Home repaints the previous rows without a loading state or a hero change', async ({ page, readySpeech }) => {
+test('returning to Home repaints the previous rows without a loading state or a header change', async ({ page, readySpeech }) => {
   const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
   const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000');
@@ -106,7 +105,7 @@ test('returning to Home repaints the previous rows without a loading state or a 
   try {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByText(text, { exact: true })).toBeVisible();
-    await expect(page.locator('.hero-photo.compact')).toBeVisible();
+    await expect(page.locator('.home-head .hint')).toBeVisible();
     await expect(page.locator('.stat-stack')).not.toHaveClass(/pending/);
 
     await navButton(page, 'insights').click();
@@ -119,40 +118,12 @@ test('returning to Home repaints the previous rows without a loading state or a 
     await expect(page.locator('.page-wrapper')).toHaveCount(1);
     await expect(page.getByText(text, { exact: true })).toBeVisible();
     await page.waitForTimeout(600);
-    const frames = (await stop()).filter(frame => frame.hero);
+    const frames = (await stop()).filter(frame => frame.hint);
     expect(frames.length).toBeGreaterThan(5);
     expect(Math.max(...frames.map(frame => frame.notices))).toBe(0);
     expect(Math.min(...frames.map(frame => frame.rows))).toBeGreaterThan(0);
-    expect(spread(frames.map(frame => frame.hero.width))).toBeLessThan(1);
-    await expect(page.locator('.hero-photo.compact')).toBeVisible();
-  } finally {
-    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
-    db.close();
-  }
-});
-
-test('the history search field grows and shrinks without snapping past its open width', async ({ page }) => {
-  const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
-  const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
-  db.exec('PRAGMA busy_timeout=5000');
-  const text = 'Synthetic row for the search field motion';
-  const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used) VALUES(?,?,8,8,3000,?) RETURNING id').get(text, text, 'fixture');
-  try {
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.getByText(text, { exact: true })).toBeVisible();
-    const group = page.locator('.history-search-group');
-    const stop = await watchFrames(page);
-    await page.getByRole('button', { name: 'Search history', exact: true }).click();
-    await expect(group).toHaveClass(/settled/);
-    const open = (await group.boundingBox()).width;
-    expect(open).toBeGreaterThan(200);
-    await page.locator('h1.page-h').click();
-    await expect(group).not.toHaveClass(/expanded/);
-    await expect.poll(async () => (await group.boundingBox()).width).toBeLessThan(40);
-    const widths = (await stop()).filter(frame => frame.search).map(frame => frame.search.width);
-    expect(Math.max(...widths)).toBeLessThanOrEqual(open + 1);
-    const intermediate = widths.filter(width => width > 40 && width < open - 8);
-    expect(intermediate.length, 'the width animates through intermediate values').toBeGreaterThan(1);
+    expect(spread(frames.map(frame => frame.hint.width))).toBeLessThan(1);
+    await expect(page.locator('.home-head .hint')).toBeVisible();
   } finally {
     db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
     db.close();

@@ -289,7 +289,7 @@
   </div>
 </section>
 
-<Group title="Mode" flush target="appearance-mode">
+<Group title="Mode" description={customMode ? `${activeSaved?.name ?? activePreset?.label ?? 'Your own theme'} is in use. Pick a mode to leave it.` : ''} flush target="appearance-mode">
   <div class="mode-grid" style:--modes={modes.length} role="radiogroup" aria-label="Mode">
     {#each modes as mode, index (mode.id)}
       {@const checked = appStore.appearanceMode === mode.id}
@@ -405,7 +405,7 @@
   /* Drawn over the picture: an outline there would sit under it. */
   .look-picture::after { border-radius: inherit; content: ''; inset: 0; outline: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); outline-offset: -1px; position: absolute; }
   .look:hover .look-picture::after { outline-color: color-mix(in srgb, var(--ink) 34%, transparent); }
-  .look.selected .look-picture::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .look.selected .look-picture::after { outline: 2px solid var(--focus); outline-offset: -2px; }
   .look-check {
     align-items: center;
     background: var(--accent);
@@ -445,7 +445,7 @@
   .look-pick::before { content: ''; inset: 0; position: absolute; z-index: 1; }
   .selected .look-pick, .look:hover .look-pick { color: var(--ink); }
   .look-pick:focus-visible { outline: none; }
-  .look-pick:focus-visible::before { border-radius: 10px; outline: 2px solid var(--accent); outline-offset: 3px; }
+  .look-pick:focus-visible::before { border-radius: 10px; outline: 2px solid var(--focus); outline-offset: 3px; }
   .look-pick[aria-disabled='true'] { cursor: default; }
   .look-edit {
     align-items: center;
@@ -470,14 +470,14 @@
   }
   .look:hover .look-edit, .look:focus-within .look-edit { opacity: 1; }
   .look-edit:hover { color: var(--ink); }
-  .look-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .look-edit:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   @media (hover: none) { .look-edit { opacity: 1; } }
 
   .fonts { display: flex; flex-wrap: wrap; gap: 6px; }
   .font { background: transparent; border: 1px solid var(--line-strong); border-radius: var(--r-sm); color: var(--ink-soft); cursor: pointer; font-size: 13px; font-weight: 500; height: 32px; padding: 0 12px; }
   .font:hover { background: var(--control-hover); }
   .font.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); color: var(--ink); }
-  .font:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .font:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .font-default { font-family: 'Inter Variable', 'Inter', ui-sans-serif, sans-serif; }
   .font-system { font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, sans-serif; }
   .font-mono { font-family: var(--mono); letter-spacing: -0.02em; }

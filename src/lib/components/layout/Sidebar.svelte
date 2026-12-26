@@ -597,13 +597,11 @@
     white-space: nowrap;
   }
 
-  /* Swapping the rail replaces it at once. Only the new one moves, and only a little. */
+  /* Swapping the rail replaces it at once. The new one fades in where it stays, so a target never moves. */
   .rail-view,
   .ctx-section:not(.ctx-section-hidden) { animation: rail-settle var(--ui-duration-base) var(--ui-ease-out); }
 
-  @keyframes rail-settle {
-    from { opacity: 0.001; transform: translate3d(-4px, 0, 0); }
-  }
+  @keyframes rail-settle { from { opacity: 0.001; } }
 
   .rail-settings .nav-section {
     flex: 1;
@@ -655,7 +653,7 @@
   .settings-back:focus-visible,
   .ctx-row:focus-visible,
   .ctx-kebab:focus-visible,
-  .ctx-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: none; }
+  .ctx-add:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }
 
   .sidebar-spacer { flex: 1; }
   .rail-settings .sidebar-spacer { display: none; }
@@ -892,10 +890,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .rail-view,
-    .ctx-section:not(.ctx-section-hidden),
-    .ctx-menu { animation-name: rail-fade; }
+    .ctx-menu { animation-name: rail-settle; }
     .dl-track span { transition: none; }
-    @keyframes rail-fade { from { opacity: 0.001; } }
   }
 </style>

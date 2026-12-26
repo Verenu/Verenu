@@ -90,13 +90,13 @@ test('a late update check cannot hide the installed update', async ({ page }) =>
   await row.getByRole('button', { name: 'Check for updates', exact: true }).click();
   await checkArrived;
   await page.locator('[data-debug-id="nav.back"]').click();
-  await page.locator('.update-btn').click();
+  await page.locator('.update-banner .callout-action').click();
   await expect.poll(() => page.evaluate(async () => (await import('/src/lib/stores.svelte.ts')).appStore.updateInstalled)).toBe(true);
   releaseCheck();
   await checkReturned;
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(page.locator('.update-btn')).toHaveText('Installed');
-  await expect(page.locator('.update-btn')).toBeDisabled();
+  await expect(page.locator('.update-banner .callout-action')).toHaveText('Installed');
+  await expect(page.locator('.update-banner .callout-action')).toBeDisabled();
   await expect(page.locator('.update-banner')).toContainText('Quit and reopen');
 });
 
@@ -126,7 +126,7 @@ test('a late dismissal cannot hide the installed update', async ({ page }) => {
   const banner = page.locator('.update-banner');
   await banner.getByRole('button', { name: 'Dismiss', exact: true }).click();
   await dismissalArrived;
-  await banner.locator('.update-btn').click();
+  await banner.locator('.callout-action').click();
   await expect.poll(() => page.evaluate(async () => (await import('/src/lib/stores.svelte.ts')).appStore.updateInstalled)).toBe(true);
   releaseDismissal();
   await dismissalReturned;
@@ -180,7 +180,7 @@ test('a pending beta setting change blocks installation until the offer is refre
     await page.getByRole('button', { name: 'Enable beta updates' }).click();
     await saveArrived;
     await page.locator('[data-debug-id="nav.back"]').click();
-    await expect(page.locator('.update-btn')).toBeDisabled();
+    await expect(page.locator('.update-banner .callout-action')).toBeDisabled();
     expect(installs).toBe(0);
     releaseSave();
     await returned;
@@ -271,8 +271,8 @@ test('developer reinstall survives navigation and asks the user to reopen', asyn
   await expect(button).toBeDisabled();
   await expect(page.getByRole('status').filter({ hasText: 'installed' })).toContainText('Quit and reopen');
   await page.locator('[data-debug-id="nav.back"]').click();
-  await expect(page.locator('.update-btn')).toHaveText('Installed');
-  await expect(page.locator('.update-btn')).toBeDisabled();
+  await expect(page.locator('.update-banner .callout-action')).toHaveText('Installed');
+  await expect(page.locator('.update-banner .callout-action')).toBeDisabled();
   expect(restarts).toBe(0);
   expect(installs).toBe(1);
 });

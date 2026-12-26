@@ -49,6 +49,8 @@
   --accent-soft: var(--jap-100);
   --on-accent: #ffffff;
   --accent-theme-default: #000000;
+  /* Focus outlines. The accent, moved toward the text color when it is too pale or too dark to see on the page. */
+  --focus: var(--accent);
 
   /* Live and measured things: recording, charts, progress. Follows the accent once one is chosen. */
   --voice: #3a62d8;

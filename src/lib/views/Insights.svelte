@@ -180,7 +180,7 @@
   <PageHeader title="Insights" titleClass="page-h" description="Worked out on this device, from your own dictations.">
     {#snippet actions()}
       {#if contexts.length > 1}
-        <CompactSelect value={session.contextId ?? 0} options={contextOptions} label="Context group" onchange={pickContext} />
+        <CompactSelect value={session.contextId ?? 0} options={contextOptions} label="Context group" align="start" onchange={pickContext} />
       {/if}
       <Segmented value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange} />
     {/snippet}

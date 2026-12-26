@@ -419,7 +419,7 @@
   .inherited-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; margin: var(--s-3) 0 0; padding: 0 2px; border: 0; background: transparent; color: var(--ink-mute); font-size: var(--fs-small); font-weight: 500; cursor: pointer; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
   .inherited-toggle:hover { color: var(--ink-strong); }
   .inherited-toggle:disabled { cursor: default; color: var(--ink-mute); }
-  .inherited-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .inherited-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
   .inherited-toggle :global(svg) { transition: transform var(--ui-duration-fast) var(--ui-ease-out); }
   .inherited-toggle[aria-expanded='true'] :global(svg) { transform: rotate(90deg); }
   .inherited-toggle + .item-list { margin-top: var(--s-1); }

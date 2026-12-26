@@ -22,6 +22,7 @@ const ACCENT_PROPERTIES = [
   '--hero-accent',
   '--voice',
   '--voice-soft',
+  '--focus',
 ] as const;
 
 export function normalizeAccentColor(value: unknown): string | null {
@@ -119,6 +120,7 @@ export function applyAccentTheme(
     '--on-accent': foregroundForAccent(accent),
     '--hero-accent': foregroundForDarkSurface(accent),
     '--voice': voice,
+    '--focus': voiceForAccent(accent, paper),
     '--voice-soft': `color-mix(in srgb, ${voice} ${VOICE_WASH * 100}%, var(--paper))`,
   };
 

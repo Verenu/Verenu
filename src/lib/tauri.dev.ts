@@ -814,7 +814,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return getDevSetting('app_mappings') as T;
     case 'get_t3_skills':
     case 'pull_t3_skills':
-      return { minimumVersion: '0.46', connection: null, skills: [] } as T;
+      return (devPreview('t3') ?? { minimumVersion: '0.46', connection: null, skills: [] }) as T;
     case 'connect_t3':
       throw new Error('Connect T3 from the installed desktop app.');
     case 'set_context_t3_skill_mentions': {
@@ -1267,8 +1267,9 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'get_insights_pricing':
       return devInsightsPricing() as T;
     case 'get_github_commits':
+      return devPreview<T>('github') as T;
     case 'get_github_username_suggestion':
-      return null as T;
+      return devPreview<T>('github-suggestion') as T;
     case 'get_memory_mb':
       return 0 as T;
     case 'local_models_supported_on_this_platform': {

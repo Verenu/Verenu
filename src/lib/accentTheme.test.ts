@@ -67,4 +67,17 @@ describe('accent theme', () => {
     applyAccentTheme(root, null);
     expect(values.has('--voice')).toBe(false);
   });
+
+  it('keeps focus outlines visible whatever accent is picked', () => {
+    for (const [accent, paper] of [['#F5C518', '#FBFAF9'], ['#5B21B6', '#151413'], ['#268BD2', '#FDF6E3']]) {
+      const values = new Map([['--paper', paper]]);
+      const root = { style: {
+        getPropertyValue: (name: string) => values.get(name) ?? '',
+        setProperty: (name: string, value: string) => void values.set(name, value),
+        removeProperty: (name: string) => void values.delete(name),
+      } } as unknown as HTMLElement;
+      applyAccentTheme(root, accent);
+      expect(contrast(values.get('--focus')!, paper), `${accent} on ${paper}`).toBeGreaterThanOrEqual(3);
+    }
+  });
 });
