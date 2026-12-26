@@ -10,6 +10,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - In hands-free, point at the pill to see the context and cleanup level in use.
 - The pill now takes clicks only on the pill itself. The empty space around it no longer blocks the window underneath.
 - The pill says when it cannot hear you, when you are too quiet, and when the microphone sends nothing.
+- On Hyprland, the desktop no longer plays its own window animation on top of the pill's, and the pill ignores window opacity settings.
 - With reduced motion on, the pill changes size only while it is faded out.
 - Added a cleanup prompt benchmark for developers. Label archived dictations as good or bad, write what they should have said, and compare prompts and models on meaning, invented words, formatting, latency, and cost. A third of cases are held back from tuning. See [Cleanup prompt benchmark](PROMPT_BENCHMARK.md).
 - Added a dictation archive under Settings > Developer, off by default. It keeps a full local record of every dictation, including the exact cleanup prompt and messages, and ignores History retention until you delete it. Audio is a separate switch. You can import existing history, see disk use, export, and delete. See [Data and privacy](DATA_AND_PRIVACY.md#dictation-archive).
