@@ -7,21 +7,24 @@ import { refreshTranscriptionModel } from '../../transcriptionModelStore.svelte'
 import { localModelDownloads } from './localModelDownloads';
 import { modelSnapshot, presetValues } from './modelChoice';
 import type { Preset, RequiredLocalModel } from './modelPresets';
+import { migrateCleanupModelId, migrateSpeechModelId } from './models';
 
 /** `chosen` is what was in use when the download started, to notice a newer choice made elsewhere. */
 type Pending = { preset: Preset; cleanupWas: boolean; chosen: Chosen };
 export type Chosen = { speech: string; cleanup: string };
-type Page = { reload: () => void };
+type Page = object;
 
 /**
  * An on-device preset that is used as soon as its files are here. It lives outside the Models & providers page, so
  * leaving that page does not lose the choice. The page takes over when it is open, because it may hold newer edits.
  */
 class PresetDownload {
-  /** Downloading now, or being saved while no page is open. */
+  /** Downloading now. */
   pending = $state.raw<Pending | null>(null);
   /** Downloaded, and waiting for the open page to use it. */
   ready = $state.raw<Pending | null>(null);
+  /** A save made while no page was open. A page that opens waits for it, so the two never save at once. */
+  saving: Promise<void> = Promise.resolve();
   #page: Page | null = null;
 
   get preset(): Preset | null { return (this.pending ?? this.ready)?.preset ?? null; }
@@ -34,7 +37,7 @@ class PresetDownload {
       this.#page = null;
       const left = this.ready;
       this.ready = null;
-      if (left) this.#saveAlone(left);
+      if (left) this.saving = this.#save(left);
     };
   }
 
@@ -81,19 +84,17 @@ class PresetDownload {
         }
       }
       return true;
-    })).catch(() => [false]).then((done) => {
+    })).then(async (done) => {
+      // Files can also be removed outside Verenu, so look once more before using them.
+      if (done.every(Boolean)) await refreshInstalled();
+      return done;
+    }).catch(() => [false]).then((done) => {
       if (stopped()) return;
       this.pending = null;
       if (!done.every(Boolean)) return;
       if (this.#page) this.ready = pending;
-      else this.#saveAlone(pending);
+      else this.saving = this.#save(pending);
     });
-  }
-
-  /** It stays `pending` until it is saved, so a choice made on a page that opens meanwhile still cancels it. */
-  #saveAlone(left: Pending): void {
-    this.pending = left;
-    void this.#save(left).finally(() => { if (this.pending === left) this.pending = null; });
   }
 
   async #save(left: Pending): Promise<void> {
@@ -101,8 +102,9 @@ class PresetDownload {
     try {
       for (let attempt = 0; ; attempt += 1) {
         const all = await loadSettingsSnapshot();
-        const now = { speech: all.transcription_default_model ?? chosen.speech, cleanup: all.cleanup_default_model ?? chosen.cleanup };
-        if (this.pending !== left || !this.usable(left, now)) return;
+        // The page resolves older names of a model the same way.
+        const now = { speech: migrateSpeechModelId(all.transcription_default_model ?? chosen.speech), cleanup: migrateCleanupModelId(all.cleanup_default_model ?? chosen.cleanup) };
+        if (!this.usable(left, now)) return;
         const values = presetValues(preset, all, cleanupWas);
         const version = ++appStore.cleanupChangeVersion;
         try {
@@ -118,7 +120,6 @@ class PresetDownload {
       void refreshTranscriptionModel();
       window.dispatchEvent(new Event('verenu:models-changed'));
       window.dispatchEvent(new Event('verenu:setting-saved'));
-      this.#page?.reload();
     } catch (error) {
       console.error('use downloaded models failed', error);
       window.dispatchEvent(new CustomEvent(SETTINGS_SAVE_ERROR_EVENT, { detail: 'The models are downloaded, but Verenu could not switch to them. Open Models & providers and try again.' }));
@@ -132,6 +133,10 @@ function isOutdated({ preset, chosen }: Pending, now: Chosen): boolean {
 }
 
 export const presetDownload = new PresetDownload();
+
+async function refreshInstalled(): Promise<void> {
+  await Promise.all([refreshLocalModels(), refreshLocalLlmModels(), refreshLocalLlmRuntimeInfo()]);
+}
 
 export function isInstalled(model: RequiredLocalModel): boolean {
   return model.task === 'transcription'

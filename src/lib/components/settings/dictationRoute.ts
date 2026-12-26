@@ -70,12 +70,13 @@ export function dictationRoute(speechId: string, cleaners: ProviderId[], shared:
     if (!listeners.length) {
       const speechBackups = backups?.speech ?? [];
       const textBackups = backups?.cleanup ?? [];
-      if (speechBackups.length) {
-        const more = !readers.length && textBackups.some(provider => !speechBackups.includes(provider));
-        return `If that fails, your voice goes to ${join(speechBackups, 'or')}${more ? ` and the text to ${join(textBackups, 'or')}` : ''}.`;
-      }
+      // Each step can fail on its own, so each names its own backups.
+      const ifFails = [
+        speechBackups.length && `If speech fails, your voice goes to ${join(speechBackups, 'or')}.`,
+        !readers.length && textBackups.length && `If cleanup fails, the text goes to ${join(textBackups, 'or')}.`,
+      ].filter(Boolean).join(' ');
+      if (ifFails) return ifFails;
       if (readers.length) return readers.length > 1 ? FASTEST_FIRST : cost(readers[0]);
-      if (textBackups.length) return `If cleanup fails, the text goes to ${join(textBackups, 'or')}.`;
       return `Free, private and works offline.${off}`;
     }
     if (!text) return `${cost(listeners[0])}${off}`;

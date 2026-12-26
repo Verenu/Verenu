@@ -262,7 +262,7 @@
     presetDownload.start(preset, missing, cleanupEnabled, chosenNow());
   }
 
-  const page = { reload: () => { undo = null; void persistChain.catch(() => {}).then(() => migrateAndLoad(true)); } };
+  const page = {};
   onMount(() => presetDownload.attach(page));
   $effect(() => {
     const ready = presetDownload.ready;
@@ -497,6 +497,7 @@
   }
 
   async function migrateAndLoad(readOnly = false) {
+    await presetDownload.saving;
     const version = agentChangeVersion;
     const cleanupVersion = appStore.cleanupChangeVersion;
     const advancedVersion = advancedModelUiVersion;
@@ -897,8 +898,10 @@
   const severalServices = (chain: string[]) => new Set(chain.filter(isCloudModel).map(id => splitModelId(id)?.provider)).size > 1;
   /** There is only an order to pick when more than one service in the cloud is chosen for the same step. */
   const canPickFastest = $derived(severalServices(speechChain) || severalServices(cleanupChain));
-  /** Quality compares its first two models in order, so only the other two automatic modes start with the fastest. */
-  const automatic = $derived((modelSelectionMode === 'fastest' || modelSelectionMode === 'balanced') && canPickFastest);
+  /** Quality keeps speech in order, because it compares the first two, and only picks the fastest for cleanup. */
+  const automatic = $derived(modelSelectionMode === 'quality' ? severalServices(cleanupChain) : modelSelectionMode !== 'manual' && canPickFastest);
+  /** Automatic modes put the cloud before this device, so turning one on must not send speech away that stays here now. */
+  const offerFastest = $derived(automatic || (canPickFastest && (speechInCloud || !speechChain.some(isCloudModel))));
 
   function levelOf(provider: ProviderId): Level | null {
     const match = matchActivePreset(cloudPresets(provider), activeConfig) ?? matchActivePreset(cloudPresets(), activeConfig);
@@ -938,7 +941,7 @@
 
   function chooseLevel(service: Service, level: Level) {
     // With one speech service, its level must not hand speech to another one.
-    if (!automatic || !severalServices(speechChain) || level === 'accurate') return useService(service, level);
+    if (!automatic || modelSelectionMode === 'quality' || !severalServices(speechChain) || level === 'accurate') return useService(service, level);
     const preset = cloudPresets().find(entry => entry.id === `cloud-${level}`);
     if (!preset) return;
     pickFastest = true;
@@ -1074,7 +1077,7 @@
     <Callout
       severity="warning"
       role="alert"
-      action={{ label: 'Reload model settings', onclick: page.reload }}
+      action={{ label: 'Reload model settings', onclick: () => { undo = null; void persistChain.catch(() => {}).then(() => migrateAndLoad(true)); } }}
     >Model settings changed outside this screen. Reload to use the latest settings; unsaved selections here will be discarded.</Callout>
   </div>
 {/if}
@@ -1277,7 +1280,7 @@
       />
     </div>
     <div class="fine-rows">
-      {#if automatic || (speechInCloud && canPickFastest)}
+      {#if offerFastest}
         <div class="setting-row" data-setting-target="models-automatic">
           <div>
             <div class="label">Pick the fastest service <InfoTip text="Verenu times each dictation and tries the service that has answered fastest lately. Turn it off to always start with the one you chose." label="About Pick the fastest service" /></div>

@@ -23,49 +23,61 @@ const preset = {
   },
 } as unknown as Preset;
 
+const files = { speech: true, cleanup: false };
+let save: () => unknown;
 const saves = () => invoke.mock.calls.filter(([command]) => command === 'save_model_settings_if_unchanged').map(([, args]) => args.values.transcription_default_model);
-const settled = () => vi.waitFor(() => expect(presetDownload.preset).toBeNull());
+const conflict = () => { throw 'Settings changed while you were editing. Reload them before saving.'; };
+const settled = async () => { await vi.waitFor(() => expect(presetDownload.preset).toBeNull()); await presetDownload.saving; };
 
 beforeEach(() => {
   settings.all = { transcription_default_model: chosen.speech, cleanup_default_model: chosen.cleanup, cleanup_enabled: true };
+  Object.assign(files, { speech: true, cleanup: false });
+  save = () => null;
   localSttStore.models = [{ id: speech.id, is_downloaded: true, is_downloading: false }] as unknown as typeof localSttStore.models;
   localLlmStore.models = [{ id: cleanup.id, is_downloaded: false, is_downloading: false }] as unknown as typeof localLlmStore.models;
   localLlmStore.runtime = { installed: true, is_downloading: false } as unknown as typeof localLlmStore.runtime;
-  invoke.mockReset().mockResolvedValue(null);
-  vi.spyOn(localModelDownloads.cleanup, 'download').mockImplementation(async () => {
-    localLlmStore.models = localLlmStore.models.map(model => ({ ...model, is_downloaded: true }));
-    return true;
+  invoke.mockReset().mockImplementation(async (command: string) => {
+    if (command === 'list_local_stt_models') return [{ id: speech.id, is_downloaded: files.speech, is_downloading: false }];
+    if (command === 'list_local_llm_models') return [{ id: cleanup.id, is_downloaded: files.cleanup, is_downloading: false }];
+    if (command === 'get_local_llm_runtime_info') return { installed: true, is_downloading: false };
+    return command === 'save_model_settings_if_unchanged' ? save() : null;
   });
+  vi.spyOn(localModelDownloads.cleanup, 'download').mockImplementation(async () => { files.cleanup = true; return true; });
 });
 
 describe('a preset that finishes downloading while the page is closed', () => {
   it('is used, also when something else was saved at the same moment', async () => {
-    invoke.mockRejectedValueOnce('Settings changed while you were editing. Reload them before saving.');
+    save = () => { save = () => null; return conflict(); };
     presetDownload.start(preset, [cleanup], true, chosen);
     await settled();
     expect(saves()).toEqual(['local/parakeet-v3', 'local/parakeet-v3']);
   });
 
   it('never replaces a model that was chosen while it was being saved', async () => {
-    invoke.mockImplementationOnce(async () => {
-      settings.all.transcription_default_model = 'openai/gpt-4o-transcribe';
-      throw 'Settings changed while you were editing. Reload them before saving.';
-    });
+    save = () => { settings.all.transcription_default_model = 'openai/gpt-4o-transcribe'; return conflict(); };
     presetDownload.start(preset, [cleanup], true, chosen);
     await settled();
     expect(saves()).toHaveLength(1);
   });
 
-  it('can still be cancelled until it is saved', async () => {
-    invoke.mockImplementationOnce(async () => {
-      expect(presetDownload.preset).toBe(preset);
-      presetDownload.clear();
-      throw 'Settings changed while you were editing. Reload them before saving.';
-    });
+  it('makes a page that opens wait until it is saved', async () => {
+    let finish = () => {};
+    save = () => new Promise<void>((resolve) => { finish = resolve; });
     presetDownload.start(preset, [cleanup], true, chosen);
     await vi.waitFor(() => expect(saves()).toHaveLength(1));
+    let opened = false;
+    const page = presetDownload.saving.then(() => { opened = true; });
     await new Promise(resolve => setTimeout(resolve));
-    expect(saves()).toHaveLength(1);
+    expect(opened).toBe(false);
+    finish();
+    await page;
+  });
+
+  it('is used when the saved choice is an older name of the same model', async () => {
+    settings.all.transcription_default_model = 'google/gemini-2.5-flash';
+    presetDownload.start(preset, [cleanup], true, { ...chosen, speech: 'google/gemini-3.5-flash-lite' });
+    await settled();
+    expect(saves()).toEqual(['local/parakeet-v3']);
   });
 
   it('gives way to a choice made elsewhere that the page only noticed later', () => {
@@ -78,12 +90,8 @@ describe('a preset that finishes downloading while the page is closed', () => {
     expect(presetDownload.preset).toBeNull();
   });
 
-  it('is not used when one of its other models was deleted meanwhile', async () => {
-    vi.mocked(localModelDownloads.cleanup.download).mockImplementationOnce(async () => {
-      localLlmStore.models = localLlmStore.models.map(model => ({ ...model, is_downloaded: true }));
-      localSttStore.models = localSttStore.models.map(model => ({ ...model, is_downloaded: false }));
-      return true;
-    });
+  it('is not used when the files of another model were removed meanwhile', async () => {
+    files.speech = false;
     presetDownload.start(preset, [cleanup], true, chosen);
     await settled();
     expect(saves()).toEqual([]);
