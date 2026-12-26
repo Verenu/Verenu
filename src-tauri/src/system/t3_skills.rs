@@ -84,7 +84,7 @@ fn is_amount(name: &str) -> bool {
             .find(|c: char| !c.is_ascii_digit() && c != '_')
             .unwrap_or(part.len());
         part.starts_with(|c: char| c.is_ascii_digit())
-            && match part[digits..].as_bytes() {
+            && match &part.as_bytes()[digits..] {
                 [] | [b'k' | b'K'] => true,
                 [b'm' | b'M' | b'b' | b'B' | b't' | b'T', rest @ ..] => matches!(rest, [] | [b'n']),
                 [b'e' | b'E', exponent @ ..] => {
