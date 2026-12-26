@@ -827,11 +827,13 @@ fn query_text_metrics(
            AND (?3 IS NULL OR context_id = ?3)",
     )?;
     let mut rows = stmt.query(params![range.start_day.to_string(), range.end_day.to_string(), context_id])?;
-    let mut counts: HashMap<String, i64> = HashMap::new();
-    let mut longest: Option<String> = None;
+    let mut index = WordIndex::default();
+    let mut raw_ids = Vec::new();
+    let mut clean_ids = Vec::new();
+    // Uses in clean text by word id. Words found only in raw text stay at zero.
+    let mut counts: Vec<i64> = Vec::new();
+    let mut longest_id = None;
     let mut longest_len = 0;
-    let mut length_sum = 0u64;
-    let mut length_count = 0u64;
     let mut raw_words = 0i64;
     let mut clean_words = 0i64;
     let mut changed_words = 0i64;
@@ -840,35 +842,37 @@ fn query_text_metrics(
         let raw_text: String = row.get(0)?;
         let clean_text: String = row.get(1)?;
         raw_words += raw_text.split_whitespace().count() as i64;
-        changed_words += count_changed_words(&raw_text, &clean_text);
-        for token in clean_text.split_whitespace() {
-            if !token.chars().any(char::is_alphanumeric) {
-                continue;
+        index.read_words(&raw_text, &mut raw_ids);
+        index.read_words(&clean_text, &mut clean_ids);
+        clean_words += clean_ids.len() as i64;
+        changed_words += count_changed_words(&raw_ids, &clean_ids);
+        counts.resize(index.lengths.len(), 0);
+        for &id in &clean_ids {
+            counts[id] += 1;
+            if index.lengths[id] > longest_len {
+                longest_id = Some(id);
+                longest_len = index.lengths[id];
             }
-            clean_words += 1;
-            let normalized = normalize_word(token);
-            if normalized.is_empty() {
-                continue;
-            }
-            let char_len = normalized.chars().count();
-            if char_len < MIN_WORD_CHARS || is_stopword(&normalized) {
-                continue;
-            }
-            if char_len > longest_len {
-                longest = Some(normalized.clone());
-                longest_len = char_len;
-            }
-            *counts.entry(normalized).or_insert(0) += 1;
-            length_sum += char_len as u64;
-            length_count += 1;
         }
     }
 
-    let unique_words = counts.len() as i64;
-    let mut top: Vec<_> = counts
-        .into_iter()
-        .map(|(word, count)| InsightsWordCount { word, count })
-        .collect();
+    let mut longest = None;
+    let mut length_sum = 0u64;
+    let mut length_count = 0u64;
+    let mut top = Vec::new();
+    for (word, id) in index.ids {
+        let (count, char_len) = (counts[id], index.lengths[id]);
+        if count == 0 || char_len == 0 {
+            continue;
+        }
+        if longest_id == Some(id) {
+            longest = Some(word.clone());
+        }
+        length_sum += char_len as u64 * count as u64;
+        length_count += count as u64;
+        top.push(InsightsWordCount { word, count });
+    }
+    let unique_words = top.len() as i64;
     let compare = |a: &InsightsWordCount, b: &InsightsWordCount| {
         b.count.cmp(&a.count).then_with(|| a.word.cmp(&b.word))
     };
@@ -894,19 +898,42 @@ fn query_text_metrics(
     ))
 }
 
-fn count_changed_words(raw: &str, clean: &str) -> i64 {
-    let raw_words: Vec<String> = raw
-        .split_whitespace()
-        .map(normalize_word)
-        .filter(|word| !word.is_empty())
-        .collect();
-    let clean_words: Vec<String> = clean
-        .split_whitespace()
-        .map(normalize_word)
-        .filter(|word| !word.is_empty())
-        .collect();
+/// Numbers each distinct normalized word so repeats compare as integers, not strings.
+#[derive(Default)]
+struct WordIndex {
+    ids: HashMap<String, usize>,
+    /// Characters per word id, or zero for short words and stopwords, which word stats skip.
+    lengths: Vec<usize>,
+    buffer: String,
+}
 
-    let prefix = raw_words.iter().zip(&clean_words)
+impl WordIndex {
+    /// Replaces `out` with the id of every word in `text` that has a letter or digit.
+    fn read_words(&mut self, text: &str, out: &mut Vec<usize>) {
+        out.clear();
+        for token in text.split_whitespace() {
+            normalize_word_into(token, &mut self.buffer);
+            if self.buffer.is_empty() {
+                continue;
+            }
+            let id = match self.ids.get(&self.buffer) {
+                Some(&id) => id,
+                None => {
+                    let id = self.lengths.len();
+                    let char_len = self.buffer.chars().count();
+                    let skipped = char_len < MIN_WORD_CHARS || is_stopword(&self.buffer);
+                    self.lengths.push(if skipped { 0 } else { char_len });
+                    self.ids.insert(self.buffer.clone(), id);
+                    id
+                }
+            };
+            out.push(id);
+        }
+    }
+}
+
+fn count_changed_words(raw_words: &[usize], clean_words: &[usize]) -> i64 {
+    let prefix = raw_words.iter().zip(clean_words)
         .take_while(|(a, b)| a == b).count();
     let raw_words = &raw_words[prefix..];
     let clean_words = &clean_words[prefix..];
@@ -938,11 +965,13 @@ fn count_changed_words(raw: &str, clean: &str) -> i64 {
     distances[shorter.len()] as i64
 }
 
-fn normalize_word(word: &str) -> String {
-    word.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(|c| c.to_lowercase())
-        .collect()
+fn normalize_word_into(word: &str, out: &mut String) {
+    out.clear();
+    out.extend(
+        word.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(|c| c.to_lowercase()),
+    );
 }
 
 fn compute_streak(daily: &[InsightsDay]) -> InsightsStreak {
@@ -1007,6 +1036,14 @@ mod tests {
 
     fn test_db() -> Db {
         open(":memory:").expect("test db")
+    }
+
+    fn changed_words_between(raw: &str, clean: &str) -> i64 {
+        let mut index = WordIndex::default();
+        let (mut raw_ids, mut clean_ids) = (Vec::new(), Vec::new());
+        index.read_words(raw, &mut raw_ids);
+        index.read_words(clean, &mut clean_ids);
+        count_changed_words(&raw_ids, &clean_ids)
     }
 
     fn utc_for_local_day(days_ago: i64, hour: u32, minute: u32) -> String {
@@ -1761,6 +1798,41 @@ mod tests {
     }
 
     #[test]
+    fn word_metrics_handle_unicode_empty_repeated_and_raw_only_words() {
+        let db = test_db();
+        for (raw, clean) in [
+            ("", ""),
+            // "mountains" is raw-only here, so its later clean use must not win the length tie.
+            ("!!! mountains extraordinarily um", "... —"),
+            ("İSTANBUL straße", "İstanbul, Straße! the ab"),
+            ("ΟΔΟΣ οδός ΟΔΟΣ", "ΟΔΟΣ οδοσ mountains"),
+            ("世界 你好世界 echo echo", "你好世界 echo echo echo 42"),
+        ] {
+            insert_transcription_returning(&db, raw, clean, 0, 1000, "test", None, None)
+                .expect("insert transcription");
+        }
+
+        let insights = query_insights(&db, 7, None).expect("insights");
+
+        assert_eq!(insights.cleanup.raw_words, 13);
+        assert_eq!(insights.cleanup.clean_words, 12);
+        assert_eq!(insights.cleanup.edits_applied, 10);
+        let top: Vec<_> = insights
+            .words
+            .top
+            .iter()
+            .map(|w| (w.word.as_str(), w.count))
+            .collect();
+        assert_eq!(
+            top,
+            [("echo", 3), ("οδοσ", 2), ("i\u{307}stanbul", 1), ("mountains", 1), ("straße", 1), ("你好世界", 1)]
+        );
+        assert_eq!(insights.words.unique_words, 6);
+        assert_eq!(insights.words.longest_word.as_deref(), Some("i\u{307}stanbul"));
+        assert_eq!(insights.words.avg_word_length, 48.0 / 9.0);
+    }
+
+    #[test]
     fn changed_word_count_matches_full_matrix_for_repeated_words() {
         let mut sequences = vec![Vec::<&str>::new()];
         for length in 1..=4 {
@@ -1784,10 +1856,10 @@ mod tests {
                             .min(matrix[row][column - 1] + 1);
                     }
                 }
-                assert_eq!(count_changed_words(&raw.join(" "), &clean.join(" ")), matrix[raw.len()][clean.len()] as i64);
+                assert_eq!(changed_words_between(&raw.join(" "), &clean.join(" ")), matrix[raw.len()][clean.len()] as i64);
             }
         }
-        assert_eq!(count_changed_words("café, !!! 世界", "CAFÉ 世界!"), 0);
+        assert_eq!(changed_words_between("café, !!! 世界", "CAFÉ 世界!"), 0);
     }
 
     #[test]
