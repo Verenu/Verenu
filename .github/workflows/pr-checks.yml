@@ -57,7 +57,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -80,7 +79,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
 
       - name: Audit npm dependencies
         run: npm audit --omit=dev --audit-level=moderate
@@ -165,6 +163,13 @@ jobs:
         with:
           components: clippy
 
+      # Matching the nightly's toolchain setup lets it reuse this cache.
+      - name: Set up macOS Rust
+        if: runner.os != 'Windows'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
       - name: Check Rust toolchain
         run: rustc --version
 
@@ -173,7 +178,7 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: pr-${{ matrix.check }}
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
 
       - name: Reuse the FluidAudio helper build
         id: fluid
@@ -197,7 +202,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
 
       - name: Test native WebView and IPC
         if: ${{ !cancelled() && matrix.check == 'all' }}
@@ -276,9 +280,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { label: preflight-contract, suites: 'preflight,contract' }
+          - { label: preflight-contract, suites: 'preflight,contract', rust-cache: fast-rust }
           - { label: unit-frontend, suites: 'unit,frontend' }
-          - { label: rust, suites: 'rust' }
+          - { label: rust, suites: 'rust', rust-cache: fast-rust }
           - { label: ui, suites: 'ui' }
           - { label: accessibility-state, suites: 'accessibility,state' }
           - { label: performance, suites: 'performance' }
@@ -292,6 +296,7 @@ jobs:
           report-prefix: pr-fast-${{ matrix.label }}
           profile: fast
           fast-suites: ${{ matrix.suites }}
+          rust-cache: ${{ matrix.rust-cache }}
 
   linux-regressions:
     name: Linux native regressions
@@ -303,6 +308,7 @@ jobs:
         with:
           report-prefix: pr-linux
           profile: linux
+          rust-cache: linux-regressions
 
   all-in-one-fast:
     name: All-in-one fast profile
@@ -366,7 +372,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - run: npm ci
       - name: Test and lint CI workflows
         run: npm run test:ci
@@ -382,7 +387,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -396,7 +400,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           workspaces: src-tauri
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
       - run: npm ci
       - run: npm run build
       - name: Run Android unit tests
@@ -417,13 +421,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           workspaces: src-tauri
           shared-key: pr-linux-arm64
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
@@ -458,7 +461,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         if: runner.os != 'Windows'
       # ort-sys rc.12 assumes Cargo's pre-1.100 build layout when copying DLLs.
@@ -468,7 +470,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           workspaces: src-tauri
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |
