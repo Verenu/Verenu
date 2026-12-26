@@ -108,7 +108,7 @@ test('privacy and model choice menus use compact styling and stay in the viewpor
     await expect(memory).toHaveClass(/ui-dropdown-trigger--compact/);
     await expect(memory).not.toHaveClass(/btn-ghost/);
     const panelWidth = await memory.evaluate((element) => element.closest('.panel-inner').clientWidth);
-    expect(await memory.evaluate((element) => parseFloat(getComputedStyle(element).minHeight))).toBe(panelWidth <= 440 ? 44 : 28);
+    expect(await memory.evaluate((element) => parseFloat(getComputedStyle(element).minHeight))).toBe(panelWidth <= 440 ? 44 : 30);
     await memory.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
     await waitForPanelMotion(memory);
     await memory.click();

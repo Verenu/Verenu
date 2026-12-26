@@ -42,7 +42,7 @@ test('a delayed language choice preserves an agent change', async ({ page, sessi
       await route.continue();
     });
     await page.getByRole('button', { name: 'Spoken language' }).click();
-    await page.getByRole('button', { name: 'French fr' }).click();
+    await page.getByRole('option', { name: 'French fr' }).click();
     await pending;
     await session.invoke('save_setting', { key: 'transcription_language', value: 'de' });
     await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', ['transcription_language']));
@@ -169,7 +169,7 @@ test('a late model save response cannot restore state after an agent change', as
     await completionRefresh;
     await page.locator('[data-debug-id="settings.general"]').click();
     await page.getByRole('button', { name: 'Spoken language' }).click();
-    await expect(page.getByRole('button', { name: 'French fr' })).toHaveCount(0);
+    await expect(page.getByRole('option', { name: 'French fr' })).toHaveCount(0);
     expect(await session.invoke('get_setting', { key: 'transcription_default_model' })).toBe('local/parakeet-v2');
   } finally {
     release();
@@ -226,7 +226,7 @@ test('agent model change updates language choices on the General screen', async 
     await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', ['transcription_default_model', 'transcription_model']));
     await page.getByRole('button', { name: 'Reload settings', exact: true }).click();
     await page.getByRole('button', { name: 'Spoken language' }).click();
-    await expect(page.getByRole('button', { name: 'French fr' })).toBeVisible();
+    await expect(page.getByRole('option', { name: 'French fr' })).toBeVisible();
   } finally {
     await session.invoke('save_setting', { key: 'transcription_default_model', value: previous.transcription_default_model ?? null });
     await session.invoke('save_setting', { key: 'transcription_model', value: previous.transcription_model ?? null });

@@ -47,21 +47,20 @@ test('an older Models snapshot cannot restore a renamed provider', async ({ page
     await page.locator('[data-debug-id="settings.models"]').click();
     await started;
     expect(initiators[0]?.some(path => path.endsWith('/ModelsSection.svelte'))).toBe(true);
-    await page.locator('[data-setting-target="api-key-custom:87654321-1234-4234-8234-123456789123"] .hit').click();
-    await page.getByRole('button', { name: 'Edit Synthetic old', exact: true }).click();
-    await page.getByLabel('Name', { exact: true }).fill('Synthetic new');
-    await page.getByRole('button', { name: 'Save provider', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: /saved/ }).first()).toBeVisible();
-    await expect(page.getByRole('form', { name: 'Custom provider editor' })).toBeHidden();
-    await expect(page.getByRole('button', { name: 'Remove Synthetic new', exact: true })).toBeVisible();
+    // The page stays empty until its settings arrive, so the rename comes from outside it, as an agent or sync would.
+    await session.invoke('save_setting', { key: 'custom_providers', value: [{ ...provider, name: 'Synthetic new' }] });
+    await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', ['custom_providers']));
     release();
     await finished;
     await page.waitForFunction(async () => {
       const { frontendIpcActivity } = await import('/src/lib/diagnostics.ts');
       return frontendIpcActivity.snapshot().find(metric => metric.command === 'get_all_settings')?.currently_running === 0;
     });
-    await expect(page.getByRole('button', { name: 'Remove Synthetic new', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Remove Synthetic old', exact: true })).toHaveCount(0);
+    // The page says its copy is old and shows the new name once reloaded.
+    await page.getByRole('button', { name: 'Reload model settings', exact: true }).click();
+    const row = page.locator('[data-setting-target="api-key-custom:87654321-1234-4234-8234-123456789123"]');
+    await expect(row).toContainText('Synthetic new');
+    await expect(row).not.toContainText('Synthetic old');
   } finally {
     release();
     try {

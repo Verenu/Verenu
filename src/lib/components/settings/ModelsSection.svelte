@@ -517,6 +517,7 @@
   let modelBaseline: Record<string, unknown> | null = null;
   let modelConflict = $state(false);
   let agentChangeVersion = 0;
+  let advancedModelUiVersion = 0;
 
   function modelSnapshot(all: SettingsSnapshot): Record<string, unknown> {
     return Object.fromEntries(modelKeys.map(key => [key, all[key] ?? null]));
@@ -565,6 +566,7 @@
   async function migrateAndLoad(readOnly = false) {
     const version = agentChangeVersion;
     const cleanupVersion = appStore.cleanupChangeVersion;
+    const advancedVersion = advancedModelUiVersion;
     const applyCustomProviders = beginCustomProviderRefresh();
     void refreshAppleIntelligence();
     const [all, keyStatus] = await Promise.all([
@@ -627,7 +629,8 @@
         .filter((id) => !!splitModelId(id))
         .map(migrateCleanupModelId))].filter(id => id !== cleanupDefaultModel);
     }
-    if (typeof advancedRaw === 'boolean') {
+    // A load that started before the person opened or closed More options must not undo that.
+    if (typeof advancedRaw === 'boolean' && advancedVersion === advancedModelUiVersion) {
       advancedModelUi = advancedRaw;
     }
     if (
@@ -756,6 +759,7 @@
   let advancedModelUiError = $state(false);
 
   async function handleAdvancedModelUi(value: boolean) {
+    advancedModelUiVersion += 1;
     advancedModelUi = value;
     try {
       await saveSetting('advanced_model_ui', value);
