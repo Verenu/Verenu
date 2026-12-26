@@ -70,6 +70,14 @@ impl AppDictations {
         self.lock().retain(|other| other.id() != session.id());
     }
 
+    fn owned_by(&self, owner: &str) -> Vec<AppSession> {
+        self.lock()
+            .iter()
+            .filter(|session| session.owner() == owner)
+            .cloned()
+            .collect()
+    }
+
     fn take_owned_by(&self, owner: Option<&str>) -> Vec<AppSession> {
         self.lock()
             .extract_if(.., |session| {
@@ -252,6 +260,14 @@ pub(crate) fn cancel(app: &AppHandle, session: &AppSession, reason: CancelReason
     }
 }
 
+/// For a caller that never learned the id of the session it started.
+#[cfg_attr(desktop, allow(dead_code))]
+pub(crate) fn cancel_owned_by(app: &AppHandle, owner: &str, reason: CancelReason) {
+    for session in app.state::<AppDictations>().owned_by(owner) {
+        cancel(app, &session, reason);
+    }
+}
+
 /// Ends the sessions of a revoked app and erases their results. `None` means every app.
 pub(crate) fn owner_revoked(app: &AppHandle, owner: Option<&str>) {
     for session in app.state::<AppDictations>().take_owned_by(owner) {
@@ -314,6 +330,8 @@ mod tests {
         assert!(sessions.find("mine", mine.id(), now).is_some());
         assert!(sessions.find("other", mine.id(), now).is_none());
         assert!(sessions.find("mine", uuid::Uuid::new_v4(), now).is_none());
+        assert_eq!(sessions.owned_by("mine").len(), 1);
+        assert!(sessions.owned_by("other").is_empty());
     }
 
     #[test]
