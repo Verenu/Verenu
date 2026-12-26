@@ -73,6 +73,31 @@ describe('a preset that finishes downloading while the page is closed', () => {
     await page;
   });
 
+  it('waits for what the closing page is still saving, and gives way to it', async () => {
+    let finish = () => {};
+    const slow = new Promise<void>((resolve) => { finish = resolve; });
+    const close = presetDownload.attach({ saved: () => slow });
+    vi.mocked(localModelDownloads.cleanup.download).mockImplementationOnce(async () => { files.cleanup = true; close(); return true; });
+    presetDownload.start(preset, [cleanup], true, chosen);
+    await vi.waitFor(() => expect(presetDownload.preset).toBeNull());
+    await new Promise(resolve => setTimeout(resolve));
+    expect(saves()).toEqual([]);
+    settings.all.transcription_default_model = 'openai/gpt-4o-transcribe';
+    finish();
+    await presetDownload.saving;
+    expect(saves()).toEqual([]);
+  });
+
+  it('is checked again when it had to wait for a page that then closed', async () => {
+    const close = presetDownload.attach({ saved: async () => {} });
+    presetDownload.start(preset, [cleanup], true, chosen);
+    await vi.waitFor(() => expect(presetDownload.ready).not.toBeNull());
+    files.speech = false;
+    close();
+    await settled();
+    expect(saves()).toEqual([]);
+  });
+
   it('is used when the saved choice is an older name of the same model', async () => {
     settings.all.transcription_default_model = 'google/gemini-2.5-flash';
     presetDownload.start(preset, [cleanup], true, { ...chosen, speech: 'google/gemini-3.5-flash-lite' });

@@ -12,7 +12,8 @@ import { migrateCleanupModelId, migrateSpeechModelId } from './models';
 /** `chosen` is what was in use when the download started, to notice a newer choice made elsewhere. */
 type Pending = { preset: Preset; cleanupWas: boolean; chosen: Chosen };
 export type Chosen = { speech: string; cleanup: string };
-type Page = object;
+/** `saved` ends when everything the page has asked to save so far is done. */
+type Page = { saved: () => Promise<void> };
 
 /**
  * An on-device preset that is used as soon as its files are here. It lives outside the Models & providers page, so
@@ -23,7 +24,7 @@ class PresetDownload {
   pending = $state.raw<Pending | null>(null);
   /** Downloaded, and waiting for the open page to use it. */
   ready = $state.raw<Pending | null>(null);
-  /** A save made while no page was open. A page that opens waits for it, so the two never save at once. */
+  /** Saves that outlive a page that closed. Whoever saves next waits for them, so two never save at once. */
   saving: Promise<void> = Promise.resolve();
   #page: Page | null = null;
 
@@ -31,14 +32,20 @@ class PresetDownload {
 
   /** The open page calls this and picks up `ready` itself. The returned function gives the work back. */
   attach(page: Page): () => void {
+    if (this.#page) this.#after(this.#page.saved);
     this.#page = page;
     return () => {
       if (this.#page !== page) return;
       this.#page = null;
+      this.#after(page.saved);
       const left = this.ready;
       this.ready = null;
-      if (left) this.saving = this.#save(left);
+      if (left) this.#after(() => this.#save(left));
     };
+  }
+
+  #after(work: () => Promise<void>): void {
+    this.saving = this.saving.then(work).catch(() => {});
   }
 
   /** False for a page that is still animating out after a newer one opened. */
@@ -85,15 +92,13 @@ class PresetDownload {
       }
       return true;
     })).then(async (done) => {
-      // Files can also be removed outside Verenu, so look once more before using them.
-      if (done.every(Boolean)) await refreshInstalled();
-      return done;
+      return [done.every(Boolean) && await onDisk(preset.target!.requiredLocalModels)];
     }).catch(() => [false]).then((done) => {
       if (stopped()) return;
       this.pending = null;
       if (!done.every(Boolean)) return;
       if (this.#page) this.ready = pending;
-      else this.saving = this.#save(pending);
+      else this.#after(() => this.#save(pending));
     });
   }
 
@@ -104,7 +109,7 @@ class PresetDownload {
         const all = await loadSettingsSnapshot();
         // The page resolves older names of a model the same way.
         const now = { speech: migrateSpeechModelId(all.transcription_default_model ?? chosen.speech), cleanup: migrateCleanupModelId(all.cleanup_default_model ?? chosen.cleanup) };
-        if (!this.usable(left, now)) return;
+        if (!await onDisk(preset.target!.requiredLocalModels) || !this.usable(left, now)) return;
         const values = presetValues(preset, all, cleanupWas);
         const version = ++appStore.cleanupChangeVersion;
         try {
@@ -134,8 +139,20 @@ function isOutdated({ preset, chosen }: Pending, now: Chosen): boolean {
 
 export const presetDownload = new PresetDownload();
 
-async function refreshInstalled(): Promise<void> {
-  await Promise.all([refreshLocalModels(), refreshLocalLlmModels(), refreshLocalLlmRuntimeInfo()]);
+/** Files can also be removed outside Verenu, so this asks the backend. No answer counts as missing. */
+async function onDisk(required: RequiredLocalModel[]): Promise<boolean> {
+  const needs = (task: RequiredLocalModel['task']) => required.some(model => model.task === task);
+  try {
+    if (needs('transcription')) localSttStore.models = await invoke<typeof localSttStore.models>('list_local_stt_models');
+    if (needs('cleanup')) {
+      localLlmStore.models = await invoke<typeof localLlmStore.models>('list_local_llm_models');
+      localLlmStore.runtime = await invoke<typeof localLlmStore.runtime>('get_local_llm_runtime_info');
+    }
+    return required.every(isInstalled);
+  } catch (error) {
+    console.error('check downloaded models failed', error);
+    return false;
+  }
 }
 
 export function isInstalled(model: RequiredLocalModel): boolean {

@@ -14,6 +14,8 @@ async function openModels(page) {
   await page.reload();
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.models"]').click();
+  // The page saves settings it had to tidy up while it loads, and its controls work after that.
+  await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
 }
 
 test('choosing a service names it in the status line, and its level can change', async ({ page, session }, testInfo) => {
@@ -303,7 +305,7 @@ test('the comparison switch shows what the last save really stored', async ({ pa
     const first = held(page);
     state.saving = { wait: first.wait, fail: true };
     await compare.click();
-    await page.locator('[data-setting-target="models-backups"]').getByRole('button', { name: 'Use OpenAI', exact: true }).click();
+    await page.locator('[data-setting-target="models-backups"]').getByRole('button', { name: 'Use OpenAI as a backup', exact: true }).click();
     first.release();
     await expect.poll(async () => { const all = await session.invoke('get_all_settings'); return [all.dual_transcription_enabled, all.transcription_fallback_models.length]; }).toEqual([true, 1]);
     await expect(compare).toBeChecked();
