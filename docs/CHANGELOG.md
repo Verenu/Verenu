@@ -18,6 +18,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Text is pasted slightly sooner after a dictation in which a dictionary term was corrected, or when unused vocabulary cleanup is on. Verenu now updates those usage counts after the paste instead of before it. Other dictations are unchanged.
 - Long dictations with dual transcription and cleanup set to Off now merge in one cleanup call. Verenu cut the reply short after about 100 words, or a few sentences of Chinese or Japanese, then paid for and discarded the same short reply from each backup model.
 - Added **Send feedback** in Settings > About and **Report** beside a failed dictation. Both open a short form in the browser. The link includes only the app version and operating system.
+- Insights counts words about twice as fast, which shortens loading for long histories. The figures are unchanged.
 
 - Refreshed cloud cleanup recommendations with GPT-6 Luna, Gemini Helium, Grok 4.3, and low-cost OpenRouter options. Insights now uses OpenRouter rates only for OpenRouter calls. Transcription choices are unchanged.
 
