@@ -96,6 +96,10 @@ switch, also off by default, keeps a WAV copy of the audio.
   history. It is not sent to cleanup models or recorded.
 - Dictation into Verenu's own fields runs no cleanup and is not recorded.
 - Export writes readable text, and audio if kept, to your Downloads folder.
+- Benchmark labels, including the text you write, are stored in the archive and
+  deleted with their dictation. The benchmark command sends labelled dictations to
+  the providers you name, only when you add `--send`. See
+  [Cleanup prompt benchmark](PROMPT_BENCHMARK.md).
 
 ### Logs
 

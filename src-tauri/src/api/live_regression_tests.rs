@@ -173,7 +173,7 @@ fn configured_transcription() -> Option<(String, String, String)> {
     Some((provider, model, language))
 }
 
-fn credential_for(provider: &str) -> String {
+pub(super) fn credential_for(provider: &str) -> String {
     let saved = crate::data::credentials::get(provider);
     if !saved.is_empty() {
         return saved;

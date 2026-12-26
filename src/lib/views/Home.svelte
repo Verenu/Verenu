@@ -32,6 +32,8 @@
   import GlobalMessageBanner from './home/GlobalMessageBanner.svelte';
   import HistoryList from './home/HistoryList.svelte';
   import DictationLogDialog from './home/DictationLogDialog.svelte';
+  import BenchmarkCaseDialog from '../components/developer/BenchmarkCaseDialog.svelte';
+  import type { BenchmarkCandidate } from '../cleanupBenchmark';
   import { parseDictationLog, type DictationLog } from './home/dictationLog';
   import StatsCard from './home/StatsCard.svelte';
   import { createLatestGate, createLatestRefresher } from './home/latestRequest';
@@ -233,6 +235,22 @@
   function closeLogs() {
     logSeq++;
     logEntry = null;
+  }
+
+  let benchmarkCase: BenchmarkCandidate | null = null;
+
+  async function flagCleanup(entry: Entry) {
+    try {
+      const found = await invoke<BenchmarkCandidate | null>('get_benchmark_candidate', { historyId: entry.id });
+      if (!found) {
+        void emit('verenu:error', 'This dictation is not in the archive. Turn on Keep every dictation in Developer Settings, or import your history there.');
+        return;
+      }
+      closeLogs();
+      benchmarkCase = found;
+    } catch (err) {
+      void emit('verenu:error', formatIpcError(err, 'Could not open this dictation for the benchmark'));
+    }
   }
 
   async function copyLogDetails(details: string) {
@@ -552,7 +570,12 @@
     devMode={appStore.devModeEnabled}
     onclose={closeLogs}
     oncopy={copyLogDetails}
+    onflag={flagCleanup}
   />
+{/if}
+
+{#if benchmarkCase}
+  <BenchmarkCaseDialog candidate={benchmarkCase} onclose={() => (benchmarkCase = null)} onsaved={() => (benchmarkCase = null)} />
 {/if}
 
 <style>
