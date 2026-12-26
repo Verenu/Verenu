@@ -350,8 +350,9 @@ pub(crate) async fn retry_pending_deletion(app: AppHandle) -> Result<(), String>
         if crate::legal_deletion::needs_remote_delete(&data_dir)? {
             let secret = legal_secret(&app).await?;
             if secret.len() != 64 { return Err("The installation secret is unavailable".into()); }
-            if crate::is_dev_session() { return Ok(()); }
-            match crate::legal_deletion::confirm_remote_delete(&data_dir, "https://api.verenu.com/v1/legal/delete", &id, &secret).await? {
+            // Without a URL the deletion stays pending for a release build to send.
+            let Some(url) = crate::api::verenu::url("/v1/legal/delete") else { return Ok(()); };
+            match crate::legal_deletion::confirm_remote_delete(&data_dir, &url, &id, &secret).await? {
                 crate::legal_deletion::RemoteDelete::Confirmed => {},
                 crate::legal_deletion::RemoteDelete::Retry => return Ok(()),
                 crate::legal_deletion::RemoteDelete::Rejected => return Err("Deletion authentication failed".into()),
@@ -407,10 +408,9 @@ pub(crate) async fn accept_legal(app: AppHandle, terms_version: String, privacy_
     let accepted_at = chrono::Utc::now().timestamp_millis();
     // An explicit acceptance may be sent before consent is enabled. Nothing
     // else can use this exception, and a server conflict must fail closed.
-    let result = if crate::is_dev_session() {
-        AcceptanceResult::Pending
-    } else {
-        post_acceptance("https://api.verenu.com/v1/legal/accept", &id, &secret, &shown, accepted_at).await
+    let result = match crate::api::verenu::url("/v1/legal/accept") {
+        Some(url) => post_acceptance(&url, &id, &secret, &shown, accepted_at).await,
+        None => AcceptanceResult::Pending,
     };
     if result == AcceptanceResult::Conflict {
         // Ask for the newer versions instead of ending the prompt. An outdated earlier
@@ -569,8 +569,8 @@ async fn sync_acceptance(
     secret: &str,
     accepted_at: i64,
 ) -> bool {
-    if crate::is_dev_session() { return false; }
-    sync_acceptance_to(settings, id, secret, accepted_at, "https://api.verenu.com/v1/legal/accept").await
+    let Some(url) = crate::api::verenu::url("/v1/legal/accept") else { return false; };
+    sync_acceptance_to(settings, id, secret, accepted_at, &url).await
 }
 
 async fn sync_acceptance_to(
