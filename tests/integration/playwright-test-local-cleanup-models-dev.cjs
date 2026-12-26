@@ -42,6 +42,9 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
     await page.locator('.settings-nav-item:has-text("Models")').click();
     await page.locator('h2.settings-h:has-text("Models")').waitFor({ state: 'visible', timeout: TIMEOUT });
 
+    // The page being left stays in the document until its fade ends.
+    await page.waitForFunction(() => document.querySelectorAll('.settings-page .panel h2.settings-h').length === 1, null, { timeout: TIMEOUT });
+
     const expectedOrder = ['What runs your dictation', 'If it stops working'];
     const subheads = await page.locator('.settings-page .panel h3.settings-subhead:visible').evaluateAll((els) => els
       .map((el) => el.textContent?.trim())

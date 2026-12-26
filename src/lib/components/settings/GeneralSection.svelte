@@ -9,6 +9,7 @@
   import Toggle from '../Toggle.svelte';
   import CompactSelect from '../CompactSelect.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import Dropdown from '../Dropdown.svelte';
   import Keycaps from '../Keycaps.svelte';
   import DictationProblems from './DictationProblems.svelte';
   import MicrophonePicker from './MicrophonePicker.svelte';
@@ -267,9 +268,9 @@
     if (snapshotResult.status === 'rejected') console.error('GeneralSection: settings snapshot failed:', snapshotResult.reason);
   }
 
-  function handleWindowClick(e: MouseEvent) {
-    const target = e.target as HTMLElement;
-    if (languageDropdownOpen && !target.closest('.language-dropdown')) languageDropdownOpen = false;
+  /** The list is taller than a small window has left below the row, so scroll the page to fit it. */
+  function keepInView(menu: HTMLElement) {
+    requestAnimationFrame(() => menu.scrollIntoView({ block: 'nearest' }));
   }
 
   async function savePillPosition(position: AndroidPillPosition) {
@@ -541,8 +542,6 @@
 
   loadSettings();
 </script>
-<svelte:window onclick={handleWindowClick} />
-
 <h2 class="settings-h">General</h2>
 <p class="settings-lede">How you start and stop dictating, and the basics.</p>
 <DictationProblems />
@@ -659,12 +658,13 @@
 <MicrophonePicker value={selectedMic} target="general-microphone" onselect={saveMic} />
 <div class="setting-row" data-setting-target="general-language">
   <div class="lang-setting-text"><div class="label">Spoken language</div><div class="desc">The language you speak.{languageScopeNote}</div></div>
-  <div class="ui-dropdown language-dropdown" role="presentation" onkeydown={(e) => { if (e.key === 'Escape' && languageDropdownOpen) { languageDropdownOpen = false; e.stopPropagation(); } }}>
+  <Dropdown bind:open={languageDropdownOpen} closeSelector=".language-dropdown">
+  <div class="ui-dropdown language-dropdown">
     <button
       class="ui-dropdown-trigger ui-dropdown-trigger--compact language-btn"
       use:animateWidth={{ text: getTranscriptionLanguageLabel(selectedLanguage) }}
       onclick={() => (languageDropdownOpen = !languageDropdownOpen)}
-      aria-haspopup="true"
+      aria-haspopup="listbox"
       aria-expanded={languageDropdownOpen}
       aria-controls={LANGUAGE_MENU_ID}
       aria-label="Spoken language"
@@ -679,13 +679,17 @@
       <div
         id={LANGUAGE_MENU_ID}
         class="ui-dropdown-menu ui-dropdown-menu--padded language-menu scroll-styled scroll-thumb-elev"
-        role="group"
+        role="listbox"
+        use:keepInView
         aria-label="Spoken language options"
         in:fly={{ y: -motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.panel), easing: expoOut }}
         out:fade={{ duration: motionMs(MOTION_MS.fast) }}
       >
         {#each visibleLanguages as language}
           <button
+            type="button"
+            role="option"
+            aria-selected={selectedLanguage === language.code}
             class="ui-dropdown-option language-item"
             class:active={selectedLanguage === language.code}
             onclick={() => saveLanguage(language.code)}
@@ -697,6 +701,7 @@
       </div>
     {/if}
   </div>
+  </Dropdown>
 </div>
 
 <h3 class="settings-subhead">App</h3>
@@ -756,7 +761,7 @@
   .language-btn span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
   .language-code {
     font-family: var(--mono);
-    font-size: 10.5px;
+    font-size: var(--fs-caption);
     color: var(--ink-mute);
     text-transform: uppercase;
   }
@@ -773,7 +778,7 @@
   .language-item span:last-child {
     color: var(--ink-faint);
     font-family: var(--mono);
-    font-size: 10.5px;
+    font-size: var(--fs-caption);
     text-transform: uppercase;
   }
 </style>
