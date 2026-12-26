@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.util.AttributeSet
 import android.view.View
-import kotlin.math.sqrt
 
 /** The last few microphone levels as bars, newest on the right. */
 class VerenuLevelView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
@@ -14,7 +13,7 @@ class VerenuLevelView(context: Context, attrs: AttributeSet?) : View(context, at
 
     fun push(level: Float) {
         System.arraycopy(levels, 1, levels, 0, levels.size - 1)
-        levels[levels.size - 1] = sqrt(level.coerceIn(0f, 1f))
+        levels[levels.size - 1] = level.coerceIn(0f, 1f)
         invalidate()
     }
 
