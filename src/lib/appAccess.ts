@@ -1,6 +1,6 @@
 import { timeAgo } from './components/settings/t3SkillNames';
 
-export type AccessKind = 'agent' | 'app' | 'browser_extension' | 'android_app';
+export type AccessKind = 'agent' | 'app' | 'browser_app' | 'android_app';
 
 export type AccessGrant = {
   id: string;
@@ -18,7 +18,7 @@ export type AccessClient = { name: string; kind: AccessKind; scopes: string[] };
 export type AccessRequest = { id: string; code: string; persistent: boolean; client?: AccessClient | null };
 
 export type BrowserStatus = { id: string; name: string; detected: boolean; registered: boolean; supported?: boolean };
-export type BrowserSupport = { enabled: boolean; browsers: BrowserStatus[] };
+export type BrowserApps = { apps: string[]; browsers: BrowserStatus[] };
 
 export const ACCESS_PERMISSIONS = [
   { id: 'metadata', label: 'Read settings, Contexts, and library' },
@@ -40,7 +40,7 @@ export const NEVER_IN_ALLOW_ALL: readonly string[] = ['dictation', 'history_text
 export const KIND_LABELS: Record<AccessKind, string> = {
   agent: 'Agent',
   app: 'App',
-  browser_extension: 'Browser extension',
+  browser_app: 'Browser app',
   android_app: 'Android app',
 };
 

@@ -21,7 +21,7 @@ mod app_setup;
 #[cfg(desktop)]
 mod app_tray;
 #[cfg(desktop)]
-mod browser_support;
+mod browser_apps;
 #[cfg(desktop)]
 mod native_host;
 #[cfg(desktop)]
@@ -533,7 +533,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 let settings = settings.clone();
-                tauri::async_runtime::spawn_blocking(move || browser_support::refresh_at_startup(&settings));
+                tauri::async_runtime::spawn_blocking(move || browser_apps::refresh_at_startup(&settings));
             }
 
             #[cfg(desktop)]
@@ -811,8 +811,8 @@ pub fn run() {
             #[cfg(desktop)] agent_api::agent_pending_request,
             #[cfg(desktop)] agent_api::agent_respond,
             #[cfg(desktop)] agent_api::agent_revoke_all,
-            #[cfg(desktop)] browser_support::browser_support_status,
-            #[cfg(desktop)] browser_support::browser_support_set,
+            #[cfg(desktop)] browser_apps::browser_apps_status,
+            #[cfg(desktop)] browser_apps::browser_apps_set,
             app_access::access_list,
             app_access::access_revoke,
             system::windows_titlebar::get_native_titlebar_metrics,

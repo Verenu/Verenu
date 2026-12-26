@@ -17,9 +17,9 @@ pub(crate) const SCOPES: &[&str] = &[
 
 pub(crate) const KIND_AGENT: &str = "agent";
 pub(crate) const KIND_APP: &str = "app";
-pub(crate) const KIND_BROWSER_EXTENSION: &str = "browser_extension";
+pub(crate) const KIND_BROWSER_APP: &str = "browser_app";
 pub(crate) const KIND_ANDROID_APP: &str = "android_app";
-const KINDS: &[&str] = &[KIND_AGENT, KIND_APP, KIND_BROWSER_EXTENSION, KIND_ANDROID_APP];
+const KINDS: &[&str] = &[KIND_AGENT, KIND_APP, KIND_BROWSER_APP, KIND_ANDROID_APP];
 
 pub(crate) const AGENT_NAME: &str = "Agent";
 pub(crate) const MAX_GRANTS: usize = 128;
@@ -86,9 +86,6 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// The name that Verenu's own browser extension sends. No other app may use "Verenu".
-const EXTENSION_NAME: &str = "Verenu for Chrome";
-
 /// Hidden characters, the separator the pill uses, and stacked accents. Burmese and other
 /// scripts write three or four marks in a row, so they get a higher limit.
 static MISLEADING_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -100,12 +97,11 @@ static MISLEADING_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 
 /// Trims a display name and rejects one that could mislead in a dialog or on the pill.
-pub(crate) fn clean_name(name: &str, kind: &str) -> Option<String> {
+pub(crate) fn clean_name(name: &str) -> Option<String> {
     let name = name.trim();
-    let is_extension = kind == KIND_BROWSER_EXTENSION && name == EXTENSION_NAME;
     ((1..=MAX_NAME_CHARS).contains(&name.chars().count())
         && !MISLEADING_NAME.is_match(name)
-        && (is_extension || !looks_like_verenu(name)))
+        && !looks_like_verenu(name))
         .then(|| name.to_owned())
 }
 
@@ -208,7 +204,7 @@ impl AppAccess {
 
     /// Replaces a grant with the same digest, under a new id.
     pub(crate) fn insert(&self, new: NewGrant) -> Result<Grant, String> {
-        let name = clean_name(&new.name, new.kind).ok_or("Invalid app name")?;
+        let name = clean_name(&new.name).ok_or("Invalid app name")?;
         if !KINDS.contains(&new.kind) || new.scopes.iter().any(|scope| !SCOPES.contains(&scope.as_str())) {
             return Err("Unknown agent permission".into());
         }
@@ -421,8 +417,7 @@ mod tests {
 
     #[test]
     fn names_that_could_mislead_are_rejected() {
-        let app = |name: &str| clean_name(name, KIND_APP);
-        assert_eq!(clean_name("  Verenu for Chrome ", KIND_BROWSER_EXTENSION).as_deref(), Some("Verenu for Chrome"));
+        let app = clean_name;
         for good in ["Überschrift 日本語", "Notes", "Zażółć", "Việt Notes", "Liver Enumerator", "ကြိုး", "ကျွန်ုပ်တို့", &"a".repeat(40)] {
             assert_eq!(app(good).as_deref(), Some(good));
         }
@@ -433,8 +428,7 @@ mod tests {
         ] {
             assert!(app(bad).is_none(), "{bad:?}");
         }
-        assert!(clean_name("Verenu for Chrome", KIND_APP).is_none());
-        assert!(clean_name("Verenu for Firefox", KIND_BROWSER_EXTENSION).is_none());
+        assert!(app("Verenu for Notes").is_none());
     }
 
     #[test]

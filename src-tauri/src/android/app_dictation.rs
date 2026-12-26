@@ -62,7 +62,7 @@ fn display_name(label: &str, package: &str) -> String {
         None | Some(0) => package.to_owned(),
         Some(extra) => format!("…{}", package.chars().skip(extra + 1).collect::<String>()),
     };
-    let clean = |name: &str| app_access::clean_name(name, app_access::KIND_ANDROID_APP);
+    let clean = app_access::clean_name;
     clean(label).or_else(|| clean(&package)).unwrap_or_else(|| "Unnamed app".into())
 }
 

@@ -1,6 +1,7 @@
 use super::*;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
 const SESSION: &str = "11111111-2222-4333-8444-555555555555";
 
 fn frame(body: &[u8]) -> Vec<u8> {
@@ -21,19 +22,20 @@ impl Read for Trickle {
 }
 
 #[test]
-fn only_our_extension_may_start_the_host() {
+fn only_a_browser_app_id_starts_the_host() {
     assert_eq!(requested_origin([""; 0]), Origin::None);
     assert_eq!(requested_origin(["--verenu-hotkey-release"]), Origin::None);
-    assert_eq!(requested_origin([EXTENSION_ORIGIN]), Origin::Allowed);
-    assert_eq!(requested_origin([EXTENSION_ORIGIN, "--parent-window=42"]), Origin::Allowed);
+    assert_eq!(requested_origin([ORIGIN]), Origin::Allowed);
+    assert_eq!(requested_origin([ORIGIN, "--parent-window=42"]), Origin::Allowed);
     for other in [
-        "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/",
-        "chrome-extension://dljgkicopabbnkkpdlfchhcoaafimjfc",
-        "chrome-extension://dljgkicopabbnkkpdlfchhcoaafimjfc/x",
+        "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+        "chrome-extension://abcdefghijklmnopabcdefghijklmnop/x",
+        "chrome-extension://abcdefghijklmnopabcdefghijklmnopq/",
+        "chrome-extension://abcdefghijklmnopabcdefghijklmnoq/",
         "chrome-extension://",
     ] {
         assert_eq!(requested_origin([other]), Origin::Refused, "{other}");
-        assert_eq!(requested_origin([EXTENSION_ORIGIN, other]), Origin::Refused, "{other}");
+        assert_eq!(requested_origin([ORIGIN, other]), Origin::Refused, "{other}");
     }
 }
 
@@ -86,7 +88,9 @@ fn every_field_is_validated_and_never_echoed() {
         assert!(!error.message.contains(TOKEN) && !error.message.contains(SESSION));
     }
     assert_eq!(error_code(json!({"id": "1", "op": "hello", "token": TOKEN})), "invalid");
-    assert_eq!(error_code(json!({"id": "1", "op": "pair", "token": TOKEN, "scopes": ["metadata"]})), "invalid");
+    assert_eq!(error_code(json!({"id": "1", "op": "pair", "token": TOKEN})), "invalid");
+    assert_eq!(error_code(json!({"id": "1", "op": "pair", "token": TOKEN, "name": "a".repeat(257)})), "invalid");
+    assert_eq!(error_code(json!({"id": "1", "op": "pair", "token": TOKEN, "name": "Web notes", "scopes": ["metadata"]})), "invalid");
 }
 
 #[test]
@@ -105,9 +109,9 @@ fn operations_map_to_a_fixed_set_of_endpoints() {
         parse_request(request.to_string().as_bytes()).1.unwrap().call().map(|call| (call.path, call.bearer, call.body))
     };
     assert_eq!(call(json!({"id": "1", "op": "hello"})), None);
-    let (path, bearer, body) = call(json!({"id": "1", "op": "pair", "token": TOKEN})).unwrap();
+    let (path, bearer, body) = call(json!({"id": "1", "op": "pair", "token": TOKEN, "name": "Web notes"})).unwrap();
     assert_eq!((path, bearer), ("/v1/authorize", false));
-    assert_eq!(body["client"], json!({"name": "Verenu for Chrome", "kind": "browser_extension", "scopes": ["dictation"]}));
+    assert_eq!(body["client"], json!({"name": "Web notes", "kind": "browser_app", "scopes": ["dictation"]}));
     assert_eq!(body["persistent"], true);
     for (op, expected) in [("pair_status", "/v1/authorization-status"), ("unpair", "/v1/revoke")] {
         assert_eq!(call(json!({"id": "1", "op": op, "token": TOKEN})), Some((expected, false, json!({"token": TOKEN}))));

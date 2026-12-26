@@ -189,9 +189,9 @@ impl Client {
         #[serde(deny_unknown_fields)]
         struct Raw { name: String, kind: String, scopes: Vec<String> }
         let raw: Raw = serde_json::from_value(value).ok()?;
-        let kind = [app_access::KIND_APP, app_access::KIND_BROWSER_EXTENSION].into_iter().find(|kind| *kind == raw.kind)?;
+        let kind = [app_access::KIND_APP, app_access::KIND_BROWSER_APP].into_iter().find(|kind| *kind == raw.kind)?;
         (raw.scopes == [DICTATION]).then_some(())?;
-        Some(Self { name: app_access::clean_name(&raw.name, kind)?, kind, scopes: raw.scopes })
+        Some(Self { name: app_access::clean_name(&raw.name)?, kind, scopes: raw.scopes })
     }
 }
 
@@ -1399,22 +1399,22 @@ mod tests {
         assert!(!authenticated(&headers, &token));
     }
 
-    fn chrome_client() -> Option<Client> {
-        Client::parse(json!({"name": " Verenu for Chrome ", "kind": "browser_extension", "scopes": ["dictation"]}))
+    fn notes_client() -> Option<Client> {
+        Client::parse(json!({"name": " Web notes ", "kind": "browser_app", "scopes": ["dictation"]}))
     }
 
     #[test]
     fn an_app_never_gets_more_than_it_asked_for() {
         let now = Instant::now();
         let mut approvals = Approvals::default();
-        approvals.request([1; 32], true, chrome_client(), now).unwrap();
+        approvals.request([1; 32], true, notes_client(), now).unwrap();
         let id = pending_id(&approvals);
         for scopes in [vec!["metadata"], vec!["dictation", "history_text"]] {
             let scopes = scopes.into_iter().map(String::from).collect();
             assert!(approvals.respond(&id, true, Some(scopes), now).is_err());
         }
         let grant = approvals.respond(&id, true, None, now).unwrap().unwrap();
-        assert_eq!((grant.name.as_str(), grant.kind), ("Verenu for Chrome", app_access::KIND_BROWSER_EXTENSION));
+        assert_eq!((grant.name.as_str(), grant.kind), ("Web notes", app_access::KIND_BROWSER_APP));
         assert_eq!(grant.scopes, [DICTATION]);
         assert!(grant.lifetime.is_none());
 
@@ -1425,7 +1425,7 @@ mod tests {
 
     #[test]
     fn client_details_that_do_not_fit_the_contract_are_rejected() {
-        assert!(chrome_client().is_some());
+        assert!(notes_client().is_some());
         for client in [
             json!({"name": "", "kind": "app", "scopes": ["dictation"]}),
             json!({"name": "Notes", "kind": "agent", "scopes": ["dictation"]}),
@@ -1448,7 +1448,7 @@ mod tests {
         approvals.request([1; 32], false, None, now).unwrap();
         let first = pending_id(&approvals);
         approvals.withdraw(&[1; 32], now);
-        approvals.request([1; 32], true, chrome_client(), now).unwrap();
+        approvals.request([1; 32], true, notes_client(), now).unwrap();
         assert_ne!(pending_id(&approvals), first);
         for approve in [true, false] {
             assert!(approvals.respond(&first, approve, None, now).is_err());
@@ -1473,7 +1473,7 @@ mod tests {
 
         let mut approvals = Approvals::default();
         for token in 1..=MAX_RECENT_PROMPTS as u8 {
-            approvals.request([token; 32], true, chrome_client(), start).unwrap();
+            approvals.request([token; 32], true, notes_client(), start).unwrap();
             approvals.respond(&pending_id(&approvals), true, None, start).unwrap();
         }
         assert_eq!(approvals.request([50; 32], true, None, start), Err(ApprovalError::RateLimited));
@@ -1526,7 +1526,7 @@ mod tests {
         let start = Instant::now();
         let mut approvals = Approvals::default();
         for token in 1..=MAX_RECENT_REFUSALS as u8 {
-            approvals.request([token; 32], true, chrome_client(), start).unwrap();
+            approvals.request([token; 32], true, notes_client(), start).unwrap();
             assert_eq!(approvals.request([99; 32], true, None, start), Err(ApprovalError::AnotherPending));
             assert!(approvals.respond(&pending_id(&approvals), false, None, start).unwrap().is_none());
             assert_eq!(approvals.request([token; 32], true, None, start), Err(ApprovalError::RateLimited));

@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import T3Integration from './T3Integration.svelte';
   import AppAccess from './AppAccess.svelte';
-  import BrowserSupport from './BrowserSupport.svelte';
+  import BrowserApps from './BrowserApps.svelte';
   import { isAndroid } from '../../platform';
   import IntegrationRow from './IntegrationRow.svelte';
   import IntegrationMenu from './IntegrationMenu.svelte';
@@ -131,7 +131,7 @@
 
 <!-- Outside the consent area: removing access must always work. -->
 <div class="integration-list other-apps">
-  {#if !isAndroid}<BrowserSupport />{/if}
+  {#if !isAndroid}<BrowserApps />{/if}
   <AppAccess />
 </div>
 

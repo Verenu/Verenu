@@ -1,5 +1,5 @@
-//! Chrome native messaging host: a fixed relay from the Verenu extension to the
-//! loopback API of the running app. Only frames may reach stdout, and tokens
+//! Native messaging host: a fixed relay from apps that run inside a browser to
+//! the loopback API of the running app. Only frames may reach stdout, and tokens
 //! must never appear in replies, errors, stderr or argv.
 use hmac::{Hmac, Mac};
 use rand::RngCore;
@@ -17,7 +17,6 @@ use std::{
 };
 
 pub(crate) const HOST_NAME: &str = "com.verenu.dictation";
-pub(crate) const EXTENSION_ORIGIN: &str = "chrome-extension://dljgkicopabbnkkpdlfchhcoaafimjfc/";
 
 const MAX_FRAME: usize = 64 * 1024;
 const MAX_TEXT_FRAME: usize = 1024 * 1024;
@@ -34,7 +33,7 @@ pub fn run_native_host() -> Option<i32> {
     match requested_origin(std::env::args_os().skip(1)) {
         Origin::None => None,
         Origin::Refused => {
-            eprintln!("Verenu: this browser extension is not allowed to connect.");
+            eprintln!("Verenu: the browser sent an app ID that is not valid.");
             Some(1)
         }
         Origin::Allowed => {
@@ -51,6 +50,16 @@ enum Origin {
     Refused,
 }
 
+/// How a Chromium browser names an app: `chrome-extension://`, 32 letters from a to p, `/`.
+pub(crate) fn is_app_origin(origin: &str) -> bool {
+    origin
+        .strip_prefix("chrome-extension://")
+        .and_then(|rest| rest.strip_suffix('/'))
+        .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| matches!(byte, b'a'..=b'p')))
+}
+
+/// The browser only starts the host for an ID in the manifest, which lists what
+/// the user added. Any local program can pass any ID, so it proves nothing here.
 fn requested_origin(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Origin {
     let mut origin = Origin::None;
     for arg in args {
@@ -58,7 +67,7 @@ fn requested_origin(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Origin
         if !arg.starts_with("chrome-extension://") {
             continue;
         }
-        if arg != EXTENSION_ORIGIN {
+        if !is_app_origin(&arg) {
             return Origin::Refused;
         }
         origin = Origin::Allowed;
@@ -133,7 +142,7 @@ fn reply_frame(id: &str, outcome: Result<Value, Failure>) -> Vec<u8> {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Op {
     Hello {},
-    Pair { token: String },
+    Pair { token: String, name: String },
     PairStatus { token: String },
     Unpair { token: String },
     Ready { token: String },
@@ -166,7 +175,7 @@ impl Op {
     fn token(&self) -> Option<&str> {
         match self {
             Op::Hello {} => None,
-            Op::Pair { token }
+            Op::Pair { token, .. }
             | Op::PairStatus { token }
             | Op::Unpair { token }
             | Op::Ready { token }
@@ -181,6 +190,8 @@ impl Op {
         self.token().is_none_or(valid_token)
             && self.session().is_none_or(valid_session)
             && match self {
+                // The app checks the name properly.
+                Op::Pair { name, .. } => name.len() <= 256,
                 Op::Start { site: Some(site), .. } => valid_site(site),
                 Op::Status { wait_ms: Some(wait), .. } => *wait <= 25_000,
                 _ => true,
@@ -192,11 +203,11 @@ impl Op {
         let mut timeout = ANSWER_TIMEOUT;
         let (path, token, bearer, body) = match self {
             Op::Hello {} => return None,
-            Op::Pair { token } => {
+            Op::Pair { token, name } => {
                 let body = json!({
                     "token": token,
                     "persistent": true,
-                    "client": {"name": "Verenu for Chrome", "kind": "browser_extension", "scopes": ["dictation"]},
+                    "client": {"name": name, "kind": "browser_app", "scopes": ["dictation"]},
                 });
                 ("/v1/authorize", token, false, body)
             }

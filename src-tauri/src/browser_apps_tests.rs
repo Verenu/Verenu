@@ -1,6 +1,13 @@
 use super::*;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+const FIRST: &str = "abcdefghijklmnopabcdefghijklmnop";
+const SECOND: &str = "ponmlkjihgfedcbaponmlkjihgfedcba";
+
+fn apps() -> Vec<String> {
+    vec![FIRST.into(), SECOND.into()]
+}
+
 type Keys = Rc<RefCell<HashMap<String, String>>>;
 struct FakeRegistry(Keys);
 impl Registry for FakeRegistry {
@@ -46,16 +53,43 @@ fn fixture(platform: Platform, present: &[&str]) -> Fixture {
 }
 
 fn registered(places: &Places, host: &str) -> Vec<&'static str> {
-    places.status(Some(Path::new(host))).into_iter().filter(|browser| browser.registered).map(|browser| browser.id).collect()
+    places.status(Some(Path::new(host)), &apps()).into_iter().filter(|browser| browser.registered).map(|browser| browser.id).collect()
 }
 
 #[test]
 fn manifest_has_the_fields_a_browser_needs() {
-    let value: Value = serde_json::from_slice(&manifest(Path::new("/opt/Verenu \"x\"/Verenu")).unwrap()).unwrap();
+    let value: Value = serde_json::from_slice(&manifest(Path::new("/opt/Verenu \"x\"/Verenu"), &apps()).unwrap()).unwrap();
     assert_eq!(value["name"], "com.verenu.dictation");
     assert_eq!(value["type"], "stdio");
     assert_eq!(value["path"], "/opt/Verenu \"x\"/Verenu");
-    assert_eq!(value["allowed_origins"], json!(["chrome-extension://dljgkicopabbnkkpdlfchhcoaafimjfc/"]));
+    assert_eq!(value["allowed_origins"], json!([format!("chrome-extension://{FIRST}/"), format!("chrome-extension://{SECOND}/")]));
+}
+
+#[test]
+fn ids_are_cleaned_and_checked() {
+    let parse = |inputs: &[&str]| parse_ids(&inputs.iter().map(|input| input.to_string()).collect::<Vec<_>>());
+    let origin = format!("chrome-extension://{FIRST}/");
+    assert_eq!(parse(&[FIRST, &format!(" {SECOND}\n"), &origin]), Ok(apps()));
+    assert_eq!(parse(&[]), Ok(vec![]));
+    for bad in ["", "*", &FIRST[1..], &FIRST.replace('a', "z"), &FIRST.to_uppercase(), "https://example.com/", &format!("{FIRST}/x")] {
+        assert!(parse(&[bad]).is_err(), "{bad}");
+    }
+    let many: Vec<_> = (0..=MAX_APPS).map(|n| format!("{}{}{}", &FIRST[..30], (b'a' + n as u8 / 16) as char, (b'a' + n as u8 % 16) as char)).collect();
+    assert!(parse_ids(&many).is_err());
+    assert!(parse_ids(&many[1..]).is_ok());
+}
+
+#[test]
+fn a_changed_list_replaces_the_manifest() {
+    let fixture = fixture(Platform::Linux, &["chromium"]);
+    let host = Path::new("/opt/Verenu");
+    fixture.places.register(host, &apps()).unwrap();
+    assert!(fixture.places.status(Some(host), &apps()[..1]).iter().all(|browser| !browser.registered));
+    fixture.places.register(host, &apps()[..1]).unwrap();
+    let path = fixture.places.profiles.join("chromium/NativeMessagingHosts/com.verenu.dictation.json");
+    let written = std::fs::read_to_string(path).unwrap();
+    assert!(written.contains(FIRST) && !written.contains(SECOND));
+    assert!(fixture.places.status(Some(host), &[]).iter().all(|browser| !browser.registered));
 }
 
 #[test]
@@ -65,7 +99,7 @@ fn unix_manifests_go_to_each_present_browser() {
         (Platform::MacOs, ["Google/Chrome", "Microsoft Edge"], "Vivaldi"),
     ] {
         let fixture = fixture(platform, &present);
-        fixture.places.register(Path::new("/opt/verenu/Verenu")).unwrap();
+        fixture.places.register(Path::new("/opt/verenu/Verenu"), &apps()).unwrap();
         for profile in present {
             let path = fixture.places.profiles.join(profile).join("NativeMessagingHosts/com.verenu.dictation.json");
             assert!(is_our_manifest(&std::fs::read(path).unwrap()));
@@ -82,7 +116,7 @@ fn unix_manifests_go_to_each_present_browser() {
 fn windows_uses_one_manifest_and_the_right_registry_keys() {
     let fixture = fixture(Platform::Windows, &["BraveSoftware/Brave-Browser/User Data", "Microsoft/Edge/User Data"]);
     let host = r"C:\Program Files\Verenu\Verenu.exe";
-    fixture.places.register(Path::new(host)).unwrap();
+    fixture.places.register(Path::new(host), &apps()).unwrap();
     let path = fixture.places.data.join("com.verenu.dictation.json");
     let expected: HashMap<_, _> = [
         r"Software\Google\Chrome\NativeMessagingHosts\com.verenu.dictation",
@@ -99,9 +133,9 @@ fn windows_uses_one_manifest_and_the_right_registry_keys() {
 #[test]
 fn a_moved_app_is_reported_and_refreshed() {
     let fixture = fixture(Platform::Linux, &["chromium"]);
-    fixture.places.register(Path::new("/old/Verenu")).unwrap();
+    fixture.places.register(Path::new("/old/Verenu"), &apps()).unwrap();
     assert!(registered(&fixture.places, "/new/Verenu").is_empty());
-    fixture.places.register(Path::new("/new/Verenu")).unwrap();
+    fixture.places.register(Path::new("/new/Verenu"), &apps()).unwrap();
     assert_eq!(registered(&fixture.places, "/new/Verenu"), ["chromium"]);
 }
 
@@ -111,7 +145,7 @@ fn files_and_keys_of_others_are_left_alone() {
     let hosts = unix.places.profiles.join("google-chrome/NativeMessagingHosts");
     std::fs::write(hosts.join("com.verenu.dictation.json"), r#"{"name":"com.verenu.dictation","path":"/mine"}"#).unwrap();
     std::fs::write(hosts.join("org.other.json"), "{}").unwrap();
-    assert!(unix.places.register(Path::new("/opt/Verenu")).unwrap_err().contains("Google Chrome"));
+    assert!(unix.places.register(Path::new("/opt/Verenu"), &apps()).unwrap_err().contains("Google Chrome"));
     assert_eq!(registered(&unix.places, "/opt/Verenu"), ["chromium"]);
     unix.places.unregister().unwrap();
     assert_eq!(std::fs::read_dir(&hosts).unwrap().count(), 2);
@@ -121,7 +155,7 @@ fn files_and_keys_of_others_are_left_alone() {
     std::fs::write(&foreign, "{}").unwrap();
     let key = r"Software\Google\Chrome\NativeMessagingHosts\com.verenu.dictation";
     windows.keys.borrow_mut().insert(key.into(), foreign.to_str().unwrap().into());
-    assert!(windows.places.register(Path::new("/opt/Verenu")).is_err());
+    assert!(windows.places.register(Path::new("/opt/Verenu"), &apps()).is_err());
     windows.places.unregister().unwrap();
     assert!(windows.keys.borrow().contains_key(key) && foreign.exists());
 }
@@ -132,8 +166,8 @@ fn sandboxed_browsers_are_listed_as_unsupported_and_never_written() {
     for package in ["flatpak/com.google.Chrome", "snap/chromium"] {
         std::fs::create_dir_all(fixture.root.join(package)).unwrap();
     }
-    fixture.places.register(Path::new("/opt/Verenu")).unwrap();
-    let found: Vec<_> = fixture.places.status(Some(Path::new("/opt/Verenu"))).into_iter().filter(|browser| browser.detected).collect();
+    fixture.places.register(Path::new("/opt/Verenu"), &apps()).unwrap();
+    let found: Vec<_> = fixture.places.status(Some(Path::new("/opt/Verenu")), &apps()).into_iter().filter(|browser| browser.detected).collect();
     assert_eq!(found.iter().map(|browser| browser.id).collect::<Vec<_>>(), ["chrome-flatpak", "chromium-snap"]);
     assert!(found.iter().all(|browser| !browser.supported && !browser.registered));
     assert!(!fixture.places.profiles.exists());
@@ -162,7 +196,7 @@ fn the_host_path_fits_each_kind_of_package() {
 
 #[test]
 fn no_generic_or_agent_write_can_change_the_setting() {
-    let key = store::BROWSER_SUPPORT_ENABLED;
+    let key = store::BROWSER_APPS;
     assert!(!crate::agent_api::WRITABLE_SETTINGS.contains(&key));
     assert!(!crate::commands::is_readable_setting_key(key));
     assert!(!crate::sync::engine::SYNCABLE_SETTINGS.contains(&key));

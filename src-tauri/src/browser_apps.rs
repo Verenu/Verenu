@@ -1,8 +1,8 @@
-//! Tells Chromium browsers where to find Verenu's native messaging host.
-//! Nothing is written until the user turns this on in Settings > Integrations.
+//! Lets apps that run inside a Chromium browser reach Verenu's native messaging host.
+//! Nothing is written until the user adds an app's ID in Settings > Integrations.
 use crate::{
     data::store,
-    native_host::{EXTENSION_ORIGIN, HOST_NAME},
+    native_host::{is_app_origin, HOST_NAME},
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -82,19 +82,47 @@ pub struct BrowserStatus {
 }
 
 #[derive(Serialize)]
-pub struct BrowserSupport {
-    enabled: bool,
+pub struct BrowserApps {
+    /// Browser IDs of the apps that may start the host.
+    apps: Vec<String>,
     browsers: Vec<BrowserStatus>,
 }
 
-fn manifest(host: &Path) -> Result<Vec<u8>, String> {
+const MAX_APPS: usize = 32;
+
+fn origin(id: &str) -> String {
+    format!("chrome-extension://{id}/")
+}
+
+fn parse_id(input: &str) -> Option<String> {
+    let input = input.trim();
+    let id = input.strip_prefix("chrome-extension://").unwrap_or(input).trim_end_matches('/');
+    is_app_origin(&origin(id)).then(|| id.to_owned())
+}
+
+/// Trims the IDs and drops repeats.
+fn parse_ids(inputs: &[String]) -> Result<Vec<String>, String> {
+    let mut ids = Vec::new();
+    for input in inputs {
+        let id = parse_id(input).ok_or("That is not an app ID. An ID has 32 letters from a to p.")?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.len() > MAX_APPS {
+        return Err(format!("You can add up to {MAX_APPS} browser apps."));
+    }
+    Ok(ids)
+}
+
+fn manifest(host: &Path, apps: &[String]) -> Result<Vec<u8>, String> {
     let host = host.to_str().ok_or("Verenu is installed in a folder whose name a browser cannot read.")?;
     let mut contents = serde_json::to_vec_pretty(&json!({
         "name": HOST_NAME,
-        "description": "Lets the Verenu extension use dictation from the Verenu app",
+        "description": "Lets apps you added in Verenu ask to use its dictation",
         "path": host,
         "type": "stdio",
-        "allowed_origins": [EXTENSION_ORIGIN],
+        "allowed_origins": apps.iter().map(|id| origin(id)).collect::<Vec<_>>(),
     }))
     .map_err(|error| error.to_string())?;
     contents.push(b'\n');
@@ -110,7 +138,9 @@ fn is_our_manifest(contents: &[u8]) -> bool {
         && manifest.contains_key("path")
         && manifest.get("name") == Some(&json!(HOST_NAME))
         && manifest.get("type") == Some(&json!("stdio"))
-        && manifest.get("allowed_origins") == Some(&json!([EXTENSION_ORIGIN]))
+        && manifest.get("allowed_origins").and_then(Value::as_array).is_some_and(|origins| {
+            !origins.is_empty() && origins.iter().all(|origin| origin.as_str().is_some_and(is_app_origin))
+        })
 }
 
 enum Existing {
@@ -194,8 +224,8 @@ impl Places {
         key_matches && matches!((inspect(&path), contents), (Existing::Ours(current), Some(wanted)) if current == wanted)
     }
 
-    fn status(&self, host: Option<&Path>) -> Vec<BrowserStatus> {
-        let contents = host.and_then(|host| manifest(host).ok());
+    fn status(&self, host: Option<&Path>, apps: &[String]) -> Vec<BrowserStatus> {
+        let contents = host.filter(|_| !apps.is_empty()).and_then(|host| manifest(host, apps).ok());
         let mut browsers: Vec<_> = BROWSERS
             .iter()
             .map(|browser| {
@@ -220,8 +250,8 @@ impl Places {
     }
 
     /// Sets up every browser it finds and reports the ones that failed.
-    fn register(&self, host: &Path) -> Result<(), String> {
-        let contents = manifest(host)?;
+    fn register(&self, host: &Path, apps: &[String]) -> Result<(), String> {
+        let contents = manifest(host, apps)?;
         report(BROWSERS.iter().filter(|browser| self.profile(browser).is_dir()).map(|browser| {
             let path = self.manifest_path(browser);
             let result = write_manifest(&path, &contents).and_then(|()| {
@@ -323,7 +353,7 @@ fn current_places() -> Result<Places, String> {
     };
     let data = crate::app_data_dir();
     if crate::is_dev_session() {
-        let root = data.join("browser-support");
+        let root = data.join("browser-apps");
         return Ok(Places {
             platform,
             profiles: root.join("profiles"),
@@ -426,62 +456,65 @@ mod user_registry {
     }
 }
 
-fn enabled(settings: &store::SettingsHandle) -> bool {
-    settings.get(store::BROWSER_SUPPORT_ENABLED) == Some(json!(true))
+fn saved_apps(settings: &store::SettingsHandle) -> Vec<String> {
+    let saved = settings.get(store::BROWSER_APPS);
+    let ids = saved.as_ref().and_then(Value::as_array).into_iter().flatten();
+    ids.filter_map(|id| parse_id(id.as_str()?)).take(MAX_APPS).collect()
 }
 
-fn current_status(settings: &store::SettingsHandle) -> Result<BrowserSupport, String> {
-    Ok(BrowserSupport {
-        enabled: enabled(settings),
-        browsers: current_places()?.status(current_host().ok().as_deref()),
-    })
+fn current_status(settings: &store::SettingsHandle) -> Result<BrowserApps, String> {
+    let apps = saved_apps(settings);
+    let browsers = current_places()?.status(current_host().ok().as_deref(), &apps);
+    Ok(BrowserApps { apps, browsers })
 }
 
 #[tauri::command]
-pub async fn browser_support_status(app: AppHandle) -> Result<BrowserSupport, String> {
+pub async fn browser_apps_status(app: AppHandle) -> Result<BrowserApps, String> {
     let settings = store::settings_handle(&app)?;
     tauri::async_runtime::spawn_blocking(move || current_status(&settings))
         .await
         .map_err(|_| "Could not check your browsers.".to_string())?
 }
 
-/// The choice is saved even when one browser fails, so `browser_support_status`
-/// shows which browsers still need attention.
+/// Replaces the whole list. It is saved even when one browser fails, so
+/// `browser_apps_status` shows which browsers still need attention.
 #[tauri::command]
-pub async fn browser_support_set(app: AppHandle, enabled: bool) -> Result<BrowserSupport, String> {
+pub async fn browser_apps_set(app: AppHandle, apps: Vec<String>) -> Result<BrowserApps, String> {
     let settings = store::settings_handle(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let apps = parse_ids(&apps)?;
         let places = current_places()?;
-        let host = if enabled { Some(current_host()?) } else { None };
-        settings.save_value(store::BROWSER_SUPPORT_ENABLED, json!(enabled))?;
+        let host = if apps.is_empty() { None } else { Some(current_host()?) };
+        settings.save_value(store::BROWSER_APPS, json!(apps))?;
         match host {
-            Some(host) => places.register(&host),
+            Some(host) => places.register(&host, &apps),
             None => places.unregister(),
         }?;
         current_status(&settings)
     })
     .await
-    .map_err(|_| "Could not change browser support.".to_string())?
+    .map_err(|_| "Could not change the browser apps.".to_string())?
 }
 
 /// Follows an update, a moved app or a newly installed browser. Debug builds
 /// share the data directory with the installed app and must not take it over.
 pub(crate) fn refresh_at_startup(settings: &store::SettingsHandle) {
-    if cfg!(debug_assertions) || crate::is_dev_session() || !enabled(settings) {
+    let apps = saved_apps(settings);
+    if cfg!(debug_assertions) || crate::is_dev_session() || apps.is_empty() {
         return;
     }
-    let result = current_places().and_then(|places| places.register(&current_host()?));
+    let result = current_places().and_then(|places| places.register(&current_host()?, &apps));
     if let Err(error) = result {
-        log::warn!("Browser support could not be refreshed: {error}");
+        log::warn!("Browser apps could not be refreshed: {error}");
     }
 }
 
 pub(crate) fn forget() {
     if let Err(error) = current_places().and_then(|places| places.unregister()) {
-        log::warn!("Browser support could not be removed: {error}");
+        log::warn!("Browser apps could not be removed: {error}");
     }
 }
 
 #[cfg(test)]
-#[path = "browser_support_tests.rs"]
+#[path = "browser_apps_tests.rs"]
 mod tests;

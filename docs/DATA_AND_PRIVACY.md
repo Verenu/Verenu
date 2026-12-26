@@ -130,9 +130,10 @@ Verenu stores the app's name, its permission, when you approved it, when it last
 used it, and a hash of its access token in `agent-grants.db`. The pill names the
 app while it records. Remove an app under **Settings > Integrations**; that also
 cancels its recording. If the app disappears, Verenu closes the microphone
-within about 15 seconds. Web pages cannot use this. The Verenu browser extension connects
-through your browser's native messaging, only after you turn on browser extension
-support and approve it. See [Use Verenu dictation in your app](DICTATION_API.md).
+within about 15 seconds. Web pages cannot use this. An app that runs inside your
+browser can ask only after you add its ID under **Browser apps**. Verenu then adds a
+small file to each supported browser it finds (on Windows, a registry entry), and
+removes it when the list is empty. See [Use Verenu dictation in your app](DICTATION_API.md).
 
 ### Optional local agent control
 

@@ -155,7 +155,7 @@ pub(crate) async fn start(
     let session = AppSession::new(
         grant.id,
         grant.name,
-        grant.kind == app_access::KIND_BROWSER_EXTENSION,
+        grant.kind == app_access::KIND_BROWSER_APP,
         site,
     );
     let opened = {

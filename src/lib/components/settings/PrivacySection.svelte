@@ -362,7 +362,7 @@
   <div class="setting-row" data-setting-target="privacy-agent-access">
     <div>
       <div class="label">Connected agents and apps</div>
-      <div class="desc">Temporary access lasts up to one hour. Long-term access persists until revoked. This removes access for every agent, app and browser extension. To remove one, open Integrations. {agentAccessMessage}</div>
+      <div class="desc">Temporary access lasts up to one hour. Long-term access persists until revoked. This removes access for every agent and app. To remove one, open Integrations. {agentAccessMessage}</div>
     </div>
     <button class="btn-ghost" onclick={revokeAgentAccess}>Revoke access</button>
   </div>

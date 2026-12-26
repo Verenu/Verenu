@@ -22,13 +22,13 @@ describe('settings search', () => {
       target: 'general-hide-pill-offline',
     });
   });
-  it('finds app access everywhere and browser support only on desktop', () => {
+  it('finds app access everywhere and browser apps only on desktop', () => {
     const targets = (query: string) => searchSettings(query, ['integrations']).map((entry) => entry.target);
     expect(targets('remove access')).toContain('app-access');
-    expect(targets('browser extension')[0]).toBe('browser-extension');
+    expect(targets('browser apps')[0]).toBe('browser-apps');
     platform.android = true;
     expect(targets('remove access')).toContain('app-access');
-    expect(targets('browser extension')).not.toContain('browser-extension');
+    expect(targets('browser apps')).not.toContain('browser-apps');
   });
 
   it('finds setting content instead of only section names', () => {

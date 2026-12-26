@@ -33,7 +33,7 @@
   out:modalCard|global={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}>
   <div class="ui-modal-head"><h2 id="app-pair-title" class="ui-modal-title app-name">Allow {client.name} to use dictation?</h2></div>
   <div class="ui-modal-body" id="app-pair-body">
-    <p class="ui-modal-copy">{client.kind === 'browser_extension' ? 'A browser extension' : 'Another app on this device'} is asking, not Verenu itself.</p>
+    <p class="ui-modal-copy">{client.kind === 'browser_app' ? 'An app in your browser' : 'Another app on this device'} is asking, not Verenu itself.</p>
     <p class="ui-modal-copy">It can record with your microphone when you ask it to, and gets the text. It cannot read your history, settings or keys.</p>
     <p class="ui-modal-copy">Allow it only if it shows this same code:</p>
     <p class="app-pair-code" aria-label={`Code ${[...code].join(' ')}`}>{code}</p>

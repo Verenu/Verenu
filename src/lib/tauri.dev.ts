@@ -1,7 +1,7 @@
 import { DEV_LOCAL_STT_MANIFESTS, DEV_LOCAL_LLM_MANIFESTS } from './tauri.dev.models';
 import { devInsights, devInsightsPricing } from './tauri.dev.insights';
 import { defaultHotkey } from './platform';
-import type { BrowserSupport } from './appAccess';
+import type { BrowserApps } from './appAccess';
 import type {
   CommandArgs,
   EventHandler,
@@ -699,9 +699,9 @@ function devConsentState(next?: DevConsentStatus) {
 /** Set these localStorage keys to preview access requests, granted apps and browsers. */
 const DEV_PAIRING_KEY = 'verenu-dev-pairing';
 const DEV_ACCESS_KEY = 'verenu-dev-access';
-const DEV_BROWSER_SUPPORT_KEY = 'verenu-dev-browser-support';
-const DEV_BROWSER_SUPPORT: BrowserSupport = {
-  enabled: false,
+const DEV_BROWSER_APPS_KEY = 'verenu-dev-browser-apps';
+const DEV_BROWSER_APPS: BrowserApps = {
+  apps: [],
   browsers: [
     { id: 'chrome', name: 'Google Chrome', detected: true, registered: false, supported: true },
     { id: 'chromium', name: 'Chromium', detected: false, registered: false, supported: true },
@@ -820,13 +820,13 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       writeDevList(DEV_ACCESS_KEY, readDevJson(DEV_ACCESS_KEY, []).filter((grant: { id: string }) => grant.id !== args?.id));
       emitDevTauriEvent('verenu:access-changed', null);
       return undefined as T;
-    case 'browser_support_status':
-      return readDevJson(DEV_BROWSER_SUPPORT_KEY, DEV_BROWSER_SUPPORT) as T;
-    case 'browser_support_set': {
-      const support = readDevJson(DEV_BROWSER_SUPPORT_KEY, DEV_BROWSER_SUPPORT) as BrowserSupport;
-      const enabled = Boolean(args?.enabled);
-      const next = { enabled, browsers: support.browsers.map((browser) => ({ ...browser, registered: enabled && browser.detected && browser.supported !== false })) };
-      writeDevList(DEV_BROWSER_SUPPORT_KEY, next);
+    case 'browser_apps_status':
+      return readDevJson(DEV_BROWSER_APPS_KEY, DEV_BROWSER_APPS) as T;
+    case 'browser_apps_set': {
+      const current = readDevJson(DEV_BROWSER_APPS_KEY, DEV_BROWSER_APPS) as BrowserApps;
+      const apps = args?.apps as string[];
+      const next = { apps, browsers: current.browsers.map((browser) => ({ ...browser, registered: apps.length > 0 && browser.detected && browser.supported !== false })) };
+      writeDevList(DEV_BROWSER_APPS_KEY, next);
       return next as T;
     }
     case 'get_t3_skills':

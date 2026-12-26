@@ -12,7 +12,7 @@ history, settings, Contexts, API keys or the clipboard.
 | Node or Electron, on Linux, Windows or macOS | [The JavaScript client](#javascript) |
 | Any other desktop language | [The HTTP API](#http-api) |
 | Android | [The dictation activity](#android) |
-| Browser extension | [A native messaging host](#browser-extensions) |
+| Inside a Chromium browser | [Native messaging](#browser-apps) |
 | Website | Not possible, [on purpose](#websites) |
 
 Verenu must be installed and running. It uses the models, Contexts, vocabulary
@@ -162,17 +162,51 @@ The JavaScript client adds `not_running` and `denied`.
 Android apps start a Verenu screen for a result instead of using HTTP. See
 [Dictation for other apps](ANDROID.md#dictation-for-other-apps).
 
-## Browser extensions
+## Browser apps
 
-An extension cannot call the HTTP API: Verenu refuses every request a browser
-sends. Ship a small native messaging host with your extension. The browser starts
-that host only for the extension IDs in its manifest, and the host uses the HTTP
-API like any other app. Let the user start each recording with a real click in
-your extension's own interface or on a button you check with `event.isTrusted`,
-and never let a page's script start one.
+Verenu refuses every HTTP request a browser sends, so an app that runs inside a
+Chromium browser as an extension uses
+[native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
+instead. Verenu is the native messaging host. You do not ship a program of your own.
 
-Verenu's own Chrome extension works this way, with Verenu itself as the host. That
-host accepts only that extension.
+The user first adds your app's ID under **Settings > Integrations > Browser apps**.
+Show the ID (`chrome.runtime.id`) in your app so they can copy it, and keep it the
+same in every build. Adding the ID only lets your app ask. The user still allows it
+like any other app.
+Removing the ID stops new connections. **Remove access** ends access at once.
+
+Ask for the `nativeMessaging` permission and connect to `com.verenu.dictation`:
+
+```js
+const port = chrome.runtime.connectNative('com.verenu.dictation');
+port.onMessage.addListener(({ id, ok, result, error }) => { /* match by id */ });
+port.postMessage({ id: '1', op: 'pair', token, name: 'My app' });
+```
+
+Every message has an `id` that you choose and an `op`. The reply has the same `id`,
+and either `ok: true` with `result` or `ok: false` with `error.code`, `error.message`
+and sometimes `error.reason`. Replies can arrive in a different order.
+
+| `op` | Fields | Same as |
+| --- | --- | --- |
+| `hello` | none | Replies with `protocol` and `running` |
+| `pair` | `token`, `name` | `/v1/authorize`, for lasting access to dictation |
+| `pair_status` | `token` | `/v1/authorization-status` |
+| `unpair` | `token` | `/v1/revoke` |
+| `ready` | `token` | `/v1/dictation/ready` |
+| `start` | `token`, optional `site` | `/v1/dictation/start` |
+| `status` | `token`, `session`, optional `since`, `wait_ms` | `/v1/dictation/status` |
+| `stop`, `cancel` | `token`, `session` | `/v1/dictation/stop`, `/v1/dictation/cancel` |
+
+`site` is the host name the user is dictating into, such as `example.com`. The pill
+shows it. The code is `not_running` when Verenu is closed. If the port closes, Verenu
+cancels the recordings your app started through it.
+
+Start a recording only after a real click in your app's own interface, or on a button
+you check with `event.isTrusted`. Never let a page's script start one.
+
+This works in Chrome, Chromium, Brave, Edge and Vivaldi. Browsers installed through
+Flatpak or Snap cannot start Verenu.
 
 ## Websites
 

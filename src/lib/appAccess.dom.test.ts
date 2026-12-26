@@ -17,16 +17,16 @@ vi.mock('./platform', async (original) => ({
 
 import AgentApproval from './components/AgentApproval.svelte';
 import AppAccess from './components/settings/AppAccess.svelte';
-import BrowserSupport from './components/settings/BrowserSupport.svelte';
+import BrowserApps from './components/settings/BrowserApps.svelte';
 import IntegrationsSection from './components/settings/IntegrationsSection.svelte';
 import { permissionText, type AccessGrant, type AccessRequest } from './appAccess';
 
 const pairing: AccessRequest = {
   id: 'request-1', code: 'A1B2C3D4E5F6', persistent: true,
-  client: { name: 'Verenu for Chrome', kind: 'browser_extension', scopes: ['dictation'] },
+  client: { name: 'Web notes', kind: 'browser_app', scopes: ['dictation'] },
 };
 const grant = (over: Partial<AccessGrant> = {}): AccessGrant => ({
-  id: 'grant-1', name: 'Verenu for Chrome', kind: 'browser_extension', scopes: ['dictation'], persistent: true,
+  id: 'grant-1', name: 'Web notes', kind: 'browser_app', scopes: ['dictation'], persistent: true,
   created_at: Date.now() - 86_400_000, last_used_at: Date.now() - 5 * 60_000, expires_at: null, recording: false, ...over,
 });
 
@@ -60,8 +60,8 @@ describe('approval for an app that only asks for dictation', () => {
   it('names the app, shows the code and limits, and focuses Deny', async () => {
     replies.agent_pending_request = pairing;
     render(AgentApproval);
-    const dialog = await screen.findByRole('alertdialog', { name: 'Allow Verenu for Chrome to use dictation?' });
-    expect(dialog.textContent).toContain('A browser extension is asking, not Verenu itself.');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Allow Web notes to use dictation?' });
+    expect(dialog.textContent).toContain('An app in your browser is asking, not Verenu itself.');
     expect(dialog.textContent).toContain('It cannot read your history, settings or keys.');
     expect(within(dialog).getByText('A1B2C3D4E5F6')).toBeTruthy();
     expect(within(dialog).queryAllByRole('switch')).toEqual([]);
@@ -234,7 +234,7 @@ describe('list of apps with access', () => {
     render(AppAccess);
     const [first, second] = await screen.findAllByRole('listitem');
     expect(first.textContent).toContain('Recording now');
-    expect(first.textContent).toContain('Browser extension · Used 5 min ago');
+    expect(first.textContent).toContain('Browser app · Used 5 min ago');
     expect(first.textContent).toContain('Can record with your microphone when you use it, and gets the text. Nothing else.');
     expect(second.textContent).not.toContain('Recording now');
     expect(second.textContent).toMatch(/Agent · Not used yet · Temporary, until/);
@@ -246,9 +246,9 @@ describe('list of apps with access', () => {
     replies.access_list = () => grants;
     replies.access_revoke = () => { grants = []; };
     render(AppAccess);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Remove access for Verenu for Chrome' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Remove access for Web notes' }));
     expect(calls('access_revoke')).toEqual([]);
-    const dialog = await screen.findByRole('dialog', { name: 'Remove access for Verenu for Chrome?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Remove access for Web notes?' });
     expect(dialog.textContent).toContain('its recording is cancelled now');
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Remove access' }));
     expect(calls('access_revoke')).toEqual([{ id: 'grant-1' }]);
@@ -259,7 +259,7 @@ describe('list of apps with access', () => {
     replies.access_list = [grant()];
     replies.access_revoke = new Error('locked');
     render(AppAccess);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Remove access for Verenu for Chrome' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Remove access for Web notes' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Remove access' }));
     expect((await screen.findByRole('alert')).textContent).toContain('still has access');
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
@@ -286,44 +286,60 @@ describe('list of apps with access', () => {
   });
 });
 
-describe('browser extension support', () => {
+describe('browser apps', () => {
+  const id = 'abcdefghijklmnopabcdefghijklmnop';
   const chrome = { id: 'chrome', name: 'Google Chrome', detected: true, registered: false, supported: true };
-  const off = { enabled: false, browsers: [chrome, { ...chrome, id: 'vivaldi', name: 'Vivaldi', detected: false }] };
+  const none = { apps: [], browsers: [chrome, { ...chrome, id: 'vivaldi', name: 'Vivaldi', detected: false }] };
+  const one = { apps: [id], browsers: [{ ...chrome, registered: true }] };
 
-  it('turns on, shows what was set up and the next step', async () => {
-    replies.browser_support_status = off;
-    replies.browser_support_set = { enabled: true, browsers: [{ ...chrome, registered: true }] };
-    render(BrowserSupport);
+  it('adds an app by its ID and removes it', async () => {
+    replies.browser_apps_status = none;
+    replies.browser_apps_set = (args: { apps: string[] }) => (args.apps.length ? one : none);
+    render(BrowserApps);
     await screen.findByText(/Google Chrome: found/);
     expect(screen.queryByText(/Vivaldi: /)).toBeNull();
-    await fireEvent.click(screen.getByRole('switch', { name: 'Browser extension support' }));
-    expect(calls('browser_support_set')).toEqual([{ enabled: true }]);
+    const add = screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    const input = screen.getByLabelText('App ID') as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: ` ${id} ` } });
+    await fireEvent.click(add);
     await screen.findByText(/Google Chrome: set up/);
-    expect(screen.getByText(/choose Connect/)).toBeTruthy();
+    expect(input.value).toBe('');
+    await fireEvent.click(screen.getByRole('button', { name: `Remove ${id}` }));
+    await screen.findByText(/Google Chrome: found/);
+    expect(calls('browser_apps_set')).toEqual([{ apps: [id] }, { apps: [] }]);
+  });
+
+  it('keeps an ID that was refused so it can be corrected', async () => {
+    replies.browser_apps_status = none;
+    replies.browser_apps_set = new Error('That is not an app ID.');
+    render(BrowserApps);
+    const input = await screen.findByLabelText('App ID') as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: 'nope' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('That is not an app ID.');
+    expect(input.value).toBe('nope');
   });
 
   it('explains sandboxed browsers and an empty computer', async () => {
-    replies.browser_support_status = { enabled: true, browsers: [{ id: 'chromium-snap', name: 'Chromium (Snap)', detected: true, registered: false, supported: false }] };
-    const view = render(BrowserSupport);
+    replies.browser_apps_status = { apps: [id], browsers: [{ id: 'chromium-snap', name: 'Chromium (Snap)', detected: true, registered: false, supported: false }] };
+    const view = render(BrowserApps);
     await screen.findByText(/Chromium \(Snap\): not supported/);
     expect(screen.queryByRole('button', { name: 'Set up again' })).toBeNull();
     view.unmount();
-    replies.browser_support_status = { enabled: false, browsers: [] };
-    render(BrowserSupport);
+    replies.browser_apps_status = { apps: [], browsers: [] };
+    render(BrowserApps);
     await screen.findByText(/^No supported browser found\./);
   });
 
-  it('shows the error and offers a retry when a browser was not set up', async () => {
-    replies.browser_support_status = off;
-    replies.browser_support_set = () => {
-      replies.browser_support_status = { ...off, enabled: true };
-      throw new Error('Google Chrome: read-only');
-    };
-    render(BrowserSupport);
-    await fireEvent.click(await screen.findByRole('switch'));
-    await screen.findByRole('alert');
+  it('offers a retry when a browser was not set up', async () => {
+    replies.browser_apps_status = { apps: [id], browsers: [chrome] };
+    replies.browser_apps_set = one;
+    render(BrowserApps);
     await screen.findByText(/Google Chrome: not set up/);
-    expect(screen.getByRole('button', { name: 'Set up again' })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Set up again' }));
+    await screen.findByText(/Google Chrome: set up/);
+    expect(calls('browser_apps_set')).toEqual([{ apps: [id] }]);
   });
 
   it('is absent on Android, where the app list stays', async () => {
@@ -331,7 +347,7 @@ describe('browser extension support', () => {
     replies.access_list = [grant({ kind: 'android_app', name: 'Keyboard' })];
     render(IntegrationsSection);
     await screen.findByText('Keyboard');
-    expect(screen.queryByText('Browser extension')).toBeNull();
-    expect(calls('browser_support_status')).toEqual([]);
+    expect(screen.queryByText('Browser apps')).toBeNull();
+    expect(calls('browser_apps_status')).toEqual([]);
   });
 });

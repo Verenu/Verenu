@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const ORIGIN: &str = "chrome-extension://dljgkicopabbnkkpdlfchhcoaafimjfc/";
+const ORIGIN: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const SESSION: &str = "11111111-2222-4333-8444-555555555555";
 const INSTANCE: &str = "99999999-2222-4333-8444-555555555555";
@@ -195,8 +195,9 @@ fn relays_pairing_and_dictation_with_the_token_only_where_it_belongs() {
     let server = Server::start(answer);
     let mut host = Host::start(&server.data);
     assert_eq!(host.ask(json!({"id": "a", "op": "hello"})), json!({"id": "a", "ok": true, "result": {"protocol": 1, "running": true}}));
-    let pair = host.ask(json!({"id": "b", "op": "pair", "token": TOKEN}));
+    let pair = host.ask(json!({"id": "b", "op": "pair", "token": TOKEN, "name": "Web notes"}));
     assert_eq!(pair["result"]["code"], "A1B2C3D4E5F6");
+    assert_eq!(server.requests("/v1/authorize")[0].body["client"], json!({"name": "Web notes", "kind": "browser_app", "scopes": ["dictation"]}));
     let started = host.ask(json!({"id": "c", "op": "start", "token": TOKEN, "site": "chatgpt.com"}));
     assert_eq!(started["result"]["session"], SESSION);
     assert_eq!(host.ask(json!({"id": "d", "op": "cancel", "token": TOKEN, "session": SESSION}))["result"]["state"], "cancelled");
@@ -280,7 +281,11 @@ fn an_impostor_on_the_port_never_sees_a_token() {
         let mut host = Host::start(&server.data);
         assert_eq!(host.ask(json!({"id": "1", "op": "hello"}))["result"]["running"], false, "{index}");
         for op in ["pair", "pair_status", "unpair", "ready", "start"] {
-            let reply = host.ask(json!({"id": "2", "op": op, "token": TOKEN}));
+            let mut request = json!({"id": "2", "op": op, "token": TOKEN});
+            if op == "pair" {
+                request["name"] = "Web notes".into();
+            }
+            let reply = host.ask(request);
             assert_eq!(reply["error"]["code"], "not_running", "{index} {op}");
         }
         for op in ["status", "stop", "cancel"] {
@@ -302,7 +307,7 @@ fn a_descriptor_without_a_secret_is_not_trusted() {
     let port = server_port(&server);
     std::fs::write(server.data.join("agent-session.json"), json!({"version": 1, "port": port, "instance": INSTANCE}).to_string()).unwrap();
     let mut host = Host::start(&server.data);
-    assert_eq!(host.ask(json!({"id": "1", "op": "pair", "token": TOKEN}))["error"]["code"], "not_running");
+    assert_eq!(host.ask(json!({"id": "1", "op": "pair", "token": TOKEN, "name": "Web notes"}))["error"]["code"], "not_running");
     assert!(server.log.lock().unwrap().is_empty());
 }
 
@@ -346,9 +351,9 @@ fn bad_input_is_answered_and_never_reaches_the_app() {
 }
 
 #[test]
-fn another_extension_is_refused_without_output() {
+fn an_invalid_app_id_is_refused_without_output() {
     let server = Server::start(answer);
-    let output = command(&server.data, "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/").output().unwrap();
+    let output = command(&server.data, "chrome-extension://not-an-id/").output().unwrap();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(server.log.lock().unwrap().is_empty());
