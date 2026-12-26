@@ -155,7 +155,7 @@ numbers, flags, fixed labels, app identifiers, and provider and model names. Ver
 timings and applied settings of the last 100 dictations in memory for it, without
 text, until the app closes. The API
 has no credential-read, arbitrary SQL,
-shell, audio-capture, or text-injection operation. Requests stay on the device;
+shell, or text-injection operation. Recording needs its own dictation permission. Requests stay on the device;
 the prompt-test operation can make the same provider request as the app and
 send its test prompt to the configured provider. See [Agent control](AGENT_CONTROL.md)
 for installation, access, bounds, and retention details.
