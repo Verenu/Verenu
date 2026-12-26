@@ -15,6 +15,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - The terms now apply only to product analytics and Verenu's own service checks. Dictation and cleanup with your own API keys, model downloads, app updates, sync, and integrations work whether you accept, skip, or have new terms to review.
 - Verenu can now ask you to review new terms or a new privacy policy without an app update. It checks the current versions at launch. If the check fails, or returns an older or invalid version, nothing changes. If the server refuses an acceptance as outdated, Verenu shows the current versions to accept. Turning off Verenu service checks also turns off the launch check.
 - Skipping the terms prompt no longer shows "No internet connection".
+- Text is pasted slightly sooner after a dictation in which a dictionary term was corrected, or when unused vocabulary cleanup is on. Verenu now updates those usage counts after the paste instead of before it. Other dictations are unchanged.
 - Long dictations with dual transcription and cleanup set to Off now merge in one cleanup call. Verenu cut the reply short after about 100 words, or a few sentences of Chinese or Japanese, then paid for and discarded the same short reply from each backup model.
 - Added **Send feedback** in Settings > About and **Report** beside a failed dictation. Both open a short form in the browser. The link includes only the app version and operating system.
 
