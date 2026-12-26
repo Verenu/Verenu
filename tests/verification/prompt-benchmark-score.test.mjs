@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { score, words } from '../../scripts/prompt-benchmark/score.mjs';
+import { bestScore, score, words } from '../../scripts/prompt-benchmark/score.mjs';
 
 const check = (spoken, expected, output) => score({ expected, output, spoken: [spoken] });
 
@@ -86,4 +86,47 @@ test('list markers are layout, not spoken numbers', () => {
 test('joining two sentences costs one mark, not a capital as well', () => {
   const result = check('', 'It works. The rest can wait.', 'It works; the rest can wait.');
   assert.deepEqual(result.why.formatting, ['works. became works;']);
+});
+
+test('saying it twice, or keeping an abandoned word, is not free', () => {
+  const line = 'Ship the new build today.';
+  const twice = check('ship the new build today', line, `${line} ${line}`);
+  assert.equal(twice.pass, false);
+  assert.deepEqual(twice.why.invented, ['Ship', 'new', 'build', 'today']);
+  const both = check('can you book the actually scratch that can you cancel the room for Monday', 'Can you cancel the room for Monday?', 'Can you book or cancel the room for Monday?');
+  assert.equal(both.pass, false);
+  assert.deepEqual(both.why.left_in, ['book']);
+  // Two speech models hearing one word is still one word.
+  assert.equal(score({ expected: 'Go.', output: 'Go now now.', spoken: ['go now', 'go now'] }).why.invented.length, 1);
+});
+
+test('a term the case names cannot be lost', () => {
+  const text = 'The pod keeps restarting, so run kubectl describe and check whether the Postgres sidecar is out of memory.';
+  const lost = { expected: text, output: text.replace(' kubectl', ''), spoken: [text] };
+  assert.equal(score({ ...lost, terms: ['kubectl'] }).pass, false);
+  assert.equal(score({ ...lost, output: text, terms: ['kubectl'] }).pass, true);
+});
+
+test('signs change a number and longer spoken numbers do not', () => {
+  assert.equal(check('', 'It was -5 degrees.', 'It was 5 degrees.').pass, false);
+  for (const [expected, output] of [
+    ['It was -5 degrees.', 'It was minus five degrees.'], ['It was -5 degrees.', 'It was negative 5 degrees.'],
+    ['It costs one hundred and twenty five dollars.', 'It costs $125.'], ['Send one hundred and two hundred.', 'Send 100 and 200.'],
+  ]) assert.equal(check('', expected, output).pass, true, output);
+  assert.equal(check('', 'Rooms 3-5 are free.', 'Rooms 3-5 are free.').pass, true);
+});
+
+test('lost quote marks and wrong list numbers fail formatting', () => {
+  const quote = 'The sign says "no entry" in red letters.';
+  assert.equal(check('', quote, quote.replaceAll('"', '')).pass, false);
+  assert.equal(check('', quote, 'The sign says \u201cno entry\u201d in red letters.').formatting, 1);
+  const list = 'Reset it:\n\n1. Unplug it\n2. Wait\n3. Plug it in';
+  assert.equal(check('', list, list.replace('3.', '5.').replace('2.', '3.')).pass, false);
+});
+
+test('a text the app made from an approved reply does not mark the reply down', () => {
+  const entry = { expected: 'Ask Siobhan today.', accepted: ['Ask Shivon today.'], spoken: ['ask shivon today'] };
+  assert.equal(bestScore({ ...entry, output: 'Ask Shivon today.' }).pass, true);
+  assert.equal(bestScore({ ...entry, output: 'Ask Siobhan today.' }).pass, true);
+  assert.equal(bestScore({ ...entry, output: 'Ask Sean today.' }).pass, false);
 });

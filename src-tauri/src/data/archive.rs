@@ -101,6 +101,9 @@ pub(super) fn open(root: &Path) -> Result<Connection> {
     create_private_dir(root)?;
     let conn = Connection::open(root.join(DATABASE))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    // Checked before anything is created, so a newer archive is left as it was.
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    anyhow::ensure!(version <= SCHEMA_VERSION, "The dictation archive was written by a newer Verenu");
     conn.execute_batch(
         "PRAGMA secure_delete = ON;
          PRAGMA foreign_keys = ON;
@@ -126,8 +129,6 @@ pub(super) fn open(root: &Path) -> Result<Connection> {
            updated_at TEXT NOT NULL
          );",
     )?;
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    anyhow::ensure!(version <= SCHEMA_VERSION, "The dictation archive was written by a newer Verenu");
     if version < SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }

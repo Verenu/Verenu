@@ -52,9 +52,15 @@ export function words(source) {
       ?? lower.replace(/n't$/, ' not').replace(/'(m|re|ve|ll|d)$/, (_, end_) => ` ${{ m: 'am', re: 'are', ve: 'have', ll: 'will', d: 'would' }[end_]}`).replace(/'s$/, '');
     const mark = /^["'”’)\]]*[ \t]*([,.?!;:]|[-–—](?=\s))/.exec(after)?.[1] ?? '';
     const parts = expanded.split(' ');
+    const next = matches[index + 1]?.[0].toLowerCase() ?? '';
+    // "-5", "minus five" and "negative five" are the same number.
+    if (/^\p{N}/u.test(raw) && /(?:^|[\s(])[-−][$€£]?$/.test(before)) parts.unshift('minus');
+    if (lower === 'negative' && (/^\p{N}/u.test(next) || NUMBERS.has(next))) parts[0] = 'minus';
+    const opensQuote = /["“]$/.test(before);
+    const closesQuote = /^[,.?!;:]*["”]/.test(after);
     const endsLine = !after || /^[^\p{L}\p{N}\n]*(?:\n|$)/u.test(after);
     parts.forEach((part, position) => {
-      const numeric = /^\p{N}/u.test(part) || NUMBERS.has(part) || SCALES.has(part) || (ORDINALS.get(part) ?? 0) > 3;
+      const numeric = /^\p{N}/u.test(part) || part === 'minus' || NUMBERS.has(part) || SCALES.has(part) || (ORDINALS.get(part) ?? 0) > 3;
       const ordinal = ORDINALS.get(part) ?? /^(\d+)(?:st|nd|rd|th)$/.exec(part)?.[1];
       const named = !startsSentence && /^\p{Lu}/u.test(raw) && raw !== 'I' && !raw.startsWith("I'");
       const critical = numeric || NEGATIONS.has(part) || named || (isTechnical(raw) && ordinal === undefined);
@@ -66,6 +72,8 @@ export function words(source) {
         caps: raw === raw.toLowerCase() ? 'lower' : raw,
         startsSentence,
         endsLine,
+        opensQuote: opensQuote && position === 0,
+        closesQuote: closesQuote && position === parts.length - 1,
         word: part,
       });
     });
@@ -85,13 +93,17 @@ function joinNumbers(list) {
   let total = 0;
   let current = 0;
   const flush = () => {
-    if (group.length > 1) joined.push({ ...group.at(-1), key: String(total + current), shown: group.map((word) => word.shown).join(' '), caps: group[0].caps, startsSentence: group[0].startsSentence });
+    if (group.length > 1) joined.push({ ...group.at(-1), key: String(total + current), shown: group.map((word) => word.shown).join(' '), caps: group[0].caps, startsSentence: group[0].startsSentence, opensQuote: group[0].opensQuote });
     else joined.push(...group);
     group = [];
     total = 0;
     current = 0;
   };
-  for (const word of list) {
+  for (const [index, word] of list.entries()) {
+    // "one hundred and twenty five", but not "one hundred and two hundred".
+    const following = NUMBERS.get(list[index + 1]?.word);
+    if (word.word === 'and' && !word.mark && group.length && !group.at(-1).mark && SCALES.has(group.at(-1).word)
+      && following !== undefined && following < SCALES.get(group.at(-1).word) && !SCALES.has(list[index + 2]?.word)) continue;
     const value = NUMBERS.get(word.word) ?? (/^\d+(?:\.\d+)?$/.test(word.word) ? Number(word.word) : null);
     const scale = SCALES.get(word.word);
     if (group.at(-1)?.mark) flush();
@@ -139,7 +151,7 @@ function lineKinds(text) {
   for (const line of text.trim().split('\n')) {
     const kind = !line.trim() ? null
       : /^\s*[-*•]\s/.test(line) ? 'bullet'
-      : /^\s*\d+[.)]\s/.test(line) ? 'numbered'
+      : /^\s*\d+[.)]\s/.test(line) ? `item${Number.parseInt(line.trim(), 10)}`
       : /^\s*#{1,6}\s/.test(line) ? 'heading'
       : /^\s*```/.test(line) ? 'fence' : 'text';
     if (!kind) { inParagraph = false; continue; }
@@ -187,6 +199,12 @@ function formatting(expected, output, expectedWords, outputWords) {
   let lost = 0;
   const problems = [];
   for (const [want, have] of pairs) {
+    const quotes = Number(want.opensQuote !== have.opensQuote) + Number(want.closesQuote !== have.closesQuote);
+    if (quotes) {
+      // Quote marks are only there because they were asked for, so losing a pair fails a short dictation.
+      lost += quotes * 1.5;
+      problems.push(`quote marks changed around ${want.shown}`);
+    }
     if (want.mark !== have.mark) {
       // Commas, a semicolon for a full stop, and a full stop at the end of a line are matters of taste.
       const both = [want.mark, have.mark];
@@ -208,21 +226,31 @@ function formatting(expected, output, expectedWords, outputWords) {
 }
 
 /**
- * meaning: how much of the expected text survived, minus names, numbers and negations that should have gone.
- * invented: how much of the output was neither expected nor spoken.
+ * meaning: how much of the expected text survived, minus spoken words that should have gone.
+ * invented: how much of the output was neither expected nor spoken that many times.
  * formatting: line layout, capitals and punctuation, on the words both texts share.
  */
-export function score({ expected, output, spoken }) {
-  const want = words(expected);
-  const have = words(output);
+export function score({ expected, output, spoken, terms = [] }) {
+  const essential = new Set(terms.flatMap((term) => words(term)).map((word) => word.key));
+  const read = (text) => words(text).map((word) => (essential.has(word.key) ? { ...word, weight: WEIGHTS.critical } : word));
+  const want = read(expected);
+  const have = read(output);
   const missing = uncovered(want, counts(want.length ? have : []));
   const extra = uncovered(have, counts(want));
-  const said = counts(spoken.flatMap((text) => words(text)));
-  const invented = extra.filter((word) => !said.has(word.key));
-  const leftIn = extra.filter((word) => said.has(word.key));
+  // The two transcripts hear the same speech, so a word was said as often as the one that heard it most.
+  const said = new Map();
+  for (const text of spoken) for (const [key, count] of counts(words(text))) said.set(key, Math.max(said.get(key) ?? 0, count));
+  // Expected words use up what was said first, so a repeated sentence is not excused by one hearing.
+  const kept = counts(have.filter((word) => !extra.includes(word)));
+  const unused = new Map([...said].map(([key, count]) => [key, count - (kept.get(key) ?? 0)]));
+  const invented = uncovered(extra, unused);
+  const leftIn = extra.filter((word) => !invented.includes(word));
   const wronglyKept = leftIn.filter((word) => word.weight === WEIGHTS.critical);
+  // "First, second" instead of a numbered list is a layout difference, which formatting scores.
+  const numbered = /^\s*\d+[.)]\s/m.test(expected);
+  const unwanted = leftIn.filter((word) => word.weight >= WEIGHTS.content && !(numbered && ORDINALS.has(word.word)));
   const total = weigh(want);
-  const meaning = total ? (total - weigh(missing)) / (total + weigh(wronglyKept)) : Number(have.length === 0);
+  const meaning = total ? (total - weigh(missing)) / (total + weigh(unwanted)) : Number(have.length === 0);
   const inventedScore = have.length ? 1 - weigh(invented) / weigh(have) : 1;
   const format = formatting(expected, output, want, have);
   const critical = (list) => list.some((word) => word.weight === WEIGHTS.critical);
@@ -234,4 +262,10 @@ export function score({ expected, output, spoken }) {
       && !critical(missing) && !critical(wronglyKept) && !critical(invented),
     why: { missing: shown(missing), invented: shown(invented), left_in: shown(leftIn), formatting: format.problems.slice(0, 8) },
   };
+}
+
+/** The best score against any accepted text. The user's own text comes first and wins a tie. */
+export function bestScore({ accepted = [], expected, ...rest }) {
+  const rank = (result) => Number(result.pass) * 10 + result.meaning + result.invented + result.formatting;
+  return [expected, ...accepted].map((text) => score({ expected: text, ...rest })).reduce((best, next) => (rank(next) > rank(best) ? next : best));
 }

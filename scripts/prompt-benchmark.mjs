@@ -6,12 +6,14 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { archiveCases, assertOutsideRepository, defaultArchive, fixtureCases, SPLITS } from './prompt-benchmark/cases.mjs';
+import { archiveCases, assertOutsideRepository, canReplayRecorded, checkoutPromptVersion, defaultArchive, fixtureCases, SPLITS } from './prompt-benchmark/cases.mjs';
 import { answersText, compare, comparisonText, scoreTable, summarize } from './prompt-benchmark/report.mjs';
 import { estimateCost } from '../src/lib/views/insights/pricing.ts';
 
+const ANSWER = 'VERENU_BENCHMARK_ANSWER=';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HELP = `Usage: npm run benchmark:prompt -- <cases|run> [options]
 
@@ -108,29 +110,33 @@ function plan(cases, prompts_, models, repeat) {
   return jobs;
 }
 
-/** The Rust runner builds and sends each request with the app's own cleanup code. */
-function runJobs(directory, jobs) {
-  const input = path.join(directory, 'jobs.json');
-  const output = path.join(directory, 'answers.jsonl');
-  fs.writeFileSync(input, JSON.stringify(jobs), { mode: 0o600 });
-  fs.writeFileSync(output, '', { mode: 0o600 });
+/**
+ * The Rust runner builds and sends each request with the app's own cleanup code. Jobs and
+ * answers go through pipes, so held-back text never touches the disk, even if a run stops.
+ */
+function runJobs(jobs, onAnswer) {
   return new Promise((resolve, reject) => {
     const child = spawn('cargo', ['test', '--manifest-path', path.join(root, 'src-tauri', 'Cargo.toml'), '--lib', 'prompt_benchmark_runner', '--', '--ignored', '--exact', 'api::prompt_benchmark::prompt_benchmark_runner', '--nocapture'], {
-      env: { ...process.env, VERENU_BENCHMARK_JOBS: input, VERENU_BENCHMARK_ANSWERS: output }, stdio: ['ignore', 'pipe', 'inherit'],
+      stdio: ['pipe', 'pipe', 'inherit'],
     });
-    let log = '';
-    child.stdout.on('data', (chunk) => {
-      log += chunk;
-      const progress = /VERENU_BENCHMARK_PROGRESS=(\d+)/g;
-      const last = [...String(chunk).matchAll(progress)].at(-1);
-      if (last) process.stderr.write(`\r${last[1]} of ${jobs.length} answers`);
+    const answers = [];
+    let passed = false;
+    // The test harness prints its own text, sometimes on the same line.
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      passed ||= /\b1 passed/.test(line);
+      const start = line.indexOf(ANSWER);
+      if (start < 0) return;
+      const answer = JSON.parse(line.slice(start + ANSWER.length));
+      answers.push(answer);
+      onAnswer(answer);
+      process.stderr.write(`\r${answers.length} of ${jobs.length} answers`);
     });
+    child.stdin.on('error', () => {}); // The exit code explains a runner that never read its jobs.
+    child.stdin.end(JSON.stringify(jobs));
     child.on('error', reject);
     child.on('close', (code) => {
       process.stderr.write('\n');
-      fs.rmSync(input, { force: true });
-      if (code !== 0 || !/1 passed/.test(log)) return reject(new Error(`The runner stopped with exit code ${code}`));
-      const answers = fs.readFileSync(output, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      if (code !== 0 || !passed) return reject(new Error(`The runner stopped with exit code ${code}`));
       if (answers.length !== jobs.length) return reject(new Error(`Only ${answers.length} of ${jobs.length} answers came back`));
       return resolve(answers);
     });
@@ -168,6 +174,13 @@ async function main() {
     cases = cases.filter((entry) => wanted.delete(entry.id));
     if (wanted.size) fail(`Not a ${split} case: ${[...wanted].join(', ')}`);
   }
+  if (chosen.some((prompt) => prompt.name === 'recorded')) {
+    if (!args.private) fail('--prompt recorded needs --source archive');
+    const version = checkoutPromptVersion(root);
+    const usable = cases.filter((entry) => canReplayRecorded(entry, version));
+    if (usable.length < cases.length) console.log(`Left out ${cases.length - usable.length} cases for every prompt: the prompt they used was not recorded or is from another version.`);
+    cases = usable;
+  }
   if (!cases.length) fail(`There are no ${split} cases. Run the cases command to see why`);
 
   const base = path.resolve(args.out ?? path.join(os.homedir(), '.local', 'share', 'verenu-prompt-benchmark'));
@@ -180,14 +193,16 @@ async function main() {
 
   const directory = path.join(base, `${new Date().toISOString().replace(/[:.]/g, '-')}-${split}`);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const answers = await runJobs(directory, jobs);
+  const file = path.join(directory, 'answers.jsonl');
+  const answers = await runJobs(jobs, (answer) => {
+    if (!args.holdout) fs.appendFileSync(file, `${JSON.stringify(answer)}\n`, { mode: 0o600 });
+  });
   const groups = summarize(cases, answers, costOf);
   const comparisons = groups.filter((group) => group.prompt !== chosen[0].name)
     .map((group) => compare(groups.find((other) => other.prompt === chosen[0].name && other.model === group.model), group));
   const sections = [`# Cleanup prompt benchmark, ${split} cases`, '', scoreTable(groups), ''];
   if (args.holdout) {
     // Naming cases or quoting text here would let the next prompt be fitted to them.
-    fs.rmSync(path.join(directory, 'answers.jsonl'));
     const uses = recordHoldoutUse(base, cases, chosen);
     sections.push(`This held-back set has been scored ${uses} ${uses === 1 ? 'time' : 'times'}. Label new cases if you keep tuning after seeing these totals.`, '',
       ...comparisons.map((result) => `${result.before} compared with ${result.after}: ${result.worse.length} cases got worse, ${result.better.length} got better.`));

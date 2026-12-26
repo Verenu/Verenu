@@ -1,11 +1,9 @@
 //! Sends benchmark jobs through the app's own cleanup code. `scripts/prompt-benchmark.mjs`
-//! writes the jobs and scores the answers. It is the only intended caller.
+//! pipes in the jobs and scores the answers. It is the only intended caller.
 use super::{cleanup, cleanup_capture, live_regression_tests::credential_for, prompts, Target};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Deserialize)]
@@ -90,10 +88,7 @@ async fn answer(job: &Job, key: &str) -> Value {
 async fn prompt_benchmark_runner() {
     // The script asks before anything private is sent, and the test process has no app settings to read.
     crate::legal_consent::enable_test_consent();
-    let path = |name: &str| std::env::var_os(name).unwrap_or_else(|| panic!("{name} is set by scripts/prompt-benchmark.mjs"));
-    let jobs: Vec<Job> = serde_json::from_slice(&std::fs::read(path("VERENU_BENCHMARK_JOBS")).unwrap()).unwrap();
-    let file = std::fs::OpenOptions::new().append(true).open(path("VERENU_BENCHMARK_ANSWERS")).unwrap();
-    let out = Arc::new(Mutex::new((file, 0usize)));
+    let jobs: Vec<Job> = serde_json::from_reader(std::io::stdin().lock()).expect("scripts/prompt-benchmark.mjs pipes in the jobs");
     let mut keys = HashMap::new();
     let mut by_model: BTreeMap<String, Vec<Job>> = BTreeMap::new();
     for job in jobs {
@@ -103,7 +98,7 @@ async fn prompt_benchmark_runner() {
     }
     // One request at a time per model, so requests do not slow each other down.
     let runs = by_model.into_values().map(|jobs| {
-        let (out, keys) = (out.clone(), keys.clone());
+        let keys = keys.clone();
         tokio::spawn(async move {
             // The same quota serves the user's own dictations, so stop once waiting does not help.
             let mut quota_spent = false;
@@ -115,10 +110,8 @@ async fn prompt_benchmark_runner() {
                     answer(&job, key).await
                 };
                 quota_spent |= line["error"].as_str().is_some_and(|error| error.starts_with("QUOTA_EXCEEDED:"));
-                let mut out = out.lock().unwrap();
-                writeln!(out.0, "{line}").unwrap();
-                out.1 += 1;
-                println!("VERENU_BENCHMARK_PROGRESS={}", out.1);
+                // Through a pipe, not a file, so held-back answers are never written to disk.
+                println!("VERENU_BENCHMARK_ANSWER={line}");
             }
         })
     }).collect::<Vec<_>>();

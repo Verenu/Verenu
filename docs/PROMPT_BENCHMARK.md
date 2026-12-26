@@ -38,7 +38,8 @@ npm run benchmark:prompt -- run --source archive --send \
 ```
 
 - `--prompt built-in` is the template in this checkout. `--prompt recorded` is the
-  template each dictation actually used. Any other value is a template file with
+  template each dictation actually used. Dictations whose template is unknown, or is
+  a built-in one from another version, are left out for every prompt in that run. Any other value is a template file with
   the placeholders described in `src-tauri/src/api/prompts/cleanup_templates.rs`.
 - The first prompt is the baseline. The others are compared with it for each model.
 - Each case runs three times by default, since models vary.
@@ -48,7 +49,7 @@ npm run benchmark:prompt -- run --source archive --send \
 - `--source archive` sends your dictations to the providers you name, so it needs
   `--send`. The archive is opened read-only.
 - When a provider's quota is reached, the run waits up to 40 seconds and then stops
-  sending to that model. The missing answers are counted as errors.
+  sending to that model. The missing answers are counted as errors and as failed cases.
 - Custom, local, and Apple models are not supported.
 
 Results go to `~/.local/share/verenu-prompt-benchmark/`. `summary.md` holds the
@@ -58,11 +59,12 @@ terminal shows scores and case IDs, never dictated text.
 ## Held-back cases
 
 About a third of cases are held back. The split depends only on the words, so the
-same dictation always lands on the same side and cannot be moved.
+same dictation always lands on the same side and cannot be moved. A normal case
+whose text, or second transcript, matches a held-back case is left out.
 
 Normal runs never use held-back cases. Tune a prompt on those runs, then score it
 once with `--holdout`. That prints totals and the number of cases that got worse,
-without naming them or keeping the answers. It also counts how often the set has
+without naming them. The held-back text and answers are never written to disk. It also counts how often the set has
 been used, because choosing prompts by these totals slowly fits the prompt to it.
 
 Do not give an agent that is editing the prompt access to the archive itself. It
@@ -76,16 +78,24 @@ word.
 
 | Score | Measures |
 | --- | --- |
-| Meaning kept | Share of the expected words present. Names, numbers, technical words, and negations count three times. "14th" and "fourteenth" are the same. Fillers and small words count a quarter. Superseded names or numbers left in the text lower it. |
-| Nothing invented | Share of the output that you either said or expected |
-| Formatting | Line layout, multiplied by capitals and punctuation on matching words. Commas, a semicolon for a full stop, and a full stop at the end of a line count a quarter. |
-| Pass | Meaning at least 90%, nothing invented at least 95%, formatting at least 80%, and no name, number, technical word, or negation lost, left in, or invented |
+| Meaning kept | Share of the expected words present. Names, numbers, technical words, and negations count three times. "14th" and "fourteenth" are the same. Fillers and small words count a quarter. Spoken words that should have gone, such as an abandoned verb, lower it. |
+| Nothing invented | Share of the output that you either said or expected, counting repeats |
+| Formatting | Line layout, multiplied by capitals and punctuation on matching words. Commas, a semicolon for a full stop, and a full stop at the end of a line count a quarter. A lost quote mark counts one and a half. |
+| Pass | Meaning at least 90%, nothing invented at least 95%, formatting at least 80%, and no name, number, technical word, or negation lost, left in, or invented. A request that never got an answer is a failure. |
 | Unstable cases | Cases that passed on some runs and failed on others |
 | Blocked by guard | Answers the app would reject and retry |
 
 Latency is the time for one successful request, without the app's retries. Cost
 uses the token counts from the provider and the price list used by Insights, and
 says "unknown" when a price or count is missing.
+
+Technical words are recognized by their shape, such as `user_settings.json`, or from the
+vocabulary sent with the dictation. A plain lowercase term such as `kubectl` counts as an
+ordinary word unless it is in your vocabulary. Made-up cases can list `terms`.
+
+The benchmark scores the model's reply, before Verenu applies vocabulary and other fixed
+steps. For a dictation marked good, the reply it came from is accepted as well as the final
+text. For a bad one, write what the model should reply.
 
 Known limits: the score compares words, so it does not see a changed word order,
 and it can mark down a good rephrasing at the Strong level. Read `answers.md`

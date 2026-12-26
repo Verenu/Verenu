@@ -91,6 +91,10 @@
       "categories": [
         "names_jargon"
       ],
+      "terms": [
+        "kubectl",
+        "sidecar"
+      ],
       "spoken": "the pod keeps restarting so run kubectl describe and check whether the Postgres sidecar is out of memory",
       "expected": "The pod keeps restarting, so run kubectl describe and check whether the Postgres sidecar is out of memory."
     },

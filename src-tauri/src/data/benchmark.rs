@@ -280,6 +280,21 @@ mod tests {
     }
 
     #[test]
+    fn an_older_archive_gains_labels_and_a_newer_one_is_left_alone() {
+        let fixture = Fixture::new(&[("a", "buy milk", Value::Null)]);
+        let file = fixture.0.join("archive.db");
+        let direct = Connection::open(&file).unwrap();
+        direct.execute_batch("DROP TABLE labels; PRAGMA user_version = 1;").unwrap();
+        save(&fixture.0, "a", &bad("Buy milk.")).unwrap();
+        assert_eq!(list(&fixture.0, "labelled", 0).unwrap().items[0].raw, "buy milk");
+
+        direct.execute_batch("DROP TABLE labels; PRAGMA user_version = 999;").unwrap();
+        assert!(open(&fixture.0).is_err());
+        let tables: i64 = direct.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'labels'", [], |row| row.get(0)).unwrap();
+        assert_eq!(tables, 0);
+    }
+
+    #[test]
     fn levels_without_a_model_are_asked_for() {
         let fixture = Fixture::new(&[
             ("a", "buy milk", serde_json::json!({"intensity": "light", "profile": "casual"})),

@@ -1,4 +1,4 @@
-import { score } from './score.mjs';
+import { bestScore } from './score.mjs';
 
 export const METRICS = ['meaning', 'invented', 'formatting'];
 const mean = (values) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
@@ -18,7 +18,7 @@ export function summarize(cases, results, costOf) {
     if (!groups.has(key)) groups.set(key, { key, prompt: result.prompt, model: result.model, runs: [] });
     const entry = byId.get(result.case);
     const scored = result.output === null ? null
-      : score({ expected: entry.expected, output: result.output, spoken: [entry.spoken, entry.alternate ?? ''] });
+      : bestScore({ expected: entry.expected, accepted: entry.accepted, terms: entry.terms, output: result.output, spoken: [entry.spoken, entry.alternate ?? ''] });
     groups.get(key).runs.push({ ...result, score: scored, cost: result.output === null ? null : costOf(result) });
   }
   return [...groups.values()].map((group) => {
@@ -26,8 +26,10 @@ export function summarize(cases, results, costOf) {
     const perCase = cases.map((entry) => {
       const runs = answered.filter((run) => run.case === entry.id);
       const values = Object.fromEntries(METRICS.map((metric) => [metric, mean(runs.map((run) => run.score[metric]))]));
+      const attempted = group.runs.filter((run) => run.case === entry.id).length;
       const passes = runs.filter((run) => run.score.pass).length;
-      return { id: entry.id, categories: entry.categories, runs, answered: runs.length, ...values, passes, pass_rate: runs.length ? passes / runs.length : null };
+      return { id: entry.id, categories: entry.categories, runs, answered: runs.length, ...values, passes, // No answer is a failure too. Quality is only measured on answers.
+        attempted, pass_rate: attempted ? passes / attempted : null };
     });
     const usable = perCase.filter((entry) => entry.answered);
     const priced = answered.filter((run) => run.cost !== null);
@@ -35,9 +37,10 @@ export function summarize(cases, results, costOf) {
       ...group,
       per_case: perCase,
       totals: {
-        ...Object.fromEntries([...METRICS, 'pass_rate'].map((metric) => [metric, mean(usable.map((entry) => entry[metric]))])),
+        ...Object.fromEntries(METRICS.map((metric) => [metric, mean(usable.map((entry) => entry[metric]))])),
+        pass_rate: mean(perCase.filter((entry) => entry.attempted).map((entry) => entry.pass_rate)),
         // Repeats of one case that disagree about passing.
-        unstable: usable.filter((entry) => entry.passes > 0 && entry.passes < entry.answered).length,
+        unstable: usable.filter((entry) => entry.passes > 0 && entry.passes < entry.attempted).length,
         rejected: answered.filter((run) => run.guard).length,
         errors: group.runs.length - answered.length,
         unanswered_cases: perCase.length - usable.length,
@@ -67,21 +70,28 @@ function interval(deltas) {
   return [means[50], means[1949]];
 }
 
-/** Compares two groups on the cases both answered. Regressions are always listed. */
+/** Compares two groups on the cases both tried, and quality on those both answered. Regressions are always listed. */
 export function compare(before, after) {
-  const pairs = before.per_case.map((old, index) => [old, after.per_case[index]]).filter(([old, now]) => old.answered && now.answered);
+  const pairs = before.per_case.map((old, index) => [old, after.per_case[index]]).filter(([old, now]) => old.attempted && now.attempted);
+  const both = pairs.filter(([old, now]) => old.answered && now.answered);
   const change = (metric) => {
-    const deltas = pairs.map(([old, now]) => now[metric] - old[metric]);
-    return { before: mean(pairs.map(([old]) => old[metric])), after: mean(pairs.map(([, now]) => now[metric])), interval: interval(deltas) };
+    const used = metric === 'pass_rate' ? pairs : both;
+    const deltas = used.map(([old, now]) => now[metric] - old[metric]);
+    return { before: mean(used.map(([old]) => old[metric])), after: mean(used.map(([, now]) => now[metric])), interval: interval(deltas) };
   };
   const moved = (direction) => pairs
     .map(([old, now]) => ({ id: old.id, categories: old.categories, pass_rate: [old.pass_rate, now.pass_rate], ...Object.fromEntries(METRICS.map((metric) => [metric, [old[metric], now[metric]]])) }))
-    .filter((entry) => ['pass_rate', ...METRICS].some((metric) => direction * (entry[metric][1] - entry[metric][0]) > (metric === 'pass_rate' ? 0 : 0.05)));
+    .filter((entry) => ['pass_rate', ...METRICS].some((metric) => {
+      const [old, now] = entry[metric];
+      // A case that stopped being answered got worse, and one that started got better.
+      if (old === null || now === null) return old !== now && direction === (now === null ? -1 : 1);
+      return direction * (now - old) > (metric === 'pass_rate' ? 0 : 0.05);
+    }));
   const worse = moved(-1);
   // A case that moved both ways counts as worse, so a regression is never softened.
   const better = moved(1).filter((entry) => !worse.some((other) => other.id === entry.id));
   return {
-    before: before.key, after: after.key, cases: pairs.length,
+    before: before.key, after: after.key, cases: pairs.length, answered: both.length,
     metrics: Object.fromEntries([...METRICS, 'pass_rate'].map((metric) => [metric, change(metric)])),
     worse, better,
   };
@@ -113,7 +123,7 @@ export function comparisonText(result) {
     : 'None.');
   return [
     `### ${result.before} compared with ${result.after}`, '',
-    `${result.cases} cases answered by both. A change whose range includes zero may be chance.`, '',
+    `${result.cases} cases tried by both, ${result.answered} answered by both. A missing answer counts as a failed case and shows as "-". A change whose range includes zero may be chance.`, '',
     table(['Score', 'Before', 'After', '95% range of the change, in points'], Object.entries(result.metrics).map(([metric, value]) => [label[metric], percent(value.before), percent(value.after), value.interval ? points(value.interval) : 'too few cases'])), '',
     `**Got worse (${result.worse.length})**`, '', list(result.worse), '', `**Got better (${result.better.length})**`, '', list(result.better), '',
   ].join('\n');
