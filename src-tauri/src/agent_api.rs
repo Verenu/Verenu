@@ -1,12 +1,15 @@
 //! Opt-in local script API. Native command handlers remain the write boundary.
 use crate::{
-    app_access::{self, AppAccess, NewGrant, DICTATION, SCOPES},
+    app_dictation::{self, http::ApiError},
+    app_access::{self, AppAccess, Digest as TokenDigest, NewGrant, DICTATION, SCOPES},
     commands,
     data::{db, store},
 };
 use axum::{
-    extract::{DefaultBodyLimit, State},
-    http::{HeaderMap, StatusCode},
+    extract::{DefaultBodyLimit, Request as HttpRequest, State},
+    http::{header::HOST, HeaderMap, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
@@ -14,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::VecDeque,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -26,6 +30,31 @@ pub(crate) struct Agent {
     access: AppAccess,
     approvals: Arc<Mutex<Approvals>>,
     gate: Arc<tokio::sync::Semaphore>,
+}
+
+impl Agent {
+    pub(crate) fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
+    pub(crate) fn dictation_grant(&self, headers: &HeaderMap) -> Result<app_access::Grant, ApiError> {
+        if is_browser(headers) {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden", "Forbidden"));
+        }
+        let is_environment_token = self.approvals.lock()
+            .is_ok_and(|approvals| approvals.legacy_token.as_ref().is_some_and(|token| authenticated(headers, token)));
+        dictation_grant(&self.access, headers, is_environment_token)
+    }
+}
+
+fn dictation_grant(access: &AppAccess, headers: &HeaderMap, is_environment_token: bool) -> Result<app_access::Grant, ApiError> {
+    let missing = || ApiError::new(StatusCode::FORBIDDEN, "permission_required", "The user has not allowed this app to dictate");
+    if is_environment_token {
+        return Err(missing());
+    }
+    let grant = bearer_grant(access, headers)
+        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "Unauthorized"))?;
+    if grant.allows(DICTATION) { Ok(grant) } else { Err(missing()) }
 }
 
 fn publish_discovery(port: u16, instance: &str) -> anyhow::Result<()> {
@@ -90,16 +119,95 @@ fn publish_discovery(port: u16, instance: &str) -> anyhow::Result<()> {
     }
 }
 
+const APPROVAL_LIFETIME: Duration = Duration::from_secs(120);
+const DENIAL_WINDOW: Duration = Duration::from_secs(10 * 60);
+const MAX_RECENT_DENIALS: usize = 3;
+const MAX_REMEMBERED_DENIALS: usize = 64;
+
+#[derive(Default)]
 struct Approvals {
     pending: Option<Pending>,
     legacy_token: Option<String>,
+    denied: VecDeque<(TokenDigest, Instant)>,
 }
 
 struct Pending {
-    digest: [u8; 32],
-    code: String,
+    digest: TokenDigest,
     expires: Instant,
     persistent: bool,
+    client: Option<Client>,
+}
+
+/// An app that asks for named access. An agent sends none and is asked to choose permissions.
+#[derive(Clone, Serialize)]
+pub struct Client {
+    name: String,
+    kind: &'static str,
+    scopes: Vec<String>,
+}
+
+#[derive(Debug, PartialEq)]
+enum ApprovalError {
+    AnotherPending,
+    RateLimited,
+}
+
+impl Client {
+    fn parse(value: Value) -> Option<Self> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Raw { name: String, kind: String, scopes: Vec<String> }
+        let raw: Raw = serde_json::from_value(value).ok()?;
+        let kind = [app_access::KIND_APP, app_access::KIND_BROWSER_EXTENSION].into_iter().find(|kind| *kind == raw.kind)?;
+        (raw.scopes == [DICTATION]).then_some(())?;
+        Some(Self { name: app_access::clean_name(&raw.name)?, kind, scopes: raw.scopes })
+    }
+}
+
+impl Approvals {
+    fn request(&mut self, digest: TokenDigest, persistent: bool, client: Option<Client>, now: Instant) -> Result<(), ApprovalError> {
+        let recent = self.denied.iter().filter(|(_, at)| now.duration_since(*at) < DENIAL_WINDOW).count();
+        if recent >= MAX_RECENT_DENIALS || self.denied.iter().any(|(denied, _)| *denied == digest) {
+            return Err(ApprovalError::RateLimited);
+        }
+        if self.pending.as_ref().is_some_and(|p| p.expires > now) {
+            return Err(ApprovalError::AnotherPending);
+        }
+        self.pending = Some(Pending { digest, expires: now + APPROVAL_LIFETIME, persistent, client });
+        Ok(())
+    }
+
+    /// Returns the grant to store when the user approved.
+    fn respond(&mut self, id: &str, approve: bool, scopes: Option<Vec<String>>, now: Instant) -> Result<Option<NewGrant>, String> {
+        let pending = self.pending.as_ref().ok_or("Request expired")?;
+        if pending.expires <= now || request_id(&pending.digest) != id {
+            return Err("Request expired or changed".into());
+        }
+        let requested = pending.client.as_ref().map(|client| &client.scopes);
+        let scopes = scopes.or_else(|| requested.cloned()).unwrap_or_default();
+        if scopes.iter().any(|scope| !SCOPES.contains(&scope.as_str())) {
+            return Err("Unknown agent permission".into());
+        }
+        if requested.is_some_and(|requested| scopes.iter().any(|scope| !requested.contains(scope))) {
+            return Err("The app did not ask for this permission".into());
+        }
+        let pending = self.pending.take().ok_or("Request expired")?;
+        if !approve {
+            self.denied.push_back((pending.digest, now));
+            if self.denied.len() > MAX_REMEMBERED_DENIALS {
+                self.denied.pop_front();
+            }
+            return Ok(None);
+        }
+        let (name, kind) = pending.client.map_or((app_access::AGENT_NAME.into(), app_access::KIND_AGENT), |client| (client.name, client.kind));
+        Ok(Some(NewGrant {
+            digest: pending.digest,
+            name,
+            kind,
+            scopes,
+            lifetime: (!pending.persistent).then(|| Duration::from_secs(3600)),
+        }))
+    }
 }
 
 #[derive(Serialize)]
@@ -107,13 +215,18 @@ pub struct ApprovalRequest {
     code: String,
     id: String,
     persistent: bool,
+    client: Option<Client>,
 }
 
-fn request_id(hash: &[u8; 32]) -> String {
+fn request_id(hash: &TokenDigest) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn digest(token: &str) -> [u8; 32] {
+fn approval_code(hash: &TokenDigest) -> String {
+    hash[..6].iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+fn digest(token: &str) -> TokenDigest {
     Sha256::digest(token.as_bytes()).into()
 }
 
@@ -133,9 +246,10 @@ pub fn agent_pending_request(app: AppHandle) -> Option<ApprovalRequest> {
         approvals.pending = None;
     }
     approvals.pending.as_ref().map(|p| ApprovalRequest {
-        code: p.code.clone(),
+        code: approval_code(&p.digest),
         id: request_id(&p.digest),
         persistent: p.persistent,
+        client: p.client.clone(),
     })
 }
 
@@ -145,23 +259,8 @@ pub fn agent_respond(app: AppHandle, id: String, approve: bool, scopes: Option<V
         .try_state::<Arc<Mutex<Approvals>>>()
         .ok_or("Agent access unavailable")?;
     let mut approvals = state.lock().map_err(|_| "Agent access unavailable")?;
-    let pending = approvals.pending.as_ref().ok_or("Request expired")?;
-    if pending.expires <= Instant::now() || request_id(&pending.digest) != id {
-        return Err("Request expired or changed".into());
-    }
-    let scopes = scopes.unwrap_or_default();
-    if scopes.iter().any(|scope| !SCOPES.contains(&scope.as_str())) {
-        return Err("Unknown agent permission".into());
-    }
-    let pending = approvals.pending.take().ok_or("Request expired")?;
-    if approve {
-        app_access::store(&app)?.insert(NewGrant {
-            digest: pending.digest,
-            name: app_access::AGENT_NAME.into(),
-            kind: app_access::KIND_AGENT,
-            scopes,
-            lifetime: (!pending.persistent).then(|| Duration::from_secs(3600)),
-        })?;
+    if let Some(grant) = approvals.respond(&id, approve, scopes, Instant::now())? {
+        app_access::store(&app)?.insert(grant)?;
         app_access::emit_changed(&app);
     }
     Ok(())
@@ -176,6 +275,7 @@ pub fn agent_revoke_all(app: AppHandle) -> Result<(), String> {
     app_access::store(&app)?.revoke_all()?;
     approvals.pending = None;
     approvals.legacy_token = None;
+    app_dictation::owner_revoked(&app, None);
     app_access::emit_changed(&app);
     Ok(())
 }
@@ -251,10 +351,7 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     let actual_port = listener.local_addr()?.port();
     let instance = uuid::Uuid::new_v4().to_string();
     publish_discovery(actual_port, &instance)?;
-    let approvals = Arc::new(Mutex::new(Approvals {
-        legacy_token: token,
-        pending: None,
-    }));
+    let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, ..Default::default() }));
     app.manage(approvals.clone());
     let state = Agent {
         app,
@@ -274,7 +371,9 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
             .route("/v1/authorize", post(authorize))
             .route("/v1/authorization-status", post(authorization_status))
             .route("/v1/revoke", post(revoke))
+            .merge(app_dictation::http::routes())
             .layer(DefaultBodyLimit::max(64 * 1024))
+            .layer(middleware::from_fn_with_state(actual_port, require_loopback_host))
             .with_state(state);
         if axum::serve(listener, routes).await.is_err() {
             log::error!("Agent API stopped");
@@ -283,9 +382,25 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Stops a website from reaching the API through DNS rebinding.
+async fn require_loopback_host(State(port): State<u16>, request: HttpRequest, next: Next) -> Response {
+    if !is_loopback_host(request.headers(), port) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error":"Forbidden","code":"forbidden"}))).into_response();
+    }
+    next.run(request).await
+}
+
+fn is_loopback_host(headers: &HeaderMap, port: u16) -> bool {
+    let mut hosts = headers.get_all(HOST).iter();
+    let (Some(host), None) = (hosts.next(), hosts.next()) else { return false };
+    host.to_str().ok().and_then(|host| host.rsplit_once(':')).is_some_and(|(name, given)| {
+        given == port.to_string() && (name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost"))
+    })
+}
+
 async fn status(State(agent): State<Agent>, headers: HeaderMap) -> (StatusCode, Json<Value>) {
     if is_browser(&headers) {
-        return (StatusCode::FORBIDDEN, Json(json!({"error":"Forbidden"})));
+        return (StatusCode::FORBIDDEN, Json(json!({"error":"Forbidden","code":"forbidden"})));
     }
     (StatusCode::OK, Json(json!({"version":1, "instance":agent.instance})))
 }
@@ -294,8 +409,17 @@ async fn status(State(agent): State<Agent>, headers: HeaderMap) -> (StatusCode, 
 #[serde(deny_unknown_fields)]
 struct Authorization {
     token: String,
+    #[serde(default, rename = "persistent")]
+    _persistent: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccessRequest {
+    token: String,
     #[serde(default)]
     persistent: bool,
+    client: Option<Value>,
 }
 
 fn is_browser(headers: &HeaderMap) -> bool {
@@ -305,19 +429,22 @@ fn is_browser(headers: &HeaderMap) -> bool {
 async fn authorize(
     State(agent): State<Agent>,
     headers: HeaderMap,
-    Json(request): Json<Authorization>,
+    Json(request): Json<AccessRequest>,
 ) -> (StatusCode, Json<Value>) {
     if is_browser(&headers) || !valid_token(&request.token) {
         return (
             StatusCode::UNAUTHORIZED,
-            Json(json!({"error":"Unauthorized"})),
+            Json(json!({"error":"Unauthorized","code":"unauthorized"})),
         );
     }
     let hash = digest(&request.token);
-    let code = hash[..6]
-        .iter()
-        .map(|byte| format!("{byte:02X}"))
-        .collect::<String>();
+    let client = match request.client.map(Client::parse) {
+        Some(None) => return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error":"The client needs a readable name, a known kind and the dictation scope","code":"invalid"})),
+        ),
+        client => client.flatten(),
+    };
     {
         let Ok(mut approvals) = agent.approvals.lock() else {
             return (
@@ -334,27 +461,22 @@ async fn authorize(
                 Json(json!({"error":"Too many active agents"})),
             );
         }
-        if approvals
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.expires > Instant::now())
-        {
-            return (
+        match approvals.request(hash, request.persistent, client, Instant::now()) {
+            Ok(()) => {}
+            Err(ApprovalError::AnotherPending) => return (
                 StatusCode::CONFLICT,
-                Json(json!({"error":"Another approval is pending"})),
-            );
+                Json(json!({"error":"Another approval is pending","code":"busy"})),
+            ),
+            Err(ApprovalError::RateLimited) => return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({"error":"The user denied this request. Do not ask again now","code":"rate_limited"})),
+            ),
         }
-        approvals.pending = Some(Pending {
-            digest: hash,
-            code: code.clone(),
-            expires: Instant::now() + Duration::from_secs(120),
-            persistent: request.persistent,
-        });
     }
     crate::app_setup::show_main_window(&agent.app);
     (
         StatusCode::OK,
-        Json(json!({"code":code, "expires_in_seconds":120})),
+        Json(json!({"code":approval_code(&hash), "expires_in_seconds":APPROVAL_LIFETIME.as_secs()})),
     )
 }
 
@@ -404,7 +526,10 @@ async fn revoke(
     if let Ok(mut approvals) = agent.approvals.lock() {
         let hash = digest(&request.token);
         match agent.access.revoke(&hash) {
-            Ok(Some(_)) => app_access::emit_changed(&agent.app),
+            Ok(Some(id)) => {
+                app_dictation::owner_revoked(&agent.app, Some(&id));
+                app_access::emit_changed(&agent.app);
+            }
             Ok(None) => {}
             Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error}))),
         }
@@ -1162,6 +1287,96 @@ mod tests {
             format!("Bearer {}", "b".repeat(64)).parse().unwrap(),
         );
         assert!(!authenticated(&headers, &token));
+    }
+
+    fn chrome_client() -> Option<Client> {
+        Client::parse(json!({"name": " Verenu for Chrome ", "kind": "browser_extension", "scopes": ["dictation"]}))
+    }
+
+    #[test]
+    fn an_app_never_gets_more_than_it_asked_for() {
+        let now = Instant::now();
+        let mut approvals = Approvals::default();
+        approvals.request([1; 32], true, chrome_client(), now).unwrap();
+        let id = request_id(&[1; 32]);
+        for scopes in [vec!["metadata"], vec!["dictation", "history_text"]] {
+            let scopes = scopes.into_iter().map(String::from).collect();
+            assert!(approvals.respond(&id, true, Some(scopes), now).is_err());
+        }
+        let grant = approvals.respond(&id, true, None, now).unwrap().unwrap();
+        assert_eq!((grant.name.as_str(), grant.kind), ("Verenu for Chrome", app_access::KIND_BROWSER_EXTENSION));
+        assert_eq!(grant.scopes, [DICTATION]);
+        assert!(grant.lifetime.is_none());
+
+        approvals.request([2; 32], false, None, now).unwrap();
+        let grant = approvals.respond(&request_id(&[2; 32]), true, Some(vec!["metadata".into()]), now).unwrap().unwrap();
+        assert_eq!((grant.name.as_str(), grant.kind), (app_access::AGENT_NAME, app_access::KIND_AGENT));
+    }
+
+    #[test]
+    fn client_details_that_do_not_fit_the_contract_are_rejected() {
+        assert!(chrome_client().is_some());
+        for client in [
+            json!({"name": "", "kind": "app", "scopes": ["dictation"]}),
+            json!({"name": "Notes", "kind": "agent", "scopes": ["dictation"]}),
+            json!({"name": "Notes", "kind": "app", "scopes": []}),
+            json!({"name": "Notes", "kind": "app", "scopes": ["dictation", "metadata"]}),
+            json!({"name": "Notes", "kind": "app", "scopes": ["dictation"], "id": 1}),
+        ] {
+            assert!(Client::parse(client.clone()).is_none(), "{client}");
+        }
+    }
+
+    #[test]
+    fn denied_requests_are_remembered_and_rate_limited() {
+        let start = Instant::now();
+        let mut approvals = Approvals::default();
+        for token in 1..=MAX_RECENT_DENIALS as u8 {
+            approvals.request([token; 32], true, chrome_client(), start).unwrap();
+            assert_eq!(approvals.request([99; 32], true, None, start), Err(ApprovalError::AnotherPending));
+            assert!(approvals.respond(&request_id(&[token; 32]), false, None, start).unwrap().is_none());
+            assert_eq!(approvals.request([token; 32], true, None, start), Err(ApprovalError::RateLimited));
+        }
+        assert_eq!(approvals.request([50; 32], true, None, start), Err(ApprovalError::RateLimited));
+        let later = start + DENIAL_WINDOW;
+        assert_eq!(approvals.request([1; 32], true, None, later), Err(ApprovalError::RateLimited));
+        assert_eq!(approvals.request([50; 32], true, None, later), Ok(()));
+    }
+
+    #[test]
+    fn only_a_dictation_grant_may_dictate() {
+        let path = std::env::temp_dir().join(format!("verenu-dictation-grant-{}.db", uuid::Uuid::new_v4()));
+        let access = AppAccess::open(&path).unwrap();
+        let headers = |token: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+            headers
+        };
+        let status = |token: &str, is_environment_token| dictation_grant(&access, &headers(token), is_environment_token)
+            .err().map(|error| error.into_response().status());
+        let tokens = ["a", "b", "c"].map(|c| c.repeat(64));
+        let every_agent_scope = SCOPES.iter().filter(|scope| **scope != DICTATION).map(ToString::to_string).collect();
+        for (token, scopes) in [(&tokens[0], vec![DICTATION.to_string()]), (&tokens[1], every_agent_scope)] {
+            access.insert(NewGrant { digest: digest(token), name: "Notes".into(), kind: app_access::KIND_APP, scopes, lifetime: None }).unwrap();
+        }
+        assert_eq!(status(&tokens[0], false), None);
+        assert_eq!(status(&tokens[1], false), Some(StatusCode::FORBIDDEN));
+        assert_eq!(status(&tokens[2], false), Some(StatusCode::UNAUTHORIZED));
+        assert_eq!(status(&tokens[0], true), Some(StatusCode::FORBIDDEN));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn only_loopback_hosts_reach_the_api() {
+        let allowed = |hosts: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for host in hosts { headers.append(HOST, host.parse().unwrap()); }
+            is_loopback_host(&headers, 4242)
+        };
+        assert!(allowed(&["127.0.0.1:4242"]) && allowed(&["localhost:4242"]));
+        for hosts in [&[][..], &["127.0.0.1"], &["127.0.0.1:80"], &["evil.example:4242"], &["localhost.evil.example:4242"], &["127.0.0.1:4242", "evil.example"]] {
+            assert!(!allowed(hosts), "{hosts:?}");
+        }
     }
 
     #[test]

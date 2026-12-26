@@ -401,6 +401,10 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
 
                     if let Some(active) = pipeline::take_active_pipeline_for_escape(&state_hk) {
                         let _ = active.cancel_tx.send(true);
+                        if active.for_app {
+                            hide_pill(&app_hk);
+                            continue;
+                        }
                         pipeline::stash_cancelled_capture(
                             &app_hk,
                             &state_hk,

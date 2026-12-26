@@ -21,8 +21,9 @@ all agents from Settings > Privacy, or use `disconnect` for the current agent.
 The grant file is private: do not print its contents or send it in chat.
 
 In the approval dialog, **Allow selected** grants the switched-on permissions.
-**Allow all** grants every listed permission in one step, including credentials,
-deletion, and provider tests that may cost money.
+**Allow all** grants the listed permissions in one step, including credentials,
+deletion, and provider tests that may cost money. It leaves out transcript text
+and dictation, which always need their own switch.
 
 On Linux and macOS, `connect --long-term` requests access that survives restarts
 until it is revoked. Once the control skill is saved in a harness, the agent asks
@@ -57,22 +58,36 @@ same variables as the app when using that explicit grant;
 exporting them in a different terminal does not give an existing agent session
 access. Keep the variables in the invoking shell; do not print the
 token, put it in a command argument, or commit it. The approval dialog selects
-permissions for each agent, including separate transcript, credential, and
-destructive permissions. Temporary grants expire after one hour or when Verenu closes.
-The explicit environment grant has all permissions. Restarting without these variables revokes
+permissions for each agent, including separate transcript, credential,
+destructive, and dictation permissions. Temporary grants expire after one hour or when Verenu closes.
+The explicit environment grant has every permission except dictation. Restarting without these variables revokes
 access. Invalid configuration or an occupied port fails startup; no port fallback
 or automatic credential discovery occurs for environment grants. Ordinary launches
-expose the approval, status, and revocation endpoints; data commands require an
-approved grant.
+expose the approval, status, and revocation endpoints; data commands and
+dictation require an approved grant.
+
+An app can send its name, kind, and requested scopes with its approval request.
+The approval then cannot grant more than that request. Verenu does not ask
+again for a token you denied. After three denials in ten minutes it refuses all
+approval requests until the oldest one is ten minutes old.
 
 The API binds only `127.0.0.1`, requires a 64-character random hex bearer token,
-rejects browser Origin/Fetch-Metadata requests, and provides no CORS access.
+rejects requests that carry `Origin` or `Sec-Fetch-Site`, rejects a `Host` other
+than `127.0.0.1` or `localhost` with the API port, and provides no CORS access.
 Other processes with the grant can act as the user. Loopback is not a substitute
 for keeping the grant private. The environment-based grant is not a security
 boundary against malware running as the same operating-system user: such a
 process may be able to inspect the app's environment or modify its data directly.
 Use OS account isolation for that threat. No credential-read, arbitrary SQL,
-shell, microphone capture, or text-injection endpoint exists.
+shell, or text-injection endpoint exists.
+
+A grant with the `dictation` permission can record from the microphone through
+`/v1/dictation/ready`, `start`, `status`, `stop`, and `cancel`. That permission
+gives no other access. The pill names the app for the whole recording, and you
+can stop or cancel it there, with Escape, or with your shortcut. Only the grant
+that started a recording can read its text. Verenu never pastes or copies that
+text, but it keeps the normal history entry. The recording is cancelled when you
+revoke the grant or when the app sends no status request for 15 seconds.
 
 ## Discover and install the skill
 
@@ -141,8 +156,8 @@ npm run agent -- diagnostics.top '{"start":"2026-01-01","end":"2026-04-01"}'
 Use `--stdin` instead of a JSON argument for private instructions. The protocol
 is `POST /v1/invoke`, `Authorization: Bearer <grant>`, with
 `{"command":"...","args":{...}}`. Success is `{"version":1,"result":...}`;
-failures have a non-2xx status and `error`. Requests are limited to 64 KiB, one
-active request and 60 seconds. After a timeout, read state before retrying a
+failures have a non-2xx status and `error`. `/v1/invoke` requests are limited to
+64 KiB, one active request and 60 seconds. After a timeout, read state before retrying a
 mutation: cancellation does not guarantee a native operation was undone.
 
 - Read settings and microphones; write the discovered allowlist of validated

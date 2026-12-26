@@ -69,6 +69,7 @@ pub async fn start_input_recording(
                 } else {
                     pipeline::CaptureEnd::LeaveToCaller
                 },
+                app_session: None,
             },
         )
     })
@@ -133,6 +134,7 @@ pub async fn start_setup_try_recording(
                 },
                 durable: false,
                 on_capture_end: pipeline::CaptureEnd::EventOnly,
+                app_session: None,
             },
         )
     })
@@ -283,6 +285,7 @@ pub async fn resume_cancelled_capture(
             },
             durable: true,
             on_capture_end: pipeline::CaptureEnd::Insert,
+            app_session: None,
         },
         Some(capture.context.clone()),
     );
@@ -381,6 +384,10 @@ pub fn native_test_pill(
 
 #[tauri::command]
 pub fn hide_dictation_pill(app: AppHandle) -> Result<(), String> {
+    // A finished message can time out while an app records. That pill has to stay.
+    if app.state::<SharedState>().lock().is_ok_and(|state| state.current_app().is_some()) {
+        return Ok(());
+    }
     crate::pipeline::hide_pill(&app);
     Ok(())
 }
