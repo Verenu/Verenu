@@ -118,7 +118,7 @@ test('closes when the system says the pointer left, even without a page event', 
     // WebKitGTK repeats the last position around the time the pointer leaves.
     document.querySelector('.pill').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
   });
-  await expect.poll(async () => Math.abs((await pill.box()).width - box.width)).toBeLessThan(1);
+  await expect.poll(async () => Math.abs((await pill.box()).width - box.width), { timeout: 1200 }).toBeLessThan(1);
   await settle(pill);
   expect(Math.abs((await pill.box()).width - box.width)).toBeLessThan(1);
 });
