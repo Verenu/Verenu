@@ -94,6 +94,21 @@
     void document.fonts?.ready.then(() => { if (mounted) engine.remeasure(); });
     void document.fonts?.load('500 12px "Inter Variable"').then(() => { if (mounted) engine.remeasure(); }).catch(() => {});
 
+    // Moves without distance are not the user: a pill that appears under a
+    // resting pointer must not open by itself, and WebKitGTK repeats the last
+    // position when the pointer leaves.
+    const onMove = (event: PointerEvent) => {
+      if (!event.movementX && !event.movementY) return;
+      pill.classList.add('near');
+      engine.point(true);
+      controller.hold(true);
+    };
+    const onLeave = () => {
+      pill.classList.remove('near');
+      engine.point(false);
+      controller.hold(false);
+    };
+
     (async () => {
       const { listen: nativeListen } = await import('@tauri-apps/api/event');
       if (!mounted) return;
@@ -104,6 +119,7 @@
       listen<unknown>('pill-snapshot', controller.receive);
       listen<number[]>('audio-envelope', (samples) => { if (samples?.length) engine.envelope(samples); });
       listen<number>('audio-level-raw', (level) => controller.audioLevel(level ?? 0));
+      listen('pill-pointer-left', onLeave);
       listen('pill-speech-detected', () => controller.speechDetected());
       listen('verenu:cancelled-capture-cleared', () => controller.captureCleared());
       try {
@@ -119,12 +135,6 @@
       });
     })();
 
-    // A pill that appears under a resting pointer must not open by itself.
-    const onMove = (event: PointerEvent) => {
-      if (event.movementX || event.movementY) engine.point(true);
-      controller.hold(true);
-    };
-    const onLeave = () => { engine.point(false); controller.hold(false); };
     pill.addEventListener('pointermove', onMove, { passive: true });
     pill.addEventListener('pointerleave', onLeave);
     if (import.meta.env.DEV) Object.assign(window, { __pill: { engine, controller } });
@@ -210,9 +220,9 @@
   .text .face { background: color-mix(in srgb, var(--pill-fg) 11%, transparent); }
   .cancel .face, .dismiss .face { color: var(--pill-muted-strong); }
   .confirm .face { width: 22px; height: 22px; margin: 1px; background: var(--pill-fg); color: var(--pill-bg); }
-  .control:hover .face { background: var(--pill-hover); }
-  .text:hover .face { background: color-mix(in srgb, var(--pill-fg) 18%, transparent); }
-  .confirm:hover .face { background: color-mix(in srgb, var(--pill-fg) 86%, var(--pill-bg)); }
+  .pill:global(.near) .control:hover .face { background: var(--pill-hover); }
+  .pill:global(.near) .text:hover .face { background: color-mix(in srgb, var(--pill-fg) 18%, transparent); }
+  .pill:global(.near) .confirm:hover .face { background: color-mix(in srgb, var(--pill-fg) 86%, var(--pill-bg)); }
   .control:active .face { transform: scale(0.93); }
   .control:focus-visible .face { box-shadow: inset 0 0 0 2px var(--accent); }
   .confirm:focus-visible .face { box-shadow: 0 0 0 1px var(--pill-bg), 0 0 0 2px var(--accent); }

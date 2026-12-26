@@ -217,6 +217,6 @@
   --pill-fg: #ffffff;
   --pill-bar: #ffffff;
   --pill-muted-strong: rgba(255, 255, 255, 0.85);
-  --pill-line: rgba(255, 255, 255, 0.07);
+  --pill-line: rgba(255, 255, 255, 0.12);
   --pill-hover: rgba(255, 255, 255, 0.14);
 }

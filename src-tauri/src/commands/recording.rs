@@ -412,18 +412,22 @@ pub fn set_pill_interactive(
 }
 
 #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
-#[tauri::command]
+// Off the main thread, like every real caller: showing a window needs that
+// thread, so waiting there for it to appear would never succeed.
+#[tauri::command(async)]
 pub fn native_test_pill(
     app: AppHandle,
     state: Option<String>,
     message: Option<String>,
     context: Option<String>,
+    point: Option<[f64; 2]>,
 ) -> Result<serde_json::Value, String> {
     crate::pipeline::native_test_pill(
         &app,
         state.as_deref(),
         message.as_deref(),
         context.as_deref(),
+        point,
     )
 }
 

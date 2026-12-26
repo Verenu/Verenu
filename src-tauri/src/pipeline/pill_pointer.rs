@@ -47,7 +47,7 @@ pub(super) fn watch(pill: WebviewWindow) {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) use platform::note_window;
+pub(super) use platform::{forget_window, note_window};
 
 #[cfg(target_os = "linux")]
 mod platform {
@@ -58,13 +58,22 @@ mod platform {
 
     static WINDOW: Mutex<Option<(String, [i32; 2])>> = Mutex::new(None);
 
-    /// Records where the compositor put the pill. A freshly mapped window
-    /// starts closed to the pointer, which also clears any user rule.
-    pub(in crate::pipeline) fn note_window(address: &str, position: [i32; 2], just_mapped: bool) {
+    /// Call before showing the pill, so the window that appears counts as new.
+    pub(in crate::pipeline) fn forget_window() {
         if let Ok(mut window) = WINDOW.lock() {
-            *window = Some((address.to_string(), position));
+            *window = None;
         }
-        if just_mapped {
+    }
+
+    /// Records where the compositor put the pill. A window seen for the first
+    /// time is closed to the pointer, which also clears any user rule. That can
+    /// be a later placement pass when the window was slow to appear.
+    pub(in crate::pipeline) fn note_window(address: &str, position: [i32; 2]) {
+        let known = WINDOW.lock().is_ok_and(|mut window| {
+            let previous = window.replace((address.to_string(), position));
+            previous.is_some_and(|(known, _)| known == address)
+        });
+        if !known {
             set_pointer(address, false);
         }
     }

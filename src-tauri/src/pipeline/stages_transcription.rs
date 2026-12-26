@@ -288,7 +288,7 @@ pub(super) async fn transcribe_any(
         let state = manager.state();
         let already_warm = state.is_loaded && state.current_model_id.as_deref() == Some(model);
         if !already_warm {
-            show_pill(app, "loading_local_model");
+            pill_model_loading(app);
         }
         let result = crate::local_stt::transcribe::transcribe(
             manager,
@@ -298,6 +298,10 @@ pub(super) async fn transcribe_any(
             audio.sample_rate,
             language.to_string(),
             vocabulary.clone(),
+            {
+                let app = app.clone();
+                move || pill_model_ready(&app)
+            },
         )
         .await;
         if already_warm {
@@ -311,7 +315,8 @@ pub(super) async fn transcribe_any(
             );
         }
         if !already_warm {
-            show_pill(app, "processing");
+            // Also covers a model that could not be loaded.
+            pill_model_ready(app);
         }
         return result;
     }

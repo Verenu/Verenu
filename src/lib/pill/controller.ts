@@ -5,6 +5,7 @@
 import { createTimers } from '../timers';
 import { createPillSnapshotReceiver } from '../pillSnapshot';
 import { createAudioStatus, type AudioStatus } from './audioStatus';
+import { loadTimes, type ModelKind } from './loadTimes';
 import { normalizePillEdge, type PillEdge } from './edge';
 
 export type PillState =
@@ -29,12 +30,14 @@ export type PillView = {
   /** Draws a made-up voice, for the preview in Settings. */
   demo: boolean;
   monitorScale: number | null;
+  /** The local model being waited for, and how long that took last time. */
+  loading: ModelKind;
+  loadMs: number;
 };
 
 export type PillCommand =
   | 'hide_dictation_pill' | 'stop_handless_mode' | 'stop_recording' | 'retry_transcription'
-  | 'resume_cancelled_capture' | 'dismiss_cancelled_capture' | 'copy_paste_failure_to_clipboard'
-  | 'undo_last_paste';
+  | 'resume_cancelled_capture' | 'dismiss_cancelled_capture' | 'copy_paste_failure_to_clipboard';
 
 const STAGE_MIN_MS = 400;
 /** A shortcut that begins like the dictation key should not flash the pill. */
@@ -55,19 +58,24 @@ export const isWorking = (state: PillState) =>
   state === 'loading_model' || STAGES.includes(state as Stage);
 const isCancelled = (state: PillState) => state === 'cancelled' || state === 'interrupted';
 
-export function createPillController({ change, invoke }: {
+export function createPillController({ change, invoke, loads = loadTimes }: {
   change: (view: Readonly<PillView>) => void;
   invoke: (command: PillCommand, args?: Record<string, unknown>) => Promise<unknown>;
+  loads?: typeof loadTimes;
 }) {
   const timers = createTimers<'appear' | 'stage' | 'leave' | 'preview' | 'trouble'>();
   const view: PillView = {
     state: 'idle', edge: 'bottom', context: null, app: false, cleanup: null, message: '',
     audio: 'starting', trouble: false, copied: false, demo: false, monitorScale: null,
+    loading: 'speech', loadMs: 0,
   };
   /** The state the backend is in, which is what it checks replies against. */
   let backendState = 'idle';
   let stageShownAt = 0;
   let nextStage: Stage | null = null;
+  /** What the backend is working on, which a model load only interrupts. */
+  let backendStage: Stage = 'transcribing';
+  let loadingSince = 0;
   let held = false;
   let leaveMs = 0;
 
@@ -140,7 +148,11 @@ export function createPillController({ change, invoke }: {
     const listened = isListening(backendState as PillState);
     backendState = incoming;
     if (!isListening(incoming as PillState)) audio.stop();
-    else if (!listened) audio.start();
+    else if (!listened) {
+      // The preview in Settings only pretends to hear a voice.
+      view.audio = 'starting';
+      audio.start();
+    }
     timers.clear('appear', 'leave', 'preview');
     if (incoming !== 'processing') {
       timers.clear('stage');
@@ -154,9 +166,15 @@ export function createPillController({ change, invoke }: {
         return;
       case 'processing':
         // A stage follows in its own update; until then this is the first one.
-        if (!wasWorking || view.state === 'loading_model') showStage('transcribing');
+        if (view.state === 'loading_model') {
+          loads.remember(view.loading, performance.now() - loadingSince);
+          showStage(backendStage);
+        } else if (!wasWorking) showStage('transcribing');
         return;
       case 'loading_local_model':
+        view.loading = backendStage === 'cleaning' ? 'cleanup' : 'speech';
+        view.loadMs = loads.expected(view.loading);
+        loadingSince = performance.now();
         show('loading_model');
         return;
       case 'preview':
@@ -190,7 +208,8 @@ export function createPillController({ change, invoke }: {
   }
 
   const receive = createPillSnapshotReceiver({
-    placement: ({ edge, monitor_scale: scale }) => {
+    placement: ({ edge, monitor_scale: scale, stage }) => {
+      backendStage = STAGES.includes(stage as Stage) ? stage as Stage : 'transcribing';
       view.edge = normalizePillEdge(edge);
       view.monitorScale = typeof scale === 'number' && scale >= 0.5 && scale <= 8 ? scale : null;
     },

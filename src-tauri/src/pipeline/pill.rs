@@ -87,6 +87,14 @@ impl PillSnapshot {
         self.message_revision = self.revision;
     }
 
+    fn swap_state(&mut self, from: &str, to: &str) -> bool {
+        let current = self.state == from;
+        if current {
+            self.set_state(to, None);
+        }
+        current
+    }
+
     fn set_stage(&mut self, stage: &str) {
         if !matches!(self.state.as_str(), "processing" | "loading_local_model") {
             return;
@@ -645,6 +653,7 @@ fn reveal_pill(
             if let Some(moved) = &moved {
                 pill_position::apply_pill_placement(pill, moved.placement);
             }
+            super::pill_pointer::forget_window();
             pill.show().ok();
             // GTK only has an input surface after show().
             apply_pill_hit_testing(pill, false);
@@ -729,7 +738,7 @@ fn place_linux_pill(app: &AppHandle, just_shown: bool) {
     if let Err(error) = hyprland::raise_window(&window.address) {
         log::warn!("Failed to raise Linux dictation pill: {error}");
     }
-    super::pill_pointer::note_window(&window.address, position, just_shown);
+    super::pill_pointer::note_window(&window.address, position);
 }
 
 #[cfg(target_os = "linux")]
@@ -866,9 +875,17 @@ pub(crate) fn native_test_pill(
     state: Option<&str>,
     message: Option<&str>,
     context: Option<&str>,
+    point: Option<[f64; 2]>,
 ) -> Result<serde_json::Value, String> {
     if !crate::is_dev_session() {
         return Err("Native pill tests require an isolated dev session".into());
+    }
+    // Stands in for the window being dictated into, to pick the monitor.
+    if let (Some([x, y]), Some(shared)) = (point, app.try_state::<SharedState>()) {
+        if let Ok(mut guard) = shared.lock() {
+            guard.target.display_point = Some(crate::core::window_geometry::DesktopPoint { x, y });
+            guard.pill_placement_stale = true;
+        }
     }
     if let Some(state) = state {
         if !matches!(
@@ -968,6 +985,29 @@ pub(crate) fn emit_pill_stage(app: &AppHandle, stage: &str) {
         return;
     }
     publish_to_pill(app, |snapshot| snapshot.set_stage(stage));
+}
+
+/// The dictation being worked on has to wait for a local model to load.
+pub(crate) fn pill_model_loading(app: &AppHandle) {
+    swap_working_state(app, "processing", "loading_local_model");
+}
+
+/// The model it waited for is in memory, so the work itself starts now.
+pub(crate) fn pill_model_ready(app: &AppHandle) {
+    swap_working_state(app, "loading_local_model", "processing");
+}
+
+/// Loading can end after the dictation was cancelled or replaced, so this never
+/// touches a pill that has moved on.
+fn swap_working_state(app: &AppHandle, from: &str, to: &str) {
+    if crate::is_dev_session() {
+        app.emit("verenu:pill-state", serde_json::json!({"state": to, "message": null}))
+            .ok();
+        return;
+    }
+    publish_to_pill(app, |snapshot| {
+        snapshot.swap_state(from, to);
+    });
 }
 
 pub(crate) fn emit_pill_context(app: &AppHandle, context: &str) {
@@ -1185,6 +1225,23 @@ mod context_replay_tests {
         let replay = snapshot.clone();
         assert_eq!(replay.state, "processing");
         assert_eq!(replay.context, snapshot.context);
+    }
+
+    #[test]
+    fn loading_keeps_the_stage_and_never_revives_a_finished_dictation() {
+        let mut snapshot = PillSnapshot::default();
+        snapshot.set_state("processing", None);
+        snapshot.set_stage("cleaning");
+        assert!(snapshot.swap_state("processing", "loading_local_model"));
+        assert_eq!(snapshot.stage, Some("cleaning"));
+        assert!(snapshot.swap_state("loading_local_model", "processing"));
+        assert_eq!((snapshot.state.as_str(), snapshot.stage), ("processing", Some("cleaning")));
+        for state in ["idle", "cancelled", "recording", "error"] {
+            snapshot.set_state(state, None);
+            let revision = snapshot.revision;
+            assert!(!snapshot.swap_state("loading_local_model", "processing"));
+            assert_eq!((snapshot.state.as_str(), snapshot.revision), (state, revision));
+        }
     }
 
     #[test]
