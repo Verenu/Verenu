@@ -31,12 +31,11 @@ interface SettingsSection {
 // Ids are stable: the tray, setup, and saved links open sections by id. Only labels and order change.
 const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: 'general',      label: 'General',            icon: 'sliders', group: 'Dictation' },
+  { id: 'models',       label: 'Models & providers', icon: 'command', group: 'Dictation' },
   { id: 'advanced',     label: 'Microphone & sound', icon: 'mic',     group: 'Dictation' },
   { id: 'text',         label: 'Text',               icon: 'type',    group: 'Dictation' },
   { id: 'subapps',      label: 'Sub-apps',           icon: 'apps',    group: 'Dictation', desktopOnly: true },
   { id: 'apps',         label: 'App Mappings',       icon: 'apps',    group: 'Dictation', legacyOnly: true },
-  { id: 'models',       label: 'Models',             icon: 'command', group: 'Speech and AI' },
-  { id: 'keys',         label: 'Providers',          icon: 'key',     group: 'Speech and AI' },
   { id: 'privacy',      label: 'Privacy',            icon: 'lock',    group: 'Your data' },
   { id: 'sync',         label: 'Sync',               icon: 'devices', group: 'Your data' },
   { id: 'integrations', label: 'Integrations',       icon: 'layers',  group: 'Your data' },
@@ -50,7 +49,12 @@ export const SETTINGS_SECTION_ORDER: readonly SettingsSectionId[] =
   SETTINGS_SECTIONS.map((s) => s.id);
 
 export function isSettingsSectionId(value: string): value is SettingsSectionId {
-  return (SETTINGS_SECTION_ORDER as readonly string[]).includes(value);
+  return value === 'keys' || (SETTINGS_SECTION_ORDER as readonly string[]).includes(value);
+}
+
+/** The page an id opens. Providers used to be its own page, and links to it now open Models & providers. */
+export function settingsPage(id: SettingsSectionId): SettingsSectionId {
+  return id === 'keys' ? 'models' : id;
 }
 
 interface SettingsSectionGroup {

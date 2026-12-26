@@ -9,6 +9,7 @@
   import Toggle from '../Toggle.svelte';
   import CompactSelect from '../CompactSelect.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import DictationProblems from './DictationProblems.svelte';
   import MicrophonePicker from './MicrophonePicker.svelte';
   import InfoTip from '../InfoTip.svelte';
   import { appStore } from '../../stores';
@@ -538,6 +539,7 @@
 <svelte:window onclick={handleWindowClick} />
 
 <h2 class="settings-h">General</h2>
+<DictationProblems />
 
 {#if isAndroid}
   <h3 class="settings-subhead first">Dictation pill</h3>

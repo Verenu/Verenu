@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SETTINGS_SECTION_ORDER, visibleSettingsSections } from './settingsSections';
+import { isSettingsSectionId, SETTINGS_SECTION_ORDER, settingsPage, visibleSettingsSections } from './settingsSections';
 
 const ids = (opts: Parameters<typeof visibleSettingsSections>[0]) =>
   visibleSettingsSections(opts).flatMap((group) => group.items).map((item) => item.id);
@@ -9,14 +9,16 @@ describe('settings navigation', () => {
     expect(ids({ isMac: false, devMode: false })).toContain('sync');
   });
 
-  it('puts General, Microphone & sound, and Text first', () => {
+  it('puts what most people need first', () => {
     const dictation = visibleSettingsSections({ isMac: false, devMode: false }).find((group) => group.group === 'Dictation');
-    expect(dictation?.items.map((item) => item.id).slice(0, 3)).toEqual(['general', 'advanced', 'text']);
+    expect(dictation?.items.map((item) => item.id).slice(0, 4)).toEqual(['general', 'models', 'advanced', 'text']);
   });
 
-  it('keeps Providers right after Models', () => {
-    const order = ids({ isMac: true, devMode: true, legacyMode: true });
-    expect(order.indexOf('keys')).toBe(order.indexOf('models') + 1);
+  it('opens Models & providers for links to the old Providers page', () => {
+    expect(ids({ isMac: true, devMode: true, legacyMode: true })).not.toContain('keys');
+    expect(isSettingsSectionId('keys')).toBe(true);
+    expect(settingsPage('keys')).toBe('models');
+    expect(settingsPage('text')).toBe('text');
   });
 
   it('keeps Appearance and About in the App group', () => {

@@ -499,6 +499,7 @@
 
 {#if confirmRetention}
   <ConfirmDialog
+    id="retention-confirm"
     danger
     title="Delete older history?"
     body={`${confirmRetention.count} dictation${confirmRetention.count === 1 ? ' is' : 's are'} older than this limit and will be deleted. This cannot be undone.`}

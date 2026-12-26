@@ -4,13 +4,14 @@ import { loadReadinessInput } from './readinessInput';
 import { appStore } from './stores.svelte';
 import { listen } from './tauri';
 
-const health = $state<{ input: ReadinessInput | null; failure: DictationFailure | null }>({ input: null, failure: null });
+/** What the last check read, and why the last dictation failed. Change it only through this module. */
+export const dictationHealth = $state<{ input: ReadinessInput | null; failure: DictationFailure | null; checked: boolean }>({ input: null, failure: null, checked: false });
 let sequence = 0;
 
 export function currentProblems(): DictationProblem[] {
-  if (!health.input) return [];
-  return dictationProblems({ ...health.input, isOnline: appStore.isOnline }, {
-    failure: health.failure,
+  if (!dictationHealth.input) return [];
+  return dictationProblems({ ...dictationHealth.input, isOnline: appStore.isOnline }, {
+    failure: dictationHealth.failure,
     outages: appStore.providerStatusAlerts,
   });
 }
@@ -19,10 +20,11 @@ export async function refreshDictationHealth(): Promise<void> {
   const current = ++sequence;
   try {
     const input = await loadReadinessInput(appStore.isOnline);
-    if (current === sequence) health.input = input;
+    if (current === sequence) dictationHealth.input = input;
   } catch (error) {
     console.warn('read dictation readiness failed', error);
   }
+  if (current === sequence) dictationHealth.checked = true;
 }
 
 /** Remembers why dictation failed, so Settings can still explain it after the message has gone. */
@@ -36,11 +38,11 @@ export function startDictationFailureTracking(): () => void {
     last = { failure: failureFromError(event.payload ?? ''), at: Date.now() };
   }));
   track(listen('verenu:pipeline-failed', () => {
-    if (last && Date.now() - last.at < 5000) health.failure = last.failure;
+    if (last && Date.now() - last.at < 5000) dictationHealth.failure = last.failure;
     last = null;
   }));
-  track(listen('verenu:transcribed', () => { health.failure = null; }));
-  const clear = () => { health.failure = null; };
+  track(listen('verenu:transcribed', () => { dictationHealth.failure = null; }));
+  const clear = () => { dictationHealth.failure = null; };
   // A new key or another model removes the cause. The next dictation says whether it helped.
   window.addEventListener('verenu:api-key-saved', clear);
   window.addEventListener('verenu:api-key-deleted', clear);

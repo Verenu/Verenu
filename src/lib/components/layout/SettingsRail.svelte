@@ -1,9 +1,10 @@
 <script lang="ts">
   import { appStore } from '../../stores';
+  import { currentProblems } from '../../dictationHealthStore.svelte';
   import { icons } from '../../icons';
   import { isMac, isWindows } from '../../platform';
   import { MOTION_MS, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx } from '../../motion';
-  import { visibleSettingsSections, type SettingsSectionId } from '../../settingsSections';
+  import { settingsPage, visibleSettingsSections, type SettingsSectionId } from '../../settingsSections';
   import {
     formerNameFor,
     requestSettingsSearchNavigation,
@@ -16,6 +17,10 @@
   const settingsGroups = $derived(
     visibleSettingsSections({ isMac, devMode: appStore.devModeEnabled, legacyMode: appStore.legacyFeaturesEnabled })
   );
+
+  const page = $derived(settingsPage(appStore.settingsSection));
+
+  const problem = $derived(currentProblems()[0]?.level ?? null);
 
   type RailEntry =
     | { kind: 'label'; key: string; label: string }
@@ -74,7 +79,7 @@
   }
 
   function goToSection(id: SettingsSectionId) {
-    if (id === appStore.settingsSection) return;
+    if (id === page) return;
     appStore.settingsAnimDir = directionFromOrder(
       appStore.settingsSection,
       id,
@@ -196,12 +201,15 @@
             <button
               type="button"
               class="settings-nav-item"
-              class:active={appStore.settingsSection === entry.id}
+              class:active={page === entry.id}
               data-debug-id={`settings.${entry.id}`}
               onclick={() => goToSection(entry.id)}
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={appStore.settingsSection === entry.id ? '2.2' : '1.6'} stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={page === entry.id ? '2.2' : '1.6'} stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
               <span>{entry.label}</span>
+              {#if entry.id === 'models' && problem}
+                <span class="ui-dot rail-dot" class:ui-dot--bad={problem === 'blocked'} class:ui-dot--warn={problem === 'warning'} role="img" aria-label={problem === 'blocked' ? 'Dictation is not working' : 'Needs a look'}></span>
+              {/if}
             </button>
           {/if}
         {/each}
@@ -435,6 +443,8 @@
     outline: 2px solid var(--accent);
     outline-offset: -2px;
   }
+
+  .rail-dot { margin-left: auto; margin-right: 6px; }
 
   .settings-nav-item.active {
     color: var(--ink);

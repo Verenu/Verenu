@@ -155,7 +155,7 @@ export async function getHardware(): Promise<Hardware> {
 const OS_HEADROOM_MB = 3000;
 const RAM_FACTOR = 1.3;
 
-function ramNeededMb(sizesMb: number[]): number {
+export function ramNeededMb(sizesMb: number[]): number {
   const total = sizesMb.reduce((sum, size) => sum + size, 0);
   return Math.round(total * RAM_FACTOR) + OS_HEADROOM_MB;
 }

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { appStore } from '../stores';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { listen } from '../tauri';
   import { fade } from 'svelte/transition';
   import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, modalBackdrop, motionMs, motionPx, pageSwap, reducedMotionEnabled } from '../motion';
-  import { isSettingsSectionId, visibleSettingsSections } from '../settingsSections';
+  import { isSettingsSectionId, settingsPage, visibleSettingsSections, type SettingsSectionId } from '../settingsSections';
   import { icons } from '../icons';
   import { scrollEdges, type ScrollEdgeCallback } from '../scrollFade';
   import { clearSettingsSearchNavigation, requestSettingsSearchNavigation, searchSettings, settingsSearchNavigation, type SettingsSearchEntry } from '../settingsSearch.svelte';
@@ -12,6 +12,7 @@
   import Callout from '../components/Callout.svelte';
   import DeferredView from '../components/DeferredView.svelte';
   import { lazyComponent } from '../lazyComponent.svelte';
+  import { currentProblems, watchDictationHealth } from '../dictationHealthStore.svelte';
   import { navigation } from '../navigation.svelte';
   import AboutSection from '../components/settings/AboutSection.svelte';
   import { isAndroid, isMac } from '../platform';
@@ -21,7 +22,6 @@
     appearance: lazyComponent(() => import('../components/settings/AppearanceSection.svelte')),
     text: lazyComponent(() => import('../components/settings/TextSection.svelte')),
     apps: lazyComponent(() => import('../components/settings/AppMappingsSection.svelte')),
-    keys: lazyComponent(() => import('../components/settings/ApiKeysSection.svelte')),
     models: lazyComponent(() => import('../components/settings/ModelsSection.svelte')),
     privacy: lazyComponent(() => import('../components/settings/PrivacySection.svelte')),
     integrations: lazyComponent(() => import('../components/settings/IntegrationsSection.svelte')),
@@ -39,8 +39,9 @@
   let externalSettingsChange = $state(false);
   let settingsReload = $state(0);
 
+  type Page = Exclude<SettingsSectionId, 'keys'>;
   const sectionNavigation = navigation(
-    () => appStore.settingsSection,
+    () => settingsPage(appStore.settingsSection) as Page,
     (next) => !appStore.settingsOpen || next === 'about' ? null : sections[next],
   );
   const section = $derived(sectionNavigation.current);
@@ -123,6 +124,12 @@
       void unlistenPromise.then((unlisten) => unlisten());
     };
   });
+
+  $effect(() => {
+    if (appStore.settingsOpen) return untrack(watchDictationHealth);
+  });
+  /** The page that explains a problem carries a dot, so it is findable from any other page. */
+  const dictationProblem = $derived(currentProblems()[0]?.level ?? null);
 
   function close() { externalSettingsChange = false; appStore.settingsOpen = false; }
 
@@ -382,6 +389,9 @@
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
                   </span>
                   <span class="m-list-label">{entry.label}</span>
+                  {#if entry.id === 'models' && dictationProblem}
+                    <span class="ui-dot" class:ui-dot--bad={dictationProblem === 'blocked'} class:ui-dot--warn={dictationProblem === 'warning'} role="img" aria-label={dictationProblem === 'blocked' ? 'Dictation is not working' : 'Needs a look'}></span>
+                  {/if}
                   <svg class="m-list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
                 </button>
               {/each}
