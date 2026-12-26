@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-const PROVIDER_STATUS_URL: &str = "https://api.verenu.com/v1/provider-status";
-const GLOBAL_MESSAGE_URL: &str = "https://api.verenu.com/v1/global-message";
-const HEALTH_URL: &str = "https://api.verenu.com/v1/health";
+use super::verenu;
+
+const PROVIDER_STATUS_PATH: &str = "/v1/provider-status";
+const GLOBAL_MESSAGE_PATH: &str = "/v1/global-message";
+const HEALTH_PATH: &str = "/v1/health";
 
 const STATUS_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -101,8 +103,9 @@ pub async fn fetch_relevant_alerts(
     selected_providers: &[String],
 ) -> anyhow::Result<Vec<ProviderStatusAlert>> {
     let _consent = crate::legal_consent::verenu_permit().await?;
+    let Some(url) = verenu::url(PROVIDER_STATUS_PATH) else { return Ok(Vec::new()); };
     let response: ProviderStatusResponse = super::client::get()
-        .get(PROVIDER_STATUS_URL)
+        .get(url)
         .header("User-Agent", "verenu")
         .timeout(STATUS_REQUEST_TIMEOUT)
         .send()
@@ -116,8 +119,11 @@ pub async fn fetch_relevant_alerts(
 
 pub async fn fetch_raw() -> anyhow::Result<serde_json::Value> {
     let _consent = crate::legal_consent::verenu_permit().await?;
+    let Some(url) = verenu::url(PROVIDER_STATUS_PATH) else {
+        return Ok(serde_json::json!({ "note": "Test or dev build. Nothing was fetched." }));
+    };
     Ok(super::client::get()
-        .get(PROVIDER_STATUS_URL)
+        .get(url)
         .header("User-Agent", "verenu")
         .timeout(STATUS_REQUEST_TIMEOUT)
         .send()
@@ -129,8 +135,9 @@ pub async fn fetch_raw() -> anyhow::Result<serde_json::Value> {
 
 pub async fn fetch_global_message() -> anyhow::Result<Option<GlobalMessage>> {
     let _consent = crate::legal_consent::verenu_permit().await?;
+    let Some(url) = verenu::url(GLOBAL_MESSAGE_PATH) else { return Ok(None); };
     let response: GlobalMessageResponse = super::client::get()
-        .get(GLOBAL_MESSAGE_URL)
+        .get(url)
         .header("User-Agent", "verenu")
         .timeout(STATUS_REQUEST_TIMEOUT)
         .send()
@@ -147,9 +154,10 @@ pub async fn fetch_global_message() -> anyhow::Result<Option<GlobalMessage>> {
 
 pub async fn check_health() -> bool {
     let Ok(_consent) = crate::legal_consent::verenu_permit().await else { return false; };
+    let Some(url) = verenu::url(HEALTH_PATH) else { return false; };
     matches!(
         super::client::get()
-            .get(HEALTH_URL)
+            .get(url)
             .header("User-Agent", "verenu")
             .timeout(STATUS_REQUEST_TIMEOUT)
             .send()

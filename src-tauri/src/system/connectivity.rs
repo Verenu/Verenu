@@ -116,12 +116,13 @@ pub async fn confirm_offline(verenu_checks_enabled: bool) -> bool {
     if recently_confirmed_offline() {
         return true;
     }
-    if verenu_checks_enabled
-        && crate::legal_consent::require_consent().is_ok()
-        && probe("https://api.verenu.com/v1/health", PROBE_TIMEOUT).await
-    {
-        note_online();
-        return false;
+    if verenu_checks_enabled && crate::legal_consent::require_consent().is_ok() {
+        if let Some(url) = crate::api::verenu::url("/v1/health") {
+            if probe(&url, PROBE_TIMEOUT).await {
+                note_online();
+                return false;
+            }
+        }
     }
     let offline = !probe("https://www.google.com", PROBE_TIMEOUT).await;
     OFFLINE_CONFIRMED_AT.store(if offline { now_ms() } else { 0 }, Ordering::Relaxed);

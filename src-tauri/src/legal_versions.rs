@@ -10,7 +10,6 @@ use crate::legal_consent::{ACCEPTED_PRIVACY, ACCEPTED_TERMS, PRIVACY_VERSION, TE
 use std::sync::RwLock;
 use std::time::Duration;
 
-const VERSIONS_URL: &str = "https://api.verenu.com/v1/legal/versions";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RESPONSE_BYTES: usize = 4 * 1024;
 /// Versions are publication dates. One further ahead than this is a mistake, not a new document.
@@ -118,7 +117,7 @@ fn evaluate(body: &[u8], required: &Versions, today: chrono::NaiveDate) -> Check
 /// The address to ask, or `None` when this process must not contact the live service.
 pub(crate) fn endpoint() -> Option<String> {
     if !crate::is_dev_session() {
-        return Some(VERSIONS_URL.into());
+        return crate::api::verenu::url("/v1/legal/versions");
     }
     // Browser dev sessions only reach a local stand-in for the service.
     std::env::var("VERENU_DEV_LEGAL_VERSIONS_URL")
