@@ -77,6 +77,8 @@ test('the archive records exactly what cleanup was sent, failures, and audio onl
     assert.equal(first.cleanup_calls[0].input_tokens, 321);
     assert.equal(first.raw_transcript, 'um send the synthetic report on Tuesday');
     assert.equal(first.output, 'Send the synthetic report on Tuesday.');
+    assert.equal(first.provider_transcript, 'um send the synthetic report on Tuesday');
+    assert.equal(first.inserted_text, 'Send the synthetic report on Tuesday.');
     assert.equal(first.outcome, 'delivered');
     assert.equal(first.app.process, 'synthetic-archive');
     assert.equal(first.prompt_inputs.intensity, 'light');

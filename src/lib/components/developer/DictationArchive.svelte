@@ -84,9 +84,9 @@
     <div>
       <div class="label">Keep every dictation</div>
       <div class="desc">
-        Records the transcript, the exact cleanup prompt and messages, model, settings, app, output, timings, and errors, including dictations that fail or are cancelled.
+        Records the transcript, the exact cleanup prompt and messages, model, settings, app, output, timings, and errors, including dictations that fail or are cancelled while processing.
         <strong>It ignores History retention{retention === 'Forever' ? '' : ` (${retention})`}: records stay until you delete them.</strong>
-        They stay on this device and are left out of sync, backups, analytics, and diagnostics. API keys are never recorded.
+        They stay on this device and are left out of sync, backups, analytics, and diagnostics. API keys are never recorded. Backups you make of the whole computer can still copy them.
       </div>
     </div>
     <Toggle checked={enabled} onchange={(value) => void setEnabled(value)} disabled={!!busy} label="Keep every dictation" />

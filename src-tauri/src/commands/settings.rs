@@ -1128,6 +1128,11 @@ async fn save_setting_inner(
     };
     let credential_app = app.clone();
     let key_clone = key.clone();
+    let archive_text_off = (value == false).then_some(key.as_str()).and_then(|key| match key {
+        store::DICTATION_ARCHIVE_ENABLED => Some(true),
+        store::DICTATION_ARCHIVE_AUDIO_ENABLED => Some(false),
+        _ => None,
+    });
     let local_downloads_setting = (key == store::LOCAL_MODEL_DOWNLOADS_ENABLED)
         .then(|| value.as_bool().unwrap_or(true));
     let save_result = run_blocking("save_setting", move || {
@@ -1210,6 +1215,9 @@ async fn save_setting_inner(
     })
     .await;
     save_result?;
+    if let Some(text) = archive_text_off {
+        crate::data::archive::stop_pending(&crate::data::archive::root(), text);
+    }
     if let Some(allowed) = local_downloads_setting {
         crate::legal_consent::set_local_downloads_allowed(allowed);
     }

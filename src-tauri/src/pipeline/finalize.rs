@@ -342,6 +342,13 @@ pub(super) async fn finalize_pipeline_completion(
         injection_elapsed.as_millis()
     );
     let injected_text = injected.text;
+    if let Some(telemetry) = ctx.telemetry {
+        // Contextual formatting can change the first letter and spacing on the way in.
+        telemetry.archive(|draft| {
+            let inserted = injected.case_decision != "inject_failed" && ctx.clipboard_plan.is_none();
+            draft.set("inserted_text", serde_json::json!(inserted.then_some(&injected_text)));
+        });
+    }
     let history_log = if let Some(telemetry) = ctx.telemetry {
         match injected.case_decision {
             "inject_failed" => telemetry.failed(FailureCategory::InsertionFailed),

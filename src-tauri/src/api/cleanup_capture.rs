@@ -5,7 +5,6 @@
 use serde_json::{json, Value};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 pub(crate) type Calls = Arc<Mutex<Vec<Value>>>;
 
@@ -29,46 +28,61 @@ where
     let Ok(calls) = CURRENT.try_with(Arc::clone) else {
         return future.await;
     };
-    let index = {
-        let mut calls = calls.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        calls.push(json!({
-            "provider": provider,
-            "model": model,
-            "purpose": purpose,
-            "request": null,
-            "output": null,
-            "error": "The attempt was abandoned before it finished (timeout or cancel).",
-        }));
-        calls.len() - 1
-    };
-    let _timer = Timer { calls: calls.clone(), index, started: Instant::now() };
+    calls.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(json!({
+        "provider": provider,
+        "model": model,
+        "purpose": purpose,
+        "request": null,
+        "output": null,
+        "error": ABANDONED,
+        "started_ms": now_ms(),
+    }));
+    let _timer = Timer;
     let result = future.await;
-    let mut calls = calls.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    match &result {
+    // The last call is this attempt, or its own retry: a dictation runs one at a time.
+    update_last(|call| match &result {
         Ok(output) => {
-            calls[index]["output"] = json!(output);
-            calls[index]["error"] = Value::Null;
+            call["output"] = json!(output);
+            call["error"] = Value::Null;
         }
-        Err(error) => {
-            calls[index]["error"] = json!(crate::system::logger::redact_message(&error.to_string()));
-        }
-    }
-    drop(calls);
+        Err(error) => call["error"] = json!(crate::system::logger::redact_message(&error.to_string())),
+    });
     result
 }
 
-struct Timer {
-    calls: Calls,
-    index: usize,
-    started: Instant,
+const ABANDONED: &str = "The attempt was abandoned before it finished (timeout or cancel).";
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
+
+fn stop_clock(call: &mut Value) {
+    call["duration_ms"] = json!((now_ms() - call["started_ms"].as_i64().unwrap_or_default()).max(0));
+}
+
+struct Timer;
 
 impl Drop for Timer {
     fn drop(&mut self) {
-        if let Ok(mut calls) = self.calls.lock() {
-            calls[self.index]["duration_ms"] = json!(self.started.elapsed().as_millis() as u64);
-        }
+        update_last(stop_clock);
     }
+}
+
+/// Closes the current call because its reply was rejected, and opens one for sending the
+/// same request again inside the same attempt.
+pub(crate) fn resend(rejected_output: Option<&str>, reason: &str) {
+    let _ = CURRENT.try_with(|calls| {
+        if let Ok(mut calls) = calls.lock() {
+            let Some(rejected) = calls.last_mut() else { return };
+            let mut next = rejected.clone();
+            rejected["output"] = json!(rejected_output);
+            rejected["error"] = json!(format!("Rejected: {reason}"));
+            stop_clock(rejected);
+            next["purpose"] = json!("resend_after_rejection");
+            next["started_ms"] = json!(now_ms());
+            calls.push(next);
+        }
+    });
 }
 
 fn update_last(update: impl FnOnce(&mut Value)) {
@@ -124,6 +138,22 @@ mod tests {
         assert_eq!(calls[2]["output"], "Done.");
         assert_eq!(calls[2]["error"], Value::Null);
         assert_eq!(calls[2]["input_tokens"], 12);
+    }
+
+    #[tokio::test]
+    async fn a_resend_inside_one_attempt_is_a_second_call() {
+        let calls: Calls = Default::default();
+        scope(Some(calls.clone()), attempt("local", "small", "cleanup", async {
+            request(|| json!({"messages": ["same"]}));
+            resend(Some("Cut o"), "looks truncated");
+            Ok("Cut off no more.".into())
+        })).await.unwrap();
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!((&calls[0]["output"], &calls[0]["error"]), (&json!("Cut o"), &json!("Rejected: looks truncated")));
+        assert_eq!((&calls[1]["output"], &calls[1]["error"]), (&json!("Cut off no more."), &Value::Null));
+        assert_eq!(calls[0]["request"], calls[1]["request"]);
+        assert!(calls.iter().all(|call| call["duration_ms"].is_u64()));
     }
 
     #[tokio::test]
