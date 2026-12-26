@@ -4,6 +4,7 @@ use crate::{
     app_access::{self, AppAccess, Digest as TokenDigest, NewGrant, DICTATION, SCOPES},
     commands,
     data::{db, store},
+    native_host,
 };
 use axum::{
     extract::{DefaultBodyLimit, Query, Request as HttpRequest, State},
@@ -13,7 +14,6 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -89,7 +89,7 @@ struct Identity {
 
 impl Identity {
     fn new() -> Self {
-        Self { instance: uuid::Uuid::new_v4().to_string(), secret: hex(&rand::random::<[u8; 32]>()) }
+        Self { instance: uuid::Uuid::new_v4().to_string(), secret: native_host::hex(&rand::random::<[u8; 32]>()) }
     }
 
     /// Shows that this server can read the descriptor. `None` for a malformed nonce.
@@ -97,14 +97,8 @@ impl Identity {
         if !(16..=64).contains(&nonce.len()) || !nonce.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return None;
         }
-        let mut mac = Hmac::<Sha256>::new_from_slice(self.secret.as_bytes()).ok()?;
-        mac.update(nonce.as_bytes());
-        Some(hex(&mac.finalize().into_bytes()))
+        Some(native_host::server_proof(&self.secret, nonce))
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn publish_discovery(port: u16, identity: &Identity) -> anyhow::Result<()> {
@@ -119,7 +113,7 @@ fn publish_discovery(port: u16, identity: &Identity) -> anyhow::Result<()> {
         let directory = path
             .parent()
             .ok_or_else(|| anyhow::anyhow!("Missing agent directory"))?;
-        crate::native_host::check_private_directory(directory)?;
+        native_host::check_private_directory(directory)?;
         anyhow::ensure!(
             !std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()),
             "Agent descriptor cannot be a symbolic link"

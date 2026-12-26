@@ -1,10 +1,11 @@
 //! Chrome native messaging host: a fixed relay from the Verenu extension to the
 //! loopback API of the running app. Only frames may reach stdout, and tokens
 //! must never appear in replies, errors, stderr or argv.
+use hmac::{Hmac, Mac};
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::{
     collections::HashMap,
     ffi::OsStr,
@@ -331,25 +332,13 @@ struct Connection {
 /// Lowercase hex HMAC-SHA256 of the nonce. The key is the secret as written in
 /// `agent-session.json`, which only this user's processes can read.
 pub fn server_proof(secret: &str, nonce: &str) -> String {
-    const BLOCK: usize = 64;
-    let mut key = [0; BLOCK];
-    if secret.len() > BLOCK {
-        key[..32].copy_from_slice(&Sha256::digest(secret));
-    } else {
-        key[..secret.len()].copy_from_slice(secret.as_bytes());
-    }
-    let inner = Sha256::new().chain_update(key.map(|byte| byte ^ 0x36)).chain_update(nonce).finalize();
-    hex(&Sha256::new().chain_update(key.map(|byte| byte ^ 0x5c)).chain_update(inner).finalize())
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes any key length");
+    mac.update(nonce.as_bytes());
+    hex(&mac.finalize().into_bytes())
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// Takes the same time wherever the first difference is.
-fn same_proof(expected: &str, given: &str) -> bool {
-    expected.len() == given.len()
-        && std::hint::black_box(expected.bytes().zip(given.bytes()).fold(0, |all, (a, b)| all | (a ^ b))) == 0
 }
 
 /// Connects to the app and checks its proof. The port and instance are public,
@@ -374,7 +363,8 @@ fn connect(data: &Path) -> io::Result<Connection> {
     let request = format!("GET /v1/status?nonce={nonce}");
     let (status, body) = connection.exchange(&request, None, b"", Duration::from_secs(2))?;
     let reply: Value = serde_json::from_slice(&body).map_err(|_| unusable())?;
-    let proven = reply["proof"].as_str().is_some_and(|proof| same_proof(&server_proof(&descriptor.secret, &nonce), proof));
+    // A server gets one guess per nonce, so comparing in constant time would add nothing.
+    let proven = reply["proof"] == server_proof(&descriptor.secret, &nonce).as_str();
     if status != 200 || reply["instance"] != descriptor.instance.as_str() || !proven {
         return Err(unusable());
     }
