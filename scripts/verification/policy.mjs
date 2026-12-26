@@ -71,9 +71,14 @@ export function nextSteps(issues, platform) {
   const scoped = issues.filter((issue) => issue.platform);
   // Without any native record, the general gap only repeats the per-platform ones.
   const gaps = issues.filter((issue) => !(scoped.length && issue.missing && issue.category === 'native-integration'));
-  const unchecked = new Set(gaps.filter((issue) => issue.missing || issue.platform === platform).map((issue) => issue.category));
+  const unchecked = new Set(gaps.filter((issue) => issue.missing).map((issue) => issue.category));
   if (unchecked.delete('inspection')) steps.push('Record inspection: look at the changed UI, then supply an inspection record with --evidence. See docs/AGENT_VERIFICATION.md');
   if (unchecked.size) steps.push(`Record ${[...unchecked].join(', ')}: run verify:task without --inspect-only, or supply their records with --evidence`);
+  const here = scoped.filter((issue) => issue.platform === platform).map((issue) => issue.scope);
+  if (here.length) steps.push(`Record ${platform} ${here.join(', ')}: test it on this machine, then supply a native-integration record with --evidence. The automatic fixture covers only focused text`);
+  for (const { category, reason } of gaps.filter((issue) => !issue.missing && !issue.platform && issue.category !== 'acceptance')) {
+    steps.push(`Resolve ${category}: ${reason}. Rerun it without --inspect-only, or supply its complete current records with --evidence`);
+  }
   for (const issue of gaps.filter((issue) => issue.criterion)) steps.push(issue.recorded
     ? `Resolve the failed, flaky, or stale outcome recorded for ${issue.criterion}. A new passing outcome does not replace it`
     : `Record ${issue.criterion}: if it passed, --observed "${issue.criterion}=WHAT YOU SAW" --artifact PATH`);

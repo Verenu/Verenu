@@ -105,8 +105,13 @@ test('a missing native check does not hide that only other platforms are left', 
   const both = evaluate(['native-integration', 'inspection'], [], identity, [], [{ platform: 'win32', scope: 'shortcuts' }, { platform: 'linux', scope: 'shortcuts' }]);
   const steps = nextSteps(both.issues, 'linux');
   assert.match(steps[0], /^Record inspection: look/);
-  assert.match(steps[1], /^Record native-integration: run/);
+  assert.match(steps[1], /^Record linux shortcuts: test it on this machine.*--evidence/);
   assert.doesNotMatch(steps[2], /ready for review/);
+});
+
+test('evidence that is present but unusable gets a next step', () => {
+  const { issues } = evaluate(['session'], [{ ...passed, status: 'incomplete', reason: 'Session partition coverage is missing or duplicated' }], identity);
+  assert.match(nextSteps(issues, 'linux').join('\n'), /^Resolve session: Session partition coverage.*complete current records/);
 });
 
 test('observed outcomes become acceptance evidence bound to current source', () => {

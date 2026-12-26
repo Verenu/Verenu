@@ -33,8 +33,9 @@ Read `docs/AGENT_VERIFICATION.md` for report formats and commands.
    error before the check exercised its target, correct it and rerun; record
    both attempts and the evidence for the diagnosis. Rerun affected checks
    after further edits.
-8. Record observed outcomes with `--observed "ID=OUTCOME" --artifact PATH`
-   instead of writing evidence JSON by hand.
+8. Record criteria that passed with `--observed "ID=OUTCOME" --artifact PATH`
+   instead of writing evidence JSON by hand. It always records a pass. Record a
+   failure through `--evidence` with `"status": "failed"`.
 
 Only call work verified when the report says `verified` and acceptance outcomes
 have evidence. If a required platform, credential, or fixture is unavailable,
