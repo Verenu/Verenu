@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtemp, writeFile, rm, symlink, chmod, mkdir, copyFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,6 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { connect, invoke } from '../../Agent-Skills/verenu-control/scripts/verenu-agent.mjs';
 
+const secret = 'ab'.repeat(32);
 const instance = '80e46383-dfaf-4be9-8761-0b60477c9300';
 
 async function fixture(t, { restartDuringAuthorization = false, statusDelay = 0 } = {}) {
@@ -17,9 +19,11 @@ async function fixture(t, { restartDuringAuthorization = false, statusDelay = 0 
   let approved = false;
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/v1/status') {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/v1/status') {
       if (statusDelay) await new Promise((resolve) => setTimeout(resolve, statusDelay));
-      return res.end(JSON.stringify({ version: 1, instance: currentInstance }));
+      const nonce = url.searchParams.get('nonce');
+      return res.end(JSON.stringify({ version: 1, instance: currentInstance, ...(nonce && { proof: createHmac('sha256', secret).update(nonce).digest('hex') }) }));
     }
     if (req.url === '/v1/authorize') {
       let body = '';
@@ -46,6 +50,17 @@ test('long-term grants discover the new session after restart', { skip: process.
   f.restart();
   await writeFile(f.sessionFile, JSON.stringify({ version: 1, port: f.port, instance: '90e46383-dfaf-4be9-8761-0b60477c9300' }), { mode: 0o600 });
   assert.deepEqual(await invoke('describe', {}, f.env), { ok: true });
+});
+
+test('long-term grants stay away from a server that knows the instance but not the secret', { skip: process.platform === 'win32' }, async (t) => {
+  const f = await fixture(t);
+  const session = (value) => writeFile(f.sessionFile, JSON.stringify({ version: 1, port: f.port, instance, secret: value }), { mode: 0o600 });
+  await session(secret);
+  await connect(f.env, { persistent: true });
+  f.approve();
+  assert.deepEqual(await invoke('describe', {}, f.env), { ok: true });
+  await session('cd'.repeat(32));
+  await assert.rejects(invoke('describe', {}, f.env), /No running Verenu/);
 });
 
 test('discovery tolerates a slow local app', { skip: process.platform === 'win32' }, async (t) => {

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 
 const skillRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const harnesses = [
@@ -114,9 +114,13 @@ async function resolveSession(env) {
     const session = await readDescriptor(filename);
     if (!session) continue;
     try {
-      const response = await fetch(`http://127.0.0.1:${session.port}/v1/status`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+      // Any program can read the instance and take the port after Verenu exits. Only Verenu
+      // knows the secret. Verenu versions that do not write one can only be checked by instance.
+      const nonce = randomBytes(32).toString('hex');
+      const response = await fetch(`http://127.0.0.1:${session.port}/v1/status${session.secret ? `?nonce=${nonce}` : ''}`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
       const status = await response.json();
-      if (response.ok && status.version === 1 && status.instance === session.instance) live.push({ ...session, profile: await fs.realpath(path.dirname(filename)) });
+      const proven = !session.secret || status.proof === createHmac('sha256', session.secret).update(nonce).digest('hex');
+      if (response.ok && proven && status.version === 1 && status.instance === session.instance) live.push({ ...session, profile: await fs.realpath(path.dirname(filename)) });
     } catch { /* A stale descriptor is not a running profile. */ }
   }
   if (live.length > 1) throw new Error('More than one Verenu profile is running. Specify VERENU_APP_DATA_DIR_OVERRIDE before connecting.');
