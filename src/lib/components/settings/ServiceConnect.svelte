@@ -13,18 +13,16 @@
     provider,
     replacing = false,
     submitLabel = 'Save key',
-    useAfterSaving = false,
     autofocus = false,
-    onsaved,
+    onconnect,
     oncancel,
   }: {
     provider: BuiltinProvider;
     replacing?: boolean;
     submitLabel?: string;
-    /** What the button promised when it was pressed. Saving changes the page, so it cannot be worked out afterwards. */
-    useAfterSaving?: boolean;
     autofocus?: boolean;
-    onsaved: (notice: string, use: boolean) => void;
+    /** Called when a key is submitted. What it returns runs once the key is saved, because saving changes the page. */
+    onconnect: () => (notice: string) => void;
     oncancel?: () => void;
   } = $props();
 
@@ -49,12 +47,12 @@
     if (busy || !key.trim()) return;
     busy = true;
     error = '';
-    const use = useAfterSaving;
+    const saved = onconnect();
     const result = await saveProviderKey(provider.id, key);
     busy = false;
     if (result.error) { error = result.error; input?.focus({ preventScroll: true }); return; }
     key = '';
-    onsaved(result.notice ?? '', use);
+    saved(result.notice ?? '');
   }
 
   function focusWhenAsked(node: HTMLInputElement) {

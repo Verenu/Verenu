@@ -307,6 +307,7 @@
   /** What is really saved. Clicks can come faster than saving, so writes take turns and each one saves the newest choice. */
   let savedSound: { volume: number; pauses: boolean } | null = null;
   let soundSaves = Promise.resolve();
+  let soundVersion = 0;
 
   function chooseOtherSound(choice: OtherSound) {
     const next = otherSoundSettings(choice, { volume: soundVolume, pauses: pauseMediaDuringDictation }, lastLowered);
@@ -324,6 +325,7 @@
     savedSound ??= { volume: soundVolume, pauses: pauseMediaDuringDictation };
     duckSettingError = false;
     showOtherSound(next);
+    const version = ++soundVersion;
     soundSaves = soundSaves.then(async () => {
       const wanted = { volume: soundVolume, pauses: pauseMediaDuringDictation };
       try {
@@ -337,9 +339,11 @@
           savedSound!.pauses = wanted.pauses;
         }
       } catch (err) {
+        console.error('Saving the sound choice failed:', err);
+        // A newer choice is waiting its turn and is what gets saved next.
+        if (version !== soundVersion) return;
         showOtherSound(savedSound!);
         duckSettingError = true;
-        console.error('Saving the sound choice failed:', err);
       }
     });
   }

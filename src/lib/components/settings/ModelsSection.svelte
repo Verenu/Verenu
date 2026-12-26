@@ -129,10 +129,10 @@
 
   /** Adds an on-device pair to the end of both chains, so dictation keeps working without internet. */
   function useOfflineFallback(preset: Preset) {
-    if (preset.target) applyPreset({ ...preset, id: `fallback-${preset.id}`, offline: false, target: withOfflineBackup(preset.target) });
+    if (preset.target) applyPreset({ ...preset, id: `fallback-${preset.id}`, offline: false, target: preset.target });
   }
 
-  /** What is chosen now, plus the on-device pair. Worked out again after a download, so choices made meanwhile stay. */
+  /** What is chosen now, plus the on-device pair. Worked out only once the files are here, so choices made during the download stay. */
   function withOfflineBackup(target: PresetTarget): PresetTarget {
     return {
       ...target,
@@ -152,7 +152,7 @@
     try {
       const result = await invoke<{ initial_ms: number; warm_ms: number; cleanup_ms: number | null; initially_loaded: boolean }>('benchmark_local_models', {
         speechModel: preset.target.transcriptionDefaultModel.slice('local/'.length),
-        cleanupModel: preset.target.cleanupDefaultModel?.slice('local/'.length) ?? null,
+        cleanupModel: preset.target.cleanupEnabled ? preset.target.cleanupDefaultModel?.slice('local/'.length) ?? null : null,
       });
       const text = `${result.initially_loaded ? 'First run' : 'Load and first run'}: ${(result.initial_ms / 1000).toFixed(1)}s. Warm speech: ${(result.warm_ms / 1000).toFixed(1)}s.${result.cleanup_ms === null ? '' : ` Warm cleanup: ${(result.cleanup_ms / 1000).toFixed(1)}s.`} Uses bundled English sample audio; this measures speed, not accuracy.`;
       localTest = { id: preset.id, text };
@@ -517,8 +517,7 @@
   let persistVersion = 0;
 
   function restoreSavedState() {
-    if (!savedState) return;
-    ({ transcriptionModelsByProvider, cleanupModelsByProvider, transcriptionDefaultModel, cleanupDefaultModel,
+    if (savedState) ({ transcriptionModelsByProvider, cleanupModelsByProvider, transcriptionDefaultModel, cleanupDefaultModel,
       transcriptionFallbackModels, cleanupFallbackModels, dualTranscriptionEnabled, modelSelectionMode, cleanupEnabled } = structuredClone(savedState));
     undo = null;
     pageError = 'Could not save this choice. Try again.';
@@ -793,15 +792,10 @@
     if (target === 'custom-providers') showAll = true;
   });
 
-  async function handleDualTranscription(value: boolean) {
+  function handleDualTranscription(value: boolean) {
     modelSelectionMode = 'manual';
     dualTranscriptionEnabled = value;
-    try {
-      await persistAll();
-    } catch (err) {
-      dualTranscriptionEnabled = !value;
-      console.error('save dual transcription setting failed:', err);
-    }
+    persistAll().catch((err) => console.error('save dual transcription setting failed:', err));
   }
 
   async function updateLocalMemoryPolicy(policy: LocalModelMemoryPolicy) {
@@ -1083,15 +1077,40 @@
     if (offlinePreset) useOfflineFallback(offlinePreset);
   }
 
+  /** Dictation skips a model that is not downloaded or not connected and goes on to the next, so only these count. */
+  function runnable(type: TaskType, chain: string[]): string[] {
+    return chain.filter((id) => {
+      const provider = splitModelId(id)?.provider;
+      if (provider === 'apple-intelligence') return true;
+      if (provider === 'local') return usable(type)(id) && (type === 'transcription' || localLlmStore.runtime?.installed === true);
+      const service = services.find(entry => entry.id === provider);
+      const able = type === 'transcription' ? service?.builtin?.transcription ?? service?.custom?.supports_transcription : service?.builtin?.cleanup ?? service?.custom?.supports_cleanup;
+      return !!service?.connected && !!able;
+    });
+  }
+  const speechChain = $derived(runnable('transcription', [transcriptionDefaultModel, ...transcriptionFallbackModels]));
+  const firstSpeech = $derived(speechChain[0] ?? transcriptionDefaultModel);
+  const cleanupChain = $derived(cleanupEnabled ? runnable('cleanup', [cleanupDefaultModel, ...cleanupFallbackModels]) : []);
+  const firstCleanup = $derived(cleanupEnabled ? cleanupChain[0] ?? cleanupDefaultModel : null);
   /** Two compared models, or every service an automatic mode may start with. */
-  const sharedSpeech = $derived<SharedSpeech>({
-    providers: services.filter(service => service.connected && useOf(service.id).transcription === 'main').map(service => service.id),
-    how: dualTranscriptionEnabled ? 'compared' : 'fastest',
+  const sharedSpeech = $derived.by<SharedSpeech>(() => {
+    const running = { ...usage, transcription_default_model: firstSpeech, transcription_fallback_models: speechChain.slice(1) };
+    return {
+      providers: services.filter(service => service.connected && providerUse(service.id, running).transcription === 'main').map(service => service.id),
+      how: dualTranscriptionEnabled ? 'compared' : 'fastest',
+    };
   });
-  const route = $derived(dictationRoute(transcriptionDefaultModel, cleanupEnabled ? cleanupDefaultModel : null, sharedSpeech));
+  const firstAway = (chain: string[]) => chain.map(id => splitModelId(id)?.provider).find((id): id is ProviderId => !!id && !runsHere(id)) ?? null;
+  const route = $derived(dictationRoute(firstSpeech, firstCleanup, sharedSpeech, {
+    speech: firstAway(speechChain.slice(1)),
+    cleanup: firstAway(cleanupChain.slice(1)),
+  }));
 
   /** One service for everything is already marked In use in the list. The card is for when the answer is longer than that. */
-  const split = $derived(!!speechProvider && (alsoHeardBy(speechProvider, sharedSpeech).length > 0 || (cleanupEnabled && splitModelId(cleanupDefaultModel)?.provider !== speechProvider)));
+  const split = $derived.by(() => {
+    const first = splitModelId(firstSpeech)?.provider;
+    return !!first && (alsoHeardBy(first, sharedSpeech).length > 0 || (!!firstCleanup && splitModelId(firstCleanup)?.provider !== first));
+  });
 
   let replacingKey = $state(false);
   let removing = $state<Service | null>(null);
@@ -1105,8 +1124,20 @@
     apiKeyStatus = { ...apiKeyStatus, ...await loadKeyStatus() };
   }
 
-  /** A first key is meant to be used, so it takes over unless dictation already works another way. */
-  function onKeySavedHere(service: Service, use: boolean, message: string) {
+  /**
+   * Runs when a key is submitted and returns what to do once it is saved. Checking a key takes a while, so whether to
+   * switch is settled by what the button said, and a choice made in the meantime wins.
+   */
+  function connectService(service: Service, use: boolean): (message: string) => void {
+    const version = persistVersion;
+    const download = pendingPreset;
+    return (message) => {
+      const chosenMeanwhile = persistVersion !== version || (pendingPreset !== null && pendingPreset !== download);
+      afterKeySaved(service, use && !chosenMeanwhile, message);
+    };
+  }
+
+  function afterKeySaved(service: Service, use: boolean, message: string) {
     replacingKey = false;
     notice = message;
     if (use) useService(service);
@@ -1236,16 +1267,15 @@
       {/if}
 
       {#if service.builtin && (!service.connected || replacingKey)}
-        {@const works = !problems.some(problem => problem.level === 'blocked')}
         {@const builtin = service.builtin}
+        {@const takesOver = !service.connected && blocked && use.transcription !== 'main'}
         <ServiceConnect
           provider={builtin}
           replacing={service.connected}
           autofocus={typingKeyFor === service.id}
-          submitLabel={service.connected ? 'Check and save' : works && level !== 'main' ? `Connect ${service.name}` : `Connect and use ${service.name}`}
+          submitLabel={service.connected ? 'Check and save' : takesOver || level === 'main' ? `Connect and use ${service.name}` : `Connect ${service.name}`}
           oncancel={service.connected ? () => (replacingKey = false) : undefined}
-          useAfterSaving={!service.connected && !works && level !== 'main'}
-          onsaved={(message, use) => onKeySavedHere(service, use, message)}
+          onconnect={() => connectService(service, takesOver)}
         />
       {:else}
         {#if use.transcription === 'main' && cloudPresets(service.id).length > 1}
@@ -1356,7 +1386,7 @@
           <div class="label">Compare two speech models</div>
           <div class="desc">Slower, and both are billed.</div>
         </div>
-        <Toggle checked={dualTranscriptionEnabled} label="Compare two speech models" onchange={(value) => { void handleDualTranscription(value); }} />
+        <Toggle checked={dualTranscriptionEnabled} label="Compare two speech models" onchange={handleDualTranscription} />
       </div>
       <div class="setting-row" data-setting-target="models-memory">
         <div>

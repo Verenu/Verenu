@@ -81,3 +81,30 @@ test('quick changes end on the last choice even when saving is slow', async ({ p
     await session.invoke('save_setting', { key: 'duck_target', value: previous.duck_target ?? 100 });
   }
 });
+
+test('a failed save does not undo a newer choice', async ({ page, session }) => {
+  test.skip(process.platform !== 'linux', 'Turning sound down is Linux only');
+  const previous = await session.invoke('get_all_settings');
+  try {
+    await session.invoke('save_setting', { key: 'duck_target', value: 100 });
+    const media = await keepPauseInPage(page, false);
+    let failed = 0;
+    await page.route('**/__verenu_dev/invoke', async route => {
+      if (route.request().postDataJSON().args?.key !== 'duck_target') return route.fallback();
+      await new Promise(resolve => setTimeout(resolve, 600));
+      failed += 1;
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'disk full' }) });
+    });
+    await openSound(page);
+    const option = name => page.getByRole('radiogroup', { name: 'Other sound while dictating' }).getByRole('radio', { name, exact: true });
+    await option('Turn down').click();
+    await option('Pause').click();
+    await expect.poll(() => failed).toBe(1);
+    await expect.poll(() => media.pauses).toBe(true);
+    await expect(option('Pause')).toBeChecked();
+    await expect(page.getByText('Could not save this. Try again.')).toHaveCount(0);
+  } finally {
+    await page.unrouteAll({ behavior: 'wait' });
+    await session.invoke('save_setting', { key: 'duck_target', value: previous.duck_target ?? 100 });
+  }
+});

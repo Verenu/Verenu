@@ -28,8 +28,11 @@ export function alsoHeardBy(speech: ProviderId, shared: SharedSpeech | null): Pr
   return away.length > 1 || runsHere(speech) ? away : [];
 }
 
+/** The first service outside this device that takes over a step when what comes before it fails. */
+export type AwayBackups = { speech: ProviderId | null; cleanup: ProviderId | null };
+
 /** Where a dictation goes and what that costs, worked out from both steps so it never promises more privacy than there is. */
-export function dictationRoute(speechId: string, cleanupId: string | null, shared: SharedSpeech | null = null): DictationRoute {
+export function dictationRoute(speechId: string, cleanupId: string | null, shared: SharedSpeech | null = null, backups: AwayBackups | null = null): DictationRoute {
   const speech = splitModelId(speechId)?.provider ?? null;
   const cleanup = cleanupId ? splitModelId(cleanupId)?.provider ?? null : null;
   if (!speech) return { headline: 'Nothing is chosen yet', detail: 'Pick what turns your speech into text below.' };
@@ -53,11 +56,12 @@ export function dictationRoute(speechId: string, cleanupId: string | null, share
   const cleanupName = cleanup ? providerDisplayLabel(cleanup) : '';
   const off = cleanup ? '' : ' Cleanup is off.';
 
-  if (speechHere && cleanupHere) {
-    return { headline: `Your voice stays on ${THIS_DEVICE}`, detail: `Free, private and works offline.${off}` };
-  }
   if (speechHere) {
-    return { headline: `Your voice stays on ${THIS_DEVICE}. The text goes to ${cleanupName}.`, detail: cost(cleanup!) };
+    const headline = `Your voice stays on ${THIS_DEVICE}${cleanupHere ? '' : `. The text goes to ${cleanupName}.`}`;
+    if (backups?.speech) return { headline, detail: `If that fails, your voice goes to ${providerDisplayLabel(backups.speech)}.` };
+    if (!cleanupHere) return { headline, detail: cost(cleanup!) };
+    if (backups?.cleanup) return { headline, detail: `If cleanup fails, the text goes to ${providerDisplayLabel(backups.cleanup)}.` };
+    return { headline, detail: `Free, private and works offline.${off}` };
   }
   if (cleanup === speech || !cleanup) {
     return { headline: `Your voice goes to ${speechName}`, detail: `${cost(speech)}${off}` };

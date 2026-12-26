@@ -36,4 +36,11 @@ describe('where a dictation goes', () => {
       .toBe('Your voice goes to OpenAI. The text goes to Groq.');
     expect(dictationRoute(LOCAL_SPEECH, LOCAL_CLEANUP, { providers: [], how: 'compared' }).headline).toBe('Your voice stays on this computer');
   });
+
+  it('says when a backup would send something away', () => {
+    expect(dictationRoute(LOCAL_SPEECH, LOCAL_CLEANUP, null, { speech: 'groq', cleanup: 'openai' }))
+      .toEqual({ headline: 'Your voice stays on this computer', detail: 'If that fails, your voice goes to Groq.' });
+    expect(dictationRoute(LOCAL_SPEECH, LOCAL_CLEANUP, null, { speech: null, cleanup: 'openai' }).detail).toBe('If cleanup fails, the text goes to OpenAI.');
+    expect(dictationRoute(LOCAL_SPEECH, null, null, { speech: null, cleanup: null }).detail).toContain('works offline');
+  });
 });
