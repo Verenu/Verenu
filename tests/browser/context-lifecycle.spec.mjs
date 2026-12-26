@@ -94,7 +94,8 @@ test('refreshing Context items preserves an open item menu', async ({ page, sess
     await page.locator('.item-row').filter({ hasText: 'MenuRefreshWord' }).click();
     const edit = page.getByRole('menuitem', { name: 'Edit', exact: true });
     await expect(edit).toBeVisible();
-    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    // By keyboard, because the dev session panel covers the bottom corner of a phone-sized window.
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).press('Enter');
     await expect(page.getByRole('menuitem', { name: 'Confirm delete', exact: true })).toBeVisible();
     await page.route('**/__verenu_dev/invoke', async route => {
       if (route.request().postDataJSON()?.command !== 'get_context_dictionary') return route.continue();
