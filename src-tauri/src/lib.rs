@@ -232,6 +232,7 @@ pub fn run() {
         failover_session_id: None,
         failover_reuse_id: false,
         failover_started_at_unix: 0,
+        reservation: 0,
         app_session: None,
     }));
 
@@ -1055,6 +1056,8 @@ pub fn run() {
                 log::info!("app exit requested");
             }
             if let tauri::RunEvent::Exit = _event {
+                #[cfg(desktop)]
+                agent_api::withdraw_discovery(_app);
                 crate::media::sound::release_all_mutes_on_exit();
                 log::info!("app exiting; unloading local models");
                 crate::media::realtime_reuse::evict_if_idle("unload_immediately", true);

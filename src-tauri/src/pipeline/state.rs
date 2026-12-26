@@ -41,11 +41,19 @@ pub struct AppState {
     /// The app that owns this dictation. Every reservation sets or clears it, so while
     /// idle it describes the dictation before.
     pub(crate) app_session: Option<AppSession>,
+    /// Counts start reservations, so a late cleanup cannot release a newer one.
+    pub(crate) reservation: u64,
 }
 
 impl AppState {
     pub(crate) fn current_app(&self) -> Option<&AppSession> {
         self.app_session.as_ref().filter(|_| !self.lifecycle.is_idle())
+    }
+
+    /// While an app opens or uses the microphone, the pill shows that and nothing else.
+    pub(super) fn pill_is_held_by_app(&self) -> bool {
+        self.current_app().is_some()
+            && matches!(self.lifecycle, DictationLifecycle::Starting { .. } | DictationLifecycle::Recording { .. })
     }
 
     fn cancelled_by_user(&self) {
@@ -269,14 +277,32 @@ pub(super) fn reserve_provided_capture(state: &SharedState) -> Result<u64, Strin
 }
 
 pub fn reserve_starting(state: &SharedState) -> Result<(), String> {
-    reserve(state, None)
+    reserve(state, None).map(|_| ())
+}
+
+/// Holds a start reservation and releases it on drop, unless another start replaced it.
+pub(super) struct RetryReservation<'a> {
+    state: &'a SharedState,
+    reservation: u64,
+}
+
+impl<'a> RetryReservation<'a> {
+    pub(super) fn new(state: &'a SharedState) -> Result<Self, String> {
+        Ok(Self { state, reservation: reserve(state, None)? })
+    }
+}
+
+impl Drop for RetryReservation<'_> {
+    fn drop(&mut self) {
+        cancel_starting_reservation_with(self.state, Some(self.reservation), crate::media::sound::coordinated_unmute);
+    }
 }
 
 pub(crate) fn reserve_starting_for_app(state: &SharedState, session: &AppSession) -> Result<(), String> {
-    reserve(state, Some(session.clone()))
+    reserve(state, Some(session.clone())).map(|_| ())
 }
 
-fn reserve(state: &SharedState, app_session: Option<AppSession>) -> Result<(), String> {
+fn reserve(state: &SharedState, app_session: Option<AppSession>) -> Result<u64, String> {
     if !matches!(crate::legal_deletion::marker_path(&crate::app_data_dir()).try_exists(), Ok(false)) {
         return Err("deletion_pending".into());
     }
@@ -293,7 +319,23 @@ fn reserve(state: &SharedState, app_session: Option<AppSession>) -> Result<(), S
     };
     st.recording_context = None;
     st.app_session = app_session;
-    Ok(())
+    st.reservation += 1;
+    Ok(st.reservation)
+}
+
+/// Clears the hands-free flag that a failed start left behind. Returns whether nothing runs.
+pub(crate) fn clear_handless_if_idle(state: &SharedState) -> bool {
+    let Ok(st) = lock_state(state) else { return false };
+    let is_idle = st.lifecycle.is_idle();
+    if is_idle {
+        crate::core::hotkey::set_handless_active(false);
+    }
+    is_idle
+}
+
+pub(crate) fn is_running_for(app: &AppHandle, session: uuid::Uuid) -> bool {
+    app.state::<SharedState>().lock()
+        .is_ok_and(|st| st.current_app().is_some_and(|current| current.id() == session))
 }
 
 pub fn peek_cancelled_capture_if_fresh(state: &SharedState) -> Option<CancelledCapture> {
@@ -358,6 +400,7 @@ pub fn take_active_pipeline_for_interrupt(state: &SharedState) -> Option<ActiveP
                 active.generation
             );
             st.lifecycle = DictationLifecycle::Starting { prepend_audio };
+            st.reservation += 1;
             Some(active)
         }
         other => {
@@ -545,14 +588,16 @@ fn take_recording(
 }
 
 pub fn cancel_starting_reservation(state: &SharedState) -> bool {
-    cancel_starting_reservation_with(state, crate::media::sound::coordinated_unmute)
+    cancel_starting_reservation_with(state, None, crate::media::sound::coordinated_unmute)
 }
 
-fn cancel_starting_reservation_with(state: &SharedState, release_mute: impl FnOnce()) -> bool {
+fn cancel_starting_reservation_with(state: &SharedState, only_if: Option<u64>, release_mute: impl FnOnce()) -> bool {
     let Ok(mut st) = lock_state(state) else {
         return false;
     };
-    if matches!(st.lifecycle, DictationLifecycle::Starting { .. }) {
+    if matches!(st.lifecycle, DictationLifecycle::Starting { .. })
+        && only_if.is_none_or(|reservation| reservation == st.reservation)
+    {
         log::info!("lifecycle: starting -> idle (start reservation cancelled)");
         release_mute();
         st.cancelled_by_user();
@@ -915,6 +960,7 @@ mod tests {
             failover_reuse_id: false,
             failover_started_at_unix: 0,
             app_session: None,
+            reservation: 0,
         }))
     }
 
@@ -947,6 +993,46 @@ mod tests {
     }
 
     #[test]
+    fn an_app_holds_the_pill_only_while_it_uses_the_microphone() {
+        let starting = || DictationLifecycle::Starting { prepend_audio: None };
+        for (lifecycle, held) in [
+            (starting(), true),
+            (recording(), true),
+            (DictationLifecycle::Processing(fake_active(1)), false),
+            (DictationLifecycle::Idle, false),
+        ] {
+            let (state, _) = app_state(lifecycle);
+            assert_eq!(lock_state(&state).unwrap().pill_is_held_by_app(), held);
+        }
+        let state = fresh_state();
+        lock_state(&state).unwrap().lifecycle = recording();
+        assert!(!lock_state(&state).unwrap().pill_is_held_by_app());
+    }
+
+    #[test]
+    fn a_finished_retry_leaves_a_newer_start_alone() {
+        let state = fresh_state();
+        drop(RetryReservation::new(&state).unwrap());
+        assert!(lock_state(&state).unwrap().lifecycle.is_idle());
+
+        let retry = RetryReservation::new(&state).unwrap();
+        assert!(cancel_starting_reservation(&state));
+        let app = AppSession::fixture();
+        reserve_starting_for_app(&state, &app).unwrap();
+        drop(retry);
+        assert!(!app.is_finished());
+        assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { .. }));
+    }
+
+    #[test]
+    fn a_failed_start_clears_handsfree_only_while_nothing_runs() {
+        let (state, _) = app_state(recording());
+        assert!(!clear_handless_if_idle(&state));
+        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Idle;
+        assert!(clear_handless_if_idle(&state));
+    }
+
+    #[test]
     fn the_hotkey_cannot_take_over_an_app_dictation() {
         let (state, app) = app_state(DictationLifecycle::Processing(fake_active(1)));
         assert!(take_active_pipeline_for_interrupt(&state).is_none());
@@ -969,7 +1055,7 @@ mod tests {
             (recording(), |state| assert!(take_recording_plain_with_prepend(state).is_some())),
             (starting(), |state| assert!(take_recording_with_prepend(state, || {}).is_none())),
             (starting(), |state| assert!(take_recording_for_stopping(state, None).is_none())),
-            (starting(), |state| assert!(cancel_starting_reservation_with(state, || {}))),
+            (starting(), |state| assert!(cancel_starting_reservation_with(state, None, || {}))),
             (DictationLifecycle::Processing(fake_active(1)), |state| assert!(take_active_pipeline_for_escape(state).is_some())),
             (starting(), |state| assert!(cancel_starting_reservation(state))),
         ];
@@ -1312,13 +1398,13 @@ mod tests {
         let state = fresh_state();
         reserve_starting(&state).unwrap();
         let released = std::cell::Cell::new(false);
-        assert!(cancel_starting_reservation_with(&state, || {
+        assert!(cancel_starting_reservation_with(&state, None, || {
             assert!(state.try_lock().is_err());
             released.set(true);
         }));
         assert!(released.get());
         assert!(lock_state(&state).unwrap().lifecycle.is_idle());
-        assert!(!cancel_starting_reservation_with(&state, || panic!(
+        assert!(!cancel_starting_reservation_with(&state, None, || panic!(
             "Idle has no pending start"
         )));
     }

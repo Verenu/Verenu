@@ -66,6 +66,12 @@ impl AppDictations {
         self.lock().push(session);
     }
 
+    fn paused_by_user(&self, owner: &str, now: Instant) -> bool {
+        self.lock()
+            .iter()
+            .any(|session| session.owner() == owner && session.cancelled_by_user_recently(now))
+    }
+
     fn remove(&self, session: &AppSession) {
         self.lock().retain(|other| other.id() != session.id());
     }
@@ -138,16 +144,25 @@ pub(crate) async fn start(
     grant: Grant,
     site: Option<String>,
 ) -> Result<AppSession, StartError> {
-    let session = AppSession::new(grant.id, grant.name, site);
+    let session = AppSession::new(
+        grant.id,
+        grant.name,
+        grant.kind == app_access::KIND_BROWSER_EXTENSION,
+        site,
+    );
     let opened = {
         let (app, session) = (app.clone(), session.clone());
-        tokio::task::spawn_blocking(move || open(&app, &session)).await
+        tokio::task::spawn_blocking(move || {
+            let opened = open(&app, &session);
+            if opened.is_err() {
+                session.fail(Failure::Internal);
+            }
+            opened
+        })
+        .await
     };
     match opened {
-        Ok(Ok(())) => {
-            tauri::async_runtime::spawn(supervise(app, session.clone()));
-            Ok(session)
-        }
+        Ok(Ok(())) => Ok(session),
         Ok(Err(error)) => {
             app.state::<AppDictations>().remove(&session);
             Err(error)
@@ -161,7 +176,11 @@ pub(crate) async fn start(
 }
 
 fn open(app: &AppHandle, session: &AppSession) -> Result<(), StartError> {
-    if is_busy(app) {
+    if is_busy(app)
+        || app
+            .state::<AppDictations>()
+            .paused_by_user(session.owner(), Instant::now())
+    {
         return Err(StartError::Busy);
     }
     readiness(app).map_err(StartError::NotReady)?;
@@ -169,6 +188,8 @@ fn open(app: &AppHandle, session: &AppSession) -> Result<(), StartError> {
     pipeline::reserve_starting_for_app(&state, session).map_err(|_| StartError::Busy)?;
     // Listed before the grant is checked again, so a revocation from here on finds it.
     app.state::<AppDictations>().insert(session.clone());
+    // Supervised before the microphone opens, so a client that is gone by then loses it.
+    tauri::async_runtime::spawn(supervise(app.clone(), session.clone()));
     if !app_access::store(app).is_ok_and(|access| access.contains(session.owner())) {
         cancel(app, session, CancelReason::Revoked);
         return Err(StartError::Revoked);
@@ -194,13 +215,14 @@ fn open(app: &AppHandle, session: &AppSession) -> Result<(), StartError> {
             app_session: Some(session.id()),
         },
     );
-    if started.is_err() && !session.is_finished() {
-        log::warn!("app dictation: the microphone did not open");
-        if !is_busy(app) {
-            crate::core::hotkey::set_handless_active(false);
+    if started.is_err() {
+        if pipeline::clear_handless_if_idle(&state) {
             pipeline::hide_pill(app);
         }
-        return Err(StartError::NotReady(NotReady::MicUnavailable));
+        if !session.is_finished() {
+            log::warn!("app dictation: the microphone did not open");
+            return Err(StartError::NotReady(NotReady::MicUnavailable));
+        }
     }
     #[cfg(desktop)]
     if started.is_ok() && !crate::is_dev_session() && app.get_webview_window("pill").is_none() {
@@ -261,6 +283,7 @@ pub(crate) fn owner_revoked(app: &AppHandle, owner: Option<&str>) {
 }
 
 async fn supervise(app: AppHandle, session: AppSession) {
+    let quiet = crate::system::logger::withhold_debug();
     let announce = |active: bool| {
         let _ = app.emit(
             "verenu:app-dictation",
@@ -286,13 +309,19 @@ async fn supervise(app: AppHandle, session: AppSession) {
             log::warn!("app dictation: cancelled because the app stopped answering");
             cancel(&app, &session, CancelReason::ClientGone);
         }
+        pipeline::keep_app_pill(&app);
     }
     mark_recording(false);
     while !session.is_finished() {
         session.wait_past(session.seq(), SUPERVISE_INTERVAL).await;
     }
     announce(false);
-    tokio::time::sleep(session::RESULT_LIFETIME).await;
+    let finished = Instant::now();
+    while pipeline::is_running_for(&app, session.id()) {
+        tokio::time::sleep(SUPERVISE_INTERVAL).await;
+    }
+    drop(quiet);
+    tokio::time::sleep(session::RESULT_LIFETIME.saturating_sub(finished.elapsed())).await;
     app.state::<AppDictations>().remove(&session);
     session.erase();
 }
@@ -302,7 +331,7 @@ mod tests {
     use super::*;
 
     fn session(owner: &str) -> AppSession {
-        AppSession::new(owner.into(), "Notes".into(), None)
+        AppSession::new(owner.into(), "Notes".into(), false, None)
     }
 
     #[test]
@@ -327,6 +356,16 @@ mod tests {
         assert!(sessions
             .find("mine", done.id(), now + session::RESULT_LIFETIME)
             .is_none());
+    }
+
+    #[test]
+    fn a_user_cancel_pauses_only_that_app() {
+        let sessions = AppDictations::default();
+        let mine = session("mine");
+        sessions.insert(mine.clone());
+        assert!(mine.cancel(CancelReason::ByUser));
+        let now = Instant::now();
+        assert!(sessions.paused_by_user("mine", now) && !sessions.paused_by_user("other", now));
     }
 
     #[test]

@@ -6,27 +6,31 @@ use crate::{
     data::{db, store},
 };
 use axum::{
-    extract::{DefaultBodyLimit, Request as HttpRequest, State},
+    extract::{DefaultBodyLimit, Query, Request as HttpRequest, State},
     http::{header::HOST, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
+use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
+    pin::Pin,
     sync::{Arc, Mutex},
+    task::Poll,
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 #[derive(Clone)]
 pub(crate) struct Agent {
     app: AppHandle,
-    instance: String,
+    identity: Arc<Identity>,
     access: AppAccess,
     approvals: Arc<Mutex<Approvals>>,
     gate: Arc<tokio::sync::Semaphore>,
@@ -57,8 +61,57 @@ fn dictation_grant(access: &AppAccess, headers: &HeaderMap, is_environment_token
     if grant.allows(DICTATION) { Ok(grant) } else { Err(missing()) }
 }
 
-fn publish_discovery(port: u16, instance: &str) -> anyhow::Result<()> {
-    let path = crate::app_data_dir().join("agent-session.json");
+fn descriptor_path() -> std::path::PathBuf {
+    crate::app_data_dir().join("agent-session.json")
+}
+
+/// Removes the descriptor on a normal exit, unless a newer Verenu already replaced it.
+pub fn withdraw_discovery(app: &AppHandle) {
+    if let Some(identity) = app.try_state::<Arc<Identity>>() {
+        remove_own_descriptor(&descriptor_path(), &identity.instance);
+    }
+}
+
+fn remove_own_descriptor(path: &std::path::Path, instance: &str) {
+    let is_own = std::fs::read(path).ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|descriptor| descriptor["instance"] == instance);
+    if is_own {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Tells this run of Verenu apart from a program that took over its old port.
+struct Identity {
+    instance: String,
+    secret: String,
+}
+
+impl Identity {
+    fn new() -> Self {
+        Self { instance: uuid::Uuid::new_v4().to_string(), secret: hex(&rand::random::<[u8; 32]>()) }
+    }
+
+    /// Shows that this server can read the descriptor. `None` for a malformed nonce.
+    fn proof(&self, nonce: &str) -> Option<String> {
+        if !(16..=64).contains(&nonce.len()) || !nonce.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return None;
+        }
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.secret.as_bytes()).ok()?;
+        mac.update(nonce.as_bytes());
+        Some(hex(&mac.finalize().into_bytes()))
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn publish_discovery(port: u16, identity: &Identity) -> anyhow::Result<()> {
+    let path = descriptor_path();
+    let descriptor = serde_json::to_vec(
+        &json!({"version": 1, "port": port, "instance": identity.instance, "secret": identity.secret}),
+    )?;
     #[cfg(unix)]
     {
         use std::io::Write;
@@ -78,9 +131,7 @@ fn publish_discovery(port: u16, instance: &str) -> anyhow::Result<()> {
             .mode(0o600)
             .open(&temp)?;
         let result = (|| -> anyhow::Result<()> {
-            file.write_all(&serde_json::to_vec(
-                &json!({"version": 1, "port": port, "instance": instance}),
-            )?)?;
+            file.write_all(&descriptor)?;
             file.sync_all()?;
             std::fs::rename(&temp, &path)?;
             Ok(())
@@ -92,27 +143,32 @@ fn publish_discovery(port: u16, instance: &str) -> anyhow::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        std::fs::write(
-            path,
-            serde_json::to_vec(&json!({"version": 1, "port": port, "instance": instance}))?,
-        )?;
+        std::fs::write(path, descriptor)?;
         Ok(())
     }
 }
 
 const APPROVAL_LIFETIME: Duration = Duration::from_secs(120);
 const DENIAL_WINDOW: Duration = Duration::from_secs(10 * 60);
-const MAX_RECENT_DENIALS: usize = 3;
+const MAX_RECENT_REFUSALS: usize = 3;
+const PROMPT_WINDOW: Duration = Duration::from_secs(60);
+const MAX_RECENT_PROMPTS: usize = 3;
 const MAX_REMEMBERED_DENIALS: usize = 64;
 
 #[derive(Default)]
 struct Approvals {
     pending: Option<Pending>,
     legacy_token: Option<String>,
-    denied: VecDeque<(TokenDigest, Instant)>,
+    /// Tokens the user denied. They are not asked about again in this run.
+    denied: VecDeque<TokenDigest>,
+    /// When requests were denied, withdrawn or left to expire.
+    refusals: VecDeque<Instant>,
+    prompts: VecDeque<Instant>,
 }
 
 struct Pending {
+    /// Random, so an answer to one request never fits the next one for the same token.
+    id: String,
     digest: TokenDigest,
     expires: Instant,
     persistent: bool,
@@ -141,27 +197,46 @@ impl Client {
         let raw: Raw = serde_json::from_value(value).ok()?;
         let kind = [app_access::KIND_APP, app_access::KIND_BROWSER_EXTENSION].into_iter().find(|kind| *kind == raw.kind)?;
         (raw.scopes == [DICTATION]).then_some(())?;
-        Some(Self { name: app_access::clean_name(&raw.name)?, kind, scopes: raw.scopes })
+        Some(Self { name: app_access::clean_name(&raw.name, kind)?, kind, scopes: raw.scopes })
     }
 }
 
 impl Approvals {
     fn request(&mut self, digest: TokenDigest, persistent: bool, client: Option<Client>, now: Instant) -> Result<(), ApprovalError> {
-        let recent = self.denied.iter().filter(|(_, at)| now.duration_since(*at) < DENIAL_WINDOW).count();
-        if recent >= MAX_RECENT_DENIALS || self.denied.iter().any(|(denied, _)| *denied == digest) {
+        self.expire(now);
+        self.refusals.retain(|at| now.duration_since(*at) < DENIAL_WINDOW);
+        self.prompts.retain(|at| now.duration_since(*at) < PROMPT_WINDOW);
+        if self.refusals.len() >= MAX_RECENT_REFUSALS || self.denied.contains(&digest) {
             return Err(ApprovalError::RateLimited);
         }
-        if self.pending.as_ref().is_some_and(|p| p.expires > now) {
+        if self.pending.is_some() {
             return Err(ApprovalError::AnotherPending);
         }
-        self.pending = Some(Pending { digest, expires: now + APPROVAL_LIFETIME, persistent, client });
+        if self.prompts.len() >= MAX_RECENT_PROMPTS {
+            return Err(ApprovalError::RateLimited);
+        }
+        self.prompts.push_back(now);
+        self.pending = Some(Pending { id: uuid::Uuid::new_v4().to_string(), digest, expires: now + APPROVAL_LIFETIME, persistent, client });
         Ok(())
+    }
+
+    fn expire(&mut self, now: Instant) {
+        if let Some(pending) = self.pending.take_if(|pending| pending.expires <= now) {
+            self.refusals.push_back(pending.expires);
+        }
+    }
+
+    fn withdraw(&mut self, digest: &TokenDigest, now: Instant) {
+        self.expire(now);
+        if self.pending.take_if(|pending| pending.digest == *digest).is_some() {
+            self.refusals.push_back(now);
+        }
     }
 
     /// Returns the grant to store when the user approved.
     fn respond(&mut self, id: &str, approve: bool, scopes: Option<Vec<String>>, now: Instant) -> Result<Option<NewGrant>, String> {
         let pending = self.pending.as_ref().ok_or("Request expired")?;
-        if pending.expires <= now || request_id(&pending.digest) != id {
+        if pending.expires <= now || pending.id != id {
             return Err("Request expired or changed".into());
         }
         let requested = pending.client.as_ref().map(|client| &client.scopes);
@@ -174,7 +249,8 @@ impl Approvals {
         }
         let pending = self.pending.take().ok_or("Request expired")?;
         if !approve {
-            self.denied.push_back((pending.digest, now));
+            self.refusals.push_back(now);
+            self.denied.push_back(pending.digest);
             if self.denied.len() > MAX_REMEMBERED_DENIALS {
                 self.denied.pop_front();
             }
@@ -199,10 +275,6 @@ pub struct ApprovalRequest {
     client: Option<Client>,
 }
 
-fn request_id(hash: &TokenDigest) -> String {
-    hash.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 fn approval_code(hash: &TokenDigest) -> String {
     hash[..6].iter().map(|byte| format!("{byte:02X}")).collect()
 }
@@ -219,16 +291,10 @@ fn valid_token(token: &str) -> bool {
 pub fn agent_pending_request(app: AppHandle) -> Option<ApprovalRequest> {
     let state = app.try_state::<Arc<Mutex<Approvals>>>()?;
     let mut approvals = state.lock().ok()?;
-    if approvals
-        .pending
-        .as_ref()
-        .is_some_and(|p| p.expires <= Instant::now())
-    {
-        approvals.pending = None;
-    }
+    approvals.expire(Instant::now());
     approvals.pending.as_ref().map(|p| ApprovalRequest {
         code: approval_code(&p.digest),
-        id: request_id(&p.digest),
+        id: p.id.clone(),
         persistent: p.persistent,
         client: p.client.clone(),
     })
@@ -253,12 +319,11 @@ pub fn agent_revoke_all(app: AppHandle) -> Result<(), String> {
         .try_state::<Arc<Mutex<Approvals>>>()
         .ok_or("Agent access unavailable")?;
     let mut approvals = state.lock().map_err(|_| "Agent access unavailable")?;
-    app_access::store(&app)?.revoke_all()?;
     approvals.pending = None;
     approvals.legacy_token = None;
-    app_dictation::owner_revoked(&app, None);
+    let deleted = app_access::store(&app)?.revoke_all(|| app_dictation::owner_revoked(&app, None));
     app_access::emit_changed(&app);
-    Ok(())
+    deleted
 }
 
 #[derive(Deserialize)]
@@ -330,25 +395,26 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
     listener.set_nonblocking(true)?;
     let actual_port = listener.local_addr()?.port();
-    let instance = uuid::Uuid::new_v4().to_string();
-    publish_discovery(actual_port, &instance)?;
+    let identity = Arc::new(Identity::new());
+    publish_discovery(actual_port, &identity)?;
+    app.manage(identity.clone());
     let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, ..Default::default() }));
     app.manage(approvals.clone());
     let state = Agent {
         app,
-        instance,
+        identity,
         access,
         approvals,
         gate: Arc::new(tokio::sync::Semaphore::new(1)),
     };
     tauri::async_runtime::spawn(async move {
         let listener = match tokio::net::TcpListener::from_std(listener) {
-            Ok(l) => l,
+            Ok(l) => LimitedListener::new(l, MAX_CONNECTIONS),
             Err(_) => return,
         };
         let routes = Router::new()
             .route("/v1/invoke", post(invoke))
-            .route("/v1/status", get(status))
+            .route("/v1/status", get(status).post(status))
             .route("/v1/authorize", post(authorize))
             .route("/v1/authorization-status", post(authorization_status))
             .route("/v1/revoke", post(revoke))
@@ -379,11 +445,76 @@ fn is_loopback_host(headers: &HeaderMap, port: u16) -> bool {
     })
 }
 
-async fn status(State(agent): State<Agent>, headers: HeaderMap) -> (StatusCode, Json<Value>) {
+#[derive(Deserialize)]
+struct StatusQuery {
+    nonce: Option<String>,
+}
+
+async fn status(State(agent): State<Agent>, headers: HeaderMap, Query(query): Query<StatusQuery>) -> (StatusCode, Json<Value>) {
     if is_browser(&headers) {
         return (StatusCode::FORBIDDEN, Json(json!({"error":"Forbidden","code":"forbidden"})));
     }
-    (StatusCode::OK, Json(json!({"version":1, "instance":agent.instance})))
+    let mut reply = json!({"version":1, "instance":agent.identity.instance});
+    if let Some(nonce) = query.nonce {
+        let Some(proof) = agent.identity.proof(&nonce) else {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error":"The nonce must be 16 to 64 lowercase hex characters","code":"invalid"})));
+        };
+        reply["proof"] = proof.into();
+    }
+    (StatusCode::OK, Json(reply))
+}
+
+/// Accepts a new connection only while fewer than this many are open, so that a local
+/// program cannot use up Verenu's file descriptors.
+const MAX_CONNECTIONS: usize = 64;
+
+struct LimitedListener {
+    listener: tokio::net::TcpListener,
+    permits: Arc<tokio::sync::Semaphore>,
+}
+
+impl LimitedListener {
+    fn new(listener: tokio::net::TcpListener, limit: usize) -> Self {
+        Self { listener, permits: Arc::new(tokio::sync::Semaphore::new(limit)) }
+    }
+}
+
+impl axum::serve::Listener for LimitedListener {
+    type Io = LimitedStream;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let permit = self.permits.clone().acquire_owned().await.ok();
+        let (stream, address) = axum::serve::Listener::accept(&mut self.listener).await;
+        (LimitedStream { stream, _permit: permit }, address)
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.listener.local_addr()
+    }
+}
+
+struct LimitedStream {
+    stream: tokio::net::TcpStream,
+    _permit: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl AsyncRead for LimitedStream {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for LimitedStream {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
 }
 
 #[derive(Deserialize)]
@@ -450,7 +581,7 @@ async fn authorize(
             ),
             Err(ApprovalError::RateLimited) => return (
                 StatusCode::TOO_MANY_REQUESTS,
-                Json(json!({"error":"The user denied this request. Do not ask again now","code":"rate_limited"})),
+                Json(json!({"error":"Verenu is not asking the user again now","code":"rate_limited"})),
             ),
         }
     }
@@ -506,20 +637,13 @@ async fn revoke(
     }
     if let Ok(mut approvals) = agent.approvals.lock() {
         let hash = digest(&request.token);
-        match agent.access.revoke(&hash) {
-            Ok(Some(id)) => {
-                app_dictation::owner_revoked(&agent.app, Some(&id));
-                app_access::emit_changed(&agent.app);
-            }
-            Ok(None) => {}
-            Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error}))),
-        }
-        if approvals
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.digest == hash)
-        {
-            approvals.pending = None;
+        approvals.withdraw(&hash, Instant::now());
+        let deleted = agent.access.revoke(&hash, |id| {
+            app_dictation::owner_revoked(&agent.app, Some(id));
+            app_access::emit_changed(&agent.app);
+        });
+        if let Err(error) = deleted {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error, "code": "internal"})));
         }
     } else { return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"Unavailable"}))); }
     (StatusCode::OK, Json(json!({"revoked":true})))
@@ -570,6 +694,11 @@ where
     })
 }
 
+/// An app approved for dictation gets nothing else, not even commands without a permission.
+fn is_dictation_only(scopes: &[String]) -> bool {
+    matches!(scopes, [scope] if scope == DICTATION)
+}
+
 async fn invoke(
     State(agent): State<Agent>,
     headers: HeaderMap,
@@ -598,7 +727,7 @@ async fn invoke(
         }
     };
     let required = required_scopes(&request);
-    if required.iter().any(|scope| !scopes.iter().any(|granted| granted == scope)) {
+    if is_dictation_only(&scopes) || required.iter().any(|scope| !scopes.iter().any(|granted| granted == scope)) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Agent access does not include the permission required for this operation"})));
     }
     let Ok(permit) = agent.gate.clone().try_acquire_owned() else {
@@ -1281,7 +1410,7 @@ mod tests {
         let now = Instant::now();
         let mut approvals = Approvals::default();
         approvals.request([1; 32], true, chrome_client(), now).unwrap();
-        let id = request_id(&[1; 32]);
+        let id = pending_id(&approvals);
         for scopes in [vec!["metadata"], vec!["dictation", "history_text"]] {
             let scopes = scopes.into_iter().map(String::from).collect();
             assert!(approvals.respond(&id, true, Some(scopes), now).is_err());
@@ -1292,7 +1421,7 @@ mod tests {
         assert!(grant.lifetime.is_none());
 
         approvals.request([2; 32], false, None, now).unwrap();
-        let grant = approvals.respond(&request_id(&[2; 32]), true, Some(vec!["metadata".into()]), now).unwrap().unwrap();
+        let grant = approvals.respond(&pending_id(&approvals), true, Some(vec!["metadata".into()]), now).unwrap().unwrap();
         assert_eq!((grant.name.as_str(), grant.kind), (app_access::AGENT_NAME, app_access::KIND_AGENT));
     }
 
@@ -1310,14 +1439,98 @@ mod tests {
         }
     }
 
+    fn pending_id(approvals: &Approvals) -> String {
+        approvals.pending.as_ref().unwrap().id.clone()
+    }
+
+    #[test]
+    fn an_answer_does_not_fit_the_next_request_for_the_same_token() {
+        let now = Instant::now();
+        let mut approvals = Approvals::default();
+        approvals.request([1; 32], false, None, now).unwrap();
+        let first = pending_id(&approvals);
+        approvals.withdraw(&[1; 32], now);
+        approvals.request([1; 32], true, chrome_client(), now).unwrap();
+        assert_ne!(pending_id(&approvals), first);
+        for approve in [true, false] {
+            assert!(approvals.respond(&first, approve, None, now).is_err());
+        }
+        assert!(approvals.pending.is_some());
+    }
+
+    #[test]
+    fn withdrawn_expired_and_frequent_requests_are_rate_limited() {
+        let start = Instant::now();
+        let mut approvals = Approvals::default();
+        approvals.request([1; 32], true, None, start).unwrap();
+        approvals.withdraw(&[2; 32], start);
+        assert!(approvals.pending.is_some() && approvals.refusals.is_empty());
+        approvals.withdraw(&[1; 32], start);
+        approvals.request([1; 32], true, None, start).unwrap();
+        let expired = start + APPROVAL_LIFETIME;
+        approvals.request([1; 32], true, None, expired).unwrap();
+        approvals.withdraw(&[1; 32], expired);
+        assert_eq!(approvals.request([3; 32], true, None, expired), Err(ApprovalError::RateLimited));
+        assert_eq!(approvals.request([1; 32], true, None, expired + DENIAL_WINDOW), Ok(()));
+
+        let mut approvals = Approvals::default();
+        for token in 1..=MAX_RECENT_PROMPTS as u8 {
+            approvals.request([token; 32], true, chrome_client(), start).unwrap();
+            approvals.respond(&pending_id(&approvals), true, None, start).unwrap();
+        }
+        assert_eq!(approvals.request([50; 32], true, None, start), Err(ApprovalError::RateLimited));
+        assert_eq!(approvals.request([50; 32], true, None, start + PROMPT_WINDOW), Ok(()));
+    }
+
+    #[test]
+    fn the_proof_needs_the_secret_from_the_descriptor() {
+        let identity = Identity { instance: "mine".into(), secret: "0b".repeat(32) };
+        // HMAC-SHA256 with the secret's text as the key.
+        assert_eq!(identity.proof("0123456789abcdef").unwrap(), "7c49e617ef33038b3887bbe02d5d6ce32e671f6418a5c1db29af81a1998ef9db");
+        for bad in ["", "0123456789abcde", "0123456789ABCDEF", "0123456789abcdeg", &"a".repeat(65)] {
+            assert!(identity.proof(bad).is_none(), "{bad}");
+        }
+        let (a, b) = (Identity::new(), Identity::new());
+        assert!(a.secret.len() == 64 && a.secret != b.secret && a.instance != b.instance);
+    }
+
+    #[test]
+    fn only_our_own_descriptor_is_removed() {
+        let path = std::env::temp_dir().join(format!("verenu-descriptor-{}.json", uuid::Uuid::new_v4()));
+        std::fs::write(&path, json!({"version": 1, "instance": "newer"}).to_string()).unwrap();
+        remove_own_descriptor(&path, "older");
+        assert!(path.exists());
+        remove_own_descriptor(&path, "newer");
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn connections_beyond_the_limit_wait() {
+        use axum::serve::Listener;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut limited = LimitedListener::new(listener, 1);
+        let _clients = [tokio::net::TcpStream::connect(address).await.unwrap(), tokio::net::TcpStream::connect(address).await.unwrap()];
+        let (first, _) = limited.accept().await;
+        assert!(tokio::time::timeout(Duration::from_millis(50), limited.accept()).await.is_err());
+        drop(first);
+        assert!(tokio::time::timeout(Duration::from_secs(5), limited.accept()).await.is_ok());
+    }
+
+    #[test]
+    fn a_dictation_grant_cannot_invoke_anything() {
+        assert!(is_dictation_only(&[DICTATION.into()]));
+        assert!(!is_dictation_only(&[]) && !is_dictation_only(&["metadata".into(), DICTATION.into()]));
+    }
+
     #[test]
     fn denied_requests_are_remembered_and_rate_limited() {
         let start = Instant::now();
         let mut approvals = Approvals::default();
-        for token in 1..=MAX_RECENT_DENIALS as u8 {
+        for token in 1..=MAX_RECENT_REFUSALS as u8 {
             approvals.request([token; 32], true, chrome_client(), start).unwrap();
             assert_eq!(approvals.request([99; 32], true, None, start), Err(ApprovalError::AnotherPending));
-            assert!(approvals.respond(&request_id(&[token; 32]), false, None, start).unwrap().is_none());
+            assert!(approvals.respond(&pending_id(&approvals), false, None, start).unwrap().is_none());
             assert_eq!(approvals.request([token; 32], true, None, start), Err(ApprovalError::RateLimited));
         }
         assert_eq!(approvals.request([50; 32], true, None, start), Err(ApprovalError::RateLimited));

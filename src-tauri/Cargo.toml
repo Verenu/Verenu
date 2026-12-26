@@ -70,6 +70,8 @@ iana-time-zone = "0.1"
 crossbeam-queue = "0.3"
 flate2      = "1"
 sha2        = "0.10"
+hmac        = "0.12"
+regex       = "1"
 tar         = "0.4"
 zip         = { version = "9", default-features = false, features = ["deflate"] }
 transcribe-rs = { version = "0.3.11", features = ["onnx", "vad-silero"] }

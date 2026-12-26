@@ -141,7 +141,7 @@ sentence.
 | --- | --- |
 | `unauthorized` | No access, or the user removed it. Connect again if the user wants to. |
 | `permission_required` | The token has access to something else, not dictation. |
-| `busy` | Verenu is already recording or processing, for the user or for another app. |
+| `busy` | Verenu is already recording or processing, for the user or for another app. Also returned for three seconds after the user cancels your recording. |
 | `not_ready` | See `reason`: `not_configured`, `consent_required` or `mic_unavailable`. The user has to fix it in Verenu. |
 | `not_found` | The session does not exist, belongs to another app, or has expired. |
 | `rate_limited` | Too many access requests were denied. Wait. |
