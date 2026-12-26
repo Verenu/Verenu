@@ -27,6 +27,7 @@ tauri-build = { version = "2", features = [] }
 url = "2"
 
 [dependencies]
+verenu-log-templates = { path = "log-templates" }
 axum = { version = "0.8" }
 fs2 = "0.4"
 tauri-plugin-wdio = { version = "=1.4.0", optional = true }

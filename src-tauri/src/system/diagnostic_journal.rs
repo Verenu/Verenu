@@ -60,9 +60,9 @@ pub fn record(event: &super::diagnostics::FailureEvent) {
     } else {
         "other"
     };
-    let category = failure_category(&event.cause);
+    let failure = super::public_log::failure(event.origin, &event.subsystem, event.operation.as_deref(), &event.cause);
     if sender
-        .try_send((format!("{subsystem}/{category}"), event.fingerprint.clone()))
+        .try_send((format!("{subsystem}/{}", failure.category), failure.fingerprint))
         .is_err()
     {
         DROPPED.fetch_add(1, Ordering::Relaxed);
@@ -71,7 +71,7 @@ pub fn record(event: &super::diagnostics::FailureEvent) {
 
 // Coarse investigation labels, not diagnoses. Only these fixed strings are
 // persisted; arbitrary provider errors and user content remain in memory.
-fn failure_category(cause: &str) -> &'static str {
+pub(super) fn failure_category(cause: &str) -> &'static str {
     let cause = cause.to_ascii_lowercase();
     if cause.contains("429") || cause.contains("rate limit") {
         "rate-limit"

@@ -471,6 +471,11 @@ impl FailureCategory {
     }
 }
 
+/// The release channel and the coarse operating system version.
+pub(crate) fn environment_facts() -> (&'static str, &'static str) {
+    (environment::release_channel(), environment::os_version())
+}
+
 /// Reads consent and the analytics setting, applies them, and reports the launch
 /// if analytics just became allowed.
 pub(crate) fn refresh(app: &tauri::AppHandle) {

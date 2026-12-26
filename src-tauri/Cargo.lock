@@ -7036,6 +7036,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+ "verenu-log-templates",
  "webkit2gtk",
  "whisper-rs",
  "windows 0.61.3",
@@ -7044,6 +7045,10 @@ dependencies = [
  "zbus",
  "zip",
 ]
+
+[[package]]
+name = "verenu-log-templates"
+version = "0.0.0"
 
 [[package]]
 name = "version-compare"

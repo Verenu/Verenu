@@ -124,16 +124,6 @@ pub(super) async fn finalize_pipeline_completion(
         final_text_substituted.chars().count(),
         dict_stage.elapsed().as_millis()
     );
-    if dict_changed && crate::system::logger::is_verbose() {
-        log::debug!(
-            "pipeline: dictionary before_full=\"{}\"",
-            ctx.final_text_before_dict
-        );
-        log::debug!(
-            "pipeline: dictionary after_full=\"{}\"",
-            final_text_substituted
-        );
-    }
 
     let db_handle = app.state::<DbHandle>();
     let db_for_insert = db_handle.inner().clone();
@@ -201,6 +191,7 @@ pub(super) async fn finalize_pipeline_completion(
     };
 
     if let Some(telemetry) = ctx.telemetry {
+        telemetry.record(|record| record.history_id = Some(entry.id));
         telemetry.archive(|draft| {
             // The clipboard text stays out, as it does in history.
             draft.set("output", serde_json::json!(private_text));

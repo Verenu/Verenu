@@ -325,13 +325,40 @@ pub fn sanitize_error_body_preview(body: &str) -> String {
     }
 }
 
+/// The start of a provider's error answer. It can repeat the transcript or prompt, so
+/// it never appears when an error is formatted. Only the opt-in dictation archive and
+/// the retry check read it.
+struct ProviderBody(String);
+
+impl std::fmt::Debug for ProviderBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::fmt::Display for ProviderBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the provider's answer is not shown")
+    }
+}
+
+fn provider_body(error: &anyhow::Error) -> Option<&str> {
+    error.downcast_ref::<ProviderBody>().map(|body| body.0.as_str())
+}
+
+pub(crate) fn error_with_provider_body(error: &anyhow::Error) -> String {
+    match provider_body(error) {
+        Some(body) => format!("{error} body={body}"),
+        None => error.to_string(),
+    }
+}
+
 enum ProviderHttpError {
     Quota(anyhow::Error),
     Auth {
         error: anyhow::Error,
         status: reqwest::StatusCode,
         request_id: String,
-        preview: String,
     },
     NonSuccess {
         source: reqwest::Error,
@@ -344,14 +371,13 @@ enum ProviderHttpError {
 
 impl ProviderHttpError {
     fn into_error(self, trace: Option<(&str, &str)>, fields: &str, context: &str) -> anyhow::Error {
-        let (kind, error, status, request_id, preview) = match self {
+        let (kind, error, status, request_id) = match self {
             Self::Quota(error) => return error,
             Self::Auth {
                 error,
                 status,
                 request_id,
-                preview,
-            } => ("unauthorized", error, status, request_id, preview),
+            } => ("unauthorized", error, status, request_id),
             Self::NonSuccess {
                 source,
                 status,
@@ -359,15 +385,15 @@ impl ProviderHttpError {
                 preview,
                 ..
             } => {
-                let error = anyhow::Error::new(source).context(format!(
-                    "{context} status={status} request_id={request_id} body_preview={preview}"
-                ));
-                ("non_success", error, status, request_id, preview)
+                let error = anyhow::Error::new(source)
+                    .context(ProviderBody(preview))
+                    .context(format!("{context} status={status} request_id={request_id}"));
+                ("non_success", error, status, request_id)
             }
         };
         if let Some((target, trace)) = trace {
             log::warn!(target: target,
-                "{trace} {kind} {fields} status={status} request_id={request_id} body_preview=\"{preview}\""
+                "{trace} {kind} {fields} status={status} request_id={request_id}"
             );
         }
         error
@@ -382,12 +408,6 @@ fn response_request_id(resp: &reqwest::Response) -> String {
         .to_string()
 }
 
-/// One session-log line per provider response: which provider and model answered, the
-/// HTTP status, and the provider's request id. No body, headers, or keys.
-fn provider_response_line(provider: &str, model: &str, status: u16, request_id: &str) -> String {
-    format!("provider response provider={provider} model={model} status={status} request_id={request_id}")
-}
-
 async fn ensure_provider_success(
     resp: reqwest::Response,
     quota_label: &str,
@@ -399,10 +419,11 @@ async fn ensure_provider_success(
         Some((provider, model)) => (provider, model),
         None => (quota_label, "-"),
     };
+    // No body, headers, or keys.
     log::info!(
         target: "verenu::api",
-        "{}",
-        provider_response_line(provider, model, status.as_u16(), &request_id)
+        "provider response provider={provider} model={model} status={} request_id={request_id}",
+        status.as_u16()
     );
 
     if status.as_u16() == 429 {
@@ -423,7 +444,6 @@ async fn ensure_provider_success(
                     error,
                     status,
                     request_id,
-                    preview,
                 });
             }
             return Err(ProviderHttpError::NonSuccess {
@@ -605,7 +625,7 @@ pub fn is_retryable_provider_error(e: &anyhow::Error) -> bool {
         }
     }
 
-    let msg = e.to_string().to_lowercase();
+    let msg = error_with_provider_body(e).to_lowercase();
     if let Some(status) = extract_http_status_code(&msg) {
         if status == 408 || status == 429 || (500..=599).contains(&status) {
             return true;
@@ -731,14 +751,6 @@ pub(crate) fn extract_http_status_code(msg: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn provider_response_line_names_provider_model_status_and_request_id() {
-        assert_eq!(
-            super::provider_response_line("Groq", "whisper-large-v3-turbo", 200, "req_1"),
-            "provider response provider=Groq model=whisper-large-v3-turbo status=200 request_id=req_1"
-        );
-    }
-
     #[tokio::test]
     async fn provider_error_contexts_preserve_status_auth_and_quota_contracts() {
         use std::io::{Read, Write};
@@ -832,7 +844,9 @@ mod tests {
                     openrouter_provider_restriction,
                 }
                 .into_error(None, "", context);
-                assert_eq!(error.to_string(), format!("{context} status=500 Internal Server Error request_id=fixture body_preview=Invalid API Key"));
+                assert_eq!(error.to_string(), format!("{context} status=500 Internal Server Error request_id=fixture"));
+                assert!(!format!("{error:#} {error:?}").contains("Invalid API Key"));
+                assert!(super::error_with_provider_body(&error).contains("Invalid API Key"));
                 assert!(error.source().is_some());
             }
         }
