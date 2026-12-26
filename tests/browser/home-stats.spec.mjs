@@ -3,6 +3,11 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, expect } from './fixtures.mjs';
 
+// Dictating adds to a lifetime counter, which these direct inserts skip. Home hides its stats while it is zero.
+function countWords(db, words) {
+  db.prepare('INSERT INTO lifetime_stats(id,total_words) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET total_words=total_words+excluded.total_words').run(words);
+}
+
 test('history renders while its independent stats request is still pending', async ({ page, session }) => {
   const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
   const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
@@ -15,6 +20,7 @@ test('history renders while its independent stats request is still pending', asy
     db.exec('PRAGMA busy_timeout=5000');
     const text = 'Synthetic history loads before statistics';
     row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,1,1000,?) RETURNING id').get(text, text, 'fixture');
+    countWords(db, 1);
     const expectedStats = await session.invoke('get_stats');
     await page.route('**/__verenu_dev/invoke', async route => {
       if (route.request().postDataJSON()?.command !== 'get_stats') return route.continue();
@@ -35,7 +41,10 @@ test('history renders while its independent stats request is still pending', asy
       await page.unroute('**/__verenu_dev/invoke');
     } finally {
       try {
-        if (row) db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+        if (row) {
+          db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+          countWords(db, -1);
+        }
       } finally {
         db.close();
       }
@@ -56,6 +65,7 @@ test('Home stats sit in the page header on desktop and follow the title on phone
       const text = `Synthetic scrolling history ${i}. This public sample checks the Home layout.`;
       ids.push(insert.get(text, text, 'fixture-model', 'Synthetic app').id);
     }
+    countWords(db, 600);
     await page.reload();
     await expect(page.locator('.day-row').first()).toBeVisible();
     const stats = page.locator('.stat-stack');
@@ -92,6 +102,7 @@ test('Home stats sit in the page header on desktop and follow the title on phone
   } finally {
     const remove = db.prepare('DELETE FROM transcriptions WHERE id=?');
     for (const id of ids) remove.run(id);
+    if (ids.length === 60) countWords(db, -600);
     db.close();
   }
 });
