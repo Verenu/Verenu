@@ -355,6 +355,10 @@ Verenu periodically asks `api.verenu.com` for the operating status of the transc
 - Every 20 minutes, it does a plain up/down health check of `api.verenu.com` itself. This currently has no UI; the result is kept in memory for future features.
 - If a transcription or cleanup call fails in a way that looks provider-side (a quota error, or a retryable timeout/429/5xx), Verenu immediately re-checks provider status instead of waiting for the next scheduled poll.
 
+- Once per launch, after you have accepted the terms, it asks `api.verenu.com/v1/legal/versions` which Terms and Privacy Policy versions are current. If newer ones exist, Verenu asks you to review them. A failed check changes nothing. With service checks off, new terms are only noticed after an app update, or when Verenu sends an acceptance and the server refuses it as outdated.
+
+- None of these requests are sent unless you have accepted the current terms. Dictation and cleanup with your own provider keys do not need them.
+
 These are plain GET requests with no request body. They never include your dictated audio, transcripts, history, dictionary, snippets, prompts, or API keys — Verenu's server only ever sends back public status data in response, it does not receive anything from you beyond the bare HTTP request.
 
 ### Optional desktop and Android product analytics
@@ -435,6 +439,7 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Provider status check | current app state stays local | optional periodic GET to `api.verenu.com/v1/provider-status` (every 5 min, plus an immediate recheck after a provider-side pipeline failure) |
 | API health check | current app state stays local | on-demand GET to `api.verenu.com/v1/health`; no automatic polling |
 | Feedback form | nothing is stored | app version and OS name in the link; your answers and browser details go to PostHog from your browser |
+| Terms and privacy version check | the versions you accepted | GET to `api.verenu.com/v1/legal/versions` at launch, retried while it fails, and after a refused acceptance |
 | Export data | backup file on local disk | nothing unless you share the file yourself |
 | Logs export | log file on local disk | nothing unless you share the file yourself |
 | Optional agent control | settings, Contexts, and explicitly requested history stay in the local app and local caller; the failure journal is opt-in and metadata-only | local loopback only, except when its prompt-test operation calls the configured AI provider |

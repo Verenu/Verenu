@@ -4,6 +4,9 @@ import { invoke } from '../tauri';
  * Typed adapter over the legal consent commands described in
  * docs/legal-consent-api.md. Everything in the UI goes through these five
  * functions, so a contract change touches only this file.
+ *
+ * These versions are a fallback for when the backend cannot answer. The backend reports the
+ * current ones, which can be newer than this build.
  */
 export const TERMS_VERSION = '2026-11-03';
 export const PRIVACY_VERSION = '2026-11-03.1';
@@ -26,6 +29,9 @@ export interface ConsentState {
   syncPending: boolean;
 }
 
+/** Sent when the backend finds newer terms, so the review screen appears without a restart. */
+export const CONSENT_CHANGED_EVENT = 'verenu:consent-changed';
+
 export const getConsentState = () => invoke<ConsentState>('get_consent_state');
 /**
  * Sends the versions the user was shown, so the service can refuse a stale screen
@@ -37,7 +43,7 @@ export const skip = () => invoke<ConsentState>('skip_legal');
 export const deleteMyData = () => invoke<ConsentState>('delete_my_data');
 export const getInstallId = () => invoke<string>('get_install_id');
 
-/** Analytics and online features run only after the current terms are accepted. */
+/** Analytics and Verenu service requests run only after the current terms are accepted. */
 export function isConsentGranted(state: ConsentState | null): boolean {
   return state?.status === 'accepted';
 }
@@ -56,9 +62,9 @@ export const CONSENT_STATUS_LABEL: Record<ConsentStatus, string> = {
 };
 
 /**
- * True when online features must stay off. An unknown state (backend not
+ * True when analytics and Verenu service requests must stay off. Nothing else needs the terms. An unknown state (backend not
  * answering) is not treated as blocked, so the UI never hides features the
- * backend would allow. The backend still enforces consent on every call.
+ * backend would allow. The backend still enforces it on every call.
  */
 export function isConsentBlocked(state: ConsentState | null): boolean {
   return state !== null && state.status !== 'accepted';
@@ -87,4 +93,4 @@ export function isVersionConflictError(err: unknown): boolean {
 export const VERSION_CONFLICT_NOTICE =
   'The Terms or Privacy Policy changed while this was open. Nothing was accepted. Review the latest versions below and accept again.';
 export const NOT_ACCEPTED_NOTICE =
-  'Your acceptance was not recorded, so online features stay off. Review the latest versions and try again.';
+  'Your acceptance was not recorded, so analytics and Verenu service checks stay off. Review the latest versions and try again.';

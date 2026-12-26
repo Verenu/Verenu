@@ -11,7 +11,6 @@ import {
 } from './tauri';
 import { ensureNotificationPermission } from './notifications';
 import { formatIpcError } from './errors';
-import { consentBlocked, handleConsentError, requireConsent } from './legal/consentStore.svelte';
 
 export const localSttStore = $state({
   models: [] as LocalSttModelInfo[],
@@ -52,10 +51,6 @@ export async function refreshLocalState() {
 }
 
 export async function downloadLocalModel(modelIdValue: string): Promise<boolean> {
-  if (consentBlocked()) {
-    requireConsent(() => { void downloadLocalModel(modelIdValue); });
-    return false;
-  }
   try {
     cancelledDownloads.delete(modelIdValue);
     setDownloadError(modelIdValue, undefined);
@@ -66,7 +61,6 @@ export async function downloadLocalModel(modelIdValue: string): Promise<boolean>
     return true;
   } catch (err) {
     console.error('download local model failed', err);
-    if (handleConsentError(err, () => { void downloadLocalModel(modelIdValue); })) return false;
     const message = formatIpcError(err, 'Could not start the transcription model download');
     setDownloadError(modelIdValue, message);
     emit('verenu:error', message);
