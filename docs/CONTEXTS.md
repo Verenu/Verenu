@@ -25,9 +25,9 @@ The app target is the executable name on Windows, the bundle identifier on macOS
 
 A sub-app is a place inside an app, such as one Discord server, one Slack workspace, or one VS Code project. It is the app plus a rule on the window title: the title contains, starts with, or is exactly some text. Matching ignores letter case and extra spaces.
 
-To capture one, focus the window and press **Ctrl+Alt+Shift+S** (**Cmd+Option+Shift+S** on macOS). Verenu opens a sheet with a suggested rule based on the current title, with unread counts and the app name already removed, and shows whether the rule matches that window. Name the sub-app and select **Create**. The sub-app is saved to your sub-app list.
+To capture one, focus the window and press **Ctrl+Alt+Shift+S** (**Cmd+Option+Shift+S** on macOS). Verenu opens a sheet with a suggested rule based on the current title, with unread counts and the app name already removed, and shows whether the rule matches that window. Name the sub-app, choose the context group it belongs to or leave that for later, and select **Create sub-app**. The sub-app is saved to your sub-app list.
 
-Sub-apps are added to context groups separately. On a context group's page, use **Add sub-app** next to **Add website** and pick from the list. A sub-app belongs to one context group at a time, so the list only offers sub-apps that are not in a group yet. Remove one from a group with its chip's × and it returns to the list. Deleting a context group also returns its sub-apps to the list. Sub-apps only affect dictation while they are in a context group.
+You can also add a sub-app to a context group later. On the group's page, select **Add app or website** and pick it from the list. A sub-app belongs to one context group at a time. The list starts with sub-apps that are not in a group yet; search to find the others, and Verenu tells you which group a sub-app moves from. Remove one from a group with its chip's × and it returns to the list. Deleting a context group also returns its sub-apps to the list. Sub-apps only affect dictation while they are in a context group.
 
 **Settings → Sub-apps** shows every sub-app with its app, rule, and context group, lets you remove sub-apps, and lets you change the capture shortcut. A shortcut needs Ctrl, Alt, or Super/Cmd plus a letter, number, or F1–F12.
 
@@ -47,18 +47,22 @@ dictation.
 
 ## Create a context
 
-1. Open **Contexts** from the sidebar and choose **New context group**.
-2. Enter a name. Names can be up to 30 characters.
-3. Optionally choose an icon and color.
-4. Choose a **Tone** override, or leave it at **Use inherited setting**.
-5. Choose a **Cleanup** override, or leave it at **Use inherited setting**.
-6. Add **Custom instructions** if this context needs an additional rule. Everywhere instructions run first; this group's instructions follow them. The field accepts up to 300 characters and is sent to the cleanup model whenever the group is active.
-7. Add apps and websites. You can add more from the context page later.
-8. Save the context group.
+1. Select **+** next to **Contexts** in the sidebar.
+2. Optionally start from a template: **Email**, **Code**, **Chat**, or **Notes**. A template sets a tone and cleanup level and picks matching apps you have installed.
+3. Under **Use it in**, search your apps or type a website. If something already belongs to another group, Verenu names that group and moves the app or website when you create the new one.
+4. Check the name. Verenu suggests one from the template or the first app. Names can be up to 30 characters.
+5. Select **Create context group**. You can change everything later.
 
-The **Advanced** section controls **Smart formatting**. A group can use the
-Everywhere setting or explicitly turn formatting on or off. Clearing the group
-override returns it to Everywhere.
+## What a group changes
+
+The group's page compares the group with Everywhere, side by side, using the same example sentence for both. Changes are saved as you make them.
+
+- **Cleanup** and **Tone** start at **Same as Everywhere**. Choose another value to override it.
+- **Instructions** are added on top of the Everywhere instructions, which run first. The field accepts up to 300 characters and is sent to the cleanup model whenever the group is active.
+- **Smart formatting** can follow Everywhere or be on or off for this group.
+- **Paste in chunks** pastes long text in small pieces, for command line tools that drop a big paste.
+
+Select **Use Everywhere** next to a value to remove the override.
 
 For tone and cleanup, an explicit group value wins. An unset group value uses a
 matching legacy App Mapping first, then Everywhere, then the app's normal
@@ -105,7 +109,7 @@ re-attributed to Everywhere.
 
 ## Change an existing context
 
-Select a context in the sidebar and use its context menu to edit, pin, recolor, or delete it. The context page shows its targets, word and dictation counts, vocabulary, and snippets.
+Select a context in the sidebar and use its context menu to edit, pin, or delete it. The pencil next to the group's name changes its name, icon, and color. The context page shows its targets, word and dictation counts, vocabulary, and snippets.
 
 To move an app or website to another context, add it to the new context. Each executable and each hostname can belong to only one targeted context at a time. Assigning an existing target elsewhere moves that target.
 
