@@ -502,12 +502,21 @@ test('the fastest switch stays while only cleanup has services to pick from', as
       transcription_default_model: 'groq/whisper-large-v3-turbo', transcription_fallback_models: ['openai/gpt-4o-transcribe'],
       cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: ['google/gemini-3.5-flash-lite'], model_selection_mode: 'fastest', advanced_model_ui: true,
     });
-    await fakeKeys(page, ['groq', 'google']);
+    await fakeKeys(page, ['groq', 'google'], { downloaded: ['parakeet-v3'] });
     await openModels(page);
     const fastest = page.getByRole('switch', { name: 'Pick the fastest service', exact: true });
     await expect(fastest).toBeChecked();
     await fastest.click();
     await expect.poll(async () => (await session.invoke('get_all_settings')).model_selection_mode).toBe('manual');
+    await expect(fastest).not.toBeChecked();
+    // It also stays when speech runs here.
+    await setup(session, {
+      transcription_default_model: 'local/parakeet-v3', advanced_model_ui: true, model_selection_mode: 'fastest',
+      cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: ['google/gemini-3.5-flash-lite'],
+    });
+    await openModels(page);
+    await expect(fastest).toBeChecked();
+    await fastest.click();
     await expect(fastest).not.toBeChecked();
   } finally { await restore(page, session, before); }
 });
