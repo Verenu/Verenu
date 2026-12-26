@@ -7,7 +7,7 @@
   import Home from './lib/views/Home.svelte';
   import DeferredView from './lib/components/DeferredView.svelte';
   import { lazyComponent } from './lib/lazyComponent.svelte';
-  import { navigation } from './lib/navigation.svelte';
+  import { navigation, pages } from './lib/navigation.svelte';
   import { isBrowserDevSession } from './lib/devSession';
   import AgentAccessibilityDump from './lib/components/AgentAccessibilityDump.svelte';
   import AgentApproval from './lib/components/AgentApproval.svelte';
@@ -39,7 +39,8 @@
   import { scrollEdges } from './lib/scrollFade';
   import { fly } from 'svelte/transition';
   import { expoOut } from 'svelte/easing';
-  import { MOTION_MS, MOTION_PX, NAV_ORDER, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx, pageSwap } from './lib/motion';
+  import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx } from './lib/motion';
+  import { icons } from './lib/icons';
   import { applyAccentTheme, normalizeAccentColor } from './lib/accentTheme';
   import { OMARCHY_THEME_EVENT, applyOmarchyPalette, effectiveAccent, isOmarchyTheme, resolvePalette, type OmarchyTheme } from './lib/omarchyTheme';
   import { normalizeCustomTheme, normalizeSavedThemes } from './lib/customTheme';
@@ -49,6 +50,7 @@
   import ThemeEditorDock from './lib/components/settings/ThemeEditorDock.svelte';
   import { isAndroid } from './lib/platform';
   import MobileNav from './lib/components/layout/MobileNav.svelte';
+  import WindowControls from './lib/components/layout/WindowControls.svelte';
   import {
     snapshotForSize,
     trackViewport,
@@ -56,13 +58,6 @@
   } from './lib/android/viewport';
 
   type EffectiveTheme = 'light' | 'dark';
-  const pages = {
-    insights: lazyComponent(() => import('./lib/views/Insights.svelte')),
-    contexts: lazyComponent(() => import('./lib/views/Contexts.svelte')),
-    dictionary: lazyComponent(() => import('./lib/views/Dictionary.svelte')),
-    snippets: lazyComponent(() => import('./lib/views/Snippets.svelte')),
-    style: lazyComponent(() => import('./lib/views/Style.svelte')),
-  };
   const setup = lazyComponent(() => import('./lib/views/Setup.svelte'));
   const devPanel = lazyComponent(() => import('./lib/components/DevSessionPanel.svelte'));
   const cleanupModal = lazyComponent(() => import('./lib/components/settings/CleanupPromptModal.svelte'));
@@ -72,10 +67,22 @@
     (page) => page === 'home' ? null : pages[page],
   );
   import type { AppearanceMode } from './lib/settings';
-  type NativeTitleBarMetrics = { height: number; leftInset: number; rightInset: number; scaleFactor: number };
+  type NativeTitleBarMetrics = {
+    height: number;
+    leftInset: number;
+    rightInset: number;
+    scaleFactor: number;
+    canMinimize?: boolean;
+    canMaximize?: boolean;
+  };
+
+  let titleBarMetrics = $state.raw<NativeTitleBarMetrics | null>(null);
+  const showWindowControls = isLinuxDesktop && (isTauriRuntime() ||
+    (import.meta.env.DEV && localStorage.getItem('verenu-dev-window-controls') === '1'));
 
   function applyNativeTitleBarMetrics(metrics: NativeTitleBarMetrics | null) {
     if (!metrics) return;
+    titleBarMetrics = metrics;
     const root = document.documentElement;
     root.style.setProperty('--native-titlebar-height', `${metrics.height}px`);
     root.style.setProperty('--native-caption-left-inset', `${metrics.leftInset}px`);
@@ -175,41 +182,36 @@
   let toastTimer: ReturnType<typeof setTimeout>;
   let modelNotice = $state('');
   let modelNoticeTimer: ReturnType<typeof setTimeout>;
-  let pageDir = $state<1 | -1>(1);
-  let prevPage = $state<string>('home');
+  let offlineDismissed = $state(false);
   let contentEl = $state<HTMLDivElement | null>(null);
+  const noticeMotion = { y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.base), easing: expoOut };
+  const offlineIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${icons.wifiOff}</svg>`;
   let fadeTop = $state(false);
   let fadeBottom = $state(false);
 
   $effect(() => {
-    const next = pageNavigation.current;
-    pageDir = directionFromOrder(prevPage, next, NAV_ORDER);
-    prevPage = next;
+    if (appStore.isOnline) offlineDismissed = false;
   });
+
+  const PAGE_TEARDOWN_MS = 260;
+
+  /** Holds the hidden page back so taking it apart never lands in the first frames of the next one. */
+  function deferTeardown(_node: Element) {
+    return { duration: PAGE_TEARDOWN_MS };
+  }
 
   $effect(() => {
     const active = pageNavigation.current;
     if (!contentEl) return;
-    // Reset scroll without moving the leaving page: it keeps its place on screen
-    // while it fades, and the entering page starts at the top.
-    const offset = contentEl.scrollTop;
     for (const wrapper of contentEl.querySelectorAll<HTMLElement>('.page-wrapper')) {
+      // Going back before teardown revives the same wrapper, so derive its state here.
       const leaving = wrapper.dataset.page !== active;
-      // A reversed swap can leave a wrapper in the wrong state, so derive it here.
       wrapper.inert = leaving;
-      wrapper.style.pointerEvents = leaving ? 'none' : '';
+      wrapper.hidden = leaving;
       if (leaving) wrapper.setAttribute('aria-hidden', 'true');
       else wrapper.removeAttribute('aria-hidden');
-      if (!leaving) {
-        // A page navigated back to mid-outro becomes active again; drop its hold.
-        wrapper.style.position = '';
-        wrapper.style.top = '';
-      } else if (offset > 0) {
-        wrapper.style.position = 'relative';
-        wrapper.style.top = `${-offset}px`;
-      }
     }
-    if (offset > 0) contentEl.scrollTo({ top: 0, behavior: 'auto' });
+    contentEl.scrollTop = 0;
   });
 
   $effect(() => {
@@ -696,8 +698,7 @@
         <div
           class="page-wrapper"
           data-page={pageNavigation.current}
-          in:pageSwap={{ axis: 'y', distance: pageDir * motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.panel) }}
-          out:pageSwap={{ axis: 'y', distance: -pageDir * motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.base + 40) }}
+          out:deferTeardown
         >
           {#if pageNavigation.current === 'home'}
             <Home />
@@ -726,49 +727,42 @@
   {/if}
   <DictationPill />
 
-  {#if errorToast}
-    <div
-      class="error-toast"
-      style:bottom={!appStore.isOnline ? '66px' : '18px'}
-      transition:fly={{ y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.base), easing: expoOut }}
-    >
-      <Callout
-        severity={errorToastKind ? severityForKind(errorToastKind) : 'error'}
-        role="alert"
-        action={errorToastKind && settingsSectionForKind(errorToastKind)
-          ? { label: fixLabelForKind(errorToastKind) ?? 'Fix in Settings', onclick: () => errorToastKind === 'consent-required' ? handleConsentError('consent_required') : openSettingsSection(settingsSectionForKind(errorToastKind!)!) }
-          : undefined}
-        onDismiss={() => { errorToast = ''; errorToastKind = null; clearTimeout(toastTimer); }}
-      >{errorToast}</Callout>
+  {#if showWindowControls}
+    <div class="window-controls-layer">
+      <WindowControls minimize={titleBarMetrics?.canMinimize} maximize={titleBarMetrics?.canMaximize} />
     </div>
   {/if}
-  {#if !appStore.isOnline}
-    <div class="offline-toast" role="status" transition:fly={{ y: 6, duration: motionMs(180), easing: expoOut }}>
-      <span class="offline-dot" class:offline-dot--static={isLinuxDesktop}></span>
-      No internet connection
-    </div>
-  {/if}
-  {#if modelNotice}
-    <div class="model-notice" style:bottom={!appStore.isOnline ? '66px' : '18px'}>
-      <Callout severity="info" onDismiss={() => { modelNotice = ''; clearTimeout(modelNoticeTimer); }} dismissLabel="Dismiss model notice">{modelNotice}</Callout>
-    </div>
-  {/if}
+
+  <div class="notices" class:notices-full={appStore.setupComplete === false || consentPrompt || deletionPending}>
+    {#if modelNotice}
+      <div class="notice model-notice" transition:fly={noticeMotion}>
+        <Callout severity="info" onDismiss={() => { modelNotice = ''; clearTimeout(modelNoticeTimer); }} dismissLabel="Dismiss model notice">{modelNotice}</Callout>
+      </div>
+    {/if}
+    {#if errorToast}
+      <div class="notice error-toast" transition:fly={noticeMotion}>
+        <Callout
+          severity={errorToastKind ? severityForKind(errorToastKind) : 'error'}
+          role="alert"
+          action={errorToastKind && settingsSectionForKind(errorToastKind)
+            ? { label: fixLabelForKind(errorToastKind) ?? 'Fix in Settings', onclick: () => errorToastKind === 'consent-required' ? handleConsentError('consent_required') : openSettingsSection(settingsSectionForKind(errorToastKind!)!) }
+            : undefined}
+          onDismiss={() => { errorToast = ''; errorToastKind = null; clearTimeout(toastTimer); }}
+        >{errorToast}</Callout>
+      </div>
+    {/if}
+    {#if !appStore.isOnline && !offlineDismissed && !appStore.settingsOpen}
+      <div class="notice offline-toast" transition:fly={noticeMotion}>
+        <Callout severity="info" iconHtml={offlineIcon} dismissLabel="Dismiss offline notice" onDismiss={() => { offlineDismissed = true; }}>No internet connection</Callout>
+      </div>
+    {/if}
+  </div>
   {#if compactNav && !keyboardOpen}
     <MobileNav />
   {/if}
 </div>
 
 <style>
-  .model-notice {
-    position: fixed;
-    right: 18px;
-    z-index: 150;
-    width: max-content;
-    max-width: min(520px, calc(100vw - 36px));
-    background: var(--bg-elev);
-    box-shadow: var(--shadow-popover);
-    border-radius: var(--r-md);
-  }
   :global(*) {
     box-sizing: border-box;
   }
@@ -815,8 +809,8 @@
 
   .app.app-linux {
     --page-pad-y: clamp(20px, 2vw, 24px);
-    --native-chrome-inline-clearance: max(0px, calc(var(--native-caption-right-inset, 54px) - var(--page-pad-x) + 8px));
-    --native-chrome-below-clearance: max(0px, calc(var(--native-titlebar-height, 32px) - var(--page-pad-y) + 8px));
+    --native-chrome-inline-clearance: max(0px, calc(var(--native-caption-right-inset, 44px) - var(--page-pad-x) + 8px));
+    --native-chrome-below-clearance: max(0px, calc(var(--native-titlebar-height, 36px) - var(--page-pad-y) + 8px));
   }
 
   :global(.app.app-linux .native-chrome-corner--inline) {
@@ -832,8 +826,17 @@
     z-index: 59;
     top: 0;
     left: var(--sidebar-w);
-    right: var(--native-caption-right-inset, 126px);
-    height: var(--native-titlebar-height, 32px);
+    right: var(--native-caption-right-inset, 44px);
+    /* No taller than the page's top margin, so it never covers a control in the page head. */
+    height: min(var(--native-titlebar-height, 36px), var(--page-pad-y));
+  }
+
+  /* Above Settings, setup and consent, so the window can always be closed. */
+  .window-controls-layer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 130;
   }
 
   .body {
@@ -952,25 +955,18 @@
     font-size: 12px;
   }
 
+  /* Settings covers the page. Hide it at once and let it settle back when Settings closes. */
   .content {
     transition:
-      opacity var(--content-swap-ms) cubic-bezier(0.33, 1, 0.68, 1),
-      transform var(--content-swap-ms) cubic-bezier(0.33, 1, 0.68, 1);
-    --content-swap-ms: 320ms;
-    --content-swap-y: 26px;
+      opacity var(--ui-duration-base) var(--ui-ease-out),
+      transform var(--ui-duration-base) var(--ui-ease-out);
   }
 
   .content.content-behind {
     opacity: 0;
-    transform: translate3d(0, calc(var(--content-swap-y) * -1), 0);
-    pointer-events: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .content {
-      --content-swap-ms: 190ms;
-      --content-swap-y: 10px;
-    }
+    transform: translate3d(0, 6px, 0);
+    visibility: hidden;
+    transition: none;
   }
 
   .page-wrapper {
@@ -980,60 +976,48 @@
     min-width: 0;
     min-height: calc(100% + 1px);
     padding-right: 14px;
+    animation: page-settle var(--ui-duration-base) var(--ui-ease-out);
   }
 
-  .error-toast {
-    position: absolute;
-    bottom: 18px;
-    left: 50%;
-    transform: translateX(-50%);
-    background: var(--bg-elev);
-    box-shadow: var(--shadow-popover);
-    border-radius: var(--r-md);
-    z-index: 80;
-    width: max-content;
-    max-width: min(560px, calc(100% - 36px));
-    transition: bottom 0.15s ease;
+  /* The leaving page is gone from the first frame. */
+  .page-wrapper:global([hidden]) { display: none; }
+
+  @keyframes page-settle {
+    from { opacity: 0.001; transform: translate3d(0, 5px, 0); }
   }
 
-  .offline-toast {
+  @media (prefers-reduced-motion: reduce) {
+    .content { transition-property: opacity; }
+    .content.content-behind { transform: none; }
+    @keyframes page-settle { from { opacity: 0.001; } }
+  }
+
+  /* One place for everything the app says on its own: bottom center of the page. */
+  .notices {
     position: absolute;
-    bottom: 18px;
-    left: 0;
+    z-index: 140;
+    bottom: calc(var(--mobile-nav-h) + 16px);
+    left: var(--sidebar-w);
     right: 0;
-    margin-inline: auto;
-    width: fit-content;
-    background: var(--danger-bg);
-    border: 1px solid var(--danger-line);
-    border-radius: var(--r-sm);
-    padding: 9px 14px;
     display: flex;
+    flex-direction: column;
     align-items: center;
     gap: 8px;
-    font-size: 12.5px;
-    color: var(--danger);
+    padding: 0 16px;
+    pointer-events: none;
+  }
+  .notices.notices-full { left: 0; }
+  .app[data-keyboard='open'] .notices { bottom: 12px; }
+
+  .notice {
+    width: max-content;
+    max-width: min(560px, 100%);
+    background: var(--bg-elev);
+    border-radius: var(--r-md);
     box-shadow: var(--shadow-popover);
-    z-index: 20;
-    max-width: 480px;
+    pointer-events: auto;
   }
-
-  .offline-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: currentColor;
-    flex-shrink: 0;
-    animation: dot-pulse 2s ease-in-out infinite;
-  }
-
-  .offline-dot--static {
-    animation: none;
-  }
-
-  @keyframes dot-pulse {
-    0%, 100% { opacity: 1; }
-    50%       { opacity: 0.35; }
-  }
+  .notice :global(.callout-main) { flex-basis: auto; }
 
   @media (max-width: 720px) {
     .app { --sidebar-w: 58px; }
