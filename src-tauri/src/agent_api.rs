@@ -583,7 +583,7 @@ async fn invoke(
     }
 }
 
-const WRITABLE_SETTINGS: &[&str] = &[
+pub(crate) const WRITABLE_SETTINGS: &[&str] = &[
     store::MUTE_AUDIO,
     store::MICROPHONE_DEVICE,
     store::NOISE_REDUCTION,

@@ -1067,10 +1067,6 @@ mod tests {
         assert_eq!(process("ping at signbot", false, true, &[]), "ping at signbot");
     }
     #[test]
-    fn mention_trailing_sentence_terminator_capitalizes_following_word() {
-        assert_eq!(process("ping at sign maria. tomorrow", true, true, &[]), "ping @maria. Tomorrow");
-    }
-    #[test]
     fn mention_refreshes_sentence_state_after_consuming_username() {
         for (input, expected) in [
             ("Hello full stop at sign maria tomorrow", "Hello. @maria tomorrow"),

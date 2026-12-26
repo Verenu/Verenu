@@ -200,6 +200,13 @@ pub(super) async fn finalize_pipeline_completion(
         }
     };
 
+    if let Some(telemetry) = ctx.telemetry {
+        telemetry.archive(|draft| {
+            // The clipboard text stays out, as it does in history.
+            draft.set("output", serde_json::json!(private_text));
+            draft.set("history_uuid", serde_json::json!(db::transcription_uuid(db_handle.inner(), entry.id).ok().flatten()));
+        });
+    }
     let calls = db::build_api_calls(
         entry.id,
         &entry.created_at,
@@ -335,6 +342,13 @@ pub(super) async fn finalize_pipeline_completion(
         injection_elapsed.as_millis()
     );
     let injected_text = injected.text;
+    if let Some(telemetry) = ctx.telemetry {
+        // Contextual formatting can change the first letter and spacing on the way in.
+        telemetry.archive(|draft| {
+            let inserted = injected.case_decision != "inject_failed" && ctx.clipboard_plan.is_none();
+            draft.set("inserted_text", serde_json::json!(inserted.then_some(&injected_text)));
+        });
+    }
     let history_log = if let Some(telemetry) = ctx.telemetry {
         match injected.case_decision {
             "inject_failed" => telemetry.failed(FailureCategory::InsertionFailed),

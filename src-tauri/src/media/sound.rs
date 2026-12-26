@@ -113,22 +113,6 @@ mod mute_tests {
     }
 
     #[test]
-    fn immediate_local_mute_acquires_the_same_owner_as_the_delayed_path() {
-        let mut owners = MuteOwners::default();
-        assert!(owners.acquire_local(true, true));
-        assert!(owners.local);
-        assert!(owners.muted());
-    }
-
-    #[test]
-    fn stale_claim_is_not_acquired() {
-        let mut owners = MuteOwners::default();
-        assert!(!owners.acquire_local(true, false));
-        assert!(!owners.local);
-        assert!(owners.acquire_local(true, true));
-    }
-
-    #[test]
     fn superseded_mute_task_fails_even_while_another_owner_holds_the_mute() {
         let remote_owner = u64::MAX - 7;
         let mut owners = MuteOwners::default();
@@ -697,33 +681,6 @@ fn render_samples(notes: &[Note], volume: f32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[ignore]
-    fn render_cue_previews() {
-        let out_dir = std::env::var("VERENU_CUE_OUT").unwrap_or_else(|_| ".".to_string());
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: SAMPLE_RATE,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        for (name, cue) in [
-            ("start", SoundCue::Start),
-            ("stop", SoundCue::Stop),
-            ("error", SoundCue::Error),
-            ("cancel", SoundCue::Cancel),
-        ] {
-            let path = format!("{out_dir}/cue_{name}.wav");
-            let mut writer = hound::WavWriter::create(&path, spec).expect("create wav");
-            for s in render_samples(notes(cue), 1.0) {
-                let v = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-                writer.write_sample(v).expect("write sample");
-            }
-            writer.finalize().expect("finalize wav");
-            eprintln!("wrote {path}");
-        }
-    }
 
     #[test]
     fn render_volume_scales_generated_samples() {

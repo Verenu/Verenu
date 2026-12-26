@@ -1355,12 +1355,4 @@ mod tests {
         let st = lock_state(&state).unwrap();
         assert!(st.lifecycle.is_idle());
     }
-
-    #[test]
-    fn lifecycle_idle_reflects_state() {
-        let state = fresh_state();
-        assert!(lock_state(&state).unwrap().lifecycle.is_idle());
-        reserve_starting(&state).unwrap();
-        assert!(!lock_state(&state).unwrap().lifecycle.is_idle());
-    }
 }

@@ -66,6 +66,37 @@ erasure of database pages or delete transcription history.
 Reuse and provider-duration counters stay in process memory and reset on app
 restart. They contain no dictated text and are not sent as analytics.
 
+### Dictation archive
+
+A developer option, off by default, keeps a full record of every dictation in
+`dictation-archive/` under the app data directory. While it is on, each record
+holds the speech provider's transcript, the raw transcript as history saves it,
+the inputs used to build the cleanup prompt, the exact
+request bodies sent to cleanup models and their replies, the models and
+providers, the settings that change the prompt, the app and Context, the output,
+timings, and errors. Failed dictations, and ones cancelled while processing, are
+recorded too. A recording cancelled before it was transcribed is not, unless you
+resume it. A second
+switch, also off by default, keeps a WAV copy of the audio.
+
+- The archive ignores History retention. Records stay until you delete the
+  archive, delete the matching history entry, or use "Delete my data".
+- Turning the option off stops new records, drops any that are still being
+  processed, and keeps existing ones.
+- Turning it on copies existing history into the archive. Imported records list
+  the fields that history never stored under `missing`; nothing is inferred.
+- It is a separate database. Sync, Verenu backups, diagnostics, and analytics
+  never read it. Whole-disk and operating system backups can still copy it.
+- API keys are not part of a request body. Verenu also replaces the keys in use,
+  and any field named like a credential, before writing a record. A key shorter
+  than eight characters is treated as a placeholder and removed from error
+  messages only. A password or
+  key that you dictate aloud is ordinary transcript text and is kept.
+- Clipboard text inserted into a dictation is replaced by a marker, as in
+  history. It is not sent to cleanup models or recorded.
+- Dictation into Verenu's own fields runs no cleanup and is not recorded.
+- Export writes readable text, and audio if kept, to your Downloads folder.
+
 ### Logs
 
 - Recent logs stay local unless you explicitly export them.

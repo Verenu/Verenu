@@ -41,9 +41,6 @@ describe('Apple Intelligence onboarding panel', () => {
   it.each(['checking', 'unsupported-platform'])('hides the card for %s when nothing was chosen', state => {
     expect(appleCleanupPanel(status(state), false)).toBe('hidden');
   });
-  it('hides the card again once the explicit choice is cleared', () => {
-    expect(appleCleanupPanel(status('unsupported-platform'), false)).toBe('hidden');
-  });
   it('keeps blocking a chosen cleanup while recovering, until it is cleared', () => {
     expect(appleCleanupReadiness(true, true, status('checking')).ready).toBe(false);
     expect(appleCleanupReadiness(false, true, status('checking')).ready).toBe(true);

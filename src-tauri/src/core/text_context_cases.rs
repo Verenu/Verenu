@@ -73,6 +73,7 @@ pub fn insertion_cases() -> Vec<(String, String, String, String)> {
         ("n't ready", "is", "", "n't ready"),
         (", however", "word", "", ", however"),
         ("…", "word", "", "…"),
+        ("— however", "word", "", " — however"),
         ("; next", "word", "", "; next"),
         ("new", "Alpha", "beta", " new "),
         ("done.", "", "Next", "Done. "),
