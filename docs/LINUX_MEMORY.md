@@ -26,6 +26,28 @@ that hardware acceleration is being used.
   median 9.0% to 0.6% of one core, with no measurable memory reduction.
   Windows and macOS retain the pulse.
 
+- **Renderer cache release:** On Linux, WebKit keeps about 1 MiB more for each
+  dictation, in its own allocator. The growth follows the pill's painted frames
+  and flattens after roughly 150 dictations. Verenu now gives the web context a
+  memory-pressure policy: every 120 seconds WebKit checks the renderer, and at
+  350 MiB resident it drops caches it can rebuild. There is no kill threshold.
+  Six side-by-side release launches per variant on WebKitGTK 2.54.5 measured
+  anonymous memory for the process tree. After 100 dictations the median was
+  259 MiB without the policy (range 242 to 267) and 199 MiB with it (190 to
+  214). After 150 it was 265 MiB (251 to 272) and 223 MiB (197 to 238), and
+  after another 135 idle seconds 243 MiB (236 to 244) and 183 MiB (159 to 198).
+  Nothing changes before the renderer reaches the threshold, including fresh
+  launch and the first 50 dictations. The saving varies between checks because
+  the caches refill. Five paired launches showed no idle CPU difference with the
+  window open or hidden.
+
+  WebKit compares the threshold with the whole resident set, including shared
+  library pages, not with private memory. A fresh renderer here measures 270 to
+  310 MiB resident with about 100 MiB private. A threshold below that releases
+  caches at every check: at 150 to 250 MiB with the default 30-second interval,
+  an open window used 3.2 to 4.3% of one core in the renderer, against 1.1 to
+  1.5% in stock runs. The 128 MiB experiment below had the same problem.
+
 ## Configurations investigated
 
 Sharing the WebKit renderer reduced median process-tree PSS by about 57 MiB in
@@ -88,8 +110,9 @@ settings and 9.62 ms with the lower limit; the largest warmed observations were
 13.57 ms and 12.67 ms respectively. First transitions, which included setup,
 had medians of 1,023 and 1,028 ms. This measures test-driver invocation through
 DOM state detection, not actual paint, shortcuts, audio, or dictation latency;
-the sessions did not repeat the navigation workload. Verenu does not enable the
-experimental policy.
+the sessions did not repeat the navigation workload. Verenu does not enable this
+128 MiB policy. The renderer cache release above uses a higher threshold and a
+longer interval.
 
 An exploratory JavaScript heap profile followed six Insights visits in one
 release session. Full-collection snapshots estimated 2.86 MiB of live heap
