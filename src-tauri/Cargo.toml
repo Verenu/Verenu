@@ -151,6 +151,7 @@ zbus = "5.19"
 # gtk::Settings used to theme it are the same type, not a version mismatch.
 gtk = "0.18"
 webkit2gtk = "2.0.2"
+verenu-echo-canceller = { path = "echo-canceller" }
 
 [dev-dependencies]
 url = "2"
@@ -163,6 +164,13 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Unoptimized, echo cancellation is slower than real time.
+[profile.dev.package.verenu-echo-canceller]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3
 
 [profile.release]
 opt-level  = "s"

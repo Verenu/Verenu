@@ -15,7 +15,8 @@
   import { booleanSettingHandler, loadSettingsSnapshot, saveSetting, saveSettingIfUnchanged } from '../../settings';
   import { MOTION_MS, motionMs } from '../../motion';
   import { defaultMicGain, micGainAdvice, shouldPersistMicGain } from './audioGain';
-  import { invoke } from '../../tauri';
+  import { invoke, listen } from '../../tauri';
+  import { createListenerScope } from '../../listenerScope';
 
   type ReuseStatus = { state: 'unknown' | 'not_installed' | 'unavailable' | 'checking' | 'installing' | 'removing' | 'ready' | 'error'; message: string; has_files?: boolean; progress?: number | null };
   let reuseStatus = $state<ReuseStatus>({ state: 'unknown', message: 'Checking availability…' });
@@ -171,6 +172,8 @@
 
   let noiseReduction = $state(true);
   let echoCancellation = $state(false);
+  let echoProblem = $state<string | null>(null);
+  const listeners = createListenerScope();
   let duckTarget = $state(100);
   let savedDuckTarget = 100;
   let duckFadeDown = $state(250);
@@ -248,6 +251,10 @@
 
   const handleNoiseReduction = booleanSettingHandler('noise_reduction', value => noiseReduction = value, () => noiseReductionError = true);
   const handleEchoCancellation = booleanSettingHandler('echo_cancellation', value => echoCancellation = value, () => echoCancellationError = true);
+  async function loadEchoProblem() {
+    try { echoProblem = await invoke<string | null>('get_echo_cancellation_problem'); }
+    catch (err) { console.error('AudioSection: get_echo_cancellation_problem failed:', err); }
+  }
   async function saveDuckSetting(key: 'duck_target' | 'duck_fade_down_ms' | 'duck_fade_up_ms', value: number) {
     try { await saveSetting(key, value); if (key === 'duck_target') { muteAudio = false; savedDuckTarget = value; } duckSettingError = false; }
     catch (err) { if (key === 'duck_target') duckTarget = savedDuckTarget; duckSettingError = true; console.error(`Saving ${key} failed:`, err); }
@@ -313,6 +320,7 @@
   }
 
   onDestroy(() => {
+    listeners.dispose();
     reuseDisposed = true;
     if (reuseTimer) clearTimeout(reuseTimer);
     if (micGainSaveTimer) clearTimeout(micGainSaveTimer);
@@ -320,6 +328,10 @@
   });
 
   loadSettings();
+  if (isLinux && !isAndroid) {
+    void loadEchoProblem();
+    listeners.track(listen<string | null>('verenu:echo-cancellation-problem', event => { echoProblem = event.payload; }));
+  }
   void refreshReuseStatus();
 </script>
 
@@ -369,9 +381,14 @@
 </div>
 
 {#if isLinux && !isAndroid}
-  <div class="setting-row" data-setting-target="audio-echo-cancellation">
-    <div><div class="label">Echo cancellation</div><div class="desc">Reduces speaker audio picked up by the microphone. Needs PipeWire echo cancellation and the Default Device microphone. Leave off if your microphone already cancels echo.</div></div>
-    <Toggle checked={echoCancellation} onchange={handleEchoCancellation} label="Echo cancellation" bind:error={echoCancellationError} />
+  <div class="setting-row echo-row" data-setting-target="audio-echo-cancellation">
+    <div class="echo-header">
+      <div><div class="label">Echo cancellation</div><div class="desc">Removes what your speakers are playing from the microphone. Works with any microphone and needs PipeWire. It covers the default output device only. Leave off if your microphone already cancels echo.</div></div>
+      <Toggle checked={echoCancellation} onchange={handleEchoCancellation} label="Echo cancellation" bind:error={echoCancellationError} />
+    </div>
+    {#if echoCancellation && echoProblem}
+      <div class="row-callout" transition:slide={{ duration: motionMs(MOTION_MS.base) }}><Callout severity="warning" compact role="note">{echoProblem}</Callout></div>
+    {/if}
   </div>
 {/if}
 <div class="setting-row" data-setting-target="audio-noise">
@@ -536,6 +553,9 @@
   .fade-row + .fade-row { border-top: 1px solid var(--line); }
   .fade-row.fade-toggle { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
   .row-callout { margin-top: 12px; width: 100%; }
+
+  .setting-row.echo-row { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+  .echo-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; }
 
   .setting-row.gain-row { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
   .gain-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; width: 100%; }

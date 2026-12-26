@@ -1,0 +1,11 @@
+# A separate crate only so that development builds can optimize it. Unoptimized,
+# it is slower than real time. Its tests are in ../src/media/echo_canceller_tests.rs.
+[package]
+name = "verenu-echo-canceller"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+log = "0.4"
+rustfft = "6.4"
