@@ -3,7 +3,7 @@ import { defaultMicGain } from '../../src/lib/components/settings/audioGain.ts';
 
 async function openAudio(page) {
   await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Audio' }).click();
+  await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' }).click();
   await expect(page.getByRole('slider', { name: 'Microphone gain', exact: true })).toBeVisible();
 }
 
@@ -47,7 +47,7 @@ test('microphone gain waits for saved settings before accepting input', async ({
       await held;
       await route.continue();
     });
-    await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Audio' }).click();
+    await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' }).click();
     await pending;
     const gain = page.locator('input.gain-slider');
     await expect(gain).toBeDisabled();
@@ -92,10 +92,10 @@ test('audio settings recover from a load failure without allowing edits during r
     return route.continue();
   });
   try {
-    const audio = page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Audio' });
+    const audio = page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' });
     await audio.click();
     await expect(page.locator('input.gain-slider')).toBeDisabled();
-    await expect(page.getByRole('alert').filter({ hasText: 'Could not load Audio settings' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Could not load sound settings' })).toBeVisible();
     const noise = page.locator('button[role="switch"][aria-label="Noise reduction"]');
     const noiseState = await noise.getAttribute('aria-checked');
     const bounds = await noise.boundingBox();
@@ -110,7 +110,7 @@ test('audio settings recover from a load failure without allowing edits during r
     mode = 'normal';
     release();
     await expect(page.getByRole('slider', { name: 'Microphone gain', exact: true })).toBeEnabled();
-    await expect(page.getByRole('alert').filter({ hasText: 'Could not load Audio settings' })).toHaveCount(0);
+    await expect(page.getByRole('alert').filter({ hasText: 'Could not load sound settings' })).toHaveCount(0);
   } finally {
     release();
     await page.unrouteAll({ behavior: 'wait' });

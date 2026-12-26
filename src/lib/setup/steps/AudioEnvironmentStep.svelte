@@ -50,7 +50,7 @@
     {/each}
   </div>
 
-  <p class="env-note">Either way, you can change this later in Settings → Audio.</p>
+  <p class="env-note">Either way, you can change this later in Settings → Microphone &amp; sound.</p>
 </div>
 
 <style>

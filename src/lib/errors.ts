@@ -116,7 +116,7 @@ const KIND_MESSAGES: Partial<Record<ErrorKind, string>> = {
     ? 'Verenu cannot insert text. Enable the Verenu accessibility service in Android Settings, then try again.'
     : 'Verenu cannot insert text. Enable Verenu in System Settings > Privacy & Security > Accessibility, then try again.',
   'too-short': 'The recording was too short to transcribe. Record a longer phrase and stop after you finish speaking.',
-  'too-quiet': 'The microphone captured very quiet audio. Check that it is unmuted, move closer, or raise its gain in Settings > Audio.',
+  'too-quiet': 'The microphone captured very quiet audio. Check that it is unmuted, move closer, or raise its gain in Settings > Microphone & sound.',
   'nothing-transcribed': 'No speech was transcribed. Check your microphone and selected language, then try again.',
   'no-speech': 'No speech was detected in this recording. Check that your microphone is unmuted, move closer, then try again.',
   'local-model-missing': 'The selected local model is not ready. Download it in Settings > Models, or choose a cloud model.',

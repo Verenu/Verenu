@@ -74,6 +74,8 @@ export type PresetOptions = {
   cache?: ModelCatalogCache;
   performance?: ModelPerformance[];
   customProviders?: CustomProvider[];
+  /** Put this service first wherever it can do the job. The other connected services become backups. */
+  preferProvider?: ProviderId;
 };
 
 export function modelLabel(id: string): string {
@@ -359,7 +361,9 @@ function cloudCandidates(status: KeyStatus, task: TaskType, tier: 'standard' | '
   const custom = (options.customProviders ?? []).filter(provider => !provider.requires_key || status[provider.id])
     .filter(provider => task === 'transcription' ? provider.supports_transcription : provider.supports_cleanup)
     .flatMap(provider => (task === 'transcription' ? provider.transcription_models : provider.cleanup_models).map(id => modelId(provider.id, id)));
-  return [...measuredOrder(ids, task, options), ...custom];
+  const all = [...measuredOrder(ids, task, options), ...custom];
+  const preferred = (id: string) => splitModelId(id)?.provider === options.preferProvider;
+  return options.preferProvider ? [...all.filter(preferred), ...all.filter(id => !preferred(id))] : all;
 }
 
 export function installedLocalFallbacks(task: TaskType, options: PresetOptions): string[] {

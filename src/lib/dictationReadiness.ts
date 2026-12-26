@@ -201,6 +201,14 @@ function evaluateModel(task: ReadinessIssue['task'], value: string, input: Model
   return { ready: true };
 }
 
+/** The models of one task in the order they are tried, each with whether it can run now. */
+export function modelChain(task: ReadinessIssue['task'], input: ReadinessInput): { id: string; ready: boolean; needsKey: boolean }[] {
+  return candidatesFor(task, input).map(id => {
+    const result = evaluateModel(task, id, input);
+    return { id, ready: result.ready, needsKey: !result.ready && result.section === 'keys' };
+  });
+}
+
 function supportsBuiltinCleanupModel(provider: string, rawModel: string): boolean {
   const model = rawModel.trim().toLowerCase();
   if (provider === 'assemblyai') return false;
