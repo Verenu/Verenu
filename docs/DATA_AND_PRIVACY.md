@@ -118,6 +118,22 @@ Current logging paths are intended to use redacted metadata rather than raw priv
 
 Even with that hardening, log exports can still contain sensitive operational detail. Do not share them casually.
 
+### Dictation for other apps
+
+Another app can ask to use Verenu's dictation. Nothing is allowed until you
+approve that app, and it gets one permission: start a recording and receive the
+text of it. It cannot read history, settings, Contexts, keys, or the clipboard.
+Audio is handled by the models you chose for your own dictation, and the entry
+is saved in your history. The app decides what it does with the text.
+
+Verenu stores the app's name, its permission, when you approved it, when it last
+used it, and a hash of its access token in `agent-grants.db`. The pill names the
+app while it records. Remove an app under **Settings > Integrations**; that also
+cancels its recording. If the app disappears, Verenu closes the microphone
+within about 15 seconds. Web pages cannot use this. The Verenu browser extension connects
+through your browser's native messaging, only after you turn on browser extension
+support and approve it. See [Use Verenu dictation in your app](DICTATION_API.md).
+
 ### Optional local agent control
 
 Desktop builds offer a local agent API on `127.0.0.1`. An agent must request

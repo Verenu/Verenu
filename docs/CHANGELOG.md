@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Other apps can now use Verenu's dictation after you allow them. An app can record and get its own text back, and nothing else: no history, settings, keys, or clipboard. The recording pill names the app the whole time, and you can stop, cancel, or remove its access whenever you want. Websites cannot use it. There is a small JavaScript client, an example, and an HTTP API for other languages. See [Use Verenu dictation in your app](DICTATION_API.md).
 - Settings > Integrations now lists the apps and agents that can use Verenu, with what each one may do and when it last used it. You can remove one at a time. Browser extension support, off by default, connects the Verenu extension in Chrome, Chromium, Brave, Edge, and Vivaldi. Flatpak and Snap browsers are not supported.
 - Added a cleanup prompt benchmark for developers. Label archived dictations as good or bad, write what they should have said, and compare prompts and models on meaning, invented words, formatting, latency, and cost. A third of cases are held back from tuning. See [Cleanup prompt benchmark](PROMPT_BENCHMARK.md).
 - Verenu now checks provider status and messages every 30 to 35 minutes instead of every 5, and skips the check while idle in the tray. A provider failure still triggers a check at once. Debug builds, tests, and CI no longer contact `api.verenu.com`.
