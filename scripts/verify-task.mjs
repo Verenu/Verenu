@@ -36,6 +36,8 @@ const reportPath = path.resolve(option('--report', path.join(directory, 'verific
 const records = observedRecords(args, task.acceptance || [], identity, (file) => {
   const stat = fs.statSync(file, { throwIfNoEntry: false });
   if (!stat?.isFile() || !stat.size) throw new Error(`--artifact ${file} must be a file with content`);
+  const report = fs.statSync(reportPath, { throwIfNoEntry: false });
+  if (report && report.ino === stat.ino && report.dev === stat.dev) throw new Error('--artifact must not be the --report file, which this run overwrites');
   return artifact(file);
 });
 const supplied = option('--evidence', null);

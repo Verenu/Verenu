@@ -112,6 +112,10 @@ test('a missing native check does not hide that only other platforms are left', 
 test('evidence that is present but unusable gets a next step', () => {
   const { issues } = evaluate(['session'], [{ ...passed, status: 'incomplete', reason: 'Session partition coverage is missing or duplicated' }], identity);
   assert.match(nextSteps(issues, 'linux').join('\n'), /^Resolve session: Session partition coverage.*complete current records/);
+  const stale = evaluate(['inspection'], [{ ...passed, category: 'inspection', fingerprint: 'old' }], identity);
+  const steps = nextSteps(stale.issues, 'linux');
+  assert.equal(steps.length, 1);
+  assert.match(steps[0], /^Record inspection: look at the changed UI/);
 });
 
 test('observed outcomes become acceptance evidence bound to current source', () => {
