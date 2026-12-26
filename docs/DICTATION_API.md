@@ -63,12 +63,17 @@ Read `agent-session.json` from Verenu's data folder:
 - Windows: `%APPDATA%\Verenu`
 
 ```json
-{"version":1,"port":49213,"instance":"2f6b…"}
+{"version":1,"port":49213,"instance":"2f6b…","secret":"9c41…"}
 ```
 
-Then call `GET /v1/status`. Continue only if `instance` in the reply is the same.
-The file stays behind when Verenu closes, and another program may use that port
-later, so do this before you send a token.
+The file can stay behind when Verenu closes, and another program may use that
+port later. Check that you are talking to Verenu before you send a token:
+
+1. Make a nonce from 32 random bytes, written as 64 lowercase hexadecimal characters.
+2. Call `GET /v1/status?nonce=<nonce>`.
+3. Compute HMAC-SHA256 with `secret` as the key and the nonce as the message.
+   Use both as plain ASCII text; do not decode them from hexadecimal.
+4. Continue only if the result, in lowercase hexadecimal, equals `proof` in the reply.
 
 ### 2. Ask for access
 

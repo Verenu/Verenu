@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -8,7 +9,8 @@ import { Verenu } from '../index.js';
 
 // A stand-in for Verenu that follows docs/DICTATION_API.md.
 const instance = '11111111-1111-4111-8111-111111111111';
-let grants, answer, session, starts, seen;
+const secret = 'ab'.repeat(32);
+let grants, answer, session, starts, seen, requests;
 const routes = {
   authorize: ({ token, client }) => { grants.set(token, answer); seen = client; return { code: 'A1B2C3D4E5F6', expires_in_seconds: 120 }; },
   'authorization-status': ({ token }) => ({ status: grants.get(token) ?? 'denied_or_expired' }),
@@ -31,7 +33,11 @@ const finish = (result) => { session = { seq: session.seq + 1, ...result }; };
 
 const server = http.createServer(async (req, res) => {
   const send = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
-  if (req.url === '/v1/status') return send(200, { version: 1, instance });
+  requests.push(req.url);
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname === '/v1/status') {
+    return send(200, { version: 1, instance, proof: createHmac('sha256', secret).update(url.searchParams.get('nonce')).digest('hex') });
+  }
   let body = '';
   for await (const chunk of req) body += chunk;
   const route = req.url.slice('/v1/'.length);
@@ -47,10 +53,10 @@ after(async () => { server.close(); await fs.rm(root, { recursive: true }); });
 
 let dataDir, tokenFile, verenu;
 beforeEach(async () => {
-  grants = new Map(); answer = 'approved'; session = null; starts = 0; seen = null;
+  grants = new Map(); answer = 'approved'; session = null; starts = 0; seen = null; requests = [];
   dataDir = await fs.mkdtemp(path.join(root, 'data-'));
   tokenFile = path.join(dataDir, 'app', 'token');
-  await writeSession({ version: 1, port: server.address().port, instance });
+  await writeSession({ version: 1, port: server.address().port, instance, secret });
   verenu = new Verenu({ name: 'Test app', tokenFile, dataDir });
 });
 const writeSession = (value) => fs.writeFile(path.join(dataDir, 'agent-session.json'), JSON.stringify(value), { mode: 0o600 });
@@ -108,9 +114,15 @@ test('reports denied, busy, revoked and not running as codes', async () => {
   finish({ state: 'done', text: '' });
   grants.clear();
   await assert.rejects(verenu.start(), { code: 'unauthorized' });
-  await writeSession({ version: 1, port: server.address().port, instance: 'someone-else' });
+});
+
+test('sends nothing but a status request to a server that cannot prove it is Verenu', async () => {
+  await verenu.connect();
+  await writeSession({ version: 1, port: server.address().port, instance, secret: 'cd'.repeat(32) });
+  requests = [];
   assert.equal(await verenu.isRunning(), false);
   await assert.rejects(verenu.ready(), { code: 'not_running' });
+  assert.ok(requests.length && requests.every((url) => url.startsWith('/v1/status?')));
 });
 
 test('disconnect gives up access and removes the token', async () => {

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -165,12 +165,20 @@ async function findVerenu(dataDir) {
   for (const dir of dataDir ? [dataDir] : dataDirs()) {
     const file = await readPrivateFile(path.join(dir, 'agent-session.json'));
     if (!file) continue;
-    const { port, instance } = JSON.parse(file);
-    // The file outlives Verenu. Another program may have the port by now, so check before sending a token.
-    const status = await request(port, 'GET', '/v1/status').catch(() => null);
-    if (status?.instance && status.instance === instance) return { port };
+    const { port, secret } = JSON.parse(file);
+    // The file can outlive Verenu, and another program can then take the port.
+    // Only Verenu can answer with this proof, so check it before sending a token.
+    const nonce = randomBytes(32).toString('hex');
+    const status = await request(port, 'GET', `/v1/status?nonce=${nonce}`).catch(() => null);
+    if (secret && isProof(status?.proof, secret, nonce)) return { port };
   }
   return null;
+}
+
+function isProof(proof, secret, nonce) {
+  const expected = createHmac('sha256', secret).update(nonce).digest('hex');
+  return typeof proof === 'string' && proof.length === expected.length
+    && timingSafeEqual(Buffer.from(proof), Buffer.from(expected));
 }
 
 async function readPrivateFile(filename) {
