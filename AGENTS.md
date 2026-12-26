@@ -50,6 +50,12 @@ features on them without an explicit request.
 
 ## Commands and verification
 
+On Linux with Cargo 1.100 or newer and a copy-on-write filesystem such as
+btrfs, `npm install` in a new worktree also reuses third-party crates that
+another worktree already compiled, so run it before the first `cargo` command.
+After a cold build, or one that added dependencies, share the result with
+`npm run cargo:seed -- --save`. Dev sessions do both automatically.
+
 ```bash
 npm install
 npm run tauri dev
