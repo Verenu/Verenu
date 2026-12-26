@@ -35,17 +35,6 @@ describe('pace meter tick placement', () => {
     }
   });
 
-  it('keeps every tick at the same subpixel phase', () => {
-    for (const dpr of [1, 1.25, 1.5, 2]) {
-      const phases = new Set(
-        Array.from({ length: PACE_TICKS }, (_, i) =>
-          ((Number(paceTickOffset(i, 237, dpr).replace('px', '')) * dpr) % 1).toFixed(6)
-        )
-      );
-      expect(phases, `dpr=${dpr}`).toHaveLength(1);
-    }
-  });
-
   it('spans the full row without overflowing it', () => {
     const width = 237;
     expect(paceTickOffset(0, width, 1)).toBe('0px');

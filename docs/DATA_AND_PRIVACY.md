@@ -4,7 +4,7 @@ This document explains what Verenu keeps on device, what it sends off device, an
 
 ## Core Principles
 
-- Verenu's own server (`api.verenu.com`) serves only public app metadata — release info, download links, and provider status. It never receives your dictated audio, transcripts, API keys, or history.
+- Verenu's own server (`api.verenu.com`) serves public app metadata such as provider status and notices, and records terms acceptance. It never receives your dictated audio, transcripts, API keys, or history.
 - Desktop and Android builds may include optional pseudonymous product
   analytics when the build is configured with the public PostHog ingestion
   token; this is limited to explicit
@@ -66,6 +66,37 @@ erasure of database pages or delete transcription history.
 Reuse and provider-duration counters stay in process memory and reset on app
 restart. They contain no dictated text and are not sent as analytics.
 
+### Dictation archive
+
+A developer option, off by default, keeps a full record of every dictation in
+`dictation-archive/` under the app data directory. While it is on, each record
+holds the speech provider's transcript, the raw transcript as history saves it,
+the inputs used to build the cleanup prompt, the exact
+request bodies sent to cleanup models and their replies, the models and
+providers, the settings that change the prompt, the app and Context, the output,
+timings, and errors. Failed dictations, and ones cancelled while processing, are
+recorded too. A recording cancelled before it was transcribed is not, unless you
+resume it. A second
+switch, also off by default, keeps a WAV copy of the audio.
+
+- The archive ignores History retention. Records stay until you delete the
+  archive, delete the matching history entry, or use "Delete my data".
+- Turning the option off stops new records, drops any that are still being
+  processed, and keeps existing ones.
+- Turning it on copies existing history into the archive. Imported records list
+  the fields that history never stored under `missing`; nothing is inferred.
+- It is a separate database. Sync, Verenu backups, diagnostics, and analytics
+  never read it. Whole-disk and operating system backups can still copy it.
+- API keys are not part of a request body. Verenu also replaces the keys in use,
+  and any field named like a credential, before writing a record. A key shorter
+  than eight characters is treated as a placeholder and removed from error
+  messages only. A password or
+  key that you dictate aloud is ordinary transcript text and is kept.
+- Clipboard text inserted into a dictation is replaced by a marker, as in
+  history. It is not sent to cleanup models or recorded.
+- Dictation into Verenu's own fields runs no cleanup and is not recorded.
+- Export writes readable text, and audio if kept, to your Downloads folder.
+
 ### Logs
 
 - Recent logs stay local unless you explicitly export them.
@@ -85,8 +116,9 @@ Even with that hardening, log exports can still contain sensitive operational de
 
 Desktop builds offer a local agent API on `127.0.0.1`. An agent must request
 access and the user must approve the matching code in Verenu. Approval grants
-access for one hour or until the app closes; Settings > Privacy can revoke it
-sooner. Verenu keeps approved grant hashes in memory, and the agent keeps its
+access for one hour or until the app closes. On Linux and macOS, an agent can
+instead request long-term access that lasts until you revoke it. Settings >
+Privacy can revoke access at any time. Verenu keeps approved grant hashes in memory, and the agent keeps its
 grant in a private session file. Scripted launches can instead provide an
 explicit bearer grant and port. A local process holding a grant can read app settings (including
 prompt and custom-provider configuration), Contexts, the current redacted
@@ -161,13 +193,14 @@ When you finish a dictation, Verenu either transcribes audio locally or sends re
 
 That can be:
 
-- Local Parakeet V3
+- A local model, such as Parakeet V3
 - Groq
 - OpenAI
 - Google
 - AssemblyAI
 - OpenRouter, which forwards the audio to the speech model you choose there
 - xAI
+- A custom endpoint you added
 
 If transcription is local, audio stays on the device after the model download.
 
@@ -192,6 +225,13 @@ Depending on your settings and the feature being used, Verenu may also send:
 - context tone and cleanup settings
 - context instructions, vocabulary, and snippet instructions
 - selected model metadata
+
+### Terms acceptance
+
+When you accept the terms, Verenu sends a random install ID, the accepted Terms
+and Privacy versions, and the acceptance time to `api.verenu.com`. **Settings >
+Privacy > Delete my data** asks the server to delete that record. This is on
+`master` and is not in 0.21.0 beta.
 
 ### Update checks and downloads
 

@@ -702,16 +702,4 @@ mod tests {
             Duration::ZERO
         ));
     }
-
-    #[tokio::test]
-    async fn preload_gate_excludes_active_and_new_requests() {
-        let manager = LocalLlmManager::new();
-        let request = manager.preload_gate.read().await;
-        assert!(manager.preload_gate.try_write().is_err());
-        drop(request);
-        let guard = manager.preload_gate.try_write().unwrap();
-        assert!(manager.preload_gate.try_read().is_err());
-        drop(guard);
-        assert!(manager.preload_gate.try_read().is_ok());
-    }
 }

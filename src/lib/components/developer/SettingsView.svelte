@@ -4,6 +4,7 @@
   import { expoOut } from 'svelte/easing';
   import Toggle from '../Toggle.svelte';
   import Dropdown from '../Dropdown.svelte';
+  import DictationArchive from './DictationArchive.svelte';
   import { appStore } from '../../stores';
   import { checkStatus } from '../../serviceStatus';
   import { ensureNotificationPermission } from '../../notifications';
@@ -153,6 +154,8 @@
     {#if appStore.updateReinstall.message}<p class="msg" role="status" transition:fade={{ duration: motionMs(MOTION_MS.fast) }}>{appStore.updateReinstall.message}</p>{/if}
     {#if statusRaw}<pre class="out">{statusRaw}</pre>{/if}
   </section>
+
+  <DictationArchive />
 </div>
 
 {#if privacyOpen}

@@ -783,26 +783,6 @@ mod tests {
             println!("VERENU_FORMAT_CASE_PASSED:{}", index + 1);
         }
     }
-
-    #[test]
-    #[ignore]
-    fn atspi_live_reads_active_focus() {
-        let probe = match std::env::var("VERENU_ATSPI_PID").ok().and_then(|p| p.parse().ok()) {
-            Some(pid) => read_focused(pid, LOCAL_TEXT_CHARS),
-            None => read_active(LOCAL_TEXT_CHARS),
-        };
-        match probe {
-            FocusProbe::Text(t) => println!(
-                "text control={} len={} caret={} selection={:?}",
-                t.control_type,
-                t.text.chars().count(),
-                t.caret,
-                t.selection
-            ),
-            FocusProbe::NonTextFocus => println!("non-text focus"),
-            FocusProbe::Unavailable => println!("unavailable"),
-        }
-    }
 }
 
 #[cfg(test)]

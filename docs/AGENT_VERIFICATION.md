@@ -84,7 +84,12 @@ tests alone do not prove newly requested migration behavior.
 Identity hashes tracked and untracked non-ignored source contents, paths,
 deletions, and modes. Reports include that fingerprint and the worktree.
 Commit SHA and dirty flags do not identify uncommitted changes. Further edits
-invalidate evidence. Rust workers embed the fingerprint at compilation.
+invalidate evidence. The launcher passes this fingerprint to the worker when it
+starts. Rust workers also embed a second fingerprint at compilation that covers
+only the files the crate builds from, so a frontend, docs, or test edit needs a
+session restart but no Rust recompile. Verification checks both. Add any new
+path that Rust embeds from outside `src-tauri/` to `rustInputs` in
+`scripts/verification/identity.mjs`.
 
 Record an observed outcome from the command line. The gate fills in the
 fingerprint, worktree, and hash:
@@ -170,8 +175,10 @@ eviction or changed dependencies can still cause misses. Task-branch pushes do
 not start a duplicate workflow.
 
 PR Rust dev/test builds omit debugger symbols to reduce build, link, and cache
-work. Debug assertions, overflow checks, and the test suite remain enabled;
-release artifacts and local developer profiles keep their existing settings.
+work. Debug assertions, overflow checks, and the test suite remain enabled, and
+release artifacts keep their settings. Local dev builds keep line tables for this
+crate, so panics and backtraces still name files and lines. Set
+`CARGO_PROFILE_DEV_DEBUG=full` to inspect variables in a debugger.
 
 `tauri dev` recompiles the app for each session because it embeds the session's
 config. To avoid that, build once and point sessions at the binary. Rebuild it
