@@ -34,10 +34,14 @@ export function nativePageIsReady(snapshot, navigationMarker) {
     && (!navigationMarker || snapshot.markerPresent !== true);
 }
 
+// `lostProbeMs` is for platforms that give no signal when a reload has finished. WebKit can
+// drop the reply to a script sent while the old document closes, so a probe without an
+// answer is sent again. The page still has to become ready before `deadlineMs`.
 export async function waitForNativePage(browser, {
   navigationMarker,
   deadlineMs = 30_000,
   pollMs = 100,
+  lostProbeMs,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
 } = {}) {
   const deadline = Date.now() + deadlineMs;
@@ -45,12 +49,18 @@ export async function waitForNativePage(browser, {
     ? `markerPresent: window[${JSON.stringify(navigationMarker)}] === true,`
     : '';
   while (Date.now() < deadline) {
-    const snapshot = await browser.execute(`return {
-      readyState: document.readyState,
-      app: !!document.querySelector('.app'),
-      bridge: !!window.__TAURI_INTERNALS__ && typeof window.__TAURI__?.core?.invoke === 'function',
-      ${markerProbe}
-    };`);
+    let snapshot;
+    try {
+      snapshot = await browser.execute(`return {
+        readyState: document.readyState,
+        app: !!document.querySelector('.app'),
+        bridge: !!window.__TAURI_INTERNALS__ && typeof window.__TAURI__?.core?.invoke === 'function',
+        ${markerProbe}
+      };`, lostProbeMs);
+    } catch (error) {
+      if (!lostProbeMs || error.name !== 'TimeoutError') throw error;
+      continue;
+    }
     if (nativePageIsReady(snapshot, navigationMarker)) return snapshot;
     await sleep(pollMs);
   }

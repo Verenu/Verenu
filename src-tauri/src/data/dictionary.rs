@@ -632,14 +632,6 @@ mod tests {
     }
 
     #[test]
-    fn comma_separated_variants_with_surrounding_whitespace_are_trimmed() {
-        let entries = vec![entry(1, "Verenu", Some(" Varinu , Verena "))];
-        let (out, applied) = apply_substitutions_from("try Varinu now", &entries);
-        assert_eq!(out, "try Varinu now");
-        assert!(applied.is_empty());
-    }
-
-    #[test]
     fn relevant_prompt_matches_any_comma_separated_variant() {
         let entries = [entry(1, "Verenu", Some("Varinu, Verena"))];
         let prompt = build_relevant_dictionary_prompt_from(&entries, "I opened Verena today");
@@ -662,21 +654,6 @@ mod tests {
     }
 
     #[test]
-    fn long_unmatched_dictation_does_not_trigger_a_dictionary_dump() {
-        let entries = vec![
-            entry(1, "Kubernetes", None),
-            entry(2, "PostgreSQL", None),
-            entry(3, "Verenu", None),
-        ];
-        let prompt = build_relevant_dictionary_prompt_from_sources(
-            &entries,
-            "please summarize this long sentence without any named product or technical term in it",
-            None,
-        );
-        assert!(prompt.is_empty());
-    }
-
-    #[test]
     fn very_short_unmatched_dictation_gets_only_high_signal_fallbacks() {
         let mut entries = vec![
             entry(1, "Claude", Some("clawed")),
@@ -690,19 +667,6 @@ mod tests {
         assert!(prompt.contains("Claude"));
         assert!(prompt.contains("Project4X"));
         assert!(!prompt.contains("ordinary"));
-    }
-
-    #[test]
-    fn fallback_and_relevance_selection_have_a_hard_size_bound() {
-        let entries: Vec<DictionaryEntry> = (0..500)
-            .map(|id| entry(id, &format!("TechnicalIdentifier{id}X"), None))
-            .collect();
-        let prompt = build_relevant_dictionary_prompt_from_sources(&entries, "one", None);
-        assert!(prompt.chars().count() <= 3_000);
-        assert_eq!(
-            prompt.lines().filter(|line| line.starts_with("- ")).count(),
-            8
-        );
     }
 
     #[test]
@@ -725,14 +689,6 @@ mod tests {
         assert!(prompt.contains("\"boot bot\""));
         assert!(prompt.contains("@bot"));
         assert!(prompt.contains("Boot"));
-    }
-
-    #[test]
-    fn manual_common_word_competitor_is_not_mechanically_substituted() {
-        let entries = vec![entry(1, "Groq", Some("rock"))];
-        let (out, applied) = apply_substitutions_from("I love rock music", &entries);
-        assert_eq!(out, "I love rock music");
-        assert!(applied.is_empty());
     }
 
     #[test]

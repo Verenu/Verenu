@@ -122,6 +122,8 @@ export type SettingsValueMap = {
   force_setup_on_launch: boolean;
   ruin_accessibility: boolean;
   dev_mode_on_startup: boolean;
+  dictation_archive_enabled: boolean;
+  dictation_archive_audio_enabled: boolean;
   auto_learn_enabled: boolean;
   contextual_formatting_enabled: boolean;
   contextual_caps_enabled: boolean;

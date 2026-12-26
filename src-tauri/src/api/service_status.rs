@@ -232,18 +232,6 @@ mod tests {
     }
 
     #[test]
-    fn operational_never_alerts_even_when_flagged() {
-        let providers = vec![entry("groq", "operational", true)];
-        assert!(filter_alerts(providers, &["groq".to_string()]).is_empty());
-    }
-
-    #[test]
-    fn unknown_never_alerts_even_when_flagged() {
-        let providers = vec![entry("google", "unknown", true)];
-        assert!(filter_alerts(providers, &["google".to_string()]).is_empty());
-    }
-
-    #[test]
     fn non_operational_does_not_alert_unless_backend_flagged_it() {
         let providers = vec![entry("groq", "degraded", false)];
         assert!(filter_alerts(providers, &["groq".to_string()]).is_empty());

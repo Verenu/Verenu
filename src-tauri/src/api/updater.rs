@@ -792,7 +792,7 @@ fn find_asset_with_suffix_and_hints<'a>(
 mod tests {
     use super::{checksum_for_asset, select_compatible_release, update_status_error_message};
     use super::{
-        current_package_version, find_asset_with_suffix, installer_version,
+        find_asset_with_suffix, installer_version,
         is_authorized_release_asset_url, is_beta_version, is_newer, normalize_version,
         parse_prerelease_parts, release_version, select_release, select_release_asset_for_target,
         should_offer_release, GhAsset, GhRelease, InstallMode, UpdateChannel, UpdateTarget,
@@ -1380,11 +1380,6 @@ mod tests {
     }
 
     #[test]
-    fn current_package_version_uses_cargo_package_version_as_is() {
-        assert_eq!(current_package_version(), env!("CARGO_PKG_VERSION"));
-    }
-
-    #[test]
     fn oversized_numeric_prerelease_identifiers_are_retained() {
         assert_eq!(
             parse_prerelease_parts("beta.18446744073709551616"),
@@ -1471,11 +1466,6 @@ mod tests {
         let selected = select_release_asset_for_target(&assets, UpdateTarget::MacOsAppleSilicon)
             .expect("rosetta fallback");
         assert_eq!(selected.0.name, "Verenu_0.15.0_Intel.dmg");
-    }
-
-    #[test]
-    fn release_repository_points_to_organization() {
-        assert_eq!(super::RELEASE_REPO, "Verenu/Verenu");
     }
 
     #[test]

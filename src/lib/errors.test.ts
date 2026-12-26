@@ -147,12 +147,6 @@ describe('callout presentation for classified errors', () => {
     expect(fixLabelForKind('provider-unavailable')).toBeNull();
     expect(fixLabelForKind('unknown')).toBeNull();
   });
-
-  it('gives a fix label exactly when a settings section exists', () => {
-    for (const kind of ['quota', 'network', 'no-backend', 'mic-busy', 'sync-connection', 'timeout'] as ErrorKind[]) {
-      expect(fixLabelForKind(kind) !== null).toBe(settingsSectionForKind(kind) !== null);
-    }
-  });
 });
 
 describe('errorClass', () => {

@@ -1,3 +1,4 @@
+pub(crate) mod archive;
 pub mod credentials;
 pub mod db;
 pub mod dictionary;
