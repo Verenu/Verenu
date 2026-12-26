@@ -204,7 +204,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
       assert.equal(output.pipeline, 'production');
       assert.equal(output.text.includes('$babysit-pr'), !failed);
       assert.ok(!output.text.includes('$pr-babysit'));
-      if (!failed) assert.equal(output.text, 'Use $babysit-pr?');
+      if (!failed) assert.equal(output.text, 'Use $babysit-pr ? ');
       assert.equal(requests.at(-1).evidence, true);
       assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
       const rows = (await invoke('get_recent')).filter(row => !before.has(row.id));
