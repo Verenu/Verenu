@@ -1211,6 +1211,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return (args?.format === 'text'
         ? 'browser-dev://verenu-logs.txt'
         : 'browser-dev://verenu-diagnostics.json') as T;
+    case 'get_echo_cancellation_problem':
+      return null as T;
     case 'get_recent_auto_learn_activity':
     case 'get_microphones':
     case 'get_recent_logs':
