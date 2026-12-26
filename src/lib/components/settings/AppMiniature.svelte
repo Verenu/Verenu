@@ -6,7 +6,8 @@
   import type { icons } from '../../icons';
   import { contextsStore, orderedContexts } from '../../contextsStore.svelte';
   import { hotkeyLabels } from '../../hotkey.svelte';
-  import { isAndroid, isMac } from '../../platform';
+  import { desktopShortcut } from '../../shortcutStatus.svelte';
+  import { isAndroid, isMac, defaultHotkey, formatKeyLabel } from '../../platform';
   import { visibleSettingsSections } from '../../settingsSections';
   import DictateHint from '../../views/home/DictateHint.svelte';
   import StatsCard from '../../views/home/StatsCard.svelte';
@@ -35,7 +36,8 @@
   ];
   const groups = $derived(orderedContexts(contextsStore.contexts).slice(0, 4));
   const sections = visibleSettingsSections({ isMac, devMode: false }).slice(0, 2);
-  const keys = $derived(hotkeyLabels());
+  // A picture of the app, so it shows the usual keys even while the shortcut is not working.
+  const keys = $derived(desktopShortcut('dictation')?.active === null ? defaultHotkey.map(formatKeyLabel) : hotkeyLabels());
 
   // Sample text on purpose: a picture of the app must not show what someone dictated.
   const history: { app: string; time: string; text: string }[] = [
