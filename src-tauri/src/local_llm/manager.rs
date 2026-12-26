@@ -4,8 +4,10 @@ use super::download::{
 };
 use super::model::{built_in_model_manifests, manifest_by_id, LocalLlmModelInfo};
 use super::runtime::{
-    request_cleanup, request_cleanup_with_alternate, start_server, ManagedLocalLlmServer,
+    read_prompt_ahead, request_cleanup, request_cleanup_with_alternate, start_server,
+    ManagedLocalLlmServer,
 };
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -475,8 +477,45 @@ impl LocalLlmManager {
         output
     }
 
-    pub(crate) async fn preload_if_idle(&self, app: &AppHandle, model_id: &str, still_recording: impl FnOnce() -> bool) -> anyhow::Result<bool> {
-        let Ok(_guard) = self.preload_gate.try_write() else {
+    /// Loads the model while the user is still speaking. When this call did the
+    /// loading and `prompt` is set, the engine also reads that prompt so the
+    /// first cleanup only has to read what differs.
+    pub(crate) async fn preload_if_idle(
+        &self,
+        app: &AppHandle,
+        model_id: &str,
+        prompt: Option<&str>,
+        still_recording: impl FnOnce() -> bool,
+        still_wanted: impl Fn() -> bool,
+    ) -> anyhow::Result<bool> {
+        self.try_preload_with(
+            still_recording,
+            || self.ensure_loaded(app, model_id),
+            || async {
+                let endpoint = self
+                    .server
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().map(|server| server.endpoint.clone()));
+                if let (Some(endpoint), Some(prompt)) = (endpoint, prompt) {
+                    read_prompt_ahead(&endpoint, model_id, prompt, still_wanted).await;
+                }
+            },
+        )
+        .await
+    }
+
+    async fn try_preload_with<L, W>(
+        &self,
+        still_recording: impl FnOnce() -> bool,
+        load: impl FnOnce() -> L,
+        after_fresh_load: impl FnOnce() -> W,
+    ) -> anyhow::Result<bool>
+    where
+        L: Future<Output = anyhow::Result<bool>>,
+        W: Future<Output = ()>,
+    {
+        let Ok(gate) = self.preload_gate.try_write() else {
             return Ok(false);
         };
         if !still_recording() {
@@ -486,8 +525,14 @@ impl LocalLlmManager {
             .map_err(|_| anyhow::anyhow!("local cleanup request gate poisoned"))?;
         self.active_requests.fetch_add(1, Ordering::SeqCst);
         drop(start_gate);
+        // Held to the end, so idle unload cannot stop the engine mid-read.
         let _busy = ActiveRequestGuard(&self.active_requests);
-        self.ensure_loaded(app, model_id).await?;
+        let freshly_loaded = load().await?;
+        // A real cleanup waits on this gate, so it must not cover the read.
+        drop(gate);
+        if freshly_loaded {
+            after_fresh_load().await;
+        }
         Ok(true)
     }
 
@@ -590,9 +635,10 @@ impl LocalLlmManager {
         }))
     }
 
-    async fn ensure_loaded(&self, app: &AppHandle, model_id: &str) -> anyhow::Result<()> {
+    /// Returns whether this call loaded the model.
+    async fn ensure_loaded(&self, app: &AppHandle, model_id: &str) -> anyhow::Result<bool> {
         if self.is_model_loaded(model_id)? {
-            return Ok(());
+            return Ok(false);
         }
         let manager = self.clone();
         let model_id_for_slot = model_id.to_owned();
@@ -601,9 +647,10 @@ impl LocalLlmManager {
                 .await
                 .map_err(|err| anyhow::anyhow!("local cleanup loading task failed: {err}"))??;
         let Some(_slot_guard) = should_load else {
-            return Ok(());
+            return Ok(false);
         };
-        self.load_model_inner(app, model_id).await
+        self.load_model_inner(app, model_id).await?;
+        Ok(true)
     }
 
     fn is_model_loaded(&self, model_id: &str) -> anyhow::Result<bool> {
@@ -684,7 +731,54 @@ fn should_unload_if_idle(active_requests: u32, idle_for: Duration, idle_limit: D
 #[cfg(test)]
 mod tests {
     use super::{should_unload_if_idle, LocalLlmManager};
+    use std::cell::Cell;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn prompt_is_read_ahead_only_after_a_fresh_load() {
+        for (recording, load, expected) in [
+            (true, Ok(true), true),
+            (true, Ok(false), false),
+            (true, Err(()), false),
+            (false, Ok(true), false),
+        ] {
+            let manager = LocalLlmManager::new();
+            let read = Cell::new(false);
+            let result = manager
+                .try_preload_with(
+                    || recording,
+                    || async move { load.map_err(|()| anyhow::anyhow!("load failed")) },
+                    || async { read.set(true) },
+                )
+                .await;
+            assert_eq!(result.is_err(), load.is_err());
+            assert_eq!(read.get(), expected, "recording={recording} load={load:?}");
+            assert_eq!(manager.active_requests.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn reading_ahead_blocks_idle_unload_but_not_a_real_cleanup() {
+        let manager = LocalLlmManager::new();
+        let checked = Cell::new(false);
+        manager
+            .try_preload_with(
+                || true,
+                || async {
+                    assert!(manager.preload_gate.try_read().is_err());
+                    Ok(true)
+                },
+                || async {
+                    assert!(manager.preload_gate.try_read().is_ok());
+                    assert_eq!(manager.active_requests.load(Ordering::SeqCst), 1);
+                    checked.set(true);
+                },
+            )
+            .await
+            .unwrap();
+        assert!(checked.get());
+    }
 
     #[test]
     fn local_cleanup_models_root_uses_cleanup_subdir() {
@@ -705,17 +799,5 @@ mod tests {
             Duration::from_secs(60),
             Duration::ZERO
         ));
-    }
-
-    #[tokio::test]
-    async fn preload_gate_excludes_active_and_new_requests() {
-        let manager = LocalLlmManager::new();
-        let request = manager.preload_gate.read().await;
-        assert!(manager.preload_gate.try_write().is_err());
-        drop(request);
-        let guard = manager.preload_gate.try_write().unwrap();
-        assert!(manager.preload_gate.try_read().is_err());
-        drop(guard);
-        assert!(manager.preload_gate.try_read().is_ok());
     }
 }

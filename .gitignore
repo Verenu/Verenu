@@ -48,3 +48,8 @@ worktrees/
 
 Agent-Skills/Multi_Agent_Parallel.md
 Agent-Skills/templates/
+
+# Private dictations and benchmark results. The repository is public.
+dictation-archive/
+verenu-dictation-archive-*/
+verenu-prompt-benchmark/

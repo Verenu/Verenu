@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { handleConsentError } from '../../legal/consentStore.svelte';
   import { onMount } from 'svelte';
   import { fade, slide } from 'svelte/transition';
   import { motionMs } from '../../motion';
@@ -17,16 +16,20 @@
   let {
     readiness,
     providerName,
+    languageProblem,
     succeeded = $bindable(false),
     saveError = '',
     onRetrySave,
     onAddKey,
     onUseOnDevice,
     onChooseProvider,
+    onChangeLanguage,
     onReviewModels,
   }: {
     readiness: TryItReadiness;
     providerName: string;
+    /** Shown when the speech model does not understand the chosen language. */
+    languageProblem: string;
     /** True once a test dictation produced text. */
     succeeded?: boolean;
     /** Why the choices made in setup could not be saved for the test. */
@@ -36,6 +39,7 @@
     /** Absent when this device cannot run speech models. */
     onUseOnDevice?: () => void;
     onChooseProvider: () => void;
+    onChangeLanguage: () => void;
     onReviewModels: () => void;
   } = $props();
 
@@ -92,7 +96,6 @@
       localRecording = true;
       if (stopWhenStarted) void stopLocalRecording();
     } catch (err) {
-      if (handleConsentError(err)) return;
       if (!destroyed && classifyIpcError(err).kind !== 'already-recording') {
         showRecordingError(err);
       }
@@ -215,6 +218,14 @@
     >{readiness.kind === 'needs-key'
         ? `${providerName} turns your speech into text, and it needs an API key.`
         : 'Dictation will not work until you replace it.'}</Callout>
+  {:else if readiness.kind === 'unsupported-language'}
+    <Callout
+      class="tryit-blocked"
+      severity="warning"
+      title="This model does not know your language"
+      action={{ label: 'Change language', onclick: onChangeLanguage }}
+      secondaryAction={{ label: 'Use a cloud provider', onclick: onChooseProvider }}
+    >{languageProblem}</Callout>
   {:else if readiness.kind === 'needs-model'}
     <Callout
       class="tryit-blocked"

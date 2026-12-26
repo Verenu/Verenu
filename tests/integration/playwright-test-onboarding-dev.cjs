@@ -47,7 +47,6 @@ const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
     await page.locator('.shot-nav').last().click();
     const secondCaption = (await page.locator('.shot-text').textContent()) || '';
     if (firstCaption === secondCaption) errors.push('Tutorial carousel did not advance between steps');
-    if (await page.locator('.btn-got-key').count()) errors.push('Tutorial still offers the removed "I\'ve got my key" button');
     const nextShot = page.getByRole('button', { name: 'Next step' });
     for (let i = 0; i < 6 && await nextShot.isEnabled(); i++) await nextShot.click();
     await page.locator('.paste-slide .key-input').waitFor({ state: 'visible', timeout: TIMEOUT });

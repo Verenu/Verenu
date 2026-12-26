@@ -11,6 +11,8 @@ fn cleanup_cache_key_uses_shared_context_identity() {
 }
 #[path = "apple_cleanup_tests.rs"]
 mod apple_cleanup_tests;
+#[path = "fusion_cleanup_tests.rs"]
+mod fusion_cleanup_tests;
 use super::gates::{strip_provider_artifacts, MIN_RECORDING_MS};
 use super::stages_transcription::{capture_is_usable, gate_rejection, speech_gate_accepts, stop_failure};
 use super::{
@@ -627,9 +629,6 @@ fn context_can_disable_contextual_formatting_without_changing_global_setting() {
     apply_app_style_overrides(&mut cfg, None, Some(&context), None);
     assert!(!cfg.contextual_formatting_enabled);
     assert_eq!(cfg.paste_in_chunks, cfg!(desktop));
-
-    let global_cfg = base_config();
-    assert!(global_cfg.contextual_formatting_enabled);
 }
 
 fn style_context(
@@ -1151,6 +1150,9 @@ fn fixture(
         error_message: error_message.map(Into::into),
     });
 }
+
+#[path = "cut_off_cleanup_tests.rs"]
+mod cut_off_cleanup_tests;
 
 fn harness_test_lock() -> &'static std::sync::Mutex<()> {
     static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();

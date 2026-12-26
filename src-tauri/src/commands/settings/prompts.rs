@@ -148,7 +148,7 @@ pub async fn test_cleanup_prompt(
                 input,
                 Some(template.as_str()),
             );
-            let max_tokens = prompts::cleanup_max_output_tokens(&intensity, input);
+            let max_tokens = prompts::cleanup_max_output_tokens(&provider, &intensity, input);
             let outcome = manager
                 .cleanup_with_prompt(&app, &model, input, &prompt, max_tokens)
                 .await;

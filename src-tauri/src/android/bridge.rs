@@ -712,7 +712,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
 
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/v1/state") => ok(state_payload(state)),
-        ("GET", "/v1/legal-consent") => ok(json!({ "allowed": crate::legal_consent::require_consent().is_ok() })),
+        ("GET", "/v1/legal-consent") => ok(json!({ "allowed": crate::legal_consent::require_network().is_ok() })),
         ("POST", "/v1/focus") => {
             let report = FocusReport {
                 keyboard_visible: bool_field("keyboardVisible"),

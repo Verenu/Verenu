@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { sourceIdentity } from '../../scripts/verification/identity.mjs';
+import { rustFingerprint, sourceSnapshot } from '../../scripts/verification/identity.mjs';
 
 const accessFile = process.env.VERENU_SESSION_ACCESS_FILE;
 if (!accessFile) throw new Error('Set VERENU_SESSION_ACCESS_FILE to the private access.json produced by npm run dev:session. These tests require a real running Rust session.');
@@ -11,7 +11,7 @@ const access = JSON.parse(await fs.readFile(accessFile, 'utf8'));
 const base = new URL(access.localAccessUrl).origin;
 const headers = { Authorization: `Bearer ${access.token}` };
 const results = [];
-const identity = sourceIdentity();
+const { identity, files } = sourceSnapshot();
 let metadata;
 
 async function request(route, init = {}) {
@@ -38,6 +38,7 @@ check('session uses its own real Rust backend', async () => {
   metadata = await response.json();
   assert.equal(metadata.transport, 'rust-live');
   assert.equal(metadata.fingerprint, identity.fingerprint, 'Restart the Rust backend after source edits');
+  assert.equal(metadata.buildFingerprint, rustFingerprint(files), 'The running binary was compiled from other Rust sources');
   assert.equal(metadata.worktree, identity.worktree, 'Use this worktree\'s own session');
   assert.equal(metadata.capabilities.nativeInjection, false);
   assert.equal(metadata.capabilities.credentialWrites, false);

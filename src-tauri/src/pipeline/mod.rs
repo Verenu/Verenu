@@ -120,6 +120,8 @@ pub(crate) use pill_position::{
 };
 pub(crate) use session::*;
 use stages_cleanup::*;
+#[cfg(test)]
+pub(crate) use stages_cleanup::cleanup_output_is_unusable_against_candidates;
 use stages_style::*;
 use stages_transcription::*;
 pub use state::*;
@@ -531,7 +533,8 @@ async fn run_pipeline_with_delivery(
         app.try_state::<crate::analytics::Analytics>()
             .map(|a| a.inner().clone()),
         state::analytics_run_id(&state),
-    );
+    )
+    .with_archive(crate::data::archive::Draft::start(&app));
     telemetry.context(
         resolved_context_identity.id != db::EVERYWHERE_CONTEXT_ID,
         false,
@@ -658,6 +661,7 @@ async fn run_pipeline_with_delivery(
         app.emit("verenu:error", AUDIO_STREAM_PARTIAL_MESSAGE).ok();
     }
     telemetry.recording_finished(captured_audio.duration_ms);
+    archive_audio(&telemetry, &captured_audio);
     if !validate_captured_audio(
         &app,
         &captured_audio,
@@ -804,6 +808,9 @@ async fn run_pipeline_with_delivery(
             }
         };
     cfg.t3_skill_catalog = resolved_context_identity.t3_skills.clone();
+    // Noise removal may have replaced the samples, and this is what gets transcribed.
+    archive_audio(&telemetry, &captured_audio);
+    archive_config(&telemetry, &cfg, &profile, &process_name, &resolved_context_identity);
     emit_pill_context(&app, &resolved_context_identity.label);
     log::debug!(
         "pipeline: config t_provider={} c_provider={} t_model={} c_model={} cleanup_enabled={} intensity={} profile={}",
@@ -968,6 +975,7 @@ async fn run_pipeline_with_delivery(
     );
     let raw_words = raw.split_whitespace().count();
     telemetry.words(raw_words);
+    archive_transcript(&telemetry, &raw, &api_used, alternate.as_ref());
     if let Some(span) = transcription_span {
         let _ = diagnostics::finish_span_with(
             &span,
@@ -1158,6 +1166,75 @@ async fn run_pipeline_with_delivery(
     trace_guard.success();
 }
 
+fn archive_audio(telemetry: &PipelineTelemetry, audio: &CapturedAudio) {
+    telemetry.archive(|draft| {
+        draft.set("audio_ms", serde_json::json!(audio.duration_ms));
+        draft.audio(&audio.samples_16k, audio.sample_rate);
+    });
+}
+
+fn archive_transcript(
+    telemetry: &PipelineTelemetry,
+    raw: &str,
+    api_used: &str,
+    alternate: Option<&TranscriptCandidate>,
+) {
+    telemetry.archive(|draft| {
+        draft.set("raw_transcript", serde_json::json!(raw));
+        draft.set("transcription_model", serde_json::json!(api_used.split(';').next().map(|part| {
+            let part = part.strip_prefix("primary=").unwrap_or(part);
+            part.strip_suffix("/transcription").unwrap_or(part)
+        })));
+        draft.set("alternate_transcript", serde_json::json!(alternate.map(|candidate| serde_json::json!({
+            "text": candidate.text, "model": format!("{}/{}", candidate.provider, candidate.model),
+        }))));
+    });
+}
+
+/// Records where a dictation went and every setting that can change its cleanup prompt.
+fn archive_config(
+    telemetry: &PipelineTelemetry,
+    cfg: &store::PipelineConfig,
+    profile: &str,
+    process_name: &str,
+    context: &crate::core::context::ResolvedContextIdentity,
+) {
+    telemetry.archive(|draft| {
+        for key in [&cfg.key_groq, &cfg.key_openai, &cfg.key_google, &cfg.key_assemblyai, &cfg.key_openrouter, &cfg.key_xai]
+            .into_iter()
+            .chain(cfg.custom_keys.values())
+        {
+            draft.secret(key);
+        }
+        draft.set("app", serde_json::json!({
+            "process": process_name,
+            "context_id": context.id,
+            "context_name": context.label,
+            "website": context.website_domain,
+            "profile": profile,
+        }));
+        draft.set("settings", serde_json::json!({
+            "prompt_version": stages_cleanup::CLEANUP_PROMPT_VERSION,
+            "cleanup_enabled": cfg.cleanup_enabled,
+            "cleanup_intensity": cfg.cleanup_intensity,
+            "default_tone": cfg.default_tone,
+            "cleanup_models": chains::cleanup_model_chain(cfg).iter().map(|(provider, model)| format!("{provider}/{model}")).collect::<Vec<_>>(),
+            "transcription_models": chains::transcription_model_chain(cfg).iter().map(|(provider, model)| format!("{provider}/{model}")).collect::<Vec<_>>(),
+            "transcription_language": cfg.transcription_language,
+            "dual_transcription_enabled": cfg.dual_transcription_enabled,
+            "voice_commands_enabled": cfg.voice_commands_enabled,
+            "cleanup_cache_enabled": cfg.cleanup_cache_enabled,
+            "clipboard_phrase_enabled": cfg.clipboard_phrase_enabled,
+            "caps_lock_uppercase_enabled": cfg.caps_lock_uppercase_enabled,
+            "contextual_formatting_enabled": cfg.contextual_formatting_enabled,
+            "advanced_model_ui": cfg.advanced_model_ui,
+            "cleanup_prompt_override": cfg.cleanup_prompt_override,
+            "style_prompt_instructions": cfg.style_prompt_instructions,
+            "t3_skills": cfg.t3_skill_catalog.is_some(),
+        }));
+    });
+}
+
 struct PipelineDiagnosticsGuard {
     trace: TraceHandle,
     outcome: OperationOutcome,
@@ -1274,8 +1351,10 @@ pub async fn retry_transcription_impl(
     if let Ok(mut st) = lock_state(state) {
         st.analytics_run_id = run_id.clone();
     }
-    let telemetry = PipelineTelemetry::new(analytics, run_id);
+    let telemetry = PipelineTelemetry::new(analytics, run_id)
+        .with_archive(crate::data::archive::Draft::start(app));
     telemetry.recording_finished(capture.audio.duration_ms);
+    archive_audio(&telemetry, &capture.audio);
     telemetry.context(capture.context.id != db::EVERYWHERE_CONTEXT_ID, false);
     capture.target = capture.target.refreshed();
     if let Ok(mut st) = lock_state(state) {
@@ -1308,6 +1387,7 @@ pub async fn retry_transcription_impl(
     let everywhere_context = db::query_context(&db_handle, db::EVERYWHERE_CONTEXT_ID).ok();
     capture.profile = apply_app_style_overrides(&mut cfg, mapping.as_ref(), context.as_ref(), everywhere_context.as_ref());
     cfg.paste_in_chunks = cfg!(desktop) && capture.paste_in_chunks;
+    archive_config(&telemetry, &cfg, &capture.profile, &capture.process_name, &capture.context);
     emit_pill_context(app, &capture.context.label);
 
     emit_pill_stage(app, "transcribing");
@@ -1331,6 +1411,7 @@ pub async fn retry_transcription_impl(
     };
     let raw = crate::system::text::collapse_degenerate_word_runs(&raw);
     telemetry.words(raw.split_whitespace().count());
+    archive_transcript(&telemetry, &raw, &api_used, alternate.as_ref());
     if !has_spoken_content(&raw) || is_transcription_hallucination(&raw) {
         telemetry.discarded(FailureCategory::EmptyResponse);
         log::warn!(

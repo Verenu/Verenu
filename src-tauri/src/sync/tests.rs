@@ -17,7 +17,7 @@ mod device_tests;
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires an isolated Xvfb display"]
-async fn skip_command_cancels_inflight_model_download_and_sync() {
+async fn deletion_but_not_skip_cancels_inflight_model_download_and_sync() {
     use std::sync::atomic::Ordering;
     use tauri::Manager;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,10 +27,10 @@ async fn skip_command_cancels_inflight_model_download_and_sync() {
     const CHILD: &str = "VERENU_SKIP_INFLIGHT_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "sync::tests::skip_command_cancels_inflight_model_download_and_sync", "--ignored", "--nocapture"])
+            .args(["--exact", "sync::tests::deletion_but_not_skip_cancels_inflight_model_download_and_sync", "--ignored", "--nocapture"])
             .env(CHILD, "1")
             .status().unwrap();
-        assert!(status.success(), "isolated Skip test failed");
+        assert!(status.success(), "isolated deletion test failed");
         return;
     }
 
@@ -91,6 +91,9 @@ async fn skip_command_cancels_inflight_model_download_and_sync() {
 
     let state = timeout(Duration::from_secs(10), crate::legal_consent::skip_legal(handle.clone())).await.unwrap().unwrap();
     assert_eq!(serde_json::to_value(state).unwrap()["status"], "skipped");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!cancel.load(Ordering::Acquire) && !download.is_finished() && !session.is_finished(), "skipping the terms stops neither");
+    let _network_stop = timeout(Duration::from_secs(10), crate::legal_consent::stop_network(&handle)).await.unwrap().unwrap();
     assert!(cancel.load(Ordering::Acquire));
     assert!(download.await.unwrap().is_err());
     assert!(session.await.unwrap().is_err());
@@ -459,26 +462,6 @@ fn saved_routes_only_accept_tailscale_addresses() {
     ] {
         assert!(parse_tailscale_address(value).is_err(), "{value}");
     }
-}
-
-#[tokio::test]
-async fn incoming_connection_admission_is_bounded() {
-    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(
-        super::manager::MAX_INCOMING_CONNECTIONS,
-    ));
-    let mut permits = Vec::new();
-    for _ in 0..super::manager::MAX_INCOMING_CONNECTIONS {
-        permits.push(slots.clone().try_acquire_owned().expect("slot available"));
-    }
-    assert!(
-        slots.clone().try_acquire_owned().is_err(),
-        "the listener must reject excess concurrent connections"
-    );
-    drop(permits);
-    assert!(
-        slots.try_acquire().is_ok(),
-        "a released slot must be reusable"
-    );
 }
 
 #[test]

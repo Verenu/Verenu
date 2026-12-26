@@ -41,6 +41,7 @@ mod local_stt;
 mod legal_consent;
 #[allow(dead_code)]
 mod legal_deletion;
+mod legal_versions;
 mod media;
 mod model_performance;
 mod pipeline;
@@ -413,6 +414,7 @@ pub fn run() {
             if is_dev_session() {
                 app.manage(settings.clone());
                 dev_session::start(app.handle().clone())?;
+                crate::legal_consent::start_background(app.handle().clone());
                 if std::env::var("VERENU_AGENT_TEST_SYNTHETIC").as_deref() == Ok("1") {
                     agent_api::start(app.handle().clone())?;
                 }
@@ -482,13 +484,6 @@ pub fn run() {
                     });
                 }
                 app.manage(settings.clone());
-                let legal_app = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    loop {
-                        crate::legal_consent::retry_pending_acceptance(legal_app.clone()).await;
-                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                    }
-                });
                 app.manage(crate::analytics::Analytics::new(
                     settings.snapshot().map_or(
                         crate::analytics::AnalyticsState::Paused,
@@ -546,6 +541,7 @@ pub fn run() {
                 app.handle().clone(),
                 app.state::<DbHandle>().inner().clone(),
             ));
+            crate::legal_consent::start_background(app.handle().clone());
             #[cfg(target_os = "android")]
             {
                 match crate::android::bridge::start_bridge(app.handle().clone()) {
@@ -862,6 +858,14 @@ pub fn run() {
             commands::get_recent,
             commands::get_dictation_log,
             commands::delete_history_entry,
+            commands::get_dictation_archive_status,
+            commands::import_history_to_dictation_archive,
+            commands::export_dictation_archive,
+            commands::delete_dictation_archive,
+            commands::list_benchmark_candidates,
+            commands::get_benchmark_candidate,
+            commands::save_benchmark_label,
+            commands::delete_benchmark_label,
             commands::get_history_apps,
             commands::get_stats,
             commands::get_insights,
@@ -1009,7 +1013,14 @@ pub fn run() {
             commands::android_insert_text_result,
             commands::android_on_permission_revoked,
         ])
-        .build(tauri::generate_context!())
+        .build({
+            #[allow(unused_mut)]
+            let mut context = tauri::generate_context!();
+            #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
+            dev_session::apply_config(context.config_mut())
+                .expect("failed to apply dev session config");
+            context
+        })
         .expect("error building Verenu")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]

@@ -142,6 +142,8 @@ const defaultSettings: Record<string, unknown> = {
   force_setup_on_launch: false,
   ruin_accessibility: false,
   dev_mode_on_startup: false,
+  dictation_archive_enabled: false,
+  dictation_archive_audio_enabled: false,
   appearance_mode: 'system',
   android_pill_position: 'keyboard-center',
   android_pill_dock_position: 'screen-bottom',
@@ -1010,7 +1012,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       ) as T;
     }
     case 'check_domain_exists': {
-      if (devConsentState().status !== 'accepted') throw new Error('consent_required');
       const domain = String(args?.domain ?? '').trim().toLowerCase();
       if (!domain) return false as T;
       try {
@@ -1190,6 +1191,22 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         },
       } as T;
     }
+    case 'get_dictation_archive_status':
+      return { records: 0, imported: 0, recordings: 0, text_bytes: 0, audio_bytes: 0, oldest: null, last_error: null } as T;
+    case 'import_history_to_dictation_archive':
+      return { imported: 0, already_archived: 0 } as T;
+    case 'export_dictation_archive':
+      return 'browser-dev://verenu-dictation-archive' as T;
+    case 'list_benchmark_candidates':
+      return { items: [], total: 0, labelled: 0, holdout: 0 } as T;
+    case 'get_benchmark_candidate':
+      return null as T;
+    case 'save_benchmark_label':
+      return args?.label as T;
+    case 'delete_benchmark_label':
+      return undefined as T;
+    case 'delete_dictation_archive':
+      return undefined as T;
     case 'download_diagnostics_bundle':
       return (args?.format === 'text'
         ? 'browser-dev://verenu-logs.txt'
@@ -1577,8 +1594,14 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         live_warnings: [],
       } as T;
     }
-    case 'validate_api_key':
+    case 'validate_api_key': {
+      const simulated = getDevSetting('__key_validation') as { status: string; delayMs?: number } | null | undefined;
+      if (simulated) {
+        await new Promise(resolve => setTimeout(resolve, simulated.delayMs ?? 0));
+        return { ok: simulated.status === 'valid', status: simulated.status, message: 'Simulated key check.' } as T;
+      }
       return { ok: true, status: 'valid', message: 'Key verified (dev mode).' } as T;
+    }
     case 'get_macos_permission_snapshot':
       return devPermissionSnapshot(args?.provider) as T;
     case 'request_accessibility_permission':

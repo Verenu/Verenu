@@ -224,11 +224,30 @@ categories above.
 trace, URL, or user text. The interface sends only the class of a JavaScript
 error, such as `TypeError`.
 
+A crash also says where it happened: `error_file` is a source file in this
+repository, such as `src-tauri/src/lib.rs`, and `error_line` is a line in it.
+Nothing else about the place is sent. Code outside the repository, such as a
+library, is recorded with an absolute path that can hold a user name, so it is
+reported as `outside_repo` with line 0. `unknown` means there was no location.
+
+For Rust panics, the location comes from the compiler. Built interface code is
+minified, so each release ships `crash-map.json`, a table of source files and
+lines without source text. After a crash, the interface passes positions in the
+built files to the Rust code, which looks up the file and line in that table.
+`src-tauri/src/analytics/crash_location.rs` checks every file name again before
+it is sent, and `crash_tests.rs` compares whole payloads, so a new field or value
+fails the tests.
+
+Crashes in different places are separate issues in Error Tracking. A crash that
+moves to another line in a later version is a new issue. Read the line against
+the source of the `app_version` that sent it.
+
 Fields are `$exception_fingerprint`, `$issue_name`, `$issue_description`,
 `$exception_level`, `$exception_list`, `error_domain`, `error_code`,
 `error_category`, `error_stage`, `error_severity`, `handled`, `recovered`,
-`recovery_method`, `run_id`, and `error_callsite`. The single stack frame names a
-fixed module, not a real trace.
+`recovery_method`, `run_id`, `error_callsite`, and, for crashes only,
+`error_file` and `error_line`. The single stack frame repeats the callsite, file,
+and line. It is not a real trace.
 
 Unexpected dictation, sync, update, local model, database, and interface failures
 are reported. Silence, cancellation, and refused password fields are not errors.
@@ -269,8 +288,9 @@ synthetic dictations without contacting PostHog.
 ## Privacy controls
 
 No event contains audio, transcripts, cleaned text, prompts, snippets,
-vocabulary, clipboard contents, app or window names, URLs, paths, microphone
-names, API keys, or error text.
+vocabulary, clipboard contents, app or window names, URLs, local paths,
+microphone names, API keys, or error text. The only paths sent are Verenu source files in crash
+reports.
 
 Every event includes `$ip: "0.0.0.0"`, `$geoip_disable: true`, and
 `$process_person_profile: false`. The PostHog project also discards client IP
@@ -298,8 +318,9 @@ stable builds; older events have no value for it. Schema 5 changed these fields:
 
 Controlled `$exception` events remain sanitized before transmission; production
 symbol files must never be uploaded from the app. Release tooling may build the
-frontend with `VERENU_POSTHOG_SOURCE_MAPS=true`, which emits hidden source maps
-without public `sourceMappingURL` comments. A CI-only PostHog Error Tracking
+frontend with `VERENU_POSTHOG_SOURCE_MAPS=true`, which keeps hidden source maps
+without public `sourceMappingURL` comments. Other builds delete them once
+`crash-map.json` is made. A CI-only PostHog Error Tracking
 upload step still needs to be wired to the release pipeline with a secret that
 never ships in the installer. The current Rust release profile uses symbol
 stripping, so native symbolication is not available until that release job

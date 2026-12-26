@@ -2,6 +2,7 @@ pub mod apple_intelligence;
 pub mod auto_learn;
 pub mod base64_audio;
 pub mod cleanup;
+pub(crate) mod cleanup_capture;
 pub(crate) mod usage;
 pub mod client;
 pub mod custom;
@@ -13,9 +14,12 @@ pub mod prompts;
 pub mod service_status;
 pub mod transcription;
 pub mod updater;
+pub(crate) mod verenu;
 
 #[cfg(test)]
 mod live_regression_tests;
+#[cfg(test)]
+mod prompt_benchmark;
 
 const AUTH_401_PREFIX: &str = "AUTH_401";
 

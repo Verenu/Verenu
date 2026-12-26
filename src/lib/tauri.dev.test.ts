@@ -3,13 +3,6 @@ import { devInvoke } from './tauri.dev';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('reports NVIDIA RE-USE as unavailable in the browser preview', async () => {
-  expect(await devInvoke('nvidia_reuse_status')).toEqual({ state: 'unavailable', message: 'NVIDIA RE-USE is available in the desktop app.', has_files: false });
-  expect(await devInvoke('nvidia_reuse_realtime_ready')).toBe(false);
-  await expect(devInvoke('nvidia_reuse_install')).rejects.toThrow('requires the desktop app');
-  await expect(devInvoke('nvidia_reuse_realtime_install')).rejects.toThrow('requires the desktop app');
-});
-
 function browserStorage() {
   const values = new Map<string, string>();
   vi.stubGlobal('localStorage', {
@@ -18,14 +11,11 @@ function browserStorage() {
   });
 }
 
-it('does not probe a website until consent is accepted', async () => {
+it('probes a website without accepted terms', async () => {
   browserStorage();
   const fetchMock = vi.fn().mockResolvedValue({});
   vi.stubGlobal('fetch', fetchMock);
   await devInvoke('skip_legal');
-  await expect(devInvoke('check_domain_exists', { domain: 'example.test' })).rejects.toThrow('consent_required');
-  expect(fetchMock).not.toHaveBeenCalled();
-  await devInvoke('accept_legal', { termsVersion: '2026-11-03', privacyVersion: '2026-11-03.1' });
   await expect(devInvoke('check_domain_exists', { domain: 'example.test' })).resolves.toBe(true);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });

@@ -163,6 +163,17 @@ pub fn copy_last_conflicts(chord: chord::Chord, windows: bool, macos: bool) -> b
     }
 }
 
+/// Whether the held keys are the copy-last chord, by Windows virtual-key code.
+/// Windows reports AltGr as Ctrl plus right Alt, so right Alt means the user is
+/// typing a character such as "ć" or "©".
+#[cfg(any(windows, test))]
+fn copy_last_chord_held(key_held: impl Fn(u32) -> bool) -> bool {
+    const CTRL: u32 = 0x11;
+    const ALT: u32 = 0x12;
+    const RIGHT_ALT: u32 = 0xA5;
+    key_held(CTRL) && key_held(ALT) && !key_held(RIGHT_ALT)
+}
+
 pub fn copy_last_conflicts_with_keys(codes: &[String]) -> bool {
     let base = if cfg!(target_os = "macos") { "Alt+Super+C" } else { "Ctrl+Alt+C" };
     let mut chord = chord::Chord::parse(base).expect("copy shortcut");
@@ -320,6 +331,18 @@ mod known_key_code_tests {
             &mac_codes,
             super::chord::Chord::parse("Alt+Super+F7").unwrap()
         ));
+    }
+
+    #[test]
+    fn windows_altgr_c_is_typing_and_not_the_copy_shortcut() {
+        let held = |keys: &'static [u32]| super::copy_last_chord_held(move |key| keys.contains(&key));
+        // Ctrl and left Alt, from either Ctrl key.
+        assert!(held(&[0x11, 0xA2, 0x12, 0xA4]));
+        assert!(held(&[0x11, 0xA3, 0x12, 0xA4]));
+        // Windows reports AltGr as left Ctrl plus right Alt.
+        assert!(!held(&[0x11, 0xA2, 0x12, 0xA5]));
+        assert!(!held(&[0x11, 0xA2]));
+        assert!(!held(&[0x12, 0xA4]));
     }
 
     #[test]

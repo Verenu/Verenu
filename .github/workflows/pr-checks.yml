@@ -13,7 +13,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A new push replaces a pull request's run. On master the current run finishes
+  # and only the newest waiting merge runs next, so a pile of merges shares one.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # CI needs assertions and panic locations, but no debugger symbol bundles.
@@ -21,7 +23,24 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
 
 jobs:
+  # scripts/ci/pr-plan.mjs holds the rules. Anything it does not recognize, and
+  # every push to master, runs all jobs.
+  changes:
+    name: Choose affected checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - id: plan
+        run: node scripts/ci/pr-plan.mjs plan
+
   triage-cli:
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['triage-cli'] }}
     name: Triage CLI fixtures
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -46,6 +65,8 @@ jobs:
         run: npm test --prefix packages/verenu-cli
 
   frontend:
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['frontend'] }}
     name: Frontend checks
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -57,7 +78,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -69,6 +89,8 @@ jobs:
         run: npm run build
 
   dependency-audits:
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['dependency-audits'] }}
     name: Dependency audits
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -80,7 +102,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
 
       - name: Audit npm dependencies
         run: npm audit --omit=dev --audit-level=moderate
@@ -140,12 +161,13 @@ jobs:
           NODE
 
   rust-partitions:
-    name: ${{ matrix.check == 'clippy' && 'Rust lint' || matrix.check == 'test' && 'Rust tests' || 'Rust dev-session bridge tests' }} (${{ matrix.os }})
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['rust-partitions'] }}
+    name: ${{ matrix.check == 'all' && 'Rust and native checks' || matrix.check == 'clippy' && 'Rust lint' || matrix.check == 'test' && 'Rust tests' || 'Rust dev-session bridge tests' }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-        check: [clippy, test, dev-session]
+        include: ${{ fromJSON(needs.changes.outputs.plan).matrix['rust-partitions'] }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -159,6 +181,13 @@ jobs:
         with:
           components: clippy
 
+      # Matching the nightly's toolchain setup lets it reuse this cache.
+      - name: Set up macOS Rust
+        if: runner.os != 'Windows'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
       - name: Check Rust toolchain
         run: rustc --version
 
@@ -167,34 +196,68 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: pr-${{ matrix.check }}
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Reuse the FluidAudio helper build
+        id: fluid
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/fluid-speech-cache
 
       - name: Run clippy
-        if: matrix.check == 'clippy'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "clippy"]'), matrix.check) }}
         run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 
       - name: Run Rust tests
-        if: matrix.check == 'test'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "test"]'), matrix.check) }}
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Check browser dev-session bridge
-        if: matrix.check == 'dev-session'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "dev-session"]'), matrix.check) }}
         run: cargo test --manifest-path src-tauri/Cargo.toml --features dev-session dev_session_ --lib
+
+      - name: Set up Node for the native WebView test
+        if: ${{ !cancelled() && matrix.check == 'all' }}
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Test native WebView and IPC
+        if: ${{ !cancelled() && matrix.check == 'all' }}
+        shell: bash
+        run: |
+          npm ci
+          npm run test:native:webview -- --report tests/reports/native.json
+
+      - name: Upload native WebView report
+        if: ${{ always() && matrix.check == 'all' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-pr-reports-${{ matrix.os }}
+          path: tests/reports/
+          if-no-files-found: error
+
+      - name: Save the FluidAudio helper build
+        if: runner.os == 'macOS' && github.event_name != 'pull_request' && steps.fluid.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/verenu/fluid-speech
+          key: ${{ steps.fluid.outputs.key }}
 
   rust:
     name: Rust checks
     if: always()
-    needs: rust-partitions
+    needs: [changes, rust-partitions]
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ubuntu-latest
     steps:
-      - name: Require all Rust partitions
+      - uses: actions/checkout@v6
+      - name: Require all planned Rust partitions
         env:
-          RESULT: ${{ needs.rust-partitions.result }}
-        run: test "$RESULT" = success
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci/pr-plan.mjs gate
 
   blob-size-guard:
     name: No large files
@@ -229,19 +292,15 @@ jobs:
           echo "No changed file exceeds 10 MB."
 
   fast-partitions:
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['fast-partitions'] }}
     name: Fast regression suites (${{ matrix.suites }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { label: preflight-contract, suites: 'preflight,contract' }
-          - { label: unit-frontend, suites: 'unit,frontend' }
-          - { label: rust, suites: 'rust' }
-          - { label: ui, suites: 'ui' }
-          - { label: accessibility-state, suites: 'accessibility,state' }
-          - { label: performance, suites: 'performance' }
+        include: ${{ fromJSON(needs.changes.outputs.plan).matrix['fast-partitions'] }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -252,8 +311,11 @@ jobs:
           report-prefix: pr-fast-${{ matrix.label }}
           profile: fast
           fast-suites: ${{ matrix.suites }}
+          rust-cache: ${{ matrix.rust-cache }}
 
   linux-regressions:
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['linux-regressions'] }}
     name: Linux native regressions
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -263,20 +325,35 @@ jobs:
         with:
           report-prefix: pr-linux
           profile: linux
+          rust-cache: linux-regressions
 
   all-in-one-fast:
     name: All-in-one fast profile
     if: always()
-    needs: [fast-partitions, linux-regressions]
+    needs: [changes, fast-partitions, linux-regressions]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every fast partition
+      - uses: actions/checkout@v6
+      - name: Require every planned fast partition
         env:
-          RESULTS: ${{ toJSON(needs) }}
-        run: |
-          node -e 'const jobs=JSON.parse(process.env.RESULTS); const failed=Object.entries(jobs).filter(([,job])=>job.result!=="success"); if(failed.length) { console.error(failed.map(([name,job])=>`${name}: ${job.result}`).join("\n")); process.exit(1); }'
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci/pr-plan.mjs gate
+
+  session-backend:
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['session-backend'] }}
+    name: Build shared session backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/session-backend
+        with:
+          artifact: pr-session-backend
 
   owned-sessions:
+    needs: [changes, session-backend]
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['owned-sessions'] }}
     name: ${{ matrix.suite == 'node' && 'Rust-backed Node integration tests' || format('Rust-backed {0} browser tests', matrix.project) }} (shard ${{ matrix.shard }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -284,12 +361,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { label: node-1, suite: node, shard: '1/6', project: all }
-          - { label: node-2, suite: node, shard: '2/6', project: all }
-          - { label: node-3, suite: node, shard: '3/6', project: all }
-          - { label: node-4, suite: node, shard: '4/6', project: all }
-          - { label: node-5, suite: node, shard: '5/6', project: all }
-          - { label: node-6, suite: node, shard: '6/6', project: all }
+          - { label: node-1, suite: node, shard: '1/2', project: all }
+          - { label: node-2, suite: node, shard: '2/2', project: all }
           - { label: desktop-1, suite: browser, shard: '1/4', project: desktop }
           - { label: desktop-2, suite: browser, shard: '2/4', project: desktop }
           - { label: desktop-3, suite: browser, shard: '3/4', project: desktop }
@@ -308,6 +381,7 @@ jobs:
           suite: ${{ matrix.suite }}
           shard: ${{ matrix.shard }}
           project: ${{ matrix.project }}
+          session-backend: pr-session-backend
 
   workflow-tests:
     name: Workflow and test infrastructure
@@ -318,7 +392,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - run: npm ci
       - name: Test and lint CI workflows
         run: npm run test:ci
@@ -326,6 +399,8 @@ jobs:
         run: node --test tests/verification/playwright-summary.test.mjs tests/verification/playwright-report.test.mjs
 
   android:
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['android'] }}
     name: Android Kotlin and unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -334,7 +409,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -348,7 +422,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           workspaces: src-tauri
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
       - run: npm ci
       - run: npm run build
       - name: Run Android unit tests
@@ -361,6 +435,8 @@ jobs:
           if-no-files-found: ignore
 
   linux-arm64:
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['linux-arm64'] }}
     name: Linux ARM64 Rust tests
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
@@ -369,13 +445,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           workspaces: src-tauri
           shared-key: pr-linux-arm64
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
@@ -387,21 +462,25 @@ jobs:
           npm ci
           npm run build
           cargo test --manifest-path src-tauri/Cargo.toml
+      # Pull requests package a debug build, which reuses the crates compiled for
+      # the tests above. Master pushes build the optimized package with full LTO.
       - name: Build ARM64 Debian package
-        run: npm run tauri build -- --bundles deb
+        run: npm run tauri build -- --bundles deb ${{ github.event_name == 'pull_request' && '--debug' || '' }}
       - name: Upload ARM64 Debian package
         uses: actions/upload-artifact@v4
         with:
-          name: Verenu-Linux-ARM64-deb
-          path: src-tauri/target/release/bundle/deb/*_arm64.deb
+          name: Verenu-Linux-ARM64-deb${{ github.event_name == 'pull_request' && '-debug' || '' }}
+          path: src-tauri/target/${{ github.event_name == 'pull_request' && 'debug' || 'release' }}/bundle/deb/*_arm64.deb
           if-no-files-found: error
 
   native:
+    needs: changes
+    if: ${{ fromJSON(needs.changes.outputs.plan).run['native'] }}
     name: Native WebView (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        include: ${{ fromJSON(needs.changes.outputs.plan).matrix['native'] }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -409,7 +488,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         if: runner.os != 'Windows'
       # ort-sys rc.12 assumes Cargo's pre-1.100 build layout when copying DLLs.
@@ -419,7 +497,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           workspaces: src-tauri
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |
@@ -449,11 +527,11 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [frontend, dependency-audits, rust, blob-size-guard, all-in-one-fast, owned-sessions, workflow-tests, android, native, linux-arm64]
+    needs: [changes, frontend, dependency-audits, rust, blob-size-guard, all-in-one-fast, owned-sessions, workflow-tests, android, native, linux-arm64]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every CI job to succeed
+      - uses: actions/checkout@v6
+      - name: Require every planned CI job to succeed
         env:
-          RESULTS: ${{ toJSON(needs) }}
-        run: |
-          node -e 'const jobs=JSON.parse(process.env.RESULTS); const failed=Object.entries(jobs).filter(([,job])=>job.result!=="success"); if(failed.length) { console.error(failed.map(([name,job])=>`${name}: ${job.result}`).join("\n")); process.exit(1); }'
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci/pr-plan.mjs gate

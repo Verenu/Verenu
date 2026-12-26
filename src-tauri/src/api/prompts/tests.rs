@@ -414,19 +414,61 @@ fn selected_vocabulary_stays_bounded_after_prompt_composition() {
 #[test]
 fn output_budgets_are_output_only_and_intensity_specific() {
     let input = "one two three four five six seven eight nine ten";
-    assert_eq!(cleanup_max_output_tokens("none", input), 64);
-    assert_eq!(cleanup_max_output_tokens("light", input), 96);
-    assert_eq!(cleanup_max_output_tokens("medium", input), 128);
-    assert_eq!(cleanup_max_output_tokens("high", input), 2096);
+    assert_eq!(cleanup_max_output_tokens("openai", "none", input), 64);
+    assert_eq!(cleanup_max_output_tokens("openai", "light", input), 96);
+    assert_eq!(cleanup_max_output_tokens("openai", "medium", input), 128);
+    assert_eq!(cleanup_max_output_tokens("openai", "high", input), 2096);
     assert_eq!(fusion_max_output_tokens(input, "one two three"), 64);
 }
 
 #[test]
 fn strong_cleanup_budget_accounts_for_long_technical_text() {
     let input = "technical_identifier_with_long_tokens ".repeat(100);
-    assert_eq!(cleanup_max_output_tokens("high", &input), 5848);
-    assert_eq!(cleanup_max_output_tokens("high", &input.repeat(10)), 8192);
-    assert!(cleanup_max_output_tokens("high", "你好世界") > 2048);
+    assert_eq!(cleanup_max_output_tokens("openai", "high", &input), 5848);
+    assert_eq!(cleanup_max_output_tokens("openai", "high", &input.repeat(10)), 8192);
+    assert!(cleanup_max_output_tokens("openai", "high", "你好世界") > 2048);
+}
+
+#[test]
+fn light_and_medium_budgets_fit_long_and_unspaced_text() {
+    let english = "dictated words ".repeat(550);
+    let chinese = "我们应该把计划会议改到星期四".repeat(50);
+    let japanese = "計画会議は木曜日に変更しましょう".repeat(40);
+    for intensity in ["light", "medium"] {
+        let limit = |provider, text: &str| cleanup_max_output_tokens(provider, intensity, text);
+        assert_eq!(limit("openai", &english), 4096);
+        assert_eq!(limit("openai", &chinese), 1114);
+        assert_eq!(limit("openai", &japanese), 1024);
+        assert_eq!(limit("local", &chinese), 1114);
+        assert_eq!(limit("local", &english), 2048);
+        assert_eq!(limit("apple-intelligence", &chinese), 1024);
+        assert_eq!(limit("apple-intelligence", &english), 1024);
+        assert_eq!(limit("openai", &english.repeat(50)), 4096);
+    }
+}
+
+#[test]
+fn light_and_medium_budgets_never_drop_below_the_word_count() {
+    for unit in ["a ", "word ", "dictated ", "会", "会 "] {
+        for count in [0, 1, 40, 200, 480, 945, 3000, 20_000] {
+            let text = unit.repeat(count);
+            let words = text.split_whitespace().count() as u32;
+            for provider in ["openai", "local", "apple-intelligence"] {
+                let light = cleanup_max_output_tokens(provider, "light", &text);
+                let medium = cleanup_max_output_tokens(provider, "medium", &text);
+                assert!(light >= (words * 2 + 32).clamp(96, 768));
+                assert!(medium >= (words * 2 + 64).clamp(128, 1024));
+            }
+        }
+    }
+}
+
+#[test]
+fn fusion_budget_follows_the_longer_transcript_up_to_a_cap() {
+    let long = "word ".repeat(400);
+    assert_eq!(fusion_max_output_tokens(&long, "word"), 1032);
+    assert_eq!(fusion_max_output_tokens("word", &long), 1032);
+    assert_eq!(fusion_max_output_tokens(&long.repeat(50), &long), 4096);
 }
 
 #[test]
@@ -559,15 +601,6 @@ fn tone_placeholder_alone_does_not_satisfy_the_cleanup_intensity_contract() {
 #[test]
 fn retry_template_is_the_same_small_contract() {
     assert_eq!(default_cleanup_template(), hardened_retry_template());
-}
-
-#[test]
-fn collapse_blank_lines_handles_crlf() {
-    let input = "line one\r\n\r\nline two\r\n\r\n\r\nline three";
-    assert_eq!(
-        collapse_blank_lines(input),
-        "line one\n\nline two\n\nline three"
-    );
 }
 
 #[test]

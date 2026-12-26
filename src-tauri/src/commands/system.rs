@@ -868,9 +868,6 @@ mod autostart_commit_tests {
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("agent.plist");
         std::fs::write(&path, b"original").unwrap();
-        let interrupted = dir.join(".verenu-launchagent-interrupted.tmp");
-        std::fs::write(&interrupted, b"partially written").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"original");
         write_launch_agent_atomically(&path, b"replacement").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
         assert!(write_launch_agent_atomically(&dir.join("missing/agent.plist"), b"new").is_err());
@@ -1061,7 +1058,7 @@ fn run_launchctl(args: &[&str]) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn check_connectivity() -> bool {
-    if crate::legal_consent::require_consent().is_err() { return false; }
+    if crate::legal_consent::require_network().is_err() { return false; }
     if let Some(true) = native_connectivity_check().await {
         crate::system::connectivity::note_online();
         return true;

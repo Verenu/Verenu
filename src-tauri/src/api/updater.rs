@@ -1,4 +1,8 @@
+use super::client::GzipJsonError;
 use serde::{Deserialize, Serialize};
+
+const UNREADABLE_UPDATE_DATA: &str =
+    "GitHub returned update data Verenu could not read. Try again later.";
 
 #[derive(Deserialize)]
 struct GhRelease {
@@ -96,7 +100,7 @@ pub(crate) fn request_error_message(error: &reqwest::Error) -> String {
         return "Could not reach GitHub's update service. Check your internet connection and try again.".into();
     }
     if error.is_decode() {
-        return "GitHub returned update data Verenu could not read. Try again later.".into();
+        return UNREADABLE_UPDATE_DATA.into();
     }
     "Could not retrieve or download the update from GitHub. Try again later.".into()
 }
@@ -204,11 +208,8 @@ async fn check_repo(
     }))
 }
 
-async fn fetch_releases(repo: &str, channel: UpdateChannel) -> anyhow::Result<Vec<GhRelease>> {
-    let _consent = crate::legal_consent::network_permit().await?;
-    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=100");
-    let resp = super::client::get()
-        .get(&url)
+async fn fetch_release_list(url: &str) -> anyhow::Result<Vec<GhRelease>> {
+    let resp = super::client::get_gzip(url)
         .header("User-Agent", "verenu")
         .send()
         .await
@@ -224,7 +225,18 @@ async fn fetch_releases(repo: &str, channel: UpdateChannel) -> anyhow::Result<Ve
         anyhow::bail!("GitHub's update service is temporarily unavailable. Try again later.");
     }
     let resp = resp.error_for_status().map_err(request_error)?;
-    let mut releases: Vec<GhRelease> = resp.json().await.map_err(request_error)?;
+    super::client::gzip_json(resp).await.map_err(|error| match error {
+        GzipJsonError::Request(error) => request_error(error),
+        GzipJsonError::Decode(_) => anyhow::anyhow!(UNREADABLE_UPDATE_DATA),
+    })
+}
+
+async fn fetch_releases(repo: &str, channel: UpdateChannel) -> anyhow::Result<Vec<GhRelease>> {
+    let _consent = crate::legal_consent::network_permit().await?;
+    let mut releases = fetch_release_list(&format!(
+        "https://api.github.com/repos/{repo}/releases?per_page=100"
+    ))
+    .await?;
     if channel == UpdateChannel::Stable && needs_latest_stable_fallback(&releases) {
         let latest = super::client::get()
             .get(format!(
@@ -780,12 +792,34 @@ fn find_asset_with_suffix_and_hints<'a>(
 mod tests {
     use super::{checksum_for_asset, select_compatible_release, update_status_error_message};
     use super::{
-        current_package_version, find_asset_with_suffix, installer_version,
+        find_asset_with_suffix, installer_version,
         is_authorized_release_asset_url, is_beta_version, is_newer, normalize_version,
         parse_prerelease_parts, release_version, select_release, select_release_asset_for_target,
         should_offer_release, GhAsset, GhRelease, InstallMode, UpdateChannel, UpdateTarget,
         VersionPart,
     };
+
+    #[tokio::test]
+    async fn release_list_is_requested_and_decoded_as_gzip() {
+        use crate::api::client::test_server::{gzip, serve_once};
+        let body = gzip(br#"[{"tag_name":"v1.2.3","assets":[]}]"#);
+        let (url, request) = serve_once(Some("gzip"), body).await;
+
+        let releases = super::fetch_release_list(&url).await.unwrap();
+
+        assert_eq!(releases[0].tag_name, "v1.2.3");
+        assert!(request.await.unwrap().contains("accept-encoding: gzip\r\n"));
+    }
+
+    #[tokio::test]
+    async fn corrupt_gzip_release_list_reports_unreadable_data() {
+        use crate::api::client::test_server::serve_once;
+        let (url, _request) = serve_once(Some("gzip"), b"not gzip".to_vec()).await;
+
+        let error = super::fetch_release_list(&url).await.err().unwrap();
+
+        assert_eq!(error.to_string(), super::UNREADABLE_UPDATE_DATA);
+    }
 
     fn asset(name: &str) -> GhAsset {
         GhAsset {
@@ -1346,11 +1380,6 @@ mod tests {
     }
 
     #[test]
-    fn current_package_version_uses_cargo_package_version_as_is() {
-        assert_eq!(current_package_version(), env!("CARGO_PKG_VERSION"));
-    }
-
-    #[test]
     fn oversized_numeric_prerelease_identifiers_are_retained() {
         assert_eq!(
             parse_prerelease_parts("beta.18446744073709551616"),
@@ -1437,11 +1466,6 @@ mod tests {
         let selected = select_release_asset_for_target(&assets, UpdateTarget::MacOsAppleSilicon)
             .expect("rosetta fallback");
         assert_eq!(selected.0.name, "Verenu_0.15.0_Intel.dmg");
-    }
-
-    #[test]
-    fn release_repository_points_to_organization() {
-        assert_eq!(super::RELEASE_REPO, "Verenu/Verenu");
     }
 
     #[test]

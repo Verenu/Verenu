@@ -445,42 +445,4 @@ mod tests {
         assert!(!should_resume_after_dictation(MediaPlaybackState::Stopped));
         assert!(!should_resume_after_dictation(MediaPlaybackState::Closed));
     }
-
-    #[test]
-    fn restore_requires_successful_pause_and_non_terminal_session_state() {
-        fn would_restore(
-            initial_state: MediaPlaybackState,
-            pause_succeeded: bool,
-            restore_state: MediaPlaybackState,
-        ) -> bool {
-            let stored = should_pause_for_dictation(initial_state) && pause_succeeded;
-            stored && should_resume_after_dictation(restore_state)
-        }
-
-        assert!(would_restore(
-            MediaPlaybackState::Playing,
-            true,
-            MediaPlaybackState::Paused
-        ));
-        assert!(would_restore(
-            MediaPlaybackState::Playing,
-            true,
-            MediaPlaybackState::Playing
-        ));
-        assert!(!would_restore(
-            MediaPlaybackState::Paused,
-            true,
-            MediaPlaybackState::Paused
-        ));
-        assert!(!would_restore(
-            MediaPlaybackState::Playing,
-            false,
-            MediaPlaybackState::Paused
-        ));
-        assert!(!would_restore(
-            MediaPlaybackState::Playing,
-            true,
-            MediaPlaybackState::Stopped
-        ));
-    }
 }

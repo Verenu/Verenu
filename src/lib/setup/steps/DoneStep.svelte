@@ -15,6 +15,7 @@
     languageLabel,
     usesHeadphones,
     hasKey,
+    keyRejected,
     modelsReady,
     modelReadinessMessage,
     presetName,
@@ -28,6 +29,8 @@
     languageLabel: string;
     usesHeadphones: boolean;
     hasKey: boolean;
+    /** The saved key was checked and refused during this setup run. */
+    keyRejected: boolean;
     modelsReady: boolean;
     modelReadinessMessage: string;
     onReviewModels: () => void;
@@ -37,7 +40,7 @@
   const keyLabels = $derived(hotkeyLabels());
   const shortcutUnavailable = $derived(!isAndroid && desktopShortcut('dictation')?.active === null);
   const cleanupOff = $derived(cleanupName === 'Off');
-  const needsSetup = $derived(!hasKey || !modelsReady || shortcutUnavailable);
+  const needsSetup = $derived(!hasKey || keyRejected || !modelsReady || shortcutUnavailable);
   const isLocal = $derived(providerName === 'On this device' || providerName === 'Local');
 
 
@@ -91,13 +94,13 @@
       : 'Verenu runs in the background. Dictate in any app where you can type.'}</p>
   <ShortcutRecovery />
 
-  {#if !hasKey}
+  {#if !hasKey || keyRejected}
     <Callout
       class="done-warning"
       severity="warning"
-      title="No API key set"
-      action={{ label: 'Add API key', onclick: () => openSetupSettings('keys'), disabled: modelRecoveryDisabled }}
-    >{providerName} needs a key to turn your speech into text.</Callout>
+      title={keyRejected ? `${providerName} rejected your key` : 'No API key set'}
+      action={{ label: keyRejected ? 'Replace API key' : 'Add API key', onclick: () => openSetupSettings('keys'), disabled: modelRecoveryDisabled }}
+    >{keyRejected ? 'Dictation will not work until you replace it.' : `${providerName} needs a key to turn your speech into text.`}</Callout>
   {/if}
   {#if !modelsReady}
     <Callout

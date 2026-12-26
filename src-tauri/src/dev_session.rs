@@ -35,6 +35,24 @@ fn session_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("VERENU_DEV_SESSION_DIR").expect("session directory"))
 }
 
+/// `tauri dev` compiles each session's config into the binary. A prebuilt
+/// binary reads the same file at startup, so one build can run any session.
+pub(crate) fn apply_config(config: &mut tauri::Config) -> anyhow::Result<()> {
+    let Some(path) = std::env::var_os("VERENU_DEV_TAURI_CONFIG") else {
+        return Ok(());
+    };
+    anyhow::ensure!(enabled(), "Session config requires a session directory");
+    merge_config(config, serde_json::from_slice(&fs::read(path)?)?)
+}
+
+fn merge_config(config: &mut tauri::Config, mut session: Value) -> anyhow::Result<()> {
+    config.identifier = serde_json::from_value(session["identifier"].take())?;
+    config.build.dev_url = Some(serde_json::from_value(session["build"]["devUrl"].take())?);
+    config.app.windows = serde_json::from_value(session["app"]["windows"].take())?;
+    config.app.security.dev_csp = serde_json::from_value(session["app"]["security"]["devCsp"].take())?;
+    Ok(())
+}
+
 pub(crate) fn prepare() -> anyhow::Result<()> {
     if !enabled() {
         return Ok(());
@@ -118,6 +136,8 @@ fn sanitize_settings(settings: &mut Value) -> anyhow::Result<()> {
     }
     settings.insert(store::SYNC_ENABLED.into(), json!(false));
     settings.insert(store::ANALYTICS_ENABLED.into(), json!(false));
+    settings.insert(store::DICTATION_ARCHIVE_ENABLED.into(), json!(false));
+    settings.insert(store::DICTATION_ARCHIVE_AUDIO_ENABLED.into(), json!(false));
     settings.insert(store::AUTO_LEARN_ENABLED.into(), json!(false));
     settings.insert(store::PAUSE_MEDIA_DURING_DICTATION.into(), json!(false));
     settings.insert(store::SOUND_EFFECTS_VOLUME.into(), json!(0.0));
@@ -373,7 +393,11 @@ async fn session(State(bridge): State<Bridge>) -> ApiResult {
         "id": std::env::var("VERENU_DEV_SESSION_ID").unwrap_or_default(),
         "branch": std::env::var("VERENU_DEV_BRANCH").unwrap_or_default(),
         "commit": std::env::var("VERENU_DEV_COMMIT").unwrap_or_default(),
-        "fingerprint": env!("VERENU_BUILD_FINGERPRINT"),
+        // The launcher fingerprints the whole checkout when it starts this worker.
+        // The compiled value covers only Rust inputs, so frontend edits do not
+        // recompile the crate but a stale binary is still detectable.
+        "fingerprint": std::env::var("VERENU_DEV_SOURCE_FINGERPRINT").unwrap_or_default(),
+        "buildFingerprint": env!("VERENU_BUILD_FINGERPRINT"),
         "worktree": std::env::var("VERENU_DEV_WORKTREE").unwrap_or_default(),
         "transport": "rust-live",
         "platform": std::env::consts::OS,
@@ -433,6 +457,13 @@ fn allowed(command: &str) -> bool {
             | "get_recent"
             | "get_dictation_log"
             | "delete_history_entry"
+            | "get_dictation_archive_status"
+            | "import_history_to_dictation_archive"
+            | "delete_dictation_archive"
+            | "list_benchmark_candidates"
+            | "get_benchmark_candidate"
+            | "save_benchmark_label"
+            | "delete_benchmark_label"
             | "get_history_apps"
             | "get_stats"
             | "get_insights"
@@ -972,6 +1003,31 @@ async fn audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dev_session_config_replaces_only_per_session_values() {
+        let mut config: tauri::Config =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let session = json!({
+            "identifier": "com.verenu.session.test",
+            "build": { "devUrl": "http://127.0.0.1:4321" },
+            "app": {
+                "windows": [{ "label": "main", "title": "Verenu dev worker", "visible": false }],
+                "security": { "devCsp": null }
+            }
+        });
+        merge_config(&mut config, session).unwrap();
+        assert_eq!(config.identifier, "com.verenu.session.test");
+        assert_eq!(
+            config.build.dev_url.unwrap().as_str(),
+            "http://127.0.0.1:4321/"
+        );
+        assert_eq!(config.app.windows.len(), 1);
+        assert_eq!(config.app.windows[0].title, "Verenu dev worker");
+        assert!(config.app.security.dev_csp.is_none());
+        assert!(config.app.security.csp.is_some());
+        assert!(merge_config(&mut Default::default(), json!({})).is_err());
+    }
+
     #[test]
     fn dev_session_snapshot_preserves_customization_without_touching_source_history() {
         let root = std::env::temp_dir().join(format!("verenu-seed-test-{}", uuid::Uuid::new_v4()));

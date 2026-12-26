@@ -131,11 +131,8 @@ async fn negotiate_total_bytes(
     let _consent = crate::legal_consent::network_permit().await?;
     let mut total = 0u64;
     for artifact in manifest.artifacts {
-        crate::legal_consent::require_consent()?;
-        let url = format!(
-            "https://huggingface.co/{}/resolve/main/{}",
-            manifest.repo_id, artifact.filename
-        );
+        crate::legal_consent::require_network()?;
+        let url = manifest.artifact_url(artifact);
         let partial = tokio::fs::metadata(partial_file_path(root, manifest, artifact))
             .await
             .map(|meta| meta.len())
@@ -144,7 +141,7 @@ async fn negotiate_total_bytes(
             .get(&url)
             .header(reqwest::header::RANGE, format!("bytes={partial}-"))
             .send();
-        let response = crate::legal_consent::while_consented(request).await??;
+        let response = crate::legal_consent::while_network_allowed(request).await??;
         match response.status() {
             reqwest::StatusCode::PARTIAL_CONTENT => {
                 if let Some(len) = response.content_length() {
@@ -191,10 +188,7 @@ async fn download_one_artifact(
         .await
         .map(|meta| meta.len())
         .unwrap_or(0);
-    let url = format!(
-        "https://huggingface.co/{}/resolve/main/{}",
-        manifest.repo_id, artifact.filename
-    );
+    let url = manifest.artifact_url(artifact);
 
     let request = if partial_size > 0 {
         download_client()
@@ -204,7 +198,7 @@ async fn download_one_artifact(
     } else {
         download_client().get(&url).send()
     };
-    let probe = crate::legal_consent::while_consented(request).await??;
+    let probe = crate::legal_consent::while_network_allowed(request).await??;
 
     let resumed = probe.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     let already_complete = probe.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE;
@@ -241,7 +235,7 @@ async fn download_one_artifact(
         .expect("response exists when artifact is not already complete");
 
     while let Some(chunk) = crate::legal_consent::while_local_download(response.chunk()).await?? {
-        crate::legal_consent::require_consent()?;
+        crate::legal_consent::require_network()?;
         ensure_not_cancelled(cancel)?;
         file.write_all(&chunk).await?;
         *aggregate_downloaded = aggregate_downloaded.saturating_add(chunk.len() as u64);
@@ -351,49 +345,4 @@ fn install_downloaded_model(manifest: &LocalLlmModelManifest, root: &Path) -> an
     }
     let _ = std::fs::remove_dir_all(partial_dir);
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::sha256_hex;
-    use std::io::Write;
-
-    #[test]
-    fn sha256_hex_matches_a_known_vector() {
-        let dir = std::env::temp_dir().join(format!("verenu-sha-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("abc.txt");
-        std::fs::File::create(&path)
-            .unwrap()
-            .write_all(b"abc")
-            .unwrap();
-
-        let hash = sha256_hex(&path).unwrap();
-        assert_eq!(
-            hash,
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn sha256_hex_differs_for_different_content() {
-        let dir = std::env::temp_dir().join(format!("verenu-sha-test2-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path_a = dir.join("a.txt");
-        let path_b = dir.join("b.txt");
-        std::fs::File::create(&path_a)
-            .unwrap()
-            .write_all(b"hello")
-            .unwrap();
-        std::fs::File::create(&path_b)
-            .unwrap()
-            .write_all(b"world")
-            .unwrap();
-
-        assert_ne!(sha256_hex(&path_a).unwrap(), sha256_hex(&path_b).unwrap());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

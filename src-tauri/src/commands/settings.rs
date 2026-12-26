@@ -182,6 +182,8 @@ setting_specs! {
     FORCE_SETUP_ON_LAUNCH: Bool = false,
     RUIN_ACCESSIBILITY: Bool = false,
     DEV_MODE_ON_STARTUP: Bool = true,
+    DICTATION_ARCHIVE_ENABLED: Bool = false,
+    DICTATION_ARCHIVE_AUDIO_ENABLED: Bool = false,
     ADVANCED_MODEL_UI: Bool = true,
     CLEANUP_PROMPT_OVERRIDE: CleanupPromptOverride = true,
     STYLE_PROMPT_INSTRUCTIONS: StylePromptInstructions = true,
@@ -875,9 +877,6 @@ pub async fn save_model_settings_if_unchanged(
     expected: serde_json::Map<String, serde_json::Value>,
     values: serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
-    let _consent = if values.iter().any(|(key, value)| enables_network_setting(key, value)) {
-        Some(crate::legal_consent::network_permit().await.map_err(|error| error.to_string())?)
-    } else { None };
     let settings = store::settings_handle(&app)?;
     let keys: Vec<String> = values.keys().cloned().collect();
     let refresh_icons = keys.iter().any(|key| crate::app_tray::setting_updates_runtime_icons(key));
@@ -1068,8 +1067,8 @@ async fn save_setting_inner(
     expected: Option<serde_json::Map<String, serde_json::Value>>,
 ) -> Result<(), String> {
     validate_setting(&key, &value)?;
-    let _consent = if enables_network_setting(&key, &value) {
-        Some(crate::legal_consent::network_permit().await.map_err(|error| error.to_string())?)
+    let _consent = if needs_accepted_terms(&key, &value) {
+        Some(crate::legal_consent::verenu_permit().await.map_err(|error| error.to_string())?)
     } else { None };
     if key == store::HOTKEY {
         let keys: Vec<String> = serde_json::from_value(value).map_err(|_| "Invalid hotkey value")?;
@@ -1126,6 +1125,11 @@ async fn save_setting_inner(
     };
     let credential_app = app.clone();
     let key_clone = key.clone();
+    let archive_text_off = (value == false).then_some(key.as_str()).and_then(|key| match key {
+        store::DICTATION_ARCHIVE_ENABLED => Some(true),
+        store::DICTATION_ARCHIVE_AUDIO_ENABLED => Some(false),
+        _ => None,
+    });
     let local_downloads_setting = (key == store::LOCAL_MODEL_DOWNLOADS_ENABLED)
         .then(|| value.as_bool().unwrap_or(true));
     let save_result = run_blocking("save_setting", move || {
@@ -1208,6 +1212,9 @@ async fn save_setting_inner(
     })
     .await;
     save_result?;
+    if let Some(text) = archive_text_off {
+        crate::data::archive::stop_pending(&crate::data::archive::root(), text);
+    }
     if let Some(allowed) = local_downloads_setting {
         crate::legal_consent::set_local_downloads_allowed(allowed);
     }
@@ -1314,52 +1321,32 @@ pub(crate) fn ensure_local_model_downloads_enabled(app: &AppHandle) -> anyhow::R
     Ok(())
 }
 
-fn enables_network_setting(key: &str, value: &serde_json::Value) -> bool {
-    if matches!(key, store::ANALYTICS_ENABLED | store::SYNC_ENABLED | store::SYNC_MUTING_ENABLED | store::VERENU_SERVICE_CHECKS_ENABLED | store::MODEL_DETAILS_ONLINE | store::LOCAL_MODEL_DOWNLOADS_ENABLED | store::BETA_UPDATES_ENABLED | store::DUAL_TRANSCRIPTION_ENABLED | store::CLEANUP_ENABLED) {
-        return value == true;
-    }
-    if key == store::CLEANUP_INTENSITY {
-        return value.as_str().is_some_and(|intensity| !matches!(intensity, "none" | "rules"));
-    }
-    let is_remote_model = |id: &str| store::parse_model_id(id).is_none_or(|(provider, _)| provider != store::LOCAL);
-    if matches!(key, store::TRANSCRIPTION_DEFAULT_MODEL | store::CLEANUP_DEFAULT_MODEL) {
-        return value.as_str().is_some_and(is_remote_model);
-    }
-    if matches!(key, store::TRANSCRIPTION_FALLBACK_MODELS | store::CLEANUP_FALLBACK_MODELS) {
-        return value.as_array().is_some_and(|models| models.iter().filter_map(|model| model.as_str()).any(is_remote_model));
-    }
-    if matches!(key, store::TRANSCRIPTION_PROVIDER | store::CLEANUP_PROVIDER) {
-        return value.as_str().is_some_and(|provider| provider != store::LOCAL);
-    }
-    if key == store::GITHUB_USERNAME {
-        return value.as_str().is_some_and(|name| !name.trim().is_empty());
-    }
-    key == store::CUSTOM_PROVIDERS && value.as_array().is_some_and(|providers| !providers.is_empty())
+/// Turning these on starts analytics or requests to Verenu's service, which the terms cover.
+fn needs_accepted_terms(key: &str, value: &serde_json::Value) -> bool {
+    matches!(key, store::ANALYTICS_ENABLED | store::VERENU_SERVICE_CHECKS_ENABLED) && value == true
 }
 
 #[cfg(test)]
 #[test]
-fn network_settings_require_consent_when_enabled() {
+fn only_analytics_and_verenu_service_settings_need_accepted_terms() {
     assert_eq!(read_all_settings(&store::SettingsSnapshot::from_pairs([])).analytics_enabled, Some(true));
-    for key in [store::ANALYTICS_ENABLED, store::SYNC_ENABLED, store::SYNC_MUTING_ENABLED, store::VERENU_SERVICE_CHECKS_ENABLED, store::MODEL_DETAILS_ONLINE, store::LOCAL_MODEL_DOWNLOADS_ENABLED, store::BETA_UPDATES_ENABLED, store::DUAL_TRANSCRIPTION_ENABLED, store::CLEANUP_ENABLED] {
-        assert!(enables_network_setting(key, &serde_json::json!(true)));
-        assert!(!enables_network_setting(key, &serde_json::json!(false)));
+    for key in [store::ANALYTICS_ENABLED, store::VERENU_SERVICE_CHECKS_ENABLED] {
+        assert!(needs_accepted_terms(key, &serde_json::json!(true)));
+        assert!(!needs_accepted_terms(key, &serde_json::json!(false)));
     }
     for (key, value) in [
+        (store::SYNC_ENABLED, serde_json::json!(true)),
+        (store::MODEL_DETAILS_ONLINE, serde_json::json!(true)),
+        (store::LOCAL_MODEL_DOWNLOADS_ENABLED, serde_json::json!(true)),
+        (store::BETA_UPDATES_ENABLED, serde_json::json!(true)),
+        (store::CLEANUP_ENABLED, serde_json::json!(true)),
         (store::TRANSCRIPTION_PROVIDER, serde_json::json!("groq")),
-        (store::CLEANUP_PROVIDER, serde_json::json!("openai")),
+        (store::CLEANUP_DEFAULT_MODEL, serde_json::json!("openai/model")),
         (store::GITHUB_USERNAME, serde_json::json!("fixture")),
         (store::CUSTOM_PROVIDERS, serde_json::json!([{}])),
-        (store::TRANSCRIPTION_DEFAULT_MODEL, serde_json::json!("groq/model")),
-        (store::CLEANUP_DEFAULT_MODEL, serde_json::json!("openai/model")),
-        (store::TRANSCRIPTION_FALLBACK_MODELS, serde_json::json!(["local/model", "groq/model"])),
-        (store::CLEANUP_FALLBACK_MODELS, serde_json::json!(["openai/model"])),
-        (store::CLEANUP_INTENSITY, serde_json::json!("medium")),
     ] {
-        assert!(enables_network_setting(key, &value));
+        assert!(!needs_accepted_terms(key, &value));
     }
-    assert!(!enables_network_setting(store::TRANSCRIPTION_DEFAULT_MODEL, &serde_json::json!("local/model")));
-    assert!(!enables_network_setting(store::CLEANUP_INTENSITY, &serde_json::json!("rules")));
 }
 
 #[tauri::command]
@@ -1383,6 +1370,8 @@ pub struct AllSettings {
     pub sync_discovered_routes: Option<serde_json::Value>,
     pub ruin_accessibility: Option<bool>,
     pub dev_mode_on_startup: Option<bool>,
+    pub dictation_archive_enabled: Option<bool>,
+    pub dictation_archive_audio_enabled: Option<bool>,
     pub transcription_provider: Option<String>,
     pub transcription_model: Option<String>,
     pub transcription_language: Option<String>,
@@ -1490,6 +1479,8 @@ all_settings! {
     sync_discovered_routes = json_val(store::SYNC_DISCOVERED_ROUTES),
     ruin_accessibility = bool_val(store::RUIN_ACCESSIBILITY),
     dev_mode_on_startup = bool_val(store::DEV_MODE_ON_STARTUP),
+    dictation_archive_enabled = bool_val(store::DICTATION_ARCHIVE_ENABLED),
+    dictation_archive_audio_enabled = bool_val(store::DICTATION_ARCHIVE_AUDIO_ENABLED),
     transcription_provider = str_val(store::TRANSCRIPTION_PROVIDER),
     transcription_model = str_val(store::TRANSCRIPTION_MODEL),
     transcription_language = str_val(store::TRANSCRIPTION_LANGUAGE),

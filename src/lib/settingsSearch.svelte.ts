@@ -1,6 +1,7 @@
 import { CATALOG, providerDisplayLabel, taskLabel } from './components/settings/models';
 import type { SettingsSectionId } from './settingsSections';
 import { isAndroid, isLinux } from './platform';
+import { feedbackAvailable } from './feedback';
 
 export type SettingsSearchEntry = {
   id: string;
@@ -101,6 +102,9 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
 
   { id: 'about-version', section: 'about', label: 'Version', description: 'View the installed Verenu version', target: 'about-version', keywords: ['release', 'build'] },
   { id: 'about-license', section: 'about', label: 'License', description: 'View the Verenu software license', target: 'about-license', keywords: ['mit', 'open source'] },
+  ...(feedbackAvailable
+    ? [{ id: 'about-feedback', section: 'about' as const, label: 'Feedback', description: 'Report a problem in a short browser form', target: 'about-feedback', keywords: ['bug', 'broken', 'issue', 'help', 'support', 'contact'] }]
+    : []),
   { id: 'about-website', section: 'about', label: 'Website', description: 'Open the Verenu website', target: 'about-website', keywords: ['link'] },
   { id: 'about-source', section: 'about', label: 'Source', description: 'Open the Verenu source code', target: 'about-source', keywords: ['github', 'repository'] },
   { id: 'about-setup', section: 'about', label: 'Setup', description: 'Run onboarding again', target: 'about-setup', keywords: ['onboarding', 'provider', 'defaults'] },
@@ -114,6 +118,8 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'developer-setup', section: 'developer', label: 'Force setup on launch', description: 'Show onboarding every time Verenu starts', target: 'developer-setup', keywords: ['onboarding', 'startup'] },
   { id: 'developer-ruin-accessibility', section: 'developer', label: 'Ruin accessibility', description: 'Dump diagnostics into the accessibility tree for agent SnapShots', target: 'developer-ruin-accessibility', keywords: ['a11y', 'snapshot', 'debug', 'agent', 't3'] },
   { id: 'developer-logs', section: 'developer', label: 'Real-time logs', description: 'View the current diagnostic log stream', target: 'developer-logs', keywords: ['debug', 'logging'] },
+  { id: 'developer-dictation-archive', section: 'developer', label: 'Dictation archive', description: 'Keep a full local record of every dictation', target: 'developer-dictation-archive', keywords: ['log', 'record', 'benchmark', 'audio', 'export', 'prompt'] },
+  { id: 'developer-benchmark', section: 'developer', label: 'Cleanup benchmark', description: 'Label dictations for testing cleanup prompts', target: 'developer-benchmark', keywords: ['prompt', 'flag', 'bad', 'cases', 'test'] },
   { id: 'developer-download-logs', section: 'developer', label: 'Download logs', description: 'Save session logs to the Downloads folder', target: 'developer-download-logs', keywords: ['debug', 'export'] },
   { id: 'developer-status', section: 'developer', label: 'Provider status check', description: 'Fetch and inspect the provider status response', target: 'developer-status', keywords: ['api', 'health'] },
   { id: 'developer-simulations', section: 'developer', label: 'UI simulations', description: 'Preview outage and offline notices', target: 'developer-simulations', keywords: ['test', 'notice'] },

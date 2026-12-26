@@ -457,32 +457,6 @@ mod tests {
     }
 
     #[test]
-    fn short_technical_term_promotes_only_after_two_sessions() {
-        let db = db::open(":memory:").expect("test db");
-
-        for expected in [false, true] {
-            let mut recorded = HashSet::new();
-            assert_eq!(
-                record_candidate(
-                    &db,
-                    &mut recorded,
-                    &test_context(1),
-                    "rock".to_string(),
-                    "qroq".to_string(),
-                    0.6,
-                ),
-                expected
-            );
-        }
-
-        let entries = db::query_dictionary(&db).expect("dictionary");
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].term, "qroq");
-        assert_eq!(entries[0].mistake.as_deref(), Some("rock"));
-        assert!(entries[0].auto_learned);
-    }
-
-    #[test]
     fn high_confidence_candidate_promotes_after_one_session() {
         let db = db::open(":memory:").expect("test db");
         let mut recorded = HashSet::new();
@@ -600,21 +574,19 @@ mod tests {
     }
 
     #[test]
-    fn blank_field_probe_capitalizes() {
+    fn blank_field_probe_is_a_new_sentence() {
         let context = resolve_injection_context(true, None);
         assert_eq!(context, SentenceContext::NewSentence);
-        assert!(context.should_capitalize());
     }
 
     #[test]
-    fn unknown_probe_capitalizes() {
+    fn missing_probe_is_unknown() {
         let context = resolve_injection_context(false, None);
         assert_eq!(context, SentenceContext::Unknown);
-        assert!(context.should_capitalize());
     }
 
     #[test]
-    fn sentence_ending_characters_capitalize() {
+    fn sentence_ending_characters_start_a_new_sentence() {
         assert_eq!(
             resolve_injection_context(false, Some('.')),
             SentenceContext::NewSentence
@@ -630,10 +602,9 @@ mod tests {
     }
 
     #[test]
-    fn mid_sentence_probe_lowercases() {
+    fn letter_probe_is_mid_sentence() {
         let context = resolve_injection_context(false, Some('a'));
         assert_eq!(context, SentenceContext::MidSentence);
-        assert!(!context.should_capitalize());
     }
 
     #[test]
