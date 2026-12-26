@@ -12,15 +12,16 @@
   import FailuresView from '../developer/FailuresView.svelte';
   import LogsView from '../developer/LogsView.svelte';
   import ResourcesView from '../developer/ResourcesView.svelte';
+  import BenchmarkView from '../developer/BenchmarkView.svelte';
   import SettingsView from '../developer/SettingsView.svelte';
 
   const [send, receive] = crossfade({ duration: motionMs(MOTION_MS.fast), easing: expoOut });
 
-  type View = 'overview' | 'pipeline' | 'failures' | 'logs' | 'resources' | 'settings';
+  type View = 'overview' | 'pipeline' | 'failures' | 'logs' | 'resources' | 'benchmark' | 'settings';
   const views: { id: View; label: string }[] = [
     { id: 'overview', label: 'Overview' }, { id: 'pipeline', label: 'Pipeline' },
     { id: 'failures', label: 'Failures' }, { id: 'logs', label: 'Logs' },
-    { id: 'resources', label: 'Resources' }, { id: 'settings', label: 'Developer Settings' },
+    { id: 'resources', label: 'Resources' }, { id: 'benchmark', label: 'Benchmark' }, { id: 'settings', label: 'Developer Settings' },
   ];
 
   const emptySnapshot: DiagnosticsSnapshot = {
@@ -168,6 +169,8 @@
         <LogsView logs={snapshot.logs} bind:query={logQuery} bind:level={logLevel} bind:subsystem={logSubsystem} bind:trace={logTrace} onCopy={(text, what) => void copy(text, what)} />
       {:else if view === 'resources'}
         <ResourcesView {snapshot} frontend={frontendMetrics} />
+      {:else if view === 'benchmark'}
+        <BenchmarkView />
       {:else}
         <SettingsView />
       {/if}

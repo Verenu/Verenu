@@ -115,7 +115,6 @@ async fn run_local_cleanup_request(
         return result;
     }
 
-    let app = app.ok_or_else(|| anyhow::anyhow!("Local cleanup runtime unavailable"))?;
     let prompt = prompts::get_cleanup_prompt_with_alternate_and_evidence(
         "local",
         model,
@@ -135,6 +134,20 @@ async fn run_local_cleanup_request(
     } else {
         prompts::cleanup_max_output_tokens(store::LOCAL, intensity, expanded)
     };
+    #[cfg(test)]
+    if let Some(endpoint) = crate::testing::local_cleanup_endpoint() {
+        return crate::local_llm::runtime::request_cleanup_with_alternate(
+            &endpoint,
+            model,
+            &prompt,
+            expanded,
+            alternate_transcript,
+            max_output_tokens,
+        )
+        .await;
+    }
+
+    let app = app.ok_or_else(|| anyhow::anyhow!("Local cleanup runtime unavailable"))?;
     let manager = app
         .state::<crate::local_llm::LocalLlmManager>()
         .inner()
@@ -161,7 +174,7 @@ fn cleanup_output_is_unusable(intensity: &str, reference: &str, text: &str) -> b
         || prompts::looks_like_perspective_flip(reference, text)
 }
 
-pub(super) fn cleanup_output_is_unusable_against_candidates(
+pub(crate) fn cleanup_output_is_unusable_against_candidates(
     intensity: &str,
     primary: &str,
     alternate: Option<&str>,
