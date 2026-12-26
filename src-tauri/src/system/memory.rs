@@ -1,6 +1,22 @@
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+/// Allocator pools shared by every thread in the app process.
+///
+/// glibc otherwise creates up to eight pools per CPU core. Each dictation runs
+/// on whichever worker threads are free, so freed audio, network, and model
+/// buffers end up spread over many partly used pools that `malloc_trim` cannot
+/// return to the OS.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const ALLOCATOR_ARENAS: libc::c_int = 2;
+
+/// Call at startup: existing pools are never merged, and glibc ignores the
+/// limit once a process has created many of them.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn limit_allocator_arenas() -> bool {
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, ALLOCATOR_ARENAS) == 1 }
+}
+
 /// Reclaim native memory while dictation is idle.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub struct IdleMemoryReclaimer {
@@ -292,6 +308,52 @@ pub fn detect_resource_pressure() -> Option<String> {
 #[cfg(test)]
 mod pressure_tests {
     use super::*;
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn arena_count() -> usize {
+        let mut text = std::ptr::null_mut();
+        let mut size = 0;
+        unsafe {
+            let stream = libc::open_memstream(&mut text, &mut size);
+            assert!(!stream.is_null());
+            assert_eq!(libc::malloc_info(0, stream), 0);
+            libc::fclose(stream);
+            let report = std::ffi::CStr::from_ptr(text).to_string_lossy().into_owned();
+            libc::free(text.cast());
+            report.matches("<heap nr=").count()
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn busy_threads_share_the_limited_arenas() {
+        // glibc ignores the limit once a process has many arenas, and other
+        // tests create them. Measure in a fresh process running only this test.
+        const CHILD: &str = "VERENU_TEST_ARENA_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let name = "system::memory::pressure_tests::busy_threads_share_the_limited_arenas";
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let report = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && report.contains("1 passed"), "{report}");
+            return;
+        }
+        assert!(limit_allocator_arenas());
+        let barrier = std::sync::Barrier::new(16);
+        std::thread::scope(|scope| {
+            for _ in 0..16 {
+                scope.spawn(|| {
+                    let buffer = std::hint::black_box(vec![1_u8; 64 * 1024]);
+                    barrier.wait();
+                    drop(buffer);
+                });
+            }
+        });
+        assert!(arena_count() <= ALLOCATOR_ARENAS as usize);
+    }
 
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     #[test]

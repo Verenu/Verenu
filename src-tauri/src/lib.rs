@@ -178,6 +178,8 @@ fn init_android_audio_context() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    crate::system::memory::limit_allocator_arenas();
     #[cfg(target_os = "linux")]
     crate::core::hyprland::initialize_app_identity();
     #[cfg(all(feature = "dev-session", debug_assertions, desktop))]

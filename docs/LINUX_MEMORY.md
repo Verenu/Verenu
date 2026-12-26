@@ -21,6 +21,17 @@ that hardware acceleration is being used.
   -1,376 KiB): a difference of **1,895 KiB (1.85 MiB)**. Total process-tree
   PSS varied too much between launches to establish a separate total saving.
   Results depend on history activity, cache warmth, and memory pressure.
+- **Allocator pools:** On Linux with glibc, the app process uses two malloc
+  arenas instead of up to eight per CPU core. Each dictation runs on whichever
+  worker threads are free, so freed buffers used to be spread over many arenas
+  that `malloc_trim` could not return. Six side-by-side release launches per
+  variant ran 50 dictations each through a local mock provider. Median anonymous
+  memory of the app process fell from 91 MiB (range 84 to 104) to **63 MiB** (58
+  to 68) right after the last dictation, and from 67 MiB (57 to 75) to **41
+  MiB** (39 to 45) 75 seconds later. Fresh-launch memory did not change. Neither
+  did the time to open the microphone, to show the pill, or to process a
+  dictation, with a mock provider or with the local Parakeet speech model. The
+  setting does not affect WebKit's processes or `llama-server`.
 - **Offline indicator:** Linux uses a static offline dot instead of a
   continuous pulse. In five paired runs, idle app and WebKit CPU fell from a
   median 9.0% to 0.6% of one core, with no measurable memory reduction.
