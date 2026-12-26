@@ -50,6 +50,12 @@ features on them without an explicit request.
 
 ## Commands and verification
 
+On Linux with Cargo 1.100 or newer and a copy-on-write filesystem such as
+btrfs, `npm install` in a new worktree also reuses third-party crates that
+another worktree already compiled, so run it before the first `cargo` command.
+After a cold build, or one that added dependencies, share the result with
+`npm run cargo:seed -- --save`. Dev sessions do both automatically.
+
 ```bash
 npm install
 npm run tauri dev
@@ -62,7 +68,13 @@ npm run test:smoke
 
 - `npm run check` is the minimum frontend check. Use `npm run lint` when Rust
   or frontend linting is relevant.
-- Use `cargo test --manifest-path src-tauri/Cargo.toml <test_name>` for a
+- Other agents often build on this machine at the same time. Run Cargo through
+  `npm run cargo -- <command>`, which limits build jobs to the free CPU and
+  memory. The `verenu` crate needs about 3 GB to compile, so on Linux it also
+  waits for one of a few machine-wide slots; a pause at `Compiling verenu` is
+  that queue, not a hang. `CARGO_BUILD_JOBS` and `VERENU_APP_BUILD_SLOTS`
+  override the limits.
+- Use `npm run cargo -- test --manifest-path src-tauri/Cargo.toml <test_name>` for a
   focused Rust test, and `npm run test:unit` for focused frontend tests.
 - `npm test` runs the deterministic fast profile. Live API and native profiles
   are opt-in; do not require credentials for ordinary checks.
