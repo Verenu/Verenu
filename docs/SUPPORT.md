@@ -1,6 +1,6 @@
 # Support
 
-Use GitHub Issues for bugs, troubleshooting, and feature requests, or email [support@verenu.com](mailto:support@verenu.com) if you'd rather not post publicly.
+To report a problem from the app, choose **Send feedback** in Settings > About, or **Report** beside a failed dictation. You can also use GitHub Issues for bugs, troubleshooting, and feature requests, or email [support@verenu.com](mailto:support@verenu.com) if you'd rather not post publicly.
 
 Before opening an issue:
 

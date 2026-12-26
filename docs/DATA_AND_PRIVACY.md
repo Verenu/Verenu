@@ -381,6 +381,24 @@ identity storage, and opt-out behavior. Analytics is pseudonymous, not
 mathematically anonymous.
 See [the event contract](ANALYTICS.md) for the complete allowlist.
 
+### Feedback form
+
+**Send feedback** in Settings > About and **Report** beside a failed dictation
+open a form in your browser. PostHog hosts the form. Verenu adds two values to
+the link: the app version and the operating system name. It does not add dictated
+text, audio, API keys, file paths, logs, or the analytics installation ID.
+Verenu sends nothing until you choose one of these buttons. Like the other links
+that open your browser, they work the same whether product analytics is on or off
+and after you skip the terms.
+
+Opening the form tells PostHog that it was viewed. Submitting it sends your
+answers. Both include the app version and OS from the link, and technical
+details from your browser, such as its version, language, time zone, and screen
+size. PostHog receives your IP address to serve the page; the Verenu project is
+set to discard it and not to look up a location. The form sets no cookies and
+uses a new random ID each time it loads, so responses are not linked to product
+analytics. Contact details are optional.
+
 ## History Loading
 
 The Home view loads recent transcription history in pages of 100 items by default and can request older pages on demand.
@@ -416,6 +434,7 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Connectivity check | current app state stays local | native OS network-state check; a short active probe only after a real request fails |
 | Provider status check | current app state stays local | optional periodic GET to `api.verenu.com/v1/provider-status` (every 5 min, plus an immediate recheck after a provider-side pipeline failure) |
 | API health check | current app state stays local | on-demand GET to `api.verenu.com/v1/health`; no automatic polling |
+| Feedback form | nothing is stored | app version and OS name in the link; your answers and browser details go to PostHog from your browser |
 | Export data | backup file on local disk | nothing unless you share the file yourself |
 | Logs export | log file on local disk | nothing unless you share the file yourself |
 | Optional agent control | settings, Contexts, and explicitly requested history stay in the local app and local caller; the failure journal is opt-in and metadata-only | local loopback only, except when its prompt-test operation calls the configured AI provider |

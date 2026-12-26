@@ -16,6 +16,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - The setup test now uses the provider and language you picked. Before this, choices were saved only at the end of setup, so the test always used Groq and failed for everyone who chose OpenAI, Gemini, or an on-device model.
 - Leaving the API key step without a key now warns that dictation will not work, and offers a free on-device model that needs no key.
 - Setup is shorter and plainer. The first screen says what Verenu does and what you need, and the final screen shows a check mark only when dictation is ready. Letting go of the keys before the microphone opens no longer leaves the setup test recording.
+- Added **Send feedback** in Settings > About and **Report** beside a failed dictation. Both open a short form in the browser. The link includes only the app version and operating system.
 
 - Refreshed cloud cleanup recommendations with GPT-6 Luna, Gemini Helium, Grok 4.3, and low-cost OpenRouter options. Insights now uses OpenRouter rates only for OpenRouter calls. Transcription choices are unchanged.
 
