@@ -7,7 +7,44 @@ pub async fn get_dictation_log(app: AppHandle, id: i64) -> Result<Option<serde_j
 
 #[tauri::command]
 pub async fn delete_history_entry(app: AppHandle, id: i64) -> Result<(), String> {
-    run_db(&app, "delete_history_entry", move |db| db::delete_history_entry(db, id)).await
+    run_db(&app, "delete_history_entry", move |db| {
+        let uuid = db::transcription_uuid(db, id)?;
+        // The archive goes first: if it fails, the entry stays visible and can be deleted again.
+        if let Some(uuid) = &uuid {
+            archive::delete_history_copy(&archive::root(), uuid)?;
+        }
+        db::delete_history_entry(db, id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_dictation_archive_status() -> Result<archive::ArchiveStatus, String> {
+    run_blocking("get_dictation_archive_status", || archive::status(&archive::root()).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub async fn import_history_to_dictation_archive(app: AppHandle) -> Result<archive::ImportSummary, String> {
+    run_db(&app, "import_history_to_dictation_archive", |db| archive::import_history(db, &archive::root())).await
+}
+
+#[tauri::command]
+pub async fn export_dictation_archive(app: AppHandle) -> Result<String, String> {
+    run_blocking("export_dictation_archive", move || {
+        let downloads = app.path().download_dir().map_err(|e| format!("Failed to resolve Downloads directory: {e}"))?;
+        let destination = downloads.join(format!(
+            "verenu-dictation-archive-{}",
+            chrono::Local::now().format("%Y%m%d-%H%M%S")
+        ));
+        archive::export(&archive::root(), &destination).map_err(|e| e.to_string())?;
+        Ok(destination.display().to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_dictation_archive() -> Result<(), String> {
+    run_blocking("delete_dictation_archive", || archive::delete_all(&archive::root()).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]

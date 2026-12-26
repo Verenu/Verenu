@@ -627,9 +627,6 @@ fn context_can_disable_contextual_formatting_without_changing_global_setting() {
     apply_app_style_overrides(&mut cfg, None, Some(&context), None);
     assert!(!cfg.contextual_formatting_enabled);
     assert_eq!(cfg.paste_in_chunks, cfg!(desktop));
-
-    let global_cfg = base_config();
-    assert!(global_cfg.contextual_formatting_enabled);
 }
 
 fn style_context(

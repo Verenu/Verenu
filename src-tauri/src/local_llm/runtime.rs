@@ -348,12 +348,14 @@ pub async fn request_cleanup_with_alternate(
         repeat_penalty: 1.1,
         stop,
     };
+    crate::api::cleanup_capture::request(|| serde_json::json!(body));
     let mut attempt = send_chat_completion(endpoint, &body).await?;
     let input_texts = alternate_text
         .map(|alternate| vec![primary_text, alternate])
         .unwrap_or_else(|| vec![primary_text]);
     if let Some(reason) = retry_reason(&attempt, &input_texts) {
         log::warn!("local-llm: completion {reason} — retrying once");
+        crate::api::cleanup_capture::resend(attempt.content.as_deref(), reason);
         attempt = send_chat_completion(endpoint, &body).await?;
         if let Some(reason) = retry_reason(&attempt, &input_texts) {
             log::warn!(

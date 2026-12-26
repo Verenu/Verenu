@@ -1664,16 +1664,6 @@ mod tests {
         writer.finalize().unwrap();
         let legacy = legacy.into_inner();
         assert_eq!(wav, legacy);
-        println!(
-            "60s PCM16 WAV capacity bytes: before={} after={}",
-            legacy.capacity(),
-            wav.capacity()
-        );
-        println!(
-            "60s 16k stop live buffer bytes excluding queue: before={} after={}",
-            samples.capacity() * 4 * 2 + legacy.capacity(),
-            samples.capacity() * 4 + wav.capacity()
-        );
         assert_eq!(wav.len(), 44 + samples.len() * 2);
         assert_eq!(wav.capacity(), wav.len());
         let reader = hound::WavReader::new(std::io::Cursor::new(wav)).unwrap();

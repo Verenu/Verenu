@@ -35,7 +35,7 @@ export default defineConfig({
     // Component tests mount Svelte in a DOM and need the browser build; SSR render tests keep the default.
     projects: [
       { extends: true, test: { name: 'unit', include: ['src/**/*.test.ts'], exclude: ['src/**/*.dom.test.ts'] } },
-      { extends: true, plugins: [svelteTesting()], test: { name: 'dom', include: ['src/**/*.dom.test.ts'], environment: 'happy-dom' } },
+      { extends: true, plugins: [svelteTesting()], test: { name: 'dom', include: ['src/**/*.dom.test.ts'], environment: 'happy-dom', setupFiles: ['src/domTestSetup.ts'] } },
     ],
   },
   clearScreen: false,

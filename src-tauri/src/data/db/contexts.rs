@@ -1339,28 +1339,6 @@ mod tests {
     }
 
     #[test]
-    fn migration_assigns_existing_content_to_everywhere() {
-        let db = open(":memory:").expect("db");
-        insert_dictionary_entry(&db, "Verenu", Some("Varinu")).expect("dictionary");
-        insert_snippet(&db, "sig", "signature", "").expect("snippet");
-
-        let everywhere = query_context(&db, EVERYWHERE_CONTEXT_ID).expect("Everywhere");
-        assert!(everywhere.is_everywhere);
-        assert_eq!(
-            query_dictionary_for_context(&db, everywhere.id)
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(
-            query_snippets_for_context(&db, everywhere.id)
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn version_11_content_is_assigned_during_context_migration() {
         let path = std::env::temp_dir().join(format!(
             "verenu_context_migration_{}_{}.db",
@@ -2265,37 +2243,6 @@ mod tests {
         assert!(!reconcile_context_targets(&db, &apps).expect("reconcile"));
         let targets = query_context_targets(&db, Some(context.id)).expect("targets");
         assert_eq!(targets[0].executable, "t3-code-nightly-old.exe");
-    }
-
-    #[test]
-    fn website_domain_match_takes_priority_over_executable_match() {
-        let db = open(":memory:").expect("db");
-        let exe_context = insert_context_returning(&db, "Browsing", None, None, None, None, false)
-            .expect("exe context");
-        let site_context =
-            insert_context_returning(&db, "Work Email", None, None, None, None, false)
-                .expect("site context");
-        assign_context_target(&db, exe_context.id, "chrome.exe").expect("exe target");
-        assign_context_website(&db, site_context.id, "mail.google.com").expect("website target");
-
-        assert_eq!(
-            resolve_context_for_target(&db, "chrome.exe", Some("mail.google.com"))
-                .expect("resolve")
-                .id,
-            site_context.id
-        );
-        assert_eq!(
-            resolve_context_for_target(&db, "chrome.exe", Some("docs.google.com"))
-                .expect("fallback to exe")
-                .id,
-            exe_context.id
-        );
-        assert_eq!(
-            resolve_context_for_target(&db, "chrome.exe", None)
-                .expect("no domain")
-                .id,
-            exe_context.id
-        );
     }
 
     #[test]

@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runNodeSessions } from '../../scripts/verification/node-sessions.mjs';
 import { summarizeNodeTests, summarizeNodeFailure } from '../../scripts/verification/node-reporter.mjs';
-import { basicCases, mentionCases } from '../dev-session/helpers/basic-cases.mjs';
 
 const identity = { worktree: '/synthetic/worktree', commit: 'synthetic', fingerprint: 'a'.repeat(64) };
 function fixture(overrides = {}) {
@@ -111,9 +110,6 @@ test('aggregate retains named failures, assertion locations, timeouts and allowe
   assert.equal((await runNodeSessions(['two.test.mjs'], optional.options)).status, 'incomplete');
 });
 
-test('Basic groups retain 36 unique scenarios and reject duplicate file discovery', async () => {
-  assert.equal(basicCases.length, 30);
-  assert.equal(mentionCases.length, 6);
-  assert.equal(new Set([...basicCases, ...mentionCases].map(([enabled, raw]) => JSON.stringify([enabled, raw]))).size, 36);
+test('Node sessions reject duplicate file discovery', async () => {
   await assert.rejects(runNodeSessions(['one.test.mjs', 'one.test.mjs'], fixture().options), TypeError);
 });

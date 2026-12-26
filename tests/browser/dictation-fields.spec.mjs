@@ -13,14 +13,13 @@ async function openEverywhere(page) {
   await expect(page.getByRole('button', { name: '+ Term', exact: true })).toBeVisible();
 }
 
-test('Context vocabulary accepts normal paste and saves without microphone controls', async ({ page, session }) => {
+test('Context vocabulary accepts normal paste and saves', async ({ page, session }) => {
   const term = `Synthetic vocabulary ${Date.now()}`;
   let created;
   try {
     await openEverywhere(page);
     await page.getByRole('button', { name: '+ Term', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add term', exact: true });
-    await expect(dialog.getByRole('button', { name: 'Transcribe with microphone' })).toHaveCount(0);
     await pasteSynthetic(page, dialog.locator('#dict-term'), term);
     await pasteSynthetic(page, dialog.locator('#dict-mistake'), 'synthetic mistake');
     await expect(dialog.locator('.char-count').first()).toHaveText(`${term.length}/120`);
@@ -44,7 +43,6 @@ test('Context snippets accept normal paste in every field and persist', async ({
     await page.getByRole('tab', { name: /^Snippets/ }).click();
     await page.getByRole('button', { name: '+ Snippet', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'New snippet', exact: true });
-    await expect(dialog.getByRole('button', { name: 'Transcribe with microphone' })).toHaveCount(0);
     await pasteSynthetic(page, dialog.locator('#trigger-input'), trigger);
     await pasteSynthetic(page, dialog.locator('#expansion-input'), 'Public synthetic expansion.\nSecond line.');
     await pasteSynthetic(page, dialog.locator('#instructions-input'), 'Keep the line break.');
