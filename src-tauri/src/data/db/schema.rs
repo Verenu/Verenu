@@ -366,6 +366,10 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
     // default. Context-owned correction/evidence rows use cascading foreign
     // keys, so enable enforcement before schema work or application queries.
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    // Tests open thousands of throwaway databases and never simulate power
+    // loss, so waiting for each commit to reach the disk only adds time.
+    #[cfg(test)]
+    conn.execute_batch("PRAGMA synchronous = OFF;")?;
     let user_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     anyhow::ensure!(user_version <= 42, "This database was created by a newer version of Verenu");
     if user_version < 2 && db_existed_before_open {
