@@ -108,7 +108,7 @@ pub(crate) use pill::initialize_pill;
 #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
 pub(crate) use pill::native_test_pill;
 pub(crate) use pill::{
-    current_pill_state, emit_pill_context, emit_pill_stage, hide_pill, replay_pill_state,
+    current_pill_state, emit_pill_context, emit_pill_stage, hide_pill, keep_app_pill, replay_pill_state,
     set_pill_hit_rect, set_pill_interactive, show_clipboard_warning_pill, show_copied_pill,
     show_pill, update_pill_state,
 };
@@ -642,7 +642,7 @@ async fn run_pipeline_with_delivery(
                     log::error!("pipeline: {err}");
                     telemetry.failed_at(Stage::Capture, FailureCategory::AudioTooLong);
                     reject_with_pill(&app, "Failed to prepare recording audio");
-                    failover::abandon_live();
+                    abandon_live_recovery(&telemetry);
                     state::leave_stopping_if_owned(&state, generation);
                     return;
                 }
@@ -657,7 +657,7 @@ async fn run_pipeline_with_delivery(
         let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
         if !capture_is_usable(captured_audio.duration_ms, gate_rms, silence_floor) {
             telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
-            failover::abandon_live();
+            abandon_live_recovery(&telemetry);
             show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
             state::leave_stopping_if_owned(&state, generation);
             return;
@@ -676,7 +676,7 @@ async fn run_pipeline_with_delivery(
     ) {
         telemetry.discarded(gate_rejection(captured_audio.duration_ms, rms));
         state::note_sensitivity_rejection(&state);
-        failover::abandon_live();
+        abandon_live_recovery(&telemetry);
         state::leave_stopping_if_owned(&state, generation);
         return;
     }
@@ -1343,6 +1343,13 @@ async fn prepare_clipboard_phrase(
 #[cfg(test)]
 mod tests;
 
+/// An app recording has no recovery file. The one on disk is an earlier recording of the user's.
+fn abandon_live_recovery(telemetry: &PipelineTelemetry) {
+    if telemetry.app().is_none() {
+        failover::abandon_live();
+    }
+}
+
 fn append_cleanup_api_used(api_used: String, cleanup_api_used: &str) -> String {
     if cleanup_api_used.is_empty() {
         api_used
@@ -1355,8 +1362,7 @@ pub async fn retry_transcription_impl(
     app: &AppHandle,
     state: &SharedState,
 ) -> anyhow::Result<db::RecentEntry> {
-    state::reserve_starting(state).map_err(anyhow::Error::msg)?;
-    let _retry_reservation = RetryReservation { state };
+    let _retry_reservation = state::RetryReservation::new(state).map_err(anyhow::Error::msg)?;
     let mut retry_expired = false;
     let capture = {
         let mut st = lock_state(state)?;
@@ -1540,14 +1546,4 @@ pub async fn retry_transcription_impl(
     let result = result?;
     state::note_sensitivity_success(state);
     Ok(result)
-}
-
-struct RetryReservation<'a> {
-    state: &'a SharedState,
-}
-
-impl Drop for RetryReservation<'_> {
-    fn drop(&mut self) {
-        state::cancel_starting_reservation(self.state);
-    }
 }

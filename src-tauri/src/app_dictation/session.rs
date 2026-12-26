@@ -11,8 +11,9 @@ use std::{
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const RESULT_LIFETIME: Duration = Duration::from_secs(60);
-const MAX_LABEL_NAME_CHARS: usize = 20;
-const MAX_LABEL_SITE_CHARS: usize = 26;
+/// A stopped user gets this long before the same app may record again.
+const USER_CANCEL_PAUSE: Duration = Duration::from_secs(3);
+const MAX_LABEL_SITE_CHARS: usize = 34;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CancelReason {
@@ -105,6 +106,7 @@ struct Shared {
     id: uuid::Uuid,
     owner: String,
     name: String,
+    is_browser: bool,
     site: Option<String>,
     progress: Mutex<Progress>,
     /// Counts state changes.
@@ -153,11 +155,12 @@ impl Drop for Waiting {
 }
 
 impl AppSession {
-    pub(super) fn new(owner: String, name: String, site: Option<String>) -> Self {
+    pub(super) fn new(owner: String, name: String, is_browser: bool, site: Option<String>) -> Self {
         Self(Arc::new(Shared {
             id: uuid::Uuid::new_v4(),
             owner,
             name,
+            is_browser,
             site,
             progress: Mutex::new(Progress {
                 phase: Phase::Recording,
@@ -172,7 +175,7 @@ impl AppSession {
 
     #[cfg(test)]
     pub(crate) fn fixture() -> Self {
-        Self::new("owner".into(), "Notes".into(), None)
+        Self::new("owner".into(), "Notes".into(), false, None)
     }
 
     fn lock(&self) -> MutexGuard<'_, Progress> {
@@ -200,16 +203,13 @@ impl AppSession {
 
     /// What the pill shows. A long site loses its start, because its end names the domain.
     pub(crate) fn label(&self) -> String {
-        let Some(site) = self.site() else {
-            return self.name().to_owned();
-        };
-        let mut name: String = self.name().chars().take(MAX_LABEL_NAME_CHARS).collect();
-        if name.len() < self.name().len() {
-            name = format!("{}…", name.trim_end());
-        }
-        match site.len().checked_sub(MAX_LABEL_SITE_CHARS) {
-            None | Some(0) => format!("{name} · {site}"),
-            Some(cut) => format!("{name} · …{}", &site[cut..]),
+        match self.site().filter(|_| self.0.is_browser) {
+            None if self.0.is_browser => format!("Browser: {}", self.name()),
+            None => format!("App: {}", self.name()),
+            Some(site) => match site.len().checked_sub(MAX_LABEL_SITE_CHARS) {
+                None | Some(0) => format!("Browser: {site}"),
+                Some(cut) => format!("Browser: …{}", &site[cut..]),
+            },
         }
     }
 
@@ -280,6 +280,14 @@ impl AppSession {
         matches!(progress.phase, Phase::Recording)
             && progress.waiting == 0
             && now.saturating_duration_since(progress.last_seen) >= CLIENT_TIMEOUT
+    }
+
+    pub(super) fn cancelled_by_user_recently(&self, now: Instant) -> bool {
+        let progress = self.lock();
+        matches!(progress.phase, Phase::Cancelled(CancelReason::ByUser))
+            && progress
+                .finished_at
+                .is_some_and(|at| now.saturating_duration_since(at) < USER_CANCEL_PAUSE)
     }
 
     pub(super) fn expired(&self, now: Instant) -> bool {
@@ -440,23 +448,34 @@ mod tests {
 
     #[test]
     fn labels_keep_the_end_of_a_long_site() {
-        let label = |name: &str, site: Option<&str>| {
-            AppSession::new("owner".into(), name.into(), site.map(Into::into)).label()
+        let label = |is_browser, site: Option<&str>| {
+            AppSession::new(
+                "owner".into(),
+                "Notes".into(),
+                is_browser,
+                site.map(Into::into),
+            )
+            .label()
         };
-        assert_eq!(
-            label("Verenu for Chrome", Some("chatgpt.com")),
-            "Verenu for Chrome · chatgpt.com"
-        );
-        assert_eq!(label("Notes", None), "Notes");
-        let long = label(
-            "Notes",
-            Some("chatgpt.com.a-very-long-subdomain.evil.example"),
-        );
+        assert_eq!(label(true, Some("chatgpt.com")), "Browser: chatgpt.com");
+        assert_eq!(label(true, None), "Browser: Notes");
+        assert_eq!(label(false, Some("chatgpt.com")), "App: Notes");
+        let long = label(true, Some("chatgpt.com.a-very-long-subdomain.evil.example"));
         assert!(
-            long.starts_with("Notes · …") && long.ends_with("subdomain.evil.example"),
+            long.starts_with("Browser: …") && long.ends_with("subdomain.evil.example"),
             "{long}"
         );
-        assert!(label(&"n".repeat(40), Some("chatgpt.com")).ends_with("… · chatgpt.com"));
+    }
+
+    #[test]
+    fn a_user_cancel_pauses_the_app_for_a_moment() {
+        let now = Instant::now();
+        for (reason, paused) in [(CancelReason::ByUser, true), (CancelReason::ByApp, false)] {
+            let session = recording();
+            assert!(session.cancel(reason));
+            assert_eq!(session.cancelled_by_user_recently(now), paused);
+            assert!(!session.cancelled_by_user_recently(Instant::now() + USER_CANCEL_PAUSE));
+        }
     }
 
     #[test]

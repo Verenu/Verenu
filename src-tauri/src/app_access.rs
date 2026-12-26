@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, LazyLock, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
@@ -73,6 +73,8 @@ pub struct AccessEntry {
 
 struct Store {
     grants: HashMap<Digest, Grant>,
+    /// Ids of revoked grants whose row is still on disk. They stay refused in this run.
+    undeleted: HashMap<Digest, String>,
     recording: Option<String>,
     database: rusqlite::Connection,
 }
@@ -84,19 +86,36 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// The name that Verenu's own browser extension sends. No other app may use "Verenu".
+const EXTENSION_NAME: &str = "Verenu for Chrome";
+
+static MISLEADING_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\x{2800}·]|\p{M}{3}").expect("valid pattern")
+});
+
 /// Trims a display name and rejects one that could mislead in a dialog or on the pill.
-pub(crate) fn clean_name(name: &str) -> Option<String> {
+pub(crate) fn clean_name(name: &str, kind: &str) -> Option<String> {
     let name = name.trim();
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(c,
-                '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
-                | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
-                | '\u{2060}'..='\u{206F}' | '\u{2800}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}'
-                | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}')
-    };
-    ((1..=MAX_NAME_CHARS).contains(&name.chars().count()) && !name.chars().any(hidden))
+    let is_extension = kind == KIND_BROWSER_EXTENSION && name == EXTENSION_NAME;
+    ((1..=MAX_NAME_CHARS).contains(&name.chars().count())
+        && !MISLEADING_NAME.is_match(name)
+        && (is_extension || !looks_like_verenu(name)))
         .then(|| name.to_owned())
+}
+
+fn looks_like_verenu(name: &str) -> bool {
+    let decomposed = icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd().normalize(name).into_owned();
+    decomposed.chars().flat_map(char::to_lowercase).filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .map(|c| match c {
+            'ν' | 'ѵ' | 'ᴠ' => 'v',
+            'е' | 'ε' | 'є' | 'ҽ' | 'ɛ' | 'ᴇ' => 'e',
+            'г' | 'ᴦ' | 'ʀ' | 'ɾ' => 'r',
+            'п' | 'η' | 'ո' | 'ռ' | 'ɴ' => 'n',
+            'υ' | 'ս' | 'ц' | 'ʋ' | 'ᴜ' => 'u',
+            other => other,
+        })
+        .collect::<String>()
+        .contains("verenu")
 }
 
 fn open_database(path: &Path) -> anyhow::Result<rusqlite::Connection> {
@@ -160,7 +179,7 @@ impl AppAccess {
         let database = open_database(path)?;
         migrate(&database)?;
         let grants = load(&database)?;
-        Ok(Self(Arc::new(Mutex::new(Store { grants, recording: None, database }))))
+        Ok(Self(Arc::new(Mutex::new(Store { grants, undeleted: HashMap::new(), recording: None, database }))))
     }
 
     fn lock(&self) -> MutexGuard<'_, Store> {
@@ -183,7 +202,7 @@ impl AppAccess {
 
     /// Replaces a grant with the same digest, under a new id.
     pub(crate) fn insert(&self, new: NewGrant) -> Result<Grant, String> {
-        let name = clean_name(&new.name).ok_or("Invalid app name")?;
+        let name = clean_name(&new.name, new.kind).ok_or("Invalid app name")?;
         if !KINDS.contains(&new.kind) || new.scopes.iter().any(|scope| !SCOPES.contains(&scope.as_str())) {
             return Err("Unknown agent permission".into());
         }
@@ -200,6 +219,9 @@ impl AppAccess {
             expires: new.lifetime.map(|lifetime| Instant::now() + lifetime),
         };
         let mut store = self.lock();
+        if store.undeleted.contains_key(&new.digest) {
+            return Err("This access was revoked".into());
+        }
         if !store.grants.contains_key(&new.digest) && store.grants.len() >= MAX_GRANTS {
             return Err("Too many apps have access".into());
         }
@@ -257,26 +279,47 @@ impl AppAccess {
         }
     }
 
-    /// Returns the removed grant's id.
-    pub(crate) fn revoke(&self, digest: &Digest) -> Result<Option<String>, String> {
+    /// Ends access before touching the disk, which can fail. `on_removed` gets the id of a
+    /// grant that was in use, and runs without the lock.
+    pub(crate) fn revoke(&self, digest: &Digest, on_removed: impl FnOnce(&str)) -> Result<(), String> {
+        let removed = {
+            let mut store = self.lock();
+            let removed = store.grants.remove(digest).map(|grant| grant.id);
+            if let Some(id) = &removed {
+                store.undeleted.insert(*digest, id.clone());
+            }
+            removed
+        };
+        if let Some(id) = removed {
+            on_removed(&id);
+        }
         let mut store = self.lock();
         store.database.execute("DELETE FROM agent_persistent_grants WHERE digest = ?1", [digest.as_slice()])
-            .map_err(|_| "Could not revoke access")?;
-        Ok(store.grants.remove(digest).map(|grant| grant.id))
+            .map_err(|_| "Access has ended, but could not be deleted. It returns when Verenu restarts")?;
+        store.undeleted.remove(digest);
+        Ok(())
     }
 
-    pub(crate) fn revoke_id(&self, id: &str) -> Result<bool, String> {
-        let digest = self.lock().grants.iter().find(|(_, grant)| grant.id == id).map(|(digest, _)| *digest);
-        match digest {
-            Some(digest) => Ok(self.revoke(&digest)?.is_some()),
-            None => Ok(false),
+    pub(crate) fn revoke_id(&self, id: &str, on_removed: impl FnOnce(&str)) -> Result<(), String> {
+        let digest = {
+            let store = self.lock();
+            let active = store.grants.iter().find(|(_, grant)| grant.id == id).map(|(digest, _)| *digest);
+            active.or_else(|| store.undeleted.iter().find(|(_, other)| *other == id).map(|(digest, _)| *digest))
+        };
+        digest.map_or(Ok(()), |digest| self.revoke(&digest, on_removed))
+    }
+
+    pub(crate) fn revoke_all(&self, on_removed: impl FnOnce()) -> Result<(), String> {
+        {
+            let mut store = self.lock();
+            let removed = std::mem::take(&mut store.grants);
+            store.undeleted.extend(removed.into_iter().map(|(digest, grant)| (digest, grant.id)));
         }
-    }
-
-    pub(crate) fn revoke_all(&self) -> Result<(), String> {
+        on_removed();
         let mut store = self.lock();
-        store.database.execute("DELETE FROM agent_persistent_grants", []).map_err(|_| "Could not revoke agent access")?;
-        store.grants.clear();
+        store.database.execute("DELETE FROM agent_persistent_grants", [])
+            .map_err(|_| "Access has ended, but could not be deleted. It returns when Verenu restarts")?;
+        store.undeleted.clear();
         Ok(())
     }
 }
@@ -301,11 +344,10 @@ pub fn access_list(app: AppHandle) -> Result<Vec<AccessEntry>, String> {
 
 #[tauri::command]
 pub fn access_revoke(app: AppHandle, id: String) -> Result<(), String> {
-    if store(&app)?.revoke_id(&id)? {
-        crate::app_dictation::owner_revoked(&app, Some(&id));
+    store(&app)?.revoke_id(&id, |id| {
+        crate::app_dictation::owner_revoked(&app, Some(id));
         emit_changed(&app);
-    }
-    Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -336,8 +378,10 @@ mod tests {
         let loaded = access.get(&[1; 32]).unwrap();
         assert_eq!((loaded.id.as_str(), loaded.name.as_str(), loaded.kind.as_str()), (saved.id.as_str(), "Notes", KIND_APP));
         assert!(loaded.persistent && loaded.allows(DICTATION) && !loaded.allows("metadata"));
-        assert!(access.revoke_id(&saved.id).unwrap());
-        assert!(!access.revoke_id(&saved.id).unwrap());
+        let removed = std::cell::Cell::new(0);
+        access.revoke_id(&saved.id, |_| removed.set(removed.get() + 1)).unwrap();
+        access.revoke_id(&saved.id, |_| removed.set(removed.get() + 1)).unwrap();
+        assert_eq!(removed.get(), 1);
         assert!(AppAccess::open(&path.0).unwrap().list().is_empty());
     }
 
@@ -371,13 +415,39 @@ mod tests {
 
     #[test]
     fn names_that_could_mislead_are_rejected() {
-        assert_eq!(clean_name("  Verenu for Chrome ").as_deref(), Some("Verenu for Chrome"));
-        assert_eq!(clean_name("Überschrift 日本語").as_deref(), Some("Überschrift 日本語"));
-        assert!(clean_name(&"a".repeat(40)).is_some());
-        for bad in ["", "   ", "a\nb", "a\u{202E}b", "a\u{200B}b", "\u{3164}", "a\u{2066}b"] {
-            assert!(clean_name(bad).is_none(), "{bad:?}");
+        let app = |name: &str| clean_name(name, KIND_APP);
+        assert_eq!(clean_name("  Verenu for Chrome ", KIND_BROWSER_EXTENSION).as_deref(), Some("Verenu for Chrome"));
+        for good in ["Überschrift 日本語", "Notes", "Zażółć", "Việt Notes", "Liver Enumerator", &"a".repeat(40)] {
+            assert_eq!(app(good).as_deref(), Some(good));
         }
-        assert!(clean_name(&"a".repeat(41)).is_none());
+        for bad in [
+            "", "   ", "a\nb", "a\u{202E}b", "a\u{200B}b", "\u{3164}", "a\u{2066}b", "a\u{1D173}b", "a\u{1BCA0}b", "a\u{E0041}b",
+            "Notes · chatgpt.com", "e\u{301}\u{301}\u{301}", "Verenu", "My VERENU helper", "Ｖｅｒｅｎｕ", "Vеrеnu", "Vérénu", "νerenυ",
+            &"a".repeat(41),
+        ] {
+            assert!(app(bad).is_none(), "{bad:?}");
+        }
+        assert!(clean_name("Verenu for Chrome", KIND_APP).is_none());
+        assert!(clean_name("Verenu for Firefox", KIND_BROWSER_EXTENSION).is_none());
+    }
+
+    #[test]
+    fn a_failed_delete_still_ends_access() {
+        let path = TempDatabase::new();
+        let access = AppAccess::open(&path.0).unwrap();
+        let grant = access.insert(dictation_grant([8; 32], None)).unwrap();
+        access.lock().database.execute_batch("CREATE TRIGGER keep BEFORE DELETE ON agent_persistent_grants BEGIN SELECT RAISE(FAIL, 'disk'); END").unwrap();
+        let ended_first = std::cell::Cell::new(false);
+        let result = access.revoke_id(&grant.id, |id| ended_first.set(id == grant.id && access.get(&[8; 32]).is_none()));
+        assert!(result.is_err() && ended_first.get());
+        assert!(access.get(&[8; 32]).is_none() && access.list().is_empty());
+        assert!(access.insert(dictation_grant([8; 32], None)).is_err());
+        access.insert(dictation_grant([9; 32], None)).unwrap();
+        assert!(access.revoke_all(|| {}).is_err());
+        assert!(access.get(&[9; 32]).is_none());
+        access.lock().database.execute_batch("DROP TRIGGER keep").unwrap();
+        access.revoke_id(&grant.id, |_| panic!("already ended")).unwrap();
+        assert!(access.insert(dictation_grant([8; 32], None)).is_ok());
     }
 
     #[test]
@@ -389,7 +459,7 @@ mod tests {
         access.set_recording(&first.id, true);
         access.set_recording(&second.id, false);
         assert_eq!(access.list().iter().filter(|entry| entry.recording).map(|entry| &entry.id).collect::<Vec<_>>(), [&first.id]);
-        access.revoke_all().unwrap();
+        access.revoke_all(|| {}).unwrap();
         assert!(access.list().is_empty());
     }
 }

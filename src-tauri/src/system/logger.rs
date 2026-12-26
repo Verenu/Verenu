@@ -31,6 +31,7 @@ static LOG_BUFFER: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static LOGGER: SessionLogger = SessionLogger;
 static VERBOSE_MODE: AtomicBool = AtomicBool::new(false);
+static DEBUG_WITHHELD: AtomicUsize = AtomicUsize::new(0);
 static LOG_SUBSCRIBERS: AtomicUsize = AtomicUsize::new(0);
 static PARSER_WARNINGS_SUPPRESSED: AtomicUsize = AtomicUsize::new(0);
 static PARSER_WARNING_SEEN: AtomicBool = AtomicBool::new(false);
@@ -113,6 +114,20 @@ pub fn set_verbose(enabled: bool) {
 
 pub fn is_verbose() -> bool {
     VERBOSE_MODE.load(Ordering::Relaxed)
+}
+
+/// Keeps verbose detail out of the log until dropped, for text that belongs to another app.
+pub(crate) struct WithheldDebug(());
+
+pub(crate) fn withhold_debug() -> WithheldDebug {
+    DEBUG_WITHHELD.fetch_add(1, Ordering::SeqCst);
+    WithheldDebug(())
+}
+
+impl Drop for WithheldDebug {
+    fn drop(&mut self) {
+        DEBUG_WITHHELD.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 pub fn subscribe_log_stream() {
@@ -367,7 +382,7 @@ impl Log for SessionLogger {
         if !self.enabled(record.metadata()) {
             return;
         }
-        let verbose = is_verbose();
+        let verbose = is_verbose() && DEBUG_WITHHELD.load(Ordering::SeqCst) == 0;
         if !verbose && record.level() >= log::Level::Debug {
             return;
         }
@@ -523,6 +538,22 @@ mod tests {
         assert!(lines.iter().any(|line| line.contains("another parser warning")));
         assert!(lines.iter().any(|line| line.contains("[verenu::pipeline] pipeline: complete")));
         assert_eq!(super::suppressed_parser_warnings() - before, 1004);
+    }
+
+    #[test]
+    fn verbose_detail_is_withheld_while_an_app_dictates() {
+        let _guard = LOGGER_TEST_LOCK.lock().expect("lock");
+        reset_buffer();
+        super::set_verbose(true);
+        let withheld = super::withhold_debug();
+        log_record(log::Level::Debug, "verenu::pipeline", "private detail");
+        log_record(log::Level::Info, "dependency", "private detail");
+        drop(withheld);
+        log_record(log::Level::Debug, "verenu::pipeline", "normal detail");
+        super::set_verbose(false);
+        let lines = buffer_lines();
+        assert!(lines.iter().all(|l| !l.contains("private detail")));
+        assert!(lines.iter().any(|l| l.contains("normal detail")));
     }
 
     #[test]

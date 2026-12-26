@@ -67,13 +67,22 @@ expose the approval, status, and revocation endpoints; data commands and
 dictation require an approved grant.
 
 An app can send its name, kind, and requested scopes with its approval request.
-The approval then cannot grant more than that request. Verenu does not ask
-again for a token you denied. After three denials in ten minutes it refuses all
-approval requests until the oldest one is ten minutes old.
+The approval then cannot grant more than that request. Verenu rejects names that
+contain invisible characters or look like "Verenu". It does not ask again for a
+token you denied. Verenu shows at most three requests a minute. After three
+requests in ten minutes that you denied, that expired, or that the app withdrew,
+it refuses all requests until the oldest one is ten minutes old.
+
+Revoking access ends it at once and stops a recording of that app. If Verenu
+cannot delete the saved grant, it reports an error and refuses the grant until
+Verenu restarts. Revoke it again before you restart.
 
 The API binds only `127.0.0.1`, requires a 64-character random hex bearer token,
 rejects requests that carry `Origin` or `Sec-Fetch-Site`, rejects a `Host` other
 than `127.0.0.1` or `localhost` with the API port, and provides no CORS access.
+It serves at most 64 connections at a time. Before a client sends a token, it
+should check that the server is Verenu: `GET /v1/status?nonce=<nonce>` returns a
+`proof` made with the `secret` in `agent-session.json`. See `docs/DICTATION_API.md`.
 Other processes with the grant can act as the user. Loopback is not a substitute
 for keeping the grant private. The environment-based grant is not a security
 boundary against malware running as the same operating-system user: such a
