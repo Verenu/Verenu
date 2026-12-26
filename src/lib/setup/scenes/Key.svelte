@@ -1,0 +1,108 @@
+<script lang="ts">
+  import { openExternal } from '../../openExternal';
+  import { computerWord } from '../words';
+  import { providerGuides } from '../setupData';
+  import { nextDownload, sizeLabel } from '../speechPlan';
+  import { localSttStore } from '../../localSttStore.svelte';
+  import type { KeyProvider, SetupFlow } from '../setupFlow.svelte';
+  import KeyGuide from './KeyGuide.svelte';
+  import LanguagePick from './LanguagePick.svelte';
+
+  let { flow, onnext, ondevice }: { flow: SetupFlow; onnext: () => void; ondevice: () => void } = $props();
+
+  const providers: { id: KeyProvider; name: string; cost: string; prefix: string }[] = [
+    { id: 'groq', name: 'Groq', cost: 'Free', prefix: 'gsk_' },
+    { id: 'google', name: 'Google Gemini', cost: 'Free, with a daily limit', prefix: 'AIza' },
+    { id: 'openai', name: 'OpenAI', cost: 'Paid, billed by OpenAI', prefix: 'sk-' },
+  ];
+  let draft = $state('');
+  let shown = $state(false);
+  let guide = $state(false);
+  let field = $state<HTMLInputElement>();
+
+  const chosen = $derived(providers.find((provider) => provider.id === flow.keyProvider)!);
+  const checking = $derived(flow.keySaving || flow.keyCheck.status === 'checking');
+  const refused = $derived(flow.keyCheck.status === 'invalid');
+  const saved = $derived(flow.hasKey && !refused && !draft.trim());
+  const download = $derived(flow.plan ? nextDownload(flow.plan, localSttStore.models) : null);
+
+  function typed() {
+    // The first letters of a key say whose it is.
+    const match = providers.find((provider) => draft.trim().startsWith(provider.prefix));
+    if (match && match.id !== flow.keyProvider) flow.chooseKey(match.id);
+  }
+
+  async function submit(event: SubmitEvent) {
+    event.preventDefault();
+    if (checking) return;
+    if (saved) { flow.chooseKey(flow.keyProvider); onnext(); return; }
+    if (!draft.trim()) return;
+    if (await flow.saveKey(draft)) onnext();
+    else field?.focus();
+  }
+
+  function getKey() {
+    void openExternal(`https://${providerGuides[flow.keyProvider].url}`);
+    field?.focus();
+  }
+</script>
+
+<h1 tabindex="-1">Paste your key.</h1>
+<form onsubmit={submit}>
+  <div class="providers" role="radiogroup" aria-label="Who the key is from">
+    {#each providers as provider (provider.id)}
+      <label>
+        <input type="radio" name="provider" value={provider.id} checked={flow.keyProvider === provider.id} disabled={checking} onchange={() => flow.chooseKey(provider.id)} />
+        <span class="name">{provider.name}</span>
+        <span class="cost">{flow.keys[provider.id] ? 'Key saved' : provider.cost}</span>
+      </label>
+    {/each}
+  </div>
+  <div class="field">
+    <input
+      class="key-input" type={shown ? 'text' : 'password'} autocomplete="off" autocapitalize="off" spellcheck="false"
+      placeholder={saved ? `Your ${chosen.name} key is saved` : `${chosen.name} key`} aria-label="{chosen.name} API key" aria-describedby="key-note" aria-invalid={refused}
+      data-first bind:this={field} bind:value={draft} oninput={typed} disabled={checking}
+    />
+    {#if draft}<button type="button" class="btn-quiet" onclick={() => (shown = !shown)}>{shown ? 'Hide' : 'Show'}</button>{/if}
+  </div>
+  {#if flow.keyError || refused}
+    <p id="key-note" class="note bad" role="alert">{flow.keyError || `${chosen.name} didn't accept that key. Copy the whole key and paste it again.`}</p>
+  {:else}
+    <p id="key-note" class="note">Kept in this {computerWord}'s password store, and only sent to {chosen.name}.</p>
+  {/if}
+  <div class="acts">
+    {#if draft.trim() || saved || checking}
+      <button class="btn-primary main" type="submit" data-primary disabled={checking}>{checking ? 'Checking' : saved ? 'Continue' : 'Use this key'}</button>
+    {:else}
+      <button class="btn-primary main" type="button" onclick={getKey}>Get a key from {chosen.name}</button>
+      <button class="btn-quiet main" type="button" onclick={() => (guide = true)}>Show me how</button>
+    {/if}
+  </div>
+  {#if flow.plan}
+    <p class="note">No key? <button type="button" class="ui-link" onclick={ondevice}>{download ? `Download the free speech model, ${sizeLabel(download.sizeMb)}` : 'Use the free speech model'}</button></p>
+  {/if}
+  <LanguagePick {flow} />
+</form>
+
+{#if guide}<KeyGuide provider={flow.keyProvider} name={chosen.name} onopen={() => { guide = false; getKey(); }} onclose={() => (guide = false)} />{/if}
+
+<style>
+  .providers { margin-bottom: 14px; }
+  .providers label { display: flex; align-items: center; gap: 12px; min-height: 46px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .providers input { appearance: none; -webkit-appearance: none; flex: none; width: 16px; height: 16px; margin: 0; border: 1.5px solid var(--ink-faint); border-radius: 50%; }
+  .providers input:checked { border: 5px solid var(--accent); }
+  .providers input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .name { color: var(--ink); font-weight: 500; font-size: 15px; }
+  .cost { margin-left: auto; color: var(--ink-mute); font-size: 14px; }
+  .field { position: relative; }
+  .key-input {
+    width: 100%; height: 48px; box-sizing: border-box; padding: 0 76px 0 14px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+    background: var(--card); color: var(--ink); font: 15px var(--sans); user-select: text; -webkit-user-select: text;
+  }
+  .key-input::placeholder { color: var(--ink-mute); }
+  .key-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .key-input[aria-invalid='true'] { border-color: var(--danger); }
+  .field button { position: absolute; top: 6px; right: 6px; height: 36px; }
+  .bad { color: var(--danger); }
+</style>

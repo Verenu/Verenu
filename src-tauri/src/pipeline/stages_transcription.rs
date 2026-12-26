@@ -446,6 +446,7 @@ async fn run_dual_transcription_candidates(
     let mut in_flight = tokio::task::JoinSet::<CandidateOutcome>::new();
     let mut successes = Vec::<(usize, String, String, String)>::new();
     let mut last_err: Option<anyhow::Error> = None;
+    let mut heard_nothing = false;
 
     let mut offline = crate::system::connectivity::recently_confirmed_offline();
     loop {
@@ -495,6 +496,7 @@ async fn run_dual_transcription_candidates(
                 }
             }
             Ok((index, provider, model, Ok(_))) => {
+                heard_nothing = true;
                 telemetry.provider_unusable(Stage::Transcription, &provider, &model, FailureCategory::EmptyResponse);
                 log::warn!(
                     "pipeline: dual transcription candidate empty index={} provider={} model={}",
@@ -530,10 +532,7 @@ async fn run_dual_transcription_candidates(
     let Some((primary_text, primary_provider, primary_model, alternate)) =
         select_dual_transcription_successes(successes, telemetry)
     else {
-        if let Some(error) = last_err {
-            return Err(error);
-        }
-        anyhow::bail!("Nothing transcribed - please try speaking more clearly");
+        return Err(chain_error(last_err, heard_nothing));
     };
     Ok((primary_text, primary_provider, primary_model, alternate))
 }
@@ -555,6 +554,14 @@ fn select_dual_transcription_successes(
 #[cfg(test)]
 mod dual_selection_tests {
     use super::*;
+
+    #[test]
+    fn a_model_that_heard_nothing_outranks_one_that_could_not_run() {
+        let missing = || Some(anyhow::anyhow!("Download the selected local model."));
+        assert!(chain_error(missing(), true).to_string().starts_with("Nothing transcribed"));
+        assert!(chain_error(missing(), false).to_string().starts_with("Download"));
+        assert!(chain_error(None, false).to_string().starts_with("Nothing transcribed"));
+    }
 
     #[test]
     fn selected_dual_candidate_records_fallback_only_when_primary_is_missing() {
@@ -651,6 +658,7 @@ async fn run_primary_transcription_chain(
     telemetry: &PipelineTelemetry,
 ) -> anyhow::Result<(String, String, String)> {
     let mut last_err: Option<anyhow::Error> = None;
+    let mut heard_nothing = false;
     let mut offline = crate::system::connectivity::recently_confirmed_offline();
     for (provider_index, (provider_id, model)) in
         runtime_model_chain(Some(app), cfg, "transcription")
@@ -691,12 +699,15 @@ async fn run_primary_transcription_chain(
                 );
                 return Ok((raw, provider_id, model));
             }
-            Ok(_) => telemetry.provider_unusable(
-                Stage::Transcription,
-                &provider_id,
-                &model,
-                FailureCategory::EmptyResponse,
-            ),
+            Ok(_) => {
+                heard_nothing = true;
+                telemetry.provider_unusable(
+                    Stage::Transcription,
+                    &provider_id,
+                    &model,
+                    FailureCategory::EmptyResponse,
+                );
+            }
             Err(e) => {
                 telemetry.provider_failed(Stage::Transcription, &provider_id, &model, &e);
                 let retryable = crate::api::is_retryable_provider_error(&e);
@@ -719,7 +730,14 @@ async fn run_primary_transcription_chain(
         }
     }
 
-    Err(last_err.unwrap_or_else(|| {
-        anyhow::anyhow!("Nothing transcribed - please try speaking more clearly")
-    }))
+    Err(chain_error(last_err, heard_nothing))
+}
+
+/// Why no model in the chain produced text. A model that worked and heard nothing says more about
+/// the recording than another model that is missing or unreachable.
+fn chain_error(last_err: Option<anyhow::Error>, heard_nothing: bool) -> anyhow::Error {
+    match last_err {
+        Some(error) if !heard_nothing => error,
+        _ => anyhow::anyhow!("Nothing transcribed - please try speaking more clearly"),
+    }
 }

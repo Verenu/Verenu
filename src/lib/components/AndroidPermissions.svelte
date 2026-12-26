@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invoke, listen } from '../../tauri';
-	import { isAndroid } from '../../platform';
+	import { invoke, listen } from '../tauri';
+	import { isAndroid } from '../platform';
 	import {
 		ANDROID_PERMISSION_ORDER,
 		FALLBACK_RATIONALE,
@@ -12,9 +12,7 @@
 		type AndroidPermissionId,
 		type AndroidPermissionSnapshot,
 		type PermissionGrant,
-	} from '../../android/permissions';
-
-	let { allCoreGranted = $bindable(false) }: { allCoreGranted?: boolean } = $props();
+	} from '../android/permissions';
 
 	let snapshot = $state<AndroidPermissionSnapshot>({
 		microphone: 'not_asked',
@@ -28,10 +26,6 @@
 
 	const functional = $derived(isFunctional(snapshot));
 	const missing = $derived(missingRequired(snapshot));
-
-	$effect(() => {
-		allCoreGranted = functional;
-	});
 
 	async function refresh() {
 		note = '';
@@ -51,14 +45,6 @@
 			);
 			updateSnapshot(nativeSnapshot);
 		} catch {
-		}
-		try {
-			const result = await invoke<{ functional: boolean }>('android_evaluate_permissions', {
-				snapshot,
-			});
-			allCoreGranted = result.functional;
-		} catch {
-			allCoreGranted = functional;
 		}
 	}
 
@@ -182,7 +168,7 @@
 	}
 </script>
 
-<div class="step android-perms">
+<div class="android-perms">
 	{#if !isAndroid}
 		<p class="preview-note" role="note">
 			Android permission preview. On a device, each row opens its Android prompt or Settings page.

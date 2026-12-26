@@ -27,11 +27,14 @@
   import { startPolling } from './lib/polling';
   import { startGithubRefresh } from './lib/githubStore.svelte';
   import { startT3Refresh } from './lib/t3Store.svelte';
-  import { startLocalSttListeners } from './lib/localSttStore.svelte';
+  import { localSttStore, startLocalSttListeners } from './lib/localSttStore.svelte';
+  import { resumeSpeechUpgrade } from './lib/setup/speechUpgrade.svelte';
+  import { setupTest } from './lib/setup/tryRecorder.svelte';
   import { startLocalLlmListeners } from './lib/localLlmStore.svelte';
   import { startDownloadManagerListeners } from './lib/downloadManager.svelte';
   import { refreshTranscriptionModel } from './lib/transcriptionModelStore.svelte';
   import { startProviderStatusChecks } from './lib/serviceStatus';
+  import { crashFrames } from './lib/crashFrames';
   import { classifyIpcError, errorClass, fixLabelForKind, settingsSectionForKind, severityForKind, type ErrorKind } from './lib/errors';
   import { SETTINGS_SAVE_ERROR_EVENT } from './lib/settings';
   import type { SettingsSectionId } from './lib/settingsSections';
@@ -237,6 +240,11 @@
     prevSetupComplete = complete;
   });
 
+  $effect(() => {
+    // Setup may end on a small speech model. Fetch the better one it chose.
+    if (appStore.setupComplete && appStore.isOnline && !localSttStore.state.is_downloading) void resumeSpeechUpgrade();
+  });
+
   let connectivityInFlight = false;
   async function pingConnectivity() {
     if (connectivityInFlight) return;
@@ -371,16 +379,17 @@
       const message = (event as CustomEvent<unknown>).detail;
       showErrorToast(typeof message === 'string' ? message : '');
     };
-    const reportFrontendException = (cause: unknown) => {
+    const reportFrontendException = (cause: unknown, event?: ErrorEvent) => {
       if (isTauriRuntime()) {
         void invoke('analytics_frontend_exception', {
           kind: 'frontend_unhandled',
           handled: false,
           class: errorClass(cause),
+          frames: crashFrames(cause, event),
         }).catch(() => {});
       }
     };
-    const onWindowError = (event: ErrorEvent) => reportFrontendException(event.error);
+    const onWindowError = (event: ErrorEvent) => reportFrontendException(event.error, event);
     const onUnhandledRejection = (event: PromiseRejectionEvent) => reportFrontendException(event.reason);
     window.addEventListener(SETTINGS_SAVE_ERROR_EVENT, onSettingsSaveError);
     window.addEventListener('error', onWindowError);
@@ -457,7 +466,8 @@
       catch (error) { console.error('Failed to start sync listeners:', error); }
 
       const unlisten = await listen<string>('verenu:error', (ev) => {
-        showErrorToast(ev.payload ?? '');
+        // Setup shows what went wrong with its test right where it happened.
+        if (!setupTest.active) showErrorToast(ev.payload ?? '');
       });
       cleanupFn = unlisten;
     })();
@@ -667,7 +677,7 @@
   {/if}
   {#if deletionPending}
     <DeletionPendingScreen />
-  {:else if consentPrompt}
+  {:else if consentPrompt && appStore.setupComplete}
     <LegalConsentScreen mode={consentStore.state?.status === 'update_required' ? 'update' : 'first'} />
   {:else if appStore.setupComplete === false && consentStore.loaded}
     <div inert={appStore.settingsOpen} style:visibility={appStore.settingsOpen ? 'hidden' : 'visible'}>
@@ -678,7 +688,7 @@
   <div
     class="body"
     inert={appStore.setupComplete === false || consentPrompt || deletionPending}
-    style:visibility={appStore.setupComplete === false && !setup.component && !appStore.settingsOpen ? 'hidden' : null}
+    style:visibility={(appStore.setupComplete === false || (consentPrompt && appStore.setupComplete === null)) && !setup.component && !appStore.settingsOpen ? 'hidden' : null}
   >
     <div class="rail">
       <Sidebar />
@@ -749,7 +759,7 @@
         >{errorToast}</Callout>
       </div>
     {/if}
-    {#if !appStore.isOnline && !offlineDismissed && !appStore.settingsOpen}
+    {#if !appStore.isOnline && !offlineDismissed && !appStore.settingsOpen && appStore.setupComplete !== false}
       <div class="notice offline-toast" transition:fly={noticeMotion}>
         <Callout severity="info" iconHtml={offlineIcon} dismissLabel="Dismiss offline notice" onDismiss={() => { offlineDismissed = true; }}>No internet connection</Callout>
       </div>

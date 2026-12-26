@@ -240,7 +240,13 @@ pub fn start_recording_session_ex_with_context(
 
     #[cfg(target_os = "macos")]
     {
-        if !crate::system::mac_app::is_accessibility_verified()
+        // Setup tests dictation inside Verenu itself, which types into no other app, and asks for
+        // Accessibility after that test. Pasting still checks it.
+        let in_setup = settings.as_ref().is_ok_and(|settings| {
+            settings.get(store::SETUP_COMPLETE).and_then(|value| value.as_bool()) != Some(true)
+        });
+        if !in_setup
+            && !crate::system::mac_app::is_accessibility_verified()
             && !crate::commands::check_accessibility_permission(false)
         {
             release_starting_reservation(state);
@@ -645,6 +651,20 @@ impl CancelledRun<'_> {
 impl Drop for CancelledRun<'_> {
     fn drop(&mut self) {
         self.report(|analytics, run_id| analytics.dictation_cancelled(run_id, false));
+    }
+}
+
+/// Stops a practice recording from setup and throws the audio away. Nothing is transcribed or kept.
+pub async fn discard_recording(
+    app: &AppHandle,
+    state: &SharedState,
+    session: audio::RecordingSession,
+    exclusive_mic_session_id: Option<u64>,
+) {
+    let _run = CancelledRun { app, run_id: super::state::analytics_run_id(state) };
+    let _ = stop_and_capture_audio(app, session, exclusive_mic_session_id).await;
+    if state_is_idle(state) {
+        hide_pill(app);
     }
 }
 

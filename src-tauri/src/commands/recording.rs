@@ -176,6 +176,29 @@ pub async fn stop_setup_try_recording(
     Ok(())
 }
 
+/// Ends a practice recording during setup, before any speech model can use it.
+#[tauri::command]
+pub async fn discard_setup_try_recording(
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+) -> Result<(), String> {
+    if pipeline::cancel_starting_reservation(state.inner()) {
+        pipeline::hide_pill(&app);
+        return Ok(());
+    }
+    crate::core::hotkey::set_handless_active(false);
+    let taken = pipeline::take_recording_for_cancel(state.inner());
+    if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>() {
+        manager.set_recording_active(false);
+    }
+    if let Some((session, exclusive_mic_session_id, _, _)) = taken {
+        pipeline::discard_recording(&app, state.inner(), session, exclusive_mic_session_id).await;
+    } else {
+        pipeline::hide_pill(&app);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn stop_and_transcribe_input(
     app: AppHandle,
