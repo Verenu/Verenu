@@ -9,10 +9,13 @@ mod analytics;
 #[cfg(desktop)]
 mod agent_api;
 #[cfg(desktop)]
+mod agent_diagnostics;
+#[cfg(desktop)]
 mod agent_discovery;
 mod android;
 mod api;
 mod app_access;
+mod app_dictation;
 mod app_hotkey;
 mod app_setup;
 #[cfg(desktop)]
@@ -48,6 +51,7 @@ mod local_stt;
 mod legal_consent;
 #[allow(dead_code)]
 mod legal_deletion;
+mod legal_versions;
 mod media;
 mod model_performance;
 mod pipeline;
@@ -228,6 +232,7 @@ pub fn run() {
         failover_session_id: None,
         failover_reuse_id: false,
         failover_started_at_unix: 0,
+        app_session: None,
     }));
 
     crate::system::logger::init_early();
@@ -419,10 +424,12 @@ pub fn run() {
             if let Err(error) = app_access::manage(app.handle()) {
                 log::warn!("App access is unavailable: {error}");
             }
+            app_dictation::manage(app.handle());
             #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
             if is_dev_session() {
                 app.manage(settings.clone());
                 dev_session::start(app.handle().clone())?;
+                crate::legal_consent::start_background(app.handle().clone());
                 if std::env::var("VERENU_AGENT_TEST_SYNTHETIC").as_deref() == Ok("1") {
                     agent_api::start(app.handle().clone())?;
                 }
@@ -492,13 +499,6 @@ pub fn run() {
                     });
                 }
                 app.manage(settings.clone());
-                let legal_app = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    loop {
-                        crate::legal_consent::retry_pending_acceptance(legal_app.clone()).await;
-                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                    }
-                });
                 app.manage(crate::analytics::Analytics::new(
                     settings.snapshot().map_or(
                         crate::analytics::AnalyticsState::Paused,
@@ -562,6 +562,7 @@ pub fn run() {
                 app.handle().clone(),
                 app.state::<DbHandle>().inner().clone(),
             ));
+            crate::legal_consent::start_background(app.handle().clone());
             #[cfg(target_os = "android")]
             {
                 match crate::android::bridge::start_bridge(app.handle().clone()) {

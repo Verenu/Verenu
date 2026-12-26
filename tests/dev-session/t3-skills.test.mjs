@@ -17,7 +17,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
   const other = { ...catalog, id: 'other-catalog', providerInstanceId: 'claude', workspaceId: 'other-workspace', skills: [{ name: 'babysit-pr', description: 'Private description sentinel, not cleanup evidence.' }, { name: 'pr-babysit' }, ...catalog.skills] };
   const catalogs = Array.from({ length: 36 }, (_, index) => ({ ...(index % 2 ? other : catalog), id: `public-catalog-${index}`, workspaceId: `public-workspace-${index}` }));
   const now = Math.floor(Date.now() / 1000);
-  await fs.writeFile(path.join(seed, 'settings.json'), JSON.stringify({ setup_complete: true, noise_reduction: false, t3_connection: { id: 'public-connection', baseUrl: 'https://synthetic.invalid', environmentId: catalog.environmentId, label: 'Public workstation', version: '0.0.46', expiresAt: now + 86400, fetchedAt: now, attemptedAt: now, selectedCatalog: null, catalogs, error: null } }));
+  await fs.writeFile(path.join(seed, 'settings.json'), JSON.stringify({ setup_complete: true, noise_reduction: false, t3_connection: { id: 'public-connection', baseUrl: 'https://synthetic.invalid', environmentId: catalog.environmentId, label: 'Public workstation', version: '0.1.18', expiresAt: now + 86400, fetchedAt: now, attemptedAt: now, selectedCatalog: null, catalogs, error: null } }));
   const requests = [];
   let phrase = 'Can you use my skill designer skill?';
   let skill = 'skill-designer';
@@ -204,7 +204,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
       assert.equal(output.pipeline, 'production');
       assert.equal(output.text.includes('$babysit-pr'), !failed);
       assert.ok(!output.text.includes('$pr-babysit'));
-      if (!failed) assert.equal(output.text, 'Use $babysit-pr ? ');
+      if (!failed) assert.equal(output.text, 'Use $babysit-pr?');
       assert.equal(requests.at(-1).evidence, true);
       assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
       const rows = (await invoke('get_recent')).filter(row => !before.has(row.id));

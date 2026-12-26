@@ -173,6 +173,10 @@ impl AppAccess {
         self.lock().grants.get(digest).cloned()
     }
 
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.lock().grants.values().any(|grant| grant.id == id)
+    }
+
     pub(crate) fn is_full(&self) -> bool {
         self.lock().grants.len() >= MAX_GRANTS
     }
@@ -244,7 +248,6 @@ impl AppAccess {
     }
 
     /// Marks whether this grant is recording, for `list`.
-    #[allow(dead_code)]
     pub(crate) fn set_recording(&self, id: &str, recording: bool) {
         let mut store = self.lock();
         if recording {
@@ -299,6 +302,7 @@ pub fn access_list(app: AppHandle) -> Result<Vec<AccessEntry>, String> {
 #[tauri::command]
 pub fn access_revoke(app: AppHandle, id: String) -> Result<(), String> {
     if store(&app)?.revoke_id(&id)? {
+        crate::app_dictation::owner_revoked(&app, Some(&id));
         emit_changed(&app);
     }
     Ok(())

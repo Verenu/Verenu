@@ -338,7 +338,7 @@ pub(crate) async fn deliver_analytics(
     if !enabled.load(Ordering::Acquire) {
         return None;
     }
-    let Ok(_consent) = crate::legal_consent::network_permit().await else {
+    let Ok(_consent) = crate::legal_consent::verenu_permit().await else {
         return None;
     };
     Some(

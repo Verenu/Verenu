@@ -150,6 +150,13 @@ pub(crate) fn queue_pill_context(context: &str) {
     }
 }
 
+/// Label and recording state of the app that owns the running dictation.
+fn current_app(app: &AppHandle) -> Option<(String, bool)> {
+    let state = app.try_state::<SharedState>()?;
+    let guard = state.lock().ok()?;
+    guard.current_app().map(|session| (session.label(), guard.lifecycle.is_recording()))
+}
+
 pub(crate) fn current_pill_state() -> String {
     CURRENT_PILL_SNAPSHOT
         .lock()
@@ -822,6 +829,10 @@ fn next_pill_placement<R: Runtime>(
 }
 
 pub(crate) fn hide_pill(app: &AppHandle) {
+    // The user must see that another app is recording.
+    if current_app(app).is_some_and(|(_, recording)| recording) {
+        return;
+    }
     if crate::is_dev_session() {
         app.emit("verenu:pill-state", serde_json::json!({"state": "idle"}))
             .ok();
@@ -973,6 +984,9 @@ pub(super) fn show_partial_paste_pill(app: &AppHandle) {
 }
 
 pub(crate) fn show_copied_pill(app: &AppHandle, msg: &str) {
+    if current_app(app).is_some() {
+        return;
+    }
     if super::start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Stop);
     }
@@ -1002,6 +1016,8 @@ pub(crate) fn emit_pill_stage(app: &AppHandle, stage: &str) {
 }
 
 pub(crate) fn emit_pill_context(app: &AppHandle, context: &str) {
+    let label = current_app(app).map(|(label, _)| label);
+    let context = label.as_deref().unwrap_or(context);
     let snapshot = CURRENT_PILL_SNAPSHOT.lock().ok().map(|mut snapshot| {
         snapshot.set_context(context);
         snapshot.clone()
@@ -1240,13 +1256,18 @@ mod context_replay_tests {
     }
 }
 
+/// The error pill offers Retry, which only exists for the user's own dictation.
+fn error_state(app: &AppHandle) -> &'static str {
+    if current_app(app).is_some() { "clipboard_warning" } else { "error" }
+}
+
 pub(super) async fn show_error_pill(app: &AppHandle, msg: &str) {
     log::error!("pipeline error: {msg}");
     app.emit("verenu:error", msg).ok();
     if super::start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Error);
     }
-    show_pill_msg(app, "error", Some(msg));
+    show_pill_msg(app, error_state(app), Some(msg));
 }
 
 pub(crate) fn show_clipboard_warning_pill(app: &AppHandle, msg: &str) {
@@ -1258,5 +1279,5 @@ pub(super) fn reject_with_pill(app: &AppHandle, msg: &str) {
     if super::start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Error);
     }
-    show_pill_msg(app, "error", Some(msg));
+    show_pill_msg(app, error_state(app), Some(msg));
 }

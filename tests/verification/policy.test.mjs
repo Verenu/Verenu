@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { requirements, nativeRequirements, evaluate, incompleteUnlessFailed } from '../../scripts/verification/policy.mjs';
+import { requirements, nativeRequirements, evaluate, incompleteUnlessFailed, nextSteps, observedRecords } from '../../scripts/verification/policy.mjs';
 const identity = { fingerprint: 'current', worktree: '/owned' };
 const passed = { category: 'session', status: 'passed', ...identity };
 test('backend setting writes require Rust and real session checks', () => {
@@ -69,5 +69,85 @@ test('flaky or skipped acceptance cannot be erased by a later passing record', (
   const row = { ...passed, category: 'acceptance', criterion: 'saved', observed: 'Saved', artifacts: [{ path: '/evidence' }] };
   for (const invalid of [{ ...row, flaky: true }, { ...row, status: 'skipped' }]) {
     assert.equal(evaluate([], [invalid, row], identity, [{ id: 'saved', expected: 'Saved' }]).status, 'incomplete');
+  }
+});
+
+test('platforms this machine cannot run stay incomplete and are named for the handoff', () => {
+  const native = nativeRequirements(['src-tauri/src/app_hotkey.rs']);
+  const linux = { ...passed, category: 'native-integration', platform: 'linux', scope: ['shortcuts'] };
+  const outcome = evaluate(['native-integration'], [linux], identity, [], native);
+  assert.equal(outcome.status, 'incomplete');
+  const [step] = nextSteps(outcome.issues, 'linux');
+  assert.match(step, /darwin shortcuts, win32 shortcuts/);
+  assert.match(step, /ready for review/);
+});
+
+test('a gap this machine can close is never described as ready to hand off', () => {
+  const native = nativeRequirements(['src-tauri/src/app_hotkey.rs']);
+  const { issues } = evaluate(['rust', 'native-integration'], [{ ...passed, category: 'native-integration', platform: 'linux', scope: ['shortcuts'] }], identity, [], native);
+  assert.ok(nextSteps(issues, 'linux').every((step) => !/ready for review/.test(step)));
+});
+
+test('next steps cover missing checks and never offer a new pass to clear a recorded failure', () => {
+  const criteria = [{ id: 'saved', expected: 'Saved' }, { id: 'shown', expected: 'Shown' }];
+  const failed = { ...passed, category: 'acceptance', criterion: 'saved', status: 'failed' };
+  const steps = nextSteps(evaluate(['static', 'unit'], [failed], identity, criteria).issues, 'linux');
+  assert.equal(steps.length, 3);
+  assert.match(steps[0], /static, unit/);
+  assert.match(steps[1], /^Resolve .* saved/);
+  assert.match(steps[2], /^Record shown: if it passed, --observed/);
+});
+
+test('a missing native check does not hide that only other platforms are left', () => {
+  const windows = evaluate(['native-integration'], [], identity, [], [{ platform: 'win32', scope: 'shortcuts' }]);
+  assert.equal(windows.status, 'incomplete');
+  assert.match(nextSteps(windows.issues, 'linux').join('\n'), /^Needs another platform: win32 shortcuts.*ready for review/);
+  const unsupported = evaluate(['native-integration'], [{ ...passed, category: 'native-integration', status: 'incomplete', unsupported: true, platform: 'darwin', scope: ['focused-text'] }], identity, [], [{ platform: 'win32', scope: 'shortcuts' }]);
+  assert.equal(unsupported.status, 'incomplete');
+  assert.match(nextSteps(unsupported.issues, 'darwin').join('\n'), /^Needs another platform: win32 shortcuts.*ready for review/);
+  const both = evaluate(['native-integration', 'inspection'], [], identity, [], [{ platform: 'win32', scope: 'shortcuts' }, { platform: 'linux', scope: 'shortcuts' }]);
+  const steps = nextSteps(both.issues, 'linux');
+  assert.match(steps[0], /^Record inspection: look/);
+  assert.match(steps[1], /^Record linux shortcuts: test it on this machine.*--evidence/);
+  assert.doesNotMatch(steps[2], /ready for review/);
+});
+
+test('an unusable native record still blocks the handoff', () => {
+  const linux = { ...passed, category: 'native-integration', platform: 'linux', scope: ['focused-text'] };
+  for (const problem of [{ fingerprint: 'old' }, { flaky: true }, { status: 'incomplete', reason: 'Fixture was not ready in time' }]) {
+    const { issues } = evaluate(['native-integration'], [{ ...linux, ...problem }], identity, [], [{ platform: 'win32', scope: 'shortcuts' }]);
+    const steps = nextSteps(issues, 'linux').join('\n');
+    assert.match(steps, /^Resolve native-integration/);
+    assert.doesNotMatch(steps, /ready for review/);
+  }
+});
+
+test('only Linux is told to run the native fixture', () => {
+  const { issues } = evaluate(['rust', 'native-integration'], [], identity);
+  assert.match(nextSteps(issues, 'linux').join('\n'), /^Record rust, native-integration: run verify:task/);
+  const mac = nextSteps(issues, 'darwin');
+  assert.equal(mac.length, 2);
+  assert.match(mac[0], /^Record native-integration: its automatic fixture needs Linux.*--evidence/);
+  assert.match(mac[1], /^Record rust: run verify:task/);
+});
+
+test('evidence that is present but unusable gets a next step', () => {
+  const { issues } = evaluate(['session'], [{ ...passed, status: 'incomplete', reason: 'Session partition coverage is missing or duplicated' }], identity);
+  assert.match(nextSteps(issues, 'linux').join('\n'), /^Resolve session: Session partition coverage.*complete current records/);
+  const stale = evaluate(['inspection'], [{ ...passed, category: 'inspection', fingerprint: 'old' }], identity);
+  const steps = nextSteps(stale.issues, 'linux');
+  assert.equal(steps.length, 1);
+  assert.match(steps[0], /^Record inspection: look at the changed UI/);
+});
+
+test('observed outcomes become acceptance evidence bound to current source', () => {
+  const criteria = [{ id: 'saved', expected: 'Context survives restart' }];
+  const describe = (path) => ({ path, sha256: 'hash' });
+  const records = observedRecords(['--observed', 'saved=Name = same after restart', '--artifact', 'a.png', '--artifact', 'b.png'], criteria, identity, describe);
+  assert.equal(records[0].observed, 'Name = same after restart');
+  assert.equal(records[0].artifacts.length, 2);
+  assert.equal(evaluate(['session'], [passed, ...records], identity, criteria).status, 'verified');
+  for (const args of [['--observed', 'saved=seen'], ['--observed', 'saved'], ['--observed', 'saved= ', '--artifact', 'a'], ['--observed', 'other=seen', '--artifact', 'a'], ['--artifact', 'a']]) {
+    assert.throws(() => observedRecords(args, criteria, identity, describe));
   }
 });

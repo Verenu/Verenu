@@ -33,12 +33,33 @@ Read `docs/AGENT_VERIFICATION.md` for report formats and commands.
    error before the check exercised its target, correct it and rerun; record
    both attempts and the evidence for the diagnosis. Rerun affected checks
    after further edits.
+8. Record criteria that passed with `--observed "ID=OUTCOME" --artifact PATH`
+   instead of writing evidence JSON by hand. It always records a pass. Record a
+   failure through `--evidence` with `"status": "failed"`.
 
 Only call work verified when the report says `verified` and acceptance outcomes
 have evidence. If a required platform, credential, or fixture is unavailable,
 hand off as `incomplete`, naming missing checks and completed verification.
-Do not spin indefinitely on missing capabilities, call incomplete work mergeable,
-or delegate routine available browser checks to the user.
+Do not call incomplete work verified or delegate routine available browser
+checks to the user.
+
+## Incomplete is a finished state for some gaps
+
+Two gaps never close by waiting. Neither keeps a pull request in draft, and
+neither is a question for the user:
+
+- **A platform with no reachable device, emulator, or machine.** CI covers what
+  it can. List the missing platform and capability as unverified.
+- **A CI or test timeout that passed on rerun with no cause in its logs.** Read
+  the failed attempt's log and check whether the diff can reach the failing
+  code. If neither gives a cause, record the job, the error, and "cause
+  unknown". Do not claim a cause.
+
+When these are the only gaps left, put them under a "Not verified" heading in
+the pull request, mark it ready for review, and finish. The user decides whether
+to merge. A check that fails repeatedly, or a failure the diff could have
+caused, is a blocker to fix, not a gap to list. When one part of a request is
+blocked, finish the other parts before you hand off.
 
 Handoff includes changed behavior, source identity, checks, gaps, and evidence.
 For UI changes, use `upload-file` for before/after public screenshot URLs after

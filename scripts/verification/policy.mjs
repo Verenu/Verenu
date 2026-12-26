@@ -48,14 +48,58 @@ export function nativeRequirements(files, extra = []) {
   }
   return result.filter((row, index) => result.findIndex(other => other.platform === row.platform && other.scope === row.scope) === index);
 }
+export function observedRecords(args, acceptance, identity, describe) {
+  const records = [];
+  for (let index = 0; index < args.length; index++) {
+    const value = args[index + 1];
+    if (args[index] === '--observed') {
+      const [, criterion, observed] = /^([^=]+)=\s*(\S.*)$/s.exec(value ?? '') ?? [];
+      if (!observed) throw new Error('--observed needs ID=OUTCOME, followed by --artifact PATH');
+      if (!acceptance.some((item) => item.id === criterion)) throw new Error(`Unknown acceptance criterion ${criterion}. The task defines: ${acceptance.map((item) => item.id).join(', ') || 'none'}`);
+      records.push({ category: 'acceptance', criterion, status: 'passed', observed, fingerprint: identity.fingerprint, worktree: identity.worktree, artifacts: [] });
+    } else if (args[index] === '--artifact') {
+      if (!records.length || !value) throw new Error('--artifact needs a PATH and follows the --observed outcome it supports');
+      records.at(-1).artifacts.push(describe(value));
+    }
+  }
+  const bare = records.find((record) => !record.artifacts.length);
+  if (bare) throw new Error(`--observed ${bare.criterion} needs at least one --artifact PATH`);
+  return records;
+}
+export function nextSteps(issues, platform) {
+  const steps = [];
+  const scoped = issues.filter((issue) => issue.platform);
+  // With per-platform gaps listed, no native record or an unsupported fixture adds nothing. Stale, flaky, or incomplete records do.
+  const gaps = issues.filter((issue) => !(scoped.length && !issue.platform && (issue.missing || issue.unsupported) && issue.category === 'native-integration'));
+  const unchecked = new Set(gaps.filter((issue) => issue.missing).map((issue) => issue.category));
+  unchecked.delete('inspection');
+  if (platform !== 'linux' && unchecked.delete('native-integration')) steps.push('Record native-integration: its automatic fixture needs Linux, so test the change on this machine, then supply a record with --evidence');
+  if (gaps.some((issue) => issue.category === 'inspection')) steps.push('Record inspection: look at the changed UI, then supply a current inspection record with --evidence. See docs/AGENT_VERIFICATION.md');
+  if (unchecked.size) steps.push(`Record ${[...unchecked].join(', ')}: run verify:task without --inspect-only, or supply their records with --evidence`);
+  const here = scoped.filter((issue) => issue.platform === platform).map((issue) => issue.scope);
+  if (here.length) steps.push(`Record ${platform} ${here.join(', ')}: test it on this machine, then supply a native-integration record with --evidence. The automatic fixture covers only focused text on Linux`);
+  for (const { category, reason } of gaps.filter((issue) => !issue.missing && !issue.platform && !['acceptance', 'inspection'].includes(issue.category))) {
+    const rerun = category === 'native-integration' && platform !== 'linux' ? 'Its automatic fixture needs Linux, so supply' : 'Rerun it without --inspect-only, or supply';
+    steps.push(`Resolve ${category}: ${reason}. ${rerun} its complete current records with --evidence`);
+  }
+  for (const issue of gaps.filter((issue) => issue.criterion)) steps.push(issue.recorded
+    ? `Resolve the failed, flaky, or stale outcome recorded for ${issue.criterion}. A new passing outcome does not replace it`
+    : `Record ${issue.criterion}: if it passed, --observed "${issue.criterion}=WHAT YOU SAW" --artifact PATH`);
+  const elsewhere = scoped.filter((issue) => issue.platform !== platform);
+  if (elsewhere.length) {
+    const names = elsewhere.map((issue) => `${issue.platform} ${issue.scope}`).join(', ');
+    steps.push(`Needs another platform: ${names}. If no device, emulator, or machine for it is reachable from here, list these as unverified in the pull request${elsewhere.length === gaps.length ? ' and hand the work off ready for review, because no other gap is left' : ''}.`);
+  }
+  return steps;
+}
 export function evaluate(required, records, identity, acceptance = [], native = []) {
   const issues = [];
   for (const category of required) {
     const matching = records.filter((record) => record.category === category);
-    if (!matching.length) { issues.push({ category, status: 'incomplete', reason: 'No evidence recorded' }); continue; }
+    if (!matching.length) { issues.push({ category, status: 'incomplete', missing: true, reason: 'No evidence recorded' }); continue; }
     for (const record of matching) {
       if (record.status === 'failed') issues.push({ category, status: 'failed', reason: record.reason || 'Check failed' });
-      else if (record.status !== 'passed') issues.push({ category, status: 'incomplete', reason: record.reason || 'Check did not pass' });
+      else if (record.status !== 'passed') issues.push({ category, status: 'incomplete', ...(record.unsupported ? { unsupported: true } : {}), reason: record.reason || 'Check did not pass' });
       if (record.fingerprint !== identity.fingerprint || record.worktree !== identity.worktree) issues.push({ category, status: 'incomplete', reason: 'Evidence is stale or belongs to another worktree' });
       if (record.flaky) issues.push({ category, status: 'incomplete', reason: 'Check needed retries' });
       if (category === 'native-integration' && (!['linux', 'darwin', 'win32', 'android'].includes(record.platform) || !record.scope?.some(scope => nativeScopes.includes(scope)))) {
@@ -65,14 +109,14 @@ export function evaluate(required, records, identity, acceptance = [], native = 
   }
   for (const { platform, scope } of native) {
     if (!records.some(record => record.category === 'native-integration' && record.status === 'passed' && !record.flaky && record.platform === platform && record.scope?.includes(scope) && record.fingerprint === identity.fingerprint && record.worktree === identity.worktree)) {
-      issues.push({ category: 'native-integration', status: 'incomplete', reason: `No current ${platform} evidence for ${scope}` });
+      issues.push({ category: 'native-integration', status: 'incomplete', platform, scope, reason: `No current ${platform} evidence for ${scope}` });
     }
   }
   for (const criterion of acceptance) {
     const outcomes = records.filter((record) => record.category === 'acceptance' && record.criterion === criterion.id);
     if (outcomes.some((record) => record.status === 'failed')) issues.push({ category: 'acceptance', status: 'failed', reason: `Acceptance criterion failed: ${criterion.id}` });
     if (!criterion.id || !criterion.expected || outcomes.some(record => record.flaky || record.status !== 'passed' || record.fingerprint !== identity.fingerprint || record.worktree !== identity.worktree) || !outcomes.some((record) => record.status === 'passed' && record.fingerprint === identity.fingerprint && record.worktree === identity.worktree && record.observed && record.artifacts?.length)) {
-      issues.push({ category: 'acceptance', status: 'incomplete', reason: `Acceptance criterion lacks current outcome evidence: ${criterion.id || '(missing id)'}` });
+      issues.push({ category: 'acceptance', status: 'incomplete', criterion: criterion.id, recorded: outcomes.length > 0, reason: `Acceptance criterion lacks current outcome evidence: ${criterion.id || '(missing id)'}` });
     }
   }
   return { status: issues.some((issue) => issue.status === 'failed') ? 'failed' : issues.length ? 'incomplete' : 'verified', issues };

@@ -23,6 +23,7 @@ This directory contains user, contributor, release, and architecture docs for Ve
 - [Live model discovery](MODEL_DISCOVERY.md)
 - [LAN sync](lan-sync.md)
 - [Privacy & Data summary](PRIVACY_SUMMARY.md)
+- [Use Verenu dictation in your app](DICTATION_API.md)
 
 Contexts are the current home for app and website targets, cleanup settings, vocabulary, and snippets. [Vocabulary](VOCABULARY.md) and [Snippets](SNIPPETS.md) explain the two content types inside a context. The old [Dictionary](DICTIONARY.md) and [App Mappings & Profiles](APP_MAPPINGS.md) pages are kept only as legacy compatibility references.
 

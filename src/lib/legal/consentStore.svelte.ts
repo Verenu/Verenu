@@ -1,6 +1,7 @@
 import { formatIpcError } from '../errors';
+import { listen } from '../tauri';
 import * as api from './consent';
-import { isConsentBlocked, isConsentRequiredError, isVersionConflictError, NOT_ACCEPTED_NOTICE, PRIVACY_VERSION, TERMS_VERSION, VERSION_CONFLICT_NOTICE } from './consent';
+import { CONSENT_CHANGED_EVENT, isConsentBlocked, isConsentRequiredError, isVersionConflictError, NOT_ACCEPTED_NOTICE, PRIVACY_VERSION, TERMS_VERSION, VERSION_CONFLICT_NOTICE } from './consent';
 import type { ConsentState } from './consent';
 
 /** Shared reactive consent state for the gate, Settings, and gated-feature hints. */
@@ -41,17 +42,31 @@ function noteDeletionProgress(status: ConsentState['status']): void {
   } catch { /* storage unavailable: the confirmation notice is optional */ }
 }
 
+/** Orders replies, so a slow read cannot replace a newer answer. */
+let latestRequest = 0;
+
 export async function loadConsent(): Promise<void> {
+  const request = ++latestRequest;
   try {
     const next = await api.getConsentState();
+    if (request !== latestRequest) return;
     noteDeletionProgress(next.status);
     consentStore.state = next;
     consentStore.error = '';
   } catch (err) {
+    if (request !== latestRequest) return;
     consentStore.error = formatIpcError(err);
   } finally {
-    consentStore.loaded = true;
+    if (request === latestRequest) consentStore.loaded = true;
   }
+}
+
+/** Reloads the state when the backend finds newer terms while the app is open. */
+export async function startConsentListener(): Promise<() => void> {
+  const stop = await listen(CONSENT_CHANGED_EVENT, () => { void loadConsent(); });
+  // The launch check may have finished before this listener was ready.
+  void loadConsent();
+  return stop;
 }
 
 async function run(action: () => Promise<ConsentState>, expect?: ConsentState['status']): Promise<boolean> {
@@ -61,6 +76,8 @@ async function run(action: () => Promise<ConsentState>, expect?: ConsentState['s
   consentStore.notice = '';
   try {
     const next = await action();
+    latestRequest++;
+    consentStore.loaded = true;
     // Only the backend's answer moves the state. A reply that is not the expected status
     // (for example update_required) is a refusal, so nothing unlocks.
     consentStore.state = next;

@@ -831,7 +831,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     }
     case 'get_t3_skills':
     case 'pull_t3_skills':
-      return { minimumVersion: '0.46', connection: null, skills: [] } as T;
+      return { minimumVersion: '0.1.16', connection: null, skills: [] } as T;
     case 'connect_t3':
       throw new Error('Connect T3 from the installed desktop app.');
     case 'set_context_t3_skill_mentions': {
@@ -1049,7 +1049,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       ) as T;
     }
     case 'check_domain_exists': {
-      if (devConsentState().status !== 'accepted') throw new Error('consent_required');
       const domain = String(args?.domain ?? '').trim().toLowerCase();
       if (!domain) return false as T;
       try {

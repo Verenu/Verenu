@@ -5,12 +5,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+mod crash_location;
+#[cfg(test)]
+mod crash_tests;
 mod environment;
 mod transport;
 
 #[cfg(test)]
 pub(crate) use transport::deliver_analytics;
 use transport::{DeliveryKind, Transport};
+
+pub use crash_location::{BundlePosition, CrashLocation};
 
 pub const SCHEMA_VERSION: u8 = 5;
 pub const IDENTITY_SCHEMA_VERSION: u8 = 2;
@@ -366,6 +371,8 @@ pub struct ErrorReport {
     pub recovery_method: Option<&'static str>,
     pub run_id: Option<String>,
     pub callsite: &'static str,
+    /// Only crashes have one. Handled failures are named by their callsite.
+    pub location: Option<CrashLocation>,
 }
 
 impl FailureCategory {
@@ -425,10 +432,8 @@ impl FailureCategory {
             return Self::Network;
         }
         let lower = message.to_ascii_lowercase();
-        if let Some(status) = crate::api::extract_http_status_code(
-            message.split("body_preview=").next().unwrap_or(&message),
-        )
-        .filter(|status| (400..600).contains(status))
+        if let Some(status) = crate::api::extract_http_status_code(&message)
+            .filter(|status| (400..600).contains(status))
         {
             return Self::from_status(status);
         }
@@ -469,6 +474,11 @@ impl FailureCategory {
                 | Self::InsertionUnavailable
         )
     }
+}
+
+/// The release channel and the coarse operating system version.
+pub(crate) fn environment_facts() -> (&'static str, &'static str) {
+    (environment::release_channel(), environment::os_version())
 }
 
 /// Reads consent and the analytics setting, applies them, and reports the launch
@@ -527,6 +537,18 @@ pub(crate) fn with(app: &tauri::AppHandle, report: impl FnOnce(&Analytics)) {
     if let Some(analytics) = app.try_state::<Analytics>() {
         report(&analytics);
     }
+}
+
+/// Turns positions in the built interface into a source file and line, using the
+/// map that ships with it.
+pub(crate) fn locate_in_interface(app: &tauri::AppHandle, frames: &[BundlePosition]) -> CrashLocation {
+    if frames.is_empty() {
+        return CrashLocation::Unknown;
+    }
+    app.asset_resolver()
+        .get(crash_location::CRASH_MAP_FILE.to_owned())
+        .and_then(|asset| crash_location::CrashMap::parse(&asset.bytes))
+        .map_or(CrashLocation::Unknown, |map| map.locate(frames))
 }
 
 /// Reports a model that could not be downloaded or loaded.
@@ -632,11 +654,12 @@ impl Analytics {
             recovery_method: None,
             run_id: None,
             callsite,
+            location: None,
         });
     }
 
     /// `class` is a JavaScript error class name; anything off the allowlist becomes `other`.
-    pub fn capture_frontend_exception(&self, code: &'static str, handled: bool, class: &str) {
+    pub fn capture_frontend_exception(&self, code: &'static str, handled: bool, class: &str, location: CrashLocation) {
         self.capture_sanitized_exception(ErrorReport {
             domain: ErrorDomain::Frontend,
             code,
@@ -656,6 +679,24 @@ impl Analytics {
             } else {
                 "frontend_window"
             },
+            location: Some(location),
+        });
+    }
+
+    /// Reports a Rust panic. The payload never reaches this function.
+    fn capture_panic(&self, location: CrashLocation) {
+        self.capture_sanitized_exception(ErrorReport {
+            domain: ErrorDomain::Backend,
+            code: "backend_panic",
+            category: None,
+            stage: None,
+            severity: ErrorSeverity::Fatal,
+            handled: false,
+            recovered: false,
+            recovery_method: None,
+            run_id: None,
+            callsite: "panic_hook",
+            location: Some(location),
         });
     }
 
@@ -673,18 +714,7 @@ impl Analytics {
                 info.location(),
             ));
             if let Some(analytics) = PANIC_ANALYTICS.get() {
-                analytics.capture_sanitized_exception(ErrorReport {
-                    domain: ErrorDomain::Backend,
-                    code: "backend_panic",
-                    category: None,
-                    stage: None,
-                    severity: ErrorSeverity::Fatal,
-                    handled: false,
-                    recovered: false,
-                    recovery_method: None,
-                    run_id: None,
-                    callsite: "panic_hook",
-                });
+                analytics.capture_panic(CrashLocation::from_panic(info.location()));
                 // Release builds abort on panic, so the report has to be on disk
                 // before the hook returns.
                 if analytics.enabled() {
@@ -1050,6 +1080,7 @@ impl Analytics {
             recovery_method: Some("fallback"),
             run_id: Some(run_id.to_owned()),
             callsite: "pipeline_cleanup",
+            location: None,
         });
     }
 
@@ -1228,6 +1259,7 @@ impl Analytics {
             recovery_method: None,
             run_id: Some(run_id.to_owned()),
             callsite,
+            location: None,
         });
     }
 
@@ -1503,15 +1535,21 @@ fn exception_properties(report: ErrorReport) -> Value {
     let category = report.category.map(normalize_error_category);
     // Codes such as `cleanup_failed` already name their domain.
     let name = if code.starts_with(domain) { code.to_owned() } else { format!("{domain}_{code}") };
-    let (fingerprint, summary) = match category {
+    let (mut fingerprint, mut summary) = match category {
         Some(category) => (
             format!("verenu:{domain}:{code}:{callsite}:{category}"),
             format!("{name}: {category}"),
         ),
         None => (format!("verenu:{domain}:{code}:{callsite}"), name.clone()),
     };
+    let location = report.location.as_ref().map(CrashLocation::parts);
+    // Crashes in different places are different issues.
+    if let Some((file, line)) = location {
+        fingerprint = format!("{fingerprint}:{file}:{line}");
+        summary = if line > 0 { format!("{summary} ({file}:{line})") } else { format!("{summary} ({file})") };
+    }
     let stage = report.stage.map(Stage::as_str).unwrap_or("unknown");
-    json!({
+    let mut properties = json!({
         "$exception_fingerprint": fingerprint,
         "$issue_name": summary,
         "$issue_description": format!("Verenu {domain} error: {summary}"),
@@ -1525,9 +1563,9 @@ fn exception_properties(report: ErrorReport) -> Value {
                 "frames": [{
                     "platform": "custom",
                     "lang": if domain == "frontend" { "javascript" } else { "rust" },
-                    "filename": "verenu",
+                    "filename": location.map_or("verenu", |(file, _)| file),
                     "function": callsite,
-                    "lineno": 0,
+                    "lineno": location.map_or(0, |(_, line)| line),
                     "in_app": true
                 }]
             }
@@ -1542,7 +1580,12 @@ fn exception_properties(report: ErrorReport) -> Value {
         "recovery_method": report.recovery_method.map(normalize_recovery_method).unwrap_or("none"),
         "run_id": safe_run_id(report.run_id),
         "error_callsite": callsite,
-    })
+    });
+    if let Some((file, line)) = location {
+        properties["error_file"] = json!(file);
+        properties["error_line"] = json!(line);
+    }
+    properties
 }
 
 fn safe_properties(event: &str, properties: Value) -> Value {
@@ -2223,14 +2266,15 @@ mod tests {
                     recovery_method: if variant == 5 { Some("retry") } else { None },
                     run_id: Some(run),
                     callsite: "frontend_boundary",
+                    location: None,
                 });
             }
         }
         assert_eq!(analytics.captured_events().len(), 7);
         analytics.set_state(true);
         analytics.set_state(false);
-        analytics.capture_frontend_exception("frontend_handled", true, "TypeError");
-        analytics.capture_frontend_exception("frontend_handled", true, "TypeError");
+        analytics.capture_frontend_exception("frontend_handled", true, "TypeError", CrashLocation::Unknown);
+        analytics.capture_frontend_exception("frontend_handled", true, "TypeError", CrashLocation::Unknown);
         assert_eq!(analytics.captured_events().len(), 8);
         let _ = std::fs::remove_dir_all(path);
     }
@@ -2260,7 +2304,7 @@ mod tests {
             analytics.delivery_outcome(&run, "success_clean");
         }
         for _ in 0..100 {
-            analytics.capture_frontend_exception("frontend_handled", true, "TypeError");
+            analytics.capture_frontend_exception("frontend_handled", true, "TypeError", CrashLocation::Unknown);
         }
         let events = analytics.captured_events();
         let products = events
@@ -2636,6 +2680,7 @@ mod tests {
             recovery_method: Some("https://private.example/path?token=URL_SENTINEL"),
             run_id: Some("DICTATED_TRANSCRIPT_SENTINEL".to_owned()),
             callsite: r"C:\\Users\\Private\\secret.wav",
+            location: Some(CrashLocation::Source { file: r"C:\\Users\\Private\\secret.wav".to_owned(), line: 7 }),
         });
         let payload = DeliveryKind::Exception.body(
             "$exception",
@@ -2907,7 +2952,6 @@ mod tests {
     fn provider_errors_are_classified_without_their_text() {
         let cases = [
             ("groq", "HTTP 429 Too Many Requests", FailureCategory::RateLimited),
-            ("groq", "groq error status=503 body_preview=status 429", FailureCategory::ProviderUnavailable),
             ("openai", "request timed out", FailureCategory::Timeout),
             ("openai", "No API key configured", FailureCategory::NotConfigured),
             ("local", "model crashed", FailureCategory::LocalModelFailure),

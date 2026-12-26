@@ -65,7 +65,7 @@ npm run verify:task -- --inspect-only --task test-results/task.json
 ```
 
 `--inspect-only` evaluates evidence without launching checks. `--base REF` changes
-the comparison branch. Explicit requirements extend automatic selection. A
+the comparison branch, and falls back to `origin/REF` when there is no local branch. Explicit requirements extend automatic selection. A
 private task file contains acceptance criteria:
 
 ```json
@@ -91,7 +91,17 @@ session restart but no Rust recompile. Verification checks both. Add any new
 path that Rust embeds from outside `src-tauri/` to `rustInputs` in
 `scripts/verification/identity.mjs`.
 
-Observed outcomes supplied through `--evidence` use this shape:
+Record that a criterion passed from the command line. `--observed` always records
+a pass, so supply a failure through `--evidence` with `"status": "failed"`. The
+gate fills in the fingerprint, worktree, and hash:
+
+```bash
+npm run verify:task -- --inspect-only --task test-results/task.json --evidence test-results/outcomes.json \
+  --observed "persist=The edited name remained after restarting Rust" --artifact test-results/restart.png
+```
+
+The report it writes contains every record, so later runs can pass that report to
+`--evidence`. Outcomes supplied through `--evidence` use this shape:
 
 ```json
 {
@@ -151,8 +161,10 @@ with a fresh default-30 backend for each file. PR CI compiles the dev-session
 backend once and shares it with every session runner. It uses two disjoint Node
 shards on separate GitHub-hosted runners, alongside four Playwright shards per
 desktop and phone project and the deterministic Linux checks. Each browser job also checks
-restart persistence. `CI required` requires every partition to succeed; no
-test files are filtered by changed paths. Release checks use the same partitions;
+restart persistence. Pull requests run only the jobs their changed files affect.
+`scripts/ci/pr-plan.mjs` holds the rules, and a file it does not recognize runs
+everything. `CI required` accepts a skipped job only when that plan skipped it.
+Pushes to `master` run every job. Release checks use the same partitions;
 the default local command still runs the complete suite.
 `verify:task` runs eight Node and eight browser partitions sequentially.
 Each retains the usual per-check timeout; all partitions must pass for the
