@@ -100,8 +100,8 @@
 <style>
   p { margin: 0; }
   .scene { position: absolute; inset: 56px 0 0; display: grid; grid-template: 1fr auto auto / minmax(0, clamp(480px, 38vw, 620px)); justify-content: center; padding-inline: 24px; }
-  .place { grid-area: 1 / 1; align-self: center; min-height: 100px; font-size: clamp(16px, 1.3vw, 20px); line-height: 1.45; color: var(--ink); opacity: 0; transition: opacity 280ms ease; }
-  .place.open { opacity: 1; }
+  .place { grid-area: 1 / 1; align-self: center; min-height: 100px; font-size: clamp(16px, 1.3vw, 20px); line-height: 1.45; color: var(--ink); opacity: 0; transform: translate3d(0, 12px, 0); transition: opacity 280ms ease, transform 520ms var(--ui-ease-out); }
+  .place.open { opacity: 1; transform: none; }
   .field { min-height: 1.45em; }
   .them { width: fit-content; background: var(--paper-3); border-radius: 18px 18px 18px 5px; padding: 8px 14px; margin-bottom: 12px; }
   .chat .field { border: 1px solid var(--line-strong); border-radius: 23px; padding: 10px 18px; background: var(--card); }

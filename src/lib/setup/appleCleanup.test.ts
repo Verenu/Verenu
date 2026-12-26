@@ -35,7 +35,7 @@ describe('Apple Intelligence readiness after opt-in', () => {
     const result = appleCleanupReadiness(true, true, status(state));
     expect(result.ready).toBe(false);
     expect(result.message).toContain('Apple Intelligence');
-    expect(result.message).toMatch(/Writing style/);
+    expect(result.message).toMatch(/under Writing/);
   });
 });
 

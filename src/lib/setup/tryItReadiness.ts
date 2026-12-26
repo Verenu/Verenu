@@ -83,7 +83,7 @@ export function tryItReadiness(input: TryItReadinessInput): TryItReadiness {
   if (downloading) return { kind: 'downloading', modelId: downloading };
 
   if (provider === 'local') {
-    // The small starter model can be the one that failed.
+    // Any of these models would do, so a failure of the small one that comes first counts too.
     const failed = localIds.find(id => input.downloadErrors[id]);
     return failed ? { kind: 'download-failed', modelId: failed, error: input.downloadErrors[failed]! } : { kind: 'needs-download', modelId: model };
   }

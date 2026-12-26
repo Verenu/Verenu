@@ -9,8 +9,8 @@
   import type { SetupFlow } from '../setupFlow.svelte';
   import type { SetupPermissions } from '../setupPermissions.svelte';
 
-  let { flow, permissions, pace, noMicrophone, onwriting }: {
-    flow: SetupFlow; permissions: SetupPermissions; pace: DownloadPace; noMicrophone: boolean; onwriting: () => void;
+  let { flow, permissions, pace, noMicrophone }: {
+    flow: SetupFlow; permissions: SetupPermissions; pace: DownloadPace; noMicrophone: boolean;
   } = $props();
 
   const kind = $derived(flow.readiness.kind);
@@ -39,10 +39,12 @@
   });
   /** Only waiting is left, so there is nothing to warn about. */
   const onlyWaiting = $derived(missing.length === 1 && arriving);
+  /** Dictation itself works, only the key to start it is off. */
+  const onlyShortcut = $derived(missing.length === 1 && missing[0].id === 'shortcut');
 </script>
 
 {#if missing.length}
-  <h1 tabindex="-1">{onlyWaiting ? 'Verenu is still getting ready.' : "Verenu can't write yet."}</h1>
+  <h1 tabindex="-1">{onlyWaiting ? 'Verenu is still getting ready.' : onlyShortcut ? 'One thing left: the shortcut.' : "Verenu can't write yet."}</h1>
   <div data-testid="setup-missing">
     <ul>
       {#each missing as item, i (item.id)}
@@ -64,7 +66,7 @@
     <p>{isAndroid ? 'Open any app, tap where you type, and talk.' : 'Talk, let go, and your words appear where your cursor is. Verenu waits in the background.'}</p>
     <div class="acts">
       <button class="btn-primary main" data-primary disabled={flow.finishing || kind === 'checking'} onclick={() => flow.finish()}>Open Verenu</button>
-      <button class="btn-quiet main" onclick={onwriting}>Writing style</button>
+      {#if flow.engineReady}<button class="btn-quiet main" onclick={() => flow.go('choices', 'jumped')}>Change my choices</button>{/if}
     </div>
     {@render problem()}
   </div>

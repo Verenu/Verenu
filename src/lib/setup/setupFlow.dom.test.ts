@@ -314,13 +314,13 @@ describe('after a restart', () => {
     expect(localStorage.getItem('verenu-speech-upgrade')).toBe('parakeet-v3');
   });
 
-  it('does not ask for the same test twice', async () => {
+  it('does not ask for the same test twice, but still asks for the first choices', async () => {
     const { settings } = backend({ keys: { groq: true } });
     const { flow } = await start();
     flow.chooseKey('groq');
     flow.go('try');
     flow.firstWords = 'Hello there.';
-    await waitFor(() => expect(settings.setup_progress).toEqual({ version: 2, step: 6, provider: 'groq' }));
+    await waitFor(() => expect(settings.setup_progress).toEqual({ version: 2, step: 5, provider: 'groq' }));
   });
 });
 

@@ -2,7 +2,7 @@ import { untrack } from 'svelte';
 import { formatIpcError } from '../errors';
 import { invoke } from '../tauri';
 import { appStore } from '../stores';
-import { loadSettingsSnapshot, saveSetting, type CleanupIntensity, type ProviderId, type ProviderModelMap, type ToneId } from '../settings';
+import { loadSettingsSnapshot, saveSetting, type AppearanceMode, type CleanupIntensity, type ProviderId, type ProviderModelMap, type ToneId } from '../settings';
 import { refreshTranscriptionModel } from '../transcriptionModelStore.svelte';
 import { needsConsentPrompt } from '../legal/consent';
 import { acceptConsent, consentStore, skipConsent } from '../legal/consentStore.svelte';
@@ -10,6 +10,8 @@ import { transcriptionLanguages, type TranscriptionLanguageCode } from '../trans
 import { isAndroid, isMac } from '../platform';
 import { loadHotkey } from '../hotkey.svelte';
 import { downloadLocalModel, localSttStore, refreshLocalModels, refreshLocalState } from '../localSttStore.svelte';
+import { localLlmStore, refreshLocalLlmModels } from '../localLlmStore.svelte';
+import { setAppearanceMode } from '../appearanceActions';
 import { splitModelId } from '../components/settings/models';
 import { getHardware, type Hardware } from '../components/settings/modelPresets';
 import { customProviderStore } from '../customProviders.svelte';
@@ -214,7 +216,7 @@ export class SetupFlow {
     $effect(() => {
       // Once their words have appeared, coming back should not ask for the same test again.
       const tested = this.scene === 'try' && this.firstWords !== '';
-      const reached: Scene = tested ? (this.asksPermission ? 'typing' : 'done') : this.scene;
+      const reached: Scene = tested ? 'choices' : this.scene;
       const progress: SetupProgress = { version: SETUP_PROGRESS_VERSION, step: SCENES.indexOf(reached) };
       if (this.engine) progress.provider = this.engine === 'key' ? this.keyProvider : 'local';
       if (this.engine === 'device' && this.downloading) progress.downloading = true;
@@ -437,6 +439,41 @@ export class SetupFlow {
     if (version === appStore.cleanupChangeVersion) appStore.cleanupEnabled = saved ?? true;
   }
 
+  /** Rewriting needs a language model. On-device speech alone brings none. */
+  readonly canRewrite = $derived.by(() => {
+    if (this.appleCleanup) return true;
+    if (this.engine === 'device') return false;
+    const model = splitModelId(this.cleanupModel);
+    if (model?.provider !== 'local') return !!model && (this.keys[model.provider as ProviderId] === true || model.provider === 'apple-intelligence' || model.provider.startsWith('custom'));
+    return localLlmStore.models.some((known) => known.id === model.model && known.is_downloaded);
+  });
+
+  /** Changes the look right away, in line with the other saves so neither mistakes the other for an outside change. */
+  setLook(mode: AppearanceMode) {
+    this.pendingSave = this.pendingSave.then(async () => {
+      if (await setAppearanceMode(mode) && this.baseline) this.baseline.appearance_mode = mode;
+    });
+  }
+
+  /** Takes over what the person just changed in Settings, which setup can open on top of itself. */
+  async adoptSettings() {
+    await this.pendingSave;
+    const before = this.baseline;
+    if (!this.loaded || !before) return;
+    void refreshLocalModels();
+    void refreshLocalLlmModels();
+    try {
+      const snapshot = await loadSettingsSnapshot() as Record<string, unknown>;
+      const changed = (key: string) => JSON.stringify(snapshot[key] ?? null) !== JSON.stringify(before[key] ?? null);
+      if (!SETUP_KEYS.some(changed)) return;
+      const engine = this.engine;
+      this.applySnapshot(snapshot);
+      this.engine = MODEL_KEYS.some(changed) ? 'saved' : engine;
+    } catch (err) {
+      console.error('Failed to read changed settings:', err);
+    }
+  }
+
   private explain(err: unknown): string {
     this.conflict = String(err).includes('changed while you were editing');
     if (this.conflict) localStorage.setItem(RECONCILE_FLAG, '1');
@@ -507,7 +544,7 @@ export class SetupFlow {
 
   /** The step names analytics already knows. Typing is the second half of `permissions`, so it sends none of its own. */
   readonly analyticsName: Record<Scene, string | null> = {
-    welcome: 'intro', engine: 'provider', key: 'api_key', microphone: 'permissions', try: 'try_it', typing: null, done: 'done',
+    welcome: 'intro', engine: 'provider', key: 'api_key', microphone: 'permissions', try: 'try_it', choices: 'writing_style', typing: null, done: 'done',
   };
 
   enter() {
