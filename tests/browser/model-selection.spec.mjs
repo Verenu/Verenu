@@ -157,7 +157,7 @@ test('a late model save response cannot restore state after an agent change', as
       await held;
       await route.fulfill({ response });
     });
-    await page.getByRole('button', { name: 'Use Quality', exact: true }).click();
+    await page.getByRole('button', { name: `Use ${syntheticProvider.name}`, exact: true }).click();
     await saved;
     await session.invoke('save_setting', { key: 'transcription_default_model', value: 'local/parakeet-v2' });
     const refreshed = page.waitForResponse(response => response.url().includes('/__verenu_dev/invoke') && response.request().postDataJSON()?.command === 'get_effective_transcription_model');
@@ -187,11 +187,11 @@ test('external model-related changes block preset writes until reload', async ({
     await page.reload();
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.models"]').click();
-    await expect(page.getByRole('region', { name: 'Cloud models' })).toBeVisible();
+    await expect(page.getByTestId('dictation-status')).toBeVisible();
     await session.invoke('save_setting', { key: 'cleanup_enabled', value: false });
     await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', ['cleanup_enabled']));
     await expect(page.getByRole('alert')).toContainText('Model settings changed');
-    await expect(page.getByRole('button', { name: 'Use Quality', exact: true }).locator('xpath=ancestor::*[@inert]')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: `Use ${syntheticProvider.name}`, exact: true }).locator('xpath=ancestor::*[@inert]')).toHaveCount(1);
     expect(await session.invoke('get_setting', { key: 'cleanup_enabled' })).toBe(false);
     await page.getByRole('button', { name: 'Reload model settings' }).click();
     await expect(page.getByRole('alert')).toHaveCount(0);
@@ -242,7 +242,7 @@ test('model settings warn and reload after an external change', async ({ page, s
   await page.reload();
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.models"]').click();
-  await expect(page.getByRole('region', { name: 'Cloud models' })).toBeVisible();
+  await expect(page.getByTestId('dictation-status')).toBeVisible();
   await session.invoke('save_setting', { key: 'transcription_default_model', value: 'groq/agent-model' });
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('verenu:agent-settings-changed', { detail: ['transcription_default_model'] })));
   await expect(page.getByRole('alert')).toContainText('Model settings changed outside this screen');
@@ -274,36 +274,34 @@ test('other settings remain protected until the user reloads after an external c
   }
 });
 
-test('cloud priorities explain their models and retain dual comparison across reload', async ({ page, session }) => {
+test('Quality compares two models and is still chosen after a reload', async ({ page, session }) => {
   const provider = syntheticProvider;
   const before = await session.invoke('get_all_settings');
   const mode = await session.invoke('get_setting', { key: 'model_selection_mode' });
   const keys = ['transcription_default_model', 'cleanup_default_model', 'transcription_fallback_models', 'cleanup_fallback_models', 'dual_transcription_enabled', 'cleanup_enabled', 'transcription_provider', 'cleanup_provider', 'transcription_model', 'cleanup_model', 'transcription_models_by_provider', 'cleanup_models_by_provider'];
+  const open = async () => {
+    await page.reload();
+    await page.locator('[data-debug-id="nav.settings"]').click();
+    await page.locator('[data-debug-id="settings.models"]').click();
+  };
+  const row = page.locator(`[data-setting-target="api-key-${provider.id}"]`);
+  const quality = row.getByRole('radio', { name: 'Quality', exact: true });
   try {
     await session.invoke('save_setting', { key: 'custom_providers', value: [provider] });
-    await page.reload();
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.models"]').click();
-    await expect(page.getByRole('region', { name: 'Cloud models' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Local AI models' })).toBeVisible();
-    await page.getByRole('button', { name: 'Use Quality', exact: true }).click();
-    await expect.poll(() => session.invoke('get_setting', { key: 'model_selection_mode' })).toBe('quality');
+    await session.invoke('save_setting', { key: 'transcription_default_model', value: 'groq/whisper-large-v3-turbo' });
+    await open();
+    await row.getByRole('button', { name: `Use ${provider.name}`, exact: true }).click();
+    await expect(row).toContainText('In use');
+    await row.locator('.hit').click();
+    await quality.click();
     await expect.poll(async () => (await session.invoke('get_all_settings')).dual_transcription_enabled).toBe(true);
     const saved = await session.invoke('get_all_settings');
-    expect(saved.transcription_fallback_models).toContain(`${provider.id}/synthetic-secondary`);
-    await page.getByRole('region', { name: 'Cloud models' }).getByRole('button', { name: 'Details', exact: true }).last().click();
-    await expect(page.getByRole('region', { name: 'Cloud models' }).locator('.preset-details')).toContainText('synthetic-secondary');
-    await page.screenshot({ path: test.info().outputPath('model-selection-details.png') });
-    await page.reload();
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.models"]').click();
-    await expect(page.getByRole('button', { name: 'Use Quality', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    expect([saved.transcription_default_model, ...saved.transcription_fallback_models].filter(id => id.startsWith(provider.id))).toHaveLength(2);
+    await open();
+    await row.locator('.hit').click();
+    await expect(quality).toBeChecked();
     expect((await session.invoke('get_all_settings')).transcription_default_model).toBe(saved.transcription_default_model);
-    const localModels = await session.invoke('list_local_stt_models');
-    const prepared = saved.transcription_fallback_models.some(id => localModels.some(model => model.is_downloaded && id === `local/${model.id}`));
-    await expect(page.getByText(prepared ? 'Offline fallback ready' : 'Offline fallback not prepared', { exact: false })).toBeVisible();
-    await page.getByRole('region', { name: 'Local AI models' }).getByRole('button', { name: 'Details', exact: true }).first().click();
-    await expect(page.getByRole('button', { name: 'Prepare offline fallback' }).first()).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('model-selection-quality.png') });
   } finally {
     await session.invoke('save_setting', { key: 'custom_providers', value: before.custom_providers ?? [] });
     await restoreModelSettings(session, before, keys);

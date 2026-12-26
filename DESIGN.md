@@ -59,9 +59,14 @@ Insights sets the pattern. The title of a chart says what it shows ("You talk mo
 
 Home, Insights, Style, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title and one line of description on the left and, where it has usage figures, a number-over-label readout on the right. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
 
-### Models and providers
+### Models & providers
 
-One page answers "what runs my dictation?" first, then lists the services as rows with their price, where the voice goes, and one button. Details open under the row. Do not add a second list of providers or another button named "Add provider".
+One page, id `models`. The old Providers id, `keys`, still opens it, so keep that alias for saved links and setup. The order answers four questions: does it work, what can run dictation, what happens when that stops, and how do I choose exact models.
+
+- **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. With no blocking problem, one sentence from `dictationRoute` says where the voice and the text go and what that costs. It reads both steps, so never write "stays on this computer" by hand.
+- **Rows, not cards.** Every choice is a `ServiceRow` with the same three facts: price, where the voice goes, and state. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
+- **Plain words.** Say service, backup, speech, and cleanup. "API key" appears once, in `ServiceConnect`, beside its explanation. Model names appear only when a size is in use and inside More options.
+- **More options.** Exact models, backup order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`. Setup uses `ModelPresetPicker`.
 
 ### Dictation pill
 

@@ -12,6 +12,7 @@
   import MicrophonePicker from './MicrophonePicker.svelte';
   import InfoTip from '../InfoTip.svelte';
   import Segmented from '../Segmented.svelte';
+  import { otherSoundChoice, otherSoundOptions, otherSoundSettings, type OtherSound } from './otherSound';
   import SettingSlider from './SettingSlider.svelte';
   import LocalDownloadProgress from './LocalDownloadProgress.svelte';
   import { isAndroid, isLinux, isMac, isWindows } from '../../platform';
@@ -246,7 +247,6 @@
   let echoCancellationError = $state(false);
   let duckUpCurveError = $state(false);
   let duckSettingError = $state(false);
-  let muteAudioError = $state(false);
   let exclusiveMicError = $state(false);
   let pauseMediaError = $state(false);
 
@@ -265,7 +265,6 @@
       console.error('Saving fade curve failed:', err);
     }
   }
-  const handleMuteAudio = booleanSettingHandler('mute_audio', value => muteAudio = value, () => muteAudioError = true);
   const handleExclusiveMic = booleanSettingHandler('exclusive_mic', value => exclusiveMic = value, () => exclusiveMicError = true);
   const handlePauseMedia = booleanSettingHandler('pause_media_during_dictation', value => pauseMediaDuringDictation = value, () => pauseMediaError = true);
 
@@ -280,18 +279,45 @@
     }
   }
 
-  /** One choice for other sound: leave it, lower it, or mute it. All three are the same saved volume. */
-  type OtherSound = 'leave' | 'lower' | 'mute';
-  const otherSoundOptions: { value: OtherSound; label: string }[] = [
-    { value: 'leave', label: 'Leave on' },
-    { value: 'lower', label: 'Turn down' },
-    { value: 'mute', label: 'Mute' },
-  ];
-  const otherSound = $derived<OtherSound>(savedDuckTarget >= 100 ? 'leave' : savedDuckTarget <= 0 ? 'mute' : 'lower');
+  const isLinuxDesktop = isLinux && !isAndroid;
+  const soundSupport = { canLower: isLinuxDesktop, canPause: isWindows || isLinuxDesktop };
+  // Linux stores muting as volume 0. Everywhere else it is its own switch.
+  const soundVolume = $derived(isLinuxDesktop ? savedDuckTarget : muteAudio ? 0 : 100);
+  const soundChoice = $derived(otherSoundChoice({ volume: soundVolume, pauses: pauseMediaDuringDictation }, soundSupport));
 
-  function chooseOtherSound(choice: OtherSound) {
-    duckTarget = choice === 'leave' ? 100 : choice === 'mute' ? 0 : lastLowered;
-    void saveDuckSetting('duck_target', duckTarget);
+  const pauseHelp = `Any app that answers ${isWindows ? 'the Windows media controls' : 'Linux media controls (MPRIS)'}, such as most browsers and music players.`;
+  const soundExplained: Record<OtherSound, string> = {
+    keep: 'Plays on while you dictate.',
+    pause: 'Music and videos pause, then resume when you finish.',
+    lower: 'Gets quieter, then goes back to normal.',
+    mute: 'Goes silent, then comes back when you finish.',
+  };
+
+  async function chooseOtherSound(choice: OtherSound) {
+    const previous = { muteAudio, savedDuckTarget, pauses: pauseMediaDuringDictation };
+    const next = otherSoundSettings(choice, { volume: soundVolume, pauses: pauseMediaDuringDictation }, lastLowered);
+    duckSettingError = false;
+    muteAudio = next.volume === 0;
+    if (isLinuxDesktop) savedDuckTarget = duckTarget = next.volume;
+    if (soundSupport.canPause) pauseMediaDuringDictation = next.pauses;
+    try {
+      if (isLinuxDesktop) { if (next.volume !== previous.savedDuckTarget) await saveSetting('duck_target', next.volume); }
+      else if (muteAudio !== previous.muteAudio) await saveSetting('mute_audio', muteAudio);
+    } catch (err) {
+      muteAudio = previous.muteAudio;
+      savedDuckTarget = duckTarget = previous.savedDuckTarget;
+      pauseMediaDuringDictation = previous.pauses;
+      duckSettingError = true;
+      console.error('Saving the sound choice failed:', err);
+      return;
+    }
+    if (!soundSupport.canPause || next.pauses === previous.pauses) return;
+    try { await saveSetting('pause_media_during_dictation', next.pauses); }
+    catch (err) {
+      pauseMediaDuringDictation = previous.pauses;
+      duckSettingError = true;
+      console.error('Saving pause_media_during_dictation failed:', err);
+    }
   }
 
   async function saveSoundEffectsVolume() {
@@ -455,42 +481,35 @@
   </div>
 {/if}
 
-<h3 class="settings-subhead">Music and other sound while you dictate</h3>
-{#if isLinux && !isAndroid}
-  <div class="setting-row wraps" data-setting-target="audio-system-mute">
-    <div>
-      <div class="label">Other sound</div>
-      <div class="desc">Applies to everything this computer plays, then goes back to normal.</div>
+<h3 class="settings-subhead">While you dictate</h3>
+<div class="setting-row wraps" data-setting-target="audio-system-mute">
+  <div>
+    <div class="label">Music and other sound</div>
+    <div class="desc" aria-live="polite">{soundExplained[soundChoice]}</div>
+  </div>
+  <Segmented value={soundChoice} options={otherSoundOptions(soundSupport)} label="Other sound while dictating" onchange={choice => void chooseOtherSound(choice)} />
+  {#if duckSettingError}<div class="span-row"><Callout severity="error" compact>Could not save this. Try again.</Callout></div>{/if}
+  {#if soundChoice === 'lower'}
+    <div class="span-row lowered" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+      <SettingSlider bind:value={duckTarget} label="Turn down to" ariaLabel="Volume of audio while dictating" min={1} max={99} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={() => saveDuckSetting('duck_target', duckTarget)} />
+      <Disclosure label="Fade timing" id="volume-fades-details" bind:open={fadesOpen}>
+        <div class="fade-rows">
+          <SettingSlider bind:value={duckFadeDown} label="Fade down duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveDuckSetting('duck_fade_down_ms', duckFadeDown)} />
+          <SettingSlider bind:value={duckFadeUp} label="Fade up duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveDuckSetting('duck_fade_up_ms', duckFadeUp)} />
+          <div class="fade-toggle"><div><div class="label">Smooth fade up</div><div class="desc">Turn off for a steady, even rise.</div></div><Toggle checked={duckUpSmooth} onchange={setDuckCurve} label="Smooth fade up" bind:error={duckUpCurveError} /></div>
+        </div>
+      </Disclosure>
+      <p class="desc">Turning down needs PipeWire's PulseAudio service and pactl.</p>
     </div>
-    <Segmented value={otherSound} options={otherSoundOptions} label="Other sound while dictating" onchange={chooseOtherSound} />
-    {#if duckSettingError}<div class="span-row"><Callout severity="error" compact>Could not save the volume setting. Try changing it again.</Callout></div>{/if}
-    {#if otherSound === 'lower'}
-      <div class="span-row lowered" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
-        <SettingSlider bind:value={duckTarget} label="Turn down to" ariaLabel="Volume of audio while dictating" min={1} max={99} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={() => saveDuckSetting('duck_target', duckTarget)} />
-        <Disclosure label="Fade timing" id="volume-fades-details" bind:open={fadesOpen}>
-          <div class="fade-rows">
-            <SettingSlider bind:value={duckFadeDown} label="Fade down duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveDuckSetting('duck_fade_down_ms', duckFadeDown)} />
-            <SettingSlider bind:value={duckFadeUp} label="Fade up duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveDuckSetting('duck_fade_up_ms', duckFadeUp)} />
-            <div class="fade-toggle"><div><div class="label">Smooth fade up</div><div class="desc">Turn off for a steady, even rise.</div></div><Toggle checked={duckUpSmooth} onchange={setDuckCurve} label="Smooth fade up" bind:error={duckUpCurveError} /></div>
-          </div>
-        </Disclosure>
-        <p class="desc">Turning down needs PipeWire's PulseAudio service and pactl.</p>
-      </div>
-    {/if}
-  </div>
-{:else}
-  <div class="setting-row" data-setting-target="audio-system-mute">
-    <div><div class="label">Mute other sound</div><div class="desc">Mutes everything this {isAndroid ? 'phone' : 'computer'} plays, then turns it back on.</div></div>
-    <Toggle checked={muteAudio} onchange={handleMuteAudio} label="Mute other sound" bind:error={muteAudioError} />
-  </div>
-{/if}
-{#if isWindows || (isLinux && !isAndroid)}
+  {/if}
+</div>
+{#if soundSupport.canPause && (soundChoice === 'lower' || soundChoice === 'mute')}
   <div class="setting-row" data-setting-target="audio-pause-media">
     <div>
-      <div class="label">Pause music and videos <InfoTip text={`Any app that answers ${isWindows ? 'the Windows media controls' : 'Linux media controls (MPRIS)'}, such as most browsers and music players.`} label="About Pause music and videos" /></div>
-      <div class="desc">Pauses what is playing and resumes it when you finish.</div>
+      <div class="label">Also pause music and videos <InfoTip text={pauseHelp} label="About Also pause music and videos" /></div>
+      <div class="desc">Resumes them when you finish.</div>
     </div>
-    <Toggle checked={pauseMediaDuringDictation} onchange={handlePauseMedia} label="Pause music and videos" bind:error={pauseMediaError} />
+    <Toggle checked={pauseMediaDuringDictation} onchange={handlePauseMedia} label="Also pause music and videos" bind:error={pauseMediaError} />
   </div>
 {/if}
 

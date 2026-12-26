@@ -7,7 +7,8 @@
   import Toggle from '../Toggle.svelte';
   import Disclosure from '../Disclosure.svelte';
   import CompactSelect from '../CompactSelect.svelte';
-  import { appStore } from '../../stores';
+  import { appStore, openCleanupPromptEditor } from '../../stores.svelte';
+  import { splitModelId } from './models';
   import {
     loadSettingsSnapshot,
     saveSetting,
@@ -262,6 +263,17 @@
     appStore.settingsSection = 'models';
   }
 
+  let promptError = $state('');
+  async function editInstructions(event: MouseEvent) {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    promptError = '';
+    try {
+      const target = splitModelId(await invoke<string | null>('get_setting', { key: 'cleanup_default_model' }) ?? 'groq/openai/gpt-oss-20b');
+      if (!target) throw new Error('Choose a cleanup model first.');
+      openCleanupPromptEditor(target.provider, target.model, rect);
+    } catch (error) { promptError = formatIpcError(error, 'Could not open the instructions'); }
+  }
+
   async function handleContextualFormatting(value: boolean) {
     contextualFormatting = value;
     try {
@@ -342,7 +354,8 @@
 <h3 class="settings-subhead first">What gets typed</h3>
 <div class="setting-row" data-setting-target="text-cleanup">
   <div><div class="label">Cleanup</div><div class="desc">Removes filler words and fixes punctuation before your text is typed.</div>
-    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Choose how much in Style</button><button type="button" class="ui-link" onclick={openModels}>Choose the model</button></div></div>
+    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Choose how much</button><button type="button" class="ui-link" onclick={openModels}>Choose the model</button><button type="button" class="ui-link" onclick={editInstructions}>Edit its instructions</button></div>
+    {#if promptError}<div class="desc" role="alert">{promptError}</div>{/if}</div>
   <Toggle checked={appStore.cleanupEnabled} onchange={handleCleanup} label="Cleanup" bind:error={cleanupError} />
 </div>
 
@@ -476,10 +489,6 @@
   .voice-commands-details dd { margin: 0; }
   .voice-commands-limits {
     margin: 8px 0 0; padding: 0 0 0 28px; font-size: 12px; line-height: 1.5; color: var(--ink-mute);
-  }
-  @container settings-panel (max-width: 440px) {
-    .setting-row.voice-commands-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
-    .setting-row.voice-commands-row > :global(.toggle) { justify-self: end; }
   }
   @container settings-panel (max-width: 520px) {
     .voice-commands-details { grid-template-columns: 1fr; gap: 0; }

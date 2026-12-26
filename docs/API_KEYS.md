@@ -17,15 +17,15 @@ Verenu does not require an account or subscription. Cloud providers use API keys
 These are the defaults on `master`. In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI.
 
 Setup offers Groq, Gemini, OpenAI, and the on-device option. Add the other
-providers in **Settings -> Providers**; once a key is saved, the setups in
-**Settings -> Models** can use it. [Model lists refresh](MODEL_DISCOVERY.md) from
-most providers, and Advanced models accepts other model IDs. Eligible Macs on
+providers in **Settings -> Models & providers**. Each one shows what it costs and
+where your voice goes. [Model lists refresh](MODEL_DISCOVERY.md) from most
+providers, and **More options** on the same page accepts other model IDs. Eligible Macs on
 macOS 26 or newer can also use Apple Intelligence for cleanup. For other
 endpoints, see [Custom providers](CUSTOM_PROVIDERS.md).
 
 One cloud provider key is enough to start dictating. You can add other keys and configure model fallbacks later in Settings. The local path needs no key.
 
-The optional Dual model transcription strategy uses the existing transcription fallback chain and may require keys for more than one configured cloud provider. It is disabled by default.
+The optional **Compare two speech models** setting uses the existing transcription fallback chain and may require keys for more than one configured cloud provider. It is disabled by default.
 
 ## Getting a key
 
@@ -60,7 +60,7 @@ The optional Dual model transcription strategy uses the existing transcription f
 ## Where to enter it
 
 - **First run**: setup lets you choose a cloud provider and paste its key, or choose a local model path.
-- **Later**: open **Settings -> Providers**, choose a provider, paste its key, and save. Saved keys are never shown again. Use the provider's remove button to delete one.
+- **Later**: open **Settings -> Models & providers**, choose **Connect** beside a service, follow the steps to get a key, and paste it. Verenu checks the key before saving it. Saved keys are never shown again. Open the service to replace or remove its key.
 
 ## How keys are stored
 

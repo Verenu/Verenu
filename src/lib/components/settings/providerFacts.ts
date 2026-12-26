@@ -20,7 +20,7 @@ const SHOWN_ONCE = 'Copy the key. It is shown only once.';
 /** Prices were checked in December 2026. Services change them, so the text says "about". */
 export const PROVIDER_FACTS: Record<BuiltinProviderId, ProviderFacts> = {
   groq: {
-    cost: 'Free to start',
+    cost: 'Free to start, then about $0.04 an hour',
     billing: 'free',
     costDetail: 'The free plan needs no payment card. After that, about $0.04 per hour of speech.',
     privacy: 'Your recordings and text go to Groq.',
@@ -28,7 +28,7 @@ export const PROVIDER_FACTS: Record<BuiltinProviderId, ProviderFacts> = {
     steps: ['Sign in or make a free account', 'Choose "Create API Key" and give it any name', SHOWN_ONCE],
   },
   google: {
-    cost: 'Free to start',
+    cost: 'Free to start, with a daily limit',
     billing: 'free',
     costDetail: 'The free plan needs no payment card and has a daily limit.',
     privacy: 'Your recordings and text go to Google. On the free plan, Google may use them to improve its products.',
@@ -36,7 +36,7 @@ export const PROVIDER_FACTS: Record<BuiltinProviderId, ProviderFacts> = {
     steps: ['Sign in with a Google account and accept the terms', 'Choose "Create API key" and give it any name', 'Open the key and copy it'],
   },
   assemblyai: {
-    cost: 'Free credit, then paid',
+    cost: '$50 free credit, then about $0.15 an hour',
     billing: 'credit',
     costDetail: 'New accounts get $50 of free credit. After that, about $0.15 to $0.21 per hour of speech.',
     privacy: 'Your recordings go to AssemblyAI. It only turns speech into text.',
@@ -44,7 +44,7 @@ export const PROVIDER_FACTS: Record<BuiltinProviderId, ProviderFacts> = {
     steps: ['Sign in or make an account', 'Open "API Keys"', 'Copy your key'],
   },
   openai: {
-    cost: 'Pay as you go',
+    cost: 'About $0.18 to $0.36 an hour',
     billing: 'paid',
     costDetail: 'About $0.18 to $0.36 per hour of speech, billed by OpenAI. A ChatGPT subscription does not cover it.',
     privacy: 'Your recordings and text go to OpenAI.',
@@ -52,7 +52,7 @@ export const PROVIDER_FACTS: Record<BuiltinProviderId, ProviderFacts> = {
     steps: ['Sign in and add a payment method', 'Choose "Create new secret key" and give it any name', SHOWN_ONCE],
   },
   openrouter: {
-    cost: 'Pay as you go',
+    cost: 'Pay as you go, price per model',
     billing: 'paid',
     costDetail: 'One account for many companies\' models. Each model has its own price, billed by OpenRouter.',
     privacy: 'Your recordings and text go to OpenRouter, which passes them to the model you use.',
@@ -60,7 +60,7 @@ export const PROVIDER_FACTS: Record<BuiltinProviderId, ProviderFacts> = {
     steps: ['Sign in and add credit', 'Choose "Create key" and give it any name', SHOWN_ONCE],
   },
   xai: {
-    cost: 'Pay as you go',
+    cost: 'About $0.10 an hour',
     billing: 'paid',
     costDetail: 'About $0.10 per hour of speech, billed by xAI.',
     privacy: 'Your recordings and text go to xAI.',

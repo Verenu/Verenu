@@ -692,14 +692,14 @@
       margin-left: 0;
     }
 
-    .settings-body :global(.setting-row:has(> .toggle:last-child)) {
+    .settings-body :global(.setting-row:has(> .toggle)) {
       grid-template-columns: minmax(0, 1fr) auto;
       align-items: center;
-      gap: 16px;
+      gap: 0 16px;
       padding: 14px 16px;
     }
 
-    .settings-body :global(.setting-row:has(> .toggle:last-child)) > :global(.toggle) {
+    .settings-body :global(.setting-row:has(> .toggle)) > :global(.toggle) {
       justify-self: end;
     }
 
@@ -723,6 +723,19 @@
 
   .settings-body :global(.setting-row .label:has(> .info-tip)) { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; }
   .settings-body :global(.row-links) { color: var(--ink-soft); display: flex; flex-wrap: wrap; font-size: var(--fs-small); gap: 4px 16px; margin-top: 6px; }
+  .settings-body :global(.problem + .settings-subhead.first) { margin-top: 20px; }
+
+  /* Compact pages name themselves in the bar, so the intro has no title above it to tuck under. */
+  :global(.app[data-compact-nav='true']) .settings-body :global(.settings-lede) { margin-top: 0; }
+
+  /* Small text controls keep their size on touch screens and get a finger-sized hit area. */
+  @media (pointer: coarse) {
+    .settings-body :global(.row-links) { gap: 0 16px; margin: 0 0 -8px; }
+    .settings-body :global(.row-links .ui-link) { min-height: 40px; }
+    .settings-body :global(.disclosure-trigger) { min-height: 40px; }
+    .settings-body :global(:is(.info-tip, .desc .ui-link)) { position: relative; }
+    .settings-body :global(:is(.info-tip, .desc .ui-link)::after) { content: ''; position: absolute; inset: -11px -8px; }
+  }
 
   .settings-body :global(.panel-note) {
     font-size: 13px;

@@ -78,17 +78,17 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'keys-openrouter', section: 'models', label: 'OpenRouter API key', description: 'Connect OpenRouter, or replace or remove its key', target: 'api-key-openrouter', fallbackTarget: 'custom-providers', keywords: ['router', 'gateway'] },
   { id: 'keys-xai', section: 'models', label: 'xAI API key', description: 'Connect xAI, or replace or remove its key', target: 'api-key-xai', fallbackTarget: 'custom-providers', keywords: ['grok'] },
 
-  { id: 'models-status', section: 'models', label: 'What runs your dictation', description: 'Pick this computer or a cloud service, and see what is wrong', target: 'models-status', keywords: ['provider', 'service', 'engine', 'cost', 'price', 'free', 'not working', 'broken', 'fails', 'error', 'api key', 'whisper'], formerly: ['Models', 'Providers', 'API keys'] },
+  { id: 'models-status', section: 'models', label: 'What runs your dictation', description: 'Pick this computer or a cloud service, and see what is wrong', target: 'models-status', keywords: ['provider', 'service', 'engine', 'cost', 'price', 'free', 'not working', 'does not work', 'stopped working', 'broken', 'fails', 'error', 'api key', 'whisper'], formerly: ['Models', 'Providers', 'API keys'] },
   { id: 'models-presets', section: 'models', label: 'Run on this device', description: 'Free and private models that work without internet', target: 'model-presets', keywords: ['recommended', 'local', 'offline', 'on device', 'download', 'private', 'computer'], formerly: ['Model presets', 'Local AI'] },
   { id: 'models-speed', section: 'models', label: 'Fastest, Balanced or Quality', description: 'Trade speed for accuracy in the service you use', target: 'models-active', fallbackTarget: 'models-status', keywords: ['speed', 'slow', 'accurate', 'recommended', 'cloud'], formerly: ['Cloud setups', 'Model selection'] },
   { id: 'models-backups', section: 'models', label: 'Backup', description: 'What takes over when your service does not answer', target: 'models-backups', fallbackTarget: 'advanced-models', keywords: ['outage', 'down', 'second', 'chain'], formerly: ['Fallback', 'Fallback models'] },
   { id: 'models-offline', section: 'models', label: 'Keep working offline', description: 'A model on this device takes over without internet', target: 'models-offline', fallbackTarget: 'model-presets', keywords: ['internet', 'network', 'airplane'], formerly: ['Offline fallback'] },
   { id: 'models-automatic', section: 'models', label: 'Pick the fastest service', description: 'Try whichever connected service has been quickest', target: 'models-automatic', fallbackTarget: 'models-status', keywords: ['speed', 'automatic', 'order'] },
-  { id: 'models-advanced', section: 'models', label: 'Fine-tune', description: 'Exact models, backup order, clean-up prompt and memory', target: 'advanced-models', keywords: ['custom', 'expert', 'power user'], formerly: ['Advanced models'] },
+  { id: 'models-advanced', section: 'models', label: 'More options', description: 'Exact models, backup order, cleanup prompt and memory', target: 'advanced-models', keywords: ['custom', 'expert', 'power user', 'fine tune'], formerly: ['Advanced models'] },
   { id: 'models-transcription', section: 'models', label: 'Speech model', description: 'Choose the exact model that turns speech into text', target: 'models-transcription', fallbackTarget: 'advanced-models', keywords: ['speech to text', 'stt', 'voice'], formerly: ['Transcription models'] },
-  { id: 'models-cleanup', section: 'models', label: 'Clean-up model', description: 'Choose the exact model that tidies the text', target: 'models-cleanup', fallbackTarget: 'advanced-models', keywords: ['llm', 'rewrite'], formerly: ['Cleanup models'] },
-  { id: 'models-prompt', section: 'models', label: 'Clean-up prompt', description: 'Edit the instructions the clean-up model follows', target: 'models-cleanup', fallbackTarget: 'advanced-models', keywords: ['instructions', 'llm', 'rewrite', 'edit'], formerly: ['Edit cleanup prompt'] },
-  { id: 'models-strategy', section: 'models', label: 'Compare two speech models', description: 'Check one model against another before clean-up', target: 'models-strategy', fallbackTarget: 'advanced-models', keywords: ['single model', 'dual model', 'accuracy'], formerly: ['Transcription strategy'] },
+  { id: 'models-cleanup', section: 'models', label: 'Cleanup model', description: 'Choose the exact model that tidies the text', target: 'models-cleanup', fallbackTarget: 'advanced-models', keywords: ['llm', 'rewrite', 'clean up'], formerly: ['Cleanup models'] },
+  { id: 'models-prompt', section: 'models', label: 'Cleanup prompt', description: 'Edit the instructions the cleanup model follows', target: 'models-cleanup', fallbackTarget: 'advanced-models', keywords: ['instructions', 'llm', 'rewrite', 'edit'], formerly: ['Edit cleanup prompt'] },
+  { id: 'models-strategy', section: 'models', label: 'Compare two speech models', description: 'Check one model against another before cleanup', target: 'models-strategy', fallbackTarget: 'advanced-models', keywords: ['single model', 'dual model', 'accuracy'], formerly: ['Transcription strategy'] },
   { id: 'models-memory', section: 'models', label: 'Free up memory', description: 'When models on this device are unloaded', target: 'models-memory', fallbackTarget: 'advanced-models', keywords: ['ram', 'vram', 'unload', 'local'], formerly: ['Memory policy', 'Local model memory policy'] },
   { id: 'models-folder', section: 'models', label: 'Downloaded models', description: 'Open the folder that holds them', target: 'models-folder', fallbackTarget: 'advanced-models', keywords: ['files', 'downloads', 'storage', 'disk'], formerly: ['Models folder', 'Open models folder'] },
 
@@ -101,16 +101,15 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'privacy-delete-data', section: 'privacy', label: 'Delete my data', description: 'Erase history, settings, words, and keys', target: 'privacy-delete-data', keywords: ['erase', 'reset', 'wipe', 'remove everything', 'gdpr'] },
   { id: 'text-learning', section: 'text', label: 'Auto-learn corrections', description: 'Remember words after you correct them', target: 'text-learning', keywords: ['dictionary', 'corrections', 'auto learn', 'on-device learning', 'activity', 'names', 'misheard'] },
   { id: 'text-expiration', section: 'text', label: 'Delete unused vocabulary', description: 'Remove words you have not said for a while, and restore them', target: 'text-vocabulary-expiration', keywords: ['expire', 'cleanup words', 'dictionary', 'restore', 'deleted vocabulary', 'review'], formerly: ['Vocabulary expiration'] },
-  { id: 'privacy-history', section: 'privacy', label: 'Transcription history', description: 'Choose how long past dictations are kept', target: 'privacy-history', keywords: ['retention', 'delete', 'storage', 'recordings', 'old dictations'] },
+  { id: 'privacy-history', section: 'privacy', label: 'Transcription history', description: 'Choose how long past dictations are kept', target: 'privacy-history', keywords: ['retention', 'delete history', 'clear history', 'storage', 'recordings', 'old dictations'] },
   { id: 'privacy-cache', section: 'privacy', label: 'Cleanup cache', description: 'Turn caching of cleaned text on or off, and clear stored results', target: 'privacy-cache', keywords: ['storage', 'clear'] },
   { id: 'privacy-export', section: 'privacy', label: 'Export backup', description: 'Save a backup of Verenu data', target: 'privacy-backup', keywords: ['backup', 'download', 'data', 'move to new computer'] },
   { id: 'privacy-import', section: 'privacy', label: 'Import backup', description: 'Restore Verenu data from a backup', target: 'privacy-backup', keywords: ['backup', 'restore', 'data'] },
 
   { id: 'audio-microphone', section: 'advanced', label: 'Microphone', description: 'Choose the microphone and how it is processed', target: 'audio-microphone', keywords: ['mic', 'input', 'headset', 'device'], formerly: ['Audio'] },
   { id: 'audio-gain', section: 'advanced', label: 'Microphone gain', description: 'Make quiet speech louder', target: 'audio-gain', keywords: ['mic', 'volume', 'input', 'clipping', 'quiet', 'too quiet', 'sensitivity'] },
-  { id: 'audio-system-mute', section: 'advanced', label: isLinux && !isAndroid ? 'Other sound' : 'Mute other sound', description: 'Leave, lower, or mute other sound while you dictate', target: 'audio-system-mute', keywords: ['music', 'speaker', 'volume', 'ducking', 'duck', 'fade', 'turn down', 'stop muting', 'computer audio'], formerly: ['Mute system audio', 'Mute PC audio', 'Mute device audio', 'Volume of audio while dictating', 'Advanced volume fades'] },
+  { id: 'audio-system-mute', section: 'advanced', label: 'Music and other sound', description: 'Keep it playing, pause it, turn it down or mute it while you dictate', target: 'audio-system-mute', keywords: ['music', 'speaker', 'volume', 'ducking', 'duck', 'fade', 'turn down', 'stop muting', 'keep playing', 'computer audio', 'media', 'spotify', 'youtube', 'videos', 'mpris', 'playback', 'stop music'], formerly: ['Mute other sound', 'Mute system audio', 'Mute PC audio', 'Mute device audio', 'Pause music and videos', 'Pause media while dictating', 'Volume of audio while dictating', 'Advanced volume fades'] },
   ...(isMac ? [{ id: 'audio-exclusive', section: 'advanced' as const, label: 'Exclusive microphone access', description: 'Stop other apps from hearing you while you dictate', target: 'audio-exclusive', keywords: ['mic', 'input', 'other apps', 'reserve'] }] : []),
-  ...(isWindows || (isLinux && !isAndroid) ? [{ id: 'audio-pause-media', section: 'advanced' as const, label: 'Pause music and videos', description: 'Pause playback while you dictate and resume it after', target: 'audio-pause-media', keywords: ['media', 'spotify', 'youtube', 'mpris', 'playback', 'stop music'], formerly: ['Pause media while dictating'] }] : []),
   { id: 'sub-apps-shortcut', section: 'subapps', label: 'Sub-app capture shortcut', description: 'Change the shortcut that saves the focused window as a sub-app', target: 'sub-apps-shortcut', keywords: ['sub-app', 'subapp', 'capture', 'shortcut', 'hotkey', 'window', 'discord', 'slack'] },
   ...(isWindows || (isLinux && !isAndroid) ? [{ id: 'audio-mic-mute-button', section: 'general' as const, label: 'Use microphone mute button for dictation', description: 'Mute then unmute the mic to toggle hands-free dictation', target: 'audio-mic-mute-button', keywords: ['pipewire', 'mute', 'microphone', 'handsfree', 'headset button'] }] : []),
   { id: 'audio-noise', section: 'advanced', label: 'Noise reduction', description: 'Remove background noise before transcription', target: 'audio-noise', keywords: ['rnnoise', 'background', 'mic', 'fan', 'static'] },
@@ -192,14 +191,14 @@ function stem(word: string): string {
   return base.length > 3 ? base.replace(/[es]$/, '') : base;
 }
 
-function scoreEntry(entry: SettingsSearchEntry, query: string, tokens: string[], partial: boolean): number {
+function scoreEntry(entry: SettingsSearchEntry, query: string, tokens: string[], partial: boolean, sentence: boolean): number {
   const names = [entry.label, ...(entry.formerly ?? [])].map(normalize);
   const description = normalize(entry.description);
   const keywords = normalize(entry.keywords?.join(' ') ?? '');
   const haystack = `${names.join(' ')} ${description} ${keywords}`;
   const words = haystack.split(' ');
-  // Part of a sentence is weak evidence, so then only the start of a word counts ("test" is not "fastest").
-  const found = tokens.filter((token) => (!partial && haystack.includes(token)) || words.some((word) => word.startsWith(stem(token))));
+  // Words from a sentence only count at the start of a word ("test" is not "fastest").
+  const found = tokens.filter((token) => (!sentence && haystack.includes(token)) || words.some((word) => word.startsWith(stem(token))));
   if (partial ? found.length === 0 : found.length < tokens.length) return -1;
 
   if (names[0] === query) return 120;
@@ -232,16 +231,17 @@ export function searchSettings(
   const candidates = SETTINGS_SEARCH_ENTRIES
     .filter((entry) => visible.has(entry.section) && (android ? !entry.desktopOnly : !entry.androidOnly));
 
-  const rank = (tokens: string[], partial: boolean) => candidates
-    .map((entry) => ({ entry, score: scoreEntry(entry, query, tokens, partial) }))
-    .filter((result) => result.score >= 0)
+  const rank = (tokens: string[], partial: boolean, sentence = true, atLeast = 0) => candidates
+    .map((entry) => ({ entry, score: scoreEntry(entry, tokens.join(' '), tokens, partial, sentence) }))
+    .filter((result) => result.score >= atLeast)
     .sort((a, b) => b.score - a.score || a.entry.label.localeCompare(b.entry.label))
     .slice(0, limit)
     .map((result) => result.entry);
 
-  const exact = rank(all, false);
-  if (exact.length || !useful.length) return exact;
-  const loose = rank(useful, false);
+  const exact = rank(all, false, false);
+  if (!useful.length || (exact.length && useful.length === all.length)) return exact;
+  // "turn off cleanup" is about cleanup. A setting named or tagged with the whole phrase still comes first.
+  const loose = [...new Set([...rank(all, false, false, 55), ...rank(useful, false), ...exact])].slice(0, limit);
   if (loose.length >= 3 || useful.length < 2) return loose;
   // A whole sentence rarely matches every word. Add the settings that match the most of it.
   return [...new Set([...loose, ...rank(useful, true)])].slice(0, 6);

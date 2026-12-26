@@ -17,7 +17,15 @@ describe('where a dictation goes', () => {
     expect(dictationRoute('groq/whisper-large-v3', 'openai/gpt-6-luna').headline).toBe('Your voice goes to Groq. The text goes to OpenAI.');
   });
 
-  it('says when clean-up is off', () => {
-    expect(dictationRoute('groq/whisper-large-v3', null).detail).toContain('Clean-up is off');
+  it('says when cleanup is off', () => {
+    expect(dictationRoute('groq/whisper-large-v3', null).detail).toContain('Cleanup is off');
+  });
+
+  it('names every service it may start with when it picks the fastest', () => {
+    const route = dictationRoute('groq/whisper-large-v3-turbo', 'groq/qwen/qwen3.8-27b', { names: ['Groq', 'OpenAI'], how: 'fastest' });
+    expect(route.headline).toBe('Your voice goes to Groq or OpenAI');
+    expect(route.detail).toContain('whichever has been fastest');
+    const compared = dictationRoute('groq/whisper-large-v3-turbo', 'groq/qwen/qwen3.8-27b', { names: ['Groq', 'OpenAI'], how: 'compared' });
+    expect(compared.headline).toBe('Your voice goes to Groq and OpenAI');
   });
 });

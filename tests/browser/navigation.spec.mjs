@@ -68,9 +68,9 @@ test('Settings sections stay lazy until Settings opens', async ({ page }) => {
 test('slow Settings tabs retain the previous panel, then swap once', async ({ page }) => {
   await page.locator('[data-debug-id="nav.settings"]').click();
   await expect(page.getByRole('switch', { name: 'Legacy pages', exact: true })).toBeVisible();
-  const held = await holdModule(page, 'ApiKeysSection');
+  const held = await holdModule(page, 'ModelsSection');
   try {
-    await page.locator('[data-debug-id="settings.keys"]').click();
+    await page.locator('[data-debug-id="settings.models"]').click();
     await held.started;
     await expect(page.getByText('Loading settings…', { exact: true })).toBeVisible();
     await expect(page.getByRole('switch', { name: 'Legacy pages', exact: true, includeHidden: true })).toBeVisible();
@@ -78,7 +78,7 @@ test('slow Settings tabs retain the previous panel, then swap once', async ({ pa
     await expect(page.locator('.panel-inner')).toHaveAttribute('inert', '');
     await expect.poll(() => page.locator('.panel').evaluate(el => getComputedStyle(el).opacity)).toBe('1');
     held.release();
-    await expect(page.locator('.panel h2').filter({ hasText: 'Providers' })).toBeVisible();
+    await expect(page.locator('.panel h2').filter({ hasText: 'Models & providers' })).toBeVisible();
     await expect(page.locator('.panel')).toHaveCount(1);
     await expect(page.getByText('Loading settings…', { exact: true })).toHaveCount(0);
     await expect(page.locator('.panel-inner')).not.toHaveAttribute('inert', '');

@@ -103,27 +103,23 @@ test('privacy and model choice menus use compact styling and stay in the viewpor
     await page.keyboard.press('Escape');
 
     await page.locator('[data-debug-id="settings.models"]:visible, button.settings-tab:visible').filter({ hasText: 'Models' }).click();
-    const strategy = page.getByRole('button', { name: 'Transcription strategy' });
-    await waitForPanelMotion(strategy);
-    await expect(strategy).toHaveClass(/ui-dropdown-trigger--compact/);
-    await expect(strategy).not.toHaveClass(/btn-ghost/);
-    const memory = page.getByRole('button', { name: 'Local model memory policy' });
-    const panelWidth = await strategy.evaluate((element) => element.closest('.panel-inner').clientWidth);
-    for (const trigger of [strategy, memory]) {
-      const minHeight = await trigger.evaluate((element) => parseFloat(getComputedStyle(element).minHeight));
-      expect(minHeight).toBe(panelWidth <= 440 ? 44 : 28);
-    }
-    await strategy.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
-    await waitForPanelMotion(strategy);
-    await strategy.click();
+    const memory = page.getByRole('button', { name: 'Free up memory' });
+    await waitForPanelMotion(memory);
+    await expect(memory).toHaveClass(/ui-dropdown-trigger--compact/);
+    await expect(memory).not.toHaveClass(/btn-ghost/);
+    const panelWidth = await memory.evaluate((element) => element.closest('.panel-inner').clientWidth);
+    expect(await memory.evaluate((element) => parseFloat(getComputedStyle(element).minHeight))).toBe(panelWidth <= 440 ? 44 : 28);
+    await memory.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    await waitForPanelMotion(memory);
+    await memory.click();
 
-    const strategyMenu = page.locator('#transcription-mode-menu');
-    await expect(strategyMenu).toBeVisible();
-    await expect(strategyMenu).toHaveClass(/ui-dropdown-menu--padded/);
-    await waitForPanelMotion(strategyMenu);
-    await expectMenuInsideViewport(strategyMenu, page);
-    const strategyOption = strategyMenu.locator('.ui-dropdown-option').first();
-    const optionMetrics = await strategyOption.evaluate((element) => {
+    const memoryMenu = page.locator('#models-local-memory-policy-menu');
+    await expect(memoryMenu).toBeVisible();
+    await expect(memoryMenu).toHaveClass(/ui-dropdown-menu--padded/);
+    await waitForPanelMotion(memoryMenu);
+    await expectMenuInsideViewport(memoryMenu, page);
+    const memoryOption = memoryMenu.locator('.ui-dropdown-option').first();
+    const optionMetrics = await memoryOption.evaluate((element) => {
       const style = getComputedStyle(element);
       return {
         minHeight: style.minHeight,
@@ -134,9 +130,9 @@ test('privacy and model choice menus use compact styling and stay in the viewpor
     expect(optionMetrics.minHeight).toBe(panelWidth <= 440 ? '44px' : 'auto');
     expect(optionMetrics.paddingTop).toBe(panelWidth <= 440 ? 10 : 6);
     expect(optionMetrics.paddingBottom).toBe(panelWidth <= 440 ? 10 : 6);
-    const strategyMenuWidth = await strategyMenu.evaluate((element) => element.getBoundingClientRect().width);
-    expect(strategyMenuWidth).toBeGreaterThanOrEqual(240);
-    await expectMenuOptionsNotClipped(strategyMenu);
+    const menuWidth = await memoryMenu.evaluate((element) => element.getBoundingClientRect().width);
+    expect(menuWidth).toBeGreaterThanOrEqual(196);
+    await expectMenuOptionsNotClipped(memoryMenu);
 
     const about = page.locator('[data-debug-id="settings.about"]');
     await about.click();

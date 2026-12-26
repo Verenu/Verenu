@@ -22,7 +22,7 @@ describe('dictation problems', () => {
   it('says once that a service needs a key when it does both steps', () => {
     const problems = dictationProblems({ ...groq, keys: {} });
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatchObject({ level: 'blocked', title: 'Groq needs a key', fix: { kind: 'connect', provider: 'groq' } });
+    expect(problems[0]).toMatchObject({ level: 'blocked', title: 'Groq is not connected', fix: { kind: 'connect', provider: 'groq' } });
   });
 
   it('is only a warning when a backup covers for the missing key', () => {
@@ -35,7 +35,7 @@ describe('dictation problems', () => {
     const failure = failureFromError(REJECTED);
     expect(failure).toMatchObject({ kind: 'auth-401', provider: 'groq' });
     expect(dictationProblems(groq, { failure })[0]).toMatchObject({
-      level: 'blocked', title: 'Groq did not accept your key', fix: { kind: 'connect', provider: 'groq', label: 'Replace the key' },
+      level: 'blocked', title: 'Groq did not accept your API key', fix: { kind: 'connect', provider: 'groq', label: 'Replace the key' },
     });
   });
 
@@ -55,7 +55,7 @@ describe('dictation problems', () => {
     expect(dictationProblems(groq, { outages })[0].fix).toMatchObject({ kind: 'choose' });
     const [covered] = dictationProblems({ ...groq, keys: { groq: true, openai: true }, transcriptionFallbacks: ['openai/gpt-4o-transcribe'] }, { outages });
     expect(covered.fix).toBeNull();
-    expect(covered.detail).toContain('OpenAI takes over');
+    expect(covered.detail).toBe('You do not have to do anything. If Groq fails, OpenAI takes over. It costs about $0.18 to $0.36 an hour. Verenu goes back to Groq by itself.');
     expect(dictationProblems(groq, { outages: [{ providerId: 'xai', providerName: 'xAI' }] })).toEqual([]);
   });
 
@@ -69,8 +69,8 @@ describe('dictation problems', () => {
     expect(dictationProblems({ ...groq, transcriptionModel: 'local/parakeet-v3' })[0]).toMatchObject({ level: 'blocked', fix: { kind: 'download' } });
   });
 
-  it('keeps clean-up trouble a warning, because dictation still works', () => {
+  it('keeps cleanup trouble a warning, because dictation still works', () => {
     const [problem] = dictationProblems({ ...groq, cleanupModel: 'openai/gpt-6-luna' });
-    expect(problem).toMatchObject({ level: 'warning', title: 'Clean-up needs a key for OpenAI' });
+    expect(problem).toMatchObject({ level: 'warning', title: 'OpenAI is not connected, so cleanup is off' });
   });
 });

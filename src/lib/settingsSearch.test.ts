@@ -81,7 +81,7 @@ describe('settings search', () => {
     for (const [query, target] of [
       ['Mute PC audio', 'audio-system-mute'],
       ['Volume of audio while dictating', 'audio-system-mute'],
-      ['Pause media while dictating', 'audio-pause-media'],
+      ['Pause media while dictating', 'audio-system-mute'],
       ['Start on boot', 'general-startup'],
       ['Microphone device', 'general-microphone'],
       ['Allow Verenu service checks', 'privacy-service-checks'],
@@ -98,7 +98,10 @@ describe('settings search', () => {
   it('answers a plain sentence with the closest settings', () => {
     const targets = (query: string) => searchSettings(query, visibleSections).slice(0, 3).map((entry) => entry.target);
     expect(targets('stop it muting my music')).toContain('audio-system-mute');
-    expect(targets('stop it muting my music')).toContain('audio-pause-media');
+    expect(targets('turn off cleanup')[0]).toBe('text-cleanup');
+    expect(targets('why does it not work')[0]).toBe('models-status');
+    expect(targets('delete history')[0]).toBe('privacy-history');
+    expect(targets('stop it muting my music')).toContain('audio-system-mute');
     expect(targets('how do i change my shortcut')).toContain('general-hotkey');
     expect(searchSettings('zzzz qqqq', visibleSections)).toEqual([]);
   });

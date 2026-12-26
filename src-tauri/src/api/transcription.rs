@@ -600,7 +600,7 @@ async fn ensure_transcription_response(
         .await
         .map_err(|error| {
             if is_openrouter_provider_restriction(provider_label, &error) {
-                return anyhow::anyhow!("OpenRouter has no allowed provider available for this transcription model. Update your allowed provider settings in your OpenRouter account, or choose another transcription model in Settings > Models.");
+                return anyhow::anyhow!("OpenRouter has no allowed provider available for this transcription model. Update your allowed provider settings in your OpenRouter account, or choose another transcription model in Settings > Models & providers.");
             }
             error.into_error(
                 Some((module_path!(), trace)),

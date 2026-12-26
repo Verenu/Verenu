@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { localLlmStore } from '../../localLlmStore.svelte';
   import { localSttStore } from '../../localSttStore.svelte';
   import Callout from '../Callout.svelte';
@@ -36,12 +37,31 @@
   } = $props();
 
   let deleting = $state<Preset | null>(null);
+  let list = $state<HTMLElement | null>(null);
+
+  /** The button turns into Cancel once a download starts, so the keyboard follows it there. */
+  async function start(preset: Preset, index: number) {
+    onuse(preset);
+    await tick();
+    list?.children[index]?.querySelector<HTMLElement>('.cancel')?.focus({ preventScroll: true });
+  }
+
+  // When a download ends, its Cancel button goes away. Keep the keyboard on the size it was for.
+  let lastPending: string | null = null;
+  $effect(() => {
+    const ended = lastPending && !pendingId ? presets.findIndex(preset => preset.id === lastPending) : -1;
+    lastPending = pendingId;
+    if (ended < 0) return;
+    void tick().then(() => {
+      if (!document.activeElement || document.activeElement === document.body) (list?.children[ended] as HTMLElement | undefined)?.focus({ preventScroll: true });
+    });
+  });
 
   const BLURB: Record<string, string> = {
     fastest: 'Quick, and light on memory. Good for most computers.',
     balanced: 'Tidier wording and punctuation. A little slower.',
     accurate: 'The most accurate. Slower, and wants a strong computer.',
-    only: 'Writes down what you say, with no clean-up.',
+    only: 'Writes down what you say, with no cleanup.',
   };
   const blurb = (preset: Preset) => BLURB[preset.id.slice(preset.id.lastIndexOf('-') + 1)] ?? preset.tagline;
 
@@ -68,12 +88,12 @@
     .find(Boolean);
 </script>
 
-<ul class="sizes" aria-label="Sizes for this device">
-  {#each presets as preset (preset.id)}
+<ul bind:this={list} class="sizes" aria-label="Sizes for this device">
+  {#each presets as preset, index (preset.id)}
     {@const active = preset.id === activeId}
     {@const missing = missingMb(preset)}
     {@const error = failure(preset)}
-    <li class="size">
+    <li class="size" tabindex="-1">
       <div class="size-text">
         <span class="size-name">{preset.name}</span>
         <span class="size-desc">{blurb(preset)}</span>
@@ -84,14 +104,14 @@
       </div>
       <div class="size-actions">
         {#if pending(preset)}
-          <button type="button" class="btn-ghost btn-compact" onclick={() => oncancel(preset)}>Cancel download</button>
+          <button type="button" class="btn-ghost btn-compact cancel" onclick={() => oncancel(preset)}>Cancel download</button>
         {:else}
           {#if active}<span class="ui-badge ui-badge--ok">In use</span>{/if}
-          {#if !missing && required(preset).length}
+          {#if !active && !missing && required(preset).length}
             <button type="button" class="btn-quiet btn-compact" onclick={() => (deleting = preset)}>Delete files</button>
           {/if}
           {#if !active}
-            <button type="button" class="btn-ghost btn-compact" aria-label={missing ? `Download and use ${preset.name}` : `Use local ${preset.name}`} disabled={pendingId !== null} onclick={() => onuse(preset)}>{missing ? 'Download and use' : 'Use this'}</button>
+            <button type="button" class="btn-ghost btn-compact" aria-label={missing ? `Download and use ${preset.name}` : `Use local ${preset.name}`} disabled={pendingId !== null} onclick={() => start(preset, index)}>{missing ? 'Download and use' : 'Use this'}</button>
           {/if}
         {/if}
       </div>
@@ -127,6 +147,7 @@
 <style>
   .sizes { list-style: none; margin: 0; padding: 0; }
   .size { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px var(--s-4); padding: 12px 0; }
+  .size:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
   .size + .size { border-top: 1px solid var(--line-soft); }
   .size:last-child { padding-bottom: 0; }
   .size-text { display: grid; gap: 1px; min-width: 0; }

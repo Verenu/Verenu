@@ -1,4 +1,6 @@
+import { THIS_DEVICE } from './components/settings/dictationRoute';
 import { providerDisplayLabel, splitModelId } from './components/settings/models';
+import { providerFacts } from './components/settings/providerFacts';
 import { cleanupMayBeUsed, hasReadyOfflineSpeech, modelChain, type ReadinessInput } from './dictationReadiness';
 import { classifyIpcError, type ErrorKind } from './errors';
 import type { ProviderId } from './settings';
@@ -45,6 +47,14 @@ const isCloud = (id: string) => {
   return !!provider && provider !== 'local' && provider !== 'apple-intelligence';
 };
 
+/** What a backup costs while it fills in, or nothing when there is no short true answer. */
+function priceOf(provider: ProviderId | null): string {
+  if (provider === 'local') return ' That is free.';
+  const facts = provider ? providerFacts(provider) : null;
+  if (facts?.billing === 'free') return ' It has a free plan.';
+  return facts?.cost.startsWith('About $') ? ` It costs a${facts.cost.slice(1)}.` : '';
+}
+
 function failureProblem(failure: DictationFailure, speech: ProviderId | null): DictationProblem | null {
   const provider = failure.provider ?? (speech === 'local' ? null : speech);
   const name = provider ? providerDisplayLabel(provider) : 'The service';
@@ -53,7 +63,7 @@ function failureProblem(failure: DictationFailure, speech: ProviderId | null): D
     case 'auth-401':
       return {
         ...base,
-        title: `${name} did not accept your key`,
+        title: `${name} did not accept your API key`,
         detail: 'Your last dictation failed. The key may be mistyped, deleted or expired. A new one fixes it.',
         fix: provider ? { kind: 'connect', provider, label: 'Replace the key' } : null,
       };
@@ -86,7 +96,7 @@ export function dictationProblems(
   const running = speech.find(model => model.ready);
   const runningProvider = running ? splitModelId(running.id)?.provider ?? null : null;
   const label = (provider: ProviderId | null) =>
-    provider === 'local' ? 'this computer' : provider ? providerDisplayLabel(provider) : 'your backup';
+    provider === 'local' ? THIS_DEVICE : provider ? providerDisplayLabel(provider) : 'your backup';
 
   if (main && !main.ready) {
     const covered = running ? ` For now, ${label(runningProvider)} does it instead.` : '';
@@ -95,14 +105,16 @@ export function dictationProblems(
       const name = providerDisplayLabel(mainProvider);
       problems.push({
         level, provider: mainProvider,
-        title: `${name} needs a key`,
-        detail: `${name} turns your speech into text, but Verenu cannot use it until you connect your account.${covered}`,
+        title: `${name} is not connected`,
+        detail: running
+          ? `${name} should turn your speech into text, but it has no account to use.${covered}`
+          : `${name} turns your speech into text. Dictation starts working when you connect an account.`,
         fix: { kind: 'connect', provider: mainProvider, label: `Connect ${name}` },
       });
     } else if (mainProvider === 'local') {
       problems.push({
         level, provider: 'local',
-        title: 'The speech model is not on this computer',
+        title: `The speech model is not on ${THIS_DEVICE}`,
         detail: `It has to be downloaded before it can write down what you say.${covered}`,
         fix: { kind: 'download', label: 'Download it' },
       });
@@ -125,11 +137,13 @@ export function dictationProblems(
   const outage = outages.find(alert => alert.providerId === mainProvider);
   if (outage && !failed) {
     const backup = speech.slice(1).find(model => model.ready && splitModelId(model.id)?.provider !== mainProvider);
+    const backupProvider = backup ? splitModelId(backup.id)?.provider ?? null : null;
+    const price = priceOf(backupProvider);
     problems.push({
       level: 'warning', provider: mainProvider,
       title: `${outage.providerName} is having problems`,
       detail: backup
-        ? `Nothing to do. If it fails, ${label(splitModelId(backup.id)?.provider ?? null)} takes over.`
+        ? `You do not have to do anything. If ${outage.providerName} fails, ${label(backupProvider)} takes over.${price} Verenu goes back to ${outage.providerName} by itself.`
         : 'The fault is on their side. Dictation may fail until they fix it, and you have no backup.',
       fix: backup ? null : { kind: 'choose', label: 'Use something else' },
     });
@@ -153,7 +167,7 @@ export function dictationProblems(
       if (!problems.some(problem => problem.fix?.kind === 'connect' && problem.provider === provider)) {
         problems.push({
           level: 'warning', provider,
-          title: first?.needsKey && provider ? `Clean-up needs a key for ${providerDisplayLabel(provider)}` : 'Clean-up is not ready',
+          title: first?.needsKey && provider ? `${providerDisplayLabel(provider)} is not connected, so cleanup is off` : 'Cleanup is not ready',
           detail: 'Dictation works, but your words are typed exactly as you said them.',
           fix: first?.needsKey && provider
             ? { kind: 'connect', provider, label: `Connect ${providerDisplayLabel(provider)}` }
