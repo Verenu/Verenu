@@ -40,7 +40,6 @@ function backend(status: ConsentStatus) {
   invoke.mockImplementation(async (command: string) => {
     switch (command) {
       case 'get_consent_state': return current;
-      case 'accept_legal': return (current = state('accepted'));
       case 'get_install_id': return 'inst-1';
       case 'sync_get_status': return SYNC_STATUS;
       case 'get_api_key_status': return { groq: true, openai: true };
@@ -79,7 +78,6 @@ type Surface = {
   name: string;
   mount: () => void | Promise<void>;
   control: () => HTMLElement;
-  hint: RegExp;
   enabled: () => boolean;
 };
 
@@ -90,35 +88,30 @@ const SURFACES: Surface[] = [
     name: 'Sync now (paired device)',
     mount: async () => { render(SyncSection); await refreshSyncStatus(); },
     control: () => screen.getByRole('button', { name: 'Sync Laptop now' }),
-    hint: /Pairing and syncing devices is off/,
     enabled: () => called('sync_now'),
   },
   {
     name: 'Pair (nearby device)',
     mount: async () => { render(SyncSection); await refreshSyncStatus(); },
     control: () => screen.getByRole('button', { name: 'Pair' }),
-    hint: /Pairing and syncing devices is off/,
     enabled: () => called('sync_start_pairing'),
   },
   {
     name: 'cloud preset in Models',
     mount: () => { render(ModelsSection); },
     control: () => screen.getByRole('button', { name: 'Use Quality' }),
-    hint: /Cloud transcription and cleanup, and model downloads is off/,
     enabled: () => screen.getByRole('button', { name: 'Use Quality' }).getAttribute('aria-pressed') === 'true',
   },
   {
     name: 'local model download in Models',
     mount: () => { render(ModelsSection); },
     control: () => screen.getByRole('button', { name: 'Download 1.5 GB' }),
-    hint: /model downloads is off/,
     enabled: () => called('download_local_stt_model'),
   },
   {
     name: 'NVIDIA RE-USE toggle',
     mount: () => { render(AudioSection); },
     control: () => screen.getByRole('switch', { name: 'Use NVIDIA RE-USE' }),
-    hint: /The NVIDIA runtime download is off/,
     enabled: () => called('nvidia_reuse_install'),
   },
   {
@@ -132,7 +125,6 @@ const SURFACES: Surface[] = [
       await waitFor(() => expect(screen.getByRole('button', { name: 'Audit & save' })).toBeTruthy());
     },
     control: () => screen.getByRole('button', { name: 'Audit & save' }),
-    hint: /Auditing a prompt with a cloud model is off/,
     enabled: () => called('test_cleanup_prompt'),
   },
   {
@@ -149,53 +141,23 @@ const SURFACES: Surface[] = [
       });
     },
     control: () => screen.getByRole('button', { name: 'Retry' }),
-    hint: /Retrying with a cloud provider is off/,
     enabled: () => retry.mock.calls.length > 0,
   },
 ];
 
+/** The terms cover only analytics and Verenu's own service, so these never ask for them. */
 describe.each(SURFACES)('$name after Skip', (s) => {
-  async function mountSkipped() {
+  it('works without asking for the terms', async () => {
     backend('skipped');
     render(ConsentFlowDialog);
     await s.mount();
     await loadConsent();
     await waitFor(() => expect(consentStore.state?.status).toBe('skipped'));
     await waitFor(() => expect(() => s.control()).not.toThrow());
-  }
-
-  it('is disabled and explains why', async () => {
-    await mountSkipped();
-    await waitFor(() => expect(screen.getAllByText(s.hint).length).toBeGreaterThan(0), { timeout: 5000 });
-    await waitFor(() => {
-      const el = s.control();
-      const dimmed = el.getAttribute('aria-disabled') === 'true' || el.classList.contains('consent-dim') || el.classList.contains('consent-gated');
-      expect(dimmed, el.outerHTML.slice(0, 300)).toBe(true);
-    }, { timeout: 5000 });
-    expect(s.enabled()).toBe(false);
-  });
-
-  it('opens the Terms dialog when tapped and stays off', async () => {
-    await mountSkipped();
+    expect(s.control().getAttribute('aria-disabled')).toBeNull();
+    expect(screen.queryByTestId('consent-hint')).toBeNull();
     await fireEvent.click(s.control());
-    expect(await screen.findByTestId('consent-flow')).toBeTruthy();
-    expect(s.enabled()).toBe(false);
-  });
-
-  it('enables the tapped feature after Accept', async () => {
-    await mountSkipped();
-    await fireEvent.click(s.control());
-    await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
-    await waitFor(() => expect(consentStore.state?.status).toBe('accepted'));
-    await waitFor(() => expect(s.enabled()).toBe(true));
-  });
-
-  it('stays off after Not now', async () => {
-    await mountSkipped();
-    await fireEvent.click(s.control());
-    await fireEvent.click(await screen.findByRole('button', { name: 'Not now' }));
-    await waitFor(() => expect(screen.queryByTestId('consent-flow')).toBeNull());
-    expect(called('accept_legal')).toBe(false);
-    expect(s.enabled()).toBe(false);
+    await waitFor(() => expect(s.enabled()).toBe(true), { timeout: 5000 });
+    expect(screen.queryByTestId('consent-flow')).toBeNull();
   });
 });

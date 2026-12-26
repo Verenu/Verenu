@@ -313,11 +313,6 @@ pub async fn import_data(
     let db = db.inner().clone();
     run_blocking("import_data", move || {
         with_import_payload(&json, |payload| {
-            let enables_network = payload.settings.as_object().is_some_and(|values| values.iter().any(|(key, value)|
-                is_exportable_setting_key(key) && validate_setting(key, value).is_ok() && enables_network_setting(key, value)));
-            let _consent = if enables_network {
-                Some(crate::legal_consent::network_permit_now().map_err(|error| error.to_string())?)
-            } else { None };
             let settings = store::settings_handle(&app)?;
             let installed_apps = crate::system::apps::list_installed_apps_cached_with_status().0;
             import_payload(
@@ -327,6 +322,9 @@ pub async fn import_data(
                 &installed_apps,
                 |previous, providers| clear_changed_custom_provider_keys(&app, previous, providers),
                 |effects| {
+                    if effects.analytics {
+                        crate::analytics::refresh(&app);
+                    }
                     if effects.runtime_icons {
                         crate::apply_runtime_icons(&app, None);
                     }
@@ -355,6 +353,7 @@ pub async fn import_data(
 }
 
 struct ImportEffects {
+    analytics: bool,
     runtime_icons: bool,
     #[cfg(target_os = "windows")]
     appearance: bool,
@@ -377,6 +376,7 @@ fn import_payload(
     let mut settings_applied = 0usize;
     let mut settings_skipped = 0usize;
     let mut runtime_icon_setting_applied = false;
+    let mut analytics_setting_applied = false;
     #[cfg(target_os = "windows")]
     let mut appearance_setting_applied = false;
     let mut history_prune_days: Option<i64> = None;
@@ -434,6 +434,9 @@ fn import_payload(
                     pending_settings.push((key.clone(), value_to_save));
                     if crate::app_tray::setting_updates_runtime_icons(key) {
                         runtime_icon_setting_applied = true;
+                    }
+                    if key == store::ANALYTICS_ENABLED {
+                        analytics_setting_applied = true;
                     }
                     #[cfg(target_os = "windows")]
                     if key == store::APPEARANCE_MODE || key == store::CUSTOM_THEME {
@@ -513,6 +516,7 @@ fn import_payload(
     }
 
     completed(ImportEffects {
+        analytics: analytics_setting_applied,
         runtime_icons: runtime_icon_setting_applied,
         #[cfg(target_os = "windows")]
         appearance: appearance_setting_applied,

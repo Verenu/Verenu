@@ -1,8 +1,6 @@
 <script lang="ts">
   import ContextIcon from '../components/ContextIcon.svelte';
   import { onMount } from 'svelte';
-  import ConsentHint from '../legal/ConsentHint.svelte';
-  import { isConsentRequiredError } from '../legal/consent';
   import { fade, fly } from 'svelte/transition';
   import { expoOut } from 'svelte/easing';
   import { invoke, listen } from '../tauri';
@@ -110,8 +108,7 @@
       const snapshot = await invoke<PricingSnapshot>('get_insights_pricing');
       if (mounted) pricing = snapshot;
     } catch (err) {
-      // Without accepted terms the hint under the cost card explains why pricing is missing.
-      if (!isConsentRequiredError(err)) console.warn('OpenRouter pricing refresh failed:', err);
+      console.warn('OpenRouter pricing refresh failed:', err);
     }
   }
 
@@ -283,7 +280,6 @@
       </div>
       <StreakHeatmap daily={data.streak_daily} streak={data.streak} historyStartedOn={data.history_started_on} />
       <WordStats words={data.words} totals={data.totals} />
-      <ConsentHint feature="Provider pricing for cost estimates" thenEnable={loadPricing} />
       <CostBreakdown providers={data.providers} {rangeLabel} {pricing} wordsInRange={data.totals.words_in_range} />
     </div>
   {/if}

@@ -48,6 +48,30 @@ pub async fn delete_dictation_archive() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn list_benchmark_candidates(filter: String, offset: i64) -> Result<benchmark::Page, String> {
+    run_blocking("list_benchmark_candidates", move || benchmark::list(&archive::root(), &filter, offset).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub async fn get_benchmark_candidate(app: AppHandle, history_id: i64) -> Result<Option<benchmark::Candidate>, String> {
+    run_db(&app, "get_benchmark_candidate", move |db| match db::transcription_uuid(db, history_id)? {
+        Some(uuid) => benchmark::for_history(&archive::root(), &uuid),
+        None => Ok(None),
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_benchmark_label(id: String, label: benchmark::Label) -> Result<benchmark::Label, String> {
+    run_blocking("save_benchmark_label", move || benchmark::save(&archive::root(), &id, &label).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub async fn delete_benchmark_label(id: String) -> Result<(), String> {
+    run_blocking("delete_benchmark_label", move || benchmark::remove(&archive::root(), &id).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
 pub async fn get_recent(
     app: AppHandle,
     limit: Option<usize>,
