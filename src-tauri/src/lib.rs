@@ -1008,7 +1008,14 @@ pub fn run() {
             commands::android_insert_text_result,
             commands::android_on_permission_revoked,
         ])
-        .build(tauri::generate_context!())
+        .build({
+            #[allow(unused_mut)]
+            let mut context = tauri::generate_context!();
+            #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
+            dev_session::apply_config(context.config_mut())
+                .expect("failed to apply dev session config");
+            context
+        })
         .expect("error building Verenu")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]
