@@ -431,7 +431,7 @@
   .menu-move .ui-dropdown-option { display: block; }
 
   @container context-library (max-width: 560px) {
-    .item-row { flex-wrap: wrap; padding-block: 10px; }
+    .item-row { flex-wrap: wrap; row-gap: 2px; padding-block: 10px; }
     .item-main { flex: 1 1 0; flex-direction: column; align-items: flex-start; }
     .snippet-main { display: flex; }
     .snippet-main .item-detail { max-width: 100%; }

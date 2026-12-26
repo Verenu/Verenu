@@ -120,7 +120,7 @@
             </div>
             {#if shownStats}
               <p class="context-stats" in:fade={{ duration: motionMs(MOTION_MS.base) }}>
-                <strong>{shownStats.words.toLocaleString()}</strong> {shownStats.words === 1 ? 'word' : 'words'} in <strong>{shownStats.dictations.toLocaleString()}</strong> {shownStats.dictations === 1 ? 'dictation' : 'dictations'}{#if shownStats.last_used_at}<br>Last used {fmtDate(shownStats.last_used_at).toLowerCase()}{/if}
+                <strong>{shownStats.words.toLocaleString()}</strong> {shownStats.words === 1 ? 'word' : 'words'} in <strong>{shownStats.dictations.toLocaleString()}</strong> {shownStats.dictations === 1 ? 'dictation' : 'dictations'}{#if shownStats.last_used_at}<br><span class="last-used">Last used {fmtDate(shownStats.last_used_at).toLowerCase()}</span>{/if}
               </p>
             {/if}
           </header>
@@ -148,7 +148,7 @@
   .contexts-page { width: min(100%, var(--page-column)); min-width: 0; margin-inline: auto; padding: var(--page-pad-y) var(--page-pad-x) 48px; }
   .load-warning { margin-bottom: var(--s-6); }
   .context-main { display: grid; }
-  .context-content { grid-area: 1 / 1; min-width: 0; }
+  .context-content { grid-area: 1 / 1; min-width: 0; container: context-page / inline-size; }
 
   .context-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s-2) var(--s-6); margin: var(--native-chrome-below-clearance, 0px) 0 var(--s-6); }
   .context-heading { min-width: 0; }
@@ -157,6 +157,9 @@
   .title-line .icon-btn { flex: 0 0 auto; margin-block: -4px; }
   .context-stats { flex: 0 0 auto; margin: 0; color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; line-height: 1.5; text-align: right; }
   .context-stats strong { color: var(--ink-soft); font-weight: 600; }
+
+  /* With no room beside the title, the numbers read as one line under it. */
+  @container context-page (max-width: 560px) { .context-stats { text-align: left; } .context-stats br { display: none; } .last-used { margin-left: var(--s-3); } }
 
   .ctx-chips { display: none; }
   :global(.app[data-compact-nav='true']) .ctx-chips { display: flex; gap: var(--s-2); margin: 0 calc(-1 * var(--page-pad-x)) var(--s-4); padding: 2px var(--page-pad-x); overflow-x: auto; scrollbar-width: none; }
@@ -167,5 +170,6 @@
 
   /* Android styles written for the older header split it into loose items. */
   :global(.app[data-android='true']) .context-header > .context-heading { display: block; width: 100%; }
+  :global(.app[data-android='true']) .context-header .title-line h2 { flex: 0 1 auto; }
   :global(.app[data-android='true']) .context-stats { text-align: left; }
 </style>

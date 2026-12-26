@@ -287,6 +287,7 @@
 
   @container context-changes (max-width: 620px) {
     .head { display: none; }
+    .head + .line::before { display: none; }
     .line, .solo .line { grid-template-columns: minmax(0, 1fr); gap: 4px; align-items: start; padding-block: 12px; }
     .solo .line:not(.example) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
     .from { color: var(--ink-mute); font-size: var(--fs-small); }

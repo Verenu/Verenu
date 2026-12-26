@@ -8,7 +8,7 @@ export type AiCleanup = Extract<CleanupIntensity, 'light' | 'medium' | 'high'>;
 export const CLEANUP_LEVELS: { id: Exclude<CleanupIntensity, 'rules'>; name: string; desc: string }[] = [
   { id: 'none', name: 'Off', desc: 'Keeps what you said, word for word.' },
   { id: 'light', name: 'Light', desc: 'Drops filler words and fixes basics.' },
-  { id: 'medium', name: 'Medium', desc: 'Also smooths sentences and cuts repeats.' },
+  { id: 'medium', name: 'Medium', desc: 'Smooths sentences, cuts repeats.' },
   { id: 'high', name: 'Strong', desc: 'Rewrites it short and direct.' },
 ];
 

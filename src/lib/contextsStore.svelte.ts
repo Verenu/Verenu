@@ -98,10 +98,16 @@ export async function loadStyleDefaults(): Promise<void> {
   contextsStore.defaults = { cleanup: cleanup ?? 'medium', tone: tone ?? 'casual', formatting: formatting ?? true };
 }
 
+/** Names an app gave itself stay as they are, such as GIMP. Only bare file names are tidied up. */
+function displayName(name: string): string {
+  const trimmed = name.trim();
+  return /\.exe$/i.test(trimmed) || !/\p{Lu}/u.test(trimmed) || /_/.test(trimmed) ? cleanAppName(trimmed) : trimmed;
+}
+
 export async function loadInstalledApps(): Promise<void> {
   const apps = await invoke<InstalledApp[]>('get_installed_apps');
   contextsStore.installedApps = (apps ?? []).map((app) => ({
-    name: cleanAppName(app.name || app.exe),
+    name: displayName(app.name || app.exe),
     exe: normalizeExe(app.exe),
     developer: app.developer ?? null,
   }));
@@ -109,10 +115,10 @@ export async function loadInstalledApps(): Promise<void> {
 }
 
 export function appLabel(executable: string, savedName?: string | null): string {
-  if (executable.startsWith('?::')) return cleanAppName(savedName || executable.slice(3));
+  if (executable.startsWith('?::')) return displayName(savedName || executable.slice(3));
   const exe = normalizeExe(executable);
   const installed = contextsStore.installedApps.find((app) => normalizeExe(app.exe) === exe);
-  return cleanAppName(installed?.name || savedName || executable);
+  return displayName(installed?.name || savedName || executable);
 }
 
 /** Saves run one at a time, so a quick second change starts from the result of the first. */

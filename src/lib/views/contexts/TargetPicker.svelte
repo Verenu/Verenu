@@ -171,6 +171,7 @@
   .picker-search input { width: 100%; min-width: 0; height: 40px; padding-left: 35px; border: 0; border-radius: 0; background: transparent; text-overflow: ellipsis; }
   .picker-search input:focus-visible { box-shadow: none; }
   .picker-list { height: var(--picker-height, 216px); padding: 4px; border-top: 1px solid var(--line); overflow-y: auto; overscroll-behavior: contain; }
+  @media (max-height: 640px) { .picker-list { height: 132px; } }
   .picker-title { padding: 8px 8px 4px; color: var(--ink-mute); font-size: var(--fs-caption); font-weight: 500; }
   .picker-option { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 8px; border-radius: var(--r-xs); color: var(--ink-strong); font-size: var(--fs-body); cursor: pointer; }
   .picker-option.is-active { background: var(--control-hover); }
