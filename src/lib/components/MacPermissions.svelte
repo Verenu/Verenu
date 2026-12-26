@@ -58,11 +58,12 @@
 
   type Props = {
     allGranted?: boolean;
+    missingPermission?: 'microphone' | 'accessibility' | null;
     variant?: 'setup' | 'settings';
     provider?: ProviderId | null;
   };
 
-  let { allGranted = $bindable(false), variant = 'settings', provider = null }: Props = $props();
+  let { allGranted = $bindable(false), missingPermission = $bindable(null), variant = 'settings', provider = null }: Props = $props();
 
   let snapshot = $state<MacPermissionSnapshot>({
     accessibility: isMac ? 'unknown' : 'authorized',
@@ -153,6 +154,7 @@
 
   $effect(() => {
     allGranted = snapshot.allCoreGranted;
+    missingPermission = allGranted ? null : snapshot.microphone === 'authorized' ? 'accessibility' : 'microphone';
   });
 
   $effect(() => {

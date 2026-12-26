@@ -559,6 +559,7 @@ pub const PLAY_START_STOP_SOUNDS: &str = "play_start_stop_sounds";
 pub const SOUND_EFFECTS_VOLUME: &str = "sound_effects_volume";
 pub const SETUP_COMPLETE: &str = "setup_complete";
 pub const SETUP_PROGRESS: &str = "setup_progress";
+pub const TAP_HINTS_SHOWN: &str = "tap_hints_shown";
 pub const CLIPBOARD_PHRASE: &str = "clipboard_phrase";
 pub const CLIPBOARD_PHRASE_ENABLED: &str = "clipboard_phrase_enabled";
 pub const LEGACY_FEATURES_ENABLED: &str = "legacy_features_enabled";

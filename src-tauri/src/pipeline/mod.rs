@@ -68,6 +68,8 @@ mod pill {
 
     pub(crate) fn show_clipboard_warning_pill(_app: &AppHandle, _msg: &str) {}
 
+    pub(crate) fn show_hint_pill(_app: &AppHandle, _msg: &str) {}
+
     pub(crate) fn reject_with_pill(app: &AppHandle, msg: &str) {
         crate::android::bridge::note_bridge_error(msg);
         app.emit("verenu:error", msg).ok();
@@ -87,6 +89,7 @@ mod stages_cleanup;
 mod stages_style;
 mod stages_transcription;
 mod state;
+mod tap_hint;
 mod telemetry;
 use crate::analytics::{FailureCategory, Stage};
 use cache::*;
@@ -116,7 +119,7 @@ pub(crate) use pill::{
     show_pill, update_pill_state,
 };
 use pill::{
-    reject_with_pill, show_cancelled_pill, show_error_pill, show_interrupted_pill,
+    reject_with_pill, show_cancelled_pill, show_error_pill, show_hint_pill, show_interrupted_pill,
     show_partial_paste_pill, show_paste_failed_pill,
 };
 pub(crate) use pill_position::{
@@ -129,6 +132,7 @@ pub(crate) use stages_cleanup::cleanup_output_is_unusable_against_candidates;
 use stages_style::*;
 use stages_transcription::*;
 pub use state::*;
+pub(crate) use tap_hint::{expect_tap, forget_tap, note_quick_tap};
 use telemetry::PipelineTelemetry;
 
 pub(crate) const MAX_ADAPTIVE_SENSITIVITY: u8 = 4;
@@ -293,8 +297,8 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
 
     let cfg = store::load_pipeline_config(&settings_store);
 
-    if let Err(message) = validate_transcription_chain(&cfg, None) {
-        telemetry.failed_at(Stage::Preprocessing, FailureCategory::NotConfigured);
+    if let Err(ChainProblem { category, message }) = validate_transcription_chain(&cfg, None) {
+        telemetry.failed_at(Stage::Preprocessing, category);
         hide_pill(&app);
         anyhow::bail!(message);
     }
@@ -1425,8 +1429,8 @@ pub async fn retry_transcription_impl(
     };
     let mut cfg = store::load_pipeline_config(&settings_store);
 
-    if let Err(message) = validate_transcription_chain(&cfg, None) {
-        telemetry.failed_at(Stage::Preprocessing, FailureCategory::NotConfigured);
+    if let Err(ChainProblem { category, message }) = validate_transcription_chain(&cfg, None) {
+        telemetry.failed_at(Stage::Preprocessing, category);
         show_error_pill(app, &message).await;
         anyhow::bail!(message);
     }

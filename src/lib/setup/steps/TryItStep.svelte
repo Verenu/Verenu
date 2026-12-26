@@ -10,6 +10,40 @@
   import { hotkeyCodes, hotkeyLabels, hotkeyWatchCodes, matchesHotkey } from '../../hotkey.svelte';
   import ShortcutRecovery from '../../components/ShortcutRecovery.svelte';
   import { desktopShortcut } from '../../shortcutStatus.svelte';
+  import SpeechModelCard from '../SpeechModelCard.svelte';
+  import type { TryItReadiness } from '../tryItReadiness';
+
+  let {
+    readiness,
+    providerName,
+    languageProblem,
+    succeeded = $bindable(false),
+    saveError = '',
+    onRetrySave,
+    onAddKey,
+    onUseOnDevice,
+    onChooseProvider,
+    onChangeLanguage,
+    onReviewModels,
+  }: {
+    readiness: TryItReadiness;
+    providerName: string;
+    /** Shown when the speech model does not understand the chosen language. */
+    languageProblem: string;
+    /** True once a test dictation produced text. */
+    succeeded?: boolean;
+    /** Why the choices made in setup could not be saved for the test. */
+    saveError?: string;
+    onRetrySave: () => void;
+    onAddKey: () => void;
+    /** Absent when this device cannot run speech models. */
+    onUseOnDevice?: () => void;
+    onChooseProvider: () => void;
+    onChangeLanguage: () => void;
+    onReviewModels: () => void;
+  } = $props();
+
+  const canTry = $derived(readiness.kind === 'ready' && !saveError);
 
   const keyLabels = $derived(hotkeyLabels());
   const shortcutUnavailable = $derived(!isAndroid && desktopShortcut('dictation')?.active === null);
@@ -21,6 +55,15 @@
   let textareaEl = $state<HTMLTextAreaElement | null>(null);
   let localRecording = false;
   let localStartInFlight = false;
+  let stopWhenStarted = false;
+  let heldSince = 0;
+  let tapHintTimer: number | undefined;
+  // Set for the second half of a double-tap, and when the window lost focus mid-hold.
+  let ignoreShortHold = false;
+  // Matches the shortest recording the pipeline accepts (MIN_RECORDING_MS).
+  const MIN_HOLD_MS = 700;
+  // Longer than the double-tap window, so a double-tap never sees the hint.
+  const TAP_HINT_DELAY_MS = 500;
   let pressedHotkeyCodes = new Set<string>();
   let destroyed = false;
 
@@ -28,7 +71,7 @@
   const errorTitle = $derived(
     ['no-speech', 'nothing-transcribed'].includes(errorKind)
       ? "We didn't hear any speech"
-      : errorKind === 'too-quiet' ? 'The microphone was too quiet' : 'That recording did not go through',
+      : errorKind === 'too-short' ? 'Hold a little longer' : errorKind === 'too-quiet' ? 'The microphone was too quiet' : 'That recording did not go through',
   );
   const errorDetail = $derived(errorMessage);
   const fixSection = $derived(settingsSectionForKind(errorKind));
@@ -36,7 +79,27 @@
 
   function showRecordingError(err: unknown) {
     errorKind = classifyIpcError(err).kind;
-    errorMessage = formatIpcError(err, 'Could not complete this recording');
+    errorMessage = formatIpcError(err);
+  }
+
+  function showTapHint() {
+    showRecordingError('Recording too short');
+  }
+
+  function cancelTapHint() {
+    const waiting = tapHintTimer !== undefined;
+    window.clearTimeout(tapHintTimer);
+    tapHintTimer = undefined;
+    return waiting;
+  }
+
+  function showTapHintSoon() {
+    cancelTapHint();
+    if (ignoreShortHold) return;
+    tapHintTimer = window.setTimeout(() => {
+      tapHintTimer = undefined;
+      if (!destroyed && canTry) showTapHint();
+    }, TAP_HINT_DELAY_MS);
   }
 
   function tryItFieldFocused() {
@@ -48,8 +111,9 @@
   }
 
   async function startLocalRecording() {
-    if (localRecording || localStartInFlight || destroyed) return;
+    if (!canTry || localRecording || localStartInFlight || destroyed) return;
     localStartInFlight = true;
+    stopWhenStarted = false;
     errorMessage = '';
     try {
       await invoke('start_setup_try_recording');
@@ -58,6 +122,7 @@
         return;
       }
       localRecording = true;
+      if (stopWhenStarted) void stopLocalRecording();
     } catch (err) {
       if (!destroyed && classifyIpcError(err).kind !== 'already-recording') {
         showRecordingError(err);
@@ -68,6 +133,9 @@
   }
 
   async function stopLocalRecording() {
+    if ((localRecording || localStartInFlight) && performance.now() - heldSince < MIN_HOLD_MS) showTapHintSoon();
+    // Keys released while the microphone was still opening.
+    if (localStartInFlight && !localRecording) stopWhenStarted = true;
     if (!localRecording) return;
     localRecording = false;
     try {
@@ -83,6 +151,10 @@
     if (!isSetupTryChord()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (!event.repeat) {
+      heldSince = performance.now();
+      ignoreShortHold = cancelTapHint();
+    }
     void startLocalRecording();
   }
 
@@ -96,16 +168,21 @@
     void stopLocalRecording();
   }
 
-  onMount(() => {
-    textareaEl?.focus();
+  $effect(() => {
+    if (canTry) textareaEl?.focus();
+  });
 
+  onMount(() => {
     let unlistenTranscribed: (() => void) | undefined;
     let unlistenError: (() => void) | undefined;
+    let unlistenTap: (() => void) | undefined;
 
     listen<string>('verenu:transcribed', (ev) => {
       if (destroyed) return;
+      cancelTapHint();
       errorMessage = '';
       if (ev.payload) {
+        succeeded = true;
         if (isAndroid) {
           const payload = ev.payload;
           setTimeout(() => {
@@ -121,15 +198,27 @@
     });
 
     listen<string>('verenu:error', (ev) => {
-      if (destroyed) return;
-      showRecordingError(ev.payload);
+      // Without a working engine the panel above already says what is missing.
+      if (destroyed || !canTry) return;
+      // Android has no shortcut to hold or double-tap, so nothing to wait for.
+      if (!isAndroid && classifyIpcError(ev.payload).kind === 'too-short') showTapHintSoon();
+      else showRecordingError(ev.payload);
     }).then((unsub) => {
       if (destroyed) unsub();
       else unlistenError = unsub;
     });
 
+    // The shortcut also reaches Verenu system-wide, where a tap records nothing.
+    listen('verenu:tap-hint', () => {
+      if (!destroyed && canTry) showTapHint();
+    }).then((unsub) => {
+      if (destroyed) unsub();
+      else unlistenTap = unsub;
+    });
+
     function handleBlur() {
-      if (localRecording) void stopLocalRecording();
+      if (localRecording || localStartInFlight) ignoreShortHold = true;
+      void stopLocalRecording();
       pressedHotkeyCodes.clear();
     }
 
@@ -139,9 +228,11 @@
 
     return () => {
       destroyed = true;
+      cancelTapHint();
       if (localRecording || localStartInFlight) void invoke('stop_setup_try_recording');
       unlistenTranscribed?.();
       unlistenError?.();
+      unlistenTap?.();
       window.removeEventListener('keydown', handleSetupTryKeydown, { capture: true });
       window.removeEventListener('keyup', handleSetupTryKeyup, { capture: true });
       window.removeEventListener('blur', handleBlur);
@@ -161,21 +252,62 @@
 </script>
 
 <div class="step">
+  {#if saveError}
+    <Callout severity="error" title="Your choices could not be saved" action={{ label: 'Save choices', onclick: onRetrySave }}>{saveError}</Callout>
+  {:else if readiness.kind === 'checking'}
+    <p class="tryit-hint" role="status">Checking your speech model…</p>
+  {:else if readiness.kind === 'needs-key' || readiness.kind === 'key-rejected'}
+    <Callout
+      class="tryit-blocked"
+      severity="warning"
+      title={readiness.kind === 'needs-key' ? 'Add a key first' : `${providerName} rejected your key`}
+      action={{ label: readiness.kind === 'needs-key' ? 'Add API key' : 'Replace API key', onclick: onAddKey }}
+      secondaryAction={onUseOnDevice ? { label: 'Use on-device model', onclick: onUseOnDevice } : undefined}
+    >{readiness.kind === 'needs-key'
+        ? `${providerName} turns your speech into text, and it needs an API key.`
+        : 'Dictation will not work until you replace it.'}</Callout>
+  {:else if readiness.kind === 'unsupported-language'}
+    <Callout
+      class="tryit-blocked"
+      severity="warning"
+      title="This model does not know your language"
+      action={{ label: 'Change language', onclick: onChangeLanguage }}
+      secondaryAction={{ label: 'Use a cloud provider', onclick: onChooseProvider }}
+    >{languageProblem}</Callout>
+  {:else if readiness.kind === 'needs-model'}
+    <Callout
+      class="tryit-blocked"
+      severity="warning"
+      title="Choose a speech model first"
+      action={{ label: 'Review models', onclick: onReviewModels }}
+    >The selected model cannot turn speech into text.</Callout>
+  {:else if readiness.kind !== 'ready'}
+    <div class="tryit-model">
+      <SpeechModelCard modelId={readiness.modelId} />
+      <p class="tryit-hint">
+        {#if readiness.kind === 'downloading'}
+          You can try it here as soon as this finishes. The download continues if you go on.
+        {:else}
+          Dictation needs this model.
+          <button class="tryit-link ui-focus-ring" type="button" onclick={onChooseProvider}>Use a cloud provider instead</button>
+        {/if}
+      </p>
+    </div>
+  {:else}
   <ShortcutRecovery />
   <div class="tryit-callout">
     {#if isAndroid}
-      <strong>Focus the field</strong>
-      <p><strong>1.</strong> Focus this field &nbsp; <strong>2.</strong> Tap the Verenu pill above your keyboard &nbsp; <strong>3.</strong> Tap Stop when you finish</p>
+      <p><strong>1.</strong> Tap the box below &nbsp; <strong>2.</strong> Tap the pill above your keyboard and talk &nbsp; <strong>3.</strong> Tap Stop</p>
     {:else if shortcutUnavailable}
       <p>Configure the desktop shortcut, or skip this test and finish setup.</p>
     {:else}
       {#each keyLabels as k, i}
         {#if i > 0}<span>+</span>{/if}<kbd>{k}</kbd>
       {/each}
-      <p><strong>1.</strong> Focus the field &nbsp; <strong>2.</strong> Hold the hotkey and speak &nbsp; <strong>3.</strong> Release to finish</p>
+      <p><strong>1.</strong> Hold the keys &nbsp; <strong>2.</strong> Say something &nbsp; <strong>3.</strong> Let go</p>
     {/if}
     {#if isMac && hotkeyCodes()[0] === 'F5'}
-      <p class="tryit-note">Nothing happening? F5 may be opening macOS Dictation — turn it off in System Settings → Keyboard → Dictation, or hold Fn with F5.</p>
+      <p class="tryit-note">Nothing happening? F5 may be opening macOS Dictation. Turn it off in System Settings → Keyboard → Dictation, or hold Fn with F5.</p>
     {/if}
   </div>
 
@@ -184,7 +316,7 @@
     class:filled={status === 'success'}
     bind:value={sampleText}
     bind:this={textareaEl}
-    placeholder={isAndroid ? 'Tap here first, then use the Verenu pill above your keyboard...' : shortcutUnavailable ? 'Shortcut recording is unavailable on this desktop.' : 'Click here first, then hold the hotkey and speak...'}
+    placeholder={isAndroid ? 'Tap here first' : shortcutUnavailable ? 'Shortcut recording is unavailable on this desktop.' : 'Your words will appear here'}
     rows="3"
   ></textarea>
 
@@ -204,13 +336,14 @@
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path class="check-draw" d="m8 12 2.6 2.6L16.5 9" pathLength="1"/></svg>
       </span>
       <span class="feedback-copy">
-        <strong>Everything works</strong>
-        <span>Transcription, cleanup, and text insertion all completed successfully.</span>
+        <strong>It works</strong>
+        <span>Do the same in any app where you can type.</span>
       </span>
       <button class="btn-ghost btn-compact tryit-reset" onclick={reset}>Try again</button>
     </div>
   {:else}
-    <p class="tryit-hint" in:fade={{ duration: motionMs(180), delay: motionMs(140) }} out:fade={feedbackOut()}>{isAndroid ? 'Nothing happens until you tap the Verenu pill; this field does not auto-fill.' : "Nothing happens until you hold the hotkey; this field doesn't auto-fill."}</p>
+    <p class="tryit-hint" in:fade={{ duration: motionMs(180), delay: motionMs(140) }} out:fade={feedbackOut()}>Not sure what to say? Try "Hello, this is my first dictation."</p>
+  {/if}
   {/if}
 </div>
 
@@ -283,7 +416,20 @@
     .tryit-field.filled, .check-draw { animation: none; }
   }
 
-  .tryit-hint { font-size: 12px; color: var(--ink-faint); margin: 0; }
+  .tryit-hint { font-size: 12.5px; line-height: 1.5; color: var(--ink-mute); margin: 0; }
+
+  .tryit-model { display: flex; flex-direction: column; gap: 12px; }
+
+  .tryit-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent-ink);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
 
   .tryit-feedback {
     display: flex;

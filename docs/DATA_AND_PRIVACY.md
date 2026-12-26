@@ -470,7 +470,7 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Export data | backup file on local disk | nothing unless you share the file yourself |
 | Logs export | log file on local disk | nothing unless you share the file yourself |
 | Optional agent control | settings, Contexts, and explicitly requested history stay in the local app and local caller; the failure journal is opt-in and metadata-only | local loopback only, except when its prompt-test operation calls the configured AI provider |
-| Optional desktop/Android product analytics | random installation identity, first-seen version, last-run version, milestone state, and unsent events | approved events with random installation/session/run IDs and sanitized failure reports; see [contract](ANALYTICS.md) |
+| Optional desktop/Android product analytics | random installation identity, first-seen version, last-run version, milestone state, first-dictation state, and unsent events | approved events with random installation/session/run IDs and sanitized failure reports; see [contract](ANALYTICS.md) |
 
 ## If You Change Privacy Behavior
 

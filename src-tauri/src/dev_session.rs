@@ -262,6 +262,7 @@ pub(crate) fn start(app: AppHandle) -> anyhow::Result<()> {
     for event in [
         "verenu:transcribed",
         "verenu:error",
+        "verenu:tap-hint",
         "verenu:pipeline-failed",
         "verenu:pill-stage",
         "verenu:pill-state",

@@ -233,6 +233,7 @@ JS_TESTS: List[TestEntry] = [
     entry("ui.element-contracts", "ui", "Element contract assertions", script="smoke/playwright-test-fixes.cjs", timeout_s=15, needs_server=True, expected="Stable UI selectors and labels remain present", regression_area="shared UI contracts"),
     entry("ui.app-mappings", "ui", "App mappings flow", script="smoke/test-app.cjs", timeout_s=90, retries=1, needs_server=True, expected="A mapping can be created through the UI", regression_area="app mappings"),
     entry("ui.dictionary", "ui", "Dictionary interaction", script="smoke/test-dictionary-ui.cjs", timeout_s=90, retries=1, needs_server=True, expected="Dictionary entries can be created and inspected", regression_area="dictionary"),
+    entry("ui.setup-first-dictation", "ui", "Setup reaches a working dictation", script="integration/playwright-test-setup-first-dictation-dev.cjs", timeout_s=120, needs_server=True, expected="Setup warns before a missing key, offers an on-device model, and tests dictation only when it can work", regression_area="setup first dictation"),
     entry("ui.onboarding-persistence", "ui", "Onboarding flow persistence", script="integration/playwright-test-onboarding-dev.cjs", timeout_s=120, needs_server=True, expected="Onboarding choices survive navigation and reload", regression_area="onboarding state"),
     entry("ui.content-surfaces", "ui", "Snippets, dictionary, and style surfaces", script="integration/playwright-test-surface-dev.cjs", timeout_s=120, needs_server=True, expected="Core content surfaces render and accept input", regression_area="cross-feature content"),
     entry("ui.offline-state", "ui", "Offline failure state", script="integration/playwright-test-offline-dev.cjs", timeout_s=60, needs_server=True, expected="Offline status produces a visible, useful error", regression_area="connectivity error handling"),
@@ -343,6 +344,7 @@ class SettingsContractCheck(PythonTest):
                 "credentials_migrated_v1",
                 "auto_learn_event_mode",
                 "cleanup_prompt_overrides",
+                "tap_hints_shown",
             }
             and match.group(2) not in {
                 "groq", "openai", "google", "assemblyai", "llama-3.1-8b-instant",
