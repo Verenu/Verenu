@@ -18,7 +18,8 @@ features on them without an explicit request.
 
 - Read the relevant docs and nearby implementation before making assumptions.
 - Read `DESIGN.md` before adding or restyling frontend controls. Reuse shared
-  buttons, dropdowns, motion, colors, and selectors.
+  buttons, dropdowns, motion, colors, and selectors. A plain single-choice
+  dropdown is always `CompactSelect`, even where nearby code builds its own.
 - Treat `docs/ROADMAP.md` as recorded bugs and future context, not approved
   scope.
 - Check the `Unreleased` section of `docs/CHANGELOG.md`; the latest release is
@@ -98,6 +99,13 @@ npm run test:smoke
   remains unresolved unless its cause is established. A diagnosed invocation
   or setup error before the check exercised its target may be corrected and the
   check rerun; record both attempts and the evidence for the diagnosis.
+- A platform nobody can reach from here, or a one-off timeout that passed on
+  rerun, is reported and handed off, not waited on. For a timeout, first check
+  that its log gives no cause and that the diff cannot reach the failing code.
+  List the gap as unverified in the pull request, and mark it ready when no other
+  gap or blocker is left. See
+  "Incomplete is a finished state for some gaps" in
+  `Agent-Skills/verify-work/SKILL.md`.
 - Native WebView/IPC tests do not prove OS shortcuts, permissions, clipboard
   insertion, or focus restoration. Record separate platform checks.
 
