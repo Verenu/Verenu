@@ -6,17 +6,22 @@ Verenu does not require an account or subscription. Cloud providers use API keys
 
 | Provider | Transcription | Cleanup | Notes |
 | --- | --- | --- | --- |
-| **Local** | On-device models | On-device models | No API key. Models are downloaded from Settings -> Models. |
-| **Groq** (recommended) | `whisper-large-v3-turbo` | `qwen/qwen3.6-27b` | Free tier with generous limits and fast inference |
-| **OpenAI** | `gpt-4o-transcribe` | `gpt-4o-mini` | Cloud transcription and cleanup |
+| **Local** | `parakeet-v3` | `qwen2.5-3b-instruct` | No API key. Models are downloaded from Settings -> Models. |
+| **Groq** (recommended) | `whisper-large-v3-turbo` | `qwen/qwen3.8-27b` | Free tier with generous limits and fast inference |
+| **OpenAI** | `gpt-4o-transcribe` | `gpt-6-luna` | Cloud transcription and cleanup |
 | **Gemini (Google)** | `gemini-3.5-transcribe` | `gemini-3.5-flash-lite` | Dedicated transcription plus cloud cleanup |
-| **AssemblyAI** | `universal-3-5-pro` or `universal-2` | Not available | Transcription-only provider |
-| **OpenRouter** | Configurable model ID | Configurable model ID | Add a key in Settings, then select models in Advanced Models. |
-| **xAI** | `grok-voice-transcribe-2.0` | `grok-4-fast-non-reasoning` | Add a key in Settings, then select models in Advanced Models. |
+| **AssemblyAI** | `universal-3-5-pro` | Not available | Transcription only. Added in Settings. |
+| **OpenRouter** | `openai/whisper-large-v3` | `openai/gpt-6-luna` | Added in Settings. |
+| **xAI** | `grok-voice-transcribe-2.0` | `grok-4.3` | Added in Settings. |
 
-Model names here are examples from the app catalog. OpenRouter and xAI do not
-appear in setup or one-click presets, and their model lists are not live-synced.
-Use Advanced Models to enter a custom model ID supported by the provider.
+These are the defaults on `master`. In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI.
+
+Setup offers Groq, Gemini, OpenAI, and the on-device option. Add the other
+providers in **Settings -> Providers**; once a key is saved, the setups in
+**Settings -> Models** can use it. [Model lists refresh](MODEL_DISCOVERY.md) from
+most providers, and Advanced models accepts other model IDs. Eligible Macs on
+macOS 26 or newer can also use Apple Intelligence for cleanup. For other
+endpoints, see [Custom providers](CUSTOM_PROVIDERS.md).
 
 One cloud provider key is enough to start dictating. You can add other keys and configure model fallbacks later in Settings. The local path needs no key.
 
@@ -55,7 +60,7 @@ The optional Dual model transcription strategy uses the existing transcription f
 ## Where to enter it
 
 - **First run**: setup lets you choose a cloud provider and paste its key, or choose a local model path.
-- **Later**: open **Settings -> Providers**, paste a key into the provider field, and save. A saved key shows only as saved. Use **Clear** to remove it.
+- **Later**: open **Settings -> Providers**, choose a provider, paste its key, and save. Saved keys are never shown again. Use the provider's remove button to delete one.
 
 ## How keys are stored
 
