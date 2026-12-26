@@ -30,7 +30,7 @@
     </div>
   {/if}
   {#if runs.length}
-    <Group title="Dictations since Verenu started" description="Slow means 3 seconds or more, or far longer than usual for that step.">
+    <Group title="Since Verenu started" description="Slow means 3 seconds or more, or far longer than usual for that step.">
       {#snippet actions()}<div class="which"><Segmented value={filter} options={[{ value: 'all', label: 'All' }, { value: 'trouble', label: 'Problems' }]} label="Which dictations" onchange={(value) => (filter = value)} /></div>{/snippet}
       {#if matching.length}
         <RunList runs={matching.slice(0, limit)} typical={typicalRun(runs)} {selected} {onselect} {onlogs} {oncopy} />
@@ -52,7 +52,7 @@
   .meter { background: var(--line-soft); border-radius: 3px; flex: 0 1 180px; height: 6px; overflow: hidden; }
   .meter i { background: var(--voice); display: block; height: 100%; transform-origin: left; transition: transform 200ms linear; }
   .meter i.quiet { background: var(--ink-faint); }
-  .which { flex: 0 0 auto; min-width: 164px; }
+  .which { flex: 0 0 auto; min-width: max-content; }
   .more { border-top: 1px solid var(--line-soft); padding: 10px var(--s-4); }
   .none { color: var(--ink-mute); font-size: 13px; margin: 0; padding: 16px var(--s-4); }
 </style>
