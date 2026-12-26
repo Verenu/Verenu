@@ -30,6 +30,15 @@ pub async fn get_microphones() -> Vec<String> {
     }
 }
 
+/// Why echo cancellation is not working, for the Audio settings page.
+#[tauri::command]
+pub fn get_echo_cancellation_problem() -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    return crate::media::pipewire_echo::current_problem().map(|problem| problem.message());
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 #[tauri::command]
 pub async fn start_input_recording(
     app: AppHandle,

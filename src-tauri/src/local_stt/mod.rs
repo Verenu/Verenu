@@ -13,6 +13,7 @@ mod fluid_protocol;
 mod integrity_cache;
 pub mod manager;
 pub mod model;
+mod moonshine;
 pub mod transcribe;
 pub mod vocabulary;
 

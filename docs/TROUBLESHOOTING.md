@@ -47,6 +47,21 @@ Verenu intentionally rejects recordings that are too short or too quiet. The pil
 - Open Settings -> Audio and check the selected microphone, microphone gain, and noise reduction settings.
 - Watch the floating pill bars while speaking. No movement usually means the app is not receiving usable audio.
 
+## Echo cancellation does not remove speaker audio
+
+Echo cancellation is available on Linux only and is off by default. Turn it on in
+Settings > Audio. If it could not run, the reason appears under the switch.
+
+- Verenu reads what is playing with `pw-record`, which comes with PipeWire's
+  command-line tools. Dictation still records if it is missing.
+- Only the default output is cancelled. Sound that an app sends to another
+  output is not.
+- Loud, distorting speakers leave some echo behind. Lowering the volume helps
+  more than any setting.
+- With playback running, Verenu keeps up to three seconds of the recording in
+  memory to learn the echo before it cleans the first words. The microphone is
+  open only while you dictate.
+
 ## Microphone gain is pinned at 8x
 
 Microphone gain is a digital boost applied after your system's input volume. If you

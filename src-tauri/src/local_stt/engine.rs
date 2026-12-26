@@ -13,20 +13,6 @@ use transcribe_rs::whisper_cpp::{WhisperEngine, WhisperInferenceParams, WhisperL
 use transcribe_rs::{SpeechModel, TranscribeOptions};
 
 const MOONSHINE_STREAMING_THREADS: usize = 4;
-/// The streaming models read audio in blocks of this many samples.
-const MOONSHINE_STREAMING_BLOCK: usize = 1280;
-
-/// Fills the last block with silence. A block shorter than one 80-sample frame makes the
-/// model's first layer fail, which would lose about one recording in sixteen.
-fn whole_streaming_blocks(samples: &[f32]) -> std::borrow::Cow<'_, [f32]> {
-    let whole = samples.len().next_multiple_of(MOONSHINE_STREAMING_BLOCK);
-    if whole == samples.len() {
-        return samples.into();
-    }
-    let mut padded = samples.to_vec();
-    padded.resize(whole, 0.0);
-    padded.into()
-}
 
 pub enum LoadedLocalSttEngine {
     Parakeet(ParakeetModel),
@@ -62,16 +48,6 @@ mod tests {
         assert!(validate_audio(&[0.0], 16_000, &cancel).is_err());
     }
     #[test]
-    fn streaming_audio_ends_on_a_whole_block() {
-        assert_eq!(whole_streaming_blocks(&[0.5; 1280]).len(), 1280);
-        let padded = whole_streaming_blocks(&[0.5; 1281]);
-        assert_eq!(padded.len(), 2560);
-        assert_eq!(padded[1280], 0.5);
-        assert!(padded[1281..].iter().all(|sample| *sample == 0.0));
-        assert!(whole_streaming_blocks(&[]).is_empty());
-    }
-
-    #[test]
     #[ignore = "requires a downloaded Moonshine streaming model and public synthetic 16 kHz WAV"]
     fn moonshine_streaming_accepts_any_recording_length() {
         let model = std::env::var("VERENU_MOONSHINE_TEST_MODEL").expect("downloaded model path");
@@ -85,7 +61,7 @@ mod tests {
         let mut engine = load_engine(&manifest, Path::new(&model)).unwrap();
         let vocabulary = super::super::vocabulary::Vocabulary::from_terms([]);
         let cancellation = std::sync::atomic::AtomicBool::new(false);
-        let whole = samples.len() - samples.len() % MOONSHINE_STREAMING_BLOCK;
+        let whole = samples.len() - samples.len() % 1280;
         for tail in [0, 1, 40, 79, 80, 500, 1279] {
             let mut audio = samples[..whole].to_vec();
             audio.resize(whole + tail, 0.0);
@@ -237,7 +213,11 @@ impl LoadedLocalSttEngine {
             }
             Self::Parakeet(model) => model.transcribe(samples, &options),
             Self::Moonshine(model) => model.transcribe(samples, &options),
-            Self::MoonshineStreaming(model) => model.transcribe(&whole_streaming_blocks(samples), &options),
+            Self::MoonshineStreaming(model) => {
+                return super::moonshine::transcribe_with_retry(samples, |audio| {
+                    Ok(model.transcribe(audio, &options)?.text.trim().to_string())
+                })
+            }
             Self::SenseVoice(model) => model.transcribe(samples, &options),
             Self::GigaAm(model) => model.transcribe(samples, &options),
             Self::Canary(model) => model.transcribe(samples, &options),

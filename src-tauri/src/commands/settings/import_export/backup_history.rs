@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 use super::ExportContext;
+use crate::data::db::CachedStatements as _;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BackupHistory {
@@ -120,10 +121,10 @@ pub(super) fn context_id(
     uuid: &str,
     contexts: &[ExportContext],
 ) -> Result<Option<i64>> {
-    if let Some(id) = conn.query_row("SELECT id FROM contexts WHERE uuid=?1", [uuid], |r| r.get(0)).optional()? {
+    if let Some(id) = conn.query_row_cached("SELECT id FROM contexts WHERE uuid=?1", [uuid], |r| r.get(0)).optional()? {
         return Ok(Some(id));
     }
-    if let Some(id) = conn.query_row("SELECT c.id FROM backup_context_aliases a JOIN contexts c ON c.uuid=a.local_uuid WHERE a.source_uuid=?1", [uuid], |r| r.get(0)).optional()? {
+    if let Some(id) = conn.query_row_cached("SELECT c.id FROM backup_context_aliases a JOIN contexts c ON c.uuid=a.local_uuid WHERE a.source_uuid=?1", [uuid], |r| r.get(0)).optional()? {
         return Ok(Some(id));
     }
     let Some(source) = contexts
@@ -134,18 +135,18 @@ pub(super) fn context_id(
     };
     if source.is_everywhere {
         Ok(conn
-            .query_row("SELECT id FROM contexts WHERE is_everywhere = 1", [], |r| {
+            .query_row_cached("SELECT id FROM contexts WHERE is_everywhere = 1", [], |r| {
                 r.get(0)
             })
             .optional()?)
     } else {
-        Ok(conn.query_row("SELECT id FROM contexts WHERE uuid = ?1 OR name = ?2 COLLATE NOCASE ORDER BY (uuid = ?1) DESC LIMIT 1", params![uuid, source.name.trim()], |r| r.get(0)).optional()?)
+        Ok(conn.query_row_cached("SELECT id FROM contexts WHERE uuid = ?1 OR name = ?2 COLLATE NOCASE ORDER BY (uuid = ?1) DESC LIMIT 1", params![uuid, source.name.trim()], |r| r.get(0)).optional()?)
     }
 }
 
 pub(super) fn record_mapped_event(conn: &Connection, event: &str, source: Option<&str>, local: Option<&str>) -> Result<()> {
     if let (Some(source), Some(local)) = (source, local) {
-        conn.execute("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid,source_name) SELECT ?1,source_uuid,local_uuid,source_name FROM backup_context_aliases WHERE source_uuid=?2 AND local_uuid=?3", params![event,source,local])?;
+        conn.execute_cached("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid,source_name) SELECT ?1,source_uuid,local_uuid,source_name FROM backup_context_aliases WHERE source_uuid=?2 AND local_uuid=?3", params![event,source,local])?;
     }
     Ok(())
 }

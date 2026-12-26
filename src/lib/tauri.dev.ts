@@ -1240,6 +1240,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return devHistoryPage(args) as T;
     case 'get_history_apps':
       return [...new Set(readDevList<DevHistoryEntry>(DEV_HISTORY_KEY).flatMap((row) => row.app_name ? [row.app_name] : []))] as T;
+    case 'get_echo_cancellation_problem':
+      return null as T;
     case 'get_recent_auto_learn_activity':
     case 'get_microphones':
     case 'get_recent_logs':

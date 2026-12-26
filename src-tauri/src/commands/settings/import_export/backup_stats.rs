@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
 use crate::data::db;
+use crate::data::db::CachedStatements as _;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BackupActivity {
@@ -77,6 +78,8 @@ struct CallReceipt {
 
 fn receipt_counted() -> bool { true }
 
+/// Callers must run `validate_totals` before they commit. It reads every
+/// retained row, so it runs once per batch instead of once per receipt.
 pub(crate) fn import_sync_receipt(conn: &Connection, table: &str, value: serde_json::Value) -> Result<usize> {
     let mut activity = BackupActivity {
         lifetime: Lifetime::default(), daily: vec![], contexts: vec![], hourly: vec![], providers: vec![],
@@ -95,9 +98,7 @@ pub(crate) fn import_sync_receipt(conn: &Connection, table: &str, value: serde_j
         }
         _ => anyhow::bail!("Unknown receipt type"),
     }
-    let conflicts = import_receipts(conn, &activity, &[])?;
-    validate_totals(conn)?;
-    Ok(conflicts)
+    import_receipts(conn, &activity, &[])
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -668,9 +669,9 @@ pub(crate) fn validate_totals(conn: &Connection) -> Result<()> {
 
 fn receipt_context(conn: &Connection, uuid: Option<&str>, contexts: &[super::ExportContext]) -> Result<(Option<i64>, Option<String>, bool)> {
     let Some(uuid) = uuid else { return Ok((None, None, false)); };
-    let id: Option<i64> = conn.query_row("SELECT id FROM contexts WHERE uuid = ?1", [uuid], |r| r.get(0)).optional()?;
+    let id: Option<i64> = conn.query_row_cached("SELECT id FROM contexts WHERE uuid = ?1", [uuid], |r| r.get(0)).optional()?;
     let id = match id { Some(id) => Some(id), None => super::backup_history::context_id(conn, uuid, contexts)? };
-    let local_uuid = id.map(|id| conn.query_row("SELECT uuid FROM contexts WHERE id = ?1", [id], |r| r.get(0))).transpose()?;
+    let local_uuid = id.map(|id| conn.query_row_cached("SELECT uuid FROM contexts WHERE id = ?1", [id], |r| r.get(0))).transpose()?;
     Ok((id, local_uuid, id.is_none()))
 }
 
@@ -702,7 +703,7 @@ pub(super) fn import_expired_transcription(conn: &Connection, row: &super::backu
 fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[super::ExportContext]) -> Result<usize> {
     let mut conflicts = 0;
     for receipt in &activity.transcription_receipts {
-        let pending: Option<String> = conn.query_row("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [&receipt.uuid], |r| r.get(0)).optional()?;
+        let pending: Option<String> = conn.query_row_cached("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [&receipt.uuid], |r| r.get(0)).optional()?;
         if pending.as_deref().is_some_and(|uuid| receipt.context_uuid.as_deref() != Some(uuid)) {
             conflicts += 1;
             continue;
@@ -715,50 +716,50 @@ fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[sup
             continue;
         }
         if let (Some(id), Some(local_uuid)) = (context_id, context_uuid.as_deref()) {
-            let pending: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p JOIN transcription_receipts r ON r.uuid=p.transcription_uuid WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND r.day=?3 AND r.hour=?4 AND r.words=?5 AND r.spoken_words IS ?6 AND r.duration_ms=?7)", params![receipt.uuid,receipt.context_uuid,receipt.day,receipt.hour,receipt.words,receipt.spoken_words,receipt.duration_ms], |r| r.get(0))?;
-            let pending_retained: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p JOIN transcriptions t ON t.uuid=p.transcription_uuid WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND t.activity_day=?3 AND t.activity_hour=?4 AND t.words=?5 AND t.spoken_words IS ?6 AND t.duration_ms=?7)", params![receipt.uuid,receipt.context_uuid,receipt.day,receipt.hour,receipt.words,receipt.spoken_words,receipt.duration_ms], |r| r.get(0))?;
-            let call_only: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND NOT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1) AND NOT EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1))", params![receipt.uuid,receipt.context_uuid], |r| r.get(0))?;
+            let pending: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p JOIN transcription_receipts r ON r.uuid=p.transcription_uuid WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND r.day=?3 AND r.hour=?4 AND r.words=?5 AND r.spoken_words IS ?6 AND r.duration_ms=?7)", params![receipt.uuid,receipt.context_uuid,receipt.day,receipt.hour,receipt.words,receipt.spoken_words,receipt.duration_ms], |r| r.get(0))?;
+            let pending_retained: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p JOIN transcriptions t ON t.uuid=p.transcription_uuid WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND t.activity_day=?3 AND t.activity_hour=?4 AND t.words=?5 AND t.spoken_words IS ?6 AND t.duration_ms=?7)", params![receipt.uuid,receipt.context_uuid,receipt.day,receipt.hour,receipt.words,receipt.spoken_words,receipt.duration_ms], |r| r.get(0))?;
+            let call_only: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND NOT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1) AND NOT EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1))", params![receipt.uuid,receipt.context_uuid], |r| r.get(0))?;
             if pending || pending_retained || call_only { crate::data::db::resolve_pending_context(conn, &receipt.uuid, id, local_uuid)?; }
         }
         let stored_context = context_uuid.as_deref().or(if unmatched { receipt.context_uuid.as_deref() } else { None });
-        let retained: Option<bool> = conn.query_row("SELECT words = ?2 AND spoken_words IS ?3 AND duration_ms = ?4 AND context_id IS ?5 AND activity_day = ?6 AND activity_hour = ?7 FROM transcriptions WHERE uuid = ?1", params![receipt.uuid, receipt.words, receipt.spoken_words, receipt.duration_ms, context_id, receipt.day, receipt.hour], |r| r.get(0)).optional()?;
+        let retained: Option<bool> = conn.query_row_cached("SELECT words = ?2 AND spoken_words IS ?3 AND duration_ms = ?4 AND context_id IS ?5 AND activity_day = ?6 AND activity_hour = ?7 FROM transcriptions WHERE uuid = ?1", params![receipt.uuid, receipt.words, receipt.spoken_words, receipt.duration_ms, context_id, receipt.day, receipt.hour], |r| r.get(0)).optional()?;
         if let Some(matches) = retained {
             conflicts += usize::from(!matches);
             if matches { super::backup_history::record_mapped_event(conn, &receipt.uuid, receipt.context_uuid.as_deref(), context_uuid.as_deref())?; }
             continue;
         }
-        let existing: Option<bool> = conn.query_row("SELECT day = ?2 AND hour = ?3 AND context_uuid IS ?4 AND words = ?5 AND spoken_words IS ?6 AND duration_ms = ?7 FROM transcription_receipts WHERE uuid = ?1", params![receipt.uuid, receipt.day, receipt.hour, stored_context, receipt.words, receipt.spoken_words, receipt.duration_ms], |r| r.get(0)).optional()?;
+        let existing: Option<bool> = conn.query_row_cached("SELECT day = ?2 AND hour = ?3 AND context_uuid IS ?4 AND words = ?5 AND spoken_words IS ?6 AND duration_ms = ?7 FROM transcription_receipts WHERE uuid = ?1", params![receipt.uuid, receipt.day, receipt.hour, stored_context, receipt.words, receipt.spoken_words, receipt.duration_ms], |r| r.get(0)).optional()?;
         if let Some(matches) = existing {
             conflicts += usize::from(!matches);
             if matches { super::backup_history::record_mapped_event(conn, &receipt.uuid, receipt.context_uuid.as_deref(), context_uuid.as_deref())?; }
             if matches && receipt.counted {
-                let (counted, hourly): (bool, bool) = conn.query_row("SELECT counted, NOT EXISTS(SELECT 1 FROM backup_held_hourly_receipts h WHERE h.uuid=transcription_receipts.uuid) FROM transcription_receipts WHERE uuid=?1", [&receipt.uuid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                let (counted, hourly): (bool, bool) = conn.query_row_cached("SELECT counted, NOT EXISTS(SELECT 1 FROM backup_held_hourly_receipts h WHERE h.uuid=transcription_receipts.uuid) FROM transcription_receipts WHERE uuid=?1", [&receipt.uuid], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 conflicts += usize::from(!counted || (receipt.hourly_counted && !hourly));
             }
             continue;
         }
-        let legacy: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM legacy_pruned_days WHERE day = ?1)", [&receipt.day], |r| r.get(0))?;
+        let legacy: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM legacy_pruned_days WHERE day = ?1)", [&receipt.day], |r| r.get(0))?;
         let counted = receipt.counted && !legacy;
         conflicts += usize::from(!counted);
         let legacy_hour = crate::data::db::has_legacy_hour(conn, &receipt.day, receipt.hour, context_id, context_uuid.as_deref())?;
         let hourly_counted = counted && receipt.hourly_counted && !legacy_hour;
         if counted && !hourly_counted { conflicts += 1; }
-        if !hourly_counted { conn.execute("INSERT OR IGNORE INTO backup_held_hourly_receipts(uuid) VALUES (?1)", [&receipt.uuid])?; }
-        conn.execute("INSERT INTO transcription_receipts(uuid, day, hour, context_uuid, words, spoken_words, duration_ms, counted) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![receipt.uuid, receipt.day, receipt.hour, stored_context, receipt.words, receipt.spoken_words, receipt.duration_ms, counted])?;
+        if !hourly_counted { conn.execute_cached("INSERT OR IGNORE INTO backup_held_hourly_receipts(uuid) VALUES (?1)", [&receipt.uuid])?; }
+        conn.execute_cached("INSERT INTO transcription_receipts(uuid, day, hour, context_uuid, words, spoken_words, duration_ms, counted) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![receipt.uuid, receipt.day, receipt.hour, stored_context, receipt.words, receipt.spoken_words, receipt.duration_ms, counted])?;
         super::backup_history::record_mapped_event(conn, &receipt.uuid, receipt.context_uuid.as_deref(), context_uuid.as_deref())?;
-        if unmatched { conn.execute("INSERT OR IGNORE INTO pending_transcription_contexts(transcription_uuid,context_uuid) VALUES (?1,?2)", params![receipt.uuid,stored_context])?; }
+        if unmatched { conn.execute_cached("INSERT OR IGNORE INTO pending_transcription_contexts(transcription_uuid,context_uuid) VALUES (?1,?2)", params![receipt.uuid,stored_context])?; }
         if !counted { continue; }
         let spoken = receipt.spoken_words.unwrap_or(receipt.words);
         let wpm_count = i64::from(receipt.duration_ms > 0 && spoken > 0);
         let wpm = if wpm_count > 0 { spoken as f64 * 60000.0 / receipt.duration_ms as f64 } else { 0.0 };
-        conn.execute("INSERT INTO transcription_daily_stats(day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?4) ON CONFLICT(day) DO UPDATE SET total_words=total_words+excluded.total_words, total_transcriptions=total_transcriptions+1, speaking_ms=speaking_ms+excluded.speaking_ms, wpm_sum=wpm_sum+excluded.wpm_sum, wpm_count=wpm_count+excluded.wpm_count, best_wpm=MAX(best_wpm,excluded.best_wpm)", params![receipt.day, receipt.words, receipt.duration_ms, wpm, wpm_count])?;
-        conn.execute("INSERT INTO transcription_context_daily_stats(day, context_uuid, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?5) ON CONFLICT(day, context_uuid) DO UPDATE SET total_words=total_words+excluded.total_words, total_transcriptions=total_transcriptions+1, speaking_ms=speaking_ms+excluded.speaking_ms, wpm_sum=wpm_sum+excluded.wpm_sum, wpm_count=wpm_count+excluded.wpm_count, best_wpm=MAX(best_wpm,excluded.best_wpm)", params![receipt.day, context_uuid.as_deref().unwrap_or("unscoped"), receipt.words, receipt.duration_ms, wpm, wpm_count])?;
-        if hourly_counted { conn.execute("INSERT INTO transcription_hourly_stats(day, hour, context_id, total_words) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(day, hour, context_id) DO UPDATE SET total_words=total_words+excluded.total_words", params![receipt.day, receipt.hour, context_id.unwrap_or(0), receipt.words])?; }
-        conn.execute("UPDATE lifetime_stats SET wpm_sum=wpm_sum+?1, wpm_count=wpm_count+?2 WHERE id=1", params![wpm, wpm_count])?;
+        conn.execute_cached("INSERT INTO transcription_daily_stats(day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?4) ON CONFLICT(day) DO UPDATE SET total_words=total_words+excluded.total_words, total_transcriptions=total_transcriptions+1, speaking_ms=speaking_ms+excluded.speaking_ms, wpm_sum=wpm_sum+excluded.wpm_sum, wpm_count=wpm_count+excluded.wpm_count, best_wpm=MAX(best_wpm,excluded.best_wpm)", params![receipt.day, receipt.words, receipt.duration_ms, wpm, wpm_count])?;
+        conn.execute_cached("INSERT INTO transcription_context_daily_stats(day, context_uuid, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?5) ON CONFLICT(day, context_uuid) DO UPDATE SET total_words=total_words+excluded.total_words, total_transcriptions=total_transcriptions+1, speaking_ms=speaking_ms+excluded.speaking_ms, wpm_sum=wpm_sum+excluded.wpm_sum, wpm_count=wpm_count+excluded.wpm_count, best_wpm=MAX(best_wpm,excluded.best_wpm)", params![receipt.day, context_uuid.as_deref().unwrap_or("unscoped"), receipt.words, receipt.duration_ms, wpm, wpm_count])?;
+        if hourly_counted { conn.execute_cached("INSERT INTO transcription_hourly_stats(day, hour, context_id, total_words) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(day, hour, context_id) DO UPDATE SET total_words=total_words+excluded.total_words", params![receipt.day, receipt.hour, context_id.unwrap_or(0), receipt.words])?; }
+        conn.execute_cached("UPDATE lifetime_stats SET wpm_sum=wpm_sum+?1, wpm_count=wpm_count+?2 WHERE id=1", params![wpm, wpm_count])?;
     }
     for receipt in &activity.call_receipts {
         if let Some(parent) = receipt.transcription_uuid.as_deref() {
-            let pending: Option<String> = conn.query_row("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [parent], |r| r.get(0)).optional()?;
+            let pending: Option<String> = conn.query_row_cached("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [parent], |r| r.get(0)).optional()?;
             if pending.as_deref().is_some_and(|uuid| receipt.context_uuid.as_deref() != Some(uuid)) {
                 conflicts += 1;
                 continue;
@@ -767,23 +768,23 @@ fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[sup
         let (context_id, context_uuid, unmatched) = receipt_context(conn, receipt.context_uuid.as_deref(), contexts)?;
         conflicts += usize::from(unmatched);
         if let Some(parent) = receipt.transcription_uuid.as_deref() {
-            let pending: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1)", [parent], |r| r.get(0))?;
-            let parent_context: Option<Option<String>> = conn.query_row("SELECT c.uuid FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE t.uuid=?1 UNION ALL SELECT context_uuid FROM transcription_receipts WHERE uuid=?1 LIMIT 1", [parent], |r| r.get(0)).optional()?;
+            let pending: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1)", [parent], |r| r.get(0))?;
+            let parent_context: Option<Option<String>> = conn.query_row_cached("SELECT c.uuid FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE t.uuid=?1 UNION ALL SELECT context_uuid FROM transcription_receipts WHERE uuid=?1 LIMIT 1", [parent], |r| r.get(0)).optional()?;
             if !pending && parent_context.as_ref().is_some_and(|parent_context| parent_context != &context_uuid || unmatched) {
                 conflicts += usize::from(!unmatched);
                 continue;
             }
-            let sibling_context: Option<Option<String>> = conn.query_row("SELECT context_uuid FROM call_receipts WHERE transcription_uuid=?1 LIMIT 1", [parent], |r| r.get(0)).optional()?;
+            let sibling_context: Option<Option<String>> = conn.query_row_cached("SELECT context_uuid FROM call_receipts WHERE transcription_uuid=?1 LIMIT 1", [parent], |r| r.get(0)).optional()?;
             if !pending && sibling_context.as_ref().is_some_and(|sibling| sibling != &context_uuid || unmatched) {
                 conflicts += usize::from(!unmatched);
                 continue;
             }
         }
         if let (Some(id), Some(local_uuid), Some(parent)) = (context_id, context_uuid.as_deref(), receipt.transcription_uuid.as_deref()) {
-            let pending: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND NOT EXISTS(SELECT 1 FROM api_calls WHERE uuid=?3) AND (NOT EXISTS(SELECT 1 FROM call_receipts WHERE uuid=?3) OR EXISTS(SELECT 1 FROM call_receipts r WHERE r.uuid=?3 AND r.transcription_uuid IS ?1 AND r.day=?4 AND r.model=?5 AND r.provider=?6 AND r.task=?7 AND r.audio_ms=?8 AND r.input_chars=?9 AND r.output_chars=?10)))", params![parent,receipt.context_uuid,receipt.uuid,receipt.day,receipt.model,receipt.provider,receipt.task,receipt.audio_ms,receipt.input_chars,receipt.output_chars], |r| r.get(0))?;
+            let pending: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=?1 AND p.context_uuid IS ?2 AND NOT EXISTS(SELECT 1 FROM api_calls WHERE uuid=?3) AND (NOT EXISTS(SELECT 1 FROM call_receipts WHERE uuid=?3) OR EXISTS(SELECT 1 FROM call_receipts r WHERE r.uuid=?3 AND r.transcription_uuid IS ?1 AND r.day=?4 AND r.model=?5 AND r.provider=?6 AND r.task=?7 AND r.audio_ms=?8 AND r.input_chars=?9 AND r.output_chars=?10)))", params![parent,receipt.context_uuid,receipt.uuid,receipt.day,receipt.model,receipt.provider,receipt.task,receipt.audio_ms,receipt.input_chars,receipt.output_chars], |r| r.get(0))?;
             if pending { crate::data::db::resolve_pending_context(conn, parent, id, local_uuid)?; }
         }
-        let retained: Option<bool> = conn.query_row("SELECT t.uuid IS ?2 AND a.model = ?3 AND a.provider = ?4 AND a.task = ?5 AND a.audio_ms = ?6 AND a.input_chars = ?7 AND a.output_chars = ?8 AND a.activity_day = ?9 AND t.context_id IS ?10 FROM api_calls a LEFT JOIN transcriptions t ON t.id = a.transcription_id WHERE a.uuid = ?1", params![receipt.uuid, receipt.transcription_uuid, receipt.model, receipt.provider, receipt.task, receipt.audio_ms, receipt.input_chars, receipt.output_chars, receipt.day, context_id], |r| r.get(0)).optional()?;
+        let retained: Option<bool> = conn.query_row_cached("SELECT t.uuid IS ?2 AND a.model = ?3 AND a.provider = ?4 AND a.task = ?5 AND a.audio_ms = ?6 AND a.input_chars = ?7 AND a.output_chars = ?8 AND a.activity_day = ?9 AND t.context_id IS ?10 FROM api_calls a LEFT JOIN transcriptions t ON t.id = a.transcription_id WHERE a.uuid = ?1", params![receipt.uuid, receipt.transcription_uuid, receipt.model, receipt.provider, receipt.task, receipt.audio_ms, receipt.input_chars, receipt.output_chars, receipt.day, context_id], |r| r.get(0)).optional()?;
         if let Some(matches) = retained {
             conflicts += usize::from(!matches);
             if matches { if let Some(parent) = receipt.transcription_uuid.as_deref() { super::backup_history::record_mapped_event(conn, parent, receipt.context_uuid.as_deref(), context_uuid.as_deref())?; } }
@@ -794,8 +795,8 @@ fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[sup
         let mut pending_to_insert = None;
         if unmatched {
             if let Some(parent) = receipt.transcription_uuid.as_deref() {
-                let parent_exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [parent], |r| r.get(0))?;
-                let pending_matches: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1 AND context_uuid IS ?2)", params![parent,receipt.context_uuid], |r| r.get(0))?;
+                let parent_exists: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [parent], |r| r.get(0))?;
+                let pending_matches: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1 AND context_uuid IS ?2)", params![parent,receipt.context_uuid], |r| r.get(0))?;
                 if pending_matches || !parent_exists { call.context_uuid = receipt.context_uuid.as_deref(); }
                 if !parent_exists && !pending_matches { pending_to_insert = Some(parent); }
             }
@@ -803,13 +804,13 @@ fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[sup
         match crate::data::db::insert_compacted_call(conn, &call)? {
             crate::data::db::ReceiptOutcome::Inserted => {
                 if let Some(parent) = receipt.transcription_uuid.as_deref() { super::backup_history::record_mapped_event(conn, parent, receipt.context_uuid.as_deref(), context_uuid.as_deref())?; }
-                if let Some(parent) = pending_to_insert { conn.execute("INSERT OR IGNORE INTO pending_transcription_contexts(transcription_uuid,context_uuid) VALUES (?1,?2)", params![parent,receipt.context_uuid])?; }
+                if let Some(parent) = pending_to_insert { conn.execute_cached("INSERT OR IGNORE INTO pending_transcription_contexts(transcription_uuid,context_uuid) VALUES (?1,?2)", params![parent,receipt.context_uuid])?; }
                 conflicts += usize::from(!call.counted);
             },
             crate::data::db::ReceiptOutcome::Conflict => conflicts += 1,
             crate::data::db::ReceiptOutcome::Existing => {
                 if let Some(parent) = receipt.transcription_uuid.as_deref() { super::backup_history::record_mapped_event(conn, parent, receipt.context_uuid.as_deref(), context_uuid.as_deref())?; }
-                let counted: bool = conn.query_row("SELECT counted FROM call_receipts WHERE uuid=?1", [&receipt.uuid], |r| r.get(0))?;
+                let counted: bool = conn.query_row_cached("SELECT counted FROM call_receipts WHERE uuid=?1", [&receipt.uuid], |r| r.get(0))?;
                 conflicts += usize::from(receipt.counted && !counted);
             }
         }

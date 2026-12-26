@@ -69,6 +69,8 @@ pub(super) async fn stop_and_capture_audio(
         raw_rms,
         termination,
         recovery_write_failed,
+        #[cfg(target_os = "linux")]
+        echo_outcome,
     } = match stop_result {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
@@ -87,6 +89,10 @@ pub(super) async fn stop_and_capture_audio(
             return Err(FailureCategory::Internal);
         }
     };
+    #[cfg(target_os = "linux")]
+    if let Some(outcome) = echo_outcome {
+        report_echo_outcome(app, outcome);
+    }
     match termination {
         audio::RecordingTermination::Complete => {}
         audio::RecordingTermination::StreamError => {
@@ -126,6 +132,26 @@ pub(super) async fn stop_and_capture_audio(
         recovery_write_failed,
         stream_error: termination == audio::RecordingTermination::StreamError,
     })
+}
+
+/// The Audio settings page keeps showing a problem. The notices appear only when
+/// it is new, so a missing tool does not interrupt every dictation.
+#[cfg(target_os = "linux")]
+fn report_echo_outcome(
+    app: &AppHandle,
+    outcome: Result<(), crate::media::pipewire_echo::EchoProblem>,
+) {
+    if !crate::media::pipewire_echo::record_outcome(outcome) {
+        return;
+    }
+    let message = outcome.err().map(|problem| problem.message());
+    app.emit("verenu:echo-cancellation-problem", message).ok();
+    if let Some(message) = message {
+        app.emit("verenu:model-notice", message).ok();
+        if !crate::is_dev_session() {
+            crate::system::notify::notify_echo_cancellation_problem(app, message);
+        }
+    }
 }
 
 pub(super) fn validate_captured_audio(
