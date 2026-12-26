@@ -122,9 +122,9 @@ pub async fn cleanup_with_alternate_and_evidence(
     let max_output_tokens = if intensity == "none" {
         alternate_transcript
             .map(|alternate| super::prompts::fusion_max_output_tokens(text, alternate))
-            .unwrap_or_else(|| cleanup_max_output_tokens(intensity, text))
+            .unwrap_or_else(|| cleanup_max_output_tokens(target.id_str(), intensity, text))
     } else {
-        cleanup_max_output_tokens(intensity, text)
+        cleanup_max_output_tokens(target.id_str(), intensity, text)
     };
     log::debug!(
         "cleanup: start gen={} provider={} model={} profile={} intensity={} input_chars={} prompt_chars={} max_output_tokens={} snippet_rule_lines={} app_context={} custom_template={}",

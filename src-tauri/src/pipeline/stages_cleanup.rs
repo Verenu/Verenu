@@ -35,18 +35,31 @@ fn cleanup_soft_timeout_error(provider: &str, model: &str, timeout_secs: u64) ->
     )
 }
 
-/// Seconds per attempt, and attempts per cloud model. A long merge of two
-/// transcripts cannot be written in the usual 3 seconds, and repeating it would
-/// time out again, so it gets one longer attempt instead of two short ones.
+/// Longest dictation, in bytes, whose cleaned reply a model writing 100 tokens
+/// a second can finish within one fast attempt. That is about 235 English words
+/// or 430 Chinese characters.
+const CLEANUP_FAST_ATTEMPT_MAX_BYTES: usize = 1300;
+
+/// Seconds per attempt, and attempts per cloud model. A long reply cannot be
+/// written in the usual 3 seconds, and repeating it would time out again, so it
+/// gets one longer attempt instead of two short ones. Light and Medium spend
+/// the same total time either way. Merges of two transcripts can take longer.
 fn cloud_attempt_budget(intensity: &str, primary: &str, alternate: Option<&str>) -> (u64, u8) {
-    let extra_secs = match alternate {
-        Some(alternate) if intensity == "none" => {
-            u64::from(prompts::fusion_max_output_tokens(primary, alternate) / 512)
+    let fast = (CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS, CLEANUP_FAST_ATTEMPTS);
+    match (intensity, alternate) {
+        ("none", Some(alternate)) => {
+            match u64::from(prompts::fusion_max_output_tokens(primary, alternate) / 512) {
+                0 => fast,
+                extra_secs => (CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS + extra_secs, 1),
+            }
         }
-        _ => 0,
-    };
-    let attempts = if extra_secs > 0 { 1 } else { CLEANUP_FAST_ATTEMPTS };
-    (CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS + extra_secs, attempts)
+        ("none" | "high", _) => fast,
+        _ if primary.len() > CLEANUP_FAST_ATTEMPT_MAX_BYTES => (
+            CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS * u64::from(CLEANUP_FAST_ATTEMPTS),
+            1,
+        ),
+        _ => fast,
+    }
 }
 
 #[cfg(test)]
@@ -62,8 +75,21 @@ mod attempt_budget_tests {
         assert_eq!(budget("none", 100), (3, 2));
         assert_eq!(budget("none", 400), (6, 1));
         assert_eq!(budget("none", 5000), (11, 1));
-        assert_eq!(budget("medium", 1000), (3, 2));
+        assert_eq!(budget("high", 1000), (3, 2));
         assert_eq!(cloud_attempt_budget("none", &words(1000), None), (3, 2));
+    }
+
+    #[test]
+    fn long_cleanup_trades_the_retry_for_one_attempt_of_the_same_total_time() {
+        for intensity in ["light", "medium"] {
+            for (unit, longest_fast) in [("word ", 260), ("会", 433)] {
+                let budget = |count| cloud_attempt_budget(intensity, &unit.repeat(count), None);
+                assert_eq!(budget(1), (3, 2));
+                assert_eq!(budget(longest_fast), (3, 2));
+                assert_eq!(budget(longest_fast + 1), (6, 1));
+                assert_eq!(budget(20_000), (6, 1));
+            }
+        }
     }
 }
 
@@ -105,9 +131,9 @@ async fn run_local_cleanup_request(
     let max_output_tokens = if intensity == "none" {
         alternate_transcript
             .map(|alternate| prompts::fusion_max_output_tokens(expanded, alternate))
-            .unwrap_or_else(|| prompts::cleanup_max_output_tokens(intensity, expanded))
+            .unwrap_or_else(|| prompts::cleanup_max_output_tokens(store::LOCAL, intensity, expanded))
     } else {
-        prompts::cleanup_max_output_tokens(intensity, expanded)
+        prompts::cleanup_max_output_tokens(store::LOCAL, intensity, expanded)
     };
     let manager = app
         .state::<crate::local_llm::LocalLlmManager>()
