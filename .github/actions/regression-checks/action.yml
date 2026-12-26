@@ -19,6 +19,9 @@ inputs:
   fast-suites:
     description: Comma-separated OnePyFone suites; empty runs the full fast profile
     default: ''
+  session-backend:
+    description: Artifact with a prebuilt dev-session backend; empty compiles it here
+    default: ''
 runs:
   using: composite
   steps:
@@ -33,22 +36,32 @@ runs:
         node-version: 24
         cache: npm
     - uses: dtolnay/rust-toolchain@stable
+      if: inputs.session-backend == ''
     - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      if: inputs.session-backend == ''
       with:
         workspaces: src-tauri
         save-if: ${{ github.event_name != 'pull_request' }}
     - name: Install Linux build and fixture tools
       shell: bash
+      env:
+        SESSION_BACKEND: ${{ inputs.session-backend }}
       run: |
+        packages=(espeak-ng ffmpeg xvfb xauth dbus-x11 gnome-keyring lua5.4)
+        if [ -n "${SESSION_BACKEND:-}" ]; then
+          # A prebuilt backend needs shared libraries, not headers.
+          packages+=(libwebkit2gtk-4.1-0 librsvg2-2 libxdo3 libayatana-appindicator3-1 libasound2t64)
+        else
+          packages+=(libwebkit2gtk-4.1-dev librsvg2-dev patchelf libxdo-dev libssl-dev
+            libayatana-appindicator3-dev libasound2-dev)
+        fi
         # A slow Azure archive route can dominate the entire gate.
         sudo sed -i \
           -e 's|mirror+file:/etc/apt/apt-mirrors\.txt|https://archive.ubuntu.com/ubuntu|g' \
           -e 's|http://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' \
           /etc/apt/sources.list.d/ubuntu.sources
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf \
-          libxdo-dev libssl-dev libayatana-appindicator3-dev libasound2-dev \
-          espeak-ng ffmpeg xvfb xauth dbus-x11 gnome-keyring lua5.4
+        sudo apt-get install -y --no-install-recommends "${packages[@]}"
     - name: Install dependencies
       shell: bash
       run: npm ci
@@ -60,8 +73,20 @@ runs:
       if: (inputs.profile == 'all' || inputs.profile == 'fast') && (inputs.fast-suites == '' || contains(format(',{0},', inputs.fast-suites), ',contract,'))
       shell: bash
       run: cargo test --manifest-path src-tauri/Cargo.toml prompt_regression_fixtures_hold --no-run
+    - name: Download the prebuilt session backend
+      if: inputs.session-backend != ''
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.session-backend }}
+        path: ${{ runner.temp }}/session-backend
+    - name: Use the prebuilt session backend
+      if: inputs.session-backend != ''
+      shell: bash
+      run: |
+        chmod +x "$RUNNER_TEMP/session-backend/verenu"
+        echo "VERENU_DEV_PREBUILT_BINARY=$RUNNER_TEMP/session-backend/verenu" >> "$GITHUB_ENV"
     - name: Compile Rust session backend
-      if: inputs.profile == 'all' || inputs.profile == 'owned'
+      if: (inputs.profile == 'all' || inputs.profile == 'owned') && inputs.session-backend == ''
       shell: bash
       run: cargo build --manifest-path src-tauri/Cargo.toml --features dev-session
     - name: Run selected deterministic regression suites
