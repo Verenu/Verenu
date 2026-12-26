@@ -65,7 +65,7 @@ test('Home refreshes imported history and totals when sync completes', async ({ 
   expect(manifest.syntheticSeed, 'Use disposable public fixture data').toBe(true);
   await page.locator('[data-debug-id="nav.home"]').click();
   const before = await session.invoke('get_stats');
-  await expect(page.locator('.stat-card .stat-num').first()).toHaveText(String(before.total_words));
+  await expect(page.locator('.stat-line').first()).toHaveAttribute('title', `${before.total_words.toLocaleString('en-US')} words in total`);
   const text = `Synthetic synced history ${randomUUID()}`;
   const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE;');
@@ -84,7 +84,7 @@ test('Home refreshes imported history and totals when sync completes', async ({ 
       await emit('verenu:sync-status', { state: 'synced' });
     });
     await expect(page.getByText(text, { exact: true })).toBeVisible();
-    await expect(page.locator('.stat-card .stat-num').first()).toHaveText(String(before.total_words + 3));
+    await expect(page.locator('.stat-line').first()).toHaveAttribute('title', `${(before.total_words + 3).toLocaleString('en-US')} words in total`);
   } finally {
     if (!row) db.exec('ROLLBACK;');
     else {

@@ -62,16 +62,9 @@ const historyMockWrap = function () {
     await page.locator('.day-row').first().waitFor({ state: 'visible', timeout: 12_000 });
     await page.waitForTimeout(3000);
 
-    await page.getByRole('button', { name: 'Search history' }).click();
     const search = page.locator('input[aria-label="Search history"]');
     await search.waitFor({ state: 'visible', timeout: 5_000 });
-    const ensureSearchInput = async () => {
-      if (!(await search.isVisible().catch(() => false))) {
-        await page.getByRole('button', { name: 'Search history' }).click();
-      }
-      await search.waitFor({ state: 'visible', timeout: 5_000 });
-      await search.focus();
-    };
+    await search.focus();
 
     const dayRows = page.locator('.day-row');
     const visibleCleanTexts = async () => {
@@ -120,7 +113,7 @@ const historyMockWrap = function () {
       errors.push(`app filter wrong: ${JSON.stringify(byApp)}`);
     }
 
-    await ensureSearchInput();
+    await search.focus();
     await page.keyboard.type('zzzz nothing matches');
     await page.waitForTimeout(500);
     const noMatch = await page.locator('.empty-state .empty-h').innerText();
@@ -133,13 +126,20 @@ const historyMockWrap = function () {
     await page.waitForTimeout(500);
     if ((await page.locator('.day-row').count()) !== 6) errors.push('resetting to All apps must restore all rows');
     if ((await page.locator('.empty-state').count()) !== 0) errors.push('empty state must disappear after resetting to All apps');
-    const metaFirst = await page.locator('.day-meta-left').first().innerText();
-    if (!/Outlook/.test(metaFirst) || !/\d+s/.test(metaFirst)) errors.push(`row meta wrong: "${metaFirst}"`);
-    const metaNoApp = await page.locator('.day-row:has-text("Draft a response to the vendor") .day-meta-left').innerText();
-    if (metaNoApp !== '5s') errors.push(`no-app row meta wrong: "${metaNoApp}"`);
+    const details = async (row) => {
+      await row.hover();
+      await row.getByRole('button', { name: 'More actions' }).click();
+      const note = await page.locator('.menu-note').innerText();
+      await page.keyboard.press('Escape');
+      return note;
+    };
+    const metaFirst = await details(dayRows.first());
+    if (!/Outlook/.test(metaFirst) || !/\d+s/.test(metaFirst)) errors.push(`row details wrong: "${metaFirst}"`);
+    const metaNoApp = await details(page.locator('.day-row:has-text("Draft a response to the vendor")'));
+    if (!/^5s, 6 words$/.test(metaNoApp)) errors.push(`no-app row details wrong: "${metaNoApp}"`);
 
-    await ensureSearchInput();
-    await page.keyboard.type('accounting');
+    await search.focus();
+    await page.keyboard.type('nothing has this');
     await page.waitForTimeout(500);
     await page.getByRole('button', { name: 'Clear filters' }).click();
     await page.waitForTimeout(500);
