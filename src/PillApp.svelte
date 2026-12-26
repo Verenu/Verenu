@@ -4,8 +4,9 @@
   import { createListenerScope } from './lib/listenerScope';
   import AgentAccessibilityDump from './lib/components/AgentAccessibilityDump.svelte';
   import { describeAudioStatus } from './lib/pill/audioStatus';
+  import { createClickAreaReporter } from './lib/pill/clickArea';
   import { createPillController, isListening, type PillView } from './lib/pill/controller';
-  import { createPillEngine, type PillRest } from './lib/pill/engine';
+  import { createPillEngine } from './lib/pill/engine';
   import { BUTTONS, type ButtonName } from './lib/pill/layout';
 
   /** The working glyphs are named for this many dictations, then they speak for themselves. */
@@ -60,22 +61,7 @@
     let mounted = true;
     let shown: PillView['state'] = 'idle';
 
-    // The native side takes clicks only inside this rectangle. Replies carry the
-    // state they belong to, so a late one cannot open the next dictation's pill.
-    let inputs = Promise.resolve();
-    let newest = 0;
-    let sent = '';
-    function report(rest: PillRest) {
-      const ticket = ++newest;
-      const expectedState = controller.backendState;
-      const key = JSON.stringify([rest.rect, rest.interactive, expectedState]);
-      if (key === sent) return;
-      sent = key;
-      inputs = inputs.then(async () => {
-        if (rest.interactive) await invoke('set_pill_hit_rect', rest.rect);
-        if (ticket === newest) await invoke('set_pill_interactive', { interactive: rest.interactive, expectedState });
-      }).catch(() => { sent = ''; });
-    }
+    const report = createClickAreaReporter(invoke, () => controller.backendState);
 
     const engine = createPillEngine(
       { stage, pill, ink, inner, words, buttons, tones },
