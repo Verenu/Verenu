@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { MOTION_MS, motionMs } from '../../motion';
@@ -35,10 +35,13 @@
 
   const id = $props.id();
   let hit = $state<HTMLButtonElement | null>(null);
+  let focusTimer: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => clearTimeout(focusTimer));
 
   /** A button that does its job often disappears. Put the keyboard back on the row instead of at the top of the window. */
   function keepFocus() {
-    setTimeout(() => {
+    clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
       if (!document.activeElement || document.activeElement === document.body) hit?.focus({ preventScroll: true });
     }, 60);
   }
