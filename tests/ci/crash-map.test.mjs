@@ -19,7 +19,7 @@ function sourceAt(map, chunk, line, column) {
     at[2] += steps[i + 2];
     at[3] += steps[i + 3];
     if (at[0] > line - 1 || (at[0] === line - 1 && at[1] > column - 1)) break;
-    found = { file: map.files[at[2]], line: at[3] };
+    found = at[0] === line - 1 ? { file: map.files[at[2]], line: at[3] } : null;
   }
   return found;
 }
@@ -31,6 +31,14 @@ test('paths outside src are not kept in the crash map', () => {
   assert.deepEqual(map.files, ['', 'src/lib/e.ts']);
   assert.equal(sourceAt(map, 'x.js', 1, 2).file, '');
   assert.deepEqual(sourceAt(map, 'x.js', 1, 5), { file: 'src/lib/e.ts', line: 1 });
+});
+
+test('each built line keeps its own mapping', () => {
+  // The same source line on built lines 1 and 3, and nothing on line 2.
+  const map = buildCrashMap([['assets/x.js', { sources: ['src/lib/e.ts'], mappings: 'AAAA;;AAAA' }]]);
+  assert.deepEqual(sourceAt(map, 'x.js', 1, 1), { file: 'src/lib/e.ts', line: 1 });
+  assert.equal(sourceAt(map, 'x.js', 2, 1), null);
+  assert.deepEqual(sourceAt(map, 'x.js', 3, 1), { file: 'src/lib/e.ts', line: 1 });
 });
 
 test('the built interface ships a crash map that finds real source lines, and no source maps', async () => {

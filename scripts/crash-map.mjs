@@ -30,7 +30,7 @@ export function buildCrashMap(maps) {
         let file = files.indexOf(path);
         if (file === -1) file = files.push(path) - 1;
         const source = file ? segment[2] + 1 : 0;
-        if (steps.length && file === last.file && source === last.source) continue;
+        if (steps.length && line === last.line && file === last.file && source === last.source) continue;
         const column = segment[0];
         steps.push(line - last.line, line === last.line ? column - last.column : column, file - last.file, source - last.source);
         Object.assign(last, { line, column, file, source });

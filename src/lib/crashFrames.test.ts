@@ -18,6 +18,12 @@ describe('crashFrames', () => {
     ]);
   });
 
+  it('ignores a position written in the message', () => {
+    const error = new Error('see http://tauri.localhost/assets/other-b2.js:9:9\nand http://tauri.localhost/assets/other-b2.js:8:8');
+    error.stack = `Error: ${error.message}\n    at http://tauri.localhost/assets/App-a1.js:1:20`;
+    expect(crashFrames(error)).toEqual([{ chunk: 'App-a1.js', line: 1, column: 20 }]);
+  });
+
   it('reads WebKit frames', () => {
     expect(crashFrames(thrown('saveKey@tauri://localhost/assets/App-a1.js:12:34\n[native code]')))
       .toEqual([{ chunk: 'App-a1.js', line: 12, column: 34 }]);

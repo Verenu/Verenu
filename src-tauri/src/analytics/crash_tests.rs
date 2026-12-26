@@ -268,6 +268,9 @@ fn an_interface_crash_sends_only_the_file_and_line_from_the_map() {
         (vec![position("App-a1.js", 1, 3)], "outside_repo", 0),
         (vec![position("App-a1.js", 1, 25)], "outside_repo", 0),
         (vec![position("sample person DICTATED_WORDS", 1, 11)], "unknown", 0),
+        // Line 2, and line 3 before its first mapping, have no source of their own.
+        (vec![position("App-a1.js", 2, 1)], "unknown", 0),
+        (vec![position("App-a1.js", 3, 4)], "unknown", 0),
         (vec![position("App-a1.js", 0, 0)], "unknown", 0),
         (vec![], "unknown", 0),
     ];

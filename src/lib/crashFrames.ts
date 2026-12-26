@@ -13,7 +13,8 @@ const MAX_FRAMES = 32;
  * function names in a stack are not kept. `event` covers errors without a stack.
  */
 export function crashFrames(cause: unknown, event?: Pick<ErrorEvent, 'filename' | 'lineno' | 'colno'>): BundlePosition[] {
-  const stack = cause instanceof Error && typeof cause.stack === 'string' ? cause.stack : '';
+  // Chromium puts the message at the top of the stack, and it could hold something that looks like a frame.
+  const stack = cause instanceof Error && typeof cause.stack === 'string' ? cause.stack.replace(`: ${cause.message}`, '') : '';
   const read = (text: string) =>
     [...text.matchAll(POSITION)].slice(0, MAX_FRAMES).map(([, chunk, line, column]) => ({
       chunk,

@@ -112,7 +112,8 @@ impl CrashMap {
             if (line, column) > target {
                 break;
             }
-            found = Some((file, source));
+            // A built line without a mapping of its own has no known source.
+            found = (line == target.0).then_some((file, source));
         }
         let (file, source) = found?;
         Some((self.files.get(usize::try_from(file).ok()?)?, u32::try_from(source).ok()?))
