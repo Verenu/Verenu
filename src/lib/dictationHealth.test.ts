@@ -71,6 +71,6 @@ describe('dictation problems', () => {
 
   it('keeps cleanup trouble a warning, because dictation still works', () => {
     const [problem] = dictationProblems({ ...groq, cleanupModel: 'openai/gpt-6-luna' });
-    expect(problem).toMatchObject({ level: 'warning', title: 'Cleanup needs a key for OpenAI' });
+    expect(problem).toMatchObject({ level: 'warning', title: 'OpenAI is not connected, so cleanup is off' });
   });
 });
