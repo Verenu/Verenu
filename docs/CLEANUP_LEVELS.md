@@ -16,7 +16,7 @@ Use **Off** when you need the raw model output. **Light** is useful when wording
 ## Changing it
 
 - **During setup**: choose the default cleanup level in the first-run setup.
-- **Later**: change the global setting in **Settings -> General**.
+- **Later**: change the global setting on the **Style** page. **Settings -> Text** turns cleanup on or off.
 - **Per app or website**: configure a Context with its own cleanup intensity. See [Contexts](CONTEXTS.md).
 
 ## Next step

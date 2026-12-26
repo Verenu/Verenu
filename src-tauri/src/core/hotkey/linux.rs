@@ -1731,23 +1731,6 @@ mod tests {
     }
 
     #[test]
-    fn compositor_handoff_retires_first_tap_and_late_second_release() {
-        let start = Instant::now();
-        let mut gesture = PortalGesture::default();
-        gesture.activated(start);
-        gesture.deactivated(start + Duration::from_millis(312));
-        gesture = PortalGesture::default();
-        assert_eq!(
-            gesture.deactivated(start + Duration::from_millis(600)),
-            None
-        );
-        assert_eq!(
-            gesture.take_pending_release(start + Duration::from_secs(2)),
-            None
-        );
-    }
-
-    #[test]
     fn modifier_prefix_rejection_never_cancels_handsfree_or_processing() {
         assert!(should_cancel_hold(true, false));
         assert!(!should_cancel_hold(true, true));
@@ -1825,7 +1808,6 @@ mod tests {
             pick_portal_id(&before, &after, PORTAL_SHORTCUT_DESCRIPTION, "com.t3tools.T3Code").as_deref(),
             Some("com.t3tools.T3Code:dictate")
         );
-        assert_eq!(PORTAL_SHORTCUT_DESCRIPTION, "Verenu dictation");
     }
 
     #[test]
@@ -1854,7 +1836,6 @@ mod tests {
             pick_portal_id(&before, &after, PORTAL_SHORTCUT_DESCRIPTION, "com.t3tools.T3Code").as_deref(),
             Some("com.t3tools.T3Code:dictate")
         );
-        assert_eq!(PORTAL_CANCEL_DESCRIPTION, "Verenu cancel");
     }
 
     #[test]

@@ -25,6 +25,7 @@ pub(crate) async fn scope<F: Future>(collector: Option<Collector>, stage: &str, 
 
 pub(crate) fn record(input: Option<u64>, output: Option<u64>) {
     if input.is_none() && output.is_none() { return; }
+    super::cleanup_capture::usage(input, output);
     let _ = CURRENT.try_with(|(collector, stage, provider, model)| {
         if let Ok(mut entries) = collector.lock() {
             entries.push(Usage { stage: stage.clone(), provider: provider.clone(), model: model.clone(), input, output });

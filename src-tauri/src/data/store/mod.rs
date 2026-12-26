@@ -583,6 +583,10 @@ pub const ANDROID_PILL_HIDE_OFFLINE: &str = "android_pill_hide_offline";
 pub const FORCE_SETUP_ON_LAUNCH: &str = "force_setup_on_launch";
 pub const RUIN_ACCESSIBILITY: &str = "ruin_accessibility";
 pub const DEV_MODE_ON_STARTUP: &str = "dev_mode_on_startup";
+/// Keeps a full local record of every dictation. Off by default. Never synced or backed up.
+pub const DICTATION_ARCHIVE_ENABLED: &str = "dictation_archive_enabled";
+/// Also keeps the recording. Off by default, and does nothing without the archive.
+pub const DICTATION_ARCHIVE_AUDIO_ENABLED: &str = "dictation_archive_audio_enabled";
 pub const ADVANCED_MODEL_UI: &str = "advanced_model_ui";
 pub const CLEANUP_PROMPT_OVERRIDE: &str = "cleanup_prompt_override";
 pub const STYLE_PROMPT_INSTRUCTIONS: &str = "style_prompt_instructions";

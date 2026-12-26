@@ -97,14 +97,6 @@ const historyMockWrap = function () {
       errors.push(`hovered history row did not settle: ${JSON.stringify(hoverSamples)}`);
     }
 
-    if (false) {
-    const metaFirst = await page.locator('.day-meta-left').first().innerText();
-    if (!/Outlook · \d+s/.test(metaFirst)) errors.push(`row meta wrong: "${metaFirst}"`);
-    const metaNoApp = await page.locator('.day-row:has-text("Draft a response to the vendor") .day-meta-left').innerText();
-    if (metaNoApp !== '5s') errors.push(`no-app row meta wrong: "${metaNoApp}"`);
-    if ((await page.locator('.day-row').count()) !== 6) errors.push('all history rows should render unfiltered');
-    }
-
     await page.keyboard.type('quarterly');
     await page.waitForTimeout(500);
     const searched = await visibleCleanTexts();

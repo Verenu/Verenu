@@ -861,6 +861,10 @@ pub fn run() {
             commands::get_recent,
             commands::get_dictation_log,
             commands::delete_history_entry,
+            commands::get_dictation_archive_status,
+            commands::import_history_to_dictation_archive,
+            commands::export_dictation_archive,
+            commands::delete_dictation_archive,
             commands::get_history_apps,
             commands::get_stats,
             commands::get_insights,
@@ -1008,7 +1012,14 @@ pub fn run() {
             commands::android_insert_text_result,
             commands::android_on_permission_revoked,
         ])
-        .build(tauri::generate_context!())
+        .build({
+            #[allow(unused_mut)]
+            let mut context = tauri::generate_context!();
+            #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
+            dev_session::apply_config(context.config_mut())
+                .expect("failed to apply dev session config");
+            context
+        })
         .expect("error building Verenu")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]

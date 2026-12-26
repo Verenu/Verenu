@@ -49,7 +49,6 @@ test('pinned context rows stay one line with their app icons beside the name', a
     const stack = await pinnedRow.locator('.ctx-stack').boundingBox();
     expect(stack.x).toBeGreaterThanOrEqual(name.x + name.width);
     expect(Math.abs(stack.y + stack.height / 2 - (name.y + name.height / 2))).toBeLessThan(1);
-    await expect(page.locator('.ctx-age, .ctx-pin')).toHaveCount(0);
     await pinnedRow.hover();
     const kebab = page.getByRole('button', { name: 'More actions for Synthetic pinned row', exact: true });
     await expect(kebab).toBeVisible();

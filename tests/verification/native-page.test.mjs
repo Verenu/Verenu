@@ -40,3 +40,20 @@ test('native refresh waits for a new document before allowing follow-up IPC', as
   assert.deepEqual(ready, snapshots[2]);
   assert.equal(reads, 3);
 });
+
+test('a refresh survives one lost probe reply but still reports other failures', async () => {
+  const ready = { readyState: 'complete', app: true, bridge: true, markerPresent: false };
+  const lost = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+  const browserWith = replies => ({ execute: async (_script, timeout) => {
+    const reply = replies.shift();
+    if (reply instanceof Error) throw reply;
+    return { ...reply, timeout };
+  } });
+  const options = { navigationMarker: '__before_refresh', sleep: async () => {} };
+
+  assert.equal((await waitForNativePage(browserWith([lost, ready]), { ...options, lostProbeMs: 2000 })).timeout, 2000);
+  await assert.rejects(waitForNativePage(browserWith([lost, ready]), options), error => error === lost);
+  const failure = new Error('driver failed');
+  await assert.rejects(waitForNativePage(browserWith([failure, ready]), { ...options, lostProbeMs: 2000 }), error => error === failure);
+  await assert.rejects(waitForNativePage({ execute: async () => { throw lost; } }, { ...options, deadlineMs: 5, lostProbeMs: 1 }), /did not finish navigation/);
+});

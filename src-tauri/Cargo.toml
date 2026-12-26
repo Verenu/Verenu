@@ -151,6 +151,15 @@ webkit2gtk = "2.0.2"
 [dev-dependencies]
 url = "2"
 
+# Full debug info made each compile of this crate need more memory and disk.
+# Line tables keep file and line numbers in panics and backtraces. To inspect
+# variables in a debugger, build with CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 opt-level  = "s"
 lto        = true
