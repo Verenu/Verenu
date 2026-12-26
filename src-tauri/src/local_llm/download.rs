@@ -131,7 +131,7 @@ async fn negotiate_total_bytes(
     let _consent = crate::legal_consent::network_permit().await?;
     let mut total = 0u64;
     for artifact in manifest.artifacts {
-        crate::legal_consent::require_consent()?;
+        crate::legal_consent::require_network()?;
         let url = format!(
             "https://huggingface.co/{}/resolve/main/{}",
             manifest.repo_id, artifact.filename
@@ -144,7 +144,7 @@ async fn negotiate_total_bytes(
             .get(&url)
             .header(reqwest::header::RANGE, format!("bytes={partial}-"))
             .send();
-        let response = crate::legal_consent::while_consented(request).await??;
+        let response = crate::legal_consent::while_network_allowed(request).await??;
         match response.status() {
             reqwest::StatusCode::PARTIAL_CONTENT => {
                 if let Some(len) = response.content_length() {
@@ -204,7 +204,7 @@ async fn download_one_artifact(
     } else {
         download_client().get(&url).send()
     };
-    let probe = crate::legal_consent::while_consented(request).await??;
+    let probe = crate::legal_consent::while_network_allowed(request).await??;
 
     let resumed = probe.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     let already_complete = probe.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE;
@@ -241,7 +241,7 @@ async fn download_one_artifact(
         .expect("response exists when artifact is not already complete");
 
     while let Some(chunk) = crate::legal_consent::while_local_download(response.chunk()).await?? {
-        crate::legal_consent::require_consent()?;
+        crate::legal_consent::require_network()?;
         ensure_not_cancelled(cancel)?;
         file.write_all(&chunk).await?;
         *aggregate_downloaded = aggregate_downloaded.saturating_add(chunk.len() as u64);
