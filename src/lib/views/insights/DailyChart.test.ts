@@ -4,7 +4,7 @@ import DailyChart from './DailyChart.svelte';
 import type { GithubSnapshot } from './github';
 
 describe('GitHub chart legend', () => {
-  it.each(['contributions', 'public_commits'] as const)('keeps the %s comparison without a scale popover', (source) => {
+  it.each(['contributions', 'public_commits'] as const)('keeps the %s comparison and scale note', (source) => {
     const github: GithubSnapshot = {
       source, username: 'fixture-user', fetched_at: 1,
       start_day: '2026-10-01', end_day: '2026-10-01', utc_offset: 0,
@@ -18,8 +18,6 @@ describe('GitHub chart legend', () => {
     });
     expect(body).toContain(source === 'contributions' ? 'Contributions' : 'Public commits');
     expect(body).toContain('Bars use independent scales to compare trends.');
-    expect(body).not.toContain('Chart scale details');
-    expect(body).not.toContain('<details');
   });
 
   it('pairs word and known GitHub bars on short ranges and keeps lines on longer ranges', () => {

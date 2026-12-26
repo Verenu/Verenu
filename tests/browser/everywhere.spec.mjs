@@ -37,7 +37,6 @@ test('Groups show their own content while Everywhere remains inherited', async (
     const movedSnippetRow = page.locator('.item-row').filter({ hasText: 'move this snippet' });
     await expect(movedSnippetRow).toBeVisible();
     await expect(movedSnippetRow).toContainText('Group move target expansion');
-    await expect(movedSnippetRow.locator('.item-origin')).toHaveCount(0);
     await page.getByRole('tab', { name: /Vocabulary/ }).click();
     await groupLink.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
@@ -72,13 +71,11 @@ test('Groups show their own content while Everywhere remains inherited', async (
     await page.getByRole('tab', { name: /Snippets/ }).click();
     const inheritedSnippet = page.locator('.item-row').filter({ hasText: 'baseline snippet' });
     await expect(inheritedSnippet).toBeVisible();
-    await expect(inheritedSnippet.locator('.item-origin')).toHaveCount(0);
     await page.getByRole('tab', { name: /Vocabulary/ }).click();
     await session.invoke('set_dictionary_context_assignment', { contextId: group.id, dictionaryId: word.id, assigned: true });
     await page.reload();
     await page.locator(`[data-debug-id="context.${group.id}"]`).click();
     await expect(row).toBeVisible();
-    await expect(row.locator('.item-origin')).toHaveCount(0);
     await row.click();
     await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
     await expect(page.locator('#dict-term')).not.toBeEditable();

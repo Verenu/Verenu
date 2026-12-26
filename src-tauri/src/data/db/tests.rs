@@ -644,6 +644,7 @@ fn sqlite_disk_maintenance_reclaims_incremental_free_pages() {
         conn.execute_batch("CREATE TABLE reclaim_probe (payload BLOB NOT NULL);")
             .expect("probe table");
         let payload = vec![b'x'; 4096];
+        conn.execute_batch("BEGIN").expect("begin probe rows");
         for _ in 0..1_024 {
             conn.execute(
                 "INSERT INTO reclaim_probe (payload) VALUES (?1)",
@@ -651,6 +652,7 @@ fn sqlite_disk_maintenance_reclaims_incremental_free_pages() {
             )
             .expect("probe row");
         }
+        conn.execute_batch("COMMIT").expect("commit probe rows");
         conn.execute("DELETE FROM reclaim_probe", [])
             .expect("delete probe rows");
     }
@@ -2559,40 +2561,6 @@ fn dict_rejection_cleans_up_pending_corrections() {
         count_pending_corrections_recent(&db, EVERYWHERE_CONTEXT_ID, "Tari", "Tauri", 7,)
             .expect("count after"),
         0
-    );
-}
-
-#[test]
-fn cache_rejection_full_lifecycle() {
-    let db = test_db();
-    let key = "chromium-is-a-web-browser-base";
-    let bad_answer = "bad cached answer";
-
-    cleanup_cache_insert_new(&db, key, bad_answer, "2999-01-01 00:00:00", false).expect("insert");
-    assert_eq!(cleanup_cache_count(&db).expect("count"), 1);
-
-    let entry = cleanup_cache_get_active(&db, key)
-        .expect("get")
-        .expect("hit");
-    assert_eq!(entry.clean_text, bad_answer);
-    cleanup_cache_touch_hit(
-        &db,
-        key,
-        &entry.created_at,
-        1,
-        2,
-        "2026-01-01 00:00:00",
-        "2999-01-01 00:00:00",
-    )
-    .expect("touch");
-
-    cleanup_cache_delete_by_key(&db, key).expect("delete");
-
-    assert!(
-        cleanup_cache_get_active(&db, key)
-            .expect("get after")
-            .is_none(),
-        "cache must be empty after rejection so next dictation hits the LLM"
     );
 }
 

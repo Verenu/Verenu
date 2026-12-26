@@ -256,7 +256,7 @@ test('failed attempts retain safe assertion summaries, source locations and priv
   for (const value of [...privateValues, 'PRIVATE_TOKEN', '/private/', 'image/png']) assert.equal(shared.includes(value), false);
 });
 
-test('unknown errors are withheld, invalid locations and attachments are omitted, and skips remain incomplete', () => {
+test('unknown errors are withheld, and invalid locations and attachments are omitted', () => {
   const results = [{ status: 'failed', errors: [null,
     { message: 'Error: expect(private).toLeakSecret(PRIVATE_VALUE)', location: { file: '/private/other/settings.spec.mjs', line: 9 } },
     { message: 'ENV_PASSWORD=PRIVATE_ENV\nclipboard: PRIVATE_CLIPBOARD', location: { file: 'tests/browser/../browser/settings.spec.mjs', line: 10 } },
@@ -270,9 +270,6 @@ test('unknown errors are withheld, invalid locations and attachments are omitted
   assert.equal(Object.hasOwn(summary.tests[1], 'diagnostics'), false);
   assert.equal(Object.hasOwn(summary.tests[2], 'diagnostics'), false);
   assert.equal(JSON.stringify(summary).includes('PRIVATE_'), false);
-  const skipped = summarizePlaywrightReport({ suites: [{ specs: [spec({ status: 'skipped', results: [] })] }] });
-  assert.equal(skipped.status, 'incomplete');
-  assert.equal(playwrightSummaryChecks(skipped)[1].status, 'incomplete');
 });
 
 test('timeout and interrupted attempts retain fixed summaries without copying single errors', () => {

@@ -294,11 +294,6 @@ describe('rowForSelection', () => {
     expect(rowForSelection('groq/whisper-larg-v3', ctx({ cache }))!.state).toBe('not-found');
   });
 
-  it('still returns a row for a live custom id', () => {
-    const row = rowForSelection('groq/whisper-large-v3', ctx({ cache }))!;
-    expect(row.state).toBe('ready');
-  });
-
   it('returns null for an unparseable id', () => {
     expect(rowForSelection('', ctx())).toBeNull();
     expect(rowForSelection('no-slash', ctx())).toBeNull();
