@@ -84,7 +84,12 @@ tests alone do not prove newly requested migration behavior.
 Identity hashes tracked and untracked non-ignored source contents, paths,
 deletions, and modes. Reports include that fingerprint and the worktree.
 Commit SHA and dirty flags do not identify uncommitted changes. Further edits
-invalidate evidence. Rust workers embed the fingerprint at compilation.
+invalidate evidence. The launcher passes this fingerprint to the worker when it
+starts. Rust workers also embed a second fingerprint at compilation that covers
+only the files the crate builds from, so a frontend, docs, or test edit needs a
+session restart but no Rust recompile. Verification checks both. Add any new
+path that Rust embeds from outside `src-tauri/` to `rustInputs` in
+`scripts/verification/identity.mjs`.
 
 Observed outcomes supplied through `--evidence` use this shape:
 
