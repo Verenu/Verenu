@@ -152,7 +152,7 @@ async fn wait_until_ready(
     let started_at = Instant::now();
     let url = format!("{endpoint}/v1/models");
     loop {
-        crate::legal_consent::require_consent()?;
+        crate::legal_consent::require_network()?;
         if started_at.elapsed() > Duration::from_secs(45) {
             let _ = child.kill();
             let _ = child.wait();
@@ -164,10 +164,10 @@ async fn wait_until_ready(
             )
         }
 
-        match crate::legal_consent::while_consented(crate::api::client::get().get(&url).send()).await? {
+        match crate::legal_consent::while_network_allowed(crate::api::client::get().get(&url).send()).await? {
             Ok(resp) if resp.status().is_success() => return Ok(()),
             Ok(_) | Err(_) => {
-                crate::legal_consent::while_consented(tokio::time::sleep(Duration::from_millis(250))).await?;
+                crate::legal_consent::while_network_allowed(tokio::time::sleep(Duration::from_millis(250))).await?;
             }
         }
     }
@@ -253,10 +253,10 @@ async fn send_chat_completion(endpoint: &str, body: &ChatReq) -> anyhow::Result<
         .post(&url)
         .json(body)
         .send();
-    let response = crate::legal_consent::while_consented(request).await??;
+    let response = crate::legal_consent::while_network_allowed(request).await??;
     let status = response.status();
     let response = response.error_for_status()?;
-    let parsed: ChatResp = crate::legal_consent::while_consented(response.json()).await??;
+    let parsed: ChatResp = crate::legal_consent::while_network_allowed(response.json()).await??;
     let choice = parsed.choices.into_iter().next();
     let content = choice
         .as_ref()
@@ -358,10 +358,11 @@ pub async fn request_cleanup_with_alternate(
         crate::api::cleanup_capture::resend(attempt.content.as_deref(), reason);
         attempt = send_chat_completion(endpoint, &body).await?;
         if let Some(reason) = retry_reason(&attempt, &input_texts) {
-            log::warn!(
-                "local-llm: retry also {reason} — using it anyway, nothing better available"
-            );
+            log::warn!("local-llm: retry also {reason}");
         }
+    }
+    if attempt.finish_reason.as_deref() == Some("length") {
+        anyhow::bail!("Cleanup returned no complete final text (finish_reason=length); the original transcript was preserved.");
     }
 
     attempt.content.ok_or_else(|| {

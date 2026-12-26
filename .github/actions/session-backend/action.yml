@@ -15,7 +15,7 @@ runs:
       with:
         workspaces: src-tauri
         shared-key: session-backend
-        save-if: ${{ github.event_name != 'pull_request' }}
+        save-if: ${{ github.event_name == 'push' }}
     - name: Install Linux build tools
       shell: bash
       run: |
@@ -36,4 +36,3 @@ runs:
         path: ${{ runner.temp }}/session-backend/verenu
         if-no-files-found: error
         compression-level: 1
-        retention-days: 1

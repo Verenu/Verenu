@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import YAML from 'yaml';
 import { root } from '../../scripts/verification/identity.mjs';
 import { requiredCiContextDiff, requiredCiRulesetPayload } from '../../scripts/ci/ruleset-payload.mjs';
+import { matrices } from '../../scripts/ci/pr-plan.mjs';
 import { sessionPartition, partitionFiles } from '../../scripts/verification/session-partition.mjs';
 
 const workflow = name => YAML.parse(fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8'));
@@ -50,18 +51,16 @@ test('required CI aggregate cannot pass when a job fails, skips or is cancelled'
   assert.equal(gate.if, 'always()');
   for (const job of ['frontend', 'dependency-audits', 'rust', 'all-in-one-fast', 'owned-sessions', 'workflow-tests', 'android', 'native', 'linux-arm64']) assert.ok(gate.needs.includes(job));
   assert.equal(jobs['linux-arm64']['runs-on'], 'ubuntu-24.04-arm');
-  assert.ok(jobs['linux-arm64'].steps.some(step => step.run?.includes('tauri build -- --bundles deb')));
+  const packaging = jobs['linux-arm64'].steps.find(step => step.run?.includes('tauri build -- --bundles deb')).run;
+  // Only pull requests may skip the optimized build.
+  assert.match(packaging, /\$\{\{ github\.event_name == 'pull_request' && '--debug' \|\| '' \}\}$/);
   assert.match(jobs['linux-arm64'].steps.find(step => step.uses === 'actions/upload-artifact@v4').with.path, /_arm64\.deb/);
-  for (const aggregate of [gate, jobs['all-in-one-fast']]) {
+  // tests/ci/pr-plan.test.mjs covers which results the gate accepts.
+  for (const aggregate of [gate, jobs['all-in-one-fast'], jobs.rust]) {
     assert.equal(aggregate.if, 'always()');
-    const source = aggregate.steps[0].run.match(/node -e '([\s\S]+)'/)?.[1];
-    assert.ok(source);
-    const evaluate = new Function('process', 'console', source);
-    for (const result of ['failure', 'skipped', 'cancelled']) {
-      let code;
-      evaluate({ env: { RESULTS: JSON.stringify({ test: { result } }) }, exit: value => { code = value; } }, { error() {} });
-      assert.equal(code, 1);
-    }
+    assert.equal(aggregate.needs[0], 'changes');
+    assert.deepEqual(aggregate.steps.at(-1).env, { NEEDS: '${{ toJSON(needs) }}' });
+    assert.equal(aggregate.steps.at(-1).run, 'node scripts/ci/pr-plan.mjs gate');
   }
 });
 
@@ -69,7 +68,7 @@ test('free GitHub runners execute every owned file once and both full browser pr
   const jobs = workflow('pr-checks.yml').jobs;
   const owned = jobs['owned-sessions'];
   assert.equal(owned['runs-on'], 'ubuntu-24.04');
-  assert.equal(owned.needs, 'session-backend');
+  assert.deepEqual(owned.needs, ['changes', 'session-backend']);
   assert.equal(owned.strategy['fail-fast'], false);
   const matrix = owned.strategy.matrix.include;
   const files = fs.readdirSync(path.join(root, 'tests/dev-session')).filter(file => file.endsWith('.test.mjs')).sort();
@@ -104,7 +103,7 @@ test('free GitHub runners execute every owned file once and both full browser pr
   assert.equal(step.with['report-prefix'], 'pr-${{ matrix.label }}');
   const build = jobs['session-backend'].steps.find(step => step.uses === './.github/actions/session-backend');
   assert.equal(step.with['session-backend'], build.with.artifact);
-  assert.deepEqual(jobs['all-in-one-fast'].needs, ['fast-partitions', 'linux-regressions']);
+  assert.deepEqual(jobs['all-in-one-fast'].needs, ['changes', 'fast-partitions', 'linux-regressions']);
   const shared = YAML.parse(fs.readFileSync(path.join(root, '.github/actions/regression-checks/action.yml'), 'utf8'));
   assert.equal(shared.inputs.profile.default, 'all');
   // Node transport tests launch Chromium; only these two fast partitions do not.
@@ -118,40 +117,54 @@ test('free GitHub runners execute every owned file once and both full browser pr
   assert.equal(shared.runs.steps.find(step => step.run?.includes('cargo build --manifest-path src-tauri/Cargo.toml --features dev-session')).if, "(inputs.profile == 'all' || inputs.profile == 'owned') && inputs.session-backend == ''");
 });
 
-test('PR jobs restore Rust caches without evicting caches seeded by master', () => {
+test('only master pushes save Rust caches, and the nightly reuses them', () => {
   const checks = workflow('pr-checks.yml');
   const shared = YAML.parse(fs.readFileSync(path.join(root, '.github/actions/regression-checks/action.yml'), 'utf8'));
   const backend = YAML.parse(fs.readFileSync(path.join(root, '.github/actions/session-backend/action.yml'), 'utf8'));
   const cacheSteps = [...Object.values(checks.jobs).flatMap(job => job.steps || []), ...shared.runs.steps, ...backend.runs.steps]
     .filter(step => step.uses?.startsWith('Swatinem/rust-cache@'));
   assert.ok(cacheSteps.length >= 4);
-  for (const step of cacheSteps) assert.equal(step.with['save-if'], "${{ github.event_name != 'pull_request' }}");
+  for (const step of cacheSteps) assert.equal(step.with['save-if'], "${{ github.event_name == 'push' }}");
+  const release = workflow('release-quality.yml');
+  assert.deepEqual(release.env, checks.env);
+  // setup-node saves its npm cache on every miss, including on pull requests.
+  for (const step of [...[checks, release].flatMap(file => Object.values(file.jobs)).flatMap(job => job.steps || []), ...shared.runs.steps]) {
+    if (step.uses?.startsWith('actions/setup-node@')) assert.equal(step.with.cache, undefined);
+  }
+  const releaseCache = release.jobs.rust.steps.find(step => step.uses?.startsWith('Swatinem/rust-cache@'));
+  assert.equal(releaseCache.with['save-if'], false);
+  assert.equal(releaseCache.with['shared-key'], checks.jobs['rust-partitions'].steps.find(step => step.uses?.startsWith('Swatinem/rust-cache@')).with['shared-key']);
+  for (const rows of [matrices['fast-partitions'], release.jobs.fast.strategy.matrix.include]) {
+    for (const row of rows) {
+      const compiles = row.suites.split(',').some(suite => ['rust', 'contract'].includes(suite));
+      assert.equal(row['rust-cache'], compiles ? 'fast-rust' : undefined, row.label);
+    }
+  }
 });
 
 test('Rust partitions retain every platform check and required status fails closed', () => {
   const jobs = workflow('pr-checks.yml').jobs;
   // Which checks each OS runs, according to the matrix and each step's condition.
-  const coverage = (job, os) => job.steps.flatMap(step => {
+  const coverage = (job, os, matrix = job.strategy.matrix.include) => job.steps.flatMap(step => {
     const checks = step.if?.match(/^\$\{\{ !cancelled\(\) && contains\(fromJSON\('(.+)'\), matrix\.check\) \}\}$/)?.[1];
     if (!checks || !step.run?.startsWith('cargo ')) return [];
-    const rows = job.strategy.matrix.include.filter(row => row.os === os && JSON.parse(checks).includes(row.check));
+    const rows = matrix.filter(row => row.os === os && JSON.parse(checks).includes(row.check));
     return rows.map(() => step.run.includes('clippy') ? 'clippy' : step.run.includes('--features dev-session') ? 'dev-session' : 'test');
   }).sort();
   for (const os of ['windows-latest', 'macos-latest']) {
-    assert.deepEqual(coverage(jobs['rust-partitions'], os), ['clippy', 'dev-session', 'test']);
+    assert.deepEqual(coverage(jobs['rust-partitions'], os, matrices['rust-partitions']), ['clippy', 'dev-session', 'test']);
     assert.deepEqual(coverage(workflow('release-quality.yml').jobs.rust, os), ['clippy', 'test']);
   }
   assert.equal(jobs.rust.if, 'always()');
-  assert.equal(jobs.rust.needs, 'rust-partitions');
-  assert.match(jobs.rust.steps[0].run, /test "\$RESULT" = success/);
+  assert.deepEqual(jobs.rust.needs, ['changes', 'rust-partitions']);
 });
 
 test('PR and release partitions cover the complete fast profile and owned sessions exactly once', () => {
   const pr = workflow('pr-checks.yml').jobs;
   const release = workflow('release-quality.yml').jobs;
   const expected = JSON.parse(execFileSync('python3', ['-c', "import json, runpy; print(json.dumps(runpy.run_path('tests/OnePyFone.py')['PROFILE_SUITES']['fast']))"], { cwd: root, encoding: 'utf8' }));
-  for (const job of [pr['fast-partitions'], release.fast]) {
-    const suites = job.strategy.matrix.include.flatMap(row => row.suites.split(','));
+  for (const [job, matrix] of [[pr['fast-partitions'], matrices['fast-partitions']], [release.fast, release.fast.strategy.matrix.include]]) {
+    const suites = matrix.flatMap(row => row.suites.split(','));
     assert.deepEqual(suites.sort(), expected.sort());
     assert.equal(job.strategy['fail-fast'], false);
     const step = job.steps.find(step => step.uses === './.github/actions/regression-checks');
@@ -366,10 +379,10 @@ test('PR checks compile and run Android native regressions and native WebViews',
   assert.ok(jobs.android.steps.some(step => step.run === 'npm run test:android'));
   assert.equal(jobs.android.steps.find(step => step.uses === 'android-actions/setup-android@v3').with.packages, 'platform-tools');
   assert.equal(jobs.android.steps.find(step => step.with?.name === 'android-unit-reports').with['if-no-files-found'], 'ignore');
-  assert.deepEqual(jobs.native.strategy.matrix.os, ['windows-latest', 'ubuntu-latest']);
+  assert.deepEqual(matrices.native.map(row => row.os), ['windows-latest', 'ubuntu-latest']);
   // macOS runs the native test in the combined Rust job, so each change needs one Mac.
   const rust = jobs['rust-partitions'];
-  assert.deepEqual(rust.strategy.matrix.include.filter(row => row.os === 'macos-latest'), [{ os: 'macos-latest', check: 'all' }]);
+  assert.deepEqual(matrices['rust-partitions'].filter(row => row.os === 'macos-latest'), [{ os: 'macos-latest', check: 'all' }]);
   const macNative = rust.steps.find(step => step.run?.includes('test:native:webview'));
   assert.equal(macNative.if, "${{ !cancelled() && matrix.check == 'all' }}");
   assert.equal(macNative['continue-on-error'], undefined);

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { root } from './identity.mjs';
+import { cargoJobsEnvironment } from '../cargo-jobs.mjs';
 
 const ownedChildren = new Set();
 const groupCleanup = new WeakMap();
@@ -61,7 +62,7 @@ export function run(command, args, { directory, name, timeout = 900_000, env = p
   const output = fs.openSync(log, 'w', 0o600);
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = trackOwned(spawn(command, args, { cwd: root, env, stdio: ['ignore', output, output], detached: process.platform !== 'win32', shell: process.platform === 'win32' && command.endsWith('.cmd') }));
+    const child = trackOwned(spawn(command, args, { cwd: root, env: { ...env, ...cargoJobsEnvironment(env) }, stdio: ['ignore', output, output], detached: process.platform !== 'win32', shell: process.platform === 'win32' && command.endsWith('.cmd') }));
     let timedOut = false;
     let settled = false;
     let forceTimer;
