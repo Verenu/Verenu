@@ -91,18 +91,14 @@ pub(crate) enum Check {
     Failed(&'static str),
 }
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Response {
-    terms_version: String,
-    privacy_version: String,
-}
-
 fn evaluate(body: &[u8], required: &Versions, today: chrono::NaiveDate) -> Check {
-    let Ok(response) = serde_json::from_slice::<Response>(body) else {
+    // A map, because a derived struct would also accept a bare array of two versions.
+    let response: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(body).unwrap_or_default();
+    let field = |key| response.get(key).and_then(|value| value.as_str());
+    let (Some(terms_version), Some(privacy_version)) = (field("termsVersion"), field("privacyVersion")) else {
         return Check::Failed("the response was not a version pair");
     };
-    let (Some(terms), Some(privacy)) = (rank(&response.terms_version), rank(&response.privacy_version)) else {
+    let (Some(terms), Some(privacy)) = (rank(terms_version), rank(privacy_version)) else {
         return Check::Failed("a version was malformed");
     };
     if [terms, privacy].iter().any(|(date, _)| (*date - today).num_days() > MAX_DAYS_AHEAD) {
@@ -116,7 +112,7 @@ fn evaluate(body: &[u8], required: &Versions, today: chrono::NaiveDate) -> Check
     if terms == rank(&required.terms) && privacy == rank(&required.privacy) {
         return Check::Same;
     }
-    Check::Newer(Versions { terms: response.terms_version, privacy: response.privacy_version })
+    Check::Newer(Versions { terms: terms_version.into(), privacy: privacy_version.into() })
 }
 
 /// The address to ask, or `None` when this process must not contact the live service.
@@ -262,7 +258,7 @@ pub(crate) mod tests {
             assert!(matches!(answer(terms, privacy), Check::Failed(_)), "{terms} {privacy}");
         }
         for body in [
-            "", "null", "[]", "{}", "42", "<!doctype html><title>Sign in</title>", "{\"termsVersion\":\"2027-01-05\"}",
+            "", "null", "[]", "[\"2027-01-05\",\"2027-01-05\"]", "{}", "42", "<!doctype html><title>Sign in</title>", "{\"termsVersion\":\"2027-01-05\"}",
             "{\"termsVersion\":20270105,\"privacyVersion\":20270105}", "{\"termsVersion\":\"2027-01-05\",\"privacyVers", "\u{0}\u{1}",
         ] {
             assert!(matches!(evaluate(body.as_bytes(), &Versions::built_in(), today()), Check::Failed(_)), "{body}");

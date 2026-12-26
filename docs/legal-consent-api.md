@@ -73,7 +73,8 @@ the endpoint before persisting the new acceptance. After a 409 it fetches the
 current versions. If they are newer, the app asks for those. If they are not, an
 outdated earlier acceptance is kept but unlocks nothing, and any other
 installation moves to `skipped`, with gated features off. If the endpoint cannot be reached,
-acceptance can succeed offline with `syncPending: true`; a later 409 revokes it.
+acceptance can succeed offline with `syncPending: true`; after a later 409 the acceptance
+stays in force, the app repeats the version check, and it asks again only if that finds newer versions.
 The other commands take no arguments. Commands reject with an error string when local storage fails.
 Deletion may return `deletion_pending` until the server confirms deletion.
 The installation secret is never returned to the frontend. A copied ID is a

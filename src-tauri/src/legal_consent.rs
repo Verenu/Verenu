@@ -473,6 +473,13 @@ struct LaunchCheck {
 }
 
 impl LaunchCheck {
+    /// Without a current acceptance the prompt is already up or was skipped, and no request may be sent.
+    fn allowed(settings: &SettingsSnapshot) -> bool {
+        let service_checks = settings.get(crate::data::store::VERENU_SERVICE_CHECKS_ENABLED)
+            .and_then(|value| value.as_bool()).unwrap_or(true);
+        service_checks && permits_network(settings)
+    }
+
     fn due(&self, now: std::time::Instant) -> bool {
         !self.done && self.not_before.is_none_or(|time| now >= time)
     }
@@ -490,10 +497,7 @@ impl LaunchCheck {
             return;
         };
         let Ok(settings) = crate::data::store::settings_snapshot(app) else { return; };
-        // Without a current acceptance the prompt is already up or was skipped, and no request may be sent.
-        let service_checks = settings.get(crate::data::store::VERENU_SERVICE_CHECKS_ENABLED)
-            .and_then(|value| value.as_bool()).unwrap_or(true);
-        if !service_checks || !permits_network(&settings) { return; }
+        if !Self::allowed(&settings) { return; }
         let result = {
             let Ok(_permit) = network_permit().await else { return; };
             crate::legal_versions::check(&url, &crate::legal_versions::required(&settings)).await
@@ -506,10 +510,14 @@ impl LaunchCheck {
             }
             Check::Newer(versions) => {
                 // A pause cancels network work in progress, so let the current dictation finish.
-                while dictation_active(app) {
+                let _sync_guard = loop {
+                    let guard = SYNC_LOCK.lock().await;
+                    if !dictation_active(app) { break guard; }
+                    drop(guard);
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                }
-                let _sync_guard = SYNC_LOCK.lock().await;
+                };
+                // The person may have turned the check off or skipped the terms in the meantime.
+                if !crate::data::store::settings_snapshot(app).is_ok_and(|settings| Self::allowed(&settings)) { return; }
                 require_newer_versions(app, versions).await;
                 self.done = true;
             }
@@ -523,10 +531,9 @@ pub(crate) fn start_background(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut launch_check = LaunchCheck::default();
         loop {
-            // First, so an unsent acceptance of superseded terms leads to the review screen
-            // instead of a refusal that clears it.
             launch_check.run(&app).await;
-            if !crate::is_dev_session() { retry_pending_acceptance(app.clone()).await; }
+            // A refusal alone clears nothing. Only a valid newer pair asks for a new review.
+            if !crate::is_dev_session() && retry_pending_acceptance(&app).await { launch_check.done = false; }
             tokio::time::sleep(interval).await;
         }
     });
@@ -584,13 +591,14 @@ async fn post_acceptance(endpoint: &str, id: &str, secret: &str, versions: &Vers
     }
 }
 
-async fn retry_pending_acceptance(app: AppHandle) {
+/// Returns true when the server refused the acceptance as outdated.
+async fn retry_pending_acceptance(app: &AppHandle) -> bool {
     let _sync_guard = SYNC_LOCK.lock().await;
-    let Ok(settings) = crate::data::store::settings_handle(&app) else {
-        return;
+    let Ok(settings) = crate::data::store::settings_handle(app) else {
+        return false;
     };
     let Ok(snapshot) = settings.snapshot() else {
-        return;
+        return false;
     };
     if !permits_network(&snapshot)
         || !snapshot
@@ -598,22 +606,18 @@ async fn retry_pending_acceptance(app: AppHandle) {
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
     {
-        return;
+        return false;
     }
     let Some(id) = snapshot.get(INSTALL_ID).and_then(|v| v.as_str()) else {
-        return;
+        return false;
     };
     let Some(accepted_at) = snapshot.get(ACCEPTED_AT).and_then(|v| v.as_i64()) else {
-        return;
+        return false;
     };
-    let Ok(secret) = legal_secret(&app).await else {
-        return;
+    let Ok(secret) = legal_secret(app).await else {
+        return false;
     };
-    if secret.len() == 64 && sync_acceptance(&settings, id, &secret, accepted_at).await {
-        if adopt_newer_versions(&app).await { return; }
-        drop(_sync_guard);
-        let _ = skip_legal(app).await;
-    }
+    secret.len() == 64 && sync_acceptance(&settings, id, &secret, accepted_at).await
 }
 
 #[tauri::command]
@@ -837,6 +841,7 @@ mod tests {
         let (url, server) = serve_once(http("409 Conflict", ""));
         assert!(sync_acceptance_to(&settings, "synthetic-id", "synthetic-secret", 1, &url).await);
         assert!(server.join().unwrap().starts_with("POST"));
+        require_consent().expect("a refusal alone does not clear the acceptance");
         // A server that later falls back does not ask again.
         assert!(matches!(ask("200 OK", pair(TERMS_VERSION, PRIVACY_VERSION)).await, Check::Failed(_)));
         require_consent().unwrap();
@@ -856,6 +861,21 @@ mod tests {
         }
         launch_check.done = true;
         assert!(!launch_check.due(start + std::time::Duration::from_secs(86_400)));
+    }
+
+    #[test]
+    fn the_launch_check_needs_consent_and_service_checks() {
+        let allowed = |extra: Option<(&str, bool)>| {
+            LaunchCheck::allowed(&SettingsSnapshot::from_pairs(
+                [(ACCEPTED_TERMS.to_owned(), json!(TERMS_VERSION)), (ACCEPTED_PRIVACY.to_owned(), json!(PRIVACY_VERSION))]
+                    .into_iter()
+                    .chain(extra.map(|(key, value)| (key.to_owned(), json!(value)))),
+            ))
+        };
+        assert!(allowed(None));
+        assert!(!allowed(Some((crate::data::store::VERENU_SERVICE_CHECKS_ENABLED, false))));
+        assert!(!allowed(Some((SKIPPED, true))));
+        assert!(!LaunchCheck::allowed(&SettingsSnapshot::from_pairs([])));
     }
 
     #[tokio::test]
