@@ -181,7 +181,7 @@ Every event also carries `analytics_schema_version`, `identity_schema_version`,
 | `setup_step` | `intro`, `analytics`, `provider`, `api_key`, `permissions`, `models`, `writing_style`, `language`, `audio_environment`, `audio`, `try_it`, `complete`, `done`, `unknown` |
 | `step_result` | `completed`, `skipped`, `jumped`, `unknown` |
 | `key_result` | `valid`, `invalid`, `unverified`, `saved`, `storage_failed`, `unknown` |
-| `block_reason` | `no_key`, `invalid_key`, `key_not_saved`, `model_not_selected`, `model_not_downloaded`, `model_downloading`, `model_download_failed`, `microphone_permission`, `accessibility_permission`, `no_microphone`, `microphone_failed`, `shortcut_unavailable`, `settings_not_saved`, `unknown` |
+| `block_reason` | `no_key`, `invalid_key`, `key_not_saved`, `model_not_selected`, `model_not_downloaded`, `model_downloading`, `model_download_failed`, `language_not_supported`, `microphone_permission`, `accessibility_permission`, `no_microphone`, `microphone_failed`, `shortcut_unavailable`, `settings_not_saved`, `unknown` |
 | `close_kind` | `window_closed`, `app_quit`, `unknown` |
 | `download_kind` | `speech_model`, `cleanup_model`, `cleanup_engine`, `unknown` |
 | `download_failure` | `network`, `timeout`, `source_unavailable`, `disk_full`, `integrity_failed`, `downloads_off`, `storage_failed`, `internal`, `unknown` |

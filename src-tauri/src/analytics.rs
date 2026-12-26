@@ -2158,7 +2158,7 @@ category_allowlist! { normalize_key_result, "unknown";
 }
 category_allowlist! { normalize_block_reason, "unknown";
     "no_key" | "invalid_key" | "key_not_saved" | "model_not_selected" | "model_not_downloaded" |
-    "model_downloading" | "model_download_failed" | "microphone_permission" |
+    "model_downloading" | "model_download_failed" | "language_not_supported" | "microphone_permission" |
     "accessibility_permission" | "no_microphone" | "microphone_failed" |
     "shortcut_unavailable" | "settings_not_saved"
 }

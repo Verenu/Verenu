@@ -11,6 +11,7 @@ export type SetupBlockReason =
   | 'model_not_downloaded'
   | 'model_downloading'
   | 'model_download_failed'
+  | 'language_not_supported'
   | 'microphone_permission'
   | 'accessibility_permission'
   | 'shortcut_unavailable'
@@ -34,6 +35,7 @@ const readinessReasons: Record<TryItReadiness['kind'], SetupBlockReason | null> 
   'needs-key': 'no_key',
   'key-rejected': 'invalid_key',
   'needs-model': 'model_not_selected',
+  'unsupported-language': 'language_not_supported',
   'needs-download': 'model_not_downloaded',
   downloading: 'model_downloading',
   'download-failed': 'model_download_failed',

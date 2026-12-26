@@ -19,6 +19,7 @@ describe('setupBlockReason', () => {
     expect(at('try_it', { readiness: { kind: 'needs-model' } })).toBe('model_not_selected');
     expect(at('try_it', { readiness: { kind: 'needs-download', modelId: 'm' } })).toBe('model_not_downloaded');
     expect(at('try_it', { readiness: { kind: 'downloading', modelId: 'm' } })).toBe('model_downloading');
+    expect(at('try_it', { readiness: { kind: 'unsupported-language', modelId: 'm' } })).toBe('language_not_supported');
     expect(at('try_it', { readiness: { kind: 'ready' } })).toBeNull();
     expect(at('try_it', { readiness: { kind: 'checking' } })).toBeNull();
   });

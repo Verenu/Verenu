@@ -178,12 +178,16 @@ fn init_android_audio_context() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    crate::system::memory::limit_allocator_arenas();
     #[cfg(target_os = "linux")]
     crate::core::hyprland::initialize_app_identity();
     #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
     dev_session::prepare().expect("failed to prepare isolated dev session");
     #[cfg(target_os = "linux")]
     configure_hyprland_webkit_renderer();
+    #[cfg(target_os = "linux")]
+    crate::system::linux_webview::install_memory_release_policy();
 
     #[cfg(target_os = "windows")]
     {
@@ -879,6 +883,7 @@ pub fn run() {
             commands::lint_cleanup_prompt,
             commands::test_cleanup_prompt,
             commands::get_microphones,
+            commands::get_echo_cancellation_problem,
             commands::get_memory_mb,
             commands::get_hardware_capabilities,
             commands::set_diagnostics_monitoring,

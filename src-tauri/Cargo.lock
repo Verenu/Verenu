@@ -7035,6 +7035,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+ "verenu-echo-canceller",
  "webkit2gtk",
  "whisper-rs",
  "windows 0.61.3",
@@ -7042,6 +7043,14 @@ dependencies = [
  "wl-clipboard-rs",
  "zbus",
  "zip",
+]
+
+[[package]]
+name = "verenu-echo-canceller"
+version = "0.0.0"
+dependencies = [
+ "log",
+ "rustfft",
 ]
 
 [[package]]

@@ -84,6 +84,13 @@ arrived yet stays eligible for replay, preserving its assignments across
 batch boundaries. Retained deletion records prevent an old snapshot from
 restoring deleted content. History retention remains device-local.
 
+The database stays locked while a batch is applied, and a dictation needs the
+same lock, so per-row work must stay small. Activity totals are checked once
+per batch, before it commits. After each session, change log compaction
+removes superseded entries that every up-to-date peer has received. The first
+compaction after launch reads the whole log; later ones read only the entries
+added since the previous one.
+
 Committed database edits and local counters are checked every 750 ms while
 paired. Either device can initiate a session after an edit, including changes
 made during a running session. Quiet pairs use one deterministic initiator

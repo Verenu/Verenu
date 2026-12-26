@@ -6,6 +6,12 @@ use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 
 const DISPLAY_GAIN: f32 = 15.0;
+
+/// The microphone's rate is known only after opening it, and restarting the
+/// speaker capture at another rate would leave the first moments uncovered.
+#[cfg(target_os = "linux")]
+static LAST_ECHO_SAMPLE_RATE: AtomicU32 = AtomicU32::new(44_100);
+
 const AUDIO_QUEUE_CAPACITY_SAMPLES: usize = 320_000;
 const TARGET_SAMPLE_RATE: u32 = 16_000;
 pub const MAX_RECORDING_SECONDS: u64 = 900;
@@ -527,6 +533,9 @@ pub struct RecordingResult {
     pub termination: RecordingTermination,
     /// The on-disk recovery copy is incomplete.
     pub recovery_write_failed: bool,
+    /// Whether echo cancellation ran throughout, or `None` when it was off.
+    #[cfg(target_os = "linux")]
+    pub echo_outcome: Option<std::result::Result<(), crate::media::pipewire_echo::EchoProblem>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -727,24 +736,13 @@ impl RecordingSession {
         echo_cancellation: bool,
         realtime_sender: Option<crate::media::realtime_reuse::AudioSender>,
     ) -> Result<Self> {
-        ensure_configured_capture_profile();
+        // Started before the microphone, so the reference covers its first samples.
         #[cfg(target_os = "linux")]
-        let echo_source = if echo_cancellation {
-            if device_name.is_some() {
-                log::warn!("audio: echo cancellation needs the default microphone; recording without it");
-                None
-            } else {
-                match crate::media::pipewire_echo::EchoSource::start() {
-                    Ok(source) => Some(source),
-                    Err(error) => {
-                        log::warn!("audio: echo cancellation is unavailable; recording without it: {error}");
-                        None
-                    }
-                }
-            }
-        } else {
-            None
-        };
+        let speakers = echo_cancellation.then(|| {
+            let rate = LAST_ECHO_SAMPLE_RATE.load(Ordering::Relaxed);
+            (rate, crate::media::pipewire_echo::SpeakerCapture::start(rate))
+        });
+        ensure_configured_capture_profile();
         #[cfg(not(target_os = "linux"))]
         if echo_cancellation {
             anyhow::bail!("Echo cancellation is not available on this platform");
@@ -785,44 +783,29 @@ impl RecordingSession {
         let dropped_samples = Arc::new(AtomicU64::new(0));
         let wake = Arc::new(WorkerWake::new());
 
-        // Started before the sample rate is chosen, so a failure can still use the device.
-        #[cfg(target_os = "linux")]
-        let echo_capture = echo_source.and_then(|source| {
-            let queue = Arc::clone(&queue);
-            let dropped = Arc::clone(&dropped_samples);
-            let level = Arc::clone(&level_w);
-            let raw_level = Arc::clone(&raw_level_w);
-            let capture_started = Arc::clone(&capture_started_w);
-            let wake = Arc::clone(&wake);
-            let stream_error = Arc::clone(&stream_error_w);
-            let active = Arc::clone(&active_w);
-            crate::media::pipewire_echo::EchoCapture::start(source, move |data| {
-                enqueue_f32_buffer(data, 1, CaptureBuffer {
-                    queue: &queue, dropped: &dropped, level: &level,
-                    raw_level: &raw_level, display_gain, wake: &wake,
-                    capture_started: &capture_started,
-                });
-            }, move || {
-                stream_error.store(true, Ordering::Release);
-                active.store(false, Ordering::Release);
-            })
-            .map_err(|error| {
-                log::warn!("audio: echo cancellation did not start; recording without it: {error}");
-                // Its reader has exited and may have reported this as a lost microphone.
-                stream_error_w.store(false, Ordering::Release);
-                active_w.store(true, Ordering::Release);
-            })
-            .ok()
-        });
-        #[cfg(target_os = "linux")]
-        let using_echo = echo_capture.is_some();
-        #[cfg(not(target_os = "linux"))]
-        let using_echo = false;
-        let sample_rate = if using_echo { 48_000 } else { config.sample_rate().0 };
-        let channels = if using_echo { 1 } else { config.channels() as usize };
+        let sample_rate = config.sample_rate().0;
+        let channels = config.channels() as usize;
         if channels == 0 {
             return Err(anyhow::anyhow!("Audio device reported zero channels"));
         }
+        #[cfg(target_os = "linux")]
+        let echo_problem = Arc::new(OnceLock::new());
+        #[cfg(target_os = "linux")]
+        let mut echo_removal = speakers.map(|(rate, speakers)| {
+            let speakers = if rate == sample_rate {
+                speakers
+            } else {
+                LAST_ECHO_SAMPLE_RATE.store(sample_rate, Ordering::Relaxed);
+                // Ending the capture waits for its process, which the microphone must not.
+                std::thread::spawn(move || drop(speakers));
+                crate::media::pipewire_echo::SpeakerCapture::start(sample_rate)
+            };
+            crate::media::pipewire_echo::EchoRemoval::new(
+                speakers,
+                sample_rate,
+                Arc::clone(&echo_problem),
+            )
+        });
         envelope_w.set_sample_rate(sample_rate);
         let processed_display_gain = if gain > 0.0 { display_gain / gain } else { 0.0 };
 
@@ -873,12 +856,48 @@ impl RecordingSession {
                 let mut pending_audio = Vec::with_capacity(chunk_samples * 2);
                 let mut held_audio = Vec::with_capacity(chunk_samples * 2);
                 let mut held_speech = false;
+                #[cfg(target_os = "linux")]
+                let mut raw_samples = Vec::<f32>::new();
+                #[cfg(target_os = "linux")]
+                let mut raw_resampler = StreamingResampler::new(sample_rate);
+                #[cfg(target_os = "linux")]
+                let mut raw_16k = Vec::<f32>::new();
+                #[cfg(target_os = "linux")]
+                let removes_echo = echo_removal.is_some();
+                #[cfg(not(target_os = "linux"))]
+                let removes_echo = false;
 
                 let mut observed_wake = worker_wake.sequence.load(Ordering::Acquire);
                 loop {
                     batch.clear();
                     let remaining = chunk_samples.saturating_sub(pending_audio.len()).max(1);
-                    while batch.len() < remaining {
+                    #[allow(unused_mut)]
+                    let mut capture_ended = worker_stop.load(Ordering::Relaxed);
+                    #[allow(unused_mut)]
+                    let mut only_echo_traces = false;
+                    #[cfg(target_os = "linux")]
+                    if let Some(echo) = echo_removal.as_mut() {
+                        raw_samples.clear();
+                        raw_samples.extend(std::iter::from_fn(|| worker_queue.pop()));
+                        // The level display follows the voice, not the held audio.
+                        for &sample in &raw_samples {
+                            worker_envelope.push_sample(sample, display_gain);
+                        }
+                        raw_16k.clear();
+                        raw_resampler.push(&raw_samples, &mut raw_16k, usize::MAX);
+                        for sample in &mut raw_16k {
+                            *sample = soft_limit(*sample * gain);
+                        }
+                        update_live_speech(&raw_16k);
+                        echo.push(&raw_samples);
+                        if capture_ended && worker_queue.is_empty() {
+                            echo.finish();
+                        }
+                        echo.take(remaining, &mut batch);
+                        only_echo_traces = echo.only_traces_left();
+                        capture_ended &= echo.is_finished();
+                    }
+                    while !removes_echo && batch.len() < remaining {
                         let Some(sample) = worker_queue.pop() else {
                             break;
                         };
@@ -892,7 +911,7 @@ impl RecordingSession {
                         pending_audio.extend_from_slice(&batch);
                     }
 
-                    let stopping = worker_stop.load(Ordering::Relaxed) && worker_queue.is_empty();
+                    let stopping = capture_ended && worker_queue.is_empty();
                     if stopping && !vad_finished {
                         let emitted = vad_samples_emitted + vad_input.len();
                         vad_resampler.finish_tail(
@@ -910,7 +929,7 @@ impl RecordingSession {
                     if (stopping || live_vad.processed_frames() > previous_frames)
                         && termination == RecordingTermination::Complete
                     {
-                        let pending_speech = live_vad.speech_active();
+                        let pending_speech = live_vad.speech_active() && !only_echo_traces;
                         if held_audio.is_empty() && !pending_audio.is_empty() {
                             std::mem::swap(&mut held_audio, &mut pending_audio);
                             held_speech = pending_speech;
@@ -930,14 +949,20 @@ impl RecordingSession {
                             } else {
                                 &held_audio
                             };
-                            for &sample in processed {
-                                worker_envelope.push_sample(sample, processed_display_gain);
+                            if !removes_echo {
+                                for &sample in processed {
+                                    worker_envelope.push_sample(sample, processed_display_gain);
+                                }
                             }
                             let before_len = samples_16k.len();
                             let duration_limit =
                                 resampler.push(processed, &mut samples_16k, max_output_samples);
-                            update_live_speech(&samples_16k[before_len..]);
-                            if let Some(sender) = &realtime_sender { sender.send(&samples_16k[before_len..]); }
+                            if !removes_echo {
+                                update_live_speech(&samples_16k[before_len..]);
+                            }
+                            if let Some(sender) = &realtime_sender {
+                                sender.send(&samples_16k[before_len..]);
+                            }
                             if duration_limit {
                                 termination = RecordingTermination::DurationLimit;
                             }
@@ -990,7 +1015,7 @@ impl RecordingSession {
                     if let Some(d) = denoiser.as_mut() {
                         d.flush(&mut processed_batch);
                     }
-                    if !processed_batch.is_empty() {
+                    if !removes_echo {
                         for &sample in &processed_batch {
                             worker_envelope.push_sample(sample, processed_display_gain);
                         }
@@ -1001,15 +1026,23 @@ impl RecordingSession {
                     {
                         termination = RecordingTermination::DurationLimit;
                     }
-                    update_live_speech(&samples_16k[before_len..]);
-                    if let Some(sender) = &realtime_sender { sender.send(&samples_16k[before_len..]); }
+                    if !removes_echo {
+                        update_live_speech(&samples_16k[before_len..]);
+                    }
+                    if let Some(sender) = &realtime_sender {
+                        sender.send(&samples_16k[before_len..]);
+                    }
                     if termination == RecordingTermination::Complete {
                         let before_len = samples_16k.len();
                         if resampler.finish(&mut samples_16k, max_output_samples) {
                             termination = RecordingTermination::DurationLimit;
                         }
-                        update_live_speech(&samples_16k[before_len..]);
-                        if let Some(sender) = &realtime_sender { sender.send(&samples_16k[before_len..]); }
+                        if !removes_echo {
+                            update_live_speech(&samples_16k[before_len..]);
+                        }
+                        if let Some(sender) = &realtime_sender {
+                            sender.send(&samples_16k[before_len..]);
+                        }
                     }
                     if let Some(sink) = durable.as_mut() {
                         if sink.extend(&samples_16k[before_len..]).is_err() {
@@ -1044,7 +1077,7 @@ impl RecordingSession {
                 active_cb.store(false, Ordering::Release);
             };
 
-            let stream = if using_echo { None } else { Some(match config.sample_format() {
+            let stream = match config.sample_format() {
                 cpal::SampleFormat::F32 => device.build_input_stream(
                     &config.into(),
                     move |data: &[f32], _| {
@@ -1090,29 +1123,24 @@ impl RecordingSession {
                         ready_tx.send(Err(anyhow::anyhow!("Unsupported sample format: {fmt:?}")));
                     return;
                 }
-            }) };
-
-            let stream = match stream {
-                Some(Ok(s)) => Some(s),
-                Some(Err(e)) => {
-                    let _ = ready_tx.send(Err(e.into()));
-                    return;
-                }
-                None => None,
             };
 
-            if let Some(stream) = &stream {
-                if let Err(e) = stream.play() {
+            let stream = match stream {
+                Ok(s) => s,
+                Err(e) => {
                     let _ = ready_tx.send(Err(e.into()));
                     return;
                 }
+            };
+
+            if let Err(e) = stream.play() {
+                let _ = ready_tx.send(Err(e.into()));
+                return;
             }
 
             let _ = ready_tx.send(Ok(()));
             let _ = stop_rx.recv();
             drop(stream);
-            #[cfg(target_os = "linux")]
-            drop(echo_capture);
 
             active_w.store(false, Ordering::Release);
             level_w.store(0f32.to_bits(), Ordering::Relaxed);
@@ -1155,6 +1183,9 @@ impl RecordingSession {
                         raw_rms,
                         termination,
                         recovery_write_failed,
+                        #[cfg(target_os = "linux")]
+                        echo_outcome: echo_cancellation
+                            .then(|| echo_problem.get().map_or(Ok(()), |problem| Err(*problem))),
                     })
                 };
 
@@ -1496,27 +1527,48 @@ mod tests {
         assert_eq!(result.termination, super::RecordingTermination::StreamError);
         assert!(result.duration_ms >= 1_000);
     }
+    /// Records like a dictation inside `scripts/verification/echo-room/room.sh`.
     #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "requires a disposable audio server and microphone"]
-    fn private_echo_cancellation_with_a_named_microphone_still_records() {
-        let session = super::RecordingSession::start(Some("default".into()), false, 1.0, None, None, true, None)
-            .expect("start recording without echo cancellation");
-        std::thread::sleep(std::time::Duration::from_millis(500));
+    #[ignore = "run through scripts/verification/echo-room/measure.py"]
+    fn private_room_dictation() {
+        let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+        assert!(
+            var("VERENU_ROOM").is_some(),
+            "only runs inside the private room"
+        );
+        let seconds: f32 = var("VERENU_ROOM_SECONDS").map_or(6.0, |value| value.parse().unwrap());
+        let started = std::time::Instant::now();
+        let session = super::RecordingSession::start(
+            var("VERENU_ROOM_DEVICE"),
+            false,
+            1.0,
+            None,
+            None,
+            var("VERENU_ROOM_ECHO_CANCELLATION").is_some(),
+            None,
+        )
+        .expect("start recording");
+        let start_ms = started.elapsed().as_millis();
+        while !session.capture_started.load(super::Ordering::Acquire) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            assert!(started.elapsed().as_secs() < 10, "no audio arrived");
+        }
+        let first_audio_ms = started.elapsed().as_millis();
+        std::fs::write(var("VERENU_ROOM_READY").unwrap(), b"").unwrap();
+        std::thread::sleep(std::time::Duration::from_secs_f32(seconds));
+        let stopping = std::time::Instant::now();
         let result = session.stop().expect("finish recording");
-        assert_eq!(result.termination, super::RecordingTermination::Complete);
-        assert!(!result.samples_16k.is_empty());
-    }
-    #[cfg(target_os = "linux")]
-    #[test]
-    #[ignore = "requires a disposable PipeWire server and microphone"]
-    fn private_pipewire_echo_recording_completes() {
-        let session = super::RecordingSession::start(None, false, 1.0, None, None, true, None)
-            .expect("start echo-cancelled recording");
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        let result = session.stop().expect("finish echo-cancelled recording");
-        assert_eq!(result.termination, super::RecordingTermination::Complete);
-        assert!(!result.samples_16k.is_empty());
+        println!(
+            "ROOM {{\"start_ms\": {start_ms}, \"first_audio_ms\": {first_audio_ms}, \"stop_ms\": {}, \"termination\": \"{:?}\", \"samples\": {}, \"echo_outcome\": \"{:?}\"}}",
+            stopping.elapsed().as_millis(), result.termination, result.samples_16k.len(), result.echo_outcome,
+        );
+        let bytes: Vec<u8> = result
+            .samples_16k
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect();
+        std::fs::write(var("VERENU_ROOM_OUT").unwrap(), bytes).unwrap();
     }
     #[cfg(target_os = "linux")]
     #[test]
