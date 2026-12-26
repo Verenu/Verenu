@@ -66,6 +66,8 @@ test('the keyboard reaches content in a few stops and moves through groups with 
   test.skip(testInfo.project.name !== 'desktop', 'A phone has no rail');
   const rows = page.locator('.ctx-row');
   await expect(rows.first()).toBeVisible();
+  // The test session puts its own button before the app. Start from it, where the app's first stop comes next.
+  await page.getByRole('button', { name: /^Dev tests/ }).focus();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Skip to content', exact: true })).toBeFocused();
   expect(await rows.evaluateAll(nodes => nodes.filter(node => node.tabIndex === 0).length)).toBe(1);

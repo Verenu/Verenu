@@ -117,6 +117,7 @@
       {#snippet below()}{#if statusRaw}<pre transition:slide={{ duration: motionMs(MOTION_MS.fast), easing: cubicOut }}>{statusRaw}</pre>{/if}{/snippet}
     </Row>
   </Group>
+  <p class="sr-only" role="status">{appStore.updateReinstall.message}</p>
 </div>
 
 <style>

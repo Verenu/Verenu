@@ -80,7 +80,8 @@ test('appearance tab saves accent and font, undoes a theme, and General keeps a 
     await solarized.click();
     await expect(solarized).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(() => session.invoke('get_setting', { key: 'appearance_mode' })).toBe('custom');
-    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    // The session's own Dev tests button can cover this one at phone width.
+    await page.getByRole('button', { name: 'Undo', exact: true }).press('Enter');
     await expect(solarized).toHaveAttribute('aria-pressed', 'false');
     await expect.poll(async () => await session.invoke('get_setting', { key: 'appearance_mode' }) ?? 'system').toBe(before);
     expect(await session.invoke('get_setting', { key: 'accent_color' })).toBe('#8B6FD6');

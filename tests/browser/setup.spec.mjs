@@ -23,7 +23,8 @@ async function openSetup(page, session, save) {
   // Setup ignores a click right after a screen change.
   const press = async name => {
     const button = setup.getByRole('button', { name });
-    await expect(button).toBeVisible();
+    // The first screen waits for the app to load.
+    await expect(button).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(500);
     await button.click();
   };
