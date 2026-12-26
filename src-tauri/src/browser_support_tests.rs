@@ -145,7 +145,10 @@ fn the_host_path_fits_each_kind_of_package() {
         host_executable(Path::new(exe), image.map(Path::new), appdir.map(Path::new), |_| mounted)
     };
     let image = Some("/home/user/Verenu.AppImage");
-    assert_eq!(host("/tmp/.mount_x/usr/bin/Verenu", image, Some("/tmp/.mount_x"), true), Ok("/home/user/Verenu.AppImage".into()));
+    // Windows does not count this path as absolute.
+    if cfg!(unix) {
+        assert_eq!(host("/tmp/.mount_x/usr/bin/Verenu", image, Some("/tmp/.mount_x"), true), Ok("/home/user/Verenu.AppImage".into()));
+    }
     assert!(host("/tmp/.mount_x/usr/bin/Verenu", None, Some("/tmp/.mount_x"), true).is_err());
     // Installed copies ignore the variables another AppImage left behind.
     for (exe, appdir) in [("/opt/verenu/usr/bin/Verenu", "/opt/verenu"), ("/usr/bin/Verenu", "/tmp/.mount_other")] {
