@@ -237,7 +237,7 @@ async fn download_to_file(
     let request = super::download::download_client()
         .get(url)
         .send();
-    let response = crate::legal_consent::while_consented(request).await??
+    let response = crate::legal_consent::while_network_allowed(request).await??
         .error_for_status()?;
     let aggregate_total = if *aggregate_downloaded == 0 {
         aggregate_total.or(response.content_length())

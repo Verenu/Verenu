@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ConsentHint from '../../legal/ConsentHint.svelte';
-  import { consentBlocked, requireConsent } from '../../legal/consentStore.svelte';
   import { refreshAppleIntelligence } from '../../appleIntelligence.svelte';
   import { onMount } from 'svelte';
   import { beginCustomProviderRefresh, customProviderStore } from '../../customProviders.svelte';
@@ -252,11 +250,6 @@
     if (modelConflict) return;
     const target = preset.target;
     if (!target) return;
-    const usesNetwork = target.requiredLocalModels.length > 0 && target.requiredLocalModels.some(
-      (model) => !installedLocal[model.task]?.includes(model.id))
-      || [target.transcriptionDefaultModel, target.cleanupDefaultModel, ...target.transcriptionFallbacks, ...target.cleanupFallbacks]
-        .some((id) => !!id && isCloudModel(id));
-    if (usesNetwork && consentBlocked()) { requireConsent(() => applyPreset(preset)); return; }
     clearPendingPreset();
 
     const missing = target.requiredLocalModels.filter(
@@ -682,7 +675,6 @@
   }
 
   function selectModel(type: TaskType, id: string) {
-    if (isCloudModel(id) && consentBlocked()) { requireConsent(() => selectModel(type, id)); return; }
     modelSelectionMode = 'manual';
     const parsed = splitModelId(id);
     if (!parsed) return;
@@ -693,7 +685,6 @@
   }
 
   function addFallbackModel(type: TaskType, id: string) {
-    if (isCloudModel(id) && consentBlocked()) { requireConsent(() => addFallbackModel(type, id)); return; }
     modelSelectionMode = 'manual';
     const parsed = splitModelId(id);
     if (!parsed) return;
@@ -755,7 +746,6 @@
   });
 
   async function handleDualTranscription(value: boolean) {
-    if (value && consentBlocked()) { requireConsent(() => handleDualTranscription(true)); return; }
     modelSelectionMode = 'manual';
     dualTranscriptionEnabled = value;
     try {
@@ -844,7 +834,6 @@
 
 <h2 class="settings-h">Models</h2>
 <p class="settings-lede">Dictation runs in two steps: one model writes down what you said, then one cleans it up. Pick a setup, or choose each model yourself.</p>
-<ConsentHint banner feature="Cloud transcription and cleanup, and model downloads" />
 
 {#if modelConflict}
   <div class="models-conflict">

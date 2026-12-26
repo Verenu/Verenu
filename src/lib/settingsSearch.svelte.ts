@@ -1,6 +1,7 @@
 import { CATALOG, providerDisplayLabel, taskLabel } from './components/settings/models';
 import type { SettingsSectionId } from './settingsSections';
 import { isAndroid, isLinux } from './platform';
+import { feedbackAvailable } from './feedback';
 
 export type SettingsSearchEntry = {
   id: string;
@@ -103,6 +104,9 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
 
   { id: 'about-version', section: 'about', label: 'Version', description: 'View the installed Verenu version', target: 'about-version', keywords: ['release', 'build'] },
   { id: 'about-license', section: 'about', label: 'License', description: 'View the Verenu software license', target: 'about-license', keywords: ['mit', 'open source'] },
+  ...(feedbackAvailable
+    ? [{ id: 'about-feedback', section: 'about' as const, label: 'Feedback', description: 'Report a problem in a short browser form', target: 'about-feedback', keywords: ['bug', 'broken', 'issue', 'help', 'support', 'contact'] }]
+    : []),
   { id: 'about-website', section: 'about', label: 'Website', description: 'Open the Verenu website', target: 'about-website', keywords: ['link'] },
   { id: 'about-source', section: 'about', label: 'Source', description: 'Open the Verenu source code', target: 'about-source', keywords: ['github', 'repository'] },
   { id: 'about-setup', section: 'about', label: 'Setup', description: 'Run onboarding again', target: 'about-setup', keywords: ['onboarding', 'provider', 'defaults'] },

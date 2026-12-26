@@ -1049,7 +1049,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       ) as T;
     }
     case 'check_domain_exists': {
-      if (devConsentState().status !== 'accepted') throw new Error('consent_required');
       const domain = String(args?.domain ?? '').trim().toLowerCase();
       if (!domain) return false as T;
       try {

@@ -372,7 +372,7 @@ pub async fn get_github_commits(
     app: AppHandle,
     refresh: Option<bool>,
 ) -> Result<Option<CommitSnapshot>, String> {
-    crate::legal_consent::require_consent().map_err(|e| e.to_string())?;
+    crate::legal_consent::require_network().map_err(|e| e.to_string())?;
     let settings = store::settings_handle(&app)?;
     let username = settings
         .get(store::GITHUB_USERNAME)
