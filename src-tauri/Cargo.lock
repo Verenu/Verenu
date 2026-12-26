@@ -6993,6 +6993,7 @@ dependencies = [
  "hkdf 0.12.4",
  "hound",
  "iana-time-zone",
+ "icu_normalizer",
  "if-addrs",
  "image",
  "jni",
