@@ -14,7 +14,7 @@ const STARTER = 'moonshine-small';
   const browser = await chromium.launch({ headless: true });
   const errors = [];
   const open = (options) => openSetup(browser, errors, options);
-  const at = (step, provider = 'local') => ({ setup_progress: { version: 2, step, provider } });
+  const at = (step, provider = 'local', more = {}) => ({ setup_progress: { version: 2, step, provider, ...more } });
   const askToTalk = page => expect(heading(page, /^Hold .* and answer/)).toBeVisible({ timeout: 10_000 });
 
   const cases = {
@@ -45,7 +45,7 @@ const STARTER = 'moonshine-small';
       await expect(heading(page, 'Good. Now Super too.')).toBeVisible();
       await page.keyboard.down('MetaLeft');
       await expect(heading(page, 'Listening.')).toBeVisible();
-      await page.waitForTimeout(600);
+      await page.waitForTimeout(900);
       await page.keyboard.up('MetaLeft');
       await page.keyboard.up('ControlLeft');
       await expect(heading(page, 'Writing it down.')).toBeVisible();
@@ -72,7 +72,7 @@ const STARTER = 'moonshine-small';
       return page;
     },
     async 'people can practice while the model downloads, and nothing is transcribed'() {
-      const page = await open({ settings: at(STEP.try), localSttState: downloading(STARTER) });
+      const page = await open({ settings: at(STEP.try, 'local', { downloading: true }), localSttState: downloading(STARTER) });
       await emit(page, 'local-stt-model-download-progress', { model_id: STARTER, downloaded_bytes: 42, total_bytes: 100, progress: 0.42 });
       await expect(heading(page, 'Practice while it downloads.')).toBeVisible();
       await expect(page.getByRole('progressbar', { name: 'Speech model download' })).toHaveAttribute('aria-valuenow', /^4\d$/);
@@ -186,13 +186,13 @@ const STARTER = 'moonshine-small';
       await keys.hover();
       await page.mouse.down();
       await expect(heading(page, 'Listening.')).toBeVisible();
-      await page.waitForTimeout(600);
+      await page.waitForTimeout(900);
       await page.mouse.up();
       await expect(heading(page, 'Writing it down.')).toBeVisible();
       return page;
     },
     async 'a failed download says why and can be retried'() {
-      const page = await open({ settings: at(STEP.try), localSttState: downloading(STARTER) });
+      const page = await open({ settings: at(STEP.try, 'local', { downloading: true }), localSttState: downloading(STARTER) });
       await expect(heading(page, 'Practice while it downloads.')).toBeVisible();
       await page.evaluate(() => localStorage.setItem('verenu:dev-local-stt-state', JSON.stringify({ is_downloading: false, downloading_model_id: null })));
       await emit(page, 'local-stt-model-download-failed', { model_id: STARTER, error: 'error sending request: connection refused' });
@@ -220,7 +220,7 @@ const STARTER = 'moonshine-small';
       await page.waitForTimeout(400);
       await talk.dispatchEvent('pointerdown', { button: 0, pointerId: 1 });
       await expect(heading(page, 'Listening.')).toBeVisible();
-      await page.waitForTimeout(600);
+      await page.waitForTimeout(900);
       await talk.dispatchEvent('pointerup', { button: 0, pointerId: 1 });
       await emit(page, 'verenu:transcribed', 'Held with the mouse.');
       await expect(page.getByTestId('setup-success')).toContainText('Next, how you want it written');
@@ -319,7 +319,7 @@ const STARTER = 'moonshine-small';
       await press(page, 'Allow microphone');
       await expect(heading(page, 'Tap Speak and answer.')).toBeVisible({ timeout: 10_000 });
       await press(page, 'Speak');
-      await page.waitForTimeout(600);
+      await page.waitForTimeout(900);
       await button(page, 'Stop').click();
       await emit(page, 'verenu:transcribed', 'From a phone.');
       await press(page, 'Continue');

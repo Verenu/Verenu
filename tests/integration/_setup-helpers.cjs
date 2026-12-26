@@ -47,7 +47,7 @@ const commands = page => page.evaluate(async () => {
 const savedSettings = page => page.evaluate(() => JSON.parse(localStorage.getItem('verenu:dev-settings') || '{}'));
 
 /** Holds the default Linux and Windows shortcut for `ms`. */
-async function holdShortcut(page, ms = 700) {
+async function holdShortcut(page, ms = 900) {
   await page.keyboard.down('ControlLeft');
   await page.keyboard.down('MetaLeft');
   await page.waitForTimeout(ms);
