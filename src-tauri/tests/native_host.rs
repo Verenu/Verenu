@@ -15,10 +15,12 @@ const ORIGIN: &str = "chrome-extension://dljgkicopabbnkkpdlfchhcoaafimjfc/";
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const SESSION: &str = "11111111-2222-4333-8444-555555555555";
 const INSTANCE: &str = "99999999-2222-4333-8444-555555555555";
+const SECRET: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 
 #[derive(Clone, Debug)]
 struct Request {
     path: String,
+    query: String,
     headers: HashMap<String, String>,
     body: Value,
 }
@@ -26,9 +28,15 @@ struct Request {
 type Log = Arc<Mutex<Vec<Request>>>;
 type Answer = fn(&Request) -> (u16, Value);
 
+fn nonce(request: &Request) -> &str {
+    let nonce = request.query.strip_prefix("nonce=").unwrap();
+    assert!((16..=64).contains(&nonce.len()) && nonce.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+    nonce
+}
+
 fn answer(request: &Request) -> (u16, Value) {
     match request.path.as_str() {
-        "/v1/status" => (200, json!({"version": 1, "instance": INSTANCE})),
+        "/v1/status" => (200, json!({"version": 1, "instance": INSTANCE, "proof": verenu::server_proof(SECRET, nonce(request))})),
         "/v1/authorize" => (200, json!({"code": "A1B2C3D4E5F6", "expires_in_seconds": 120})),
         "/v1/dictation/start" => (200, json!({"version": 1, "session": SESSION, "state": "recording", "max_seconds": 600})),
         "/v1/dictation/status" => {
@@ -49,7 +57,9 @@ fn serve_connection(stream: TcpStream, log: Log, answer: Answer) {
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
             return;
         }
-        let path = line.split(' ').nth(1).unwrap().to_owned();
+        let target = line.split(' ').nth(1).unwrap();
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let (path, query) = (path.to_owned(), query.to_owned());
         let mut headers = HashMap::new();
         loop {
             line.clear();
@@ -59,7 +69,7 @@ fn serve_connection(stream: TcpStream, log: Log, answer: Answer) {
         }
         let mut body = vec![0; headers["content-length"].parse().unwrap()];
         reader.read_exact(&mut body).unwrap();
-        let request = Request { path, headers, body: serde_json::from_slice(&body).unwrap_or(Value::Null) };
+        let request = Request { path, query, headers, body: serde_json::from_slice(&body).unwrap_or(Value::Null) };
         log.lock().unwrap().push(request.clone());
         let (status, body) = answer(&request);
         let body = body.to_string();
@@ -100,7 +110,7 @@ impl Server {
         let data = data_directory();
         let descriptor = data.join("agent-session.json");
         let port = listener.local_addr().unwrap().port();
-        std::fs::write(&descriptor, json!({"version": 1, "port": port, "instance": INSTANCE}).to_string()).unwrap();
+        std::fs::write(&descriptor, json!({"version": 1, "port": port, "instance": INSTANCE, "secret": SECRET}).to_string()).unwrap();
         set_mode(&descriptor, 0o600);
         let log = Log::default();
         let shared = log.clone();
@@ -241,22 +251,64 @@ fn closing_stdin_cancels_running_and_starting_recordings() {
 }
 
 #[test]
-fn a_missing_stale_or_impostor_app_is_not_running_and_sees_no_token() {
+fn a_missing_or_stale_app_is_not_running() {
     let missing = data_directory();
     let mut host = Host::start(&missing);
     assert_eq!(host.ask(json!({"id": "1", "op": "hello"}))["result"]["running"], false);
     assert_eq!(host.ask(json!({"id": "2", "op": "ready", "token": TOKEN}))["error"]["code"], "not_running");
     drop(host);
     std::fs::remove_dir_all(missing).unwrap();
+}
 
-    let impostor = Server::start(|_| (200, json!({"version": 1, "instance": "00000000-2222-4333-8444-555555555555"})));
-    let mut host = Host::start(&impostor.data);
-    let reply = host.ask(json!({"id": "1", "op": "pair", "token": TOKEN}));
-    assert_eq!(reply["error"]["code"], "not_running");
-    assert!(!reply.to_string().contains(TOKEN));
-    drop(host);
-    let log = impostor.log.lock().unwrap();
-    assert!(log.iter().all(|request| request.path == "/v1/status" && !format!("{request:?}").contains(TOKEN)));
+/// Another process can take the port after Verenu exits. It knows everything
+/// that `/v1/status` ever showed, but not the secret.
+#[test]
+fn an_impostor_on_the_port_never_sees_a_token() {
+    let impostors: [Answer; 5] = [
+        |_| (200, json!({"version": 1, "instance": INSTANCE})),
+        |_| (200, json!({"version": 1, "instance": INSTANCE, "proof": ""})),
+        |request| (200, json!({"version": 1, "instance": INSTANCE, "proof": verenu::server_proof(INSTANCE, nonce(request))})),
+        // A proof seen earlier belongs to another nonce.
+        |_| (200, json!({"version": 1, "instance": INSTANCE, "proof": verenu::server_proof(SECRET, "00112233445566778899aabbccddeeff")})),
+        |request| {
+            let proof = verenu::server_proof(SECRET, nonce(request));
+            (200, json!({"version": 1, "instance": "00000000-2222-4333-8444-555555555555", "proof": proof}))
+        },
+    ];
+    for (index, impostor) in impostors.into_iter().enumerate() {
+        let server = Server::start(impostor);
+        let mut host = Host::start(&server.data);
+        assert_eq!(host.ask(json!({"id": "1", "op": "hello"}))["result"]["running"], false, "{index}");
+        for op in ["pair", "pair_status", "unpair", "ready", "start"] {
+            let reply = host.ask(json!({"id": "2", "op": op, "token": TOKEN}));
+            assert_eq!(reply["error"]["code"], "not_running", "{index} {op}");
+        }
+        for op in ["status", "stop", "cancel"] {
+            let reply = host.ask(json!({"id": "3", "op": op, "token": TOKEN, "session": SESSION}));
+            assert_eq!(reply["error"]["code"], "not_running", "{index} {op}");
+        }
+        assert_eq!(host.close().0, 0);
+        let log = server.log.lock().unwrap();
+        assert_eq!(log.len(), 9, "{index}");
+        assert!(log.iter().all(|request| request.path == "/v1/status" && !format!("{request:?}").contains(TOKEN)), "{index}");
+        let nonces: std::collections::HashSet<_> = log.iter().map(nonce).collect();
+        assert_eq!(nonces.len(), log.len(), "every connection needs a fresh nonce");
+    }
+}
+
+#[test]
+fn a_descriptor_without_a_secret_is_not_trusted() {
+    let server = Server::start(answer);
+    let port = server_port(&server);
+    std::fs::write(server.data.join("agent-session.json"), json!({"version": 1, "port": port, "instance": INSTANCE}).to_string()).unwrap();
+    let mut host = Host::start(&server.data);
+    assert_eq!(host.ask(json!({"id": "1", "op": "pair", "token": TOKEN}))["error"]["code"], "not_running");
+    assert!(server.log.lock().unwrap().is_empty());
+}
+
+fn server_port(server: &Server) -> Value {
+    let descriptor = std::fs::read(server.data.join("agent-session.json")).unwrap();
+    serde_json::from_slice::<Value>(&descriptor).unwrap()["port"].clone()
 }
 
 #[cfg(unix)]

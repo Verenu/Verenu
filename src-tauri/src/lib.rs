@@ -25,7 +25,7 @@ mod browser_support;
 #[cfg(desktop)]
 mod native_host;
 #[cfg(desktop)]
-pub use native_host::run_native_host;
+pub use native_host::{run_native_host, server_proof};
 #[cfg(not(desktop))]
 mod app_tray {
     use tauri::AppHandle;

@@ -49,6 +49,13 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+/** Allow buttons open after one second, so wait like a person would. */
+async function allowButton(name: string) {
+  const button = await screen.findByRole('button', { name }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false), { timeout: 2000 });
+  return button;
+}
+
 describe('approval for an app that only asks for dictation', () => {
   it('names the app, shows the code and limits, and focuses Deny', async () => {
     replies.agent_pending_request = pairing;
@@ -65,7 +72,7 @@ describe('approval for an app that only asks for dictation', () => {
   it('grants only dictation, and Escape denies', async () => {
     replies.agent_pending_request = () => (calls('agent_respond').length ? null : pairing);
     const view = render(AgentApproval);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Allow' }));
+    await fireEvent.click(await allowButton('Allow'));
     expect(calls('agent_respond')).toEqual([{ id: 'request-1', approve: true, scopes: ['dictation'] }]);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 
@@ -81,7 +88,7 @@ describe('approval for an app that only asks for dictation', () => {
     replies.agent_pending_request = pairing;
     replies.agent_respond = new Error('disk full');
     render(AgentApproval);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Allow' }));
+    await fireEvent.click(await allowButton('Allow'));
     expect((await screen.findByRole('alert')).textContent).toContain('Your choice was not saved.');
     expect(screen.getByRole('alertdialog')).toBeTruthy();
   });
@@ -90,7 +97,7 @@ describe('approval for an app that only asks for dictation', () => {
     replies.agent_pending_request = pairing;
     render(AgentApproval);
     await screen.findByRole('alertdialog');
-    screen.getByRole('button', { name: 'Allow' }).focus();
+    (await allowButton('Allow')).focus();
     replies.agent_pending_request = { ...pairing, id: 'request-2', code: 'FFFFFFFFFFFF' };
     window.dispatchEvent(new Event('focus'));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -100,13 +107,94 @@ describe('approval for an app that only asks for dictation', () => {
   });
 });
 
+describe('protection against a request swapped under a click', () => {
+  const allow = () => screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement;
+  const deny = () => screen.getByRole('button', { name: 'Deny' }) as HTMLButtonElement;
+  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  async function open() {
+    vi.useFakeTimers();
+    replies.agent_pending_request = pairing;
+    render(AgentApproval);
+    await advance(0);
+    screen.getByRole('alertdialog');
+  }
+
+  it('opens Allow after one second and leaves Deny open', async () => {
+    await open();
+    expect([allow().disabled, deny().disabled]).toEqual([true, false]);
+    await advance(990);
+    allow().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect([allow().disabled, calls('agent_respond')]).toEqual([true, []]);
+    await advance(20);
+    expect(allow().disabled).toBe(false);
+    await fireEvent.click(deny());
+    expect(calls('agent_respond')).toEqual([{ id: 'request-1', approve: false, scopes: [] }]);
+  });
+
+  it('waits again after the window regains focus', async () => {
+    await open();
+    await advance(1100);
+    window.dispatchEvent(new Event('focus'));
+    await advance(0);
+    expect([allow().disabled, deny().disabled]).toEqual([true, false]);
+    await advance(990);
+    expect(allow().disabled).toBe(true);
+    await advance(20);
+    expect(allow().disabled).toBe(false);
+  });
+
+  for (const [what, change] of [
+    ['another request', { id: 'request-2', code: 'FFFFFFFFFFFF' }],
+    ['a new name', { client: { ...pairing.client!, name: 'Notes' } }],
+    ['another duration', { persistent: false }],
+    ['more permissions', { client: { ...pairing.client!, scopes: ['dictation', 'metadata'] } }],
+  ] as const) {
+    it(`never turns an open dialog into ${what}`, async () => {
+      await open();
+      await advance(1100);
+      const dialog = screen.getByRole('alertdialog');
+      const before = dialog.textContent;
+      const next = { ...pairing, ...change } as AccessRequest;
+      replies.agent_pending_request = next;
+      for (let step = 0; step < 30; step += 1) {
+        await advance(100);
+        expect(dialog.textContent).toBe(before);
+      }
+      expect(dialog.isConnected).toBe(false);
+      expect(document.querySelectorAll('[aria-modal="true"]')).toHaveLength(1);
+    });
+  }
+
+  it('ignores the old buttons while its dialog closes over a newer request', async () => {
+    await open();
+    await advance(1100);
+    const [old, oldDeny] = [allow(), deny()];
+    // This fade never ends, so both dialogs stay on the page.
+    Element.prototype.animate = () => ({ cancel() {}, effect: null, onfinish: null }) as unknown as Animation;
+    replies.agent_pending_request = null;
+    window.dispatchEvent(new Event('focus'));
+    await advance(0);
+    replies.agent_pending_request = { ...pairing, id: 'request-2' };
+    window.dispatchEvent(new Event('focus'));
+    await advance(1100);
+    const buttons = screen.getAllByRole('button', { name: 'Allow' }) as HTMLButtonElement[];
+    expect(buttons).toHaveLength(2);
+    expect(old.isConnected).toBe(true);
+    await fireEvent.click(old);
+    await fireEvent.click(oldDeny);
+    expect(calls('agent_respond')).toEqual([]);
+    await fireEvent.click(buttons.find((button) => button !== old)!);
+    expect(calls('agent_respond')).toEqual([{ id: 'request-2', approve: true, scopes: ['dictation'] }]);
+  });
+});
+
 describe('approval with permission switches', () => {
   it('leaves dictation and dictation text out of the allow-all button', async () => {
     replies.agent_pending_request = { id: 'agent', code: 'A1B2C3D4E5F6', persistent: false, client: null };
     render(AgentApproval);
     const dialog = await screen.findByRole('dialog', { name: 'Allow agent access?' });
     expect(within(dialog).getAllByRole('switch')).toHaveLength(11);
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Allow all except dictation' }));
+    await fireEvent.click(await allowButton('Allow all except dictation'));
     const [{ scopes }] = calls('agent_respond') as [{ scopes: string[] }];
     expect(scopes).toHaveLength(9);
     expect(scopes).not.toContain('dictation');
@@ -117,7 +205,7 @@ describe('approval with permission switches', () => {
     replies.agent_pending_request = { id: 'agent', code: 'A1B2C3D4E5F6', persistent: false };
     render(AgentApproval);
     await fireEvent.click(await screen.findByRole('switch', { name: 'Record with your microphone and get the text' }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Allow selected' }));
+    await fireEvent.click(await allowButton('Allow selected'));
     expect(calls('agent_respond')).toEqual([{ id: 'agent', approve: true, scopes: ['metadata', 'dictation'] }]);
   });
 
