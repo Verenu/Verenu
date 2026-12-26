@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
+    future::Future,
     pin::Pin,
     sync::{Arc, Mutex},
     task::Poll,
@@ -99,6 +100,17 @@ impl Identity {
         }
         Some(native_host::server_proof(&self.secret, nonce))
     }
+
+    /// Whether the caller can read the descriptor, which only this user's programs can.
+    /// A browser app cannot, even when it removes the headers that give it away.
+    fn proves_access(&self, token: &str, proof: &str) -> bool {
+        is_same_secret(proof, &native_host::client_proof(&self.secret, token))
+    }
+}
+
+/// Compares two strings of public length in constant time.
+fn is_same_secret(given: &str, expected: &str) -> bool {
+    given.len() == expected.len() && given.bytes().zip(expected.bytes()).fold(0u8, |diff, (a, b)| diff | (a ^ b)) == 0
 }
 
 fn publish_discovery(port: u16, identity: &Identity) -> anyhow::Result<()> {
@@ -403,7 +415,7 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     };
     tauri::async_runtime::spawn(async move {
         let listener = match tokio::net::TcpListener::from_std(listener) {
-            Ok(l) => LimitedListener::new(l, MAX_CONNECTIONS),
+            Ok(l) => LimitedListener::new(l, MAX_CONNECTIONS, IDLE_LIMIT),
             Err(_) => return,
         };
         let routes = Router::new()
@@ -461,15 +473,19 @@ async fn status(State(agent): State<Agent>, headers: HeaderMap, Query(query): Qu
 /// Accepts a new connection only while fewer than this many are open, so that a local
 /// program cannot use up Verenu's file descriptors.
 const MAX_CONNECTIONS: usize = 64;
+/// Closes a silent connection, so that idle ones cannot use up the limit for good. Longer
+/// than the slowest answer, which is a 60 second `/v1/invoke`.
+const IDLE_LIMIT: Duration = Duration::from_secs(90);
 
 struct LimitedListener {
     listener: tokio::net::TcpListener,
     permits: Arc<tokio::sync::Semaphore>,
+    idle_limit: Duration,
 }
 
 impl LimitedListener {
-    fn new(listener: tokio::net::TcpListener, limit: usize) -> Self {
-        Self { listener, permits: Arc::new(tokio::sync::Semaphore::new(limit)) }
+    fn new(listener: tokio::net::TcpListener, limit: usize, idle_limit: Duration) -> Self {
+        Self { listener, permits: Arc::new(tokio::sync::Semaphore::new(limit)), idle_limit }
     }
 }
 
@@ -480,7 +496,7 @@ impl axum::serve::Listener for LimitedListener {
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         let permit = self.permits.clone().acquire_owned().await.ok();
         let (stream, address) = axum::serve::Listener::accept(&mut self.listener).await;
-        (LimitedStream { stream, _permit: permit }, address)
+        (LimitedStream { stream, idle: Box::pin(tokio::time::sleep(self.idle_limit)), idle_limit: self.idle_limit, _permit: permit }, address)
     }
 
     fn local_addr(&self) -> std::io::Result<Self::Addr> {
@@ -490,18 +506,35 @@ impl axum::serve::Listener for LimitedListener {
 
 struct LimitedStream {
     stream: tokio::net::TcpStream,
+    idle: Pin<Box<tokio::time::Sleep>>,
+    idle_limit: Duration,
     _permit: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl LimitedStream {
+    /// Restarts the idle limit after progress, and fails the connection once it runs out.
+    fn check_idle<T>(&mut self, cx: &mut std::task::Context<'_>, progress: Poll<std::io::Result<T>>) -> Poll<std::io::Result<T>> {
+        if progress.is_ready() {
+            let deadline = tokio::time::Instant::now() + self.idle_limit;
+            self.idle.as_mut().reset(deadline);
+        } else if self.idle.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(std::io::ErrorKind::TimedOut.into()));
+        }
+        progress
+    }
 }
 
 impl AsyncRead for LimitedStream {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.stream).poll_read(cx, buf)
+        let progress = Pin::new(&mut self.stream).poll_read(cx, buf);
+        self.check_idle(cx, progress)
     }
 }
 
 impl AsyncWrite for LimitedStream {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write(cx, buf)
+        let progress = Pin::new(&mut self.stream).poll_write(cx, buf);
+        self.check_idle(cx, progress)
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.stream).poll_flush(cx)
@@ -526,6 +559,8 @@ struct AccessRequest {
     #[serde(default)]
     persistent: bool,
     client: Option<Value>,
+    #[serde(default)]
+    proof: String,
 }
 
 fn is_browser(headers: &HeaderMap) -> bool {
@@ -541,6 +576,12 @@ async fn authorize(
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"error":"Unauthorized","code":"unauthorized"})),
+        );
+    }
+    if !agent.identity.proves_access(&request.token, &request.proof) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error":"The request has no valid proof. Update the app or the Verenu skill that sent it","code":"forbidden"})),
         );
     }
     let hash = digest(&request.token);
@@ -654,13 +695,7 @@ fn authenticated(headers: &HeaderMap, token: &str) -> bool {
     else {
         return false;
     };
-    // Fixed-size token, constant-time byte comparison.
-    value.len() == token.len()
-        && value
-            .bytes()
-            .zip(token.bytes())
-            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-            == 0
+    is_same_secret(value, token)
 }
 
 fn bearer_grant(access: &AppAccess, headers: &HeaderMap) -> Option<app_access::Grant> {
@@ -1488,6 +1523,12 @@ mod tests {
         for bad in ["", "0123456789abcde", "0123456789ABCDEF", "0123456789abcdeg", &"a".repeat(65)] {
             assert!(identity.proof(bad).is_none(), "{bad}");
         }
+        // A server hands out proofs of any nonce, so none of them may work as a client's proof.
+        let token = "c".repeat(64);
+        assert!(identity.proves_access(&token, &native_host::client_proof(&identity.secret, &token)));
+        for wrong in [String::new(), identity.proof(&token).unwrap(), native_host::client_proof(&identity.secret, &"d".repeat(64)), native_host::client_proof("mine", &token)] {
+            assert!(!identity.proves_access(&token, &wrong), "{wrong}");
+        }
         let (a, b) = (Identity::new(), Identity::new());
         assert!(a.secret.len() == 64 && a.secret != b.secret && a.instance != b.instance);
     }
@@ -1507,12 +1548,31 @@ mod tests {
         use axum::serve::Listener;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let mut limited = LimitedListener::new(listener, 1);
+        let mut limited = LimitedListener::new(listener, 1, IDLE_LIMIT);
         let _clients = [tokio::net::TcpStream::connect(address).await.unwrap(), tokio::net::TcpStream::connect(address).await.unwrap()];
         let (first, _) = limited.accept().await;
         assert!(tokio::time::timeout(Duration::from_millis(50), limited.accept()).await.is_err());
         drop(first);
         assert!(tokio::time::timeout(Duration::from_secs(5), limited.accept()).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_silent_connection_is_closed() {
+        use axum::serve::Listener;
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut limited = LimitedListener::new(listener, 1, Duration::from_millis(300));
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        let (mut stream, _) = limited.accept().await;
+        let mut byte = [0; 1];
+        // Activity restarts the limit.
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            tokio::io::AsyncWriteExt::write_all(&mut client, b"x").await.unwrap();
+            assert_eq!(stream.read(&mut byte).await.unwrap(), 1);
+        }
+        assert_eq!(stream.read(&mut byte).await.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
     }
 
     #[test]

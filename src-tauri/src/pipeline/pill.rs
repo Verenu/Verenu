@@ -1305,7 +1305,7 @@ fn error_state(app: &AppHandle) -> &'static str {
 
 pub(super) async fn show_error_pill(app: &AppHandle, msg: &str) {
     log::error!("pipeline error: {msg}");
-    app.emit("verenu:error", msg).ok();
+    super::emit_error(app, msg);
     if super::start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Error);
     }
@@ -1322,7 +1322,7 @@ pub(super) fn show_hint_pill(app: &AppHandle, msg: &str) {
 }
 
 pub(super) fn reject_with_pill(app: &AppHandle, msg: &str) {
-    app.emit("verenu:error", msg).ok();
+    super::emit_error(app, msg);
     if super::start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Error);
     }

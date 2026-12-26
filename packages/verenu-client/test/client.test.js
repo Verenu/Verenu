@@ -10,9 +10,13 @@ import { Verenu } from '../index.js';
 // A stand-in for Verenu that follows docs/DICTATION_API.md.
 const instance = '11111111-1111-4111-8111-111111111111';
 const secret = 'ab'.repeat(32);
-let grants, answer, session, starts, seen, requests;
+let grants, answer, session, starts, seen, requests, exitsAfterProof;
 const routes = {
-  authorize: ({ token, client }) => { grants.set(token, answer); seen = client; return { code: 'A1B2C3D4E5F6', expires_in_seconds: 120 }; },
+  authorize: ({ token, client, proof }) => {
+    if (proof !== createHmac('sha256', secret).update(`authorize:${token}`).digest('hex')) return [403, { error: 'No proof', code: 'forbidden' }];
+    grants.set(token, answer); seen = client;
+    return { code: 'A1B2C3D4E5F6', expires_in_seconds: 120 };
+  },
   'authorization-status': ({ token }) => ({ status: grants.get(token) ?? 'denied_or_expired' }),
   revoke: ({ token }) => { grants.delete(token); return { revoked: true }; },
   'dictation/ready': () => ({ version: 1, ready: true, busy: Boolean(session) }),
@@ -36,6 +40,7 @@ const server = http.createServer(async (req, res) => {
   requests.push(req.url);
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/v1/status') {
+    if (exitsAfterProof) res.setHeader('connection', 'close');
     return send(200, { version: 1, instance, proof: createHmac('sha256', secret).update(url.searchParams.get('nonce')).digest('hex') });
   }
   let body = '';
@@ -53,7 +58,7 @@ after(async () => { server.close(); await fs.rm(root, { recursive: true }); });
 
 let dataDir, tokenFile, verenu;
 beforeEach(async () => {
-  grants = new Map(); answer = 'approved'; session = null; starts = 0; seen = null; requests = [];
+  grants = new Map(); answer = 'approved'; session = null; starts = 0; seen = null; requests = []; exitsAfterProof = false;
   dataDir = await fs.mkdtemp(path.join(root, 'data-'));
   tokenFile = path.join(dataDir, 'app', 'token');
   await writeSession({ version: 1, port: server.address().port, instance, secret });
@@ -123,6 +128,15 @@ test('sends nothing but a status request to a server that cannot prove it is Ver
   assert.equal(await verenu.isRunning(), false);
   await assert.rejects(verenu.ready(), { code: 'not_running' });
   assert.ok(requests.length && requests.every((url) => url.startsWith('/v1/status?')));
+});
+
+test('never sends the token to a program that takes the port after the proof', async () => {
+  await verenu.connect();
+  exitsAfterProof = true;
+  requests = [];
+  await assert.rejects(verenu.ready(), { code: 'not_running' });
+  await assert.rejects(new Verenu({ name: 'Other', tokenFile: `${tokenFile}2`, dataDir }).connect(), { code: 'not_running' });
+  assert.ok(requests.length === 2 && requests.every((url) => url.startsWith('/v1/status?')));
 });
 
 test('disconnect gives up access and removes the token', async () => {

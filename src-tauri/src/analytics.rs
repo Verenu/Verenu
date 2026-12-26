@@ -158,6 +158,7 @@ type ModelLabel = (&'static str, &'static str);
 struct DictationRunState {
     /// Setup was already done when it started, so it is not practice.
     after_setup: bool,
+    for_app: bool,
     started_at: Instant,
     processing_started_at: Option<Instant>,
     recording_duration_ms: Option<u64>,
@@ -181,6 +182,7 @@ impl DictationRunState {
     fn new(handsfree: bool, after_setup: bool) -> Self {
         Self {
             after_setup,
+            for_app: false,
             started_at: Instant::now(),
             processing_started_at: None,
             recording_duration_ms: None,
@@ -984,6 +986,14 @@ impl Analytics {
         );
     }
 
+    /// Another app's dictation is neither the user's first one nor a milestone.
+    pub fn started_by_app(&self, run_id: &str) {
+        self.update_run(run_id, |run| {
+            run.for_app = true;
+            run.after_setup = false;
+        });
+    }
+
     /// Records that a held recording was switched to hands-free.
     pub fn handsfree_started(&self, run_id: &str) {
         if self.update_run(run_id, |run| run.handsfree = true).is_some() {
@@ -1404,7 +1414,9 @@ impl Analytics {
                 "word_count": word_count.clamp(0, 10_000),
             }),
         );
-        self.record_success_milestones();
+        if self.update_run(run_id, |run| run.for_app) != Some(true) {
+            self.record_success_milestones();
+        }
     }
 
     fn record_success_milestones(&self) {

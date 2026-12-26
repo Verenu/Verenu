@@ -75,6 +75,9 @@ port later. Check that you are talking to Verenu before you send a token:
    Use both as plain ASCII text; do not decode them from hexadecimal.
 4. Continue only if the result, in lowercase hexadecimal, equals `proof` in the reply.
 
+Send every request that carries a token on the same connection as this check, and stop
+if that connection closes. A new connection could reach another program.
+
 ### 2. Ask for access
 
 Make a token from 32 random bytes, written as 64 hexadecimal characters.
@@ -82,9 +85,13 @@ Make a token from 32 random bytes, written as 64 hexadecimal characters.
 ```http
 POST /v1/authorize
 
-{"token":"<token>","persistent":true,
+{"token":"<token>","persistent":true,"proof":"<proof>",
  "client":{"name":"My app","kind":"app","scopes":["dictation"]}}
 ```
+
+`proof` shows that your app can read `agent-session.json`. It is HMAC-SHA256, in lowercase
+hexadecimal, with `secret` as the key and `authorize:<token>` as the message, both as plain
+ASCII text. Verenu does not show the request to the user without it.
 
 The reply has a `code`. Show it, so the user can compare it with the request in
 Verenu. The request expires after two minutes. Ask for the result about once a
@@ -145,7 +152,7 @@ sentence.
 | `not_ready` | See `reason`: `not_configured`, `consent_required` or `mic_unavailable`. The user has to fix it in Verenu. |
 | `not_found` | The session does not exist, belongs to another app, or has expired. |
 | `rate_limited` | Too many access requests were denied. Wait. |
-| `forbidden` | The request came from a web page, or had the wrong `Host`. |
+| `forbidden` | The request came from a web page, had the wrong `Host`, or asked for access without a valid `proof`. |
 | `invalid` | The request is malformed. |
 
 A dictation that ended without text has its `code` in the status reply:
@@ -199,7 +206,7 @@ and sometimes `error.reason`. Replies can arrive in a different order.
 | `stop`, `cancel` | `token`, `session` | `/v1/dictation/stop`, `/v1/dictation/cancel` |
 
 `site` is the host name the user is dictating into, such as `example.com`. The pill
-shows it. The code is `not_running` when Verenu is closed. If the port closes, Verenu
+shows it instead of your app's name. The code is `not_running` when Verenu is closed. If the port closes, Verenu
 cancels the recordings your app started through it.
 
 Start a recording only after a real click in your app's own interface, or on a button
@@ -217,8 +224,8 @@ permission prompt.
 ## What the user sees
 
 - A request that names your app and shows the code, with **Deny** and **Allow**.
-- Verenu's recording pill with your app's name for the whole dictation. The user
-  can stop or cancel there. Your app cannot hide it.
+- Verenu's recording pill for the whole dictation, with your app's name or the `site`
+  a browser app gave. The user can stop or cancel there. Your app cannot hide it.
 - Your app under **Settings > Integrations**, with when it last used dictation and
   a button to remove it. Removing it stops a recording that is running.
 

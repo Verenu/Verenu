@@ -128,7 +128,8 @@ is saved in your history. The app decides what it does with the text.
 
 Verenu stores the app's name, its permission, when you approved it, when it last
 used it, and a hash of its access token in `agent-grants.db`. The pill names the
-app while it records. Remove an app under **Settings > Integrations**; that also
+app while it records. For an app inside your browser, it can show the website that
+the app says it records for. Remove an app under **Settings > Integrations**; that also
 cancels its recording. If the app disappears, Verenu closes the microphone
 within about 15 seconds. Web pages cannot use this. An app that runs inside your
 browser can ask only after you add its ID under **Browser apps**. Verenu then adds a

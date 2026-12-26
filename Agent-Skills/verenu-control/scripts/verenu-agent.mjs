@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,6 +109,58 @@ async function readDescriptor(filename) {
   } finally { await file?.close(); }
 }
 
+const hmac = (secret, message) => createHmac('sha256', secret).update(message).digest('hex');
+
+function request(agent, port, route, { token, body, timeout = 5000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const payload = body && JSON.stringify(body);
+    const req = http.request({
+      host: '127.0.0.1', port, agent, path: `/v1/${route}`, method: payload ? 'POST' : 'GET', signal: AbortSignal.timeout(timeout),
+      headers: { ...(payload && { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }), ...(token && { authorization: `Bearer ${token}` }) },
+    }, async (res) => {
+      try {
+        let text = '';
+        res.setEncoding('utf8');
+        for await (const chunk of res) text += chunk;
+        resolve({ ok: res.statusCode === 200, status: res.statusCode, text });
+      } catch (error) { reject(error); }
+    });
+    req.on('error', reject);
+    req.end(payload);
+  });
+}
+
+/** Allows one connection and never opens a second, so a request cannot reach a different program
+ * than the one that gave the proof. */
+function singleConnection() {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  const open = agent.createConnection;
+  let used = false;
+  agent.createConnection = function createConnection(options, callback) {
+    if (used) return void callback(new Error('Verenu closed the connection. Try again.'));
+    used = true;
+    return open.call(this, options, callback);
+  };
+  return agent;
+}
+
+async function isVerenu(agent, session) {
+  const nonce = randomBytes(32).toString('hex');
+  const response = await request(agent, session.port, `status?nonce=${nonce}`);
+  const status = JSON.parse(response.text);
+  return response.ok && status.version === 1 && status.instance === session.instance && status.proof === hmac(session.secret, nonce);
+}
+
+/** Sends one request. A session from the descriptor has to prove itself on the same connection
+ * first. An environment grant names its port and has no descriptor. */
+async function send(session, route, options) {
+  const agent = singleConnection();
+  try {
+    if (session.secret && !await isVerenu(agent, session)) throw new Error('Verenu restarted. Try again.');
+    return await request(agent, session.port, route, options);
+  } finally { agent.destroy(); }
+}
+
 /** The Verenu profiles that run now. The port and instance are public, and another program can
  * take the port after Verenu exits, so a server only counts if it knows the session's secret. */
 async function liveSessions(env) {
@@ -115,13 +168,10 @@ async function liveSessions(env) {
   for (const filename of sessionPaths(env)) {
     const session = await readDescriptor(filename);
     if (!session?.secret) continue;
+    const agent = singleConnection();
     try {
-      const nonce = randomBytes(32).toString('hex');
-      const response = await fetch(`http://127.0.0.1:${session.port}/v1/status?nonce=${nonce}`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
-      const status = await response.json();
-      const proven = status.proof === createHmac('sha256', session.secret).update(nonce).digest('hex');
-      if (response.ok && proven && status.version === 1 && status.instance === session.instance) live.push({ port: session.port, instance: session.instance, profile: await fs.realpath(path.dirname(filename)) });
-    } catch { /* A stale descriptor is not a running profile. */ }
+      if (await isVerenu(agent, session)) live.push({ port: session.port, instance: session.instance, secret: session.secret, profile: await fs.realpath(path.dirname(filename)) });
+    } catch { /* A stale descriptor is not a running profile. */ } finally { agent.destroy(); }
   }
   return live;
 }
@@ -134,7 +184,9 @@ async function resolveSession(env) {
 }
 
 async function verifyInstance(env, port, instance) {
-  if (!(await liveSessions(env)).some((live) => live.port === port && live.instance === instance)) throw new Error('Verenu restarted; request a new agent grant.');
+  const session = (await liveSessions(env)).find((live) => live.port === port && live.instance === instance);
+  if (!session) throw new Error('Verenu restarted; request a new agent grant.');
+  return session;
 }
 
 async function grant(baseEnv = process.env) {
@@ -153,15 +205,16 @@ async function grant(baseEnv = process.env) {
       if (typeof value.profile !== 'string' || value.profile !== session.profile) throw new Error('This long-term grant belongs to a different Verenu profile');
       return { ...value, ...session };
     }
-    await verifyInstance(env, value.port, value.instance);
-    return value;
+    return { ...value, ...await verifyInstance(env, value.port, value.instance) };
   } finally { await file.close(); }
 }
 
-async function authorizationRequest(port, endpoint, token, persistent = false) {
-  if (!/^[a-f\d]{64}$/i.test(token ?? '') || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid agent grant');
-  const response = await fetch(`http://127.0.0.1:${port}/v1/${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(persistent ? { token, persistent } : { token }), redirect: 'error', signal: AbortSignal.timeout(5000) });
-  const body = await response.json();
+const validGrant = ({ token, port }) => /^[a-f\d]{64}$/i.test(token ?? '') && Number.isInteger(port) && port >= 1 && port <= 65535;
+
+async function authorizationRequest(session, endpoint, body) {
+  if (!validGrant({ ...session, token: body.token })) throw new Error('Invalid agent grant');
+  const response = await send(session, endpoint, { body });
+  body = JSON.parse(response.text);
   if (!response.ok) throw new Error(body.error || `Agent API HTTP ${response.status}`);
   return body;
 }
@@ -175,8 +228,8 @@ export async function connect(baseEnv = process.env, { persistent = false } = {}
     if (saved) {
       env = { ...env, VERENU_AGENT_GRANT_FILE: saved };
       if (await exists(saved)) {
-        const { token, port } = await grant(env);
-        const result = await authorizationRequest(port, 'authorization-status', token);
+        const { token, ...session } = await grant(env);
+        const result = await authorizationRequest(session, 'authorization-status', { token });
         if (result.status === 'denied_or_expired') throw new Error('Saved access was denied, expired, or revoked. Ask the user before requesting it again, then run disconnect followed by connect --long-term.');
         return result;
       }
@@ -201,9 +254,9 @@ export async function connect(baseEnv = process.env, { persistent = false } = {}
       const directory = await fs.open(path.dirname(env.VERENU_AGENT_GRANT_FILE), 'r');
       try { await directory.sync(); } finally { await directory.close(); }
     }
-    await verifyInstance(env, port, instance);
+    const session = await verifyInstance(env, port, instance);
     submitted = true;
-    const result = await authorizationRequest(port, 'authorize', token, persistent);
+    const result = await authorizationRequest(session, 'authorize', { token, ...(persistent && { persistent }), proof: hmac(session.secret, `authorize:${token}`) });
     await verifyInstance(env, port, instance);
     return result;
   } catch (error) {
@@ -214,17 +267,13 @@ export async function connect(baseEnv = process.env, { persistent = false } = {}
 }
 
 export async function invoke(command, args = {}, env = process.env) {
-  const { token, port } = await grant(env);
-  if (!/^[a-f\d]{64}$/i.test(token ?? '') || !Number.isInteger(port) || port < 1 || port > 65535) {
+  const { token, ...session } = await grant(env);
+  if (!validGrant({ token, port: session.port })) {
     throw new Error('Set VERENU_AGENT_TOKEN and VERENU_AGENT_PORT to the grant used to launch Verenu. This process must inherit the same grant; a separate terminal does not share its environment. See --help.');
   }
-  const response = await fetch(`http://127.0.0.1:${port}/v1/invoke`, {
-    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ command, args }), signal: AbortSignal.timeout(65000),
-    redirect: 'error',
-  });
+  const response = await send(session, 'invoke', { token, body: { command, args }, timeout: 65000 });
   let result;
-  try { result = await response.json(); } catch {
+  try { result = JSON.parse(response.text); } catch {
     if (!response.ok) throw new Error(`Agent API HTTP ${response.status}`);
     throw new Error('Agent API returned invalid JSON');
   }
@@ -280,8 +329,8 @@ Text history requires include_text:true on each history.page request. Output may
     if (process.env.VERENU_AGENT_TOKEN || process.env.VERENU_AGENT_PORT) {
       throw new Error('Status and disconnect require an approval grant file. Revoke environment grants from Settings > Privacy or restart Verenu without the environment grant.');
     }
-    const { token, port } = await grant();
-    const result = await authorizationRequest(port, command === 'status' ? 'authorization-status' : 'revoke', token);
+    const { token, ...session } = await grant();
+    const result = await authorizationRequest(session, command === 'status' ? 'authorization-status' : 'revoke', { token });
     if (command === 'disconnect') await fs.unlink((await withGrantFile(process.env)).VERENU_AGENT_GRANT_FILE);
     console.log(JSON.stringify(result, null, 2)); return;
   }

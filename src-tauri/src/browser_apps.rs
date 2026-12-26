@@ -164,7 +164,7 @@ fn inspect(path: &Path) -> Existing {
 fn write_manifest(path: &Path, contents: &[u8]) -> Result<(), String> {
     match inspect(path) {
         Existing::Ours(current) if current == contents => return Ok(()),
-        Existing::Foreign => return Err(format!("{} belongs to something else, so Verenu left it alone.", path.display())),
+        Existing::Foreign => return Err("Another program's file is in the way, so Verenu left it alone.".into()),
         _ => {}
     }
     let directory = path.parent().ok_or("Missing browser folder")?;
@@ -270,7 +270,7 @@ impl Places {
     }
 
     fn unregister(&self) -> Result<(), String> {
-        report(BROWSERS.iter().map(|browser| {
+        let keys = report(BROWSERS.iter().map(|browser| {
             let result = match self.registry_key(browser) {
                 Some(key) if self.registry.get(&key).is_some_and(|value| self.is_our_key(&value)) => {
                     self.registry.remove(&key).map_err(|error| error.to_string())
@@ -278,8 +278,9 @@ impl Places {
                 _ => Ok(()),
             };
             (browser.name, result)
-        }))?;
-        report(BROWSERS.iter().map(|browser| (browser.name, remove_manifest(&self.manifest_path(browser)))))
+        }));
+        // A key that stays must not keep a manifest that still lets apps in.
+        report(BROWSERS.iter().map(|browser| (browser.name, remove_manifest(&self.manifest_path(browser))))).and(keys)
     }
 }
 
@@ -496,12 +497,16 @@ pub async fn browser_apps_set(app: AppHandle, apps: Vec<String>) -> Result<Brows
     .map_err(|_| "Could not change the browser apps.".to_string())?
 }
 
-/// Follows an update, a moved app or a newly installed browser. Debug builds
-/// share the data directory with the installed app and must not take it over.
+/// Follows an update, a moved app or a newly installed browser, and finishes a
+/// removal that failed. Debug builds share the data directory with the installed
+/// app and must not take it over.
 pub(crate) fn refresh_at_startup(settings: &store::SettingsHandle) {
     let apps = saved_apps(settings);
-    if cfg!(debug_assertions) || crate::is_dev_session() || apps.is_empty() {
+    if cfg!(debug_assertions) || crate::is_dev_session() {
         return;
+    }
+    if apps.is_empty() {
+        return forget();
     }
     let result = current_places().and_then(|places| places.register(&current_host()?, &apps));
     if let Err(error) = result {

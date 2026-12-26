@@ -25,7 +25,7 @@ mod gates;
 mod pill;
 #[cfg(target_os = "android")]
 mod pill {
-    use tauri::{AppHandle, Emitter};
+    use tauri::AppHandle;
 
     pub(crate) fn queue_pill_context(_context: &str) {}
 
@@ -62,8 +62,10 @@ mod pill {
     pub(crate) fn emit_pill_context(_app: &AppHandle, _context: &str) {}
 
     pub(crate) async fn show_error_pill(app: &AppHandle, msg: &str) {
-        crate::android::bridge::note_bridge_error(msg);
-        app.emit("verenu:error", msg).ok();
+        if !super::is_for_app(app) {
+            crate::android::bridge::note_bridge_error(msg);
+        }
+        super::emit_error(app, msg);
     }
 
     pub(crate) fn show_clipboard_warning_pill(_app: &AppHandle, _msg: &str) {}
@@ -71,8 +73,10 @@ mod pill {
     pub(crate) fn show_hint_pill(_app: &AppHandle, _msg: &str) {}
 
     pub(crate) fn reject_with_pill(app: &AppHandle, msg: &str) {
-        crate::android::bridge::note_bridge_error(msg);
-        app.emit("verenu:error", msg).ok();
+        if !super::is_for_app(app) {
+            crate::android::bridge::note_bridge_error(msg);
+        }
+        super::emit_error(app, msg);
     }
 
     pub(crate) fn show_cancelled_pill(_app: &AppHandle) {}
@@ -258,7 +262,7 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
             show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
             return Err(anyhow::anyhow!(AUDIO_STREAM_ERROR_MESSAGE));
         }
-        app.emit("verenu:error", AUDIO_STREAM_PARTIAL_MESSAGE).ok();
+        emit_error(&app, AUDIO_STREAM_PARTIAL_MESSAGE);
     }
     telemetry.recording_finished(captured_audio.duration_ms);
     if captured_audio.duration_ms < MIN_RECORDING_MS || gate_rms < min_rms {
@@ -669,7 +673,7 @@ async fn run_pipeline_with_delivery(
             state::leave_stopping_if_owned(&state, generation);
             return;
         }
-        app.emit("verenu:error", AUDIO_STREAM_PARTIAL_MESSAGE).ok();
+        emit_error(&app, AUDIO_STREAM_PARTIAL_MESSAGE);
     }
     telemetry.recording_finished(captured_audio.duration_ms);
     archive_audio(&telemetry, &captured_audio);
@@ -1349,6 +1353,19 @@ async fn prepare_clipboard_phrase(
 
 #[cfg(test)]
 mod tests;
+
+fn is_for_app(app: &AppHandle) -> bool {
+    app.try_state::<SharedState>()
+        .is_some_and(|state| lock_state(&state).is_ok_and(|st| st.current_app().is_some()))
+}
+
+/// Tells Verenu's windows about a failed dictation of the user. Another app's failure goes to
+/// that app and the pill, so setup does not take it for the user's own try.
+fn emit_error(app: &AppHandle, message: &str) {
+    if !is_for_app(app) {
+        app.emit("verenu:error", message).ok();
+    }
+}
 
 /// An app recording has no recovery file. The one on disk is an earlier recording of the user's.
 fn abandon_live_recovery(telemetry: &PipelineTelemetry) {

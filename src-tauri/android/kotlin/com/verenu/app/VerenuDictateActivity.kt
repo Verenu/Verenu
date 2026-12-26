@@ -218,8 +218,8 @@ class VerenuDictateActivity : ComponentActivity() {
                 return
             }
             if (stopRequested && !stopping) {
-                stopping = true
-                bridge.stopAppDictation(caller.digest, session)
+                // Asked again after a failed request, or the microphone would stay open.
+                stopping = bridge.stopAppDictation(caller.digest, session) != null
             }
             val status = bridge.appDictationStatus(caller.digest, session, seq, POLL_WAIT_MS)
             if (status == null) {
@@ -384,7 +384,8 @@ class VerenuDictateActivity : ComponentActivity() {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (!entered) return true
         val covered = VerenuDictateContract.isCovered(event.flags)
-        if (stage == Stage.APPROVAL && (covered || event.downTime - readyAt < APPROVAL_GUARD_MS)) return true
+        val inFront = resumed && hasWindowFocus()
+        if (stage == Stage.APPROVAL && (covered || !inFront || event.downTime - readyAt < APPROVAL_GUARD_MS)) return true
         if (stage == Stage.RECORDING && covered && !VerenuDictateContract.hidesOverlays(Build.VERSION.SDK_INT)) {
             end("cancelled_by_user")
             return true

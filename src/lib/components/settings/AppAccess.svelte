@@ -38,7 +38,7 @@
       await invoke('access_revoke', { id });
       grants = grants?.filter((grant) => grant.id !== id) ?? null;
     } catch {
-      removeError = `${name} still has access because removing it failed. Try again.`;
+      removeError = `${name} is stopped for now, but gets its access back when Verenu restarts because removing it failed. Try again.`;
     }
     busy = false;
     removing = null;

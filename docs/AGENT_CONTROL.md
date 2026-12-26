@@ -80,9 +80,12 @@ Verenu restarts. Revoke it again before you restart.
 The API binds only `127.0.0.1`, requires a 64-character random hex bearer token,
 rejects requests that carry `Origin` or `Sec-Fetch-Site`, rejects a `Host` other
 than `127.0.0.1` or `localhost` with the API port, and provides no CORS access.
-It serves at most 64 connections at a time. Before a client sends a token, it
+It serves at most 64 connections at a time and closes one that is silent for 90 seconds. Before a client sends a token, it
 should check that the server is Verenu: `GET /v1/status?nonce=<nonce>` returns a
-`proof` made with the `secret` in `agent-session.json`. See `docs/DICTATION_API.md`.
+`proof` made with the `secret` in `agent-session.json`. Verenu also needs a `proof` in
+each `/v1/authorize` request, so only programs that can read that file can ask you for
+access. An older copy of the skill does not send it: update the skill to connect again.
+Grants it already has keep working. See `docs/DICTATION_API.md`.
 Other processes with the grant can act as the user. Loopback is not a substitute
 for keeping the grant private. The environment-based grant is not a security
 boundary against malware running as the same operating-system user: such a

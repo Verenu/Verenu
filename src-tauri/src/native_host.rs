@@ -18,6 +18,7 @@ use std::{
 
 pub(crate) const HOST_NAME: &str = "com.verenu.dictation";
 
+const AUTHORIZE: &str = "/v1/authorize";
 const MAX_FRAME: usize = 64 * 1024;
 const MAX_TEXT_FRAME: usize = 1024 * 1024;
 const MAX_RESPONSE: usize = 2 * MAX_TEXT_FRAME;
@@ -209,7 +210,7 @@ impl Op {
                     "persistent": true,
                     "client": {"name": name, "kind": "browser_app", "scopes": ["dictation"]},
                 });
-                ("/v1/authorize", token, false, body)
+                (AUTHORIZE, token, false, body)
             }
             Op::PairStatus { token } => {
                 let body = json!({"token": token});
@@ -338,6 +339,7 @@ pub(crate) fn check_private_directory(directory: &Path) -> anyhow::Result<()> {
 struct Connection {
     stream: BufReader<TcpStream>,
     port: u16,
+    secret: String,
 }
 
 /// Lowercase hex HMAC-SHA256 of the nonce. The key is the secret as written in
@@ -346,6 +348,12 @@ pub fn server_proof(secret: &str, nonce: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes any key length");
     mac.update(nonce.as_bytes());
     hex(&mac.finalize().into_bytes())
+}
+
+/// Shows Verenu that a request for access comes from a program that can read
+/// `agent-session.json`. The prefix keeps it apart from every `server_proof`.
+pub fn client_proof(secret: &str, token: &str) -> String {
+    server_proof(secret, &format!("authorize:{token}"))
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
@@ -367,7 +375,7 @@ fn connect(data: &Path) -> io::Result<Connection> {
     let stream = TcpStream::connect_timeout(&address, Duration::from_secs(1))?;
     stream.set_nodelay(true)?;
     stream.set_write_timeout(Some(ANSWER_TIMEOUT))?;
-    let mut connection = Connection { stream: BufReader::new(stream), port: descriptor.port };
+    let mut connection = Connection { stream: BufReader::new(stream), port: descriptor.port, secret: descriptor.secret };
     let mut nonce = [0; 16];
     rand::rngs::OsRng.try_fill_bytes(&mut nonce).map_err(|_| unusable())?;
     let nonce = hex(&nonce);
@@ -375,7 +383,7 @@ fn connect(data: &Path) -> io::Result<Connection> {
     let (status, body) = connection.exchange(&request, None, b"", Duration::from_secs(2))?;
     let reply: Value = serde_json::from_slice(&body).map_err(|_| unusable())?;
     // A server gets one guess per nonce, so comparing in constant time would add nothing.
-    let proven = reply["proof"] == server_proof(&descriptor.secret, &nonce).as_str();
+    let proven = reply["proof"] == server_proof(&connection.secret, &nonce).as_str();
     if status != 200 || reply["instance"] != descriptor.instance.as_str() || !proven {
         return Err(unusable());
     }
@@ -429,7 +437,11 @@ impl Connection {
 
 fn relay(data: &Path, call: &Call) -> Result<Value, Failure> {
     let mut connection = connect(data).map_err(|_| not_running())?;
-    let body = call.body.to_string();
+    let mut body = call.body.clone();
+    if call.path == AUTHORIZE {
+        body["proof"] = client_proof(&connection.secret, &call.token).into();
+    }
+    let body = body.to_string();
     let token = call.bearer.then_some(call.token.as_str());
     let (status, body) = connection
         .exchange(&format!("POST {}", call.path), token, body.as_bytes(), call.timeout)

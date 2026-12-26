@@ -197,6 +197,7 @@ fn relays_pairing_and_dictation_with_the_token_only_where_it_belongs() {
     assert_eq!(host.ask(json!({"id": "a", "op": "hello"})), json!({"id": "a", "ok": true, "result": {"protocol": 1, "running": true}}));
     let pair = host.ask(json!({"id": "b", "op": "pair", "token": TOKEN, "name": "Web notes"}));
     assert_eq!(pair["result"]["code"], "A1B2C3D4E5F6");
+    assert_eq!(server.requests("/v1/authorize")[0].body["proof"], verenu::client_proof(SECRET, TOKEN));
     assert_eq!(server.requests("/v1/authorize")[0].body["client"], json!({"name": "Web notes", "kind": "browser_app", "scopes": ["dictation"]}));
     let started = host.ask(json!({"id": "c", "op": "start", "token": TOKEN, "site": "chatgpt.com"}));
     assert_eq!(started["result"]["session"], SESSION);

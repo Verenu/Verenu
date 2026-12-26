@@ -107,7 +107,16 @@ pub(crate) fn clean_name(name: &str) -> Option<String> {
 
 fn looks_like_verenu(name: &str) -> bool {
     let decomposed = icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd().normalize(name).into_owned();
-    decomposed.chars().flat_map(char::to_lowercase).filter(|c| c.is_alphanumeric() || c.is_whitespace())
+    // Capitals that stop looking like a Latin letter, or do not change, in lower case.
+    let capital = |c| match c {
+        'Ν' | 'ꓠ' => 'n',
+        'Ꮩ' | 'Ꮴ' | 'ꓦ' => 'v',
+        'Ꭼ' | 'ꓰ' => 'e',
+        'Ꭱ' | 'Ꮢ' | 'ꓣ' => 'r',
+        'Ꮜ' | 'ꓴ' => 'u',
+        other => other,
+    };
+    decomposed.chars().map(capital).flat_map(char::to_lowercase).filter(|c| c.is_alphanumeric() || c.is_whitespace())
         .map(|c| match c {
             'ν' | 'ѵ' | 'ᴠ' => 'v',
             'е' | 'ε' | 'є' | 'ҽ' | 'ɛ' | 'ᴇ' => 'e',
@@ -424,6 +433,7 @@ mod tests {
         for bad in [
             "", "   ", "a\nb", "a\u{202E}b", "a\u{200B}b", "\u{3164}", "a\u{2066}b", "a\u{1D173}b", "a\u{1BCA0}b", "a\u{E0041}b",
             "Notes · chatgpt.com", "e\u{301}\u{301}\u{301}", "日\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}", "Verenu", "My VERENU helper", "Ｖｅｒｅｎｕ", "Vеrеnu", "Vérénu", "νerenυ",
+            "VEREΝU", "ꓦꓰꓣꓰꓠꓴ", "ᏙᎬᏒᎬNᏌ", "ᏤᎬᎡᎬNU",
             &"a".repeat(41),
         ] {
             assert!(app(bad).is_none(), "{bad:?}");

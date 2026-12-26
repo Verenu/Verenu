@@ -56,6 +56,11 @@ impl AppState {
             && matches!(self.lifecycle, DictationLifecycle::Starting { .. } | DictationLifecycle::Recording { .. })
     }
 
+    /// An app's recording does not count, so it cannot cost the user a cancelled dictation.
+    pub(super) fn user_is_dictating(&self) -> bool {
+        !self.lifecycle.is_idle() && self.current_app().is_none()
+    }
+
     fn cancelled_by_user(&self) {
         if let Some(app) = self.current_app() {
             app.cancel(CancelReason::ByUser);
@@ -377,7 +382,7 @@ pub fn release_expired_capture_audio(state: &SharedState) {
 }
 
 pub fn set_starting_prepend_audio(state: &SharedState, audio: CapturedAudio) {
-    if let Ok(mut st) = lock_state(state) {
+    if let Some(mut st) = lock_state(state).ok().filter(|st| st.current_app().is_none()) {
         if let DictationLifecycle::Starting { prepend_audio } = &mut st.lifecycle {
             *prepend_audio = Some(audio);
         }
@@ -1090,6 +1095,21 @@ mod tests {
         assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { .. }));
         assert!(reserve_starting_for_app(&state, &AppSession::fixture()).is_err());
         assert!(lock_state(&state).unwrap().app_session.is_none());
+    }
+
+    #[test]
+    fn an_app_dictation_neither_blocks_nor_receives_the_users_audio() {
+        let (state, _) = app_state(DictationLifecycle::Starting { prepend_audio: None });
+        set_starting_prepend_audio(&state, fake_audio(1000));
+        assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { prepend_audio: None }));
+        assert!(!lock_state(&state).unwrap().user_is_dictating());
+
+        let state = fresh_state();
+        assert!(!lock_state(&state).unwrap().user_is_dictating());
+        reserve_starting(&state).unwrap();
+        assert!(lock_state(&state).unwrap().user_is_dictating());
+        set_starting_prepend_audio(&state, fake_audio(1000));
+        assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { prepend_audio: Some(_) }));
     }
 
     #[test]

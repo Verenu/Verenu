@@ -62,6 +62,7 @@
           </li>
         {/each}
       </ul>
+      <p class="int-help">Removing an app here stops new connections. To stop one that is already connected, use Remove access under "Apps that can use dictation".</p>
     {/if}
     <form class="int-form" onsubmit={add}>
       <label for="browser-app-id">App ID</label>

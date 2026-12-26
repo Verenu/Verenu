@@ -368,7 +368,7 @@ pub fn start_recording_session_ex_with_context(
             crate::analytics::with(app, |analytics| {
                 analytics.permission_event("accessibility", "missing");
             });
-            crate::analytics::recording_refused(app, StartRefusal::AccessibilityPermission);
+            report_refusal(app, options.app_session, StartRefusal::AccessibilityPermission);
             return Err(
                 "Accessibility permission is required for Verenu on macOS. Open System Settings > Privacy & Security > Accessibility and enable Verenu."
                     .to_string(),
@@ -382,7 +382,7 @@ pub fn start_recording_session_ex_with_context(
                 crate::analytics::with(app, |analytics| {
                     analytics.input_health("microphone_permission_missing");
                 });
-                crate::analytics::recording_refused(app, StartRefusal::MicrophonePermission);
+                report_refusal(app, options.app_session, StartRefusal::MicrophonePermission);
                 return Err(
                     "Microphone access is blocked on macOS. Open System Settings > Privacy & Security > Microphone and enable Verenu."
                         .to_string(),
@@ -622,6 +622,9 @@ pub fn start_recording_session_ex_with_context(
             ) {
                 analytics.input_health("capture_initialized");
                 analytics.dictation_started(run_id, handless, noise_reduction);
+                if options.app_session.is_some() {
+                    analytics.started_by_app(run_id);
+                }
                 if noise_reduction {
                     analytics.feature_used(run_id, "noise_reduction");
                 }
@@ -702,14 +705,21 @@ pub fn start_recording_session_ex_with_context(
             if let Some(claim) = mute_claim {
                 claim.release();
             }
-            report_start_failure(app, &e);
+            report_start_failure(app, options.app_session, &e);
             Err(e.to_string())
         }
     }
 }
 
+/// These reports tell whether setup worked for the user, so another app's attempt has none.
+fn report_refusal(app: &AppHandle, app_session: Option<uuid::Uuid>, refusal: StartRefusal) {
+    if app_session.is_none() {
+        crate::analytics::recording_refused(app, refusal);
+    }
+}
+
 /// Reports a recording that never started. The error text stays local.
-fn report_start_failure(app: &AppHandle, error: &anyhow::Error) {
+fn report_start_failure(app: &AppHandle, app_session: Option<uuid::Uuid>, error: &anyhow::Error) {
     let outcome = start_failure_outcome(&format!("{error:#}"));
     crate::analytics::with(app, |analytics| {
         analytics.input_health(outcome);
@@ -722,7 +732,7 @@ fn report_start_failure(app: &AppHandle, error: &anyhow::Error) {
             );
         }
     });
-    crate::analytics::recording_refused(app, match outcome {
+    report_refusal(app, app_session, match outcome {
         "microphone_permission_missing" => StartRefusal::MicrophonePermission,
         "no_input_device" => StartRefusal::NoMicrophone,
         _ => StartRefusal::CaptureFailed,
@@ -923,13 +933,14 @@ pub fn stash_cancelled_capture(
 ) {
     #[allow(clippy::large_enum_variant)]
     enum StashOutcome {
-        Stashed(CancelledCapture),
+        /// `quiet` while an app records, because the pill and the sounds are the app's then.
+        Stashed { capture: CancelledCapture, quiet: bool },
         LockPoisoned,
         SessionActive,
     }
     let outcome = match lock_state(state) {
         Ok(st) => {
-            if !st.lifecycle.is_idle() {
+            if st.user_is_dictating() {
                 StashOutcome::SessionActive
             } else {
                 let id = st
@@ -948,7 +959,8 @@ pub fn stash_cancelled_capture(
                     CaptureOrigin::UserCancelled => super::failover::FailoverKind::Cancelled,
                     CaptureOrigin::Interrupted => super::failover::FailoverKind::Recording,
                 };
-                let target = st.target.clone();
+                // An app that started since then replaced the target. Resume finds a new one.
+                let target = if st.current_app().is_some() { Default::default() } else { st.target.clone() };
                 drop(st);
                 super::failover::commit_capture_with_context(
                     &audio,
@@ -969,14 +981,14 @@ pub fn stash_cancelled_capture(
                 };
                 match lock_state(state) {
                     Ok(mut st) => {
-                        if !st.lifecycle.is_idle() {
+                        if st.user_is_dictating() {
                             StashOutcome::SessionActive
                         } else {
                             st.cancelled_capture = Some(capture.clone());
                             st.failover_session_id = None;
                             st.failover_reuse_id = false;
                             st.failover_started_at_unix = 0;
-                            StashOutcome::Stashed(capture)
+                            StashOutcome::Stashed { capture, quiet: st.current_app().is_some() }
                         }
                     }
                     Err(_) => StashOutcome::LockPoisoned,
@@ -986,7 +998,8 @@ pub fn stash_cancelled_capture(
         Err(_) => StashOutcome::LockPoisoned,
     };
     match outcome {
-        StashOutcome::Stashed(capture) => {
+        StashOutcome::Stashed { capture, quiet: true } => emit_cancelled_capture(app, &capture),
+        StashOutcome::Stashed { capture, quiet: false } => {
             if let (Some(analytics), Some(run_id)) = (
                 app.try_state::<crate::analytics::Analytics>(),
                 super::state::analytics_run_id(state).as_deref(),

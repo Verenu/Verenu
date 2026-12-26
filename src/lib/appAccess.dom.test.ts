@@ -261,7 +261,7 @@ describe('list of apps with access', () => {
     render(AppAccess);
     await fireEvent.click(await screen.findByRole('button', { name: 'Remove access for Web notes' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Remove access' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('still has access');
+    expect((await screen.findByRole('alert')).textContent).toContain('gets its access back when Verenu restarts');
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
   });
 

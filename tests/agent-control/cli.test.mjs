@@ -17,11 +17,15 @@ async function fixture(t, { restartDuringAuthorization = false, statusDelay = 0 
   let token;
   let request;
   let approved = false;
+  let exitsAfterProof = false;
+  const reached = [];
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
+    reached.push(req.url);
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/v1/status') {
       if (statusDelay) await new Promise((resolve) => setTimeout(resolve, statusDelay));
+      if (exitsAfterProof) res.setHeader('connection', 'close');
       const nonce = url.searchParams.get('nonce');
       return res.end(JSON.stringify({ version: 1, instance: currentInstance, ...(nonce && { proof: createHmac('sha256', secret).update(nonce).digest('hex') }) }));
     }
@@ -39,7 +43,7 @@ async function fixture(t, { restartDuringAuthorization = false, statusDelay = 0 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   await writeFile(sessionFile, JSON.stringify({ version: 1, port: server.address().port, instance, secret }), { mode: 0o600 });
   t.after(async () => { await new Promise((resolve) => server.close(resolve)); await rm(directory, { recursive: true, force: true }); });
-  return { directory, sessionFile, port: server.address().port, request: () => request, env: { VERENU_APP_DATA_DIR_OVERRIDE: directory, VERENU_AGENT_GRANT_FILE: path.join(directory, 'grant.json') }, approve: () => { approved = true; }, restart: () => { currentInstance = '90e46383-dfaf-4be9-8761-0b60477c9300'; } };
+  return { directory, sessionFile, port: server.address().port, request: () => request, reached, exitAfterProof: () => { exitsAfterProof = true; reached.length = 0; }, env: { VERENU_APP_DATA_DIR_OVERRIDE: directory, VERENU_AGENT_GRANT_FILE: path.join(directory, 'grant.json') }, approve: () => { approved = true; }, restart: () => { currentInstance = '90e46383-dfaf-4be9-8761-0b60477c9300'; } };
 }
 
 test('long-term grants discover the new session after restart', { skip: process.platform === 'win32' }, async (t) => {
@@ -62,6 +66,19 @@ test('no grant reaches a server that knows the instance but not the secret', { s
       await writeFile(f.sessionFile, JSON.stringify({ version: 1, port: f.port, instance, secret: wrong }), { mode: 0o600 });
       await assert.rejects(invoke('describe', {}, f.env), persistent ? /No running Verenu/ : /restarted/);
     }
+  }
+});
+
+test('a program that takes the port after the proof gets no grant', { skip: process.platform === 'win32' }, async (t) => {
+  for (const persistent of [true, false]) {
+    const f = await fixture(t);
+    await connect(f.env, { persistent });
+    const { token, proof } = f.request();
+    assert.equal(proof, createHmac('sha256', secret).update(`authorize:${token}`).digest('hex'));
+    f.approve();
+    f.exitAfterProof();
+    await assert.rejects(invoke('describe', {}, f.env), /closed the connection/);
+    assert.ok(f.reached.length && f.reached.every((url) => url.startsWith('/v1/status?')));
   }
 });
 

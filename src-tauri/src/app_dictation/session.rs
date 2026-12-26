@@ -64,7 +64,7 @@ impl From<FailureCategory> for Failure {
             Category::AudioTooShort => Self::TooShort,
             Category::AudioTooQuiet | Category::AudioEmpty => Self::TooQuiet,
             Category::VadRejected | Category::EmptyResponse => Self::NoSpeech,
-            Category::CaptureFailed | Category::AudioTooLong => Self::CaptureFailed,
+            Category::CaptureFailed | Category::AudioTooLong | Category::NoInputDevice => Self::CaptureFailed,
             Category::Network
             | Category::Timeout
             | Category::ProviderUnavailable
@@ -73,6 +73,7 @@ impl From<FailureCategory> for Failure {
             | Category::RequestRejected
             | Category::NotConfigured
             | Category::ModelUnavailable
+            | Category::ModelNotDownloaded
             | Category::LocalModelFailure
             | Category::OutputRejected => Self::TranscriptionFailed,
             _ => Self::Internal,
@@ -485,6 +486,7 @@ mod tests {
             (FailureCategory::AudioEmpty, "too_quiet"),
             (FailureCategory::VadRejected, "no_speech"),
             (FailureCategory::LocalModelFailure, "transcription_failed"),
+            (FailureCategory::ModelNotDownloaded, "transcription_failed"),
             (FailureCategory::CaptureFailed, "capture_failed"),
             (FailureCategory::StorageFailed, "internal"),
         ] {
