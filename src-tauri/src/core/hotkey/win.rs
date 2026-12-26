@@ -355,6 +355,11 @@ static RELEASE_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync:
 static HANDLESS_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
 static CANCEL_CB: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
 
+/// Injected keys are ignored: Verenu sends its own while the shortcut is held.
+fn is_other_key_in_chord(is_down: bool, is_injected: bool, is_chord_key: bool, chord_down: bool) -> bool {
+    is_down && !is_injected && !is_chord_key && chord_down
+}
+
 static CAPS_LOCK_ON: AtomicBool = AtomicBool::new(false);
 
 static HANDLESS_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -438,6 +443,10 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             });
         }
 
+        if is_other_key_in_chord(is_down, is_injected, chord_key.is_some(), CHORD_MACHINE.with(|m| m.borrow().chord_down)) {
+            super::CHORD_USED_OTHER_KEY.store(true, Ordering::Relaxed);
+        }
+
         if let Some(index) = chord_key.filter(|_| is_down || is_up) {
             let key = ChordKey(index);
             let edge = if is_down { KeyEdge::Down } else { KeyEdge::Up };
@@ -483,6 +492,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
             match action {
                 Some(ChordAction::FirePress) => {
+                    super::CHORD_USED_OTHER_KEY.store(false, Ordering::Relaxed);
                     if let Some(cb) = PRESS_CB.get() {
                         cb();
                     }
@@ -626,6 +636,14 @@ fn should_suppress_synthetic_paste_event(is_injected: bool, now: u64, suppress_u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_system_shortcut_built_on_the_chord_is_not_a_lone_tap() {
+        assert!(is_other_key_in_chord(true, false, false, true));
+        assert!(!is_other_key_in_chord(true, false, true, true));
+        assert!(!is_other_key_in_chord(true, true, false, true));
+        assert!(!is_other_key_in_chord(true, false, false, false));
+    }
 
     #[test]
     fn modifier_only_bindings_are_unavailable() {

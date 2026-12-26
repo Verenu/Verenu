@@ -726,6 +726,7 @@ pub fn run() {
                             return;
                         }
                         api.prevent_close();
+                        crate::analytics::setup_closed(window.app_handle(), "window_closed");
                         #[cfg(target_os = "macos")]
                         {
                             hide_main_window(window.app_handle());
@@ -1039,6 +1040,7 @@ pub fn run() {
                 log::info!("app exiting; unloading local models");
                 crate::media::realtime_reuse::evict_if_idle("unload_immediately", true);
                 crate::pipeline::failover::flush_on_exit(_app);
+                crate::analytics::setup_closed(_app, "app_quit");
                 crate::analytics::with(_app, |analytics| analytics.finish_on_exit());
                 crate::system::shutdown_local_models(_app);
                 #[cfg(target_os = "windows")]

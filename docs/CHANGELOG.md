@@ -50,12 +50,14 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Insights counts words about twice as fast, which shortens loading for long histories. The figures are unchanged.
 
 - Refreshed cloud cleanup recommendations with GPT-6 Luna, Gemini Helium, Grok 4.3, and low-cost OpenRouter options. Insights now uses OpenRouter rates only for OpenRouter calls. Transcription choices are unchanged.
+- Tapping the dictation shortcut instead of holding it now tells you what to do: hold while you speak, or double-tap for hands-free. Setup says to keep the keys down while you talk. After setup, a small notice appears at most three times, never once you have finished three dictations, and never for a double-tap.
 
 - Product analytics now turns on when you accept the terms, as setup and Settings > Privacy already said. A choice to turn it off is kept, and nothing is sent before you accept. Turning it off deletes the local analytics ID and any unsent events.
 - On Android, analytics no longer uses a separate PostHog SDK, which contacted PostHog before you accepted, kept its own ID, and could send queued events after you opted out. Android now uses the same code and rules as desktop, and old SDK data is removed on update.
 - Verenu starts slightly faster, most noticeably on slow disks. Opening the database now saves its schema refresh once instead of about 40 separate times on each launch.
 - Fixed cleanup deleting words you dictated. "I'll let you know." no longer becomes "I'll let.", and a list such as "step 1, step 2" up to "step 6" no longer collapses to "step". "You know" is still removed as a filler when a comma sets it off.
 - Analytics now records why a dictation failed and which provider failed, separates failed cleanup from a clean result, counts short, quiet, and silent recordings as discarded instead of failed, and reports skipped setup steps and settings correctly. Events are kept on disk while offline and sent in order. See the [analytics contract](ANALYTICS.md) for the full list.
+- Analytics now says where setup stops and why, how local model downloads end, and whether the first dictation after setup worked. A dictation that fails because the chosen speech model is not downloaded has its own category. These events use fixed categories and are sent only while analytics is on.
 - "Delete my data" and the setup page now describe the analytics ID correctly, and say that events already sent are not deleted.
 - Updated serde_json and spake2 (now on curve25519-dalek 5.1) to address four security advisories, and replaced yanked serde, pin-project-lite, clipboard-win, and yoke-derive releases. Pairing with T3 is unchanged: the new spake2 produces the same shared key as the old one in both directions.
 - On Linux, the app process keeps about 25 MB less memory after a run of dictations, because freed audio and network buffers can now be returned to the system.

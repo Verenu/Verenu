@@ -6,7 +6,9 @@
   import { startPolling } from '../polling';
   import { pageSwap } from '../motion';
   import { localSttStore } from '../localSttStore.svelte';
-  import { SetupFlow } from '../setup/setupFlow.svelte';
+  import { sendSetupBlocked, SetupFlow } from '../setup/setupFlow.svelte';
+  import { setupBlockDelayMs, setupBlockReason } from '../setup/setupBlock';
+  import { desktopShortcut } from '../shortcutStatus.svelte';
   import { SetupPermissions } from '../setup/setupPermissions.svelte';
   import { TryRecorder } from '../setup/tryRecorder.svelte';
   import { DownloadPace } from '../setup/downloadPace.svelte';
@@ -143,6 +145,23 @@
     if (!flow.loaded || !permissions.known) return;
     if (screen === 'microphone' && permissions.microphoneGranted) untrack(() => flow.go('try'));
     if (screen === 'typing' && permissions.granted && !isAndroid) untrack(() => flow.go('done'));
+  });
+
+  /** What stops this person right now, reported once it has lasted a moment. Typing is the second half of `permissions`. */
+  const stepName = $derived(screen === 'terms' ? null : screen === 'typing' ? 'permissions' : flow.analyticsName[screen]);
+  const blockReason = $derived(setupBlockReason({
+    step: stepName,
+    saveFailed: flow.save === 'failed' || flow.finishFailed,
+    keySaveFailed: !!flow.keyError,
+    missingPermission: screen === 'microphone' && needsMicrophone ? 'microphone' : screen === 'typing' && needsTyping ? 'accessibility' : null,
+    shortcutUnavailable: !isAndroid && desktopShortcut('dictation')?.active === null,
+    readiness: flow.readiness,
+  }));
+  $effect(() => {
+    const [step, reason] = [stepName, blockReason];
+    if (!step || !reason) return;
+    const timer = setTimeout(() => sendSetupBlocked(step, reason), setupBlockDelayMs(step));
+    return () => clearTimeout(timer);
   });
 
   async function countMicrophones() {

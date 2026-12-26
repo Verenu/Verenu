@@ -82,6 +82,23 @@ const { TARGET_URL, seedDevState } = require('./_dev-helpers.cjs');
       assert.equal((await saved(page)).setup_complete, true);
       return page;
     },
+    async 'a lone quick tap explains how to hold, a double-tap does not'() {
+      const page = await open({ settings: { __provider_connected: { groq: true }, setup_progress: { step: 4, provider: 'groq' } } });
+      await expect(heading(page, /and answer\.$/)).toBeVisible();
+      const hint = heading(page, 'Hold it a little longer.');
+      const tap = async ms => {
+        for (const code of ['ControlLeft', 'MetaLeft']) await page.keyboard.down(code);
+        await page.waitForTimeout(ms);
+        for (const code of ['MetaLeft', 'ControlLeft']) await page.keyboard.up(code);
+      };
+      await tap(60);
+      await tap(60);
+      await page.waitForTimeout(700);
+      await expect(hint).toHaveCount(0);
+      await tap(60);
+      await expect(hint).toBeVisible();
+      return page;
+    },
     async 'a refused key says so and stays on the key screen'() {
       const page = await open({ settings: { __key_validation: { status: 'invalid' } } });
       await toKey(page);

@@ -87,7 +87,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** Holding on longer than a tap. */
-const sentence = () => new Promise((done) => setTimeout(done, 480));
+const sentence = () => new Promise((done) => setTimeout(done, 740));
 
 describe('on-device speech', () => {
   it('downloads nothing until it is chosen', async () => {
@@ -315,10 +315,43 @@ describe('test dictation', () => {
     const { recorder } = await ready();
     await recorder.start();
     await recorder.stop();
-    expect(recorder.tooQuick).toBe(true);
     expect(recorder.phase).toBe('idle');
     expect(calls('discard_setup_try_recording')).toHaveLength(1);
     expect(calls('stop_setup_try_recording')).toHaveLength(0);
+    await waitFor(() => expect(recorder.tooQuick).toBe(true));
+    await recorder.start();
+    expect(recorder.tooQuick).toBe(false);
+  });
+
+  it('does not call a double-tap or a lost window too quick', async () => {
+    const { recorder } = await ready();
+    const settled = () => new Promise((done) => setTimeout(done, 600));
+    await recorder.start(); await recorder.stop();
+    await recorder.start(); await recorder.stop();
+    await settled();
+    expect(recorder.tooQuick).toBe(false);
+    await recorder.start();
+    await fireEvent.blur(window);
+    await settled();
+    expect(recorder.tooQuick).toBe(false);
+    await recorder.start(); await recorder.stop();
+    await waitFor(() => expect(recorder.tooQuick).toBe(true));
+  });
+
+  it('explains a tap that only the system-wide shortcut saw', async () => {
+    const { recorder } = await ready();
+    say('verenu:tap-hint', null);
+    expect(recorder.tooQuick).toBe(true);
+  });
+
+  it('calls a recording the pipeline found too short a quick tap, not a failure', async () => {
+    const { recorder } = await ready();
+    await recorder.start();
+    await sentence();
+    await recorder.stop();
+    say('verenu:error', 'Recording too short');
+    expect(recorder.phase).toBe('idle');
+    await waitFor(() => expect(recorder.tooQuick).toBe(true));
   });
 
   it('explains a failure and can start over', async () => {

@@ -925,6 +925,11 @@ pub(crate) fn show_clipboard_warning_pill(app: &AppHandle, msg: &str) {
     show_pill_msg(app, "clipboard_warning", Some(msg));
 }
 
+/// Advice, not a failure: the quiet notice pill, with no error sound or toast.
+pub(super) fn show_hint_pill(app: &AppHandle, msg: &str) {
+    show_pill_msg(app, "clipboard_warning", Some(msg));
+}
+
 pub(super) fn reject_with_pill(app: &AppHandle, msg: &str) {
     app.emit("verenu:error", msg).ok();
     if super::start_stop_sounds_enabled(app) {

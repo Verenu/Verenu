@@ -1,4 +1,5 @@
 use super::*;
+use crate::analytics::StartRefusal;
 use crate::core::context::ResolvedContextIdentity;
 use chrono::{SecondsFormat, Utc};
 
@@ -357,6 +358,7 @@ pub fn start_recording_session_ex_with_context(
             crate::analytics::with(app, |analytics| {
                 analytics.permission_event("accessibility", "missing");
             });
+            crate::analytics::recording_refused(app, StartRefusal::AccessibilityPermission);
             return Err(
                 "Accessibility permission is required for Verenu on macOS. Open System Settings > Privacy & Security > Accessibility and enable Verenu."
                     .to_string(),
@@ -370,6 +372,7 @@ pub fn start_recording_session_ex_with_context(
                 crate::analytics::with(app, |analytics| {
                     analytics.input_health("microphone_permission_missing");
                 });
+                crate::analytics::recording_refused(app, StartRefusal::MicrophonePermission);
                 return Err(
                     "Microphone access is blocked on macOS. Open System Settings > Privacy & Security > Microphone and enable Verenu."
                         .to_string(),
@@ -706,6 +709,11 @@ fn report_start_failure(app: &AppHandle, error: &anyhow::Error) {
                 "pipeline_capture",
             );
         }
+    });
+    crate::analytics::recording_refused(app, match outcome {
+        "microphone_permission_missing" => StartRefusal::MicrophonePermission,
+        "no_input_device" => StartRefusal::NoMicrophone,
+        _ => StartRefusal::CaptureFailed,
     });
 }
 

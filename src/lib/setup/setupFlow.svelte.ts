@@ -21,6 +21,7 @@ import { SETUP_APPEARANCE_MODE, setupDefaultModels } from './setupData';
 import { nextDownload, speechPlan, systemLanguage, type SpeechPlan } from './speechPlan';
 import { planSpeechUpgrade } from './speechUpgrade.svelte';
 import { tryItReadiness } from './tryItReadiness';
+import type { SetupBlockReason } from './setupBlock';
 
 /** Where speech becomes text: a model on this device, the person's own key, or whatever is already saved. */
 export type Engine = 'device' | 'key' | 'saved';
@@ -81,6 +82,10 @@ export function sendSetupEvent(event: string, step?: string | null, durationMs?:
   }).catch(() => {});
 }
 
+export function sendSetupBlocked(step: string, reason: SetupBlockReason) {
+  void invoke('analytics_setup_event', { event: 'setup_blocked', step, reason }).catch(() => {});
+}
+
 /** The state and actions behind first-run setup. Holds no layout, so every screen shares one source of truth. */
 export class SetupFlow {
   scene = $state<Scene>('welcome');
@@ -114,6 +119,8 @@ export class SetupFlow {
   firstWords = $state('');
   save = $state<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   saveError = $state('');
+  /** The last attempt to finish setup could not store something. */
+  finishFailed = $state(false);
   conflict = $state(false);
   finishing = $state(false);
 
@@ -480,7 +487,7 @@ export class SetupFlow {
   }
 
   /** The step names analytics already knows. Typing is the second half of `permissions`, so it sends none of its own. */
-  private readonly analyticsName: Record<Scene, string | null> = {
+  readonly analyticsName: Record<Scene, string | null> = {
     welcome: 'intro', engine: 'provider', key: 'api_key', microphone: 'permissions', try: 'try_it', typing: null, done: 'done',
   };
 
@@ -497,6 +504,8 @@ export class SetupFlow {
       return;
     }
     const from = this.analyticsName[this.scene];
+    // They went on without a key, so its absence now counts.
+    if (this.scene === 'key' && result === 'skipped' && this.readiness.kind === 'needs-key') sendSetupBlocked('api_key', 'no_key');
     if (from) sendSetupEvent('setup_step_duration', from, Math.max(0, Math.round(performance.now() - this.sceneEnteredAt)));
     if (SCENES.indexOf(target) > SCENES.indexOf(this.scene)) {
       if (from) sendSetupEvent('setup_step_completed', from, undefined, result);
@@ -513,6 +522,7 @@ export class SetupFlow {
     if (this.finishing || this.conflict) return false;
     this.finishing = true;
     this.saveError = '';
+    this.finishFailed = false;
     try {
       await this.pendingSave;
       if (this.conflict) return false;
@@ -530,6 +540,7 @@ export class SetupFlow {
       } catch (err) {
         console.error('Failed to save setup settings:', err);
         this.saveError = this.explain(err);
+        this.finishFailed = true;
         return false;
       }
       try {
@@ -537,6 +548,7 @@ export class SetupFlow {
       } catch (err) {
         console.error('Failed to mark setup complete:', err);
         this.saveError = 'Your choices were saved, but setup could not be marked complete. Try again.';
+        this.finishFailed = true;
         return false;
       }
       void saveSetting('setup_progress', null).catch(() => {});
