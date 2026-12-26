@@ -796,6 +796,8 @@ impl RecordingSession {
                 speakers
             } else {
                 LAST_ECHO_SAMPLE_RATE.store(sample_rate, Ordering::Relaxed);
+                // Ending the capture waits for its process, which the microphone must not.
+                std::thread::spawn(move || drop(speakers));
                 crate::media::pipewire_echo::SpeakerCapture::start(sample_rate)
             };
             crate::media::pipewire_echo::EchoRemoval::new(

@@ -207,13 +207,18 @@ pub fn notify_cleanup_failed(app: &AppHandle) {
 }
 
 #[cfg(target_os = "linux")]
-pub fn notify_echo_cancellation_problem(app: &AppHandle, message: &str) {
-    let _ = show(
-        app,
-        "Echo cancellation did not run",
-        message,
-        NotificationDestination::Home,
-    );
+pub fn notify_echo_cancellation_problem(app: &AppHandle, message: &'static str) {
+    // The dictation is still on its way to transcription, and `show` waits for
+    // the notification daemon to answer.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = show(
+            &app,
+            "Echo cancellation did not run",
+            message,
+            NotificationDestination::Home,
+        );
+    });
 }
 
 pub fn notify_model_download_complete(app: &AppHandle, model_name: &str) {

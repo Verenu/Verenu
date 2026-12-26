@@ -10,7 +10,7 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use verenu_echo_canceller::{EchoCanceller, REFERENCE_CHANNELS};
 
 /// Why a dictation was recorded without echo cancellation.
@@ -59,6 +59,10 @@ pub(super) struct SpeakerCapture {
     reader: Option<std::thread::JoinHandle<()>>,
 }
 
+/// Several seconds of audio. If the recording falls further behind, or its
+/// microphone stalls, echo cancellation ends instead of using ever more memory.
+const SPEAKER_QUEUE_CHUNKS: usize = 1024;
+
 fn tool_is_installed() -> bool {
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("pw-record").is_file()))
@@ -92,7 +96,7 @@ fn spawn(sample_rate: u32) -> std::io::Result<Child> {
 impl SpeakerCapture {
     /// Returns at once. Problems arrive through [`Self::receive`].
     pub(super) fn start(sample_rate: u32) -> Self {
-        let (sender, audio) = mpsc::channel();
+        let (sender, audio) = mpsc::sync_channel(SPEAKER_QUEUE_CHUNKS);
         let child = Arc::new(Mutex::new(None));
         let stopped = Arc::new(Mutex::new(false));
         let (reader_child, reader_stopped) = (Arc::clone(&child), Arc::clone(&stopped));
@@ -119,7 +123,7 @@ impl SpeakerCapture {
                         } else {
                             EchoProblem::NoSpeakerAudio
                         };
-                        let _ = sender.send(SpeakerAudio::Ended(problem));
+                        let _ = sender.try_send(SpeakerAudio::Ended(problem));
                         return;
                     }
                 }
@@ -149,7 +153,7 @@ impl SpeakerCapture {
                         filled -= whole;
                         heard = true;
                         if sender
-                            .send(SpeakerAudio::Samples(samples, arrival))
+                            .try_send(SpeakerAudio::Samples(samples, arrival))
                             .is_err()
                         {
                             break;
@@ -159,7 +163,8 @@ impl SpeakerCapture {
                     Err(_) => break,
                 }
             }
-            let _ = sender.send(SpeakerAudio::Ended(if heard {
+            // Never blocks, because dropping the capture waits for this thread.
+            let _ = sender.try_send(SpeakerAudio::Ended(if heard {
                 EchoProblem::SpeakerAudioLost
             } else {
                 EchoProblem::NoSpeakerAudio
@@ -175,7 +180,13 @@ impl SpeakerCapture {
     }
 
     pub(super) fn receive(&self) -> Option<SpeakerAudio> {
-        self.audio.try_recv().ok()
+        match self.audio.try_recv() {
+            Ok(audio) => Some(audio),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some(SpeakerAudio::Ended(EchoProblem::SpeakerAudioLost))
+            }
+        }
     }
 }
 
@@ -195,6 +206,7 @@ pub(super) struct EchoRemoval {
     speakers: Option<SpeakerCapture>,
     canceller: EchoCanceller,
     clock: Instant,
+    last_speaker_audio: Instant,
     cleaned: Vec<f32>,
     ready: VecDeque<f32>,
     /// What the microphone heard, for the samples in `ready` and those still held.
@@ -206,6 +218,9 @@ pub(super) struct EchoRemoval {
 
 /// PipeWire normally delivers within a tenth of a second, even in silence.
 const SPEAKER_START_SECONDS: f64 = 2.0;
+/// Without any output, pw-record keeps running but delivers nothing. Moving to
+/// another output takes less than this.
+const SPEAKER_STALL: Duration = Duration::from_secs(2);
 
 impl EchoRemoval {
     pub(super) fn new(
@@ -217,6 +232,7 @@ impl EchoRemoval {
             speakers: Some(speakers),
             canceller: EchoCanceller::new(sample_rate),
             clock: Instant::now(),
+            last_speaker_audio: Instant::now(),
             cleaned: Vec::new(),
             ready: VecDeque::new(),
             heard: VecDeque::new(),
@@ -241,12 +257,16 @@ impl EchoRemoval {
         {
             self.fail(EchoProblem::NoSpeakerAudio);
         }
+        if self.canceller.has_reference() && self.last_speaker_audio.elapsed() > SPEAKER_STALL {
+            self.fail(EchoProblem::SpeakerAudioLost);
+        }
     }
 
     fn receive_speakers(&mut self) {
         while let Some(audio) = self.speakers.as_ref().and_then(SpeakerCapture::receive) {
             match audio {
                 SpeakerAudio::Samples(samples, arrival) => {
+                    self.last_speaker_audio = arrival;
                     let arrival = arrival.saturating_duration_since(self.clock).as_secs_f64()
                         - self.clock.saturating_duration_since(arrival).as_secs_f64();
                     self.canceller.push_reference(&samples, arrival);
@@ -359,6 +379,38 @@ mod tests {
         assert!(feed(0.05, 0.004), "echo with nobody talking");
         assert!(!feed(0.07, 0.05), "speech over the echo");
         assert!(!feed(0.0, 0.0), "silence");
+    }
+
+    #[test]
+    fn speaker_audio_that_stops_is_reported_and_the_recording_kept() {
+        for stalled in [true, false] {
+            let (sender, audio) = mpsc::sync_channel(4);
+            let problem = Arc::new(OnceLock::new());
+            let speakers = SpeakerCapture {
+                audio,
+                child: Arc::default(),
+                stopped: Arc::default(),
+                reader: None,
+            };
+            let mut echo = EchoRemoval::new(speakers, 48_000, Arc::clone(&problem));
+            sender
+                .send(SpeakerAudio::Samples(vec![0.0; 1_920], Instant::now()))
+                .unwrap();
+            echo.push(&[0.1; 960]);
+            assert_eq!(problem.get(), None);
+            if stalled {
+                echo.last_speaker_audio -= SPEAKER_STALL * 2;
+            } else {
+                drop(sender);
+            }
+            echo.push(&[0.1; 960]);
+            assert_eq!(problem.get(), Some(&EchoProblem::SpeakerAudioLost));
+            assert!(echo.speakers.is_none(), "the capture must be released");
+            echo.finish();
+            let mut kept = Vec::new();
+            echo.take(usize::MAX, &mut kept);
+            assert_eq!(kept, vec![0.1; 1_920]);
+        }
     }
 
     #[test]

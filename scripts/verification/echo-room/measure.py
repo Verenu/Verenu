@@ -5,7 +5,8 @@ Usage: measure.py TEST_BINARY ECHO.wav NEAR.wav OUT_DIR [--runs N]
 
 TEST_BINARY is the one `cargo test --lib --no-run` prints. Each case records in
 its own private room (see room.sh), so no real device is used. Recordings are
-kept in OUT_DIR as 16 kHz mono f32 files.
+kept in OUT_DIR as 16 kHz mono f32 files. Fails if a microphone was not heard,
+if the echo is still there, or if the voice over it is not.
 """
 import array
 import concurrent.futures
@@ -71,6 +72,23 @@ def level(samples):
     return round(20 * math.log10(max(1e-6, math.sqrt(sum(s * s for s in samples) / len(samples)))), 1)
 
 
+def check(results, runs):
+    problems = []
+    for run in range(runs):
+        for mic in ("default", "named"):
+            of = lambda case: results[f"{mic}-{case}-{run}"]["level_dbfs"]
+            off, on = of("off-echo"), of("on-echo")
+            if off[2] < -40:
+                problems.append(f"{mic} {run}: the microphone did not hear the speakers")
+            # Later windows can hold a short burst when a busy computer drops audio.
+            if any(off[at] - on[at] < 20 for at in (1, 2)):
+                problems.append(f"{mic} {run}: the echo is still there")
+            if any(abs(of("on-echo-speech")[at] - of("off-quiet-speech")[at]) > 3 for at in range(4)):
+                problems.append(f"{mic} {run}: the voice over the echo changed")
+    problems += [f"{name}: left a node" for name, info in results.items() if info["leftover_nodes"]]
+    return problems
+
+
 def main():
     args = sys.argv[1:]
     runs = 1
@@ -96,6 +114,9 @@ def main():
     for name, info in results.items():
         print(f"{name:28} {' '.join(f'{v:6.1f}' for v in info['level_dbfs'])}  start {info['start_ms']:4} ms"
               f"  first audio {info['first_audio_ms']:4} ms  stop {info['stop_ms']:4} ms  leftover {info['leftover_nodes']}")
+    problems = check(results, runs)
+    print("\n".join(f"FAILED {problem}" for problem in problems) or "passed")
+    sys.exit(bool(problems))
 
 
 main()

@@ -3,8 +3,8 @@
 
 Usage: faults.py TEST_BINARY ECHO.wav NEAR.wav
 
-Every case must keep its recording (except when Verenu itself is killed) and
-leave no PipeWire node and no helper process.
+Every case must keep its recording (except when Verenu itself is killed), report
+what happened, and leave no PipeWire node and no helper process.
 """
 import concurrent.futures
 import json
@@ -39,16 +39,24 @@ echo "HELPERS $alive"
 kill $music 2>/dev/null || true
 """
 
+SPEAKERS_GONE = "pw-cli destroy room_speakers >/dev/null; pw-cli destroy room_air >/dev/null"
 CASES = {
     "nothing breaks": ("", {}),
     "Verenu is killed": ("kill -9 $test", {}),
     "Verenu is killed while the output is gone": (
-        "pw-cli destroy room_speakers >/dev/null; pw-cli destroy room_air >/dev/null; sleep .3; kill -9 $test", {}),
+        f"{SPEAKERS_GONE}; sleep .3; kill -9 $test", {}),
     "output unplugged": ("pw-cli destroy room_speakers >/dev/null", {}),
-    "every output unplugged": ("pw-cli destroy room_speakers >/dev/null; pw-cli destroy room_air >/dev/null", {}),
+    "every output unplugged": (
+        f'{SPEAKERS_GONE}; sleep 3; echo "HELPERS_BEFORE_STOP $(pgrep -c -P $test pw-record)"',
+        {"VERENU_ROOM_SECONDS": "6"}),
     "microphone unplugged": ("pw-cli destroy room_mic >/dev/null", {}),
     "speaker capture dies": ("pkill -9 -P $test pw-record", {}),
     "pw-record is not installed": ("", {"ROOM_HIDE_TOOL": "1"}),
+}
+OUTCOMES = {
+    "every output unplugged": "Some(Err(SpeakerAudioLost))",
+    "speaker capture dies": "Some(Err(SpeakerAudioLost))",
+    "pw-record is not installed": "Some(Err(ToolMissing))",
 }
 
 
@@ -62,7 +70,7 @@ def run(binary, echo, near, name):
                        env=env, stdout=log, stderr=subprocess.STDOUT, timeout=60)
         log.seek(0)
         text = log.read()
-    value = lambda key: next((int(l.split()[1]) for l in text.splitlines() if l.startswith(key)), None)
+    value = lambda key: next((int(l.split()[1]) for l in text.splitlines() if l.startswith(key + " ")), None)
     room = next((json.loads(l.split("ROOM ", 1)[1]) for l in text.splitlines() if "ROOM {" in l), None)
     kept = room["samples"] / 16_000 if room else None
     problems = []
@@ -70,6 +78,10 @@ def run(binary, echo, near, name):
         problems.append("left something behind")
     if "killed" not in name and (kept is None or kept < (1.0 if "microphone" in name else 3.5)):
         problems.append("lost the recording")
+    if room and room["echo_outcome"] != OUTCOMES.get(name, "Some(Ok(()))"):
+        problems.append("reported the wrong outcome")
+    if name == "every output unplugged" and value("HELPERS_BEFORE_STOP") != 0:
+        problems.append("kept a useless helper running")
     line = (f"{name:44} nodes during {value('DURING')}, after {value('NODES')}; helpers after {value('HELPERS')}; "
             f"kept {'-' if kept is None else f'{kept:.1f} s'}; {room.get('termination') if room else ''} "
             f"{room.get('echo_outcome', '') if room else ''}")
