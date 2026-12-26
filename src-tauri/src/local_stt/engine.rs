@@ -188,7 +188,11 @@ impl LoadedLocalSttEngine {
             }
             Self::Parakeet(model) => model.transcribe(samples, &options),
             Self::Moonshine(model) => model.transcribe(samples, &options),
-            Self::MoonshineStreaming(model) => model.transcribe(samples, &options),
+            Self::MoonshineStreaming(model) => {
+                return super::moonshine::transcribe_with_retry(samples, |audio| {
+                    Ok(model.transcribe(audio, &options)?.text.trim().to_string())
+                })
+            }
             Self::SenseVoice(model) => model.transcribe(samples, &options),
             Self::GigaAm(model) => model.transcribe(samples, &options),
             Self::Canary(model) => model.transcribe(samples, &options),
