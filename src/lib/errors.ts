@@ -107,7 +107,7 @@ const KIND_HINTS: ReadonlyArray<readonly [ErrorKind, readonly string[]]> = [
 ];
 
 const KIND_MESSAGES: Partial<Record<ErrorKind, string>> = {
-  'consent-required': 'Accept the Terms and Privacy Policy to use online features. Local features keep working.',
+  'consent-required': 'Accept the Terms and Privacy Policy to use product analytics and Verenu service checks. Everything else keeps working.',
   'already-recording': 'Already recording. Finish or cancel the current recording before starting another.',
   'mic-permission': isAndroid
     ? 'Microphone access is blocked. Allow microphone access for Verenu in Android Settings, then try again.'

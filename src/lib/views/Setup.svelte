@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatIpcError } from '../errors';
   import { invoke } from '../tauri';
-  import { consentBlocked, handleConsentError, requireConsent } from '../legal/consentStore.svelte';
+  import { consentBlocked, requireConsent } from '../legal/consentStore.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { appStore } from '../stores';
   import { loadSettingsSnapshot, saveSetting, type CleanupIntensity, type ProviderId, type ProviderModelMap, type ToneId } from '../settings';
@@ -542,7 +542,6 @@
       keyValidation = { status: result.status, message: result.message };
     } catch (err) {
       if (check !== latestKeyCheck) return;
-      if (handleConsentError(err)) { keyValidation = { status: 'idle', message: '' }; return; }
       keyValidation = { status: 'unknown', message: formatIpcError(err, 'Could not verify this API key') };
     }
   }
@@ -646,7 +645,7 @@
   }
 
   /** The test dictation runs on saved settings, so save the choices before it. */
-  function saveForTryIt(askConsent = false) {
+  function saveForTryIt() {
     const save = ++latestSave;
     tryItSave = 'saving';
     tryItSaveError = '';
@@ -660,7 +659,6 @@
         if (save !== latestSave) return;
         tryItSave = 'failed';
         tryItSaveError = saveFailureMessage(err);
-        if (askConsent) handleConsentError(err, () => saveForTryIt());
       }
     });
   }
@@ -699,7 +697,6 @@
       if (!isAndroid) await invoke('initialize_autostart');
     } catch (err) {
       console.error('Failed to save setup settings:', err);
-      if (handleConsentError(err, finish)) { saveError = ''; finishing = false; return; }
       saveError = saveFailureMessage(err);
       finishing = false;
       return;
@@ -822,11 +819,6 @@
     }
     if (step === onboardingTryItStep) return bar({ rightLabel: 'Next', rightQuiet: !trySucceeded, onRight: goNext });
     return bar({ rightLabel: 'Next', onRight: goNext });
-  });
-
-  // After Skip, cloud providers need the accept dialog. Start on-device so setup can finish offline.
-  $effect(() => {
-    if (consentBlocked() && localAiSupported && provider !== 'local' && !providerExplicitlySelected) provider = 'local';
   });
 
   const canGoBack = $derived(step > 0 && !finishing);
@@ -955,7 +947,7 @@
         bind:succeeded={trySucceeded}
         {languageProblem}
         saveError={engineReadiness.kind === 'ready' ? tryItSaveError : ''}
-        onRetrySave={() => saveForTryIt(true)}
+        onRetrySave={() => saveForTryIt()}
         onAddKey={() => { apiKeyMode = 'paste'; jumpToStep(apiKeyStep); }}
         onUseOnDevice={onDeviceModel && understandsLanguage(`local/${onDeviceModel.id}`, language) ? useOnDeviceModel : undefined}
         onChooseProvider={() => jumpToStep(providerStep)}
