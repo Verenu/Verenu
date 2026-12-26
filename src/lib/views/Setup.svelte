@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '../tauri';
   import { appStore } from '../stores';
-  import { isAndroid } from '../platform';
+  import { isAndroid, isMac, isWindows } from '../platform';
   import { startPolling } from '../polling';
   import { pageSwap } from '../motion';
   import { localSttStore } from '../localSttStore.svelte';
@@ -150,8 +150,9 @@
     microphones = Array.isArray(names) ? names.length : null;
   }
   $effect(() => {
-    // Listing devices does not open the microphone. Phones always have one and list none.
-    if (isAndroid || (screen !== 'try' && screen !== 'done') || needsMicrophone) return;
+    // Only Windows and macOS list real devices. Phones list none, and Linux lists what the sound server
+    // offers, with or without a microphone behind it. There, the recording itself says what is wrong.
+    if (!(isWindows || isMac) || (screen !== 'try' && screen !== 'done') || needsMicrophone) return;
     const poll = startPolling(countMicrophones, 2500, { immediate: true });
     return () => poll.stop();
   });
