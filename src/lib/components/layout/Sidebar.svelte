@@ -7,15 +7,10 @@
     parseMemoryBaseline, sampleMemoryBaseline, memoryMeterPercent } from '../../memoryBaseline';
   import { appStore } from '../../stores';
   import { icons } from '../../icons';
-  import { isAndroid, isMac, isWindows } from '../../platform';
-  import { MOTION_MS, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx } from '../../motion';
-  import { visibleSettingsSections, type SettingsSectionId } from '../../settingsSections';
-  import {
-    requestSettingsSearchNavigation,
-    searchSettings,
-    type SettingsSearchEntry,
-  } from '../../settingsSearch.svelte';
+  import { isAndroid, isWindows } from '../../platform';
+  import { MOTION_MS, motionMs, motionPx } from '../../motion';
   import Brand from './Brand.svelte';
+  import SettingsRail from './SettingsRail.svelte';
   import AppIcon from '../AppIcon.svelte';
   import SiteIcon from '../SiteIcon.svelte';
   import { classifyIpcError } from '../../errors';
@@ -37,7 +32,7 @@
   } from '../../downloadManager.svelte';
   import { tweened } from 'svelte/motion';
   import { cubicOut, expoOut } from 'svelte/easing';
-  import { fade, fly, slide } from 'svelte/transition';
+  import { fly, slide } from 'svelte/transition';
   import { flip } from 'svelte/animate';
 
   let rawMemoryMb = $state(0);
@@ -93,50 +88,6 @@
       : [...HOME_NAV_ITEMS, ...STYLE_NAV_ITEMS]
   );
 
-  const settingsGroups = $derived(
-    visibleSettingsSections({ isMac, devMode: appStore.devModeEnabled, legacyMode: appStore.legacyFeaturesEnabled })
-  );
-
-  type RailEntry =
-    | { kind: 'label'; key: string; label: string }
-    | { kind: 'section'; key: string; id: SettingsSectionId; label: string; icon: keyof typeof icons };
-
-  const settingsEntries = $derived<RailEntry[]>(
-    settingsGroups.flatMap((group) => [
-      { kind: 'label' as const, key: `label:${group.group}`, label: group.group },
-      ...group.items.map((item) => ({
-        kind: 'section' as const,
-        key: `section:${item.id}`,
-        id: item.id,
-        label: item.label,
-        icon: item.icon,
-      })),
-    ])
-  );
-
-  let settingsQuery = $state('');
-  const settingsSearchResults = $derived(
-    searchSettings(
-      settingsQuery,
-      settingsGroups.flatMap((group) => group.items.map((item) => item.id)),
-    ),
-  );
-  const settingsSearchGroups = $derived.by(() => {
-    const resultsBySection = new Map<SettingsSectionId, SettingsSearchEntry[]>();
-    for (const result of settingsSearchResults) {
-      const results = resultsBySection.get(result.section) ?? [];
-      results.push(result);
-      resultsBySection.set(result.section, results);
-    }
-
-    return settingsGroups.flatMap((group) =>
-      group.items.flatMap((item) => {
-        const results = resultsBySection.get(item.id);
-        return results?.length ? [{ section: item, results }] : [];
-      }),
-    );
-  });
-
   const RAIL_IN_MS = 260;
   const RAIL_OUT_MS = 180;
   const RAIL_IN_DELAY_MS = 40;
@@ -149,41 +100,9 @@
     return motionMs(base + Math.min(index, RAIL_STAGGER_CAP) * step);
   }
 
-  function searchResultReorder(
-    _node: Element,
-    { from, to }: { from: DOMRect; to: DOMRect },
-  ) {
-    const dx = from.left - to.left;
-    const dy = from.top - to.top;
-    return {
-      duration: motionMs(180),
-      easing: cubicOut,
-      css: (t: number) => {
-        const u = 1 - t;
-        return `transform: translate3d(${u * dx}px, ${u * dy}px, 0);`;
-      },
-    };
-  }
-
   function nav(id: string) {
     if (id === 'settings') { appStore.settingsOpen = true; return; }
     appStore.currentPage = id as typeof appStore.currentPage;
-  }
-
-  function goToSection(id: SettingsSectionId) {
-    if (id === appStore.settingsSection) return;
-    appStore.settingsAnimDir = directionFromOrder(
-      appStore.settingsSection,
-      id,
-      SETTINGS_SECTION_ORDER
-    );
-    appStore.settingsSection = id;
-  }
-
-  function openSettingsSearchResult(result: SettingsSearchEntry) {
-    goToSection(result.section);
-    requestSettingsSearchNavigation(result);
-    settingsQuery = '';
   }
 
   function backToApp() { appStore.settingsOpen = false; }
@@ -202,26 +121,16 @@
     prevSettingsOpen = open;
   });
 
-  let sidebarEl = $state<HTMLElement | null>(null);
   let navSectionEl = $state<HTMLElement | null>(null);
   let pillTop = $state(0);
   let pillHeight = $state(0);
   let pillSnap = $state(true);
 
-  function activeRailButton(): HTMLElement | null {
-    if (!sidebarEl) return null;
-    const selector = appStore.settingsOpen
-      ? '.rail-list .settings-nav-item.active'
-      : '.rail-list .nav-item.active';
-    return sidebarEl.querySelector<HTMLElement>(selector);
-  }
-
   function movePillTo(el: HTMLElement | null, { snap = false } = {}) {
-    if (!el || !sidebarEl) return;
+    if (!el || !navSectionEl) return;
     if (snap) pillSnap = true;
     const itemRect = el.getBoundingClientRect();
-    const railRect = navSectionEl?.getBoundingClientRect() ?? sidebarEl.getBoundingClientRect();
-    pillTop = itemRect.top - railRect.top;
+    pillTop = itemRect.top - navSectionEl.getBoundingClientRect().top;
     pillHeight = itemRect.height;
     if (snap) {
       requestAnimationFrame(() => { pillSnap = false; });
@@ -230,19 +139,12 @@
     }
   }
 
-  function openSettings(event: MouseEvent) {
-    movePillTo(event.currentTarget as HTMLElement, { snap: true });
-    settingsQuery = '';
-    appStore.settingsOpen = true;
-  }
+  function openSettings() { appStore.settingsOpen = true; }
 
   $effect(() => {
-    appStore.settingsOpen;
     appStore.currentPage;
-    appStore.settingsSection;
-    settingsEntries;
-    settingsSearchResults;
-    requestAnimationFrame(() => movePillTo(activeRailButton()));
+    if (appStore.settingsOpen) return;
+    requestAnimationFrame(() => movePillTo(navSectionEl?.querySelector<HTMLElement>('.nav-item.active') ?? null));
   });
 
   const showContexts = $derived(!appStore.legacyFeaturesEnabled);
@@ -484,122 +386,46 @@
   }
 </script>
 
-<aside class="sidebar" class:rail-settings={appStore.settingsOpen} class:sidebar-windows={isWindows} bind:this={sidebarEl}>
+<aside class="sidebar" class:rail-settings={appStore.settingsOpen} class:sidebar-windows={isWindows}>
   <Brand />
 
   <div class="nav-section" bind:this={navSectionEl}>
-    <div
-      class="rail-pill"
-      class:rail-pill-snap={pillSnap}
-      class:rail-pill-hidden={
-        (!appStore.settingsOpen && appStore.currentPage === 'contexts') ||
-        (appStore.settingsOpen && Boolean(settingsQuery.trim()))
-      }
-      style="top:{pillTop}px; height:{pillHeight}px"
-    ></div>
-
     {#if appStore.settingsOpen}
-      <div class="settings-rail-content" class:searching={Boolean(settingsQuery.trim())}>
-        <div
-          class="settings-search"
-          in:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_IN_MS), delay: 0, easing: cubicOut }}
-          out:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_OUT_MS), delay: 0, easing: cubicOut }}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-          <input type="search" bind:value={settingsQuery} placeholder="Search settings..." aria-label="Search settings" />
-          {#if settingsQuery}
-            <button
-              type="button"
-              class="settings-search-clear"
-              aria-label="Clear settings search"
-              onclick={() => settingsQuery = ''}
-              in:fly={{ x: motionPx(3), duration: motionMs(MOTION_MS.fast), easing: cubicOut }}
-              out:fly={{ x: motionPx(3), duration: motionMs(120), easing: cubicOut }}
-            >×</button>
-          {/if}
-        </div>
-        {#if settingsQuery.trim()}
-          <div
-            class="settings-search-results scroll-styled"
-            aria-live="polite"
-          >
-            {#each settingsSearchGroups as group (group.section.id)}
-              <div
-                class="settings-search-group"
-                animate:searchResultReorder
-                in:fade={{ duration: motionMs(120) }}
-                out:fade={{ duration: motionMs(120) }}
-              >
-                <div class="settings-search-section">{group.section.label}</div>
-                {#each group.results as result (result.id)}
-                  <button
-                    type="button"
-                    class="settings-search-result"
-                    onclick={() => openSettingsSearchResult(result)}
-                    animate:searchResultReorder
-                    in:fade={{ duration: motionMs(120) }}
-                    out:fade={{ duration: motionMs(120) }}
-                  >
-                    <span class="settings-search-result-title">{result.label}</span>
-                    <span class="settings-search-result-hint">Open in {group.section.label}</span>
-                  </button>
-                {/each}
-              </div>
-            {/each}
-            {#if settingsSearchResults.length === 0}
-              <p class="settings-search-empty">No matching settings</p>
-            {/if}
-          </div>
-        {:else}
-          <div class="rail-list rail-list-settings">
-            {#each settingsEntries as entry, i (entry.key)}
-              {#if entry.kind === 'label'}
-                <div
-                  class="settings-section-label"
-                  in:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_IN_MS), delay: 0, easing: cubicOut }}
-                  out:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_OUT_MS), delay: 0, easing: cubicOut }}
-                >{entry.label}</div>
-              {:else}
-                <button
-                  type="button"
-                  class="settings-nav-item"
-                  class:active={appStore.settingsSection === entry.id}
-                  data-debug-id={`settings.${entry.id}`}
-                  onclick={() => goToSection(entry.id)}
-                  in:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_IN_MS), delay: 0, easing: cubicOut }}
-                  out:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_OUT_MS), delay: 0, easing: cubicOut }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={appStore.settingsSection === entry.id ? '2.2' : '1.6'} stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
-                  <span>{entry.label}</span>
-                  {#if entry.id === 'advanced' && import.meta.env.DEV}
-                    <span class="legacy-label" aria-hidden="true">Microphone</span>
-                  {/if}
-                </button>
-              {/if}
-            {/each}
-          </div>
-        {/if}
+      <div
+        class="rail-view rail-view-settings"
+        in:fly={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_IN_MS), easing: cubicOut }}
+        out:fly={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_OUT_MS), easing: cubicOut }}
+      >
+        <SettingsRail />
       </div>
     {:else}
-      <div class="rail-list rail-list-app">
-        {#each navItems as entry, i (entry.id)}
-          <button
-            type="button"
-            class="nav-item"
-            class:active={appStore.currentPage === entry.id}
-            data-debug-id={`nav.${entry.id}`}
-            disabled={entry.locked}
-            onclick={() => nav(entry.id)}
-            in:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_IN_MS), delay: railDelay(i, RAIL_IN_DELAY_MS), easing: cubicOut }}
-            out:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_OUT_MS), delay: railDelay(i, 0, RAIL_OUT_STAGGER_MS), easing: cubicOut }}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={appStore.currentPage === entry.id ? '2.2' : '1.6'} stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
-            <span>{entry.label}</span>
-            {#if entry.locked}
-              <span class="lock-tag">Soon</span>
-            {/if}
-          </button>
-        {/each}
+      <div class="rail-view rail-view-app">
+        <div
+          class="rail-pill"
+          class:rail-pill-snap={pillSnap}
+          class:rail-pill-hidden={appStore.currentPage === 'contexts'}
+          style="top:{pillTop}px; height:{pillHeight}px"
+        ></div>
+        <div class="rail-list rail-list-app">
+          {#each navItems as entry, i (entry.id)}
+            <button
+              type="button"
+              class="nav-item"
+              class:active={appStore.currentPage === entry.id}
+              data-debug-id={`nav.${entry.id}`}
+              disabled={entry.locked}
+              onclick={() => nav(entry.id)}
+              in:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_IN_MS), delay: railDelay(i, RAIL_IN_DELAY_MS), easing: cubicOut }}
+              out:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_OUT_MS), delay: railDelay(i, 0, RAIL_OUT_STAGGER_MS), easing: cubicOut }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={appStore.currentPage === entry.id ? '2.2' : '1.6'} stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
+              <span>{entry.label}</span>
+              {#if entry.locked}
+                <span class="lock-tag">Soon</span>
+              {/if}
+            </button>
+          {/each}
+        </div>
       </div>
     {/if}
   </div>
@@ -854,13 +680,17 @@
   }
 
   .nav-section {
-    padding: 12px 8px 4px;
     display: grid;
     position: relative;
   }
 
-  .sidebar:not(.rail-settings) .nav-section { padding-top: 18px; }
-  .rail-settings .nav-section { padding-top: 20px; }
+  .rail-view {
+    grid-area: 1 / 1;
+    min-width: 0;
+    position: relative;
+  }
+
+  .rail-view-app { padding: 18px 8px 4px; }
 
   .rail-list {
     grid-area: 1 / 1;
@@ -870,174 +700,13 @@
     min-width: 0;
   }
 
-  /* Svelte keeps the outgoing branch in the DOM until its outro completes.
-     Remove only that inactive rail from layout so the incoming rail determines
-     .nav-section's height immediately. Its exit animation still paints from
-     the same coordinates. */
-  .rail-settings .rail-list-app,
-  .sidebar:not(.rail-settings) .settings-rail-content {
+  /* The outgoing rail stays in the DOM until its outro ends. Only the incoming one sets the height. */
+  .rail-settings .rail-view-app,
+  .sidebar:not(.rail-settings) .rail-view-settings {
     position: absolute;
-    left: 8px;
-    right: 8px;
-  }
-
-  /* These are grid items, so their offsets resolve against the grid area (inside the padding),
-     not the padding box. The values cancel the padding change between the two rails. */
-  .rail-settings .rail-list-app { top: -2px; left: 0; right: 0; }
-  .sidebar:not(.rail-settings) .settings-rail-content { top: 2px; left: 0; right: 0; }
-
-  .settings-rail-content {
-    grid-area: 1 / 1;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    min-width: 0;
-    position: relative;
-  }
-
-  .settings-rail-content.searching .rail-list-settings {
-    visibility: hidden;
-    pointer-events: none;
-  }
-
-  .settings-search {
-    align-items: center;
-    display: flex;
-    gap: 7px;
-    margin: 0 2px;
-    min-height: 30px;
-    padding: 0 8px;
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    color: var(--ink-faint);
-    transition:
-      border-color var(--ui-duration-fast) var(--ui-ease-out),
-      color var(--ui-duration-fast) var(--ui-ease-out);
-  }
-
-  .settings-search:focus-within {
-    border-color: var(--line-strong);
-    color: var(--ink-mute);
-  }
-
-  .settings-search input {
-    background: transparent;
-    border: 0;
-    color: var(--ink);
-    flex: 1;
-    font: 12px var(--sans);
-    min-width: 0;
-    outline: 0;
-  }
-
-  .settings-search input::placeholder { color: var(--ink-faint); }
-
-  .settings-search input::-webkit-search-cancel-button,
-  .settings-search input::-webkit-search-decoration {
-    appearance: none;
-    -webkit-appearance: none;
-  }
-
-  .settings-search input::-ms-clear { display: none; }
-
-  .settings-search-clear {
-    background: transparent;
-    border: 0;
-    color: var(--ink-mute);
-    cursor: pointer;
-    font-size: 16px;
-    line-height: 1;
-    padding: 0 1px;
-    transition:
-      color var(--ui-duration-fast) var(--ui-ease-out),
-      transform var(--ui-duration-fast) var(--ui-ease-out);
-  }
-
-  .settings-search-clear:hover { color: var(--ink); }
-  .settings-search-clear:active { transform: scale(0.9); }
-
-  .settings-search-empty {
-    color: var(--ink-mute);
-    font-size: 11.5px;
-    margin: 6px 10px;
-  }
-
-  .settings-search-results {
-    animation: settings-search-results-enter var(--ui-duration-base) var(--ui-ease-out);
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+    top: 0;
     left: 0;
-    max-height: calc(100vh - 190px);
-    overflow-y: auto;
-    padding: 0 2px 8px;
-    position: absolute;
     right: 0;
-    top: 40px;
-  }
-
-  @keyframes settings-search-results-enter {
-    from {
-      opacity: 0;
-      transform: translate3d(-6px, 0, 0);
-    }
-    to {
-      opacity: 1;
-      transform: translate3d(0, 0, 0);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .settings-search-results { animation: none; }
-  }
-
-  .settings-search-group {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .settings-search-section {
-    color: var(--ink-mute);
-    font-size: 11px;
-    font-weight: 500;
-    padding: 2px 8px 4px;
-  }
-
-  .settings-search-result {
-    width: 100%;
-    border: 0;
-    border-radius: 7px;
-    background: transparent;
-    color: var(--ink);
-    cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    padding: 7px 8px;
-    text-align: left;
-    transition:
-      background-color var(--ui-duration-fast) var(--ui-ease-out),
-      color var(--ui-duration-fast) var(--ui-ease-out);
-  }
-
-  .settings-search-result:hover { background: var(--control-hover); }
-
-  .settings-search-result:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-  }
-
-  .settings-search-result-title {
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.3;
-  }
-
-  .settings-search-result-hint {
-    color: var(--ink-mute);
-    font-size: 10.5px;
-    line-height: 1.3;
   }
 
   .rail-pill {
@@ -1064,7 +733,6 @@
   }
 
   .nav-item,
-  .settings-nav-item,
   .settings-back {
     border: 0;
     background: transparent;
@@ -1085,7 +753,6 @@
   }
 
   .nav-item :global(svg),
-  .settings-nav-item :global(svg),
   .settings-back :global(svg) {
     opacity: 0.75;
     flex-shrink: 0;
@@ -1093,50 +760,25 @@
   }
 
   .sidebar-windows .nav-item :global(svg),
-  .sidebar-windows .settings-nav-item :global(svg),
   .sidebar-windows .settings-back :global(svg) {
     width: 15px;
     height: 15px;
   }
 
   .nav-item:hover,
-  .settings-nav-item:hover,
   .settings-back:hover { color: var(--ink-strong); background: var(--control-hover); }
 
   .nav-item:focus-visible,
-  .settings-nav-item:focus-visible,
   .settings-back:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
   }
 
-  .nav-item.active,
-  .settings-nav-item.active {
+  .nav-item.active {
     color: var(--ink);
     font-weight: 500;
   }
-  .nav-item.active :global(svg),
-  .settings-nav-item.active :global(svg) { opacity: 1; }
-
-  .settings-section-label {
-    font-family: var(--sans);
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--ink-mute);
-    padding: 6px 10px 3px;
-  }
-
-  .legacy-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
+  .nav-item.active :global(svg) { opacity: 1; }
 
   .nav-item:disabled {
     color: var(--ink-faint);
@@ -1623,17 +1265,11 @@
     .sidebar { width: 58px; }
     .sidebar :global(.brand) { padding-inline: 0; justify-content: center; }
     .sidebar :global(.brand-name) { display: none; }
-    .nav-section { padding-inline: 7px; }
-    .sidebar:not(.rail-settings) .nav-section { padding-top: 18px; }
-    .settings-search,
-    .settings-search-results { display: none; }
+    .rail-view-app { padding-inline: 7px; }
     .nav-item,
-    .settings-nav-item,
     .settings-back { justify-content: center; gap: 0; padding-inline: 0; }
     .nav-item > span,
-    .settings-nav-item > span,
-    .settings-back > span,
-    .settings-section-label { display: none; }
+    .settings-back > span { display: none; }
     .sidebar-foot { margin-inline: 7px; padding-inline: 0; }
     .local-bar { margin-inline: 7px; padding-inline: 0; align-items: center; }
     .local-bar-row { justify-content: center; }
