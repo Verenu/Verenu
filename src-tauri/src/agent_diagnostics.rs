@@ -276,7 +276,7 @@ fn problems(environment: &Value, records: &[DictationRecord], now_ms: u64) -> Ve
 
 fn advice(category: &str) -> &'static str {
     match category {
-        "permission_missing" | "permission_denied" => "Ask the user to allow the permission in the system's privacy settings.",
+        "permission_missing" | "permission_denied" | "microphone_permission_missing" => "Ask the user to allow the permission in the system's privacy settings.",
         "network" => "Verenu could not reach the provider. Check the connection, a VPN, or a firewall.",
         "timeout" => "The provider took too long. Compare stage timings in `diagnostics.dictations`, or try another model.",
         "provider_unavailable" => "The provider answered with an error. Check its status page, or add a fallback model.",
@@ -288,7 +288,8 @@ fn advice(category: &str) -> &'static str {
         "local_model_failure" => "The on-device model failed. Check `models.on_device` and the memory policy.",
         "audio_empty" | "audio_too_quiet" | "vad_rejected" | "empty_response" => "Verenu heard no speech. Check the selected microphone, its mute state, and `microphone.gain`.",
         "audio_too_short" => "The shortcut was released too soon. Ask the user to hold it while speaking.",
-        "capture_failed" => "The microphone stopped or could not start. Check the device and whether another app holds it.",
+        "no_input_device" => "The system lists no usable microphone. Check that one is connected, then compare `microphone` in `diagnostics.snapshot`.",
+        "capture_failed" | "capture_initialization_failed" => "The microphone stopped or could not start. Check the device and whether another app holds it.",
         "insertion_failed" | "insertion_unavailable" => "The text was ready but could not be pasted. It is in the app's history and can be copied. Check the target app and `permissions`.",
         _ => "Read `diagnostics.dictations`, then `diagnostics.logs` with level `warn` around that time.",
     }

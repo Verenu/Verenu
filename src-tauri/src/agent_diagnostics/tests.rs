@@ -96,7 +96,7 @@ fn history_rows_are_read_without_text_or_unknown_log_fields() {
     assert_eq!(rows.len(), 2);
     assert_no_canary(&Value::from(rows.clone()).to_string());
     let row = rows.iter().find(|row| row["history_id"] == entry.id).unwrap();
-    assert_eq!(row["words"], 5);
+    assert_eq!(row["words"], entry.words);
     assert_eq!(row["total_ms"], 900);
     assert_eq!(row["app"], "chrome web app");
     assert_eq!(row["models"], json!(["groq/whisper-large-v3-turbo/transcription", "custom"]));

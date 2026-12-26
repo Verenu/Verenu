@@ -1208,6 +1208,10 @@ mod tests {
         }
         let request = Request { command: "history.page".into(), args: json!({"include_text": true}) };
         assert_eq!(required_scopes(&request), vec!["metadata", "history_text"]);
+        for command in ["diagnostics.snapshot", "diagnostics.dictations", "diagnostics.logs", "diagnostics.top"] {
+            let request = Request { command: command.into(), args: json!({}) };
+            assert_eq!(required_scopes(&request), vec!["diagnostics"]);
+        }
         let request = Request { command: "remove_dictionary_entry".into(), args: json!({"id": 1}) };
         assert_eq!(required_scopes(&request), vec!["library_write", "destructive"]);
         let request = Request { command: "move_snippet_context_assignment".into(), args: json!({}) };

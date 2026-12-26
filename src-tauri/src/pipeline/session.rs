@@ -204,7 +204,7 @@ pub fn start_recording_session(
             outcome: "not_started",
             failure: Some(crate::system::dictation_records::Failure {
                 stage: "capture",
-                category: if e.contains("ermission") { "permission_missing" } else { "capture_failed" },
+                category: start_failure_outcome(&e),
             }),
             ..Default::default()
         });
