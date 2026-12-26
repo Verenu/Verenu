@@ -106,6 +106,23 @@ for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
   });
 }
 
+test('closes when the system says the pointer left, even without a page event', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  await pill.send({ state: 'handsfree', context: 'Everywhere', cleanup: 'light' });
+  const box = await settle(pill);
+  await page.mouse.move(box.x + box.width / 2 - 3, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(async () => (await pill.box()).width).toBeGreaterThan(box.width * 1.2);
+  await page.evaluate(() => {
+    window.native.emit('pill-pointer-left', null);
+    // WebKitGTK repeats the last position around the time the pointer leaves.
+    document.querySelector('.pill').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+  });
+  await expect.poll(async () => Math.abs((await pill.box()).width - box.width)).toBeLessThan(1);
+  await settle(pill);
+  expect(Math.abs((await pill.box()).width - box.width)).toBeLessThan(1);
+});
+
 test('opens on every edge without leaving the window or moving hands-free buttons', async ({ page, session }) => {
   const pill = await openPill(page, session);
   const names = ['Cancel', 'Confirm'];

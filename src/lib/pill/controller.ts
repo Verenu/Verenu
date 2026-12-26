@@ -141,7 +141,11 @@ export function createPillController({ change, invoke }: {
     const listened = isListening(backendState as PillState);
     backendState = incoming;
     if (!isListening(incoming as PillState)) audio.stop();
-    else if (!listened) audio.start();
+    else if (!listened) {
+      // The preview in Settings only pretends to hear a voice.
+      view.audio = 'starting';
+      audio.start();
+    }
     timers.clear('appear', 'leave', 'preview');
     if (incoming !== 'processing') {
       timers.clear('stage');

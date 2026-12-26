@@ -578,6 +578,7 @@ fn reveal_pill(
             if let Some(moved) = &moved {
                 pill_position::apply_pill_placement(pill, moved.placement);
             }
+            super::pill_pointer::forget_window();
             pill.show().ok();
             // GTK only has an input surface after show().
             apply_pill_hit_testing(pill, false);
@@ -662,7 +663,7 @@ fn place_linux_pill(app: &AppHandle, just_shown: bool) {
     if let Err(error) = hyprland::raise_window(&window.address) {
         log::warn!("Failed to raise Linux dictation pill: {error}");
     }
-    super::pill_pointer::note_window(&window.address, position, just_shown);
+    super::pill_pointer::note_window(&window.address, position);
 }
 
 #[cfg(target_os = "linux")]

@@ -387,7 +387,9 @@ pub fn set_pill_interactive(
 }
 
 #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
-#[tauri::command]
+// Off the main thread, like every real caller: showing a window needs that
+// thread, so waiting there for it to appear would never succeed.
+#[tauri::command(async)]
 pub fn native_test_pill(
     app: AppHandle,
     state: Option<String>,

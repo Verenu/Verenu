@@ -154,3 +154,14 @@ it('previews a chosen edge with a short made-up dictation', () => {
   vi.advanceTimersByTime(700);
   expect(states).toEqual(['recording', 'done', 'idle']);
 });
+
+it('does not carry the preview voice into the next dictation', () => {
+  const { pill, send } = setup();
+  send({ state: 'preview' });
+  expect(pill.view.audio).toBe('healthy');
+  vi.advanceTimersByTime(5000);
+  send({ state: 'idle' });
+  send({ state: 'recording' });
+  vi.advanceTimersByTime(TAP_DELAY_MS);
+  expect(pill.view).toMatchObject({ state: 'recording', audio: 'starting' });
+});
