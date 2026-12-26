@@ -87,6 +87,7 @@ mod state;
 mod telemetry;
 use crate::analytics::{FailureCategory, Stage};
 use cache::*;
+pub(crate) use chains::transcription_readiness;
 use chains::*;
 use finalize::{finalize_pipeline_completion, PipelineCompletionContext};
 #[cfg(any(test, debug_assertions))]
@@ -384,7 +385,7 @@ pub async fn run_pipeline_event_only(app: AppHandle, state: SharedState) {
 }
 
 /// Finishes the recording that owns `ended_early`, if it is still the current one.
-async fn run_pipeline_for_ended_capture(
+pub(crate) async fn run_pipeline_for_ended_capture(
     app: AppHandle,
     state: SharedState,
     event_only: bool,
@@ -524,7 +525,9 @@ async fn run_pipeline_with_delivery(
         }
         return;
     };
-    if ended_early.is_some() {
+    let app_session = lock_state(&state).ok().and_then(|st| st.current_app().cloned());
+    let for_app = app_session.is_some();
+    if ended_early.is_some() || for_app {
         crate::core::hotkey::set_handless_active(false);
     }
     let trace = diagnostics::start_trace("dictation", None);
@@ -534,7 +537,8 @@ async fn run_pipeline_with_delivery(
             .map(|a| a.inner().clone()),
         state::analytics_run_id(&state),
     )
-    .with_archive(crate::data::archive::Draft::start(&app));
+    .with_archive(crate::data::archive::Draft::start(&app))
+    .for_app(app_session);
     telemetry.context(
         resolved_context_identity.id != db::EVERYWHERE_CONTEXT_ID,
         false,
@@ -696,6 +700,7 @@ async fn run_pipeline_with_delivery(
         captured_audio: captured_audio.clone(),
         context: resolved_context_identity.clone(),
         target: target.clone(),
+        for_app,
     };
     {
         let (id, started) = lock_state(&state)
@@ -722,6 +727,14 @@ async fn run_pipeline_with_delivery(
     }
     if !state::install_processing(&state, generation, active) {
         telemetry.cancelled();
+        return;
+    }
+    // The app can cancel while the microphone closes, when there is nothing to take yet.
+    if telemetry.app().is_some_and(|app| app.is_finished()) {
+        telemetry.cancelled();
+        if state::leave_processing_if_owned(&state, generation) {
+            hide_pill(&app);
+        }
         return;
     }
 
@@ -808,6 +821,11 @@ async fn run_pipeline_with_delivery(
             }
         };
     cfg.t3_skill_catalog = resolved_context_identity.t3_skills.clone();
+    if for_app {
+        // The phrase would hand the clipboard to the app.
+        cfg.clipboard_phrase_enabled = false;
+        cfg.auto_learn_enabled = false;
+    }
     // Noise removal may have replaced the samples, and this is what gets transcribed.
     archive_audio(&telemetry, &captured_audio);
     archive_config(&telemetry, &cfg, &profile, &process_name, &resolved_context_identity);
@@ -837,7 +855,8 @@ async fn run_pipeline_with_delivery(
     }
 
     let retry_captured_at = std::time::Instant::now();
-    if let Ok(mut st) = lock_state(&state) {
+    // Retry would insert the app's text into a window.
+    if let Some(mut st) = lock_state(&state).ok().filter(|_| !for_app) {
         st.retry_capture = Some(RetryCapture {
             speech_vocabulary: cfg.speech_vocabulary.clone(),
             audio: captured_audio.clone(),

@@ -1,5 +1,6 @@
 //! Opt-in local script API. Native command handlers remain the write boundary.
 use crate::{
+    app_dictation::{self, http::ApiError},
     app_access::{self, AppAccess, Digest as TokenDigest, NewGrant, DICTATION, SCOPES},
     commands,
     data::{db, store},
@@ -29,6 +30,31 @@ pub(crate) struct Agent {
     access: AppAccess,
     approvals: Arc<Mutex<Approvals>>,
     gate: Arc<tokio::sync::Semaphore>,
+}
+
+impl Agent {
+    pub(crate) fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
+    pub(crate) fn dictation_grant(&self, headers: &HeaderMap) -> Result<app_access::Grant, ApiError> {
+        if is_browser(headers) {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "forbidden", "Forbidden"));
+        }
+        let is_environment_token = self.approvals.lock()
+            .is_ok_and(|approvals| approvals.legacy_token.as_ref().is_some_and(|token| authenticated(headers, token)));
+        dictation_grant(&self.access, headers, is_environment_token)
+    }
+}
+
+fn dictation_grant(access: &AppAccess, headers: &HeaderMap, is_environment_token: bool) -> Result<app_access::Grant, ApiError> {
+    let missing = || ApiError::new(StatusCode::FORBIDDEN, "permission_required", "The user has not allowed this app to dictate");
+    if is_environment_token {
+        return Err(missing());
+    }
+    let grant = bearer_grant(access, headers)
+        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "Unauthorized"))?;
+    if grant.allows(DICTATION) { Ok(grant) } else { Err(missing()) }
 }
 
 fn publish_discovery(port: u16, instance: &str) -> anyhow::Result<()> {
@@ -249,6 +275,7 @@ pub fn agent_revoke_all(app: AppHandle) -> Result<(), String> {
     app_access::store(&app)?.revoke_all()?;
     approvals.pending = None;
     approvals.legacy_token = None;
+    app_dictation::owner_revoked(&app, None);
     app_access::emit_changed(&app);
     Ok(())
 }
@@ -344,6 +371,7 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
             .route("/v1/authorize", post(authorize))
             .route("/v1/authorization-status", post(authorization_status))
             .route("/v1/revoke", post(revoke))
+            .merge(app_dictation::http::routes())
             .layer(DefaultBodyLimit::max(64 * 1024))
             .layer(middleware::from_fn_with_state(actual_port, require_loopback_host))
             .with_state(state);
@@ -381,8 +409,8 @@ async fn status(State(agent): State<Agent>, headers: HeaderMap) -> (StatusCode, 
 #[serde(deny_unknown_fields)]
 struct Authorization {
     token: String,
-    #[serde(default)]
-    persistent: bool,
+    #[serde(default, rename = "persistent")]
+    _persistent: bool,
 }
 
 #[derive(Deserialize)]
@@ -498,7 +526,10 @@ async fn revoke(
     if let Ok(mut approvals) = agent.approvals.lock() {
         let hash = digest(&request.token);
         match agent.access.revoke(&hash) {
-            Ok(Some(_)) => app_access::emit_changed(&agent.app),
+            Ok(Some(id)) => {
+                app_dictation::owner_revoked(&agent.app, Some(&id));
+                app_access::emit_changed(&agent.app);
+            }
             Ok(None) => {}
             Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error}))),
         }
@@ -1310,6 +1341,29 @@ mod tests {
         let later = start + DENIAL_WINDOW;
         assert_eq!(approvals.request([1; 32], true, None, later), Err(ApprovalError::RateLimited));
         assert_eq!(approvals.request([50; 32], true, None, later), Ok(()));
+    }
+
+    #[test]
+    fn only_a_dictation_grant_may_dictate() {
+        let path = std::env::temp_dir().join(format!("verenu-dictation-grant-{}.db", uuid::Uuid::new_v4()));
+        let access = AppAccess::open(&path).unwrap();
+        let headers = |token: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+            headers
+        };
+        let status = |token: &str, is_environment_token| dictation_grant(&access, &headers(token), is_environment_token)
+            .err().map(|error| error.into_response().status());
+        let tokens = ["a", "b", "c"].map(|c| c.repeat(64));
+        let every_agent_scope = SCOPES.iter().filter(|scope| **scope != DICTATION).map(ToString::to_string).collect();
+        for (token, scopes) in [(&tokens[0], vec![DICTATION.to_string()]), (&tokens[1], every_agent_scope)] {
+            access.insert(NewGrant { digest: digest(token), name: "Notes".into(), kind: app_access::KIND_APP, scopes, lifetime: None }).unwrap();
+        }
+        assert_eq!(status(&tokens[0], false), None);
+        assert_eq!(status(&tokens[1], false), Some(StatusCode::FORBIDDEN));
+        assert_eq!(status(&tokens[2], false), Some(StatusCode::UNAUTHORIZED));
+        assert_eq!(status(&tokens[0], true), Some(StatusCode::FORBIDDEN));
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

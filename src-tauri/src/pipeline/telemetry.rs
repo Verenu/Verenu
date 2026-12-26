@@ -1,4 +1,5 @@
 use crate::analytics::{Analytics, FailureCategory, Stage, StageResult};
+use crate::app_dictation::{AppSession, CancelReason, Failure};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -15,6 +16,10 @@ pub(super) struct PipelineTelemetry {
     log_failures: Mutex<Vec<serde_json::Value>>,
     usage: crate::api::usage::Collector,
     archive: Option<crate::data::archive::Draft>,
+    /// The app waiting for this dictation. Every way a run can end passes through here,
+    /// so the app always gets an outcome.
+    app: Option<AppSession>,
+    transcription_error: AtomicBool,
 }
 
 impl PipelineTelemetry {
@@ -30,6 +35,23 @@ impl PipelineTelemetry {
             log_failures: Mutex::new(Vec::new()),
             usage: Default::default(),
             archive: None,
+            app: None,
+            transcription_error: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn for_app(mut self, app: Option<AppSession>) -> Self {
+        self.app = app;
+        self
+    }
+
+    pub(super) fn app(&self) -> Option<&AppSession> {
+        self.app.as_ref()
+    }
+
+    fn app_failed(&self, failure: Failure) {
+        if let Some(app) = &self.app {
+            app.fail(failure);
         }
     }
 
@@ -140,8 +162,15 @@ impl PipelineTelemetry {
         }
     }
 
+    fn note_transcription_error(&self, stage: Stage) {
+        if matches!(stage, Stage::Transcription) {
+            self.transcription_error.store(true, Ordering::Release);
+        }
+    }
+
     /// Records why a provider that was called gave no result.
     pub(super) fn provider_failed(&self, stage: Stage, provider: &str, model: &str, error: &anyhow::Error) {
+        self.note_transcription_error(stage);
         let category = FailureCategory::from_provider_error(provider, error);
         self.archive_error(stage.as_str(), Some((provider, model)), category, Some(crate::system::logger::redact_message(&error.to_string())));
         self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, true));
@@ -155,6 +184,7 @@ impl PipelineTelemetry {
 
     /// Records a provider that was passed over without being called.
     pub(super) fn provider_skipped(&self, stage: Stage, provider: &str, model: &str, category: FailureCategory) {
+        self.note_transcription_error(stage);
         self.archive_error(stage.as_str(), Some((provider, model)), category, Some("Skipped without being called.".into()));
         self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, false));
     }
@@ -215,6 +245,10 @@ impl PipelineTelemetry {
     /// Ends the run with the provider error that stopped transcription. If every
     /// provider answered but heard nothing, that is an expected rejection.
     pub(super) fn transcription_failed(&self) {
+        // Analytics can be off, so the app's reason does not come from there.
+        if self.transcription_error.load(Ordering::Acquire) {
+            self.app_failed(Failure::TranscriptionFailed);
+        }
         let mut category = None;
         self.with_run(|analytics, id| category = analytics.stage_failure(id, Stage::Transcription));
         match category {
@@ -232,6 +266,7 @@ impl PipelineTelemetry {
 
     /// Ends the run because the recording held nothing to insert.
     pub(super) fn discarded(&self, category: FailureCategory) {
+        self.app_failed(category.into());
         if self.finished.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -250,6 +285,7 @@ impl PipelineTelemetry {
     }
 
     pub(super) fn failed(&self, category: FailureCategory) {
+        self.app_failed(category.into());
         if self.finished.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -268,6 +304,9 @@ impl PipelineTelemetry {
     }
 
     pub(super) fn cancelled(&self) {
+        if let Some(app) = &self.app {
+            app.cancel(CancelReason::ByUser);
+        }
         if self.finished.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -343,6 +382,25 @@ mod tests {
         analytics.dictation_started(&id, false, false);
         let telemetry = PipelineTelemetry::new(Some(analytics.clone()), Some(id));
         (analytics, telemetry)
+    }
+
+    #[test]
+    fn an_app_gets_a_reason_for_every_way_a_run_can_end() {
+        fn code(end: impl FnOnce(PipelineTelemetry)) -> String {
+            let app = AppSession::fixture();
+            end(PipelineTelemetry::new(None, None).for_app(Some(app.clone())));
+            serde_json::to_value(app.status()).unwrap()["code"].as_str().unwrap_or("none").to_owned()
+        }
+        assert_eq!(code(|t| t.capture_ended(FailureCategory::AudioTooShort)), "too_short");
+        assert_eq!(code(|t| t.capture_ended(FailureCategory::CaptureFailed)), "capture_failed");
+        assert_eq!(code(|t| t.discarded(FailureCategory::VadRejected)), "no_speech");
+        assert_eq!(code(|t| t.cancelled()), "cancelled_by_user");
+        assert_eq!(code(drop), "internal");
+        assert_eq!(code(|t| t.transcription_failed()), "no_speech");
+        assert_eq!(code(|t| {
+            t.provider_failed(Stage::Transcription, "local", "synthetic", &anyhow::anyhow!("synthetic"));
+            t.transcription_failed();
+        }), "transcription_failed");
     }
 
     #[test]
