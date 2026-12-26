@@ -1268,7 +1268,7 @@
     {#if backupNames.length}
       <button type="button" class="btn-ghost btn-compact" onclick={() => { if (!advancedModelUi) void handleAdvancedModelUi(true); }}>Change order</button>
     {:else if spareService}
-      <button type="button" class="btn-ghost btn-compact" onclick={() => addBackup(spareService)}>Use {spareService.name}</button>
+      <button type="button" class="btn-ghost btn-compact" onclick={() => addBackup(spareService)}>Use {spareService.name} as a backup</button>
     {/if}
   </div>
   {#if offlinePreset}

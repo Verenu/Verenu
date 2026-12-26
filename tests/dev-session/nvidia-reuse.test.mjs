@@ -36,8 +36,9 @@ test('advanced noise reduction is visible at desktop and phone widths', { skip: 
       if (status.state === 'unavailable') {
         await section.getByText('Downloaded NVIDIA RE-USE files').waitFor();
         assert.equal(await section.getByRole('switch', { name: 'Use NVIDIA RE-USE' }).count(), 0);
+      } else {
+        await section.getByText('NVIDIA noise removal (RE-USE)').waitFor();
       }
-      await section.getByText('NVIDIA RE-USE', { exact: false }).first().waitFor();
       const box = await section.boundingBox();
       assert.ok(box && box.x >= 0 && box.x + box.width <= viewport.width, `${name} setting must fit the viewport`);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -147,11 +148,11 @@ test('real-time setup can be retried without disabling the existing NVIDIA model
     await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
     const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
     await section.getByText('Real-time model unavailable').waitFor();
-    await page.locator('[data-setting-target="audio-noise"]').getByText('Suppress background noise before transcription (RNNoise)').waitFor();
+    await page.locator('[data-setting-target="audio-noise"]').getByText('Removes background noise before your speech is turned into text.').waitFor();
     assert.equal(await section.getByRole('switch', { name: 'Use NVIDIA RE-USE' }).getAttribute('aria-checked'), 'true');
     await section.getByRole('button', { name: 'Retry setup' }).click();
     await section.getByText('Real-time model unavailable').waitFor({ state: 'hidden' });
-    await page.locator('[data-setting-target="audio-noise"]').getByText('Enhance audio before transcription with NVIDIA RE-USE').waitFor();
+    await page.locator('[data-setting-target="audio-noise"]').getByText('Removes background noise with NVIDIA RE-USE.').waitFor();
     assert.equal(retries, 1);
   } finally {
     await browser.close();

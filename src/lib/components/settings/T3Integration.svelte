@@ -18,6 +18,7 @@
   let editing = $state(false);
   let showSkills = $state(false);
   let confirmDisconnect = $state<string | null>(null);
+  let pairingFailed = $state(false);
   let skillsButton = $state<HTMLButtonElement | null>(null);
   let now = $state(Date.now());
 
@@ -71,6 +72,7 @@
 
   function openForm() {
     editing = true;
+    pairingFailed = false;
     draft = '';
     void tick().then(() => document.getElementById('t3-pairing-link')?.focus());
   }
@@ -78,6 +80,8 @@
   function closeForm() {
     editing = false;
     draft = '';
+    // A link that did not work says nothing about the pairing that still does.
+    if (pairingFailed) t3State.error = '';
     void tick().then(() => (document.getElementById('t3-integration-menu') ?? document.getElementById('t3-setup'))?.focus());
   }
 
@@ -94,7 +98,9 @@
     event.preventDefault();
     const link = draft;
     draft = '';
+    pairingFailed = false;
     if (await connectT3(link)) closeForm();
+    else pairingFailed = true;
   }
 </script>
 
@@ -122,7 +128,7 @@
       </div>
       <p id="t3-pairing-help" class="int-help">In T3 Code, open Settings, Connections and create a link. Use localhost, a private LAN address, or an HTTPS address. Needs T3 Code {t3State.status?.minimumVersion ?? '0.46'} or newer. T3 Code also gets the words in your dictionary.{connection ? ' Your current pairing keeps working until the new one connects.' : ''}</p>
       {#if t3State.connecting}<p class="int-help" role="status">{t3State.notice || 'Connecting to T3 Code…'}</p>
-      {:else if t3State.error}<p class="int-error" role="alert">{t3State.error}</p>{/if}
+      {:else if pairingFailed && t3State.error}<p class="int-error" role="alert">{t3State.error}</p>{/if}
     </form>
   {/if}
 </IntegrationRow>

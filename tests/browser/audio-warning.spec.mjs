@@ -12,19 +12,19 @@ async function expectFullWidthAdvice(page) {
   const advice = row.getByRole('note');
   await expect(advice).toBeVisible();
   await advice.evaluate(async (element) => {
-    const panel = element.closest('.panel-inner') ?? element;
+    const panel = element.closest('.row-callout') ?? element;
     await Promise.all(panel.getAnimations({ subtree: true })
       .map(animation => animation.finished.catch(() => {})));
   });
-  const outer = await row.boundingBox();
-  const padding = await row.evaluate(element => {
-    const style = getComputedStyle(element);
-    return { left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight) };
+  // One reading, so a layout change between two cannot look like a misalignment.
+  const { content, bounds } = await advice.evaluate(element => {
+    const box = node => { const { x, width } = node.getBoundingClientRect(); return { x, width }; };
+    const outer = element.closest('[data-setting-target="audio-gain"]');
+    const style = getComputedStyle(outer), row = box(outer);
+    const left = parseFloat(style.paddingLeft), right = parseFloat(style.paddingRight);
+    return { content: { x: row.x + left, width: row.width - left - right }, bounds: box(element) };
   });
-  const content = outer && { x: outer.x + padding.left, width: outer.width - padding.left - padding.right };
-  const bounds = await advice.boundingBox();
-  expect(content, 'Audio row has rendered bounds').not.toBeNull();
-  expect(bounds, 'Advice has rendered bounds').not.toBeNull();
+  expect(bounds.width, 'Advice has rendered bounds').toBeGreaterThan(0);
   expect(Math.abs(bounds.x - content.x), 'Warning aligns with the Audio content left edge').toBeLessThanOrEqual(1);
   expect(Math.abs(bounds.x + bounds.width - content.x - content.width), 'Warning fills the Audio content right edge').toBeLessThanOrEqual(1);
   expect(await advice.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'Advice wraps within its border').toBe(true);
