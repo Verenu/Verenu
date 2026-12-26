@@ -60,6 +60,8 @@ git diff --cached
 
 - Node.js 24 LTS, matching CI
 - Rust and Cargo
+- CMake and libclang, to build the bundled whisper.cpp
+- Linux: development packages for WebKitGTK 4.1, Ayatana AppIndicator, librsvg, ALSA, libxdo, and OpenSSL
 - Python 3.8+ (required by `npm test` because the OnePyFone test runner is a Python script)
 - Windows: WebView2
 - macOS: Xcode Command Line Tools are recommended

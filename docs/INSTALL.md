@@ -4,7 +4,7 @@ Verenu is a free, open-source dictation app for Windows, macOS, and Linux. There
 
 ## Linux (Omarchy Quattro / Arch / Hyprland)
 
-Verenu supports native Wayland dictation on current Omarchy Quattro. Install `webkit2gtk-4.1`, `libappindicator-gtk3`, `pipewire`, `wireplumber`, `xdg-desktop-portal`, `xdg-desktop-portal-hyprland`, and a Secret Service provider such as `gnome-keyring` or KWallet. The installer is an AppImage; an Arch package can use the same release bundle.
+Verenu supports native Wayland dictation on current Omarchy Quattro. Install `webkit2gtk-4.1`, `libappindicator-gtk3`, `pipewire`, `wireplumber`, `xdg-desktop-portal`, `xdg-desktop-portal-hyprland`, and a Secret Service provider such as `gnome-keyring` or KWallet. Download `Verenu_X.Y.Z_x86_64.AppImage` from the [GitHub Releases](https://github.com/Verenu/Verenu/releases) page, make it executable with `chmod +x`, and run it. On Arch, you can install the [beta pacman package](ARCH_PACKAGE.md) instead.
 
 On first launch, approve Verenu's **XDG Desktop Portal** shortcut request. The default is **Ctrl+Super**. On Hyprland, Verenu installs it as a modifier-only binding and keeps the portal action for authenticated dispatch. Keep the portal and Secret Service unlocked; Verenu never writes API keys to settings or SQLite.
 
@@ -47,8 +47,10 @@ If you'd rather build Verenu yourself:
 **Prerequisites**
 - Node.js 24 LTS, matching CI
 - Rust and Cargo
+- CMake and libclang, to build the bundled whisper.cpp
 - Windows: WebView2 (usually already installed)
 - macOS: Xcode Command Line Tools (recommended)
+- Linux: development packages for WebKitGTK 4.1, Ayatana AppIndicator, librsvg, ALSA, libxdo, and OpenSSL
 
 ```bash
 git clone https://github.com/Verenu/Verenu.git

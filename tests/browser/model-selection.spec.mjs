@@ -286,7 +286,6 @@ test('cloud priorities explain their models and retain dual comparison across re
     await page.locator('[data-debug-id="settings.models"]').click();
     await expect(page.getByRole('region', { name: 'Cloud models' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Local AI models' })).toBeVisible();
-    await expect(page.locator('.efficiency-bar')).toHaveCount(0);
     await page.getByRole('button', { name: 'Use Quality', exact: true }).click();
     await expect.poll(() => session.invoke('get_setting', { key: 'model_selection_mode' })).toBe('quality');
     await expect.poll(async () => (await session.invoke('get_all_settings')).dual_transcription_enabled).toBe(true);

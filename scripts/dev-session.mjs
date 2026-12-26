@@ -6,10 +6,11 @@ import net from 'node:net';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { sourceIdentity } from './verification/identity.mjs';
+import { rustFingerprint, sourceSnapshot } from './verification/identity.mjs';
 import { syncBuildIdentityFile } from './verification/build-identity.mjs';
 import { runCargoSeed } from './cargo-seed.mjs';
 import { cargoTargetDirectory } from './verification/session.mjs';
+import { sessionLaunch, sessionTauriConfig, sharedTauriConfig } from './verification/session-config.mjs';
 import { stopOwnedGroups } from './verification/process.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -157,9 +158,10 @@ async function start() {
     const token = randomBytes(32).toString('hex');
     await fs.writeFile(path.join(directory, 'access.json'), JSON.stringify({ token, localAccessUrl: `${localUrl}/#session-token=${token}`, shareAccessUrl: shareUrl ? `${shareUrl}/#session-token=${token}` : null }), { mode: 0o600 });
     if (closing) return;
-    const identity = sourceIdentity();
+    const { identity, files: sourceFiles } = sourceSnapshot();
+    const buildFingerprint = rustFingerprint(sourceFiles);
     const buildIdentityFile = path.join(root, 'src-tauri', '.verenu-build-identity');
-    await syncBuildIdentityFile(buildIdentityFile, identity.fingerprint);
+    await syncBuildIdentityFile(buildIdentityFile, buildFingerprint);
     if (closing) return;
     manifest = { id, directory, ...identity, dirty: git('status', '--porcelain') !== '', localUrl, shareUrl, status: 'starting', startedAt: new Date().toISOString(), launcherPid: process.pid, privateHistory: args.includes('--private-history'), syntheticSeed: args.includes('--synthetic-seed'), nativeTest: args.includes('--native-test') };
     await save();
@@ -178,7 +180,8 @@ async function start() {
     const maxRuns = Number(option('--max-runs', '30'));
     if (!Number.isSafeInteger(maxRuns) || maxRuns < 0 || maxRuns > 10000) throw new Error('--max-runs must be an integer from 0 to 10000');
     const env = { ...process.env, VITE_VERENU_SESSION: '1', VERENU_DEV_SESSION_ID: id, VERENU_DEV_SESSION_DIR: directory, VERENU_DEV_BRANCH: manifest.branch, VERENU_DEV_COMMIT: manifest.commit, VERENU_DEV_WEB_PORT: String(webPort), VERENU_DEV_BRIDGE_PORT: String(bridgePort), VERENU_DEV_ORIGINS: [localUrl, shareUrl].filter(Boolean).join(','), VERENU_DEV_PRIVATE_HISTORY: args.includes('--private-history') ? '1' : '0', VERENU_DEV_HOST_MIC: args.includes('--host-mic') ? '1' : '0', VERENU_DEV_MAX_RUNS: String(maxRuns), CARGO_TARGET_DIR: cargoTargetDirectory(process.env) };
-    env.VERENU_BUILD_FINGERPRINT = identity.fingerprint;
+    env.VERENU_BUILD_FINGERPRINT = buildFingerprint;
+    env.VERENU_DEV_SOURCE_FINGERPRINT = identity.fingerprint;
     env.VERENU_BUILD_FINGERPRINT_FILE = buildIdentityFile;
     env.VERENU_DEV_WORKTREE = identity.worktree;
     if (syntheticSeed) {
@@ -195,22 +198,25 @@ async function start() {
     env.VERENU_DEV_SHARE_URL = shareUrl || '';
     delete env.VERENU_ALLOW_ENV_CREDENTIALS;
     const config = path.join(directory, 'tauri-session.json');
-    await fs.writeFile(config, JSON.stringify({ identifier: `com.verenu.session.${id.toLowerCase()}`, build: { devUrl: localUrl, beforeDevCommand: '' }, app: { withGlobalTauri: args.includes('--native-test'), windows: [{ label: 'main', title: 'Verenu dev worker', url: '/', width: 1320, height: 860, visible: args.includes('--native-test') }], security: { devCsp: null, ...(args.includes('--native-test') ? { capabilities: ['default', 'pill', { identifier: 'native-test', windows: ['main'], local: true, remote: { urls: [`${localUrl}/*`] }, permissions: ['wdio:default', 'wdio-webdriver:default'] }] } : {}) } } }));
+    const shared = path.join(directory, 'tauri-shared.json');
+    const native = args.includes('--native-test');
+    await fs.writeFile(config, JSON.stringify(sessionTauriConfig({ id, localUrl, native })));
+    await fs.writeFile(shared, JSON.stringify(sharedTauriConfig));
+    const launch = sessionLaunch({ native, prebuilt, config, shared });
     if (closing) return;
     runCargoSeed('restore');
     run('frontend', process.execPath, [path.join(root, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', String(webPort), '--strictPort'], env);
-    if (prebuilt) {
-      // `tauri dev` waits for the frontend before launching; do the same here.
+    if (launch.waitForFrontend) {
       const frontendDeadline = Date.now() + 60_000;
       while (!closing && !await fetch(localUrl, { signal: AbortSignal.timeout(5000) }).then((response) => response.ok, () => false)) {
         if (Date.now() > frontendDeadline) throw new Error('Frontend startup timed out');
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       if (closing) return;
-      run('tauri', path.resolve(prebuilt), [], { ...env, VERENU_DEV_TAURI_CONFIG: config }, path.join(root, 'src-tauri'));
-    } else {
-      run('tauri', process.execPath, [path.join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), 'dev', '--features', args.includes('--native-test') ? 'native-testing' : 'dev-session', '--no-watch', '--config', config], env);
     }
+    const launchEnv = { ...env, ...launch.env };
+    if (launch.cli) run('tauri', process.execPath, [path.join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), ...launch.cli], launchEnv);
+    else run('tauri', path.resolve(prebuilt), [], launchEnv, path.join(root, 'src-tauri'));
     console.log(`Session ${id}\nLocal: ${localUrl}\nPhone: ${shareUrl || 'Use --share to create a private Tailscale URL'}\nAccess links: ${path.join(directory, 'access.json')}\nManifest: ${path.join(directory, 'session.json')}\nWaiting for this worktree's Rust backend...`);
     const deadline = Date.now() + startupTimeout * 1000;
     while (!closing) {
@@ -218,7 +224,7 @@ async function start() {
       const ready = await fs.readFile(path.join(directory, 'ready'), 'utf8').catch(() => null);
       if (closing) break;
       if (ready) { manifest.status = 'ready'; await save(); console.log(`Session ${id} ready. Open an access link from access.json.`); runCargoSeed('save'); break; }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (!closing) await new Promise((resolve) => { for (const child of children) child.once('exit', resolve); process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
   } finally { await cleanup(); }

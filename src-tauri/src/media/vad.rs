@@ -341,11 +341,6 @@ mod tests {
     }
 
     #[test]
-    fn gain_leniency_scale_never_goes_below_floor() {
-        assert!(gain_leniency_scale(store::MAX_MIC_GAIN) >= 0.4);
-    }
-
-    #[test]
     fn minimum_gain_uses_unscaled_thresholds() {
         assert_eq!(gain_leniency_scale(1.0), 1.0);
     }

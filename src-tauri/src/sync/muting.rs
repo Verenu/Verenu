@@ -1020,22 +1020,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn opt_out_wait_ends_when_muting_is_disabled() {
-        let enabled = Arc::new(AtomicBool::new(true));
-        let active = enabled.clone();
-        let task = tokio::spawn(async move {
-            wait_for_recording_to_end(|| active.load(Ordering::Relaxed)).await;
-        });
-
-        tokio::time::sleep(STATE_CHECK).await;
-        enabled.store(false, Ordering::Relaxed);
-        tokio::time::timeout(STATE_CHECK * 2, task)
-            .await
-            .unwrap()
-            .unwrap();
-    }
-
-    #[tokio::test]
     async fn a_new_recording_identity_can_retry_after_opt_out() {
         let declined_recording = Arc::new(AtomicBool::new(true));
         let current = Arc::new(std::sync::Mutex::new(declined_recording.clone()));

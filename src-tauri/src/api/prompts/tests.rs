@@ -430,6 +430,14 @@ fn strong_cleanup_budget_accounts_for_long_technical_text() {
 }
 
 #[test]
+fn fusion_budget_follows_the_longer_transcript_up_to_a_cap() {
+    let long = "word ".repeat(400);
+    assert_eq!(fusion_max_output_tokens(&long, "word"), 1032);
+    assert_eq!(fusion_max_output_tokens("word", &long), 1032);
+    assert_eq!(fusion_max_output_tokens(&long.repeat(50), &long), 4096);
+}
+
+#[test]
 fn gemini_25_flash_lite_has_an_actual_zero_thinking_budget() {
     assert!(gemini_generation_reasoning_supported(
         "gemini-2.5-flash-lite"
@@ -559,15 +567,6 @@ fn tone_placeholder_alone_does_not_satisfy_the_cleanup_intensity_contract() {
 #[test]
 fn retry_template_is_the_same_small_contract() {
     assert_eq!(default_cleanup_template(), hardened_retry_template());
-}
-
-#[test]
-fn collapse_blank_lines_handles_crlf() {
-    let input = "line one\r\n\r\nline two\r\n\r\n\r\nline three";
-    assert_eq!(
-        collapse_blank_lines(input),
-        "line one\n\nline two\n\nline three"
-    );
 }
 
 #[test]

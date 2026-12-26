@@ -20,6 +20,13 @@ test('backend identity comparison names stale source fields without exposing wor
   assert.equal(JSON.stringify(mismatch).includes('D:\\a\\'), false);
 });
 
+test('a binary compiled from other Rust sources is stale even when the launcher fingerprint matches', () => {
+  const runner = { commit: 'c', fingerprint: 'a'.repeat(64), buildFingerprint: 'b'.repeat(64), worktree: '/w' };
+  assert.equal(sessionIdentityMismatch(runner, { ...runner }), null);
+  assert.deepEqual(sessionIdentityMismatch(runner, { ...runner, buildFingerprint: 'c'.repeat(64) }).fields, ['buildFingerprint']);
+  assert.deepEqual(sessionIdentityMismatch(runner, { ...runner, buildFingerprint: undefined }).fields, ['buildFingerprint']);
+});
+
 test('panic location includes only allowlisted sources and numeric lines', () => {
   const packages = cargoPackageNames('[[package]]\r\nname = "tauri"\r\nversion = "2.8.0"\r\n');
   assert.deepEqual(classifyPanicLocation("thread 'main' (1) panicked at C:\\private\\tauri-2.8.0\\src\\lib.rs:135:9:\nprivate panic", packages), { source: 'tauri', line: 135 });

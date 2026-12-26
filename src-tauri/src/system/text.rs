@@ -181,6 +181,12 @@ pub fn strip_filler_hesitations(text: &str) -> String {
         if !is_you || !matches!(&tokens[index + 1], FillerTok::Other(_)) || !is_know {
             continue;
         }
+        // Without a comma before it, "you know" can be the verb: "I'll let you know."
+        let set_off = index > 0
+            && matches!(&tokens[index - 1], FillerTok::Other(separator) if separator.contains(','));
+        if !set_off {
+            continue;
+        }
         let after_know = index + 3;
         let next_word = match tokens.get(after_know) {
             None => Some(""),
@@ -267,7 +273,11 @@ pub fn collapse_degenerate_word_runs(text: &str) -> String {
                 FillerTok::Word(w) => w.to_lowercase(),
                 FillerTok::Other(_) => unreachable!("word_positions only indexes Word tokens"),
             };
-            if next_word != first_word {
+            // A number between repeats makes a list ("step 1, step 2"), not a stuck word.
+            let numbered = tokens[word_positions[run_end - 1]..word_positions[run_end]]
+                .iter()
+                .any(|t| matches!(t, FillerTok::Other(s) if s.chars().any(char::is_numeric)));
+            if next_word != first_word || numbered {
                 break;
             }
             run_end += 1;
@@ -479,12 +489,29 @@ mod tests {
     #[test]
     fn strips_you_know_only_as_a_clear_discourse_filler() {
         assert_eq!(
-            strip_filler_hesitations("There will be traffic you know"),
+            strip_filler_hesitations("There will be traffic, you know"),
             "There will be traffic"
         );
         assert_eq!(
-            strip_filler_hesitations("There will be traffic you know, because it is raining"),
+            strip_filler_hesitations("There will be traffic, you know, because it is raining"),
             "There will be traffic, because it is raining"
+        );
+    }
+
+    #[test]
+    fn preserves_you_know_when_it_belongs_to_the_sentence() {
+        for text in [
+            "I'll let you know.",
+            "I'll let you know. Then we can go.",
+            "I'll let you know, but not today.",
+            "Do you know",
+            "It is later than you know because the clock stopped.",
+        ] {
+            assert_eq!(strip_filler_hesitations(text), text);
+        }
+        assert_eq!(
+            strip_filler_hesitations("Um, I'll let you know."),
+            "I'll let you know."
         );
     }
 
@@ -564,6 +591,17 @@ mod tests {
             collapse_degenerate_word_runs("that is so weird stop stop stop stop stop stop stop"),
             "that is so weird stop"
         );
+    }
+
+    #[test]
+    fn keeps_numbered_lists_that_repeat_the_same_word() {
+        for text in [
+            "step 1, step 2, step 3, step 4, step 5, step 6",
+            "1 apple 2 apple 3 apple 4 apple 5 apple 6 apple",
+            "Step 1\nStep 2\nStep 3\nStep 4\nStep 5\nStep 6",
+        ] {
+            assert_eq!(collapse_degenerate_word_runs(text), text);
+        }
     }
 
     #[test]

@@ -169,6 +169,11 @@ pub async fn cleanup_with_alternate_and_evidence(
         };
         match provider.cleanup_adapter() {
             CleanupAdapter::AppleIntelligence => {
+                super::cleanup_capture::request(|| serde_json::json!({
+                    "instructions": prompt,
+                    "input": format_transcript_input(text, alternate_transcript),
+                    "max_tokens": max_output_tokens,
+                }));
                 super::apple_intelligence::cleanup(
                     model,
                     &prompt,
@@ -358,8 +363,10 @@ async fn openai_compat(
     let request = if let Some(overrides) = overrides {
         let mut body = serde_json::to_value(&request_body)?;
         merge_overrides(&mut body, Some(overrides));
+        super::cleanup_capture::request(|| body.clone());
         request.json(&body)
     } else {
+        super::cleanup_capture::request(|| serde_json::json!(request_body));
         request.json(&request_body)
     };
 
@@ -596,6 +603,7 @@ async fn anthropic_cleanup(
         }
     }
     merge_overrides(&mut body, overrides);
+    super::cleanup_capture::request(|| body.clone());
     log::debug!(
         "cleanup: anthropic request gen={} provider={} model={} input_chars={}",
         gen,
@@ -753,6 +761,8 @@ async fn google_cleanup(
         max_output_tokens,
         alternate_transcript,
     );
+
+    super::cleanup_capture::request(|| serde_json::json!(req));
 
     super::validate_model_for_url(model)?;
     let url =

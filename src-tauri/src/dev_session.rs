@@ -136,6 +136,8 @@ fn sanitize_settings(settings: &mut Value) -> anyhow::Result<()> {
     }
     settings.insert(store::SYNC_ENABLED.into(), json!(false));
     settings.insert(store::ANALYTICS_ENABLED.into(), json!(false));
+    settings.insert(store::DICTATION_ARCHIVE_ENABLED.into(), json!(false));
+    settings.insert(store::DICTATION_ARCHIVE_AUDIO_ENABLED.into(), json!(false));
     settings.insert(store::AUTO_LEARN_ENABLED.into(), json!(false));
     settings.insert(store::PAUSE_MEDIA_DURING_DICTATION.into(), json!(false));
     settings.insert(store::SOUND_EFFECTS_VOLUME.into(), json!(0.0));
@@ -391,7 +393,11 @@ async fn session(State(bridge): State<Bridge>) -> ApiResult {
         "id": std::env::var("VERENU_DEV_SESSION_ID").unwrap_or_default(),
         "branch": std::env::var("VERENU_DEV_BRANCH").unwrap_or_default(),
         "commit": std::env::var("VERENU_DEV_COMMIT").unwrap_or_default(),
-        "fingerprint": env!("VERENU_BUILD_FINGERPRINT"),
+        // The launcher fingerprints the whole checkout when it starts this worker.
+        // The compiled value covers only Rust inputs, so frontend edits do not
+        // recompile the crate but a stale binary is still detectable.
+        "fingerprint": std::env::var("VERENU_DEV_SOURCE_FINGERPRINT").unwrap_or_default(),
+        "buildFingerprint": env!("VERENU_BUILD_FINGERPRINT"),
         "worktree": std::env::var("VERENU_DEV_WORKTREE").unwrap_or_default(),
         "transport": "rust-live",
         "platform": std::env::consts::OS,
@@ -451,6 +457,9 @@ fn allowed(command: &str) -> bool {
             | "get_recent"
             | "get_dictation_log"
             | "delete_history_entry"
+            | "get_dictation_archive_status"
+            | "import_history_to_dictation_archive"
+            | "delete_dictation_archive"
             | "get_history_apps"
             | "get_stats"
             | "get_insights"

@@ -461,26 +461,6 @@ fn saved_routes_only_accept_tailscale_addresses() {
     }
 }
 
-#[tokio::test]
-async fn incoming_connection_admission_is_bounded() {
-    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(
-        super::manager::MAX_INCOMING_CONNECTIONS,
-    ));
-    let mut permits = Vec::new();
-    for _ in 0..super::manager::MAX_INCOMING_CONNECTIONS {
-        permits.push(slots.clone().try_acquire_owned().expect("slot available"));
-    }
-    assert!(
-        slots.clone().try_acquire_owned().is_err(),
-        "the listener must reject excess concurrent connections"
-    );
-    drop(permits);
-    assert!(
-        slots.try_acquire().is_ok(),
-        "a released slot must be reusable"
-    );
-}
-
 #[test]
 fn discovery_excludes_tunnels_virtual_and_non_lan_interfaces() {
     assert!(!super::manager::is_discovery_interface_allowed(

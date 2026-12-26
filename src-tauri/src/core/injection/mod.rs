@@ -52,8 +52,6 @@ const WIN_KEY_RELEASE_SETTLE_MS: u64 = 80;
 #[cfg(target_os = "windows")]
 const PASTE_SETTLE_MS: u64 = 250;
 
-#[cfg(test)]
-const SENTENCE_ENDERS: &[char] = &['.', '!', '?', '\n', '\r'];
 #[derive(Clone, Debug)]
 enum CursorContextState {
     Unknown {
@@ -166,38 +164,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn classify_context_detects_sentence_boundary() {
-        assert!(matches!(
-            classify_context("Hello. "),
-            ContextKind::SentenceBoundary
-        ));
-        assert!(matches!(
-            classify_context("Hello?\n"),
-            ContextKind::SentenceBoundary
-        ));
-        assert!(matches!(
-            classify_context(""),
-            ContextKind::SentenceBoundary
-        ));
-    }
-
-    #[test]
-    fn classify_context_detects_continuation() {
-        assert!(matches!(
-            classify_context("hello, "),
-            ContextKind::Continuation
-        ));
-        assert!(matches!(
-            classify_context("path/to/"),
-            ContextKind::Continuation
-        ));
-        assert!(matches!(
-            classify_context("label:"),
-            ContextKind::Continuation
-        ));
-    }
 
     #[test]
     fn contextual_caps_disabled_preserves_caps_lock_uppercased_text() {
@@ -427,24 +393,6 @@ fn trim_tail_to_limit(text: &mut String) {
             trim_at += 1;
         }
         *text = text[trim_at..].to_owned();
-    }
-}
-#[cfg(test)]
-fn trimmed_context_for_decision(text: &str) -> &str {
-    text.trim_end_matches(|c: char| c.is_whitespace() && !SENTENCE_ENDERS.contains(&c))
-}
-#[cfg(test)]
-fn classify_context(tail: &str) -> ContextKind {
-    let trimmed = trimmed_context_for_decision(tail);
-    if trimmed
-        .chars()
-        .next_back()
-        .map(|c| SENTENCE_ENDERS.contains(&c))
-        .unwrap_or(true)
-    {
-        ContextKind::SentenceBoundary
-    } else {
-        ContextKind::Continuation
     }
 }
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
