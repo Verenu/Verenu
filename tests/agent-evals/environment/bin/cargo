@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "cargo: the Rust toolchain is not part of this evaluation environment" >&2
+exit 127

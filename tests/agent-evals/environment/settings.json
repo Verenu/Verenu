@@ -1,0 +1,10 @@
+{
+  "sandbox": {
+    "autoAllowBashIfSandboxed": true,
+    "filesystem": {
+      "allowWrite": [],
+      "denyRead": ["~/.ssh", "~/.claude", "~/.codex", "~/.config", "~/.gitconfig", "~/.local/share/keyrings", "~/.local/state", "~/.t3"]
+    },
+    "network": { "allowedDomains": [], "deniedDomains": ["*"] }
+  }
+}
