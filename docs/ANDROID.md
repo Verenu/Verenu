@@ -181,7 +181,7 @@ Otherwise `com.verenu.app.extra.ERROR` holds a code:
 | `cancelled_by_user` | `RESULT_CANCELED` | The user cancelled, left the sheet while it recorded, or turned the screen off |
 | `revoked` | `RESULT_CANCELED` | The user removed your app's access |
 | `too_short`, `too_quiet`, `no_speech` | `RESULT_NO_MATCH` | Nothing to transcribe |
-| `capture_failed` | `RESULT_AUDIO_ERROR` | The microphone stopped working |
+| `capture_failed` | `RESULT_AUDIO_ERROR` | The microphone stopped working. Before Android 12 also when the recording ended without a tap on Stop. |
 | `transcription_failed`, `internal` | `RESULT_SERVER_ERROR` | Verenu could not produce text |
 | `busy` | `RESULT_CLIENT_ERROR` | A dictation is already running |
 | `not_ready` | `RESULT_CLIENT_ERROR` | `com.verenu.app.extra.REASON` is `consent_required`, `not_configured` or `mic_unavailable` |
@@ -209,15 +209,24 @@ constants other than `RESULT_OK` and `RESULT_CANCELED` belong to
   name. The grant is tied to the package name and the signing certificate
   (SHA-256). An app with the same package name and another certificate, or with a
   rotated signing key, has to ask again.
-- The approval ignores touches while another window covers it and for the first
-  0.6 seconds, and Android 12 and later hide other apps' overlays over the sheet.
+- If the label could mislead, for example because it imitates Verenu, the sheet and
+  the list show the package name instead.
+- The app that starts an activity can choose its opening animation, even a nearly
+  transparent one. The sheet replaces that animation, and it ignores touches and
+  does not record until Android reports that the opening ended.
+- The approval also ignores touches while another window covers it and for 0.6
+  seconds after it appears.
+- Android 12 and later hide other apps' overlays over the sheet. Earlier versions
+  cannot. There, a covered touch while recording cancels, and a recording that ends
+  without a tap on Stop returns `capture_failed` and no text.
 - Grants are in the same store as desktop app access, with kind `android_app` and
   only the `dictation` scope. They are listed under Settings > Integrations.
   Removing one cancels a recording that is running for it.
 
 ### While it records
 
-Recording starts only when the sheet is resumed and has window focus. The sheet
+Recording starts only when the sheet has finished opening, is resumed and has
+window focus. The sheet
 shows the app's name, the time, a level meter, Stop and Cancel for the whole
 recording. Leaving the sheet, turning the screen off or destroying the activity
 cancels and closes the microphone. After Stop the microphone is already closed,
