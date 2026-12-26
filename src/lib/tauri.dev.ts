@@ -707,6 +707,11 @@ function devConsentState(next?: DevConsentStatus) {
   };
 }
 
+/** Opt-in state for screenshots and tests: `verenu:dev-<name>` in localStorage replaces a mock response. */
+function devPreview<T>(name: string): T | null {
+  try { return JSON.parse(localStorage.getItem(`verenu:dev-${name}`) ?? 'null') as T | null; } catch { return null; }
+}
+
 export async function devInvoke<T>(command: string, args?: CommandArgs): Promise<T> {
   switch (command) {
     case 'get_consent_state':
@@ -2011,7 +2016,9 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return undefined as T;
     case 'download_logs':
       return 'browser-dev://verenu-logs.txt' as T;
-    case 'sync_get_status':
+    case 'sync_get_status': {
+      const preview = devPreview<T>('sync-status');
+      if (preview) return preview;
       return {
         this_device: { uuid: 'dev-device', name: 'This browser' },
         listener_active: false,
@@ -2020,6 +2027,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         peers: [],
         last_error_hint: 'Sync runs in the desktop app only.',
       } as T;
+    }
     case 'sync_set_device_name':
       return undefined as T;
     case 'sync_cancel_pairing':
