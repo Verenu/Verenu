@@ -4,8 +4,7 @@ use tauri::{AppHandle, Emitter};
 
 #[cfg(windows)]
 use crate::core::context_probe::{
-    describe_selection_state, stable_metadata_hash, ContextProbeSource,
-    InjectionContextProbe, SelectionState,
+    describe_selection_state, stable_metadata_hash, ContextProbeSource, InjectionContextProbe,
 };
 #[cfg(not(windows))]
 use crate::core::context_probe::{ContextProbeSource, InjectionContextProbe};

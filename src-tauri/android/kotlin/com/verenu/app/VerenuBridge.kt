@@ -270,7 +270,7 @@ class VerenuBridge(appContext: Context) {
                 .put("right", caret.right)
                 .put("selected", caret.selected)
                 .put("leftReliable", caret.leftReliable)
-                .put("rightReliable", caret.rightReliable)
+                .put("rightReliable", caret.rightReliable),
             timeoutMs = timeoutMs.coerceIn(1, 500),
         )?.optString("text", "")?.takeIf { it.isNotEmpty() }
 

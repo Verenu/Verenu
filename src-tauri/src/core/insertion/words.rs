@@ -304,6 +304,20 @@ pub fn lower_in_sentence(h: &Head, a: &Around) -> bool {
     if has("nice", &low) && has("in to from near via", &a.prev) || low == "go" && a.prev == "in" {
         return false;
     }
+    // "Press" + "Enter to continue."
+    if has("press pressed pressing hit", &a.prev)
+        && has(
+            "enter escape esc tab delete backspace return shift control command option",
+            &low,
+        )
+        || has("hold holding", &a.prev) && has("shift control command option", &low)
+    {
+        return !(next.is_empty()
+            || has(
+                "to and or twice again once on in when while until key",
+                next,
+            ));
+    }
     if low == "the"
         && next_cap
         && has_any(
@@ -463,8 +477,8 @@ pub fn lower_in_sentence(h: &Head, a: &Around) -> bool {
             return false;
         }
     }
-    if has("fourth battle department ministry republic church university bank statue gulf bay isle duke duchess house museum city game lord call knights guardians pirates", &low) && next == "of" && h.rest[1..].split(' ').nth(1).is_some_and(|x| x.starts_with(upper)) { return false; }
-    true
+    // "Battle of Hastings", "University of Kent"
+    !(has("fourth battle department ministry republic church university bank statue gulf bay isle duke duchess house museum city game lord call knights guardians pirates", &low) && next == "of" && h.rest[1..].split(' ').nth(1).is_some_and(|x| x.starts_with(upper)))
 }
 fn sentence(t: &str) -> &str {
     t.trim_end_matches(['.', '!', '?', ' '])
@@ -647,6 +661,9 @@ fn bare_name(w: &str, possessive: bool, next: &str, next_cap: bool, h: &Head, a:
     }
     if p == "to" {
         // "started to" + "March." is a verb, "from January to" + "March." a month.
+        if w == "turkey" && before_last_word(a.left) == "going" {
+            return true;
+        }
         if has("want wants wanted need needs needed going started start have has had able began begin ready try tried trying how supposed used like", &before_last_word(a.left)) {
             return false;
         }

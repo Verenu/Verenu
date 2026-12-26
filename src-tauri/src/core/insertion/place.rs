@@ -910,18 +910,14 @@ fn gap(before: &str, after: &str, sc: &Scene, ours: bool) -> bool {
         return false;
     }
     let saint = after.starts_with("St.") && after[3..].trim_start().starts_with(char::is_uppercase);
-    if a.is_ascii_digit()
+    !(a.is_ascii_digit()
         && !saint
         && has(
             "st nd rd th x",
             &first_token(after)
                 .trim_end_matches(['.', ','])
                 .to_lowercase(),
-        )
-    {
-        return false;
-    }
-    true
+        ))
 }
 /// "12 people are coming", not "5 degrees" or "20".
 fn counts_things(after: &str) -> bool {

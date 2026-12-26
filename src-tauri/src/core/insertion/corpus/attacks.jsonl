@@ -8136,3 +8136,11 @@
 {"id":"greet-5","cat":"greeting_word","lang":"auto","app":"text","steps":[{"at":["I said hello",""]},{"say":"People","want":[" people"]}]}
 {"id":"greet-6","cat":"greeting_word","lang":"auto","app":"text","steps":[{"at":["Hey",""]},{"say":"Folks","want":[" folks"]}]}
 {"id":"greet-7","cat":"greeting_word","lang":"auto","app":"text","steps":[{"at":["Hello",""]},{"say":"Again","want":[" again"]}]}
+{"id":"last-1","cat":"everyday","lang":"auto","app":"text","steps":[{"at":["We're going to",""]},{"say":"Turkey next summer.","want":[" Turkey next summer."]}]}
+{"id":"last-2","cat":"everyday","lang":"auto","app":"text","steps":[{"at":["Press",""]},{"say":"Enter to continue.","want":[" Enter to continue."]}]}
+{"id":"last-3","cat":"everyday","lang":"auto","app":"text","steps":[{"at":["Hit",""]},{"say":"Escape to exit.","want":[" Escape to exit."]}]}
+{"id":"last-4","cat":"everyday","lang":"auto","app":"text","steps":[{"at":["Hold",""]},{"say":"Shift and click.","want":[" Shift and click."]}]}
+{"id":"last-5","cat":"everyday","lang":"auto","app":"text","steps":[{"at":["Hold",""]},{"say":"Space for me.","want":[" space for me."]}]}
+{"id":"last-6","cat":"everyday","lang":"auto","app":"text","steps":[{"at":["Press",""]},{"say":"Control the narrative.","want":[" control the narrative."]}]}
+{"id":"last-7","cat":"everyday","lang":"auto","app":"text","steps":[{"at":["I'd like to",""]},{"say":"Return the shoes.","want":[" return the shoes."]}]}
+{"id":"last-8","cat":"everyday","lang":"auto","app":"text","steps":[{"at":["We're going to",""]},{"say":"March on Sunday.","want":[" march on Sunday."]}]}
