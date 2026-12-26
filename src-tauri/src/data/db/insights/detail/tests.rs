@@ -245,7 +245,7 @@ fn records_survive_pruning_and_ignore_tiny_fast_dictations() {
 }
 
 #[test]
-fn fillers_count_drawn_out_sounds_pairs_and_only_what_cleanup_removed() {
+fn fillers_count_drawn_out_sounds_and_only_what_cleanup_removed() {
     let db = test_db();
     say(
         &db,
@@ -274,10 +274,10 @@ fn fillers_count_drawn_out_sounds_pairs_and_only_what_cleanup_removed() {
     };
     assert_eq!(find("um"), Some((3, 2)), "one was kept");
     assert_eq!(find("uh"), Some((1, 1)));
-    assert_eq!(find("i mean"), Some((1, 1)));
-    assert_eq!(find("you know"), Some((1, 1)));
-    assert_eq!(find("like"), None, "an ordinary word is not a filler");
-    assert_eq!((fillers.said, fillers.removed), (6, 5));
+    for words in ["like", "you know", "i mean"] {
+        assert_eq!(find(words), None, "{words} can carry meaning");
+    }
+    assert_eq!((fillers.said, fillers.removed), (4, 3));
 }
 
 #[test]

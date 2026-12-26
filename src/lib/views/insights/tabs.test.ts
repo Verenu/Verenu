@@ -146,10 +146,10 @@ describe('results kept between visits', () => {
   });
 
   it('forgets every result once history was deleted, and tells an open page', () => {
-    const before = historyChanges.count;
+    const before = { ...historyChanges };
     rememberInsights(30, null, payload({ range_days: 30 }));
     forgetInsights();
     expect(cachedInsights(30, null)).toBeNull();
-    expect(historyChanges.count).toBe(before + 1);
+    expect(historyChanges).toEqual({ count: before.count + 1, deletions: before.deletions + 1 });
   });
 });

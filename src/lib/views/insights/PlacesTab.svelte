@@ -82,7 +82,7 @@
   </section>
 {:else}
   <div>
-    <EmptyState icon="apps" title="No apps or sites to show" description={missing > places.unknown ? 'The dictations from this period are no longer in your history, and the app they went to was deleted with them.' : 'Verenu could not tell which app these dictations went to.'} />
+    <EmptyState icon="apps" title="No apps or sites to show" description={missing > 0 && places.unknown > 0 ? `Not counted: ${uncounted}.` : missing > 0 ? 'The dictations from this period are no longer in your history, and the app they went to was deleted with them.' : 'Verenu could not tell which app these dictations went to.'} />
   </div>
 {/if}
 

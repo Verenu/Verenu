@@ -62,19 +62,22 @@
   async function load(opts?: { silent?: boolean }) {
     const token = ++fetchToken;
     const { range, contextId } = session;
+    const history = historyChanges.count;
+    // A read from before history changed may still hold deleted words. The change starts a new one.
+    const outdated = () => !mounted || token !== fetchToken || history !== historyChanges.count;
     if (!opts?.silent) {
       status = 'loading';
       error = '';
     }
     try {
       const payload = await invoke<InsightsPayload>('get_insights', { days: range, contextId });
-      if (!mounted || token !== fetchToken) return;
+      if (outdated()) return;
       data = { ...EMPTY_INSIGHTS, ...payload };
       rememberInsights(range, contextId, data);
       status = 'loaded';
       error = '';
     } catch (err) {
-      if (!mounted || token !== fetchToken) return;
+      if (outdated()) return;
       console.error('IPC get_insights failed:', err);
       if (opts?.silent && data) {
         status = 'loaded';
@@ -147,10 +150,12 @@
   }
 
   watchHistoryChanges();
-  let seenChanges = historyChanges.count;
+  let seen = { ...historyChanges };
   $effect(() => {
-    if (historyChanges.count === seenChanges) return;
-    seenChanges = historyChanges.count;
+    const now = { ...historyChanges };
+    if (now.count === seen.count) return;
+    if (now.deletions !== seen.deletions) data = null;
+    seen = now;
     untrack(() => void load({ silent: data !== null }));
   });
 

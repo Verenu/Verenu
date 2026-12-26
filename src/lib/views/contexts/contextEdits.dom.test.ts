@@ -41,6 +41,23 @@ describe('instructions', () => {
     expect(saves()).toEqual([]);
   });
 
+  it('keeps what was typed when the save fails, and tries again', async () => {
+    const { box } = await open();
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command: string, args: { updated: Context }) => {
+      if (command === 'save_context_if_unchanged') throw new Error('Storage is full');
+      return command === 'get_contexts' ? contextsStore.contexts : answer(command, args);
+    });
+    await fireEvent.input(box, { target: { value: 'Short sentences.' } });
+    await fireEvent.blur(box);
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(box.value).toBe('Short sentences.');
+    invoke.mockImplementation(answer);
+    await fireEvent.blur(box);
+    await waitFor(() => expect(contextsStore.contexts[0]?.custom_instructions).toBe('Short sentences.'));
+  });
+
   it('saves what was typed to its own group, even when another one is already open', async () => {
     const { view, box } = await open();
     await fireEvent.input(box, { target: { value: 'Short sentences.' } });

@@ -16,7 +16,7 @@ import { customProviderStore } from '../customProviders.svelte';
 import { appleIntelligence, refreshAppleIntelligence } from '../appleIntelligence.svelte';
 import { APPLE_CLEANUP_MODEL, appleCleanupReadiness } from './appleCleanup';
 import { credentialStatusWithin } from './credentialStatus';
-import { parseSetupProgress, resumeScene, SCENES, SETUP_PROGRESS_VERSION, type Scene } from './setupProgress';
+import { parseSetupProgress, resumeScene, SCENES, SETUP_PROGRESS_VERSION, type Scene, type SetupProgress } from './setupProgress';
 import { SETUP_APPEARANCE_MODE, setupDefaultModels } from './setupData';
 import { nextDownload, speechPlan, systemLanguage, type SpeechPlan } from './speechPlan';
 import { planSpeechUpgrade } from './speechUpgrade.svelte';
@@ -215,9 +215,10 @@ export class SetupFlow {
       // Once their words have appeared, coming back should not ask for the same test again.
       const tested = this.scene === 'try' && this.firstWords !== '';
       const reached: Scene = tested ? (this.asksPermission ? 'typing' : 'done') : this.scene;
-      const progress = { version: SETUP_PROGRESS_VERSION, step: SCENES.indexOf(reached) };
-      const provider = (this.engine === 'key' ? this.keyProvider : 'local') as ProviderId;
-      if (this.loaded && !this.keepSavedProgress) void saveSetting('setup_progress', this.engine ? { ...progress, provider } : progress).catch(() => {});
+      const progress: SetupProgress = { version: SETUP_PROGRESS_VERSION, step: SCENES.indexOf(reached) };
+      if (this.engine) progress.provider = this.engine === 'key' ? this.keyProvider : 'local';
+      if (this.engine === 'device' && this.downloading) progress.downloading = true;
+      if (this.loaded && !this.keepSavedProgress) void saveSetting('setup_progress', progress).catch(() => {});
     });
 
     $effect(() => {
@@ -256,8 +257,7 @@ export class SetupFlow {
         this.engine = saved.provider === 'local' ? 'device' : 'key';
         if (this.engine === 'key') this.keyProvider = saved.provider as KeyProvider;
       }
-      // The longer setup had other downloads, so the ones here still have to be agreed to.
-      this.downloading = this.engine === 'device' && !!saved && !saved.older && saved.step > SCENES.indexOf('engine');
+      this.downloading = this.engine === 'device' && saved?.downloading === true;
       this.scene = resumeScene(saved?.step ?? 0, { asksPermission: this.asksPermission, engineReady: this.engineReady, downloading: this.downloading });
       this.keepSavedProgress = (!keysKnown || localKnown === null) && SCENES.indexOf(this.scene) < (saved?.step ?? 0);
     } catch (err) {

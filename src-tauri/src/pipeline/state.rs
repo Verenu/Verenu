@@ -549,8 +549,18 @@ pub(crate) fn take_reserved_recording(
         .flatten()
 }
 
-pub(crate) fn is_reserved_recording(state: &SharedState, reservation: u64) -> bool {
-    lock_state(state).is_ok_and(|st| st.reservation == reservation)
+/// Identifies the recording that `reserve_starting` named, for `run_pipeline_for_ended_capture`.
+pub(crate) fn reserved_capture(state: &SharedState, reservation: u64) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+    let st = lock_state(state).ok()?;
+    match &st.lifecycle {
+        DictationLifecycle::Recording { session, .. } if st.reservation == reservation => Some(session.ended_early.clone()),
+        _ => None,
+    }
+}
+
+/// Cancels only the start that `reserve_starting` named.
+pub(crate) fn cancel_reserved_start(state: &SharedState, reservation: u64) -> bool {
+    cancel_starting_reservation_with(state, Some(reservation), crate::media::sound::coordinated_unmute)
 }
 
 fn take_recording_with_prepend(
@@ -967,6 +977,7 @@ mod tests {
             lifecycle: DictationLifecycle::Idle,
             analytics_run_id: None,
             target: WindowTarget::default(),
+            #[cfg(not(target_os = "android"))]
             pill_placement: None,
             pill_placement_stale: false,
             recording_context: None,
@@ -1423,9 +1434,12 @@ mod tests {
             prepend_audio: None,
         };
         assert!(take_reserved_recording(&state, old).is_none());
-        assert!(!is_reserved_recording(&state, old));
+        assert!(reserved_capture(&state, old).is_none());
+        assert!(!cancel_reserved_start(&state, old));
         assert!(lock_state(&state).unwrap().lifecycle.is_recording());
+        let capture = reserved_capture(&state, current).expect("current capture");
         assert!(take_reserved_recording(&state, current).is_some());
+        assert!(take_recording_for_stopping(&state, Some(&capture)).is_none(), "already taken");
     }
 
     #[test]

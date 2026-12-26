@@ -378,17 +378,9 @@ fn query_vocabulary(
     })
 }
 
-/// Sounds and asides that carry no meaning on their own. Words such as "like" or "so" are left out,
-/// because a changed one is as often an edit as a removed filler. Pairs are matched as neighbors.
-const FILLERS: &[(&str, &str)] = &[
-    ("um", ""),
-    ("uh", ""),
-    ("er", ""),
-    ("hmm", ""),
-    ("ah", ""),
-    ("you", "know"),
-    ("i", "mean"),
-];
+/// Sounds that never carry meaning. Words such as "like" and "you know" can, so a missing one is as
+/// often an edit as a removed filler.
+const FILLERS: &[&str] = &["um", "uh", "er", "hmm", "ah"];
 
 /// Drawn-out spellings of the same sound: "ummm" is "um".
 fn squash_filler(word: &str) -> &str {
@@ -409,8 +401,6 @@ fn squash_filler(word: &str) -> &str {
 
 fn count_fillers(text: &str, word: &mut String, counts: &mut [i64; FILLERS.len()]) {
     counts.fill(0);
-    // The filler whose first word was just read and whose second word is still to come.
-    let mut open: Option<usize> = None;
     for token in text.split_whitespace() {
         word.clear();
         word.extend(
@@ -419,25 +409,12 @@ fn count_fillers(text: &str, word: &mut String, counts: &mut [i64; FILLERS.len()
                 .filter(|c| c.is_alphanumeric())
                 .flat_map(char::to_lowercase),
         );
-        if word.is_empty() {
-            continue;
-        }
-        if let Some(i) = open.take() {
-            if FILLERS[i].1 == word.as_str() {
-                counts[i] += 1;
-                continue;
-            }
-        }
-        if word.len() > 12 {
+        if word.is_empty() || word.len() > 12 {
             continue;
         }
         let squashed = squash_filler(word);
-        if let Some(i) = FILLERS.iter().position(|(first, _)| *first == squashed) {
-            if FILLERS[i].1.is_empty() {
-                counts[i] += 1;
-            } else {
-                open = Some(i);
-            }
+        if let Some(i) = FILLERS.iter().position(|filler| *filler == squashed) {
+            counts[i] += 1;
         }
     }
 }
@@ -483,12 +460,8 @@ fn query_fillers(db: &Db, range: &DateRange, context_id: Option<i64>) -> Result<
         .iter()
         .enumerate()
         .filter(|(i, _)| removed[*i] > 0)
-        .map(|(i, (first, second))| InsightsFiller {
-            word: if second.is_empty() {
-                first.to_string()
-            } else {
-                format!("{first} {second}")
-            },
+        .map(|(i, filler)| InsightsFiller {
+            word: filler.to_string(),
             said: said[i],
             removed: removed[i],
         })

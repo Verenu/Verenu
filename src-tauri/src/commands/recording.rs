@@ -176,7 +176,14 @@ pub async fn stop_setup_try_recording(
     state: tauri::State<'_, SharedState>,
     recording: Option<u64>,
 ) -> Result<(), String> {
-    if recording.is_some_and(|recording| !pipeline::is_reserved_recording(state.inner(), recording)) {
+    if let Some(recording) = recording {
+        if pipeline::cancel_reserved_start(state.inner(), recording) {
+            pipeline::hide_pill(&app);
+        } else if let Some(capture) = pipeline::reserved_capture(state.inner(), recording) {
+            crate::core::hotkey::set_handless_active(false);
+            // Matched again when the recording is taken, so a newer one is never stopped instead.
+            tauri::async_runtime::spawn(pipeline::run_pipeline_for_ended_capture(app, state.inner().clone(), true, capture));
+        }
         return Ok(());
     }
     if pipeline::cancel_starting_reservation(state.inner()) {
@@ -192,16 +199,26 @@ pub async fn stop_setup_try_recording(
 }
 
 /// Throws away the setup recording that `start_setup_try_recording` named. A late call never
-/// touches a recording that started after it.
+/// touches a recording that started after it. Without a number, it is one the native shortcut started.
 #[tauri::command]
 pub async fn discard_setup_try_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
-    recording: u64,
+    recording: Option<u64>,
 ) -> Result<(), String> {
-    if let Some((session, exclusive_mic_session_id, _, _)) = pipeline::take_reserved_recording(state.inner(), recording) {
+    let taken = match recording {
+        Some(recording) => pipeline::take_reserved_recording(state.inner(), recording),
+        None => pipeline::take_recording_for_cancel(state.inner()),
+    };
+    if let Some((session, exclusive_mic_session_id, _, _)) = taken {
         crate::core::hotkey::set_handless_active(false);
         pipeline::discard_recording(&app, state.inner(), session, exclusive_mic_session_id).await;
+        // The native shortcut also keeps a copy for recovery after a crash.
+        if recording.is_none() && lock_state(&state)?.lifecycle.is_idle() {
+            pipeline::failover::abandon_live();
+        }
+    } else if recording.is_none() {
+        pipeline::hide_pill(&app);
     }
     Ok(())
 }

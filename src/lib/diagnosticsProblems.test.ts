@@ -93,13 +93,8 @@ describe('problems and verdict', () => {
       recent_pipelines: [failed('a', 30_000), good('b', 5_000)],
       latest_failures: [event(28_900, 'pipeline: transcription failed gen=1 error=request timed out')],
     }));
-    expect(view.problems[0]).toMatchObject({ current: false, fixed: true });
+    expect(view.problems[0].current).toBe(false);
     expect(view.verdict).toMatchObject({ tone: 'ok', title: 'Everything is working' });
-  });
-
-  it('does not call an old failure fixed when nothing has worked since', () => {
-    const view = read(snapshot({ latest_failures: [event(90_000_000, 'pipeline: transcription failed gen=1 error=request timed out')] }));
-    expect(view.problems[0]).toMatchObject({ current: false, fixed: false });
   });
 
   it('separates a failure elsewhere from dictation', () => {

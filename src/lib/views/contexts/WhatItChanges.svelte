@@ -74,6 +74,7 @@
     const next = sent.trim();
     const done = () => { if (typed === sent) typed = null; };
     if (next === (group.custom_instructions?.trim() ?? '')) return done();
+    // A save that failed keeps what was typed, and leaving the box tries again.
     void run(saveContextChanges(typedFor, { custom_instructions: next || null }).then(done));
   }
   onDestroy(flushInstructions);

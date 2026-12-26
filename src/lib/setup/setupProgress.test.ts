@@ -10,13 +10,15 @@ describe('parseSetupProgress', () => {
 
   it('drops an unknown provider but keeps the step', () => {
     expect(parseSetupProgress({ version: 2, step: 2, provider: 'mystery' }, providers)).toEqual({ step: 2 });
+    expect(parseSetupProgress({ version: 2, step: 4, provider: 'local', downloading: true }, providers)).toEqual({ step: 4, provider: 'local', downloading: true });
   });
 
   it.each([
     [0, 'groq', 'welcome'], [1, 'groq', 'engine'], [2, 'groq', 'engine'], [3, 'groq', 'key'], [3, 'local', 'engine'],
     [3, undefined, 'engine'], [4, 'groq', 'microphone'], [12, 'local', 'microphone'],
   ])('reads step %i with %s from the longer setup as %s', (step, provider, scene) => {
-    expect(parseSetupProgress({ step, provider }, providers)).toMatchObject({ step: SCENES.indexOf(scene as Scene), older: true });
+    expect(parseSetupProgress({ step, provider, downloading: true }, providers)?.downloading).toBeUndefined();
+    expect(parseSetupProgress({ step, provider }, providers)).toMatchObject({ step: SCENES.indexOf(scene as Scene) });
   });
 
   it.each([null, undefined, 3, 'x', {}, { step: -1 }, { step: 1.5 }, { step: '2' }])('rejects %j', (raw) => {

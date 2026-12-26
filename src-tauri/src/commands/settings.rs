@@ -483,6 +483,7 @@ fn is_setup_progress(value: &serde_json::Value) -> bool {
             .is_some_and(|step| step <= SETUP_PROGRESS_MAX_STEP),
         "provider" => value.as_str().is_some_and(|v| store::PROVIDERS.contains(&v)),
         "version" => value.as_u64() == Some(SETUP_PROGRESS_VERSION),
+        "downloading" => value.is_boolean(),
         _ => false,
     }) && map.contains_key("step")
 }
@@ -609,6 +610,7 @@ mod setting_key_tests {
             serde_json::json!({"step": 4, "provider": "groq"}),
             serde_json::json!({"step": 12, "provider": "local"}),
             serde_json::json!({"version": 2, "step": 3, "provider": "groq"}),
+            serde_json::json!({"version": 2, "step": 4, "provider": "local", "downloading": true}),
         ] {
             assert!(validate_setting(store::SETUP_PROGRESS, &valid).is_ok(), "{valid}");
         }
@@ -617,6 +619,7 @@ mod setting_key_tests {
             serde_json::json!({"provider": "groq"}),
             serde_json::json!({"step": 13}),
             serde_json::json!({"version": 3, "step": 1}),
+            serde_json::json!({"version": 2, "step": 1, "downloading": "yes"}),
             serde_json::json!({"step": -1}),
             serde_json::json!({"step": 1.5}),
             serde_json::json!({"step": 2, "provider": "nope"}),

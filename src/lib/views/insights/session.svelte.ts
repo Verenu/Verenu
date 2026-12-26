@@ -49,12 +49,18 @@ export function rememberInsights(range: InsightsRange, contextId: number | null,
 }
 
 /** Goes up when history changed under the remembered results, so an open page knows to read again. */
-export const historyChanges = $state({ count: 0 });
+export const historyChanges = $state({ count: 0, deletions: 0 });
 
-/** Deleted dictations must not come back from memory. */
-export function forgetInsights(): void {
+/** Dictations arrived from another device. What is on screen is only out of date. */
+export function refreshInsights(): void {
   results.clear();
   historyChanges.count += 1;
+}
+
+/** Deleted dictations must not stay in memory or on screen. */
+export function forgetInsights(): void {
+  refreshInsights();
+  historyChanges.deletions += 1;
 }
 
 let watched = false;
@@ -63,7 +69,7 @@ let watched = false;
 export function watchHistoryChanges(): void {
   if (watched) return;
   watched = true;
-  Promise.all([listen('verenu:history-pruned', forgetInsights), listenForSyncCompletion(forgetInsights)])
+  Promise.all([listen('verenu:history-pruned', forgetInsights), listenForSyncCompletion(refreshInsights)])
     .catch(() => { watched = false; });
 }
 

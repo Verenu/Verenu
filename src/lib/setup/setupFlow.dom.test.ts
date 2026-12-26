@@ -134,7 +134,7 @@ describe('on-device speech', () => {
   });
 
   it('continues the download for someone who quit halfway', async () => {
-    const { downloads } = backend({ settings: { setup_progress: { version: 2, step: 4, provider: 'local' } } });
+    const { downloads } = backend({ settings: { setup_progress: { version: 2, step: 4, provider: 'local', downloading: true } } });
     const { flow } = await start();
     expect(flow.scene).toBe('try');
     expect(flow.engine).toBe('device');
@@ -149,7 +149,7 @@ describe('on-device speech', () => {
 });
 
 describe('saved progress', () => {
-  const progress = (step: number, provider: string) => ({ settings: { setup_progress: { version: SETUP_PROGRESS_VERSION, step, provider } } });
+  const progress = (step: number, provider: string) => ({ settings: { setup_progress: { version: SETUP_PROGRESS_VERSION, step, provider, downloading: provider === 'local' } } });
   /** Holds back the first answer about saved keys. */
   function slowKeys() {
     const answer = invoke.getMockImplementation()!;
@@ -197,8 +197,8 @@ describe('saved progress', () => {
     expect(flow.hasKey).toBe(true);
   });
 
-  it('does not start a download for progress saved by the longer setup', async () => {
-    const { downloads } = backend({ settings: { setup_progress: { step: 5, provider: 'local' } } });
+  it.each([{ step: 5, provider: 'local' }, { version: 2, step: 6, provider: 'local' }])('starts no download that was not agreed to: %j', async (saved) => {
+    const { downloads } = backend({ settings: { setup_progress: saved } });
     const { flow } = await start();
     expect(flow.scene).toBe('engine');
     await new Promise((done) => setTimeout(done, 20));
@@ -440,6 +440,17 @@ describe('test dictation', () => {
     await starting;
     expect(calls('discard_setup_try_recording')).toEqual([{ recording: 7 }]);
     expect(recorder.phase).toBe('idle');
+  });
+
+  it('ends a recording that the native shortcut started when they leave', async () => {
+    const { recorder } = await ready();
+    say('pill-state', 'handsfree');
+    expect(recorder.phase).toBe('listening');
+    recorder.visit(false);
+    expect(calls('discard_setup_try_recording')).toEqual([{ recording: null }]);
+    recorder.visit(true);
+    recorder.visit(false);
+    expect(calls('discard_setup_try_recording')).toHaveLength(1);
   });
 
   it('does not show text from a try they left behind', async () => {

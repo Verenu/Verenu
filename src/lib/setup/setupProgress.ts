@@ -11,6 +11,8 @@ export interface SetupProgress {
   version?: number;
   step: number;
   provider?: ProviderId;
+  /** The person agreed to download the speech model. */
+  downloading?: boolean;
 }
 
 /** The longer setup: 0 intro, 1 analytics, 2 provider, 3 key or model, then permissions and the rest. */
@@ -21,13 +23,17 @@ function sceneOfOlderStep(step: number, provider: string | null): Scene {
   return 'microphone';
 }
 
-export function parseSetupProgress(raw: unknown, providers: readonly string[]): (SetupProgress & { older?: true }) | null {
+export function parseSetupProgress(raw: unknown, providers: readonly string[]): SetupProgress | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { version, step, provider } = raw as { version?: unknown; step?: unknown; provider?: unknown };
+  const { version, step, provider, downloading } = raw as Partial<Record<keyof SetupProgress, unknown>>;
   if (typeof step !== 'number' || !Number.isInteger(step) || step < 0) return null;
   const known = typeof provider === 'string' && providers.includes(provider) ? provider as ProviderId : null;
-  const progress = version === SETUP_PROGRESS_VERSION ? { step } : { step: SCENES.indexOf(sceneOfOlderStep(step, known)), older: true as const };
-  return known ? { ...progress, provider: known } : progress;
+  return {
+    step: version === SETUP_PROGRESS_VERSION ? step : SCENES.indexOf(sceneOfOlderStep(step, known)),
+    ...(known ? { provider: known } : {}),
+    // The longer setup had other downloads, so the ones here still have to be agreed to.
+    ...(version === SETUP_PROGRESS_VERSION && downloading === true ? { downloading } : {}),
+  };
 }
 
 /**

@@ -130,7 +130,9 @@ export class TryRecorder {
 
   /** One that is still starting is thrown away as soon as the backend has named it. */
   private discard() {
-    if (this.recording) void invoke('discard_setup_try_recording', { recording: this.recordingId }).catch(() => {});
+    // Without a number: the native shortcut started this one, and only the pill's state told us.
+    const native = this.phase === 'listening' && !this.recording && !this.starting;
+    if (this.recording || native) void invoke('discard_setup_try_recording', { recording: native ? null : this.recordingId }).catch(() => {});
     this.recording = false;
     this.practicing = false;
   }

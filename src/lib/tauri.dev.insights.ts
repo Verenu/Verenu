@@ -359,7 +359,7 @@ function devDetail(
   };
   const per = (rate: number) => Math.round((words / 1000) * rate);
   const heard: Array<[string, number, number]> = [
-    ['um', 4.1, 1], ['uh', 2.4, 1], ['you know', 1.4, 0.93], ['i mean', 0.9, 0.88], ['hmm', 0.5, 1], ['er', 0.3, 1],
+    ['um', 4.1, 1], ['uh', 2.4, 1], ['ah', 0.9, 0.88], ['hmm', 0.5, 1], ['er', 0.3, 1],
   ];
   const top = heard
     .map(([word, rate, removed]) => ({ word, said: per(rate), removed: Math.round(per(rate) * removed) }))

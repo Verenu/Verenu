@@ -21,8 +21,7 @@
 
   let confirmClear = $state(false);
   const current = $derived(view.problems.filter((problem) => problem.current));
-  const fixed = $derived(view.problems.filter((problem) => problem.fixed));
-  const earlier = $derived(view.problems.filter((problem) => !problem.current && !problem.fixed));
+  const earlier = $derived(view.problems.filter((problem) => !problem.current));
 </script>
 
 <div data-setting-target="developer-overview">
@@ -38,12 +37,6 @@
     <Group title="Latest dictations">
       {#snippet actions()}{#if view.runs.length > 5}<button type="button" class="btn-quiet btn-compact" onclick={() => onnavigate('dictations')}>Show all {view.runs.length}</button>{/if}{/snippet}
       <RunList runs={view.runs.slice(0, 5)} typical={typicalRun(view.runs)} selected={null} onselect={(id) => id && onrun(id)} />
-    </Group>
-  {/if}
-
-  {#if fixed.length}
-    <Group title="Fixed itself" description="Dictation has worked since.">
-      <ProblemList problems={fixed} {now} {onaction} />
     </Group>
   {/if}
 
