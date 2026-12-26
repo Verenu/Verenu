@@ -40,7 +40,7 @@ const fitsWidth = (locator) => locator.evaluate((element) => {
   return { scrolls: element.scrollWidth > element.clientWidth + 1, overflowing: overflowing.map((n) => n.className || n.tagName) };
 });
 
-test('Tailscale setup is a stepwise disclosure that copies, validates, and fits', async ({ page, context }) => {
+test('Tailscale setup is a disclosure that copies, validates, and fits', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openSync(page);
   const toggle = page.getByRole('button', { name: /Connect through Tailscale/ });
@@ -49,7 +49,6 @@ test('Tailscale setup is a stepwise disclosure that copies, validates, and fits'
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator('#sync-setup-panel');
-  await expect(panel.locator('ol.steps > li')).toHaveCount(2);
   await expect(panel.getByText(/verenu-sync:\/\//)).toHaveCount(0);
   await expect(panel.getByText('100.101.102.103')).toBeVisible();
 
@@ -63,9 +62,9 @@ test('Tailscale setup is a stepwise disclosure that copies, validates, and fits'
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('verenu-sync://synthetic-this@100.101.102.103:48211');
   await expect(panel.getByRole('button', { name: 'Copy details' })).toBeVisible({ timeout: 4000 });
 
-  await panel.getByRole('button', { name: /Troubleshooting/ }).click();
-  await expect(panel.getByText(/Keep Verenu open on both devices/)).toBeVisible();
-  await expect(panel.getByText(/Allow TCP port 48211/)).toBeVisible();
+  await page.getByRole('button', { name: 'Not showing up?' }).click();
+  await expect(page.locator('#sync-tips').getByText(/Keep Verenu open on both devices/)).toBeVisible();
+  await expect(page.locator('#sync-tips').getByText(/TCP port 48211/)).toBeVisible();
   const fit = await fitsWidth(page.locator('[data-setting-target="sync-tailscale"]'));
   expect(fit, 'Setup fits its container').toEqual({ scrolls: false, overflowing: [] });
 
@@ -87,10 +86,9 @@ test('Setup asks for the address when none is detected', async ({ page }) => {
 test('Connection editor opens inside its device, closes with Escape, and returns focus', async ({ page }) => {
   await openSync(page);
   const device = page.locator('.device', { hasText: 'Pixel Fold' });
-  const button = device.getByRole('button', { name: 'Connection' });
-  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  const button = device.getByRole('button', { name: 'More for Pixel Fold' });
   await button.click();
-  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await device.getByRole('menuitem', { name: 'Change address' }).click();
   const input = device.getByLabel('Tailscale address of Pixel Fold');
   await expect(input).toBeFocused();
   await expect(input).toHaveValue('100.64.0.7:48211');
@@ -98,25 +96,46 @@ test('Connection editor opens inside its device, closes with Escape, and returns
   await page.keyboard.press('Escape');
   await expect(input).toHaveCount(0);
   await expect(button).toBeFocused();
-  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('heading', { name: 'Sync', level: 2 })).toBeVisible();
 });
 
-test('Device rows, long names, errors and status fit at this width', async ({ page }) => {
+test('A device that is only asleep is not a problem, and long names fit', async ({ page }) => {
   await openSync(page);
-  await expect(page.locator('.device')).toHaveCount(3);
+  await expect(page.locator('.status')).toContainText('Sync is working');
+  await expect(page.locator('.device').nth(1)).toContainText('Not reachable right now');
+  await expect(page.locator('.device')).toHaveCount(2);
   for (const device of await page.locator('.device').all()) {
     expect(await fitsWidth(device)).toEqual({ scrolls: false, overflowing: [] });
   }
-  await expect(page.getByText('Up to date')).toBeVisible();
-  await expect(page.getByText('Sync failed')).toBeVisible();
-  await expect(page.getByText(/3 min ago/)).toBeVisible();
+  await expect(page.locator('.device').first()).toContainText('In sync');
+  await expect(page.locator('.device').first()).toContainText('Last synced 3 min ago, through Tailscale');
+  await expect(page.getByText('Kitchen laptop')).toBeVisible();
+});
+
+test('A failing device names the cause and offers one next step', async ({ page }) => {
+  const failing = (error, minutes) => snapshot({ peers: [{ uuid: 'synthetic-p1', name: 'Old laptop', added_at: ago(90_000), last_sync_at: ago(minutes), state: 'error', error, online: false, connection_address: null }] });
+  await openSync(page, failing('Could not connect to this device.', 3 * 1440));
+  const device = page.locator('.device');
+  await expect(page.locator('.status')).toContainText('Old laptop is not syncing');
+  await expect(device.getByText(/probably off, asleep, or on another network/)).toBeVisible();
+  await expect(device.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(device.getByRole('button', { name: 'Sync Old laptop now' })).toHaveCount(0);
+  await device.getByRole('button', { name: 'Technical detail' }).click();
+  await expect(device.locator('code')).toContainText('Could not connect');
+
+  await setStatus(page, failing('Both devices must run the same Verenu version to sync.', 60));
+  await expect(device.getByRole('button', { name: 'Check for updates' })).toBeVisible();
+  await setStatus(page, failing('Could not connect to this device.', 40 * 1440));
+  await device.getByRole('button', { name: 'Remove device' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Remove Old laptop?' });
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
 });
 
 test('Pairing dialog walks through connecting, code, and verifying', async ({ page }) => {
   await openSync(page);
   const pairing = (phase, code) => snapshot({ pairing: { kind: 'outgoing', phase, peer_uuid: 'synthetic-near', peer_name: 'Kitchen laptop', code, error: null } });
   await setStatus(page, pairing('connecting', null));
-  const dialog = page.getByRole('dialog', { name: 'Pairing with Kitchen laptop' });
+  const dialog = page.getByRole('dialog', { name: 'Pair with Kitchen laptop' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText('Contacting Kitchen laptop…')).toBeVisible();
   await expect(dialog.locator('.digit.placeholder')).toHaveCount(6);
@@ -133,8 +152,7 @@ test('Pairing dialog walks through connecting, code, and verifying', async ({ pa
   });
   expect(placement).toEqual({ inside: true, leftEdgeVisible: true, rightEdgeVisible: true });
   await setStatus(page, pairing('verifying', '123456'));
-  await expect(dialog.getByText('Checking…')).toBeVisible();
-  await expect(dialog.locator('.phase-seg.on')).toHaveCount(3);
+  await expect(dialog.getByText('Checking the code…')).toBeVisible();
   await setStatus(page, snapshot());
   await expect(dialog).toHaveCount(0);
 });
@@ -145,9 +163,9 @@ test('A newly paired device announces itself and offers the return route', async
   await setStatus(page, snapshot({ peers: [{ uuid: 'synthetic-new', name: 'Pixel Fold', added_at: ago(0), last_sync_at: null, state: 'connecting', error: null, online: false, connection_address: '100.64.0.7:48211' }] }));
   await expect(page.getByRole('status').filter({ hasText: 'Paired with Pixel Fold.' })).toBeVisible();
   const device = page.locator('.device', { hasText: 'Pixel Fold' });
-  await expect(device.getByText(/Pixel Fold can't reach you yet/)).toBeVisible();
+  await expect(device.getByText('One more step on Pixel Fold.')).toBeVisible();
   await device.getByRole('button', { name: 'Done' }).click();
-  await expect(device.getByText(/can't reach you yet/)).toHaveCount(0);
+  await expect(device.getByText(/One more step/)).toHaveCount(0);
 });
 
 test('Reduced motion stops looping indicators and keeps status readable', async ({ page }) => {
@@ -156,7 +174,7 @@ test('Reduced motion stops looping indicators and keeps status readable', async 
   const spinner = page.locator('.sync-glyph.spin');
   await expect(spinner).toHaveCount(1);
   expect(await spinner.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
-  expect(await page.locator('.pill.syncing .pill-dot').evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+  expect(await page.locator('.status .wire i').evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
   await expect(page.getByText('Syncing', { exact: true }).first()).toBeVisible();
 });
 
