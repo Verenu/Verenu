@@ -120,6 +120,8 @@ pub(crate) use pill_position::{
 };
 pub(crate) use session::*;
 use stages_cleanup::*;
+#[cfg(test)]
+pub(crate) use stages_cleanup::cleanup_output_is_unusable_against_candidates;
 use stages_style::*;
 use stages_transcription::*;
 pub use state::*;

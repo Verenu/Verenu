@@ -4,7 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
-- Verenu starts slightly faster, most noticeably on slow disks. Opening the database now saves its schema refresh once instead of about 40 separate times on each launch.
+- Added a cleanup prompt benchmark for developers. Label archived dictations as good or bad, write what they should have said, and compare prompts and models on meaning, invented words, formatting, latency, and cost. A third of cases are held back from tuning. See [Cleanup prompt benchmark](PROMPT_BENCHMARK.md).
 - Added a dictation archive under Settings > Developer, off by default. It keeps a full local record of every dictation, including the exact cleanup prompt and messages, and ignores History retention until you delete it. Audio is a separate switch. You can import existing history, see disk use, export, and delete. See [Data and privacy](DATA_AND_PRIVACY.md#dictation-archive).
 - Restored downloads for Parakeet, Canary, Cohere, and Moonshine Tiny, Small, and Medium speech models, which the local presets on desktop and Android need.
 - A microphone that disconnects, or a dictation that reaches the 15 minute limit, no longer discards the recording. Verenu stops and uses what it recorded. A microphone that sends no audio now shows a message.
@@ -16,6 +16,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 - Product analytics now turns on when you accept the terms, as setup and Settings > Privacy already said. A choice to turn it off is kept, and nothing is sent before you accept. Turning it off deletes the local analytics ID and any unsent events.
 - On Android, analytics no longer uses a separate PostHog SDK, which contacted PostHog before you accepted, kept its own ID, and could send queued events after you opted out. Android now uses the same code and rules as desktop, and old SDK data is removed on update.
+- Verenu starts slightly faster, most noticeably on slow disks. Opening the database now saves its schema refresh once instead of about 40 separate times on each launch.
 - Fixed cleanup deleting words you dictated. "I'll let you know." no longer becomes "I'll let.", and a list such as "step 1, step 2" up to "step 6" no longer collapses to "step". "You know" is still removed as a filler when a comma sets it off.
 - Analytics now records why a dictation failed and which provider failed, separates failed cleanup from a clean result, counts short, quiet, and silent recordings as discarded instead of failed, and reports skipped setup steps and settings correctly. Events are kept on disk while offline and sent in order. See the [analytics contract](ANALYTICS.md) for the full list.
 - "Delete my data" and the setup page now describe the analytics ID correctly, and say that events already sent are not deleted.
