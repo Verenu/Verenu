@@ -1,5 +1,6 @@
 package com.verenu.app
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.content.res.Configuration
@@ -18,6 +19,7 @@ class MainActivity : TauriActivity() {
   @Volatile private var navOverlapPx = 0
   @Volatile private var imeVisible = false
   private var navBarPx = 0
+  private var shown = false
   private var syncMulticastLock: WifiManager.MulticastLock? = null
 
   override fun onStart() {
@@ -76,6 +78,18 @@ class MainActivity : TauriActivity() {
     if (intent?.getBooleanExtra(EXTRA_BACKGROUND_START, false) == true) {
       moveTaskToBack(true)
     }
+  }
+
+  // Android recreates a task it kept in Recents with its old intent, then delivers the
+  // background start here.
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (!shown && intent.getBooleanExtra(EXTRA_BACKGROUND_START, false)) moveTaskToBack(true)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    shown = true
   }
 
   companion object {

@@ -200,6 +200,32 @@ class VerenuBridge(appContext: Context) {
 
     fun cancelRecording(): JSONObject? = request("POST", "/v1/recording/cancel")
 
+    fun checkAppDictation(digest: String): JSONObject? =
+        request("POST", "/v1/app-dictation/check", JSONObject().put("app", digest))
+
+    fun approveAppDictation(digest: String, name: String): JSONObject? =
+        request("POST", "/v1/app-dictation/approve", JSONObject().put("app", digest).put("name", name))
+
+    fun startAppDictation(digest: String, pkg: String): JSONObject? =
+        request(
+            "POST", "/v1/app-dictation/start",
+            JSONObject().put("app", digest).put("package", pkg),
+            timeoutMs = 9_000,
+        )
+
+    fun appDictationStatus(digest: String, session: String, since: Long, waitMs: Int): JSONObject? =
+        request(
+            "POST", "/v1/app-dictation/status",
+            JSONObject().put("app", digest).put("session", session).put("since", since).put("waitMs", waitMs),
+        )
+
+    fun stopAppDictation(digest: String, session: String): JSONObject? =
+        request("POST", "/v1/app-dictation/stop", JSONObject().put("app", digest).put("session", session))
+
+    /** Cancels whatever this app has running, so it also covers a start that was not answered. */
+    fun cancelAppDictation(digest: String): JSONObject? =
+        request("POST", "/v1/app-dictation/cancel", JSONObject().put("app", digest))
+
     fun retryTranscription(): JSONObject? = request("POST", "/v1/recording/retry")
 
     fun ackInsertion(
