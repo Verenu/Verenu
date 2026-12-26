@@ -9,6 +9,8 @@ mod analytics;
 #[cfg(desktop)]
 mod agent_api;
 #[cfg(desktop)]
+mod agent_diagnostics;
+#[cfg(desktop)]
 mod agent_discovery;
 mod android;
 mod api;

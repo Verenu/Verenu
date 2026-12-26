@@ -196,6 +196,15 @@ pub fn start_recording_session(
         },
     ) {
         log::error!("start recording: {e}");
+        crate::system::dictation_records::push(crate::system::dictation_records::DictationRecord {
+            started_at_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
+            outcome: "not_started",
+            failure: Some(crate::system::dictation_records::Failure {
+                stage: "capture",
+                category: start_failure_outcome(&e),
+            }),
+            ..Default::default()
+        });
         hide_pill(app);
         app.emit(
             "verenu:error",
