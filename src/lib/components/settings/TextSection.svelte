@@ -489,10 +489,6 @@
   .voice-commands-limits {
     margin: 8px 0 0; padding: 0 0 0 28px; font-size: 12px; line-height: 1.5; color: var(--ink-mute);
   }
-  @container settings-panel (max-width: 440px) {
-    .setting-row.voice-commands-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
-    .setting-row.voice-commands-row > :global(.toggle) { justify-self: end; }
-  }
   @container settings-panel (max-width: 520px) {
     .voice-commands-details { grid-template-columns: 1fr; gap: 0; }
     .voice-commands-details dd { margin-bottom: 8px; }

@@ -77,7 +77,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'keys-openrouter', section: 'models', label: 'OpenRouter API key', description: 'Connect OpenRouter, or replace or remove its key', target: 'api-key-openrouter', fallbackTarget: 'custom-providers', keywords: ['router', 'gateway'] },
   { id: 'keys-xai', section: 'models', label: 'xAI API key', description: 'Connect xAI, or replace or remove its key', target: 'api-key-xai', fallbackTarget: 'custom-providers', keywords: ['grok'] },
 
-  { id: 'models-status', section: 'models', label: 'What runs your dictation', description: 'Pick this computer or a cloud service, and see what is wrong', target: 'models-status', keywords: ['provider', 'service', 'engine', 'cost', 'price', 'free', 'not working', 'broken', 'fails', 'error', 'api key', 'whisper'], formerly: ['Models', 'Providers', 'API keys'] },
+  { id: 'models-status', section: 'models', label: 'What runs your dictation', description: 'Pick this computer or a cloud service, and see what is wrong', target: 'models-status', keywords: ['provider', 'service', 'engine', 'cost', 'price', 'free', 'not working', 'does not work', 'stopped working', 'broken', 'fails', 'error', 'api key', 'whisper'], formerly: ['Models', 'Providers', 'API keys'] },
   { id: 'models-presets', section: 'models', label: 'Run on this device', description: 'Free and private models that work without internet', target: 'model-presets', keywords: ['recommended', 'local', 'offline', 'on device', 'download', 'private', 'computer'], formerly: ['Model presets', 'Local AI'] },
   { id: 'models-speed', section: 'models', label: 'Fastest, Balanced or Quality', description: 'Trade speed for accuracy in the service you use', target: 'models-active', fallbackTarget: 'models-status', keywords: ['speed', 'slow', 'accurate', 'recommended', 'cloud'], formerly: ['Cloud setups', 'Model selection'] },
   { id: 'models-backups', section: 'models', label: 'Backup', description: 'What takes over when your service does not answer', target: 'models-backups', fallbackTarget: 'advanced-models', keywords: ['outage', 'down', 'second', 'chain'], formerly: ['Fallback', 'Fallback models'] },
@@ -100,7 +100,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'privacy-delete-data', section: 'privacy', label: 'Delete my data', description: 'Erase history, settings, words, and keys', target: 'privacy-delete-data', keywords: ['erase', 'reset', 'wipe', 'remove everything', 'gdpr'] },
   { id: 'text-learning', section: 'text', label: 'Auto-learn corrections', description: 'Remember words after you correct them', target: 'text-learning', keywords: ['dictionary', 'corrections', 'auto learn', 'on-device learning', 'activity', 'names', 'misheard'] },
   { id: 'text-expiration', section: 'text', label: 'Delete unused vocabulary', description: 'Remove words you have not said for a while, and restore them', target: 'text-vocabulary-expiration', keywords: ['expire', 'cleanup words', 'dictionary', 'restore', 'deleted vocabulary', 'review'], formerly: ['Vocabulary expiration'] },
-  { id: 'privacy-history', section: 'privacy', label: 'Transcription history', description: 'Choose how long past dictations are kept', target: 'privacy-history', keywords: ['retention', 'delete', 'storage', 'recordings', 'old dictations'] },
+  { id: 'privacy-history', section: 'privacy', label: 'Transcription history', description: 'Choose how long past dictations are kept', target: 'privacy-history', keywords: ['retention', 'delete history', 'clear history', 'storage', 'recordings', 'old dictations'] },
   { id: 'privacy-cache', section: 'privacy', label: 'Cleanup cache', description: 'Turn caching of cleaned text on or off, and clear stored results', target: 'privacy-cache', keywords: ['storage', 'clear'] },
   { id: 'privacy-export', section: 'privacy', label: 'Export backup', description: 'Save a backup of Verenu data', target: 'privacy-backup', keywords: ['backup', 'download', 'data', 'move to new computer'] },
   { id: 'privacy-import', section: 'privacy', label: 'Import backup', description: 'Restore Verenu data from a backup', target: 'privacy-backup', keywords: ['backup', 'restore', 'data'] },
@@ -190,14 +190,14 @@ function stem(word: string): string {
   return base.length > 3 ? base.replace(/[es]$/, '') : base;
 }
 
-function scoreEntry(entry: SettingsSearchEntry, query: string, tokens: string[], partial: boolean): number {
+function scoreEntry(entry: SettingsSearchEntry, query: string, tokens: string[], partial: boolean, sentence: boolean): number {
   const names = [entry.label, ...(entry.formerly ?? [])].map(normalize);
   const description = normalize(entry.description);
   const keywords = normalize(entry.keywords?.join(' ') ?? '');
   const haystack = `${names.join(' ')} ${description} ${keywords}`;
   const words = haystack.split(' ');
-  // Part of a sentence is weak evidence, so then only the start of a word counts ("test" is not "fastest").
-  const found = tokens.filter((token) => (!partial && haystack.includes(token)) || words.some((word) => word.startsWith(stem(token))));
+  // Words from a sentence only count at the start of a word ("test" is not "fastest").
+  const found = tokens.filter((token) => (!sentence && haystack.includes(token)) || words.some((word) => word.startsWith(stem(token))));
   if (partial ? found.length === 0 : found.length < tokens.length) return -1;
 
   if (names[0] === query) return 120;
@@ -230,16 +230,17 @@ export function searchSettings(
   const candidates = SETTINGS_SEARCH_ENTRIES
     .filter((entry) => visible.has(entry.section) && (android ? !entry.desktopOnly : !entry.androidOnly));
 
-  const rank = (tokens: string[], partial: boolean) => candidates
-    .map((entry) => ({ entry, score: scoreEntry(entry, query, tokens, partial) }))
-    .filter((result) => result.score >= 0)
+  const rank = (tokens: string[], partial: boolean, sentence = true, atLeast = 0) => candidates
+    .map((entry) => ({ entry, score: scoreEntry(entry, tokens.join(' '), tokens, partial, sentence) }))
+    .filter((result) => result.score >= atLeast)
     .sort((a, b) => b.score - a.score || a.entry.label.localeCompare(b.entry.label))
     .slice(0, limit)
     .map((result) => result.entry);
 
-  const exact = rank(all, false);
-  if (exact.length || !useful.length) return exact;
-  const loose = rank(useful, false);
+  const exact = rank(all, false, false);
+  if (!useful.length || (exact.length && useful.length === all.length)) return exact;
+  // "turn off cleanup" is about cleanup. A setting named or tagged with the whole phrase still comes first.
+  const loose = [...new Set([...rank(all, false, false, 55), ...rank(useful, false), ...exact])].slice(0, limit);
   if (loose.length >= 3 || useful.length < 2) return loose;
   // A whole sentence rarely matches every word. Add the settings that match the most of it.
   return [...new Set([...loose, ...rank(useful, true)])].slice(0, 6);
