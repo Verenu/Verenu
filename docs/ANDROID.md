@@ -212,8 +212,9 @@ constants other than `RESULT_OK` and `RESULT_CANCELED` belong to
 - If the label could mislead, for example because it imitates Verenu, the sheet and
   the list show the package name instead.
 - The app that starts an activity can choose its opening animation, even a nearly
-  transparent one. The sheet replaces that animation, and it ignores touches and
-  does not record until Android reports that the opening ended.
+  transparent one. The sheet asks for no animation, but Android 17 still plays the
+  caller's. The protection is that the sheet ignores touches and does not record
+  until Android reports that the opening ended.
 - The approval also ignores touches while another window covers it and for 0.6
   seconds after it appears.
 - Android 12 and later hide other apps' overlays over the sheet. Earlier versions
