@@ -54,19 +54,16 @@ test('Style marks exactly one cleanup level and one tone as selected', async ({ 
   } finally { await session.invoke('save_setting', { key: 'cleanup_intensity', value: original ?? 'medium' }); }
 });
 
-test('an empty context group says so beside one search and add row, which stays once it has a word', async ({ page, session }, testInfo) => {
+test('an empty context group offers one way to add a word, and no search until there is something to search', async ({ page, session }, testInfo) => {
   const context = await session.invoke('create_context', { name: 'Synthetic empty group', contextualFormattingDisabled: false });
   let word;
   try {
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-    const empty = page.locator('.section-empty');
-    await expect(empty.getByText('No vocabulary in this context group')).toBeVisible();
-    // Everywhere always has a word to search, so the row is there and the card adds no second button.
-    await expect(page.locator('.library-search')).toHaveCount(1);
+    await expect(page.locator('.section-empty')).toHaveText('Names and terms Verenu should spell your way.');
+    await expect(page.locator('.library-search')).toHaveCount(0);
     const addWord = page.getByRole('button', { name: 'Add word', exact: true });
     await expect(addWord).toHaveCount(1);
-    await expect(page.locator('.context-header')).toContainText('Not used anywhere yet.');
     await expect(page.getByRole('button', { name: 'Add app or website', exact: true })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('empty-context.png') });
     await addWord.click();
@@ -75,33 +72,36 @@ test('an empty context group says so beside one search and add row, which stays 
     word = await session.invoke('create_dictionary_entry', { term: 'SyntheticRow', mistake: null, contextId: context.id });
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-    const searchBox = await settledBox(page.locator('.library-search'));
+    await expect(page.locator('.item-row').filter({ hasText: 'SyntheticRow' })).toBeVisible();
+    await expect(page.locator('.section-empty')).toHaveCount(0);
+    const tabsBox = await settledBox(page.getByRole('tablist', { name: 'Vocabulary and snippets' }));
     const addBox = await addWord.boundingBox();
-    expect(Math.abs(searchBox.y + searchBox.height / 2 - addBox.y - addBox.height / 2), 'search and add share a row').toBeLessThan(2);
-    expect(addBox.x).toBeGreaterThan(searchBox.x + searchBox.width);
+    expect(Math.abs(tabsBox.y + tabsBox.height / 2 - addBox.y - addBox.height / 2), 'tabs and add share a row').toBeLessThan(4);
   } finally {
     if (word) await session.invoke('remove_dictionary_entry', { id: word.id });
     await session.invoke('delete_context', { contextId: context.id });
   }
 });
 
-test('cleanup opens in place, saves at once, and one click returns it to Everywhere', async ({ page, session }, testInfo) => {
+test('cleanup is one menu that saves at once and can go back to the default', async ({ page, session }, testInfo) => {
   const context = await session.invoke('create_context', { name: 'Synthetic override', contextualFormattingDisabled: false });
   const cleanup = async () => (await session.invoke('get_contexts')).find((row) => row.id === context.id).cleanup_intensity ?? null;
   try {
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-    const row = page.locator('[data-part="cleanup"]');
-    await expect(row.getByRole('button', { name: 'Use Everywhere', exact: true })).toHaveCount(0);
-    await row.getByRole('button', { name: 'Cleanup: Same as Everywhere', exact: true }).press('Enter');
-    const choices = page.getByRole('group', { name: 'Cleanup', exact: true });
-    await expect(choices.locator('.style-card[aria-pressed="true"]')).toHaveCount(1);
-    await choices.getByRole('button', { name: /^Strong/ }).click();
+    const menu = page.getByRole('button', { name: 'Cleanup', exact: true });
+    await expect(menu).toContainText('(default)');
+    await menu.press('Enter');
+    const choices = page.getByRole('listbox', { name: 'Cleanup', exact: true });
+    await expect(choices.locator('[aria-selected="true"]')).toHaveText(/^\s*Default/);
+    await choices.getByRole('option', { name: /^Strong/ }).click();
     await expect.poll(cleanup).toBe('high');
+    await expect(menu).toHaveText('Strong');
     await page.screenshot({ path: testInfo.outputPath('cleanup-override.png') });
-    await row.getByRole('button', { name: 'Use Everywhere', exact: true }).press('Enter');
+    await menu.press('Enter');
+    await choices.getByRole('option', { name: /^Default/ }).press('Enter');
     await expect.poll(cleanup).toBeNull();
-    await expect(row.getByRole('button', { name: 'Cleanup: Same as Everywhere', exact: true })).toBeFocused();
+    await expect(menu).toContainText('(default)');
   } finally { await session.invoke('delete_context', { contextId: context.id }); }
 });
 

@@ -76,6 +76,7 @@ test('appearance tab saves accent and font, undoes a theme, and General keeps a 
     await expect(page.locator('html')).toHaveAttribute('data-font', 'mono');
 
     const before = await session.invoke('get_setting', { key: 'appearance_mode' }) ?? 'system';
+    await page.getByRole('button', { name: 'Show all themes', exact: true }).click();
     const solarized = page.getByRole('button', { name: 'Solarized Light', exact: true });
     await solarized.click();
     await expect(solarized).toHaveAttribute('aria-pressed', 'true');
@@ -95,7 +96,7 @@ test('appearance tab saves accent and font, undoes a theme, and General keeps a 
     await quick.getByRole('radio', { name: 'Light', exact: true }).click();
     await expect.poll(() => session.invoke('get_setting', { key: 'appearance_mode' })).toBe('light');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await quick.getByRole('button', { name: 'Appearance', exact: true }).click();
+    await page.locator('[data-debug-id="settings.appearance"]').click();
     await expect(page.getByRole('heading', { name: 'Appearance', level: 2 })).toBeVisible();
 
     await page.getByRole('button', { name: 'Reset look', exact: true }).click();

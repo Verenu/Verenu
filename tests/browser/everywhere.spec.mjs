@@ -16,7 +16,7 @@ test('Groups show their own content while Everywhere remains inherited', async (
     await page.reload();
     const groupLink = page.locator(`[data-debug-id="context.${group.id}"]`);
     await groupLink.click();
-    await expect(page.getByRole('heading', { name: 'What this group changes', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'How it writes here', exact: true })).toBeVisible();
     const row = page.locator('.item-row').filter({ hasText: 'BaselineWord' });
     await expect(row).not.toBeVisible();
     await expect(page.locator('.item-row').filter({ hasText: 'LocalWord' })).toBeVisible();
@@ -38,7 +38,8 @@ test('Groups show their own content while Everywhere remains inherited', async (
     await expect(movedSnippetRow).toBeVisible();
     await expect(movedSnippetRow).toContainText('Group move target expansion');
     await page.getByRole('tab', { name: /Vocabulary/ }).click();
-    const formatting = page.getByRole('button', { name: 'Smart formatting', exact: true });
+    await page.getByRole('button', { name: 'More options', exact: true }).click();
+    const formatting = page.getByRole('button', { name: 'Smart spacing and capitalization', exact: true });
     const savedFormatting = async () => (await session.invoke('get_contexts')).find((context) => context.id === group.id).contextual_formatting_override;
     await formatting.click();
     await expect(page.getByRole('option', { name: 'Off', exact: true })).toBeInViewport();
@@ -47,7 +48,8 @@ test('Groups show their own content while Everywhere remains inherited', async (
     await formatting.click();
     await page.getByRole('option', { name: 'On', exact: true }).click();
     await expect.poll(savedFormatting).toBe(false);
-    await page.locator('.line').filter({ has: formatting }).getByRole('button', { name: 'Use Everywhere', exact: true }).click();
+    await formatting.click();
+    await page.getByRole('option', { name: /^Default/ }).click();
     await expect.poll(savedFormatting).toBeNull();
     const saved = (await session.invoke('get_contexts')).find((context) => context.id === group.id);
     expect(saved.contextual_formatting_override).toBeNull();
@@ -64,14 +66,13 @@ test('Groups show their own content while Everywhere remains inherited', async (
     await page.locator(`[data-debug-id="context.${group.id}"]`).click();
     await expect(row).toBeVisible();
     await row.click();
-    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
     await expect(page.locator('#dict-term')).not.toBeEditable();
     await page.locator('#dict-mistake').fill('local-baseline');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(page.getByRole('dialog')).not.toBeVisible();
     await expect(row).toContainText('local-baseline');
     expect((await session.invoke('get_context_dictionary', { contextId: original.id })).find((entry) => entry.id === word.id).mistake).toBe('baseline-word');
-    await row.click();
+    await row.getByRole('button', { name: 'More actions for BaselineWord', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Clear local override', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Confirm delete', exact: true }).click();
     await expect(row).not.toBeVisible();

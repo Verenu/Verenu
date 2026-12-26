@@ -16,6 +16,7 @@ test('Context dialog and privacy settings retain their reviewed appearance', asy
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.privacy"]').click();
     const privacy = page.locator('.settings-page .panel:visible').last();
+    await privacy.getByRole('button', { name: 'More options', exact: true }).click();
     await expect(privacy.getByRole('switch', { name: 'Cleanup cache', exact: true })).toBeVisible();
     // The acceptance date and install ID change per run, so mask them.
     await expect(privacy).toHaveScreenshot('privacy.png', {

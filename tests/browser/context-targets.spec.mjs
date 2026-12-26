@@ -7,7 +7,7 @@ test('Context app and website removal icons stay centered on hover and focus', a
   try {
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-    const buttons = page.locator('.target-strip .target-chip button');
+    const buttons = page.locator('.target-chip button');
     await expect(buttons).toHaveCount(2);
     for (const button of await buttons.all()) {
       await button.hover();

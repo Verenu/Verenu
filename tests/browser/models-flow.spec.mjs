@@ -73,15 +73,15 @@ test('More options shows the two steps in order and remembers that it is open', 
     await expect(transcription).toHaveCount(0);
     await page.getByRole('button', { name: 'More options', exact: true }).click();
     await expect.poll(async () => (await session.invoke('get_all_settings')).advanced_model_ui).toBe(true);
-    await expect(transcription.locator('.head-title')).toHaveText('Transcription');
-    await expect(cleanup.locator('.head-title')).toHaveText('Cleanup');
+    await expect(transcription.locator('.label')).toHaveText('Speech model');
+    await expect(cleanup.locator('.label')).toHaveText('Cleanup model');
     await expect(transcription.getByRole('button', { name: 'Change model' })).toBeVisible();
-    await expect(transcription.getByRole('button', { name: 'Add fallback' })).toBeVisible();
+    await expect(transcription.getByRole('button', { name: 'Add backup' })).toBeVisible();
     await expect(cleanup.getByRole('button', { name: /Edit prompt/ })).toBeVisible();
-    // Side by side on desktop, stacked on a phone. Transcription always comes first.
+    // One row under the other, speech first.
     await expect.poll(async () => {
       const [first, second] = [await transcription.boundingBox(), await cleanup.boundingBox()];
-      return testInfo.project.name === 'phone' ? second.y > first.y + first.height - 1 : second.x > first.x + first.width && Math.abs(second.y - first.y) < 2;
+      return second.y > first.y + first.height - 1;
     }).toBe(true);
     await expect(page.getByRole('switch', { name: 'Compare two speech models' })).toBeVisible();
     await openModels(page);

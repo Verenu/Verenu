@@ -9,15 +9,17 @@ test('desktop Context paste preference saves and survives reload and duplication
   await expect(page.getByRole('dialog')).toHaveCount(0);
   let context = (await session.invoke('get_contexts')).find(row => row.name === 'Synthetic CLI context');
   let duplicate;
+  const more = page.getByRole('button', { name: 'More options', exact: true });
   const toggle = page.getByRole('switch', { name: 'Paste in chunks', exact: true });
   try {
-    // The only extra setting of this group is a plain row, not something to unfold.
-    await expect(page.getByRole('button', { name: 'More options', exact: true })).toHaveCount(0);
+    await expect(toggle).toHaveCount(0);
+    await more.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await toggle.click();
     await expect.poll(async () => (await session.invoke('get_contexts')).find(row => row.id === context.id).paste_in_chunks).toBe(true);
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
+    await more.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await toggle.scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(evidenceDir, `paste-chunks-desktop-${test.info().project.name}.png`) });
@@ -40,9 +42,10 @@ test('mobile Context editor hides desktop paste preference and preserves synced 
   const context = await session.invoke('create_context', { name: 'Synced desktop CLI', contextualFormattingDisabled: false, pasteInChunks: true });
   try {
     await page.goto(session.access.localAccessUrl);
-    await page.getByRole('button', { name: 'Contexts', exact: true }).click();
+    await page.getByRole('button', { name: 'Groups', exact: true }).click();
     await page.getByRole('tab', { name: 'Synced desktop CLI', exact: true }).click();
-    await page.getByRole('button', { name: 'Smart formatting', exact: true }).scrollIntoViewIfNeeded();
+    await page.getByRole('button', { name: 'More options', exact: true }).click();
+    await page.getByRole('button', { name: 'Smart spacing and capitalization', exact: true }).scrollIntoViewIfNeeded();
     await expect(page.getByRole('switch', { name: 'Paste in chunks', exact: true })).toHaveCount(0);
     await page.screenshot({ path: path.join(evidenceDir, `paste-chunks-mobile-${test.info().project.name}.png`) });
     await page.getByRole('button', { name: 'Edit context group', exact: true }).click();

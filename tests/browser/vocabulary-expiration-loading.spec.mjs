@@ -219,7 +219,8 @@ test('a restored item is not offered again when its refresh fails', async ({ pag
     db.prepare("INSERT INTO vocabulary_expiration_marks(item_uuid,cutoff,deleted_at,request_id) VALUES (?,datetime('now','-7 days'),datetime('now'),?)").run(uuid, requestId);
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.text"]').click();
-    const deleted = page.locator('.setting-row').filter({ hasText: 'Deleted vocabulary' });
+    await page.getByRole('button', { name: '1 deleted', exact: true }).click();
+    const deleted = page.locator('#deleted-vocabulary');
     await expect(deleted).toContainText('Synthetic expired policy word');
     await page.route('**/__verenu_dev/invoke', async route => {
       const request = route.request().postDataJSON();

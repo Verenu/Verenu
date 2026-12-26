@@ -86,7 +86,7 @@ const MAC_USER_AGENT =
     });
     await settingsPage.locator('.settings-page').waitFor({ state: 'visible', timeout: TIMEOUT });
     await settingsPage.getByRole('heading', { name: 'Permissions' }).waitFor({ state: 'visible', timeout: TIMEOUT });
-    await settingsPage.getByText('Available', { exact: true }).waitFor({ state: 'visible', timeout: TIMEOUT });
+    await settingsPage.locator('.perm-row').filter({ hasText: 'Keychain Access' }).getByText('On', { exact: true }).waitFor({ state: 'visible', timeout: TIMEOUT });
     const refresh = settingsPage.getByRole('button', { name: 'Refresh', exact: true });
     await refresh.click();
     if ((await refresh.textContent())?.replace(/\s/g, '') !== '↻Refresh') {
@@ -95,7 +95,7 @@ const MAC_USER_AGENT =
     if (await settingsPage.getByText('Checking…', { exact: true }).count()) {
       errors.push('Permissions surface exposed a transient Checking state.');
     }
-    await settingsPage.getByText('Available', { exact: true }).waitFor({ state: 'visible', timeout: TIMEOUT });
+    await settingsPage.locator('.perm-row').filter({ hasText: 'Keychain Access' }).getByText('On', { exact: true }).waitFor({ state: 'visible', timeout: TIMEOUT });
     await settingsPage.close();
 
     if (errors.length > 0) {
