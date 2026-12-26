@@ -356,10 +356,11 @@ pub async fn request_cleanup_with_alternate(
         log::warn!("local-llm: completion {reason} — retrying once");
         attempt = send_chat_completion(endpoint, &body).await?;
         if let Some(reason) = retry_reason(&attempt, &input_texts) {
-            log::warn!(
-                "local-llm: retry also {reason} — using it anyway, nothing better available"
-            );
+            log::warn!("local-llm: retry also {reason}");
         }
+    }
+    if attempt.finish_reason.as_deref() == Some("length") {
+        anyhow::bail!("Cleanup returned no complete final text (finish_reason=length); the original transcript was preserved.");
     }
 
     attempt.content.ok_or_else(|| {
