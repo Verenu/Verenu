@@ -19,6 +19,8 @@ test('Context dialog and privacy settings retain their reviewed appearance', asy
     await privacy.getByRole('button', { name: 'More options', exact: true }).click();
     await expect(privacy.getByRole('switch', { name: 'Cleanup cache', exact: true })).toBeVisible();
     await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {}))));
+    // The pointer still rests where "More options" was, which can be a button after scrolling back.
+    await page.mouse.move(0, 0);
     await privacy.evaluate(element => element.scrollTo(0, 0));
     // The acceptance date and install ID change per run, so mask them.
     await expect(privacy).toHaveScreenshot('privacy.png', {

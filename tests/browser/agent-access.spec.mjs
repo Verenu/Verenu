@@ -16,6 +16,8 @@ for (const [button, scopes] of [['Allow all except dictation', everyScopeButDict
         },
       };
     });
+    // This button only exists in dev sessions, and it floats over everything, so on a phone it covers the dialog's own.
+    await page.addStyleTag({ content: '.dev-session-launcher { display: none !important; }' });
     const dialog = page.getByRole('dialog', { name: 'Allow agent access?' });
     await expect(dialog).toContainText('until you remove it in Settings, Integrations');
     await expect(dialog).toContainText('A1B2C3D4E5F6');

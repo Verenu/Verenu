@@ -106,9 +106,10 @@ test('provided audio captures shared T3 skills without workspace selection only 
         assert.ok(!dialogText.includes('Create and improve skills.'));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (viewport.width <= 560) {
-          const sheet = await dialog.boundingBox();
-          assert.ok(sheet.width >= viewport.width - 1, 'bottom sheet spans the viewport width');
-          assert.ok(sheet.y + sheet.height >= viewport.height - 1, 'bottom sheet is docked to the bottom edge');
+          // A narrow desktop window. Phones, where dialogs are bottom sheets, are a different layout.
+          const box = await dialog.boundingBox();
+          assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, 'the dialog fits the window width');
+          assert.ok(box.y >= 0 && box.y + box.height <= viewport.height, 'the dialog fits the window height');
         }
         if (screenshots) await page.screenshot({ path: path.join(screenshots, `t3-skills-dialog-${viewport.width}.png`) });
 

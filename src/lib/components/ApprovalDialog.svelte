@@ -101,7 +101,7 @@
   .duration { color: var(--ink-soft); font-size: 13px; line-height: 1.5; margin: 10px 0 0; text-wrap: pretty; }
   .error { color: var(--danger); font-size: 13px; line-height: 1.5; margin: 0 0 10px; overflow-wrap: anywhere; }
   .ui-modal-foot { border-top: 1px solid var(--line-soft); padding-top: 14px; }
-  .ui-modal-actions { flex-wrap: wrap; }
+  @media (max-width: 480px) { .ui-modal-actions > :global(button) { flex: 1 1 auto; } }
   /* The browser hides the focus ring after a mouse click. Here it must show which button Enter presses. */
   .deny:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>
