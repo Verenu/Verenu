@@ -88,6 +88,16 @@ test('a gap this machine can close is never described as ready to hand off', () 
   assert.ok(nextSteps(issues, 'linux').every((step) => !/ready for review/.test(step)));
 });
 
+test('next steps cover missing checks and never offer a new pass to clear a recorded failure', () => {
+  const criteria = [{ id: 'saved', expected: 'Saved' }, { id: 'shown', expected: 'Shown' }];
+  const failed = { ...passed, category: 'acceptance', criterion: 'saved', status: 'failed' };
+  const steps = nextSteps(evaluate(['static', 'unit'], [failed], identity, criteria).issues, 'linux');
+  assert.equal(steps.length, 3);
+  assert.match(steps[0], /static, unit/);
+  assert.match(steps[1], /^Resolve .* saved/);
+  assert.match(steps[2], /^Record shown: --observed/);
+});
+
 test('observed outcomes become acceptance evidence bound to current source', () => {
   const criteria = [{ id: 'saved', expected: 'Context survives restart' }];
   const describe = (path) => ({ path, sha256: 'hash' });
@@ -95,7 +105,7 @@ test('observed outcomes become acceptance evidence bound to current source', () 
   assert.equal(records[0].observed, 'Name = same after restart');
   assert.equal(records[0].artifacts.length, 2);
   assert.equal(evaluate(['session'], [passed, ...records], identity, criteria).status, 'verified');
-  for (const args of [['--observed', 'saved=seen'], ['--observed', 'saved'], ['--observed', 'other=seen', '--artifact', 'a'], ['--artifact', 'a']]) {
+  for (const args of [['--observed', 'saved=seen'], ['--observed', 'saved'], ['--observed', 'saved= ', '--artifact', 'a'], ['--observed', 'other=seen', '--artifact', 'a'], ['--artifact', 'a']]) {
     assert.throws(() => observedRecords(args, criteria, identity, describe));
   }
 });

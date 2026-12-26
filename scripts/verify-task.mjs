@@ -33,7 +33,11 @@ const native = nativeRequirements(files, task.native || []);
 if (native.length && !required.includes('native-integration')) required.push('native-integration');
 const directory = path.join(root, 'test-results', `task-${randomUUID()}`);
 const reportPath = path.resolve(option('--report', path.join(directory, 'verification.json')));
-const records = observedRecords(args, task.acceptance || [], identity, artifact);
+const records = observedRecords(args, task.acceptance || [], identity, (file) => {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile() || !stat.size) throw new Error(`--artifact ${file} must be a file with content`);
+  return artifact(file);
+});
 const supplied = option('--evidence', null);
 if (supplied) {
   const evidence = JSON.parse(fs.readFileSync(supplied, 'utf8'));
