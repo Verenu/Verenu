@@ -153,6 +153,7 @@ test('a late model save response cannot restore state after an agent change', as
     await page.reload();
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.models"]').click();
+    await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
     await page.route('**/__verenu_dev/invoke', async route => {
       if (route.request().postDataJSON().command !== 'save_model_settings_if_unchanged') return route.fallback();
       const response = await route.fetch();
@@ -190,6 +191,7 @@ test('external model-related changes block preset writes until reload', async ({
     await page.reload();
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.models"]').click();
+    await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
     await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
     await session.invoke('save_setting', { key: 'cleanup_enabled', value: false });
     await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', ['cleanup_enabled']));
@@ -246,6 +248,7 @@ test('model settings warn and reload after an external change', async ({ page, s
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.models"]').click();
   await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
+  await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
   await session.invoke('save_setting', { key: 'transcription_default_model', value: 'groq/agent-model' });
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('verenu:agent-settings-changed', { detail: ['transcription_default_model'] })));
   await expect(modelsChanged(page)).toBeVisible();
@@ -286,6 +289,7 @@ test('Quality compares two models and is still chosen after a reload', async ({ 
     await page.reload();
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.models"]').click();
+    await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
   };
   const row = page.locator(`[data-setting-target="api-key-${provider.id}"]`);
   const quality = row.getByRole('radio', { name: 'Quality', exact: true });

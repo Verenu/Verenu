@@ -1,6 +1,6 @@
 <script lang="ts">
   import { refreshAppleIntelligence } from '../../appleIntelligence.svelte';
-  import { onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { beginCustomProviderRefresh, customProviderStore } from '../../customProviders.svelte';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -262,8 +262,8 @@
     presetDownload.start(preset, missing, cleanupEnabled, chosenNow());
   }
 
-  const page = {};
-  onMount(() => presetDownload.attach(page));
+  const page = { saved: () => persistChain };
+  onDestroy(presetDownload.attach(page));
   $effect(() => {
     const ready = presetDownload.ready;
     if (!ready || !hydrated || modelConflict || !presetDownload.belongsTo(page)) return;
@@ -898,10 +898,10 @@
   const severalServices = (chain: string[]) => new Set(chain.filter(isCloudModel).map(id => splitModelId(id)?.provider)).size > 1;
   /** There is only an order to pick when more than one service in the cloud is chosen for the same step. */
   const canPickFastest = $derived(severalServices(speechChain) || severalServices(cleanupChain));
-  /** Quality keeps speech in order, because it compares the first two, and only picks the fastest for cleanup. */
-  const automatic = $derived(modelSelectionMode === 'quality' ? severalServices(cleanupChain) : modelSelectionMode !== 'manual' && canPickFastest);
+  /** Quality keeps speech in order, because it compares the first two, so the switch would break it and is not shown. */
+  const automatic = $derived((modelSelectionMode === 'fastest' || modelSelectionMode === 'balanced') && canPickFastest);
   /** Automatic modes put the cloud before this device, so turning one on must not send speech away that stays here now. */
-  const offerFastest = $derived(automatic || (canPickFastest && (speechInCloud || !speechChain.some(isCloudModel))));
+  const offerFastest = $derived(automatic || (modelSelectionMode === 'manual' && canPickFastest && (isCloudModel(firstSpeech) || !speechChain.some(isCloudModel))));
 
   function levelOf(provider: ProviderId): Level | null {
     const match = matchActivePreset(cloudPresets(provider), activeConfig) ?? matchActivePreset(cloudPresets(), activeConfig);
@@ -941,7 +941,7 @@
 
   function chooseLevel(service: Service, level: Level) {
     // With one speech service, its level must not hand speech to another one.
-    if (!automatic || modelSelectionMode === 'quality' || !severalServices(speechChain) || level === 'accurate') return useService(service, level);
+    if (!automatic || !severalServices(speechChain) || level === 'accurate') return useService(service, level);
     const preset = cloudPresets().find(entry => entry.id === `cloud-${level}`);
     if (!preset) return;
     pickFastest = true;
@@ -1082,7 +1082,7 @@
   </div>
 {/if}
 
-<div class="models-body" class:hydrating={!hydrated || !dictationHealth.checked} inert={modelConflict}>
+<div class="models-body" class:hydrating={!hydrated || !dictationHealth.checked} inert={modelConflict || !hydrated}>
 <div class="status" data-testid="dictation-status">
   <DictationProblems onchoose={showChoices} onconnected={() => (notice = 'Key saved. Try a dictation.')} />
   {#if !blocked && (split || undo)}
@@ -1229,7 +1229,7 @@
     {#if backupNames.length}
       <button type="button" class="btn-ghost btn-compact" onclick={() => { if (!advancedModelUi) void handleAdvancedModelUi(true); }}>Change order</button>
     {:else if spareService}
-      <button type="button" class="btn-ghost btn-compact" onclick={() => addBackup(spareService)}>Use {spareService.name}</button>
+      <button type="button" class="btn-ghost btn-compact" aria-label="Use {spareService.name} as a backup" onclick={() => addBackup(spareService)}>Use {spareService.name}</button>
     {/if}
   </div>
   {#if offlinePreset}
