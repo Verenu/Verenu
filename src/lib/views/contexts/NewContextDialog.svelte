@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { fade } from 'svelte/transition';
   import { appLabel, assignApp, assignSubApp, assignWebsite, contextsStore, loadContexts, selectContext } from '../../contextsStore.svelte';
   import { CONTEXT_TEMPLATES, freeContextName, templateApps, type ContextTemplate } from '../../contextTemplates';
@@ -80,8 +81,14 @@
         else await assignSubApp(pick.subApp, created.id);
       }
     } catch (reason) {
-      const message = classifyIpcError(reason).message;
-      if (!created) { error = message; busy = false; return; }
+      const { kind, message } = classifyIpcError(reason);
+      if (!created) {
+        error = kind === 'duplicate' ? `You already have a group called ${finalName}.` : message;
+        busy = false;
+        await tick();
+        nameInput?.focus();
+        return;
+      }
       onerror(message);
     }
     await loadContexts(true);
@@ -94,7 +101,9 @@
 <Dialog title="New context group" width={560} {busy} class="modal-card context-modal" initialFocus={() => nameInput} {onclose}>
   <div class="part">
     <label class="part-title" for="context-name">Name</label>
-    <input id="context-name" class="ui-input" bind:this={nameInput} value={name} oninput={(event) => { typedName = event.currentTarget.value; error = ''; }} aria-label="Context group name" maxlength={NAME_LIMIT} placeholder="Work email" autocomplete="off" onkeydown={(event) => { if (event.key === 'Enter') void create(); }} />
+    <input id="context-name" class="ui-input" bind:this={nameInput} value={name} oninput={(event) => { typedName = event.currentTarget.value; error = ''; }} aria-label="Context group name" maxlength={NAME_LIMIT} placeholder="Work email" autocomplete="off" aria-invalid={Boolean(error)} aria-describedby={error ? 'context-name-error' : undefined} onkeydown={(event) => { if (event.key === 'Enter') void create(); }} />
+    {#if error}<p id="context-name-error" class="save-error" role="alert">{error}</p>
+    {:else if name.length >= NAME_LIMIT}<p class="hint" role="status">{NAME_LIMIT} characters is the limit</p>{/if}
   </div>
 
   <div class="part">
@@ -113,7 +122,7 @@
   <div class="part">
     <div class="part-title">Use it in</div>
     <TargetPicker folded={!template?.sites?.length} {picked} suggestedSites={template?.sites ?? []} suggestedLabel={template ? `Websites for ${template.name.toLowerCase()}` : ''}
-      onpick={(pick) => { picks = [...picks, pick]; }} />
+      onpick={(pick) => { picks = [...picks, pick]; }} onenter={() => void create()} />
     {#if picks.length > 0}
       <div class="chips">
         {#each picks as pick (pick.key)}
@@ -127,8 +136,6 @@
     {/if}
     {#each moving as item (item.label)}<p class="hint">{item.label} moves here from {item.owner}.</p>{/each}
   </div>
-
-  {#if error}<p class="save-error" role="alert">{error}</p>{/if}
 
   {#snippet footer()}
     <button type="button" class="btn-ghost" disabled={busy} onclick={onclose}>Cancel</button>
@@ -149,6 +156,6 @@
   #context-name { width: 100%; }
   .hint { margin: 6px 0 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; overflow-wrap: anywhere; text-wrap: pretty; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s-2); }
-  .save-error { margin: var(--s-3) 0 0; color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
+  .save-error { margin: 6px 0 0; color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
   @media (max-width: 560px) { .templates { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

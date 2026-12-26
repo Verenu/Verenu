@@ -57,8 +57,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   ] : []),
   { id: 'general-language', section: 'general', label: 'Spoken language', description: 'Choose the language you speak', target: 'general-language', keywords: ['locale', 'speech', 'transcription', 'accent', 'translate', 'wrong language'] },
   { id: 'general-microphone', section: 'general', label: 'Input device', description: 'Choose the microphone used for dictation', target: 'general-microphone', keywords: ['mic', 'input', 'audio', 'headset', 'not hearing me'], formerly: ['Microphone device'] },
-  { id: 'general-appearance', section: 'general', label: 'Appearance mode', description: 'Switch between the system, light, and dark look', target: 'general-appearance', keywords: ['light mode', 'dark mode', 'system theme'] },
-  { id: 'appearance-mode', section: 'appearance', label: 'Appearance', description: 'Choose the light, dark, or system look', target: 'appearance-mode', keywords: ['theme', 'light mode', 'dark mode', 'system', 'omarchy', 'look'] },
+  { id: 'appearance-mode', section: 'appearance', label: 'Appearance', description: 'Choose the light, dark, or system look', target: 'appearance-mode', keywords: ['theme', 'light mode', 'dark mode', 'system theme', 'omarchy', 'look'], formerly: ['Appearance mode'] },
   { id: 'appearance-accent', section: 'appearance', label: 'Accent color', description: 'Change the color used for actions, highlights, and focus rings', target: 'appearance-accent-card', keywords: ['colour', 'orange', 'brand', 'palette', 'custom color', 'hex', 'highlight'] },
   { id: 'appearance-themes', section: 'appearance', label: 'Themes', description: 'Pick, create, and edit full color themes', target: 'appearance-themes', keywords: ['custom colors', 'hex', 'background color', 'palette', 'create theme', 'theme gallery', 'theme editor', 'saved themes', 'catppuccin', 'nord', 'dracula', 'gruvbox', 'tokyo night'], desktopOnly: true },
   { id: 'appearance-pill-edge', section: 'appearance', label: 'Pill position', description: 'Put the dictation pill at the bottom, top, left, or right of the screen', target: 'appearance-pill-edge', keywords: ['pill', 'overlay', 'position', 'edge', 'side', 'top', 'bottom', 'left', 'right', 'move'], desktopOnly: true },
@@ -70,14 +69,15 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'text-caps-lock', section: 'text', label: 'Capitals while Caps Lock is on', formerly: ['Automatic caps lock detection'], description: 'Output dictation in uppercase while Caps Lock is on', target: 'text-caps-lock', keywords: ['uppercase', 'capitalization'] },
   { id: 'general-legacy', section: 'general', label: 'Legacy pages', description: 'Restore App Mappings, Dictionary, and Snippets pages', target: 'general-legacy', keywords: ['old pages'], formerly: ['App Mappings', 'Dictionary', 'Snippets'] },
 
-  { id: 'keys-groq', section: 'models', label: 'Groq API key', description: 'Connect Groq, or replace or remove its key', target: 'api-key-groq', fallbackTarget: 'custom-providers', keywords: ['whisper', 'qwen', 'free', 'password', 'token', 'provider'] },
+  { id: 'api-keys', section: 'models', label: 'API keys', description: 'Connect a service, or replace or remove its key', target: 'models-status', keywords: ['password', 'token', 'connect'] },
+  { id: 'keys-groq', section: 'models', label: 'Groq API key', description: 'Connect Groq, or replace or remove its key', target: 'api-key-groq', fallbackTarget: 'custom-providers', keywords: ['whisper', 'qwen'] },
   { id: 'keys-openai', section: 'models', label: 'OpenAI API key', description: 'Connect OpenAI, or replace or remove its key', target: 'api-key-openai', fallbackTarget: 'custom-providers', keywords: ['gpt', 'whisper'] },
   { id: 'keys-google', section: 'models', label: 'Gemini API key', description: 'Connect Gemini, or replace or remove its key', target: 'api-key-google', fallbackTarget: 'custom-providers', keywords: ['google'] },
   { id: 'keys-assemblyai', section: 'models', label: 'AssemblyAI API key', description: 'Connect AssemblyAI, or replace or remove its key', target: 'api-key-assemblyai', fallbackTarget: 'custom-providers', keywords: ['universal'] },
   { id: 'keys-openrouter', section: 'models', label: 'OpenRouter API key', description: 'Connect OpenRouter, or replace or remove its key', target: 'api-key-openrouter', fallbackTarget: 'custom-providers', keywords: ['router', 'gateway'] },
   { id: 'keys-xai', section: 'models', label: 'xAI API key', description: 'Connect xAI, or replace or remove its key', target: 'api-key-xai', fallbackTarget: 'custom-providers', keywords: ['grok'] },
 
-  { id: 'models-status', section: 'models', label: 'What runs your dictation', description: 'Pick this computer or a cloud service, and see what is wrong', target: 'models-status', keywords: ['provider', 'service', 'engine', 'cost', 'price', 'free', 'not working', 'does not work', 'stopped working', 'broken', 'fails', 'error', 'api key', 'whisper'], formerly: ['Models', 'Providers', 'API keys'] },
+  { id: 'models-status', section: 'models', label: 'What runs your dictation', description: 'Pick this computer or a cloud service, and see what is wrong', target: 'models-status', keywords: ['provider', 'service', 'engine', 'cost', 'price', 'free', 'not working', 'does not work', 'stopped working', 'broken', 'fails', 'error', 'whisper'], formerly: ['Models', 'Providers'] },
   { id: 'models-presets', section: 'models', label: 'Run on this device', description: 'Free and private models that work without internet', target: 'model-presets', keywords: ['recommended', 'local', 'offline', 'on device', 'download', 'private', 'computer'], formerly: ['Model presets', 'Local AI'] },
   { id: 'models-speed', section: 'models', label: 'Fastest, Balanced or Quality', description: 'Trade speed for accuracy in the service you use', target: 'models-active', fallbackTarget: 'models-status', keywords: ['speed', 'slow', 'accurate', 'recommended', 'cloud'], formerly: ['Cloud setups', 'Model selection'] },
   { id: 'models-backups', section: 'models', label: 'Backup', description: 'What takes over when your service does not answer', target: 'models-backups', fallbackTarget: 'advanced-models', keywords: ['outage', 'down', 'second', 'chain'], formerly: ['Fallback', 'Fallback models'] },
@@ -192,21 +192,28 @@ function stem(word: string): string {
   return base.length > 3 ? base.replace(/[es]$/, '') : base;
 }
 
-function scoreEntry(entry: SettingsSearchEntry, query: string, tokens: string[], partial: boolean, sentence: boolean): number {
+/** Each service's key is its own result only when someone names the service. Otherwise "API keys" stands for all. */
+const namesService = (entry: SettingsSearchEntry, tokens: string[]) => {
+  const words = normalize([entry.label.replace('API key', ''), ...(entry.keywords ?? [])].join(' ')).split(' ');
+  return tokens.some((token) => words.some((word) => word.startsWith(token)));
+};
+
+function scoreEntry(entry: SettingsSearchEntry, query: string, tokens: string[], partial: boolean): number {
+  if (entry.id.startsWith('keys-') && !namesService(entry, tokens)) return -1;
   const names = [entry.label, ...(entry.formerly ?? [])].map(normalize);
   const description = normalize(entry.description);
   const keywords = normalize(entry.keywords?.join(' ') ?? '');
   const haystack = `${names.join(' ')} ${description} ${keywords}`;
   const words = haystack.split(' ');
-  // Words from a sentence only count at the start of a word ("test" is not "fastest").
-  const found = tokens.filter((token) => (!sentence && haystack.includes(token)) || words.some((word) => word.startsWith(stem(token))));
+  // Only the start of a word counts, so "gain" does not find "again".
+  const found = tokens.filter((token) => words.some((word) => word.startsWith(stem(token))));
   if (partial ? found.length === 0 : found.length < tokens.length) return -1;
 
   if (names[0] === query) return 120;
   if (names.includes(query)) return 110;
   if (names.some((name) => name.startsWith(query))) return 100;
-  if (names.some((name) => name.includes(query))) return 80;
-  if (keywords.includes(query)) return 55;
+  if (names.some((name) => ` ${name}`.includes(` ${query}`))) return 80;
+  if (` ${keywords}`.includes(` ${query}`)) return 55;
   const inName = tokens.filter((token) => names.some((name) => name.includes(stem(token)))).length;
   return (partial ? 35 * (found.length / tokens.length) : 35) + inName;
 }
@@ -225,8 +232,8 @@ export function searchSettings(
   const candidates = SETTINGS_SEARCH_ENTRIES
     .filter((entry) => visible.has(entry.section) && (android ? !entry.desktopOnly : !entry.androidOnly));
 
-  const rank = (tokens: string[], partial: boolean, sentence = true, atLeast = 0) => candidates
-    .map((entry) => ({ entry, score: scoreEntry(entry, tokens.join(' '), tokens, partial, sentence) }))
+  const rank = (tokens: string[], partial: boolean, atLeast = 0) => candidates
+    .map((entry) => ({ entry, score: scoreEntry(entry, tokens.join(' '), tokens, partial) }))
     .filter((result) => result.score >= atLeast)
     .sort((a, b) => b.score - a.score
       // "Gemini" means the service before any one of its models.
@@ -235,10 +242,10 @@ export function searchSettings(
     .slice(0, limit)
     .map((result) => result.entry);
 
-  const exact = rank(all, false, false);
+  const exact = rank(all, false);
   if (!useful.length || (exact.length && useful.length === all.length)) return exact;
   // "turn off cleanup" is about cleanup. A setting named or tagged with the whole phrase still comes first.
-  const loose = [...new Set([...rank(all, false, false, 55), ...rank(useful, false), ...exact])].slice(0, limit);
+  const loose = [...new Set([...rank(all, false, 55), ...rank(useful, false), ...exact])].slice(0, limit);
   if (loose.length >= 3 || useful.length < 2) return loose;
   // A whole sentence rarely matches every word. Add the settings that match the most of it.
   return [...new Set([...loose, ...rank(useful, true)])].slice(0, 6);

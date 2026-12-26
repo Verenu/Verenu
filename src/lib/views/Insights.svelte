@@ -29,8 +29,6 @@
 
   // Whatever was here last time is on screen in the first frame, then refreshed behind it.
   let data = $state.raw<InsightsPayload | null>(untrack(() => cachedInsights(session.range, session.contextId)));
-  /** Every group's share of the period, kept while one group is chosen. */
-  let whole = $state.raw<InsightsPayload | null>(untrack(() => cachedInsights(session.range, null)));
   let pricing = $state.raw<PricingSnapshot | null>(cachedPricing());
   let status = $state<'loading' | 'loaded' | 'error'>('loading');
   let error = $state('');
@@ -74,8 +72,6 @@
       if (!mounted || token !== fetchToken) return;
       data = { ...EMPTY_INSIGHTS, ...payload };
       rememberInsights(range, contextId, data);
-      if (contextId === null) whole = data;
-      else if (!whole) void loadWhole(range);
       status = 'loaded';
       error = '';
     } catch (err) {
@@ -90,18 +86,7 @@
     }
   }
 
-  async function loadWhole(range: InsightsRange) {
-    try {
-      const payload = { ...EMPTY_INSIGHTS, ...await invoke<InsightsPayload>('get_insights', { days: range, contextId: null }) };
-      rememberInsights(range, null, payload);
-      if (mounted && session.range === range) whole = payload;
-    } catch (err) {
-      console.warn('IPC get_insights failed for the group list:', err);
-    }
-  }
-
   function show() {
-    whole = cachedInsights(session.range, null);
     const cached = cachedInsights(session.range, session.contextId);
     if (cached) data = cached;
     void load({ silent: cached !== null });
@@ -203,7 +188,7 @@
       {/if}
       <h1 class="ui-page-title page-h">{session.tab ? TAB_TITLES[session.tab] : 'Insights'}</h1>
       {#if activeContext}
-        <button type="button" class="filter" aria-label="Show every context group, not only {activeContext.name}" onclick={clearContext}>{activeContext.name}<Icon name="close" size={12} /></button>
+        <button type="button" class="filter" aria-label="Show every context group, not only {activeContext.name}" onclick={clearContext}><span>{activeContext.name}</span><Icon name="close" size={12} /></button>
       {/if}
     </div>
     <CompactSelect value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange}
@@ -243,7 +228,7 @@
       {#key session.tab}
         <div class="screen" in:fly={{ y: motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.base), easing: expoOut }}>
           {#if session.tab === 'habits'}<HabitsTab {data} />
-          {:else if session.tab === 'places'}<PlacesTab {data} {contexts} groups={whole} {placeName} oncontext={pickContext} />
+          {:else if session.tab === 'places'}<PlacesTab {data} {contexts} {placeName} oncontext={pickContext} />
           {:else if session.tab === 'words'}<WordsTab {data} {contextName} onadded={() => void load({ silent: true })} />
           {:else if session.tab === 'speed'}<SpeedTab {data} {pricing} />
           {:else}<Overview {data} {rows} metric={session.metric} {github} {rangeText} onmetric={(metric) => (session.metric = metric)} onopen={open} />{/if}
@@ -263,6 +248,9 @@
   @media (hover: hover) { .back:hover { background: var(--control-hover); color: var(--ink-strong); } .filter:hover { background: var(--control-active); } }
   .back:focus-visible, .filter:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
   .filter { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-xs); background: var(--control-hover); color: var(--ink-soft); font: inherit; font-size: var(--fs-small); cursor: pointer; }
+  .filter span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .filter :global(svg) { flex: 0 0 auto; }
+  .head h1 { flex: 0 0 auto; }
 
   .github-warning { margin: calc(var(--s-3) * -1) 0 var(--s-5); color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; }
   .failed { margin-bottom: var(--s-5); }
@@ -311,7 +299,13 @@
 
   @container insights (max-width: 620px) { .insights :global(.pair) { grid-template-columns: minmax(0, 1fr); } }
   @container insights (max-width: 520px) {
-    .head { margin-bottom: var(--s-6); }
+    /* The chosen group gets its own line, so the title keeps to one. */
+    .head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0; margin-bottom: var(--s-6); }
+    .head-title { display: contents; }
+    .head h1 { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .head > :global(.compact-select) { grid-column: 3; grid-row: 1; margin-left: var(--s-3); }
+    .back { margin-right: var(--s-2); }
+    .filter { grid-row: 2; grid-column: 1 / -1; justify-self: start; max-width: 100%; height: 32px; margin-top: var(--s-3); }
     .insights :global(.wide-only) { display: none; }
     .insights :global(.rank-table th), .insights :global(.rank-table td) { padding-left: var(--s-3); }
   }

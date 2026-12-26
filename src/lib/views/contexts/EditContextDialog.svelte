@@ -20,7 +20,7 @@
   async function run(work: () => Promise<void>) {
     busy = true;
     error = '';
-    try { await work(); onclose(); } catch (reason) { error = classifyIpcError(reason).message; armed = false; } finally { busy = false; }
+    try { await work(); onclose(); } catch (reason) { const failure = classifyIpcError(reason); error = failure.kind === 'duplicate' ? `You already have a group called ${name.trim()}.` : failure.message; armed = false; } finally { busy = false; }
   }
   function save() {
     if (!name.trim()) { error = 'Give this group a name.'; return; }
@@ -35,13 +35,13 @@
 <Dialog title="Edit context group" width={440} {busy} class="modal-card context-modal" initialFocus={() => input} {onclose}>
   <div class="field">
     <label for="context-name">Name</label>
-    <span class="count ui-num" class:is-limit={name.length >= NAME_LIMIT}>{name.length}/{NAME_LIMIT}</span>
     <input id="context-name" class="ui-input" bind:this={input} bind:value={name} aria-label="Context group name" maxlength={NAME_LIMIT} autocomplete="off" onkeydown={(event) => { if (event.key === 'Enter') save(); }} />
+    {#if error}<p class="save-error" role="alert">{error}</p>
+    {:else if name.length >= NAME_LIMIT}<p class="limit" role="status">{NAME_LIMIT} characters is the limit</p>{/if}
   </div>
   <div class="field-title">Icon</div>
   <IconEditor bind:icon bind:color />
   {#if armed}<p class="confirm">Deleting {context.name} moves its words and snippets to Everywhere. Its apps and websites go back to using Everywhere too.</p>{/if}
-  {#if error}<p class="save-error" role="alert">{error}</p>{/if}
   {#snippet footer()}
     {#if !context.is_everywhere}<button type="button" class={armed ? 'btn-danger delete' : 'btn-quiet delete'} disabled={busy} onclick={remove}>{armed ? 'Delete group' : 'Delete…'}</button>{/if}
     <button type="button" class="btn-ghost" disabled={busy} onclick={onclose}>Cancel</button>
@@ -50,13 +50,13 @@
 </Dialog>
 
 <style>
-  .field { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+  .field { display: grid; gap: 6px; }
   .field label, .field-title { color: var(--ink-strong); font-size: var(--fs-small); font-weight: 500; }
   .field-title { margin: var(--s-5) 0 var(--s-2); }
-  .field input { grid-column: 1 / -1; }
-  .count { color: var(--ink-mute); font-size: var(--fs-caption); }
-  .count.is-limit { color: var(--danger); }
-  .confirm, .save-error { margin: var(--s-4) 0 0; font-size: var(--fs-small); line-height: 1.5; overflow-wrap: anywhere; }
+  .confirm { margin: var(--s-4) 0 0; }
+  .limit { margin: 6px 0 0; color: var(--ink-mute); font-size: var(--fs-small); }
+  .save-error { margin: 0; }
+  .confirm, .save-error { font-size: var(--fs-small); line-height: 1.5; overflow-wrap: anywhere; }
   .confirm { color: var(--ink-soft); }
   .save-error { color: var(--danger); }
   .delete { margin-right: auto; }

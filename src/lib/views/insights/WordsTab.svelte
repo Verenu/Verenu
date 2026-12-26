@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import Disclosure from '../../components/Disclosure.svelte';
   import EmptyState from '../../components/EmptyState.svelte';
   import Icon from '../../components/Icon.svelte';
   import { formatIpcError } from '../../stores';
@@ -8,16 +9,17 @@
   import { fmtCompact, fmtNumber } from './helpers';
   import type { InsightsCorrection, InsightsPayload } from './types';
 
-  let { data, contextName, onadded, more = $bindable(false) }: {
+  let { data, contextName, onadded, details = $bindable(false) }: {
     data: InsightsPayload;
     contextName: (id: number) => string | null;
     /** The vocabulary changed, so the page has newer figures to read. */
     onadded: () => void;
-    /** The figures behind "Show more". */
-    more?: boolean;
+    /** What cleanup changed, closed until asked for. */
+    details?: boolean;
   } = $props();
 
   const SHORT_LIST = 5;
+  let all = $state(false);
   let list = $state<HTMLElement | null>(null);
 
   const cleanup = $derived(data.cleanup);
@@ -29,6 +31,7 @@
   const fillerMost = $derived(Math.max(1, ...fillers.top.map((filler) => filler.removed)));
   const words = $derived(data.words);
   const wordMost = $derived(Math.max(1, words.top[0]?.count ?? 0));
+  const shown = $derived(all ? Infinity : SHORT_LIST);
   const vocabulary = $derived(data.vocabulary);
   const untracked = $derived(cleanup.activity_incomplete && cleanup.activity_tracked_dictations === 0);
   const atLeast = $derived(cleanup.activity_incomplete ? 'at least ' : '');
@@ -108,7 +111,7 @@
       <h2 id="top-h">Said most</h2>
       {#if words.top.length > 0}
         <ol class="ranked">
-          {#each words.top.slice(0, SHORT_LIST) as entry, i (entry.word)}
+          {#each words.top.slice(0, shown) as entry, i (entry.word)}
             <li>
               <span class="word" title={entry.word}>{entry.word}</span>
               <span class="rank-track" aria-hidden="true"><span class:strong={i === 0} style:width="{(entry.count / wordMost) * 100}%"></span></span>
@@ -122,7 +125,7 @@
       <h2 id="fillers-h">{fillers.removed > 0 ? `${fmtNumber(fillers.removed)} ${fillers.removed === 1 ? 'filler' : 'fillers'} removed` : 'Fillers'}</h2>
       {#if fillers.top.length > 0}
         <ul class="ranked">
-          {#each fillers.top.slice(0, SHORT_LIST) as filler, i (filler.word)}
+          {#each fillers.top.slice(0, shown) as filler, i (filler.word)}
             <li title="{fmtNumber(filler.removed)} of {fmtNumber(filler.said)} removed">
               <span class="word">{filler.word}</span>
               <span class="rank-track" aria-hidden="true"><span class:strong={i === 0} style:width="{(filler.removed / fillerMost) * 100}%"></span></span>
@@ -134,7 +137,11 @@
     </section>
   </div>
 
-  {#if more}
+  {#if words.top.length > SHORT_LIST || fillers.top.length > SHORT_LIST}
+    <button type="button" class="btn-quiet btn-compact more" aria-expanded={all} onclick={() => (all = !all)}>{all ? 'Show fewer' : 'Show more words'}</button>
+  {/if}
+
+  <Disclosure label="What cleanup changed" id="cleanup-changes" class="changes" bind:open={details}>
     <section class="block" aria-labelledby="cleanup-h">
       <h2 id="cleanup-h">
         {#if !hasText}Nothing to compare in this period yet{:else if change <= -0.005}Cleanup made your text {fmtPercent(-change)} shorter{:else if change >= 0.005}Cleanup made your text {fmtPercent(change)} longer{:else}Cleanup kept your text the same length{/if}
@@ -148,8 +155,7 @@
       </dl>
     </section>
     {@render usedMost()}
-  {/if}
-  <button type="button" class="btn-quiet btn-compact more" aria-expanded={more} onclick={() => (more = !more)}>{more ? 'Show less' : 'Show more'}</button>
+  </Disclosure>
 {/if}
 
 <style>
@@ -167,7 +173,9 @@
   .num { color: var(--ink-mute); font-size: var(--fs-body); font-variant-numeric: tabular-nums; text-align: right; }
   .ranked li { display: grid; grid-template-columns: minmax(72px, 38%) minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); min-height: 32px; }
   .word { min-width: 0; overflow: hidden; color: var(--ink-strong); font-size: var(--fs-body); text-overflow: ellipsis; white-space: nowrap; }
-  .more { margin: var(--s-5) 0 0 calc(var(--s-3) * -1); }
+  .more { margin: var(--s-3) 0 0 calc(var(--s-3) * -1); }
+  :global(.changes) { margin-top: var(--s-6); }
+  :global(#cleanup-changes) { padding-top: var(--s-5); }
   .used { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-6); }
   .used li { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; }
   .used b { color: var(--ink-mute); font-size: var(--fs-small); font-weight: 400; }

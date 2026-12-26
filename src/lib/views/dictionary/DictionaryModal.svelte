@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { invoke } from '../../tauri';
   import { formatIpcError, type DictionaryEntry } from '../../stores';
@@ -7,6 +7,7 @@
   import { dictionaryEntryId, editContextDictionaryEntry } from '../../contextDictionary';
   import { MOTION_MS, motionMs } from '../../motion';
   import Dialog from '../../components/Dialog.svelte';
+  import Disclosure from '../../components/Disclosure.svelte';
   import Segmented from '../../components/Segmented.svelte';
   import FormField from '../contexts/FormField.svelte';
   import { countCodePoints, MISTAKE_LIMIT, requireCreatedRecordMeta, TERM_LIMIT } from './helpers';
@@ -58,8 +59,18 @@
   const noun = $derived(contextId != null ? 'word' : 'term');
   const inheritedTerm = $derived(contextScoped && contextId !== EVERYWHERE_ID && Boolean(entry?.inherited_from_everywhere));
 
-  function conflictLocation() {
-    const names = conflictContexts.map((context) => context.is_everywhere ? 'Everywhere' : context.name);
+  /** Other groups that use this word, since editing it here edits it there. */
+  let sharedWith = $state('');
+  onMount(() => {
+    if (mode !== 'edit' || !contextScoped || inheritedTerm || !entry) return;
+    findConflictContexts(entry.term)
+      .then((contexts) => { sharedWith = nameContexts((contexts ?? []).filter((context) => context.id !== contextId)); })
+      .catch(() => {});
+  });
+
+  const conflictLocation = () => nameContexts(conflictContexts);
+  function nameContexts(contexts: ContextAssignment[]) {
+    const names = contexts.map((context) => context.is_everywhere ? 'Everywhere' : context.name);
     if (names.length <= 1) return names[0] ?? '';
     if (names.length === 2) return `${names[0]} and ${names[1]}`;
     return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
@@ -170,20 +181,20 @@
 
 <Dialog title={`${mode === 'add' ? 'Add' : 'Edit'} ${noun}`} width={440} class="modal-card" initialFocus={() => (inheritedTerm ? mistakeInput : termInput)} onclose={onClose}>
   <FormField label={noun === 'word' ? 'Word or name' : 'Term'} forId="dict-term" value={draftTerm} limit={TERM_LIMIT}
-    hint={inheritedTerm ? 'This one comes from Everywhere, so you can only rename it there.' : contextScoped && mode === 'edit' ? 'If another group uses this word too, it changes there as well.' : ''}>
-    <input id="dict-term" class="ui-input" type="text" placeholder="e.g. Kubernetes, Björk, ChatGPT" bind:value={draftTerm} bind:this={termInput} autocomplete="off" spellcheck="false" readonly={inheritedTerm} aria-describedby={inheritedTerm || (contextScoped && mode === 'edit') ? 'dict-term-hint' : undefined} />
+    hint={inheritedTerm ? 'This one comes from Everywhere, so you can only rename it there.' : sharedWith ? `Also changes in ${sharedWith}.` : ''}>
+    <input id="dict-term" class="ui-input" type="text" placeholder="e.g. Kubernetes, Björk, ChatGPT" bind:value={draftTerm} bind:this={termInput} autocomplete="off" spellcheck="false" readonly={inheritedTerm} aria-describedby={inheritedTerm || sharedWith ? 'dict-term-hint' : undefined} />
   </FormField>
   <FormField label="Often heard as" optional forId="dict-mistake" value={draftMistake} limit={MISTAKE_LIMIT}
     hint={contextScoped ? 'What Verenu writes by mistake, separated by commas. These only apply in this group.' : 'What Verenu writes by mistake, separated by commas.'}>
     <input id="dict-mistake" class="ui-input" type="text" placeholder="e.g. koobernetes, koobernettis" bind:value={draftMistake} bind:this={mistakeInput} autocomplete="off" spellcheck="false" aria-describedby="dict-mistake-hint" />
   </FormField>
   {#if mode === 'edit'}
-    <div class="confidence">
+    <Disclosure label="More options" id="dict-more" class="word-more">
       <div class="confidence-title">Confidence needed to replace</div>
       <Segmented value={replacementConfidence} label="Confidence needed to replace" onchange={(value) => { replacementConfidence = value; }}
         options={[{ value: 'low', label: 'Low' }, { value: 'default', label: 'Default' }, { value: 'high', label: 'High' }]} />
-      <p class="confidence-hint">{replacementConfidence === 'high' ? `Only corrects to this ${noun} when the sentence clearly calls for it. Needs AI cleanup.` : replacementConfidence === 'low' ? `Corrects to this ${noun} whenever it could fit.` : `Corrects to this ${noun} when it likely fits.`}{contextId != null ? ' Applies in every group that uses it.' : ''}</p>
-    </div>
+      <p class="confidence-hint">{replacementConfidence === 'high' ? `Only when the sentence clearly calls for this ${noun}. Needs AI cleanup.` : replacementConfidence === 'low' ? 'Whenever it could fit.' : 'When it likely fits.'}</p>
+    </Disclosure>
   {/if}
 
   {#if saveError}
@@ -202,10 +213,10 @@
 </Dialog>
 
 <style>
-  .confidence { margin-top: var(--s-4); }
-  .confidence-title { margin-bottom: 6px; color: var(--ink-strong); font-size: var(--fs-small); font-weight: 500; }
+  .confidence-title { margin: var(--s-2) 0 6px; color: var(--ink-strong); font-size: var(--fs-small); font-weight: 500; }
   .confidence-hint { margin: 6px 0 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; text-wrap: pretty; }
   .save-error { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin-top: var(--s-4); color: var(--danger); font-size: var(--fs-small); line-height: 1.5; overflow-wrap: anywhere; }
   .conflict-move-btn { flex: 0 0 auto; }
   .nudge { margin: var(--s-4) 0 0; color: var(--ink-soft); font-size: var(--fs-small); }
+  :global(.word-more) { margin-top: var(--s-4); }
 </style>

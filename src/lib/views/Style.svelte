@@ -51,17 +51,14 @@
 <div class="content-inner style-page">
   <PageHeader title="Style" titleClass="page-h" />
 
-  {#if error || !appStore.cleanupEnabled || !reads}
+  {#if error || !appStore.cleanupEnabled || current.cleanup === 'rules'}
     <div class="style-notices">
       {#if error}<Callout severity="error" onDismiss={() => { error = ''; }}>{error}</Callout>{/if}
       {#if !appStore.cleanupEnabled}
         <Callout severity="info" title="Cleanup is turned off" action={{ label: 'Turn cleanup on', onclick: () => emit('open-flow:open-settings-section', 'text') }}>Nothing on this page has an effect until it is on. Your choices are kept.</Callout>
       {/if}
       {#if current.cleanup === 'rules'}
-        <Callout severity="info">Your previous Basic cleanup setting is still active on this device. Pick a level below to replace it. Basic cannot be chosen again.</Callout>
-      {/if}
-      {#if !reads}
-        <Callout severity="info">Tone and instructions are not used at this cleanup setting.{toneInactive ? '' : ' Groups with their own cleanup still take their tone from here.'}</Callout>
+        <Callout severity="info">Your previous Basic cleanup setting is still active on this device. It ignores tone and instructions. Pick a level below to replace it. Basic cannot be chosen again.</Callout>
       {/if}
     </div>
   {/if}
@@ -73,6 +70,7 @@
     </Group>
     <div class="tone" class:is-off={toneInactive && appStore.cleanupEnabled} inert={toneInactive}>
       <Group title="Tone">
+        {#snippet actions()}{#if !reads && appStore.cleanupEnabled}<span class="unused">{toneInactive ? 'Not used while cleanup is off' : 'Only for groups with their own cleanup'}</span>{/if}{/snippet}
         <StyleChoices label="Tone" choices={toneChoices} value={current.tone} onpick={(id) => void choose({ tone: id })}
           onedit={(id, event) => void editPrompt(id, event, 'tone')} editLabel={(choice) => `Edit ${choice.name} tone instructions`} />
       </Group>
@@ -86,5 +84,6 @@
   .style-notices { display: flex; flex-direction: column; gap: var(--s-2); margin-bottom: var(--s-6); }
   .tone { margin-top: 28px; }
   .style-sections, .tone { transition: opacity var(--ui-duration-base) var(--ui-ease-out); }
+  .unused { color: var(--ink-mute); font-size: var(--fs-small); }
   .is-off { opacity: 0.45; pointer-events: none; user-select: none; }
 </style>

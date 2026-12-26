@@ -91,28 +91,22 @@
 
 <section class="writes" aria-label={solo ? 'How it writes' : 'How it writes here'}>
   {#if solo}
-    <div class="line" data-part="style">
-      <span class="name">Style</span>
-      <button type="button" class="open" onclick={() => { appStore.currentPage = 'style'; }}>
-        <span>{cleanupName(here.cleanup)}{reads ? `, ${toneName(here.tone)}` : ''}</span><Icon name="chevronRight" size={15} />
-      </button>
-    </div>
+    <button type="button" class="line opens" data-part="style" onclick={() => { appStore.currentPage = 'style'; }}>
+      <span class="name">Style</span><span class="now">{cleanupName(here.cleanup)}{reads ? `, ${toneName(here.tone)}` : ''}</span><Icon name="chevronRight" size={15} />
+    </button>
   {:else}
     <div class="line" data-part="cleanup">
       <span class="name">Cleanup</span>
-      <CompactSelect value={here.own.cleanup ?? ''} options={cleanupOptions} display={here.own.cleanup ? undefined : `${cleanupName(base.cleanup)} (default)`} label="Cleanup" menuMinWidth={250} onchange={pickCleanup} />
+      <CompactSelect value={here.own.cleanup ?? ''} options={cleanupOptions} display={here.own.cleanup ? undefined : `${base.cleanup === 'rules' ? 'Basic' : cleanupName(base.cleanup)} (default)`} label="Cleanup" menuMinWidth={250} onchange={pickCleanup} />
     </div>
     <div class="line" data-part="tone">
       <span class="name">Tone{#if unusedNote}<small>{unusedNote}</small>{/if}</span>
       <CompactSelect value={here.own.tone ?? ''} options={toneOptions} display={here.own.tone ? undefined : `${toneName(base.tone)} (default)`} label="Tone" menuMinWidth={250} onchange={pickTone} />
     </div>
   {/if}
-  <div class="line" data-part="instructions">
-    <span class="name" id="context-instructions-name">Instructions</span>
-    <button type="button" class="open" aria-labelledby="context-instructions-name context-instructions-now" aria-expanded={writing} aria-controls={writing ? 'context-instructions' : undefined} onclick={toggleInstructions}>
-      <span id="context-instructions-now" class:none={!ownInstructions} title={ownInstructions || undefined}>{writing ? '' : ownInstructions || 'None'}</span><Icon name="chevronDown" size={15} />
-    </button>
-  </div>
+  <button type="button" class="line opens" data-part="instructions" aria-expanded={writing} aria-controls={writing ? 'context-instructions' : undefined} onclick={toggleInstructions}>
+    <span class="name">Instructions</span><span class="now" title={ownInstructions || undefined}>{writing ? '' : ownInstructions || 'None'}</span><Icon name="chevronDown" size={15} />
+  </button>
   {#if writing}
     <div id="context-instructions" class="instructions" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
       <textarea bind:this={box} aria-label="Instructions" id="context-custom-instructions" class="ui-input scrollbar-standard" placeholder="Always write dates as DD/MM/YYYY." bind:value={draft} maxlength={INSTRUCTIONS_LIMIT} rows="2" spellcheck="false" dir="auto" onblur={flushInstructions}></textarea>
@@ -126,10 +120,9 @@
   {/if}
   {#each mappingNotes as text (text)}<p class="note"><Icon name="info" size={14} />{text}</p>{/each}
 
-  <div class="line" data-part="more">
-    <span class="name" id="context-more-name">More options</span>
-    <button type="button" class="open" aria-labelledby="context-more-name" aria-expanded={more} aria-controls={more ? 'context-more' : undefined} onclick={() => { more = !more; }}><Icon name="chevronDown" size={15} /></button>
-  </div>
+  <button type="button" class="line opens" data-part="more" aria-expanded={more} aria-controls={more ? 'context-more' : undefined} onclick={() => { more = !more; }}>
+    <span class="name">More options</span><span class="now"></span><Icon name="chevronDown" size={15} />
+  </button>
   {#if more}
     <div id="context-more" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
       <div class="line" data-part="formatting">
@@ -160,14 +153,15 @@
   .name { flex: 0 1 auto; min-width: 0; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; line-height: 1.4; }
   .name small { display: block; color: var(--ink-mute); font-size: var(--fs-small); font-weight: 400; }
 
-  /* A row that opens something shows its value where the other rows show their choice. */
-  .open { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; min-height: 28px; margin: 0; padding: 0 10px; border: 0; border-radius: var(--ui-dropdown-radius); background: transparent; color: var(--ink-strong); font: inherit; font-size: var(--fs-body); cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
-  .open span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .open .none { color: var(--ink-mute); }
-  .open :global(svg) { flex: 0 0 auto; color: var(--ink-faint); transition: transform var(--ui-duration-fast) var(--ui-ease-out); }
-  .open[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
-  @media (hover: hover) { .open:hover { background: var(--control-hover); } }
-  .open:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+  /* The whole row opens, and its value sits where the other rows show their choice. */
+  .opens { width: calc(100% + 2 * var(--s-3)); margin: 0 calc(-1 * var(--s-3)); padding: 0 var(--s-3); border: 0; border-radius: var(--r-sm); background: transparent; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
+  .opens::before { left: var(--s-3); right: var(--s-3); }
+  .opens .name { flex: none; font-weight: 500; }
+  .now { flex: 0 1 auto; min-width: 0; max-width: 60%; margin-left: auto; overflow: hidden; color: var(--ink-mute); font-size: var(--fs-body); text-overflow: ellipsis; white-space: nowrap; }
+  .opens :global(svg) { flex: 0 0 auto; margin-left: calc(-1 * var(--s-2)); color: var(--ink-faint); transition: transform var(--ui-duration-fast) var(--ui-ease-out); }
+  .opens[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
+  @media (hover: hover) { .opens:hover { background: var(--control-hover); } }
+  .opens:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
   .instructions { display: grid; gap: var(--s-2); padding: var(--s-1) 0 var(--s-4); }
   .instructions textarea { display: block; box-sizing: border-box; width: 100%; min-height: 60px; line-height: 1.5; resize: vertical; }

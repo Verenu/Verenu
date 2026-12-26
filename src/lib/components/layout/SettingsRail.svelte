@@ -179,6 +179,7 @@
               <button
                 type="button"
                 class="settings-search-result"
+                title={result.description}
                 onclick={() => openSettingsSearchResult(result)}
                 onkeydown={onSearchResultKeydown}
                 animate:searchResultReorder
@@ -186,7 +187,6 @@
                 out:fade={{ duration: motionMs(120) }}
               >
                 <span class="settings-search-result-title">{result.label}</span>
-                <span class="settings-search-result-hint">{result.description}</span>
               </button>
             {/each}
           </div>
@@ -380,12 +380,6 @@
   .settings-search-result-title {
     font-size: 12px;
     font-weight: 500;
-    line-height: 1.3;
-  }
-
-  .settings-search-result-hint {
-    color: var(--ink-mute);
-    font-size: var(--fs-caption);
     line-height: 1.3;
   }
 

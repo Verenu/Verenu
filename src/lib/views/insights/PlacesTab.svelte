@@ -13,17 +13,14 @@
   let {
     data,
     contexts,
-    groups,
     placeName,
     oncontext,
   }: {
     data: InsightsPayload;
     contexts: Context[];
-    /** The same period without a group chosen, so the list keeps every group. */
-    groups: InsightsPayload | null;
     placeName: (name: string, kind: InsightsPlace['kind']) => string;
-    /** Picks one group, or all of them again with null. */
-    oncontext: (id: number | null) => void;
+    /** Shows one group only. */
+    oncontext: (id: number) => void;
   } = $props();
 
   const SHORT_LIST = 8;
@@ -37,7 +34,8 @@
   const missing = $derived(Math.max(0, data.totals.total_transcriptions - places.dictations));
 
   const byId = $derived(new Map(contexts.map((context) => [context.id, context])));
-  const shares = $derived(groups ? contextShares(groups.contexts, groups.totals.words_in_range, 8) : []);
+  // With one group chosen, the page title already names it.
+  const shares = $derived(data.context_id === null ? contextShares(data.contexts, data.totals.words_in_range, 8) : []);
 </script>
 
 {#snippet bar(fraction: number, strong: boolean)}
@@ -91,19 +89,16 @@
         {@const context = share.contextId === null ? null : byId.get(share.contextId) ?? null}
         <li>
           {#if context}
-            {@const chosen = data.context_id === context.id}
-            <button type="button" aria-pressed={chosen} title={chosen ? 'Show every group' : `Show only ${context.name}`} onclick={() => oncontext(chosen ? null : context.id)}>
+            <button type="button" title={`Show only ${context.name}`} onclick={() => oncontext(context.id)}>
               <span class="place">
                 <span class="context-icon" style:color={context.color}>{#if context.is_everywhere}<Icon name="globe" size={16} />{:else}<ContextIcon icon={context.icon} size={16} />{/if}</span>
                 <span class="place-name" title={context.name}>{context.name}</span>
               </span>
-              <span class="go">{#if chosen}<Icon name="check" size={14} />{/if}</span>
               <span class="num strong">{fmtNumber(share.words)}</span>
             </button>
           {:else}
             <div>
               <span class="place"><span class="context-icon"><Icon name="more" size={16} /></span><span class="place-name">{share.contextId === null ? 'No group' : 'Deleted group'}</span></span>
-              <span class="go"></span>
               <span class="num strong">{fmtNumber(share.words)}</span>
             </div>
           {/if}
@@ -122,13 +117,11 @@
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .more { margin: var(--s-2) 0 0 calc(var(--s-3) * -1); }
   .contexts { margin: var(--s-2) calc(var(--s-2) * -1) calc(var(--s-1) * -1); padding: 0; list-style: none; }
-  .contexts button, .contexts div { display: grid; grid-template-columns: minmax(0, 1fr) 14px auto; align-items: center; gap: var(--s-3); width: 100%; min-height: 44px; padding: 6px var(--s-2); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-strong); font: inherit; font-size: var(--fs-body); text-align: left; }
+  .contexts button, .contexts div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); width: 100%; min-height: 44px; padding: 6px var(--s-2); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-strong); font: inherit; font-size: var(--fs-body); text-align: left; }
   .contexts button { cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   @media (hover: hover) { .contexts button:hover { background: var(--control-hover); } }
-  .contexts button[aria-pressed='true'] { background: var(--control-active); }
   .contexts button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .context-icon { display: grid; place-items: center; flex: 0 0 auto; width: 18px; color: var(--ink-mute); }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .strong { font-weight: 600; }
-  .go { display: grid; color: var(--ink-strong); }
 </style>

@@ -26,7 +26,7 @@
   import SiteIcon from '../../components/SiteIcon.svelte';
   import SubAppIcon from '../../components/SubAppIcon.svelte';
 
-  let { picked, onpick, withSubApps = true, suggestedSites = [], suggestedLabel = '', folded = false, input = $bindable(null) }: {
+  let { picked, onpick, withSubApps = true, suggestedSites = [], suggestedLabel = '', folded = false, onenter, input = $bindable(null) }: {
     /** Keys already in this group. */
     picked: Set<string>;
     onpick: (pick: TargetPick) => void;
@@ -35,13 +35,16 @@
     suggestedLabel?: string;
     /** Show only the search field until someone goes to it. */
     folded?: boolean;
+    /** Enter with nothing highlighted, which finishes the form this sits in. */
+    onenter?: () => void;
     input?: HTMLInputElement | null;
   } = $props();
 
   const LIMIT = 60;
   const id = $props.id();
   let query = $state('');
-  let active = $state(0);
+  /** Nothing is highlighted until someone types or uses the arrows, so Enter never adds an app by surprise. */
+  let active = $state(-1);
   let list = $state<HTMLDivElement | null>(null);
   // It stays open after that, so leaving the field never moves what someone is about to click.
   let visited = $state(false);
@@ -91,7 +94,7 @@
   const options = $derived(sections.flatMap((section) => section.options));
   const hiddenApps = $derived(Math.max(0, contextsStore.installedApps.filter((app) => matchesAppSearch(app, query)).length - LIMIT));
 
-  $effect(() => { query; active = 0; if (list) list.scrollTop = 0; });
+  $effect(() => { active = query.trim() ? 0 : -1; if (list) list.scrollTop = 0; });
 
   function choose(item: Option | undefined) {
     if (!item || item.picked) return;
@@ -104,11 +107,12 @@
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (step && options.length) {
       event.preventDefault();
-      active = (active + step + options.length) % options.length;
+      active = active < 0 ? (step > 0 ? 0 : options.length - 1) : (active + step + options.length) % options.length;
       document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: 'nearest' });
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      choose(options[active]);
+      if (active < 0 && !query.trim()) onenter?.();
+      else choose(options[active]);
     } else if (event.key === 'Escape' && query) {
       event.preventDefault();
       event.stopPropagation();
@@ -129,7 +133,7 @@
       aria-label="Search apps or type a website"
       aria-expanded={open}
       aria-controls={open ? `${id}-list` : undefined}
-      aria-activedescendant={open && options.length ? `${id}-${active}` : undefined}
+      aria-activedescendant={open && active >= 0 && options.length ? `${id}-${active}` : undefined}
       placeholder="Search apps, or type a website like mail.google.com"
       autocomplete="off"
       autocapitalize="off"
@@ -148,7 +152,7 @@
           <!-- The search field keeps focus and handles the keyboard for the whole list. -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div id="{id}-{index}" class="picker-option" class:is-active={index === active} class:is-picked={item.picked} role="option" tabindex="-1" aria-selected={item.picked} aria-disabled={item.picked}
-            onpointermove={() => { active = index; }} onpointerdown={(event) => event.preventDefault()} onclick={() => choose(item)}>
+            onpointerdown={(event) => event.preventDefault()} onclick={() => choose(item)}>
             {#if item.pick.kind === 'app'}<AppIcon exe={item.pick.app.exe} label={item.pick.label} size={18} />
             {:else if item.pick.kind === 'website'}<SiteIcon domain={item.pick.domain} size={18} />
             {:else}<SubAppIcon subApp={item.pick.subApp} label={item.pick.label} size={18} />{/if}
@@ -179,11 +183,11 @@
   .picker-search :global(svg) { position: absolute; left: 12px; pointer-events: none; }
   .picker-search input { width: 100%; min-width: 0; height: 40px; padding-left: 35px; border: 0; border-radius: 0; background: transparent; text-overflow: ellipsis; }
   .picker-search input:focus-visible { box-shadow: none; }
-  .picker-list { height: var(--picker-height, 216px); padding: 4px; border-top: 1px solid var(--line); overflow-y: auto; overscroll-behavior: contain; }
+  .picker-list { height: 178px; padding: 4px; border-top: 1px solid var(--line); overflow-y: auto; overscroll-behavior: contain; }
   @media (max-height: 640px) { .picker-list { height: 88px; } }
   .picker-title { padding: 8px 8px 4px; color: var(--ink-mute); font-size: var(--fs-caption); font-weight: 500; }
   .picker-option { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 8px; border-radius: var(--r-xs); color: var(--ink-strong); font-size: var(--fs-body); cursor: pointer; }
-  .picker-option.is-active { background: var(--control-hover); }
+  .picker-option.is-active, .picker-option:not(.is-picked):hover { background: var(--control-hover); }
   .picker-option.is-picked { color: var(--ink-mute); cursor: default; }
   .picker-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .picker-detail { flex: 0 1 auto; overflow: hidden; color: var(--ink-mute); font-size: var(--fs-small); text-overflow: ellipsis; white-space: nowrap; }

@@ -71,7 +71,7 @@ describe('PlacesTab', () => {
       totals: totals({ words_in_range: 100, total_transcriptions: 4 }),
       contexts: [{ context_id: 2, words: 60, transcriptions: 2 }],
     });
-    const { body } = render(PlacesTab, { props: { data, groups: data, contexts, placeName: (name: string) => name, oncontext: () => {} } });
+    const { body } = render(PlacesTab, { props: { data, contexts, placeName: (name: string) => name, oncontext: () => {} } });
     expect(text(body)).toContain('Coding');
     expect(text(body)).toContain('No group');
     expect(body.match(/<button/g)).toHaveLength(1);
@@ -82,7 +82,7 @@ describe('PlacesTab', () => {
       totals: totals({ words_in_range: 100, total_transcriptions: 50 }),
       places: { top: [{ name: 'code', kind: 'app', words: 80, transcriptions: 40, speaking_ms: 1_000, prev_words: 0 }], count: 1, dictations: 40, prev_comparable: false },
     });
-    const body = text(render(PlacesTab, { props: { data, groups: data, contexts, placeName: (name: string) => name, oncontext: () => {} } }).body);
+    const body = text(render(PlacesTab, { props: { data, contexts, placeName: (name: string) => name, oncontext: () => {} } }).body);
     expect(body).toContain('10 deleted dictations are not counted');
     expect(body).not.toContain('Change');
   });
@@ -90,7 +90,7 @@ describe('PlacesTab', () => {
 
 describe('WordsTab', () => {
   const words = (cleanup: Partial<InsightsPayload['cleanup']>, dictations = 5) => text(render(WordsTab, {
-    props: { data: payload({ totals: totals({ total_transcriptions: dictations }), cleanup: { ...EMPTY_INSIGHTS.cleanup, ...cleanup } }), contextName: () => null, onadded: () => {}, more: true },
+    props: { data: payload({ totals: totals({ total_transcriptions: dictations }), cleanup: { ...EMPTY_INSIGHTS.cleanup, ...cleanup } }), contextName: () => null, onadded: () => {}, details: true },
   }).body);
 
   it('marks partial counts as minimums', () => {

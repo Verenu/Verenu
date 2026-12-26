@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { fade } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import { fly } from 'svelte/transition';
   import type { Context, ContextSubApp, ContextTarget, ContextWebsiteTarget } from '../../stores';
   import { appLabel, assignApp, assignSubApp, assignWebsite, contextsStore, removeApp, removeWebsite } from '../../contextsStore.svelte';
   import { overlapNotes } from '../../contextTargets';
   import { classifyIpcError } from '../../errors';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
+  import { portal } from '../../portal';
   import { isAndroid } from '../../platform';
   import AppIcon from '../../components/AppIcon.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -36,6 +38,15 @@
 
   let adding = $state(false);
   let notice = $state<{ text: string; undo: () => Promise<unknown> } | null>(null);
+
+  // Long enough to read and reach Undo. It waits while the Add dialog is open, which shows the same text.
+  const NOTICE_MS = 8_000;
+  $effect(() => {
+    if (!notice || adding) return;
+    const timer = setTimeout(() => { notice = null; }, NOTICE_MS);
+    return () => clearTimeout(timer);
+  });
+  function openAdd() { notice = null; adding = true; }
 
   const nameOf = (id: number) => contextsStore.contexts.find((item) => item.id === id)?.name ?? 'another group';
 
@@ -77,7 +88,7 @@
 
 <section class="where" aria-label="Where it applies">
     {#if total === 0}
-      <button type="button" class="btn-primary btn-compact" onclick={() => { adding = true; }}><Icon name="plus" size={14} />Add app or website</button>
+      <button type="button" class="btn-primary btn-compact" onclick={openAdd}><Icon name="plus" size={14} />Add app or website</button>
     {:else}
       <div class="chips">
         <span class="lead">Used in</span>
@@ -94,12 +105,13 @@
         {/each}
         {#if cut < total}<button type="button" class="btn-quiet btn-compact chip-action" onclick={() => { showAll = true; }}>Show {total - cut} more</button>
         {:else if total > CHIP_LIMIT + 2}<button type="button" class="btn-quiet btn-compact chip-action" onclick={() => { showAll = false; }}>Show fewer</button>{/if}
-        <button type="button" class="btn-ghost btn-compact chip-action" aria-label="Add app or website" onclick={() => { adding = true; }}><Icon name="plus" size={14} />Add</button>
+        <button type="button" class="btn-ghost btn-compact chip-action" aria-label="Add app or website" onclick={openAdd}><Icon name="plus" size={14} />Add</button>
       </div>
     {/if}
     {#if notice && !adding}
-      <div class="notice" role="status" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>
-        <span>{notice.text}</span><button type="button" class="ui-link" onclick={undo}>Undo</button>
+      <!-- Over the page, so removing one app never moves the next one from under the pointer. -->
+      <div class="notice" use:portal={document.querySelector<HTMLElement>('.notices')} transition:fly={{ y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+        <span role="status">{notice.text}</span><button type="button" class="btn-quiet btn-compact" onclick={undo}><Icon name="undo" size={14} />Undo</button>
       </div>
     {/if}
   {#each notes.slice(0, 3) as text (text)}<p class="note"><Icon name="info" size={14} />{text}</p>{/each}
@@ -114,8 +126,8 @@
   .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
   .lead { margin-right: var(--s-1); color: var(--ink-mute); font-size: var(--fs-body); }
   .chip-action { min-height: 30px; }
-  .notice { display: flex; align-items: baseline; gap: var(--s-3); margin-top: var(--s-3); color: var(--ink-soft); font-size: var(--fs-small); overflow-wrap: anywhere; }
-  .notice .ui-link { flex: 0 0 auto; color: var(--ink-strong); }
+  .notice { display: flex; align-items: center; gap: var(--s-2); width: fit-content; max-width: 100%; min-height: 40px; padding: 4px 6px 4px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--bg-elev); box-shadow: var(--shadow-popover); color: var(--ink); font-size: var(--fs-small); font-weight: 500; overflow-wrap: anywhere; pointer-events: auto; }
+  .notice .btn-quiet { flex: 0 0 auto; }
   .note { display: flex; align-items: flex-start; gap: 7px; margin: var(--s-2) 2px 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; overflow-wrap: anywhere; }
   .note :global(svg) { flex: 0 0 auto; margin-top: 2px; }
 </style>

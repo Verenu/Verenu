@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../../components/Disclosure.svelte';
   import EmptyState from '../../components/EmptyState.svelte';
   import { modelDisplayLabel } from '../../components/settings/models';
   import type { ProviderId } from '../../settings';
@@ -25,19 +26,24 @@
   const span = (i: number) => (i === lastBucket ? `${i * BUCKET_S} s or more` : `${(i * BUCKET_S).toFixed(1)} to ${((i + 1) * BUCKET_S).toFixed(1)} s`);
   const dictations = (n: number) => `${fmtNumber(n)} ${n === 1 ? 'dictation' : 'dictations'}`;
 
-  // A dictation can hit more than one of these, so they are listed and never summed.
-  const problems = $derived([
-    { label: 'Used a backup model', count: speed.fallbacks },
-    { label: 'Pasted without cleanup', count: speed.cleanup_failures },
-    { label: 'Could not insert the text', count: speed.insert_failures },
-  ]);
-
   const cost = $derived(estimateCost(data.providers, pricing));
   // A model on this device costs nothing, which is a known price.
   const priced = $derived(cost.rows.some((row) => row.cost !== null || isLocalModel(row)));
   const perThousand = $derived(costPerThousandWords(priced ? cost.total : null, data.totals.words_in_range));
   const unpriced = $derived(cost.rows.some((row) => row.cost === null && !isLocalModel(row)));
   const models = $derived(modelRows(speed.models, cost.rows));
+
+  const ofAll = (count: number) => count > 0 ? `${fmtNumber(count)} of ${fmtNumber(speed.measured)}` : 'None';
+  // A dictation can hit more than one of the last three, so they are listed and never summed.
+  const facts = $derived([
+    ...(priced && cost.total > 0 && perThousand !== null ? [{ label: 'Cost per 1,000 words', value: money(perThousand) }] : []),
+    ...(priced && cost.total > 0 && data.totals.total_transcriptions > 0 ? [{ label: 'Cost per dictation', value: money(cost.total / data.totals.total_transcriptions) }] : []),
+    ...(speed.measured > 0 ? [
+      { label: 'Used a backup model', value: ofAll(speed.fallbacks) },
+      { label: 'Pasted without cleanup', value: ofAll(speed.cleanup_failures) },
+      { label: 'Could not insert the text', value: ofAll(speed.insert_failures) },
+    ] : []),
+  ]);
 
   function used(row: InsightsProviderUsage): string {
     if (row.task === 'transcription') return `${fmtDuration(row.audio_ms)} of speech`;
@@ -83,46 +89,35 @@
 {#if cost.rows.length > 0}
   <section class="block" aria-labelledby="cost-h">
     <h2 id="cost-h">{!priced ? 'No known price for these models' : cost.total > 0 ? `It cost about ${money(cost.total)}` : 'It cost nothing'}</h2>
-    {#if priced && cost.total > 0}
-      <dl class="figure-row">
-        {#if perThousand !== null}<div><dt>Per 1,000 words</dt><dd class="ui-num">{money(perThousand)}</dd></div>{/if}
-        {#if data.totals.total_transcriptions > 0}<div><dt>Per dictation</dt><dd class="ui-num">{money(cost.total / data.totals.total_transcriptions)}</dd></div>{/if}
-      </dl>
-      <p class="note">An estimate from list prices. Your providers bill you, not Verenu.{#if unpriced}{' '}Models with no known price are left out.{/if}</p>
-    {/if}
   </section>
 {/if}
 
-{#if models.length > 0}
-  <section class="block" aria-labelledby="models-h">
-    <h2 class="sr" id="models-h">By model</h2>
+{#if models.length > 0 || speed.measured > 0}
+  <Disclosure label="Details" id="speed-details" class="details">
+    {#if models.length > 0}
+      <table class="rank-table">
+        <thead><tr><th scope="col">Model</th><th scope="col" class="num">Time</th><th scope="col" class="num">Cost</th></tr></thead>
+        <tbody>
+          {#each models as row (row.key)}
+            <tr>
+              <th scope="row">
+                <span class="model" title={row.usage ? `${row.model}, ${used(row.usage)}` : row.model}>{modelDisplayLabel(row.provider as ProviderId, row.model)}</span>
+                <small>{row.task === 'transcription' ? 'Speech to text' : 'Cleanup'}</small>
+              </th>
+              <td class="num">{row.median_ms === null ? '–' : fmtWait(row.median_ms)}</td>
+              <td class="num">{isLocalModel(row) ? 'Free' : !row.usage || row.usage.cost === null ? 'No price' : money(row.usage.cost)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
     <table class="rank-table">
-      <thead><tr><th scope="col">Model</th><th scope="col" class="num">Time</th><th scope="col" class="num">Cost</th></tr></thead>
       <tbody>
-        {#each models as row (row.key)}
-          <tr>
-            <th scope="row">
-              <span class="model" title={row.usage ? `${row.model}, ${used(row.usage)}` : row.model}>{modelDisplayLabel(row.provider as ProviderId, row.model)}</span>
-              <small>{row.task === 'transcription' ? 'Speech to text' : 'Cleanup'}</small>
-            </th>
-            <td class="num">{row.median_ms === null ? '–' : fmtWait(row.median_ms)}</td>
-            <td class="num">{isLocalModel(row) ? 'Free' : !row.usage || row.usage.cost === null ? 'No price' : money(row.usage.cost)}</td>
-          </tr>
-        {/each}
+        {#each facts as fact (fact.label)}<tr><th scope="row">{fact.label}</th><td class="num">{fact.value}</td></tr>{/each}
       </tbody>
     </table>
-  </section>
-{/if}
-
-{#if speed.measured > 0}
-  <section class="block" aria-labelledby="smooth-h">
-    <h2 id="smooth-h">{speed.smooth === speed.measured ? (speed.measured === 1 ? 'It went through without a hitch' : `All ${fmtNumber(speed.measured)} went through without a hitch`) : `${fmtPercent(speed.smooth / speed.measured)} went through without a hitch`}</h2>
-    <dl class="figure-row">
-      {#each problems as problem (problem.label)}
-        <div><dt>{problem.label}</dt><dd class="ui-num">{fmtNumber(problem.count)}{#if problem.count > 0}<small>{fmtPercent(problem.count / speed.measured)}</small>{/if}</dd></div>
-      {/each}
-    </dl>
-  </section>
+    {#if priced && cost.total > 0}<p class="note">Costs are estimates from list prices. Your providers bill you, not Verenu.{#if unpriced}{' '}Models with no known price are left out.{/if}</p>{/if}
+  </Disclosure>
 {/if}
 
 <style>
@@ -136,4 +131,7 @@
   th small { display: block; color: var(--ink-mute); font-size: var(--fs-small); font-weight: 400; }
   .rank-table .num { min-width: 64px; }
   thead th { padding-block: 0 var(--s-2); color: var(--ink-mute); font-size: var(--fs-small); }
+  :global(.details) { margin-top: var(--s-6); }
+  :global(#speed-details) { padding-top: var(--s-4); }
+  .rank-table + .rank-table { margin-top: var(--s-6); }
 </style>

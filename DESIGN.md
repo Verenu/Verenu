@@ -52,7 +52,11 @@ A page opens with one answer and a few controls. Everything else is one click aw
 - **Show one number once.** A figure worth a card is worth the top of the page. The rest belongs on a detail screen.
 - **Do not link to what the sidebar already shows.**
 - **Say an inherited value in lighter text,** such as "Medium (default)". Pass it to `CompactSelect` as `display`. "Default" alone hides the answer.
-- **Report a failed action in a message over the page** with `verenu:error`, so nothing on it moves. An inline callout is for a page that could not load.
+- **Report a failed action in a message over the page** with `verenu:error`, so nothing on it moves. An inline callout is for a page that could not load. A message with Undo goes to the same place: `use:portal` with `.notices`, for about 8 seconds.
+- **Put a form error under its field.** At the bottom of a dialog it points at the wrong thing.
+- **If it looks like a row, all of it is clickable.** A row that opens or goes somewhere is one button, not a label beside a small chevron.
+- **Never highlight a suggestion nobody asked for.** A search list highlights an option only after typing or an arrow key, so Enter cannot add something by surprise.
+- **Say what does not apply beside the heading,** such as "Not used while cleanup is off". A banner that appears above a list moves the list out from under the pointer.
 - **Keep the keyboard's place.** When an action removes the button that was pressed, move focus to the next one like it.
 
 ## Speed limits
