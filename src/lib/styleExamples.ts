@@ -12,10 +12,11 @@ export const CLEANUP_LEVELS: { id: Exclude<CleanupIntensity, 'rules'>; name: str
   { id: 'high', name: 'Strong', desc: 'Rewrites it short and direct.' },
 ];
 
+/** From loosest to strictest, so the list reads as a scale like the cleanup levels do. */
 export const TONES: { id: ToneId; name: string; desc: string }[] = [
+  { id: 'very_casual', name: 'Very casual', desc: 'Mostly lowercase, light punctuation.' },
   { id: 'casual', name: 'Casual', desc: 'Contractions, normal punctuation.' },
   { id: 'formal', name: 'Formal', desc: 'Professional wording, no contractions.' },
-  { id: 'very_casual', name: 'Very casual', desc: 'Mostly lowercase, light punctuation.' },
 ];
 
 const WRITTEN: Record<AiCleanup, Record<ToneId, string>> = {

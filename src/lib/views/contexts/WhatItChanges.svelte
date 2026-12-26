@@ -94,7 +94,8 @@
 
   const targets = $derived(contextsStore.targets.filter((target) => target.context_id === context.id));
   const hasT3 = $derived(!isAndroid && (solo || [...targets, ...contextsStore.subApps.filter((subApp) => subApp.context_id === context.id)].some((target) => isT3App(target.executable))));
-  const hasAdvanced = $derived(!isMobile || hasT3);
+  /** One extra setting is shown as it is. Only two or more are worth folding away. */
+  const extras = $derived(Number(!isMobile) + Number(hasT3));
   let advancedOpen = $state(untrack(() => context.paste_in_chunks || Boolean(context.t3_skill_mentions_disabled)));
 
   const mappingNotes = $derived.by(() => {
@@ -119,6 +120,19 @@
 
 {#snippet resetButton(part: Part, patch: ContextPatch)}
   <button type="button" class="btn-quiet btn-compact reset" onclick={() => void reset(part, patch)}><Icon name="undo" size={13} />Use Everywhere</button>
+{/snippet}
+
+{#snippet extraRows()}
+  {#if !isMobile}
+    <Row label="Paste in chunks" description={solo ? 'Pastes long text in small pieces. Used only where no group applies.' : 'Pastes long text in small pieces, for command line tools that drop a big paste.'}>
+      <Toggle checked={context.paste_in_chunks} label="Paste in chunks" onchange={(value) => void save({ paste_in_chunks: value })} />
+    </Row>
+  {/if}
+  {#if hasT3}
+    <Row label="T3 Code skill names" description="Turns a spoken skill name into the /command T3 Code expects.">
+      <Toggle checked={!context.t3_skill_mentions_disabled} label="Format spoken skill names in T3 Code" onchange={(value) => void save({ t3_skill_mentions_disabled: !value })} />
+    </Row>
+  {/if}
 {/snippet}
 
 <section bind:this={root} class="ui-group changes" aria-labelledby="context-changes-title">
@@ -175,9 +189,9 @@
     <div class="line" data-part="instructions">
       <span class="name">
         <span class="name-tip">Instructions <InfoTip label="About instructions" text={solo ? 'Extra directions for AI cleanup, used for every dictation. Groups can add their own. Voice commands are separate, in Settings > Text.' : 'Extra directions for AI cleanup. The ones from Everywhere always apply, and these are added after them. Voice commands are separate, in Settings > Text.'} /></span>
-        {#if unusedNote}<span class="name-note">{unusedNote}</span>{:else if !solo}<span class="name-note">Added to Everywhere's</span>{/if}
+        {#if unusedNote}<span class="name-note">{unusedNote}</span>{:else if !solo}<span class="name-note">Added on top of Everywhere</span>{/if}
       </span>
-      {#if !solo}<span class="from"><span class="from-label">Everywhere</span><span class="clamp" title={everywhereInstructions}>{everywhereInstructions || 'None'}</span></span>{/if}
+      {#if !solo}<span class="from" class:is-none={!everywhereInstructions}><span class="from-label">Everywhere</span><span class="clamp" title={everywhereInstructions}>{everywhereInstructions || 'None'}</span></span>{/if}
       <div class="to">
         {#if ownInstructions && open !== 'instructions'}<p class="clamp own-text" dir="auto" title={ownInstructions}>{ownInstructions}</p>{/if}
         <button type="button" class="btn-ghost btn-compact value-button" aria-expanded={open === 'instructions'} aria-label={ownInstructions ? 'Edit instructions' : 'Add instructions'} onclick={() => void toggle('instructions')}>{open === 'instructions' ? 'Done' : ownInstructions ? 'Edit' : 'Add'}</button>
@@ -205,20 +219,10 @@
       </div>
     </div>
 
-    {#if hasAdvanced}
-      <div class="more">
-        <Disclosure id="context-advanced" label="More options" bind:open={advancedOpen}>
-          {#if !isMobile}
-            <Row label="Paste in chunks" description={solo ? 'Pastes long text in small pieces. Used only where no group applies.' : 'Pastes long text in small pieces, for command line tools that drop a big paste.'}>
-              <Toggle checked={context.paste_in_chunks} label="Paste in chunks" onchange={(value) => void save({ paste_in_chunks: value })} />
-            </Row>
-          {/if}
-          {#if hasT3}
-            <Row label="T3 Code skill names" description="Turns a spoken skill name into the /command T3 Code expects.">
-              <Toggle checked={!context.t3_skill_mentions_disabled} label="Format spoken skill names in T3 Code" onchange={(value) => void save({ t3_skill_mentions_disabled: !value })} />
-            </Row>
-          {/if}
-        </Disclosure>
+    {#if extras > 0}
+      <div class="more" class:is-single={extras === 1}>
+        {#if extras === 1}{@render extraRows()}
+        {:else}<Disclosure id="context-advanced" label="More options" bind:open={advancedOpen}>{@render extraRows()}</Disclosure>{/if}
       </div>
     {/if}
   </div>
@@ -233,8 +237,8 @@
   .changes { container: context-changes / inline-size; }
   .head-link { color: var(--ink-mute); font-size: var(--fs-small); }
 
-  .line { position: relative; display: grid; grid-template-columns: 148px minmax(0, 1fr) minmax(0, 1.25fr); align-items: center; gap: 4px var(--s-5); min-height: 52px; padding: 9px var(--s-4); }
-  .solo .line { grid-template-columns: 148px minmax(0, 1fr); }
+  .line { position: relative; display: grid; grid-template-columns: 156px minmax(0, 1fr) minmax(0, 1.25fr); align-items: center; gap: 4px var(--s-5); min-height: 52px; padding: 9px var(--s-4); }
+  .solo .line { grid-template-columns: 156px minmax(0, 1fr); }
   .line + .line::before, .editor + .line::before { content: ''; position: absolute; top: 0; left: var(--s-4); right: 0; height: 1px; background: var(--line-soft); }
 
   .head { min-height: 36px; padding-block: 6px; color: var(--ink-mute); font-size: var(--fs-small); font-weight: 500; }
@@ -247,7 +251,7 @@
   .name-note { color: var(--ink-mute); font-size: var(--fs-caption); font-weight: 400; }
 
   .from { min-width: 0; margin: 0; color: var(--ink-soft); font-size: var(--fs-body); line-height: 1.5; overflow-wrap: anywhere; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
-  .from.replaced { color: var(--ink-faint); text-decoration: line-through; text-decoration-color: var(--line-strong); }
+  .from.replaced { color: var(--ink-mute); }
   .from-label { display: none; }
   .to { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 
@@ -277,6 +281,7 @@
   .count.is-limit { color: var(--danger); }
 
   .more { position: relative; padding: 6px var(--s-4); }
+  .more.is-single { padding-block: 0; }
   .more::before { content: ''; position: absolute; top: 0; left: var(--s-4); right: 0; height: 1px; background: var(--line-soft); }
   .more :global(.disclosure-trigger) { color: var(--ink-mute); font-size: var(--fs-small); }
   .more :global(.ui-row) { padding-inline: 0; }
@@ -291,10 +296,10 @@
     .line, .solo .line { grid-template-columns: minmax(0, 1fr); gap: 4px; align-items: start; padding-block: 12px; }
     .solo .line:not(.example) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
     .from { color: var(--ink-mute); font-size: var(--fs-small); }
-    .from.replaced { text-decoration: none; }
     .from-label { display: inline; }
     .from-label::after { content: ': '; }
     .from:has(.clamp) { display: flex; gap: 4px; }
+    .from.is-none:has(.clamp) { display: none; }
     .to { margin-top: 4px; }
     .example .from { font-size: var(--fs-small); }
   }

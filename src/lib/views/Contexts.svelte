@@ -45,8 +45,10 @@
     try {
       const value = await invoke<Stats | null>('get_context_stats', { contextId: id });
       const next = value ? { id, value } : null;
-      if (JSON.stringify(next) !== JSON.stringify(stats)) library?.dismissMenu();
+      // Only numbers that appear, change, or leave can move the row an open menu belongs to.
+      const before = JSON.stringify(shownStats);
       stats = next;
+      if (JSON.stringify(shownStats) !== before) library?.dismissMenu();
     } catch {
       stats = null;
     }
@@ -65,7 +67,7 @@
   onMount(() => {
     let mounted = true;
     let stop: (() => void) | null = null;
-    void listen('verenu:context-updated', () => { void loadContexts(true); })
+    void listen('verenu:context-updated', () => { void loadContexts(true).then(() => library?.dismissMenu()); })
       .then((unlisten) => { if (mounted) stop = unlisten; else unlisten(); }).catch(() => {});
     void loadDesktopShortcuts();
     void loadContexts(true).then(() => { if (mounted && contextsStore.error) error = contextsStore.error; });
