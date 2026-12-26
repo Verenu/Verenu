@@ -69,7 +69,7 @@ test('free GitHub runners execute every owned file once and both full browser pr
   const jobs = workflow('pr-checks.yml').jobs;
   const owned = jobs['owned-sessions'];
   assert.equal(owned['runs-on'], 'ubuntu-24.04');
-  assert.equal(owned.needs, undefined);
+  assert.equal(owned.needs, 'session-backend');
   assert.equal(owned.strategy['fail-fast'], false);
   const matrix = owned.strategy.matrix.include;
   const files = fs.readdirSync(path.join(root, 'tests/dev-session')).filter(file => file.endsWith('.test.mjs')).sort();
@@ -102,6 +102,8 @@ test('free GitHub runners execute every owned file once and both full browser pr
   assert.equal(step.with.profile, 'owned');
   for (const key of ['suite', 'shard', 'project']) assert.equal(step.with[key], '${{ matrix.' + key + ' }}');
   assert.equal(step.with['report-prefix'], 'pr-${{ matrix.label }}');
+  const build = jobs['session-backend'].steps.find(step => step.uses === './.github/actions/session-backend');
+  assert.equal(step.with['session-backend'], build.with.artifact);
   assert.deepEqual(jobs['all-in-one-fast'].needs, ['fast-partitions', 'linux-regressions']);
   const shared = YAML.parse(fs.readFileSync(path.join(root, '.github/actions/regression-checks/action.yml'), 'utf8'));
   assert.equal(shared.inputs.profile.default, 'all');
@@ -113,13 +115,14 @@ test('free GitHub runners execute every owned file once and both full browser pr
   const promptCompile = shared.runs.steps.find(step => step.run?.includes('prompt_regression_fixtures_hold --no-run'));
   assert.match(promptCompile.if, /inputs\.fast-suites == ''/);
   assert.match(promptCompile.if, /,contract,/);
-  assert.equal(shared.runs.steps.find(step => step.run?.includes('cargo build --manifest-path src-tauri/Cargo.toml --features dev-session')).if, "inputs.profile == 'all' || inputs.profile == 'owned'");
+  assert.equal(shared.runs.steps.find(step => step.run?.includes('cargo build --manifest-path src-tauri/Cargo.toml --features dev-session')).if, "(inputs.profile == 'all' || inputs.profile == 'owned') && inputs.session-backend == ''");
 });
 
 test('PR jobs restore Rust caches without evicting caches seeded by master', () => {
   const checks = workflow('pr-checks.yml');
   const shared = YAML.parse(fs.readFileSync(path.join(root, '.github/actions/regression-checks/action.yml'), 'utf8'));
-  const cacheSteps = [...Object.values(checks.jobs).flatMap(job => job.steps || []), ...shared.runs.steps]
+  const backend = YAML.parse(fs.readFileSync(path.join(root, '.github/actions/session-backend/action.yml'), 'utf8'));
+  const cacheSteps = [...Object.values(checks.jobs).flatMap(job => job.steps || []), ...shared.runs.steps, ...backend.runs.steps]
     .filter(step => step.uses?.startsWith('Swatinem/rust-cache@'));
   assert.ok(cacheSteps.length >= 4);
   for (const step of cacheSteps) assert.equal(step.with['save-if'], "${{ github.event_name != 'pull_request' }}");
@@ -175,6 +178,8 @@ test('nightly publication requires exact-source regression verification', () => 
   for (const name of ['Audit npm dependencies', 'Audit Rust dependencies', 'Install cargo-audit']) {
     assert.deepEqual(releaseAudit.steps.find(step => step.name === name), prAudit.steps.find(step => step.name === name));
   }
+  assert.equal(release.jobs.owned.needs, 'session-backend');
+  assert.equal(release.jobs.owned.steps[1].with['session-backend'], release.jobs['session-backend'].steps[1].with.artifact);
   for (const job of Object.values(release.jobs)) {
     assert.equal(job.steps.find(step => step.uses?.startsWith('actions/checkout')).with.ref, '${{ inputs.source-ref }}');
   }
