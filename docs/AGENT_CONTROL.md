@@ -203,7 +203,10 @@ mutation: cancellation does not guarantee a native operation was undone.
   evidence. The local recovery record contains the deleted content; expired
   records are removed on the next bulk deletion or app start. It is not synced
   or included in backups. Counts are not proof that an entry is unused.
-- Read `diagnostics.snapshot`, lint current prompt templates using `prompts.lint`,
+- Work out what is going wrong with `diagnostics.snapshot`,
+  `diagnostics.dictations` and `diagnostics.logs`. See
+  [Diagnose a problem](#diagnose-a-problem).
+- Lint current prompt templates using `prompts.lint`,
   or explicitly invoke `test_cleanup_prompt` with the existing saved provider
   credentials. That last command makes a live provider request and may cost
   money. Linting alone does not prove provider behavior.
@@ -211,6 +214,36 @@ mutation: cancellation does not guarantee a native operation was undone.
   journal retention using `diagnostics.retention`.
 
 Read back mutations and reconcile any reported conflicts before retrying.
+
+## Diagnose a problem
+
+The `diagnostics` permission answers "what is going wrong" without any dictated
+text. Start with the snapshot and read `problems`:
+
+```bash
+npm run agent -- diagnostics.snapshot
+npm run agent -- diagnostics.dictations '{"limit":20,"problems_only":true}'
+npm run agent -- diagnostics.logs '{"level":"warn","since_ms":1767225600000}'
+```
+
+| Command | What it answers |
+| --- | --- |
+| `diagnostics.snapshot` | `problems` with a `code`, `severity`, `detail` and `next` step. Then app version, install type, operating system and desktop, permissions, shortcuts, microphone, selected and on-device models, recent results per provider, T3 Code pairing, sync, failure groups, and the newest 50 warnings and errors |
+| `diagnostics.dictations` | One record per dictation, newest first. `this_session` holds up to 100 since Verenu started, including failed, discarded and cancelled ones: outcome, failure stage and category, stage timings and models, provider problems, word count, app, Context ID and applied settings. `earlier` holds delivered dictations from history |
+| `diagnostics.logs` | Retained log lines, filtered by time, level and subsystem |
+| `diagnostics.top` | Counts of recurring failures from the opt-in journal below |
+
+`limit` for `diagnostics.dictations` is 1..100 (default 20). `since_ms` is an
+inclusive UTC timestamp. `problems_only` leaves out dictations that went well.
+
+These answers are built from an allowlist. Verenu rebuilds each log message from
+the message template in its own source and shows only numbers, flags, and
+provider, model and state names. Everything else appears as `…`. A log line from
+a dependency has no `message`. A model, provider or setting that is not a plain
+identifier appears as `custom`. Microphone names, Context names, websites, window
+titles, addresses and the text of errors are left out. For names, use
+`get_microphones` or `get_contexts`. For dictated text, use `history.page` with
+`include_text:true`, which needs the separate transcript text permission.
 
 ## Historical coverage and privacy
 
@@ -248,9 +281,10 @@ Deletion is logical SQLite deletion, not secure erasure of backups or disk block
 The journal has a 50,000 daily-group limit (oldest groups may be evicted), a
 512-event nonblocking queue, and a process-local dropped-event counter. Abrupt
 shutdown can lose queued events. Counts are recorded failure events, not unique
-dictations. Warning-only failures may not be recorded. Current-session diagnostic
-details can help interpret a matching fingerprint; old messages are not retained
-by this journal. Ordinary redacted logs retain their existing 30-day/256 MiB
+dictations. Warning-only failures may not be recorded. `failure_groups` in the
+current snapshot can help interpret a matching fingerprint; old messages are not
+retained by this journal. A fingerprint is computed from fixed labels and the
+message template, never from the text of an error. Ordinary redacted logs retain their existing 30-day/256 MiB
 policy. There is no historical backfill or reconstruction of deleted history,
 original composed prompts, past settings, audio, or final manual corrections.
 Report gaps when investigating weeks or months; never manufacture a top ten.

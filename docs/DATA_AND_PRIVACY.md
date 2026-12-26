@@ -112,6 +112,8 @@ switch, also off by default, keeps a WAV copy of the audio.
 - Unlocking Developer mode does not enable verbose logging by itself.
 - Verbose logging must be enabled explicitly from the Developer panel.
 
+Verenu's own log messages leave out dictated text, with verbose logging on or off. When a provider's error answer repeats a transcript or prompt, the logs and error messages leave that answer out.
+
 Current logging paths are intended to use redacted metadata rather than raw private content. That means counts, ids, model names, app identifiers, filenames, and redacted path labels are preferred over dictated text, prompt bodies, raw dictionary terms, raw snippet expansions, or full local paths.
 
 Even with that hardening, log exports can still contain sensitive operational detail. Do not share them casually.
@@ -131,7 +133,11 @@ Contexts, vocabulary, snippets, sub-apps and sync configuration. It can replace
 or delete API keys in the native credential store but cannot read them back.
 The grant is not a boundary against a malicious process running as the same OS
 user, which may be able to inspect process environments or access app data.
-History text is returned only when the caller explicitly requests it. The API
+History text is returned only when the caller explicitly requests it.
+The diagnostics permission never returns dictated text. Its answers are built from
+numbers, flags, fixed labels, app identifiers, and provider and model names. Verenu keeps the outcome,
+timings and applied settings of the last 100 dictations in memory for it, without
+text, until the app closes. The API
 has no credential-read, arbitrary SQL,
 shell, audio-capture, or text-injection operation. Requests stay on the device;
 the prompt-test operation can make the same provider request as the app and

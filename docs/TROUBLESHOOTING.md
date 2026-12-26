@@ -189,17 +189,20 @@ With an existing explicit local agent grant, run:
 npm run agent -- diagnostics.logs '{"subsystem":"pipeline","level":"warn","limit":200}'
 ```
 
-This searches the current process's retained structured logs. `since_ms` is inclusive, `until_ms` is
+This searches the current process's retained structured logs. Values that could
+hold private text appear as `…`; the log files above hold the full redacted line. `since_ms` is inclusive, `until_ms` is
 exclusive, and both use UTC Unix milliseconds. Check `matching_retained`,
 `omitted_by_limit`, `oldest_retained_ms`, and `evicted_since_reset` before
 concluding that a log is missing. The query is limited to 1,000 newest matches;
 the ring holds up to 4,000 and is cleared on diagnostics reset or restart. The
-snapshot exposes only its newest 800. For older launches, read the files above;
+snapshot exposes only the newest 50 warnings and errors. For older launches, read the files above;
 the optional historical diagnostics journal stores aggregate failure metadata,
 not log lines. A writer omission marker means disk logs have a gap.
 
-`diagnostics.snapshot` also contains recent pipeline traces, failures, and
-operation metrics. Its pipeline spans are separate from ordinary log lines:
+`diagnostics.snapshot` starts with `problems`, and `diagnostics.dictations`
+lists what happened to each dictation; see
+[Diagnose a problem](AGENT_CONTROL.md#diagnose-a-problem). The snapshot also
+contains recent pipeline traces, failure groups, and operation metrics. Its pipeline spans are separate from ordinary log lines:
 most log lines do not carry a trace ID, so use timestamps and pipeline generation
 markers cautiously when correlating concurrent runs. Frontend IPC metrics live
 in the Diagnostics console for that WebView and are not part of the agent API or

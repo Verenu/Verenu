@@ -127,21 +127,41 @@ features, or recommendations for Context groups, also read
    recover purged learning evidence. The local recovery record contains the
    deleted library content and is pruned on a later bulk change or app start.
    A preview is evidence for review, not proof that an item is unused.
-3. For a troubleshooting or error-analysis request, run `history.report` and `diagnostics.top` with
+3. When something is wrong now ("it stopped working", "nothing gets typed",
+   "it is slow"), start with `diagnostics.snapshot` and read `problems` first.
+   Each entry has a `code`, what it applies to, and the `next` step.
+   - If `problems` is empty or does not match the report, run
+     `diagnostics.dictations` with `{"limit":20}`, or `{"problems_only":true}`.
+     Each dictation has its `outcome`, the `failure` stage and category, stage
+     timings with the model that ran, every provider that was skipped or failed,
+     word count, app, Context ID, and the settings applied to it.
+   - Compare a bad dictation with a good one before naming a cause. Long
+     `stages` show what was slow. `cleanup: "failed"` means the raw transcript
+     was inserted. `delivery: "clipboard_fallback"` means it was not pasted.
+     An empty list means no dictation started: check `shortcuts` and
+     `permissions` in the snapshot.
+   - Then read `diagnostics.logs` around `started_at_ms` with `since_ms` and
+     `until_ms`. `source` names the file and line of the log call.
+   Ask only for the `diagnostics` permission for this. It never returns dictated
+   text: hidden values appear as `…`, and an unlisted model or setting as
+   `custom`. If the wording itself is the problem, ask the user for
+   transcript access and use `history.page` with `include_text:true`.
+4. For recurring or older problems, run `history.report` and `diagnostics.top` with
    `{"start":"2026-01-01","end":"2026-04-01"}` for January through March
    (UTC calendar dates, exclusive end; state the assumed year).
    Check report `oldest`, `newest`, `retained_count`, `truncated`, and journal
    `retention_days`, `oldest_retained_day`, `dropped_this_process`.
    Report missing coverage explicitly. Failure events are not unique failed
    dictations. Capitalization/spacing changes are signals, not proven errors.
-4. For that investigation, use `history.page` with the same dates and `limit` (1..500), advancing
+5. For that investigation, use `history.page` with the same dates and `limit` (1..500), advancing
    `after_id` to `next_after_id` while `has_more` is true. Metadata is default.
    Only request `include_text:true` when the user's investigation needs raw and
    cleaned text. Keep that output local/private; never upload it as evidence.
    Stored history has no original prompt/settings snapshot or final user edit.
    Do not treat today's settings as proof of the historical prompt.
-5. For that investigation, correlate current `diagnostics.snapshot` with historical failure fingerprints
-   while the originating session is still available. Read current prompt
+6. For that investigation, match `failure_groups` in `diagnostics.snapshot` with historical failure fingerprints
+   while the originating session is still available. Fingerprints recorded before
+   this version of the journal do not match current ones. Read current prompt
    overrides/context instructions through settings and Contexts. Recommend up
    to ten issues backed by observed examples/counts; give fewer when evidence
    supports fewer. Explain uncertainty. Suggest groups using app/context counts
@@ -153,11 +173,12 @@ features, or recommendations for Context groups, also read
    `since_ms` and `until_ms` are UTC milliseconds, inclusive and exclusive.
    Check `oldest_retained_ms`, `evicted_since_reset`, and `omitted_by_limit`;
    a filtered empty result does not prove an event never occurred. The snapshot
-   returns only the newest 800 logs; the query searches the full retained ring.
+   returns only the newest 50 warnings and errors; the query searches the full
+   retained ring.
    For earlier launches inspect the private session files in
    `docs/TROUBLESHOOTING.md#session-logs-for-agents`; the opt-in daily journal
    contains counts and fingerprints, not historical log messages.
-6. For authorized edits, use `save_setting`, Context CRUD, target commands,
+7. For authorized edits, use `save_setting`, Context CRUD, target commands,
    dictionary and snippet CRUD/assignments, and sub-app commands.
    `save_setting` requires an `expected` object mapping each affected key to
    its raw `get_setting` value; for `contextual_formatting_enabled` include
@@ -178,7 +199,7 @@ features, or recommendations for Context groups, also read
    another device access; invoke it only for the user's requested operation.
    No arbitrary SQL, shell execution, credential reads,
    microphone capture or clipboard injection is exposed by this API.
-7. Historical failure recording is off by default. Explain the metadata-only
+8. Historical failure recording is off by default. Explain the metadata-only
    journal and retention choice before enabling `diagnostics.retention` with
    `{"days":90}` (0..365). `0` disables and clears it. Transcript retention is
    independent: `save_setting` with key `history_retention` supports `7 days`,
