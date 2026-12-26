@@ -66,7 +66,7 @@ One page, id `models`. The old Providers id, `keys`, still opens it, so keep tha
 - **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. With no blocking problem, one sentence from `dictationRoute` says where the voice and the text go and what that costs. It reads both steps, so never write "stays on this computer" by hand.
 - **Rows, not cards.** Every choice is a `ServiceRow` with the same three facts: price, where the voice goes, and state. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
 - **Plain words.** Say service, backup, speech, and cleanup. "API key" appears once, in `ServiceConnect`, beside its explanation. Model names appear only when a size is in use and inside More options.
-- **More options.** Exact models, backup order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`. Setup uses `ModelPresetPicker`.
+- **More options.** Exact models, backup order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`.
 
 ### Dictation pill
 

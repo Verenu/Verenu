@@ -904,15 +904,6 @@
   .list-empty { padding-top: 56px; text-align: center; font-size: 13px; }
   .list-error { color: var(--danger); }
 
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-
   @media (max-height: 520px) {
     .picker-card { height: calc(100vh - 16px); }
     .picker-search-row { height: 46px; }
