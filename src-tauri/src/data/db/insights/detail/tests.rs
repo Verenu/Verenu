@@ -304,7 +304,7 @@ fn suggestions_skip_known_terms_and_one_off_corrections() {
     let work = insert_context_returning(&db, "Work", None, None, None, None, false)
         .unwrap()
         .id;
-    let mut correct = |context, wrong: &str, right: &str, times| {
+    let correct = |context, wrong: &str, right: &str, times| {
         for _ in 0..times {
             upsert_auto_learn_candidate_for_context(&db, context, wrong, right, 0.5).unwrap();
         }
