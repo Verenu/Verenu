@@ -16,6 +16,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Verenu can now ask you to review new terms or a new privacy policy without an app update. It checks the current versions at launch. If the check fails, or returns an older or invalid version, nothing changes. If the server refuses an acceptance as outdated, Verenu shows the current versions to accept. Turning off Verenu service checks also turns off the launch check.
 - Skipping the terms prompt no longer shows "No internet connection".
 - Long dictations with dual transcription and cleanup set to Off now merge in one cleanup call. Verenu cut the reply short after about 100 words, or a few sentences of Chinese or Japanese, then paid for and discarded the same short reply from each backup model.
+- Added **Send feedback** in Settings > About and **Report** beside a failed dictation. Both open a short form in the browser. The link includes only the app version and operating system.
 
 - Refreshed cloud cleanup recommendations with GPT-6 Luna, Gemini Helium, Grok 4.3, and low-cost OpenRouter options. Insights now uses OpenRouter rates only for OpenRouter calls. Transcription choices are unchanged.
 
