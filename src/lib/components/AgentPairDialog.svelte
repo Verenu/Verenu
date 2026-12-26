@@ -30,6 +30,7 @@
 </script>
 
 <ApprovalDialog
+  width={680}
   title="Allow agent access?"
   asker="An agent on this computer is asking, not Verenu itself."
   {code}
@@ -63,4 +64,6 @@
   li div { display: flex; flex-direction: column; min-width: 0; }
   li span { color: var(--ink-strong); font-size: 13px; line-height: 1.4; }
   small { color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.4; }
+  /* In a short window every permission still fits without scrolling. */
+  @media (max-height: 640px) { li { min-height: 34px; padding: 4px 0; } }
 </style>

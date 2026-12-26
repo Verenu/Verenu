@@ -115,7 +115,7 @@
 <style>
   .plot { position: relative; min-width: 0; touch-action: pan-y; }
   .plot:focus { outline: none; }
-  .plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: 4px; }
+  .plot:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 4px; }
   svg { display: block; max-width: 100%; overflow: visible; }
   .axis { position: relative; height: 18px; margin-top: 6px; color: var(--ink-mute); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
   .axis :global(span) { position: absolute; top: 0; left: 0; white-space: nowrap; }

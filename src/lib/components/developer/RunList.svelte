@@ -105,7 +105,7 @@
   .run { border-top: 1px solid var(--line-soft); }
   .row { background: transparent; border: 0; color: inherit; cursor: pointer; font: inherit; min-height: 44px; text-align: left; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); width: 100%; }
   @media (hover: hover) { .row:hover { background: var(--control-hover); } }
-  .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   time { color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .stage { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .value { align-items: center; color: var(--ink-strong); display: flex; font-size: var(--fs-small); font-variant-numeric: tabular-nums; gap: 4px; line-height: 1.2; white-space: nowrap; }

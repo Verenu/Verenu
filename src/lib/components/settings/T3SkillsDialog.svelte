@@ -91,7 +91,7 @@
   li input { cursor: pointer; height: 100%; inset: 0; margin: 0; opacity: 0; position: absolute; width: 100%; }
   .box { align-items: center; background: var(--paper); border: 1px solid var(--line-strong); border-radius: 5px; color: transparent; display: inline-flex; flex: 0 0 auto; height: 18px; justify-content: center; width: 18px; }
   li input:checked + .box { background: var(--ink); border-color: var(--ink); color: var(--paper); }
-  li input:focus-visible + .box { outline: 2px solid var(--accent); outline-offset: 2px; }
+  li input:focus-visible + .box { outline: 2px solid var(--focus); outline-offset: 2px; }
   code { color: var(--ink-mute); font-family: var(--mono); font-size: var(--fs-small); min-width: 0; overflow-wrap: anywhere; }
   li input:checked ~ code { color: var(--ink-strong); }
   .empty { color: var(--ink-mute); font-size: 13px; line-height: 1.5; margin: 12px 0; }

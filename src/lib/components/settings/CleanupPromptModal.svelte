@@ -412,7 +412,7 @@
     z-index: 2;
   }
   .prompt-modal-close:hover { color: var(--ink-strong); background: var(--control-hover); }
-  .prompt-modal-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .prompt-modal-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
   .prompt-head {
     flex-shrink: 0;
@@ -534,7 +534,7 @@
     white-space: nowrap;
   }
   .prompt-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .prompt-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .prompt-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   .prompt-btn-ghost {
     font-size: 12px;
@@ -551,7 +551,7 @@
   }
   .prompt-btn-ghost:hover:not(:disabled) { background: var(--bg-elev); color: var(--ink); }
   .prompt-btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
-  .prompt-btn-ghost:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .prompt-btn-ghost:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
   .prompt-result {
     flex-shrink: 0;

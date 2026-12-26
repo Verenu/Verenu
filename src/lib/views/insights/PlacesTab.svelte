@@ -137,7 +137,7 @@
   .contexts button, .contexts div { display: grid; grid-template-columns: minmax(110px, 200px) minmax(40px, 1fr) minmax(56px, auto) 44px 14px; align-items: center; gap: var(--s-3); width: 100%; min-height: 40px; padding: 6px var(--s-2); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-strong); font: inherit; font-size: var(--fs-body); text-align: left; }
   .contexts button { cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   @media (hover: hover) { .contexts button:hover { background: var(--control-hover); } }
-  .contexts button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .contexts button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .context-icon { display: grid; place-items: center; flex: 0 0 auto; width: 18px; color: var(--ink-mute); }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .strong { font-weight: 600; }

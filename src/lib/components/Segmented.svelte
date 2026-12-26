@@ -61,7 +61,7 @@
   :global(:root[data-theme='dark']) .segmented-thumb { background: var(--line-strong); }
   .segmented-option { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 26px; padding: 3px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); font-size: 12.5px; font-weight: 500; line-height: 1.3; white-space: nowrap; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
   .segmented-option:hover, .segmented-option.active { color: var(--ink-strong); }
-  .segmented-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+  .segmented-option:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
   .segmented-option:disabled { cursor: default; opacity: var(--ui-disabled-opacity); }
   :global(.app[data-android='true']) .segmented-option { min-height: 40px; font-size: 14px; }
 </style>

@@ -545,7 +545,7 @@
   }
 
   .chip-btn:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 1px;
   }
 
@@ -613,7 +613,7 @@
   }
 
   .tile-btn:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
     box-shadow: var(--ui-focus-ring);
   }

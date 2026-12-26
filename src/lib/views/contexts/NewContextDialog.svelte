@@ -146,7 +146,7 @@
   .template { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 7px; padding: 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--card); color: var(--ink-soft); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out), border-color var(--ui-duration-fast) var(--ui-ease-out); }
   .template:hover { background: var(--control-hover); }
   .template.is-selected { border-color: var(--ink); background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--ink); }
-  .template:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .template:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .template-name { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; }
   .template-desc { grid-column: 1 / -1; color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.4; }
   .hint { margin: 6px 0 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; overflow-wrap: anywhere; text-wrap: pretty; }

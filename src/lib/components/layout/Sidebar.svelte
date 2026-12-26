@@ -653,7 +653,7 @@
   .settings-back:focus-visible,
   .ctx-row:focus-visible,
   .ctx-kebab:focus-visible,
-  .ctx-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: none; }
+  .ctx-add:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }
 
   .sidebar-spacer { flex: 1; }
   .rail-settings .sidebar-spacer { display: none; }

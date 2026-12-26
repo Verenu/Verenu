@@ -112,8 +112,7 @@
     .head:has(.menu) .action { min-height: 0; padding-top: 8px; }
     .menu :global(.icon-btn) { height: 44px; width: 44px; }
     .menu { margin-right: -10px; }
-    .body { margin-left: 0; }
-    .problem, .details { margin-left: 54px; }
+    .body:has(:global(.int-form)) { margin-left: 0; }
     .details :global(.disclosure-trigger) { min-height: 44px; }
     .integration :global(.int-facts) { gap: 0; grid-template-columns: minmax(0, 1fr); }
     .integration :global(.int-facts dd) { margin-bottom: 6px; }

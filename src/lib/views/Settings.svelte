@@ -502,7 +502,7 @@
   }
 
   .setup-return:hover { background: var(--control-hover); color: var(--ink-strong); }
-  .setup-return:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .setup-return:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
   .settings-page {
     position: absolute;

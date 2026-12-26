@@ -68,7 +68,7 @@
   .row { background: transparent; border: 0; color: inherit; cursor: pointer; display: grid; font: inherit; gap: 4px; padding: 11px var(--s-4); text-align: left; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); width: 100%; }
   .row + .row { border-top: 1px solid var(--line-soft); }
   .row:hover { background: var(--control-hover); }
-  .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .output { color: var(--ink-strong); display: -webkit-box; font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.45; overflow: hidden; overflow-wrap: anywhere; }
   .meta { color: var(--ink-mute); font-size: var(--fs-small); }
   .meta b { color: var(--ink-soft); font-weight: 600; margin-right: 6px; }

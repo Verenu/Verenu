@@ -79,9 +79,9 @@
     </div>
     <p id="{id}-duration" class="duration">{duration}</p>
     {@render children()}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
   </div>
   <div class="ui-modal-foot">
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="ui-modal-actions">
       <button bind:this={denyButton} type="button" class="btn-ghost deny" disabled={busy} onclick={ondeny}>Deny</button>
       {@render allow()}
@@ -99,9 +99,9 @@
   .compare p { color: var(--ink-soft); font-size: 13px; line-height: 1.5; margin: 0; }
   .compare .code { color: var(--ink-strong); font-family: var(--mono); font-size: 22px; font-weight: 600; letter-spacing: 0.08em; line-height: 1.35; overflow-wrap: anywhere; user-select: text; }
   .duration { color: var(--ink-soft); font-size: 13px; line-height: 1.5; margin: 10px 0 0; text-wrap: pretty; }
-  .error { color: var(--danger); font-size: 13px; line-height: 1.5; margin: 10px 0 0; overflow-wrap: anywhere; }
+  .error { color: var(--danger); font-size: 13px; line-height: 1.5; margin: 0 0 10px; overflow-wrap: anywhere; }
   .ui-modal-foot { border-top: 1px solid var(--line-soft); padding-top: 14px; }
   .ui-modal-actions { flex-wrap: wrap; }
   /* The browser hides the focus ring after a mouse click. Here it must show which button Enter presses. */
-  .deny:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .deny:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>

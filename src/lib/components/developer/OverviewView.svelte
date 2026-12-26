@@ -89,7 +89,7 @@
   ul { list-style: none; margin: 0; padding: 0; }
   li button { background: transparent; border: 0; border-radius: var(--r-sm); color: inherit; cursor: pointer; display: grid; font: inherit; gap: 2px 12px; grid-template-columns: minmax(0, 1fr) auto; margin: 0 -8px; padding: 8px; text-align: left; width: calc(100% + 16px); }
   li button:hover { background: var(--control-hover); }
-  li button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  li button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   li strong { color: var(--ink-strong); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
   li span { color: var(--ink-soft); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
   li p { color: var(--ink-mute); font-size: var(--fs-small); grid-column: 1 / -1; line-height: 1.45; margin: 0; overflow-wrap: anywhere; }

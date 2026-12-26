@@ -158,14 +158,14 @@
   .swatch.selected :global(svg), .custom :global(svg) { opacity: 1; transform: none; }
   .swatch:hover:not([aria-disabled='true']) { transform: scale(1.1); }
   .swatch:active:not([aria-disabled='true']) { transform: scale(0.94); }
-  .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .swatch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .swatch[aria-disabled='true'] { cursor: default; }
   .custom:not(.selected) { background: transparent; box-shadow: none; color: var(--ink-mute); outline: 1px dashed var(--line-strong); outline-offset: -1px; }
-  .custom:not(.selected):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .custom:not(.selected):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   .custom-panel { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 8px 0 3px; }
   .well { border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); cursor: pointer; flex: none; height: 30px; overflow: hidden; position: relative; width: 44px; }
-  .well:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .well:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
   .well input { cursor: pointer; height: 100%; inset: 0; opacity: 0; position: absolute; width: 100%; }
   .hex { align-items: center; background: var(--paper); border: 1px solid var(--line-strong); border-radius: var(--r-sm); color: var(--ink-mute); display: flex; font: 12.5px var(--mono); height: 30px; padding: 0 10px; }
   .hex:focus-within { border-color: var(--accent); }

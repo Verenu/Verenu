@@ -91,14 +91,14 @@
   .typing-button { display: inline-flex; align-items: center; gap: 3px; min-height: 24px; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--ink-soft); font: inherit; font-weight: 500; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   @media (hover: hover) { .typing-button:hover { background: var(--control-hover); color: var(--ink-strong); } }
   .typing-button[aria-expanded='true'] { background: var(--control-hover); color: var(--ink-strong); }
-  .typing-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+  .typing-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
   .typing-panel { left: 0; right: auto; width: 268px; max-width: calc(100cqw - 8px); padding: var(--s-3) var(--s-4) var(--s-4); }
   .typing-head { display: flex; align-items: baseline; justify-content: space-between; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; }
   .typing-head b { font-size: var(--fs-heading); font-weight: 600; }
   .typing-panel p { margin: var(--s-3) 0 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; text-wrap: pretty; }
   input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 20px; margin: var(--s-2) 0 0; background: linear-gradient(to right, var(--accent) var(--pct), var(--line-strong) var(--pct)) center / 100% 4px no-repeat; border-radius: 2px; outline: none; cursor: pointer; }
   input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border: 2px solid var(--accent); border-radius: 50%; background: var(--bg-elev); }
-  input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--focus); outline-offset: 2px; }
   @container insights (max-width: 520px) {
     .recap-line { font-size: 22px; }
     /* The button can start mid-line, so the panel lines up with the notes instead. */

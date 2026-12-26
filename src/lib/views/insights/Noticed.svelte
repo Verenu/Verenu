@@ -29,7 +29,7 @@
   button { display: flex; align-items: flex-start; gap: var(--s-3); width: 100%; height: 100%; padding: 10px var(--s-3); border: 0; border-radius: var(--r-sm); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   @media (hover: hover) { button:hover { background: var(--control-hover); } }
   button:active { background: var(--control-active); }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .noticed-icon { display: grid; place-items: center; flex: 0 0 auto; width: 32px; height: 32px; border-radius: var(--r-sm); background: var(--voice-soft); color: var(--voice); }
   .noticed-copy { min-width: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; overflow-wrap: anywhere; }
   .noticed-copy b { display: block; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; line-height: 1.35; }

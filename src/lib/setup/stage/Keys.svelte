@@ -74,7 +74,7 @@
   }
   .keys:not(.row) { justify-content: center; }
   .keys:not(.row) .key { flex: 0 0 auto; min-width: 88px; }
-  .keys:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; }
+  .keys:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; }
   .keys:disabled { cursor: default; }
   .key { position: relative; display: block; flex: 1 1 0; min-width: 0; height: 100%; }
   .side, .cap { position: absolute; inset: 0; border-radius: var(--r-md); }

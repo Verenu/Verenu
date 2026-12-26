@@ -81,6 +81,6 @@
   .icon-choice { display: grid; place-items: center; height: 36px; padding: 0; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--ink-mute); cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out); }
   .icon-choice:hover { background: var(--control-hover); color: var(--ink-strong); }
   .icon-choice.is-selected { border-color: var(--ink); background: var(--paper-2); color: var(--ink-strong); }
-  .icon-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .icon-choice:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   .swatch-line { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; color: var(--ink-soft); font-size: var(--fs-small); }
 </style>

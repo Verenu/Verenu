@@ -91,7 +91,7 @@
     cursor: pointer;
   }
   .slider-input:disabled { cursor: not-allowed; }
-  .slider-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .slider-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .slider-input::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
