@@ -5,8 +5,7 @@
   import { appStore, type UpdateInfo } from '../../stores';
   import { saveSetting } from '../../settings';
   import Toggle from '../Toggle.svelte';
-  import { modalFocusTrap } from '../../modalFocus';
-  import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../../motion';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import GatedButton from '../../legal/GatedButton.svelte';
   import ConsentHint from '../../legal/ConsentHint.svelte';
   import { consentBlocked, requireConsent, handleConsentError } from '../../legal/consentStore.svelte';
@@ -22,7 +21,6 @@
   let versionTapTimer: ReturnType<typeof setTimeout> | null = null;
   let devModeHintVisible = $state(false);
   let confirmBetaUpdates = $state(false);
-  let betaCancelButton = $state<HTMLButtonElement | null>(null);
 
   const SOURCE_REPO = 'Verenu/Verenu';
   const WEBSITE_URL = 'https://verenu.com';
@@ -133,14 +131,6 @@
     await setBetaUpdates(true);
   }
 
-  function handleBetaModalKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && confirmBetaUpdates) {
-      event.preventDefault();
-      event.stopPropagation();
-      confirmBetaUpdates = false;
-    }
-  }
-
   async function handleInstall() {
     try {
       await installAvailableUpdate();
@@ -176,13 +166,11 @@
   }
 </script>
 
-<svelte:window onkeydown={handleBetaModalKeydown} />
-
 {#snippet external()}<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5H3.5v9h9V10M9 3.5h3.5V7M12.5 3.5 7 9"/></svg>{/snippet}
 
 <h2 class="settings-h">About</h2>
 
-<h3 class="settings-subhead first">Updates</h3>
+<h3 class="settings-subhead first">This app</h3>
 <div class="setting-row" data-setting-target="about-updates">
   <div>
     <div class="label">Version</div>
@@ -238,17 +226,15 @@
 <div class="setting-row" data-setting-target="about-beta">
   <div>
     <div class="label">Beta updates</div>
-    <div class="desc">Try early releases from the master branch. Expect bugs and possible data loss.</div>
+    <div class="desc">Get early releases. Expect bugs and possible data loss.</div>
     <ConsentHint feature="Beta updates" thenEnable={() => handleBetaUpdatesToggle(true)} />
   </div>
   <Toggle checked={appStore.betaUpdatesEnabled && !consentBlocked()} gated={consentBlocked()} disabled={appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging} onchange={(v) => (v ? requireConsent(() => handleBetaUpdatesToggle(true)) : handleBetaUpdatesToggle(false))} label="Beta updates" bind:error={betaUpdatesError} />
 </div>
-
-
 <div class="setting-row" data-setting-target="about-setup">
   <div>
     <div class="label">Setup</div>
-    <div class="desc">Review your provider, key, and defaults again.</div>
+    <div class="desc">Go through the first-time setup again.</div>
   </div>
   <button class="btn-ghost" onclick={rerunSetup}>Re-run setup</button>
 </div>
@@ -264,36 +250,13 @@
 </div>
 
 {#if confirmBetaUpdates}
-  <button class="modal-backdrop" aria-label="Close dialog" onclick={() => (confirmBetaUpdates = false)} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
-  <div
-    class="modal-card"
-    use:modalFocusTrap={{
-      active: confirmBetaUpdates,
-      initialFocus: () => betaCancelButton,
-    }}
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="beta-updates-confirm-title"
-    tabindex="-1"
-    in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-    out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
-  >
-    <div class="modal-header">
-      <h2 id="beta-updates-confirm-title" class="modal-title">Enable beta updates?</h2>
-    </div>
-    <div class="modal-body">
-      <p class="confirm-copy">
-        Beta releases contain unfinished code from the master branch. They can be unstable,
-        break features, or cause data loss. Only enable this if you want to test early builds.
-      </p>
-    </div>
-    <div class="modal-footer">
-      <div class="footer-actions">
-        <button bind:this={betaCancelButton} class="btn-ghost" onclick={() => (confirmBetaUpdates = false)}>Cancel</button>
-        <button class="btn-primary" onclick={confirmEnableBetaUpdates} disabled={appStore.updateChannelChanging}>Enable beta updates</button>
-      </div>
-    </div>
-  </div>
+  <ConfirmDialog
+    title="Enable beta updates?"
+    body="Beta releases contain unfinished code. They can be unstable, break features, or cause data loss. Turn this on only if you want to test early builds."
+    confirmLabel="Enable beta updates"
+    oncancel={() => (confirmBetaUpdates = false)}
+    onconfirm={confirmEnableBetaUpdates}
+  />
 {/if}
 
 <style>
@@ -322,48 +285,6 @@
     animation: update-drop 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    border: 0;
-    padding: 0;
-    appearance: none;
-    background: var(--overlay);
-    z-index: 50;
-    outline: none;
-  }
-  .modal-card {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    translate: -50% -50%;
-    z-index: 51;
-    isolation: isolate;
-    background: var(--bg-elev);
-    border: 1px solid var(--line);
-    border-radius: var(--r-lg);
-    width: min(420px, calc(100vw - 40px));
-    box-shadow: var(--shadow-elev);
-    overflow: hidden;
-  }
-  .modal-header { padding: 20px 20px 0; }
-  .modal-title {
-    font-family: var(--sans);
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-    margin: 0;
-  }
-  .modal-body { padding: 10px 20px 18px; }
-  .confirm-copy {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--ink-soft);
-  }
-  .modal-footer { padding: 0 20px 20px; }
-  .footer-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
   @keyframes update-drop {
     from {

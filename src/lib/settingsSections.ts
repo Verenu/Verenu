@@ -28,21 +28,22 @@ interface SettingsSection {
   desktopOnly?: boolean;
 }
 
+// Ids are stable: the tray, setup, and saved links open sections by id. Only labels and order change.
 const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  { id: 'general',      label: 'General',      icon: 'sliders', group: 'Dictation' },
-  { id: 'text',         label: 'Text',         icon: 'type',    group: 'Dictation' },
-  { id: 'advanced',     label: 'Audio',        icon: 'mic',     group: 'Dictation' },
-  { id: 'subapps',      label: 'Sub-apps',     icon: 'apps',    group: 'Dictation', desktopOnly: true },
-  { id: 'apps',         label: 'App Mappings', icon: 'apps',    group: 'Dictation', legacyOnly: true },
-  { id: 'keys',         label: 'Providers',    icon: 'key',     group: 'AI' },
-  { id: 'models',       label: 'Models',       icon: 'command', group: 'AI' },
-  { id: 'privacy',      label: 'Privacy',      icon: 'lock',    group: 'Data' },
-  { id: 'sync',         label: 'Sync',         icon: 'devices', group: 'Data' },
-  { id: 'integrations', label: 'Integrations', icon: 'layers',  group: 'Data' },
-  { id: 'permissions',  label: 'Permissions',  icon: 'shield',  group: 'System', macOnly: true },
-  { id: 'developer',    label: 'Developer',    icon: 'code',    group: 'System', devOnly: true },
-  { id: 'appearance',   label: 'Appearance',   icon: 'palette', group: 'Verenu' },
-  { id: 'about',        label: 'About',        icon: 'help',    group: 'Verenu' },
+  { id: 'general',      label: 'General',            icon: 'sliders', group: 'Dictation' },
+  { id: 'advanced',     label: 'Microphone & sound', icon: 'mic',     group: 'Dictation' },
+  { id: 'text',         label: 'Text',               icon: 'type',    group: 'Dictation' },
+  { id: 'subapps',      label: 'Sub-apps',           icon: 'apps',    group: 'Dictation', desktopOnly: true },
+  { id: 'apps',         label: 'App Mappings',       icon: 'apps',    group: 'Dictation', legacyOnly: true },
+  { id: 'models',       label: 'Models',             icon: 'command', group: 'Speech and AI' },
+  { id: 'keys',         label: 'Providers',          icon: 'key',     group: 'Speech and AI' },
+  { id: 'privacy',      label: 'Privacy',            icon: 'lock',    group: 'Your data' },
+  { id: 'sync',         label: 'Sync',               icon: 'devices', group: 'Your data' },
+  { id: 'integrations', label: 'Integrations',       icon: 'layers',  group: 'Your data' },
+  { id: 'appearance',   label: 'Appearance',         icon: 'palette', group: 'App' },
+  { id: 'permissions',  label: 'Permissions',        icon: 'shield',  group: 'App', macOnly: true },
+  { id: 'developer',    label: 'Developer',          icon: 'code',    group: 'App', devOnly: true },
+  { id: 'about',        label: 'About',              icon: 'help',    group: 'App' },
 ];
 
 export const SETTINGS_SECTION_ORDER: readonly SettingsSectionId[] =

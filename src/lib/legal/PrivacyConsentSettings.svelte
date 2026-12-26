@@ -7,6 +7,9 @@
   import { CONSENT_STATUS_LABEL, getInstallId } from './consent';
   import { acceptConsent, consentStore, loadConsent, requestDataDeletion } from './consentStore.svelte';
 
+  /** Settings places the status and the delete action in different groups; onboarding and tests use both. */
+  let { show = 'all', heading = 'Terms and data', first = true }: { show?: 'all' | 'terms' | 'delete'; heading?: string; first?: boolean } = $props();
+
   let installId = $state('');
   let installIdError = $state('');
   let copied = $state(false);
@@ -59,7 +62,8 @@
   }
 </script>
 
-<h3 class="settings-subhead first">Terms and data</h3>
+{#if show !== 'delete'}
+<h3 class="settings-subhead" class:first>{heading}</h3>
 
 <div class="setting-row" data-setting-target="privacy-consent-status">
   <div>
@@ -80,7 +84,7 @@
 <div class="setting-row" data-setting-target="privacy-install-id">
   <div>
     <div class="label">Install ID</div>
-    <div class="desc">A random ID for this installation. Share it with support if you need help. It cannot be used to access or delete your data.</div>
+    <div class="desc">A random ID to give support if you need help. It cannot open or delete your data.</div>
     {#if installIdError}<div class="desc consent-error" role="alert">{installIdError}</div>{/if}
     <code class="install-id" data-testid="install-id">{installId || '…'}</code>
     {#if copyError}<div class="desc consent-error" role="alert">Could not copy. Select the ID and copy it manually.</div>{/if}
@@ -90,6 +94,9 @@
   </button>
 </div>
 
+{/if}
+
+{#if show !== 'terms'}
 <div class="setting-row" data-setting-target="privacy-delete-data">
   <div>
     <div class="label">Delete my data</div>
@@ -97,7 +104,7 @@
       {#if pending}
         <span data-testid="deletion-pending">Deletion pending.</span> Local data on this device is being removed, and Verenu is waiting for the server to confirm it deleted your record. This stays here until the server confirms.
       {:else}
-        Deletes your history, settings, dictionary, and saved API keys on this device, and the acceptance record Verenu holds for this install. Analytics events already sent stay under a random ID and are not deleted. Verenu restarts when it is done. This cannot be undone.
+        Deletes your history, settings, dictionary, and API keys from this device, and the record Verenu holds for this install. This cannot be undone.
       {/if}
     </div>
   </div>
@@ -108,6 +115,7 @@
     disabled={pending || consentStore.busy}
   >{pending ? 'Deletion pending' : 'Delete my data'}</button>
 </div>
+{/if}
 
 {#if confirmOpen}
   <button class="ui-modal-backdrop" aria-label="Close dialog" tabindex="-1" onclick={() => (confirmOpen = false)} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
@@ -142,5 +150,5 @@
 <style>
   .consent-links { margin-top: 8px; }
   .install-id { display: inline-block; margin-top: 8px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-sm, 6px); background: var(--paper-2); color: var(--ink-soft); font-size: 12px; user-select: all; word-break: break-all; }
-  .consent-error { color: var(--accent); }
+  .consent-error { color: var(--danger); }
 </style>

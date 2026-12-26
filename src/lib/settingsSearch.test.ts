@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SETTINGS_SEARCH_ENTRIES, searchSettings } from './settingsSearch.svelte';
+import { SETTINGS_SEARCH_ENTRIES, formerNameFor, searchSettings } from './settingsSearch.svelte';
 import { SETTINGS_SECTION_ORDER } from './settingsSections';
 
 const platform = vi.hoisted(() => ({ android: false }));
 vi.mock('./platform', async (importOriginal) => ({
   ...await importOriginal<typeof import('./platform')>(),
   get isAndroid() { return platform.android; },
+  isLinux: true,
 }));
 beforeEach(() => { platform.android = false; });
 
@@ -68,11 +69,37 @@ describe('settings search', () => {
     expect(searchSettings('notification test', visibleSections)).toEqual([]);
   });
 
-  it('routes microphone mute-button dictation to audio settings', () => {
+  it('routes microphone mute-button dictation to the shortcuts on General', () => {
     expect(searchSettings('mute button dictation', visibleSections)[0]).toMatchObject({
-      section: 'advanced',
+      section: 'general',
       target: 'audio-mic-mute-button',
     });
+  });
+
+  it('finds renamed settings by the name they used to have', () => {
+    for (const [query, target] of [
+      ['Mute PC audio', 'audio-system-mute'],
+      ['Volume of audio while dictating', 'audio-system-mute'],
+      ['Pause media while dictating', 'audio-pause-media'],
+      ['Start on boot', 'general-startup'],
+      ['Microphone device', 'general-microphone'],
+      ['Allow Verenu service checks', 'privacy-service-checks'],
+      ['Share pseudonymous product analytics', 'privacy-analytics'],
+      ['App Mappings', 'text-contexts'],
+      ['Snippets', 'text-contexts'],
+    ] as const) {
+      const [first] = searchSettings(query, visibleSections);
+      expect(first?.target, query).toBe(target);
+      if (query !== 'Snippets') expect(formerNameFor(first, query), query).toBe(query);
+    }
+  });
+
+  it('answers a plain sentence with the closest settings', () => {
+    const targets = (query: string) => searchSettings(query, visibleSections).slice(0, 3).map((entry) => entry.target);
+    expect(targets('stop it muting my music')).toContain('audio-system-mute');
+    expect(targets('stop it muting my music')).toContain('audio-pause-media');
+    expect(targets('how do i change the key')).toContain('general-hotkey');
+    expect(searchSettings('zzzz qqqq', visibleSections)).toEqual([]);
   });
 
   it('finds synchronous muting by its name and routes it to sync', () => {

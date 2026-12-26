@@ -782,6 +782,23 @@
   .settings-body :global(.label) { font-size: 13px; font-weight: 500; color: var(--ink-strong); }
   .settings-body :global(.desc)  { font-size: 12px; color: var(--ink-mute); margin-top: 3px; max-width: 76ch; line-height: 1.45; text-wrap: pretty; }
 
+  /* Shortcuts from a row to the page that owns the rest of the feature. */
+  .settings-body :global(.row-links) { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+  .settings-body :global(.row-link) {
+    min-height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--accent-ink);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .settings-body :global(.row-link:hover) { text-decoration: underline; text-underline-offset: 3px; }
+  .settings-body :global(.row-link:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
   .settings-body :global(.panel-note) {
     font-size: 13px;
     color: var(--ink-mute);

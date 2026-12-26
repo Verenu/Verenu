@@ -5,8 +5,12 @@
   import { emit, invoke, listen } from '../../tauri';
   import { fly, fade } from 'svelte/transition';
   import { expoOut } from 'svelte/easing';
-  import { isAndroid, isLinux, isMac, formatKeyLabel, defaultHotkey } from '../../platform';
+  import { isAndroid, isLinux, isMac, isWindows, formatKeyLabel, defaultHotkey } from '../../platform';
   import Toggle from '../Toggle.svelte';
+  import CompactSelect from '../CompactSelect.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
+  import MicrophonePicker from './MicrophonePicker.svelte';
+  import RowDetails from './RowDetails.svelte';
   import { appStore } from '../../stores';
   import {
     loadSettingsSnapshot,
@@ -22,8 +26,7 @@
     type AndroidPillScreenPosition,
     type AppearanceMode,
   } from '../../settings';
-  import { modalFocusTrap } from '../../modalFocus';
-  import { MOTION_MS, MOTION_PX, modalBackdrop, modalCard, motionMs, motionPx, animateWidth } from '../../motion';
+  import { MOTION_MS, MOTION_PX, motionMs, motionPx, animateWidth } from '../../motion';
   import {
     getTranscriptionLanguageLabel,
     transcriptionLanguages,
@@ -75,9 +78,20 @@
   let languageDropdownOpen = $state(false);
   let languageTouched = false;
   let initialLanguageLoaded = $state(false);
-  let microphones = $state<string[]>([]);
   let selectedMic = $state('');
-  let micDropdownOpen = $state(false);
+  let micMuteButtonDictation = $state(false);
+  let micMuteButtonDictationError = $state(false);
+
+  async function handleMicMuteButtonDictation(value: boolean) {
+    micMuteButtonDictation = value;
+    try {
+      await saveGeneralSetting('mic_mute_button_dictation', value);
+    } catch (err) {
+      micMuteButtonDictation = !value;
+      micMuteButtonDictationError = true;
+      console.error('save mic_mute_button_dictation failed:', err);
+    }
+  }
   let pillPosition = $state<AndroidPillPosition>(DEFAULT_ANDROID_PILL_POSITION);
   let pillDockPosition = $state<AndroidPillScreenPosition>(DEFAULT_ANDROID_PILL_DOCK_POSITION);
   let coverKeyboardMic = $state(true);
@@ -106,26 +120,8 @@
       console.error('save android_pill_cover_keyboard_mic failed:', err);
     }
   }
-  let pillDropdownOpen = $state(false);
-  let dockDropdownOpen = $state(false);
-  const defaultPillPositionLabel =
-    ANDROID_PILL_POSITION_OPTIONS.find((o) => o.id === DEFAULT_ANDROID_PILL_POSITION)?.label ??
-    ANDROID_PILL_POSITION_OPTIONS[0]?.label ??
-    '';
-  const pillPositionLabel = $derived(
-    ANDROID_PILL_POSITION_OPTIONS.find((o) => o.id === pillPosition)?.label ?? defaultPillPositionLabel,
-  );
-  const pillDockPositionLabel = $derived(
-    ANDROID_PILL_SCREEN_POSITION_OPTIONS.find((o) => o.id === pillDockPosition)?.label ??
-      ANDROID_PILL_SCREEN_POSITION_OPTIONS[0]?.label ??
-      '',
-  );
-  const microphoneCopy = {
-    inputDeviceLabel: 'Input device',
-    inputDeviceDescription: 'The microphone Verenu records from',
-    defaultDevice: 'Default Device',
-    noDevicesFound: 'No devices found',
-  };
+  const pillPositionOptions = ANDROID_PILL_POSITION_OPTIONS.map(({ id, label }) => ({ value: id, label }));
+  const pillDockOptions = ANDROID_PILL_SCREEN_POSITION_OPTIONS.map(({ id, label }) => ({ value: id, label }));
   let autostart = $state(false);
   let legacyFeaturesError = $state('');
   let hotkey = $state(defaultHotkey);
@@ -133,12 +129,15 @@
   let captureTarget = $state<CaptureTarget>('dictation');
   let controlKeys = $state({ cancel: 'Escape', handsfree: 'Space' });
   const secondaryControls = [
-    { id: 'cancel', label: 'Cancel dictation', description: 'One key, active while recording or processing.' },
-    { id: 'handsfree', label: 'Switch to hands-free', description: 'One key, active while you hold the dictation hotkey.' },
+    { id: 'cancel', label: 'Cancel dictation', description: 'One key that throws away what you just said.' },
+    { id: 'handsfree', label: 'Switch to hands-free', description: 'Press while holding the hotkey to keep recording after you let go.' },
   ] as const;
   let recordingHotkey = $state(false);
   let capturedKeys = $state<string[]>([]);
   let hotkeyError = $state('');
+  const hotkeyRules = isMac ? 'Use modifiers with one key, or a function key on its own.'
+    : isLinux ? 'Use modifiers with one key, a function key on its own, or modifiers only.'
+    : 'Use one key or several keys together.';
   const capture = new HotkeyCapture();
   let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
@@ -146,9 +145,6 @@
   const HOTKEY_SUCCESS_MS = 700;
   const HOTKEY_ERROR_MS   = 900;
   const LANGUAGE_MENU_ID = 'spoken-language-menu';
-  const MIC_MENU_ID = 'microphone-menu';
-  const PILL_MENU_ID = 'pill-position-menu';
-  const DOCK_MENU_ID = 'pill-dock-position-menu';
   let keybindEl: HTMLElement | null = $state(null);
   let capturedWidth = 0;
 
@@ -226,9 +222,8 @@
   async function loadSettings() {
     const appearanceVersion = appStore.appearanceChangeVersion;
     const legacyVersion = appStore.legacyFeaturesChangeVersion;
-    const [snapshotResult, micsResult] = await Promise.allSettled([
+    const [snapshotResult] = await Promise.allSettled([
       loadSettingsSnapshot().then(settings => { settingsBaseline = settings; return settings; }),
-      invoke<string[]>('get_microphones'),
     ]);
     const settings = snapshotResult.status === 'fulfilled' ? snapshotResult.value : null;
 
@@ -252,8 +247,8 @@
     }
     initialLanguageLoaded = true;
 
-    microphones = micsResult.status === 'fulfilled' ? micsResult.value ?? [] : [];
     selectedMic = settings?.microphone_device ?? '';
+    micMuteButtonDictation = settings?.mic_mute_button_dictation ?? false;
     if (legacyVersion === appStore.legacyFeaturesChangeVersion) appStore.legacyFeaturesEnabled = settings?.legacy_features_enabled ?? false;
     applyPillPlacement(
       (settings?.android_pill_position ?? null) as AndroidPillPosition | null,
@@ -264,20 +259,15 @@
     hidePillOffline = settings?.android_pill_hide_offline ?? true;
 
     if (snapshotResult.status === 'rejected') console.error('GeneralSection: settings snapshot failed:', snapshotResult.reason);
-    if (micsResult.status === 'rejected') console.error('GeneralSection: get_microphones failed:', micsResult.reason);
   }
 
   function handleWindowClick(e: MouseEvent) {
     const target = e.target as HTMLElement;
-    if (micDropdownOpen && !target.closest('.mic-dropdown')) micDropdownOpen = false;
-    if (pillDropdownOpen && !target.closest('.pill-dropdown')) pillDropdownOpen = false;
-    if (dockDropdownOpen && !target.closest('.dock-dropdown')) dockDropdownOpen = false;
     if (languageDropdownOpen && !target.closest('.language-dropdown')) languageDropdownOpen = false;
   }
 
   async function savePillPosition(position: AndroidPillPosition) {
     pillPosition = position;
-    pillDropdownOpen = false;
     try {
       await saveGeneralSetting('android_pill_position', position);
     } catch (err) {
@@ -288,7 +278,6 @@
 
   async function savePillDockPosition(position: AndroidPillScreenPosition) {
     pillDockPosition = position;
-    dockDropdownOpen = false;
     try {
       await saveGeneralSetting('android_pill_dock_position', position);
     } catch (err) {
@@ -299,7 +288,6 @@
 
   async function saveMic(name: string) {
     selectedMic = name;
-    micDropdownOpen = false;
     try {
       await saveGeneralSetting('microphone_device', name || null);
     } catch (err) {
@@ -381,7 +369,6 @@
   }
 
   let confirmLegacyOn = $state(false);
-  let legacyCancelButton: HTMLButtonElement | null = $state(null);
 
   function handleLegacyFeatures(value: boolean) {
     if (value) {
@@ -394,10 +381,6 @@
   async function confirmLegacyOnAction() {
     confirmLegacyOn = false;
     await applyLegacyFeatures(true);
-  }
-
-  function handleLegacyModalKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && confirmLegacyOn) confirmLegacyOn = false;
   }
 
   async function startRecordingHotkey(e: MouseEvent | KeyboardEvent, target: CaptureTarget = 'dictation') {
@@ -552,114 +535,62 @@
 
   loadSettings();
 </script>
-<svelte:window onclick={handleWindowClick} onkeydown={handleLegacyModalKeydown} />
+<svelte:window onclick={handleWindowClick} />
 
 <h2 class="settings-h">General</h2>
 
 {#if isAndroid}
   <h3 class="settings-subhead first">Dictation pill</h3>
   <div class="setting-row" data-setting-target="general-hotkey">
-    <div><div class="label">Dictation control</div><div class="desc">Open a text field and use the Verenu pill above your keyboard.</div></div>
+    <div><div class="label">Dictation control</div><div class="desc">Open a text field, then tap the Verenu pill above your keyboard.</div></div>
     <span class="badge key-badge">Keyboard pill</span>
   </div>
   <div class="setting-row" data-setting-target="general-pill-position">
     <div>
       <div class="label">Pill position</div>
-      <div class="desc">Where the dictation pill appears while the keyboard is up. Hold the pill and drag it to move it; it snaps to the nearest position here.</div>
+      <div class="desc">While the keyboard is open. You can also hold the pill and drag it.</div>
     </div>
-    <div class="ui-dropdown pill-dropdown" role="presentation" onkeydown={(e) => { if (e.key === 'Escape' && pillDropdownOpen) { pillDropdownOpen = false; e.stopPropagation(); } }}>
-      <button
-        class="ui-dropdown-trigger ui-dropdown-trigger--compact mic-btn"
-        onclick={() => (pillDropdownOpen = !pillDropdownOpen)}
-        aria-haspopup="true"
-        aria-expanded={pillDropdownOpen}
-        aria-controls={PILL_MENU_ID}
-        aria-label="Pill position"
-      >
-        <span class="mic-btn-label">{pillPositionLabel}</span>
-        <svg class:open={pillDropdownOpen} width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="m6 9 6 6 6-6"/>
-        </svg>
-      </button>
-      {#if pillDropdownOpen}
-        <div
-          id={PILL_MENU_ID}
-          class="ui-dropdown-menu ui-dropdown-menu--padded mic-menu scroll-styled scroll-thumb-elev"
-          role="group"
-          aria-label="Pill position options"
-          in:fly={{ y: -motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.panel), easing: expoOut }}
-          out:fade={{ duration: motionMs(MOTION_MS.fast) }}
-        >
-          {#each ANDROID_PILL_POSITION_OPTIONS as option}
-            <button class="ui-dropdown-option mic-item" class:active={pillPosition === option.id} onclick={() => savePillPosition(option.id)}>{option.label}</button>
-          {/each}
-        </div>
-      {/if}
-    </div>
+    <CompactSelect value={pillPosition} options={pillPositionOptions} label="Pill position" onchange={savePillPosition} />
   </div>
   <div class="setting-row" data-setting-target="general-pill-dock-position">
     <div>
       <div class="label">Pill position without a keyboard</div>
-      <div class="desc">Where the pill rests when a dictation continues after the keyboard closes. Hold the pill and drag it to move it; it snaps to the nearest position and saves here.</div>
+      <div class="desc">When you keep dictating after the keyboard closes.</div>
     </div>
-    <div class="ui-dropdown dock-dropdown" role="presentation" onkeydown={(e) => { if (e.key === 'Escape' && dockDropdownOpen) { dockDropdownOpen = false; e.stopPropagation(); } }}>
-      <button
-        class="ui-dropdown-trigger ui-dropdown-trigger--compact mic-btn"
-        onclick={() => (dockDropdownOpen = !dockDropdownOpen)}
-        aria-haspopup="true"
-        aria-expanded={dockDropdownOpen}
-        aria-controls={DOCK_MENU_ID}
-        aria-label="Pill position without a keyboard"
-      >
-        <span class="mic-btn-label">{pillDockPositionLabel}</span>
-        <svg class:open={dockDropdownOpen} width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="m6 9 6 6 6-6"/>
-        </svg>
-      </button>
-      {#if dockDropdownOpen}
-        <div
-          id={DOCK_MENU_ID}
-          class="ui-dropdown-menu ui-dropdown-menu--padded mic-menu scroll-styled scroll-thumb-elev"
-          role="group"
-          aria-label="Pill position without a keyboard options"
-          in:fly={{ y: -motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.panel), easing: expoOut }}
-          out:fade={{ duration: motionMs(MOTION_MS.fast) }}
-        >
-          {#each ANDROID_PILL_SCREEN_POSITION_OPTIONS as option}
-            <button class="ui-dropdown-option mic-item" class:active={pillDockPosition === option.id} onclick={() => savePillDockPosition(option.id)}>{option.label}</button>
-          {/each}
-        </div>
-      {/if}
-    </div>
+    <CompactSelect value={pillDockPosition} options={pillDockOptions} label="Pill position without a keyboard" onchange={savePillDockPosition} />
   </div>
   <div class="setting-row" data-setting-target="general-cover-keyboard-mic">
     <div>
       <div class="label">Cover the keyboard's mic button</div>
-      <div class="desc">Sit the pill over your keyboard's own voice-typing button so only Verenu's is tapped. Falls back to the position above when the keyboard has no mic button. Hold the pill and drag it to the top to hide it for 15 minutes; it can't be moved while it covers the button.</div>
+      <div class="desc">Puts the pill over your keyboard's own voice button.</div>
+      <RowDetails id="cover-mic-details">
+        <p>If the keyboard has no mic button, the pill uses the position above. The pill cannot be moved while it covers the button. Hold it and drag it to the top to hide it for 15 minutes.</p>
+      </RowDetails>
     </div>
     <Toggle checked={coverKeyboardMic} onchange={handleCoverKeyboardMic} label="Cover the keyboard's mic button" bind:error={coverKeyboardMicError} />
   </div>
   <div class="setting-row" data-setting-target="general-hide-pill-offline">
     <div>
       <div class="label">Hide pill when offline</div>
-      <div class="desc">Hide the pill without internet when any selected transcription or enabled cleanup model, including fallbacks, uses a network provider. On-device models keep it available. Turn this off for models hosted on your local network.</div>
+      <div class="desc">Hides the pill when your models need the internet and there is none.</div>
+      <RowDetails id="hide-offline-details">
+        <p>This applies when any selected speech or cleanup model, including a backup, runs online. With only on-device models the pill stays. Turn this off if you use a model on your own network.</p>
+      </RowDetails>
     </div>
     <Toggle checked={hidePillOffline} onchange={handleHidePillOffline} label="Hide pill when offline" bind:error={hidePillOfflineError} />
   </div>
 {:else}
-  <h3 class="settings-subhead first">Shortcuts</h3>
+  <h3 class="settings-subhead first">Start and stop</h3>
   <div class="setting-row" data-setting-target="general-hotkey">
     <div>
       <div class="label">Hotkey</div>
       <div id="hotkey-help" class="desc" class:hotkey-error={captureTarget === 'dictation' && Boolean(hotkeyError)} role={captureTarget === 'dictation' && hotkeyError ? 'alert' : undefined}>
-        {(captureTarget === 'dictation' && hotkeyError) || (recordingHotkey && captureTarget === 'dictation' ? 'Hold every key in the combination, then release any key to save. Press Escape first or click outside to cancel.' : `Hold to record, release to transcribe. ${isMac ? 'Use modifiers with one key, or a function key on its own.' : isLinux ? 'Use modifiers with one key, a function key on its own, or modifiers only.' : 'Use one key or several keys held together.'}`)}
+        {(captureTarget === 'dictation' && hotkeyError) || (recordingHotkey && captureTarget === 'dictation' ? `Hold the keys you want, then let go to save. ${hotkeyRules} Press Escape or click outside to cancel.` : 'Hold it while you talk. Let go and Verenu types what you said.')}
       </div>
       {#if isMac && hotkey[0] === 'F5'}
-        <div class="desc hotkey-tip">
-          F5 is the 🎤 key on Mac keyboards. If pressing it opens macOS Dictation instead of
-          Verenu, turn off Dictation in <strong>System Settings → Keyboard → Dictation</strong>
-          (or hold <strong>Fn</strong> with F5). You can also pick any other key above.
-        </div>
+        <RowDetails id="hotkey-f5-details" label="Does F5 open macOS Dictation?">
+          <p>F5 is the microphone key on Mac keyboards. Turn off Dictation in <strong>System Settings > Keyboard > Dictation</strong>, hold <strong>Fn</strong> with F5, or pick another key.</p>
+        </RowDetails>
       {/if}
       {#if isLinux && !isAndroid}<DesktopShortcutStatus id="dictation" />{/if}
     </div>
@@ -682,45 +613,56 @@
       {/key}
     </button>
   </div>
-{/if}
-{#if !isAndroid}
+  {#if isLinux && !isAndroid}
+    {#each secondaryControls as control}
+      {@const status = desktopShortcut(control.id)}
+      {@const capturing = recordingHotkey && captureTarget === control.id}
+      <div class="setting-row" data-setting-target={`general-${control.id}-key`}>
+        <div>
+          <div class="label">{control.label}</div>
+          <div id={`${control.id}-help`} class="desc" class:hotkey-error={captureTarget === control.id && Boolean(hotkeyError)} role={captureTarget === control.id && hotkeyError ? 'alert' : undefined}>
+            {captureTarget === control.id && hotkeyError ? hotkeyError : capturing
+              ? 'Press and release one key to save, including Escape. Click outside to cancel.'
+              : control.description}
+          </div>
+          <DesktopShortcutStatus id={control.id as 'cancel' | 'handsfree'} />
+        </div>
+        <button class="badge key-badge secondary-keybind-btn" class:recording={capturing}
+          disabled={hotkeyState === 'saving' || (recordingHotkey && !capturing)}
+          aria-label={`Change ${control.label} shortcut`} aria-describedby={`${control.id}-help`}
+          onclick={(e) => startRecordingHotkey(e, control.id)}>
+          {capturing ? capturedKeys.length ? formatHotkeyDisplay(capturedKeys) : 'Press a key…'
+            : `${formatKeyLabel(controlKeys[control.id])}${status?.active === null || (status?.conflict && control.id === 'handsfree') ? ' · Unavailable' : status?.conflict ? ' · Conflict' : ''}`}
+        </button>
+      </div>
+    {/each}
+  {/if}
   <div class="setting-row" data-setting-target="general-copy-last">
     <div>
       <div class="label">Copy last dictation</div>
-      <div class="desc">Puts your last dictation back on the clipboard when a paste did not land.</div>
-      {#if isLinux && !isAndroid}<DesktopShortcutStatus id="copy" />{/if}
+      <div class="desc">Puts your last dictation back on the clipboard.</div>
+      {#if isLinux}<DesktopShortcutStatus id="copy" />{/if}
     </div>
-    <span class="badge key-badge">{isLinux && !isAndroid && desktopShortcut('copy') ? desktopShortcut('copy')?.active?.split('+').join(' + ') ?? 'Unavailable' : isMac ? '⌥⌘C' : 'Ctrl + Alt + C'}</span>
+    <span class="badge key-badge">{isLinux && desktopShortcut('copy') ? desktopShortcut('copy')?.active?.split('+').join(' + ') ?? 'Unavailable' : isMac ? '⌥⌘C' : 'Ctrl + Alt + C'}</span>
   </div>
-{/if}
-{#if isLinux && !isAndroid}
-  {#each secondaryControls as control}
-    {@const status = desktopShortcut(control.id)}
-    {@const capturing = recordingHotkey && captureTarget === control.id}
-    <div class="setting-row">
+  {#if isWindows || isLinux}
+    <div class="setting-row" data-setting-target="audio-mic-mute-button">
       <div>
-        <div class="label">{control.label}</div>
-        <div id={`${control.id}-help`} class="desc" class:hotkey-error={captureTarget === control.id && Boolean(hotkeyError)} role={captureTarget === control.id && hotkeyError ? 'alert' : undefined}>
-          {captureTarget === control.id && hotkeyError ? hotkeyError : capturing
-            ? 'Press and release one key to save, including Escape. Click outside to cancel.'
-            : control.description}
-        </div>
-        <DesktopShortcutStatus id={control.id as 'cancel' | 'handsfree'} />
+        <div class="label">Use microphone mute button for dictation</div>
+        <div class="desc">Mute and unmute your mic to start or stop hands-free dictation.</div>
+        <RowDetails id="mic-mute-details">
+          <p>Mute, then unmute the selected microphone within about 3 seconds. This works with the system mixer and with USB or headset mute buttons. Your hotkey keeps working.</p>
+        </RowDetails>
       </div>
-      <button class="badge key-badge secondary-keybind-btn" class:recording={capturing}
-        disabled={hotkeyState === 'saving' || (recordingHotkey && !capturing)}
-        aria-label={`Change ${control.label} shortcut`} aria-describedby={`${control.id}-help`}
-        onclick={(e) => startRecordingHotkey(e, control.id)}>
-        {capturing ? capturedKeys.length ? formatHotkeyDisplay(capturedKeys) : 'Press a key…'
-          : `${formatKeyLabel(controlKeys[control.id])}${status?.active === null || (status?.conflict && control.id === 'handsfree') ? ' · Unavailable' : status?.conflict ? ' · Conflict' : ''}`}
-      </button>
+      <Toggle checked={micMuteButtonDictation} onchange={handleMicMuteButtonDictation} label="Use microphone mute button for dictation" bind:error={micMuteButtonDictationError} />
     </div>
-  {/each}
+  {/if}
 {/if}
 
-<h3 class="settings-subhead">Speech input</h3>
+<h3 class="settings-subhead">Your voice</h3>
+<MicrophonePicker value={selectedMic} target="general-microphone" onselect={saveMic} />
 <div class="setting-row" data-setting-target="general-language">
-  <div class="lang-setting-text"><div class="label">Spoken language</div><div class="desc">The language transcription expects{languageScopeNote}</div></div>
+  <div class="lang-setting-text"><div class="label">Spoken language</div><div class="desc">The language you speak{languageScopeNote}</div></div>
   <div class="ui-dropdown language-dropdown" role="presentation" onkeydown={(e) => { if (e.key === 'Escape' && languageDropdownOpen) { languageDropdownOpen = false; e.stopPropagation(); } }}>
     <button
       class="ui-dropdown-trigger ui-dropdown-trigger--compact language-btn"
@@ -760,57 +702,17 @@
     {/if}
   </div>
 </div>
-<div class="setting-row" data-setting-target="general-microphone">
-  <div>
-    <div class="label">{microphoneCopy.inputDeviceLabel}</div>
-    <div class="desc">{microphoneCopy.inputDeviceDescription}</div>
-  </div>
-  <div class="ui-dropdown mic-dropdown" role="presentation" onkeydown={(e) => { if (e.key === 'Escape' && micDropdownOpen) { micDropdownOpen = false; e.stopPropagation(); } }}>
-    <button
-      class="ui-dropdown-trigger ui-dropdown-trigger--compact mic-btn"
-      use:animateWidth={{ text: selectedMic || microphoneCopy.defaultDevice, max: 180 }}
-      onclick={() => (micDropdownOpen = !micDropdownOpen)}
-      aria-haspopup="true"
-      aria-expanded={micDropdownOpen}
-      aria-controls={MIC_MENU_ID}
-      aria-label="Microphone device"
-    >
-      <span class="mic-btn-label">{selectedMic || microphoneCopy.defaultDevice}</span>
-      <svg class:open={micDropdownOpen} width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="m6 9 6 6 6-6"/>
-      </svg>
-    </button>
-    {#if micDropdownOpen}
-      <div
-        id={MIC_MENU_ID}
-        class="ui-dropdown-menu ui-dropdown-menu--padded mic-menu scroll-styled scroll-thumb-elev"
-        role="group"
-        aria-label="Microphone device options"
-        in:fly={{ y: -motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.panel), easing: expoOut }}
-        out:fade={{ duration: motionMs(MOTION_MS.fast) }}
-      >
-        <button class="ui-dropdown-option mic-item" class:active={!selectedMic} onclick={() => saveMic('')}>{microphoneCopy.defaultDevice}</button>
-        {#each microphones as m}
-          <button class="ui-dropdown-option mic-item" class:active={selectedMic === m} onclick={() => saveMic(m)}>{m}</button>
-        {/each}
-        {#if microphones.length === 0}
-          <div class="mic-empty">{microphoneCopy.noDevicesFound}</div>
-        {/if}
-      </div>
-    {/if}
-  </div>
-</div>
 
 <h3 class="settings-subhead">App</h3>
 <QuickAppearance />
 {#if !isAndroid}
   <div class="setting-row" data-setting-target="general-startup">
-    <div><div class="label">Start on boot</div><div class="desc">{isMac ? 'Launch Verenu when macOS starts' : isLinux ? 'Launch Verenu when you log in' : 'Launch Verenu when Windows starts'}</div></div>
-    <Toggle checked={autostart} onchange={handleAutostart} label="Start on boot" bind:error={autostartError} />
+    <div><div class="label">Open at startup</div><div class="desc">Starts Verenu when you log in to this computer.</div></div>
+    <Toggle checked={autostart} onchange={handleAutostart} label="Open at startup" bind:error={autostartError} />
   </div>
 {/if}
 <div class="setting-row" data-setting-target="general-legacy">
-  <div><div class="label">Legacy pages</div><div class="desc">Bring back the App Mappings, Dictionary, and Snippets pages that Contexts replaced.</div></div>
+  <div><div class="label">Legacy pages</div><div class="desc">Shows the old App Mappings, Dictionary, and Snippets pages. Contexts replaced them.</div></div>
   <Toggle checked={appStore.legacyFeaturesEnabled} onchange={handleLegacyFeatures} label="Legacy pages" bind:error={legacyFeaturesToggleError} />
 </div>
 {#if legacyFeaturesError}
@@ -818,43 +720,16 @@
 {/if}
 
 {#if confirmLegacyOn}
-  <button class="modal-backdrop" aria-label="Close dialog" onclick={() => (confirmLegacyOn = false)} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
-  <div
-    class="modal-card"
-    use:modalFocusTrap={{
-      active: confirmLegacyOn,
-      initialFocus: () => legacyCancelButton,
-    }}
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="legacy-on-confirm-title"
-    tabindex="-1"
-    in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-    out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
-  >
-    <div class="modal-header">
-      <h2 id="legacy-on-confirm-title" class="modal-title">Turn on Legacy pages?</h2>
-    </div>
-    <div class="modal-body">
-      <p class="confirm-copy">
-        This brings back the standalone App Mappings settings page and the Dictionary/Snippets
-        pages. They're no longer actively maintained now that Contexts covers the same ground, so
-        expect rough edges. You can turn this back off anytime.
-      </p>
-    </div>
-    <div class="modal-footer">
-      <div class="footer-actions">
-        <button bind:this={legacyCancelButton} class="btn-ghost" onclick={() => (confirmLegacyOn = false)}>Cancel</button>
-        <button class="btn-primary" onclick={confirmLegacyOnAction}>Turn on</button>
-      </div>
-    </div>
-  </div>
+  <ConfirmDialog
+    title="Turn on Legacy pages?"
+    body="The App Mappings, Dictionary, and Snippets pages come back. They are no longer updated, so expect rough edges. You can turn them off again."
+    confirmLabel="Turn on"
+    oncancel={() => (confirmLegacyOn = false)}
+    onconfirm={confirmLegacyOnAction}
+  />
 {/if}
 
 <style>
-  .hotkey-tip { margin-top: 6px; }
-  .hotkey-tip strong { color: var(--ink-soft); font-weight: 600; }
-
   .keybind-btn, .secondary-keybind-btn {
     cursor: pointer;
     transition:
@@ -880,21 +755,6 @@
   .keybind-btn.success { background: color-mix(in srgb, var(--accent) 82%, white 18%); border-color: transparent; color: var(--on-accent); transform: scale(1.03); }
   .keybind-btn.error { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-line); animation: none; }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
-  .mic-btn {
-    max-width: 180px;
-  }
-  .mic-btn-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex: 1;
-    text-align: left;
-  }
-  .mic-menu {
-    width: 220px;
-  }
-  .mic-empty { padding: 8px 10px; font-size: 12px; color: var(--ink-mute); text-align: center; }
   .lang-setting-text { min-width: 0; flex: 1; padding-right: 14px; }
   .language-btn { max-width: 210px; }
   .language-btn span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
@@ -919,55 +779,5 @@
     font-family: var(--mono);
     font-size: 10.5px;
     text-transform: uppercase;
-  }
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    border: 0;
-    padding: 0;
-    appearance: none;
-    background: var(--overlay);
-    z-index: 50;
-    outline: none;
-  }
-  .modal-card {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    translate: -50% -50%;
-    z-index: 51;
-    isolation: isolate;
-    background: var(--bg-elev);
-    border: 1px solid var(--line);
-    border-radius: var(--r-lg);
-    width: min(420px, calc(100vw - 40px));
-    box-shadow: var(--shadow-elev);
-    overflow: hidden;
-  }
-  .modal-header {
-    padding: 20px 20px 0;
-  }
-  .modal-title {
-    font-family: var(--sans);
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-    margin: 0;
-  }
-  .modal-body { padding: 10px 20px 18px; }
-  .confirm-copy {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--ink-soft);
-  }
-  .modal-footer {
-    padding: 0 20px 20px;
-  }
-  .footer-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
   }
 </style>

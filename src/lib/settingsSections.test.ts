@@ -9,19 +9,19 @@ describe('settings navigation', () => {
     expect(ids({ isMac: false, devMode: false })).toContain('sync');
   });
 
-  it('places Text beside General in the Dictation group', () => {
+  it('puts General, Microphone & sound, and Text first', () => {
     const dictation = visibleSettingsSections({ isMac: false, devMode: false }).find((group) => group.group === 'Dictation');
-    expect(dictation?.items.map((item) => item.id).slice(0, 3)).toEqual(['general', 'text', 'advanced']);
+    expect(dictation?.items.map((item) => item.id).slice(0, 3)).toEqual(['general', 'advanced', 'text']);
   });
 
-  it('keeps Models next to Providers', () => {
+  it('keeps Providers right after Models', () => {
     const order = ids({ isMac: true, devMode: true, legacyMode: true });
-    expect(order.indexOf('models')).toBe(order.indexOf('keys') + 1);
+    expect(order.indexOf('keys')).toBe(order.indexOf('models') + 1);
   });
 
-  it('gives Appearance its own section beside About', () => {
-    const verenu = visibleSettingsSections({ isMac: false, devMode: false }).find((group) => group.group === 'Verenu');
-    expect(verenu?.items.map((item) => item.id)).toEqual(['appearance', 'about']);
+  it('keeps Appearance and About in the App group', () => {
+    const app = visibleSettingsSections({ isMac: false, devMode: false }).find((group) => group.group === 'App');
+    expect(app?.items.map((item) => item.id)).toEqual(['appearance', 'about']);
   });
 
   it('gives every section a unique id and label', () => {

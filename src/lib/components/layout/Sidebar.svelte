@@ -11,6 +11,7 @@
   import { MOTION_MS, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx } from '../../motion';
   import { visibleSettingsSections, type SettingsSectionId } from '../../settingsSections';
   import {
+    formerNameFor,
     requestSettingsSearchNavigation,
     searchSettings,
     type SettingsSearchEntry,
@@ -129,12 +130,12 @@
       resultsBySection.set(result.section, results);
     }
 
-    return settingsGroups.flatMap((group) =>
-      group.items.flatMap((item) => {
-        const results = resultsBySection.get(item.id);
-        return results?.length ? [{ section: item, results }] : [];
-      }),
-    );
+    // Sections follow their best match, so the likeliest setting is always at the top.
+    const items = settingsGroups.flatMap((group) => group.items);
+    return [...resultsBySection].flatMap(([id, results]) => {
+      const item = items.find((candidate) => candidate.id === id);
+      return item ? [{ section: item, results }] : [];
+    });
   });
 
   const RAIL_IN_MS = 260;
@@ -184,6 +185,27 @@
     goToSection(result.section);
     requestSettingsSearchNavigation(result);
     settingsQuery = '';
+  }
+
+  /** Enter opens the best match, and the arrow keys walk the list. */
+  function onSettingsSearchKeydown(event: KeyboardEvent) {
+    if (event.key === 'Enter' && settingsSearchGroups[0]) {
+      event.preventDefault();
+      openSettingsSearchResult(settingsSearchGroups[0].results[0]);
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      sidebarEl?.querySelector<HTMLElement>('.settings-search-result')?.focus();
+    }
+  }
+
+  function onSearchResultKeydown(event: KeyboardEvent) {
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    if (!step || !sidebarEl) return;
+    event.preventDefault();
+    const results = [...sidebarEl.querySelectorAll<HTMLElement>('.settings-search-result')];
+    const next = results.indexOf(event.currentTarget as HTMLElement) + step;
+    if (next < 0) sidebarEl.querySelector<HTMLElement>('.settings-search input')?.focus();
+    else results[Math.min(next, results.length - 1)]?.focus();
   }
 
   function backToApp() { appStore.settingsOpen = false; }
@@ -506,7 +528,7 @@
           out:fly|global={{ x: -motionPx(RAIL_TRAVEL_PX), duration: motionMs(RAIL_OUT_MS), delay: 0, easing: cubicOut }}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-          <input type="search" bind:value={settingsQuery} placeholder="Search settings..." aria-label="Search settings" />
+          <input type="search" bind:value={settingsQuery} placeholder="Search settings" aria-label="Search settings" onkeydown={onSettingsSearchKeydown} />
           {#if settingsQuery}
             <button
               type="button"
@@ -536,12 +558,13 @@
                     type="button"
                     class="settings-search-result"
                     onclick={() => openSettingsSearchResult(result)}
+                    onkeydown={onSearchResultKeydown}
                     animate:searchResultReorder
                     in:fade={{ duration: motionMs(120) }}
                     out:fade={{ duration: motionMs(120) }}
                   >
                     <span class="settings-search-result-title">{result.label}</span>
-                    <span class="settings-search-result-hint">Open in {group.section.label}</span>
+                    {#if formerNameFor(result, settingsQuery)}<span class="settings-search-result-hint">Was “{formerNameFor(result, settingsQuery)}”</span>{:else}<span class="settings-search-result-hint">{result.description}</span>{/if}
                   </button>
                 {/each}
               </div>
@@ -571,9 +594,6 @@
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={appStore.settingsSection === entry.id ? '2.2' : '1.6'} stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
                   <span>{entry.label}</span>
-                  {#if entry.id === 'advanced' && import.meta.env.DEV}
-                    <span class="legacy-label" aria-hidden="true">Microphone</span>
-                  {/if}
                 </button>
               {/if}
             {/each}
