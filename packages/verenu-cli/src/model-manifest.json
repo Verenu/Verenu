@@ -5,16 +5,8 @@
       "sha256": "3646b4c147cd235a44d91df1546d3b7d8e29b547dbe4e1f80856419aa455e6fd"
     },
     {
-      "name": "gemma-4-E2B-it-mmproj.gguf",
-      "sha256": "58c187648007cab392bd5678b87e862c3e8794017deb945feea2cf256195e96a"
-    },
-    {
       "name": "gemma-4-E4B_q4_0-it.gguf",
       "sha256": "e8b6a059ba86947a44ace84d6e5679795bc41862c25c30513142588f0e9dba1d"
-    },
-    {
-      "name": "gemma-4-E4B-it-mmproj.gguf",
-      "sha256": "c6398448d84a4836fdedf58f9775979e69ae0cc4dfdf4d697b5597693a555b12"
     },
     {
       "name": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
