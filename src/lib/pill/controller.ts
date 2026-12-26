@@ -10,7 +10,7 @@ import { normalizePillEdge, type PillEdge } from './edge';
 export type PillState =
   | 'idle' | 'recording' | 'handsfree'
   | 'loading_model' | 'transcribing' | 'cleaning' | 'pasting'
-  | 'done' | 'undone' | 'error' | 'cancelled' | 'interrupted'
+  | 'done' | 'error' | 'cancelled' | 'interrupted'
   | 'paste_failed' | 'copied' | 'clipboard_warning';
 
 export type PillView = {
@@ -24,7 +24,6 @@ export type PillView = {
   audio: AudioStatus;
   /** The microphone has been hard to hear for long enough to say so. */
   trouble: boolean;
-  canUndo: boolean;
   /** Paste failure text is on the clipboard now. */
   copied: boolean;
   /** Draws a made-up voice, for the preview in Settings. */
@@ -41,8 +40,6 @@ const STAGE_MIN_MS = 400;
 /** A shortcut that begins like the dictation key should not flash the pill. */
 export const TAP_DELAY_MS = 140;
 export const DONE_MS = 1100;
-export const DONE_UNDO_MS = 1800;
-const UNDONE_MS = 1200;
 const COPIED_MS = 1500;
 const NOTICE_MS = 5000;
 const ACTIONABLE_MS = 10000;
@@ -65,7 +62,7 @@ export function createPillController({ change, invoke }: {
   const timers = createTimers<'appear' | 'stage' | 'leave' | 'preview' | 'trouble'>();
   const view: PillView = {
     state: 'idle', edge: 'bottom', context: null, app: false, cleanup: null, message: '',
-    audio: 'starting', trouble: false, canUndo: false, copied: false, demo: false, monitorScale: null,
+    audio: 'starting', trouble: false, copied: false, demo: false, monitorScale: null,
   };
   /** The state the backend is in, which is what it checks replies against. */
   let backendState = 'idle';
@@ -87,7 +84,6 @@ export function createPillController({ change, invoke }: {
   function show(state: PillState) {
     view.state = state;
     view.copied = false;
-    if (state !== 'done') view.canUndo = false;
     change(view);
   }
 
@@ -207,13 +203,9 @@ export function createPillController({ change, invoke }: {
       view.app = isApp;
     },
     stage: onStage,
-    details: ({ state, cleanup, can_undo: canUndo }) => {
+    details: ({ state, cleanup }) => {
       if (state === 'idle') return;
       view.cleanup = cleanup ?? null;
-      if (view.state === 'done' && canUndo && !view.canUndo) {
-        view.canUndo = true;
-        leaveAfter(DONE_UNDO_MS);
-      }
       change(view);
     },
   });
@@ -254,15 +246,6 @@ export function createPillController({ change, invoke }: {
             change(view);
             leaveAfter(COPIED_MS);
           }).catch(() => {});
-          return;
-        case 'done':
-          if (!view.canUndo) return;
-          timers.clear('leave');
-          await invoke('undo_last_paste').then(() => {
-            if (view.state !== 'done') return;
-            show('undone');
-            leaveAfter(UNDONE_MS);
-          }).catch(() => { if (view.state === 'done') dismiss(); });
           return;
       }
     },

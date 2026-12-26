@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { openExternal } from '../../openExternal';
   import { computerWord } from '../words';
   import { providerGuides } from '../setupData';
@@ -32,12 +33,18 @@
     if (match && match.id !== flow.keyProvider) flow.chooseKey(match.id);
   }
 
+  let gone = false;
+  onDestroy(() => { gone = true; });
+
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (checking) return;
     if (saved) { flow.chooseKey(flow.keyProvider); onnext(); return; }
     if (!draft.trim()) return;
-    if (await flow.saveKey(draft)) onnext();
+    const accepted = await flow.saveKey(draft);
+    // Checking can take a while, and they may have gone somewhere else by then.
+    if (gone || flow.scene !== 'key') return;
+    if (accepted) onnext();
     else field?.focus();
   }
 

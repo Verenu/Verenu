@@ -21,7 +21,8 @@
 
   let confirmClear = $state(false);
   const current = $derived(view.problems.filter((problem) => problem.current));
-  const earlier = $derived(view.problems.filter((problem) => !problem.current));
+  const fixed = $derived(view.problems.filter((problem) => problem.fixed));
+  const earlier = $derived(view.problems.filter((problem) => !problem.current && !problem.fixed));
 </script>
 
 <div data-setting-target="developer-overview">
@@ -40,8 +41,14 @@
     </Group>
   {/if}
 
+  {#if fixed.length}
+    <Group title="Fixed itself" description="Dictation has worked since.">
+      <ProblemList problems={fixed} {now} {onaction} />
+    </Group>
+  {/if}
+
   {#if earlier.length}
-    <Group title="Fixed itself" description="These failed before, and the same thing has worked since.">
+    <Group title="Earlier problems">
       <ProblemList problems={earlier} {now} {onaction} />
     </Group>
   {/if}

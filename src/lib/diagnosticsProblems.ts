@@ -50,6 +50,8 @@ export interface Problem {
   times: number[];
   /** False once the same thing worked again. */
   current: boolean;
+  /** A dictation has worked since. */
+  fixed: boolean;
   dictation: boolean;
   action: ProblemAction;
 }
@@ -293,6 +295,7 @@ export function buildProblems(snapshot: DiagnosticsSnapshot, runs: readonly Run[
       error: bucket.error,
       cause: bucket.kind === 'unknown' ? '' : message[0].toUpperCase() + message.slice(1),
       count, lastSeen, times,
+      fixed: bucket.dictation && workedSince,
       current: !(bucket.dictation && workedSince) && now - lastSeen < 86_400_000,
       dictation: bucket.dictation,
       action: section
@@ -311,7 +314,7 @@ export function buildProblems(snapshot: DiagnosticsSnapshot, runs: readonly Run[
       id: `slow:${slow.id}`, severity: 'warn', title: `${slow.label === 'Clean up' ? 'Cleanup' : slow.label === 'Transcribe' ? 'Transcription' : slow.label === 'Insert' ? 'Inserting text' : 'Preparing audio'} is slow`,
       error: `${formatDuration(slow.ms)} of ${formatDuration(recent[0].totalMs)}${slow.by ? `, ${slow.by}` : ''}`,
       cause: slow.id === 'transcribe' || slow.id === 'cleanup' ? 'The model or its provider is slow to answer. A faster model shortens every dictation.' : 'Something else on this computer may be holding it up.',
-      count: same.length, lastSeen: recent[0].startedAt, times: same.map((run) => run.startedAt), current: true, dictation: true,
+      count: same.length, lastSeen: recent[0].startedAt, times: same.map((run) => run.startedAt), current: true, fixed: false, dictation: true,
       action: slow.id === 'transcribe' || slow.id === 'cleanup' ? { type: 'settings', section: 'models', label: 'Choose a model' } : { type: 'run', id: recent[0].id, label: 'Show the dictation' },
     });
   }
@@ -319,7 +322,7 @@ export function buildProblems(snapshot: DiagnosticsSnapshot, runs: readonly Run[
     if (finding.severity !== 'warn' || finding.view !== 'resources') continue;
     problems.push({
       id: finding.id, severity: 'warn', title: finding.title, error: finding.metric, cause: finding.detail,
-      count: 1, lastSeen: snapshot.generated_at_ms, times: [], current: true, dictation: false, action: { type: 'resources', label: 'Show resources' },
+      count: 1, lastSeen: snapshot.generated_at_ms, times: [], current: true, fixed: false, dictation: false, action: { type: 'resources', label: 'Show resources' },
     });
   }
 

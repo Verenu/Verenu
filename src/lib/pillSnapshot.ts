@@ -8,7 +8,6 @@ export type PillSnapshot = {
   cleanup?: string | null;
   monitor_scale?: number | null;
   edge?: string;
-  can_undo?: boolean;
   revision: number;
   state_revision: number;
   context_revision: number;

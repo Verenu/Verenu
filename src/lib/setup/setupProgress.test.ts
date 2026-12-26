@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { parseSetupProgress, resumeScene } from './setupProgress';
+import { parseSetupProgress, resumeScene, SCENES, type Scene } from './setupProgress';
 
 const providers = ['groq', 'openai', 'google', 'local'];
 
 describe('parseSetupProgress', () => {
   it('keeps a valid step and provider', () => {
-    expect(parseSetupProgress({ step: 4, provider: 'google' }, providers)).toEqual({ step: 4, provider: 'google' });
+    expect(parseSetupProgress({ version: 2, step: 4, provider: 'google' }, providers)).toEqual({ step: 4, provider: 'google' });
   });
 
   it('drops an unknown provider but keeps the step', () => {
-    expect(parseSetupProgress({ step: 2, provider: 'mystery' }, providers)).toEqual({ step: 2 });
+    expect(parseSetupProgress({ version: 2, step: 2, provider: 'mystery' }, providers)).toEqual({ step: 2 });
+  });
+
+  it.each([
+    [0, 'groq', 'welcome'], [1, 'groq', 'engine'], [2, 'groq', 'engine'], [3, 'groq', 'key'], [3, 'local', 'engine'],
+    [3, undefined, 'engine'], [4, 'groq', 'microphone'], [12, 'local', 'microphone'],
+  ])('reads step %i with %s from the longer setup as %s', (step, provider, scene) => {
+    expect(parseSetupProgress({ step, provider }, providers)).toMatchObject({ step: SCENES.indexOf(scene as Scene), older: true });
   });
 
   it.each([null, undefined, 3, 'x', {}, { step: -1 }, { step: 1.5 }, { step: '2' }])('rejects %j', (raw) => {
@@ -48,7 +55,7 @@ describe('resumeScene', () => {
     expect(resumeScene(5, { ...nothing, engineReady: true })).toBe('done');
   });
 
-  it('accepts steps saved by the longer setup it replaced', () => {
+  it('accepts a step past the last screen', () => {
     expect(resumeScene(12, { ...nothing, engineReady: true })).toBe('done');
     expect(resumeScene(12, nothing)).toBe('engine');
   });

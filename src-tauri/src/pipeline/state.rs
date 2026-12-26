@@ -2,6 +2,7 @@ use super::*;
 use crate::app_dictation::{AppSession, CancelReason};
 use crate::core::context::ResolvedContextIdentity;
 use crate::core::window_geometry::WindowTarget;
+#[cfg(not(target_os = "android"))]
 use crate::pipeline::pill_position::PillPlacement;
 use std::sync::atomic::AtomicU64;
 
@@ -20,6 +21,7 @@ pub struct AppState {
     pub lifecycle: DictationLifecycle,
     pub analytics_run_id: Option<String>,
     pub target: WindowTarget,
+    #[cfg(not(target_os = "android"))]
     pub pill_placement: Option<PillPlacement>,
     pub pill_placement_stale: bool,
     pub recording_context: Option<ResolvedContextIdentity>,
@@ -275,8 +277,9 @@ pub(super) fn reserve_provided_capture(state: &SharedState) -> Result<u64, Strin
     Ok(generation)
 }
 
-pub fn reserve_starting(state: &SharedState) -> Result<(), String> {
-    reserve(state, None).map(|_| ())
+/// Returns a number that names the recording this start leads to.
+pub fn reserve_starting(state: &SharedState) -> Result<u64, String> {
+    reserve(state, None)
 }
 
 /// Holds a start reservation and releases it on drop, unless another start replaced it.
@@ -528,6 +531,26 @@ pub fn take_recording_for_cancel(
     ResolvedContextIdentity,
 )> {
     take_recording_with_prepend(state, crate::system::media_control::end_dictation_media_pause)
+}
+
+/// The same, only if it is still the start or recording that `reserve_starting` named.
+pub(crate) fn take_reserved_recording(
+    state: &SharedState,
+    reservation: u64,
+) -> Option<(
+    audio::RecordingSession,
+    Option<u64>,
+    Option<CapturedAudio>,
+    ResolvedContextIdentity,
+)> {
+    let mut st = lock_state(state).ok()?;
+    (st.reservation == reservation)
+        .then(|| take_recording(&mut st, crate::system::media_control::end_dictation_media_pause))
+        .flatten()
+}
+
+pub(crate) fn is_reserved_recording(state: &SharedState, reservation: u64) -> bool {
+    lock_state(state).is_ok_and(|st| st.reservation == reservation)
 }
 
 fn take_recording_with_prepend(
@@ -1383,6 +1406,26 @@ mod tests {
         assert!(take_recording_for_stopping(&state, Some(&old)).is_none());
         assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Recording { .. }));
         assert!(take_recording_for_stopping(&state, Some(&current)).is_some());
+    }
+
+    #[test]
+    fn a_late_discard_leaves_a_newer_recording_alone() {
+        let state = fresh_state();
+        let old = reserve_starting(&state).unwrap();
+        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Idle;
+        let current = reserve_starting(&state).unwrap();
+        lock_state(&state).unwrap().lifecycle = DictationLifecycle::Recording {
+            session: audio::RecordingSession::lifecycle_fixture(),
+            mute_claim: None,
+            exclusive_mic_session_id: None,
+            handless: false,
+            handless_from_hold: false,
+            prepend_audio: None,
+        };
+        assert!(take_reserved_recording(&state, old).is_none());
+        assert!(!is_reserved_recording(&state, old));
+        assert!(lock_state(&state).unwrap().lifecycle.is_recording());
+        assert!(take_reserved_recording(&state, current).is_some());
     }
 
     #[test]

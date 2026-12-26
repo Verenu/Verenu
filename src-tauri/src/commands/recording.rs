@@ -109,8 +109,8 @@ pub async fn start_input_recording(
 pub async fn start_setup_try_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
-) -> Result<(), String> {
-    pipeline::reserve_starting(state.inner())?;
+) -> Result<u64, String> {
+    let recording = pipeline::reserve_starting(state.inner())?;
 
     let target = capture_in_app_target(&app);
     {
@@ -158,7 +158,7 @@ pub async fn start_setup_try_recording(
     };
 
     match start_result {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(recording),
         Err(e) => {
             let msg = format!(
                 "Failed to start recording: {}",
@@ -174,7 +174,11 @@ pub async fn start_setup_try_recording(
 pub async fn stop_setup_try_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
+    recording: Option<u64>,
 ) -> Result<(), String> {
+    if recording.is_some_and(|recording| !pipeline::is_reserved_recording(state.inner(), recording)) {
+        return Ok(());
+    }
     if pipeline::cancel_starting_reservation(state.inner()) {
         pipeline::hide_pill(&app);
         return Ok(());
@@ -187,25 +191,17 @@ pub async fn stop_setup_try_recording(
     Ok(())
 }
 
-/// Ends a practice recording during setup, before any speech model can use it.
+/// Throws away the setup recording that `start_setup_try_recording` named. A late call never
+/// touches a recording that started after it.
 #[tauri::command]
 pub async fn discard_setup_try_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
+    recording: u64,
 ) -> Result<(), String> {
-    if pipeline::cancel_starting_reservation(state.inner()) {
-        pipeline::hide_pill(&app);
-        return Ok(());
-    }
-    crate::core::hotkey::set_handless_active(false);
-    let taken = pipeline::take_recording_for_cancel(state.inner());
-    if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>() {
-        manager.set_recording_active(false);
-    }
-    if let Some((session, exclusive_mic_session_id, _, _)) = taken {
+    if let Some((session, exclusive_mic_session_id, _, _)) = pipeline::take_reserved_recording(state.inner(), recording) {
+        crate::core::hotkey::set_handless_active(false);
         pipeline::discard_recording(&app, state.inner(), session, exclusive_mic_session_id).await;
-    } else {
-        pipeline::hide_pill(&app);
     }
     Ok(())
 }
@@ -435,12 +431,6 @@ pub fn pill_placement_support() -> bool {
     {
         cfg!(desktop)
     }
-}
-
-/// Sends the target app its undo shortcut, once, for the dictation just pasted.
-#[tauri::command]
-pub async fn undo_last_paste() -> Result<(), String> {
-    super::run_blocking("undo_last_paste", crate::core::undo_paste::undo_last).await
 }
 
 #[tauri::command]

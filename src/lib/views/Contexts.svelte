@@ -20,7 +20,6 @@
   import NewContextDialog from './contexts/NewContextDialog.svelte';
   import WhatItChanges from './contexts/WhatItChanges.svelte';
   import WhereItApplies from './contexts/WhereItApplies.svelte';
-  import { fmtDate } from './sharedListHelpers';
 
   const MAX_USER_CONTEXTS = 200;
 

@@ -43,6 +43,12 @@ export class TryRecorder {
   practiced = $state(0);
   silent = $state(false);
 
+  /** Names the running recording to the backend, so a late stop never ends a newer one. */
+  private recordingId = 0;
+  /** Setup moved to another screen. What a try from before still reports is not shown. */
+  private away = false;
+  private visits = 0;
+  private stale = false;
   private startedAt = 0;
   private peak = 0;
   private levels = 0;
@@ -69,7 +75,7 @@ export class TryRecorder {
       window.addEventListener('keyup', keyup, { capture: true });
       window.addEventListener('blur', blur);
       this.on<string>('verenu:transcribed', (text) => this.transcribed(text));
-      this.on<string>('verenu:error', (message) => { if (this.phase !== 'idle') this.fail(message); });
+      this.on<string>('verenu:error', (message) => { if (!this.ignores(true) && this.phase !== 'idle') this.fail(message); });
       // The shortcut also reaches Verenu system-wide, where a tap records nothing.
       this.on('verenu:tap-hint', () => { if (this.phase === 'idle') this.tooQuick = true; });
       // The pill reports the same states when the shortcut was caught outside this window.
@@ -81,7 +87,7 @@ export class TryRecorder {
         setupTest.active = false;
         clearTimeout(this.slowTimer);
         clearTimeout(this.tapTimer);
-        if (this.recording || this.starting) void invoke(this.practicing ? 'discard_setup_try_recording' : 'stop_setup_try_recording').catch(() => {});
+        this.discard();
         for (const stop of this.stops) stop();
         window.removeEventListener('keydown', keydown, { capture: true });
         window.removeEventListener('keyup', keyup, { capture: true });
@@ -111,7 +117,33 @@ export class TryRecorder {
     if (phase === 'working') this.slowTimer = setTimeout(() => { this.slow = true; }, SLOW_MS);
   }
 
+  /** Setup shows the test, or has left it. Leaving throws away a try that is still running. */
+  visit(present: boolean) {
+    if (present === !this.away) return;
+    this.away = !present;
+    if (present) return;
+    this.visits++;
+    this.stale ||= this.phase === 'working';
+    this.discard();
+    this.reset();
+  }
+
+  /** One that is still starting is thrown away as soon as the backend has named it. */
+  private discard() {
+    if (this.recording) void invoke('discard_setup_try_recording', { recording: this.recordingId }).catch(() => {});
+    this.recording = false;
+    this.practicing = false;
+  }
+
+  /** True for reports from a try that was left behind, up to the one that ends it. */
+  private ignores(ended: boolean): boolean {
+    const ignored = this.away || this.stale;
+    if (ended) this.stale = false;
+    return ignored;
+  }
+
   private pillState(state: string) {
+    if (this.ignores(state === 'idle')) return;
     if (state === 'recording' || state === 'handsfree') {
       if (this.phase !== 'listening') { this.error = null; this.forgetTap(); this.setPhase('listening'); }
     } else if ((state === 'processing' || state === 'loading_local_model') && this.phase !== 'working') {
@@ -142,6 +174,7 @@ export class TryRecorder {
   }
 
   private transcribed(text: string) {
+    if (this.ignores(true)) return;
     this.error = null;
     if (!text?.trim()) {
       this.fail('Nothing was transcribed');
@@ -190,7 +223,7 @@ export class TryRecorder {
 
   async start() {
     const practicing = !this.ready();
-    if ((practicing && !this.practice()) || this.recording || this.starting || this.destroyed) return;
+    if ((practicing && !this.practice()) || this.recording || this.starting || this.destroyed || this.away) return;
     this.practicing = practicing;
     this.forgetTap();
     this.silent = false;
@@ -201,16 +234,16 @@ export class TryRecorder {
     this.stopWhenStarted = false;
     this.error = null;
     this.setPhase('listening');
+    const visit = this.visits;
+    const left = () => this.destroyed || visit !== this.visits;
     try {
-      await invoke('start_setup_try_recording');
-      if (this.destroyed) {
-        void invoke(practicing ? 'discard_setup_try_recording' : 'stop_setup_try_recording').catch(() => {});
-        return;
-      }
+      this.recordingId = await invoke<number>('start_setup_try_recording');
       this.recording = true;
+      this.stale = false;
+      if (left()) this.discard();
     } catch (err) {
       // The native shortcut got there first and is already recording.
-      if (!this.destroyed && classifyIpcError(err).kind !== 'already-recording') this.fail(err);
+      if (!left() && classifyIpcError(err).kind !== 'already-recording') this.fail(err);
     } finally {
       this.starting = false;
     }
@@ -230,21 +263,21 @@ export class TryRecorder {
       if (!quick && !this.silent) this.practiced++;
       this.practicing = false;
       this.setPhase('idle');
-      await invoke('discard_setup_try_recording').catch(() => {});
+      await invoke('discard_setup_try_recording', { recording: this.recordingId }).catch(() => {});
       return;
     }
     this.practicing = false;
     if (quick) {
       this.tapped();
       this.setPhase('idle');
-      await invoke('discard_setup_try_recording').catch(() => {});
+      await invoke('discard_setup_try_recording', { recording: this.recordingId }).catch(() => {});
       return;
     }
     this.setPhase('working');
     try {
-      await invoke('stop_setup_try_recording');
+      await invoke('stop_setup_try_recording', { recording: this.recordingId });
     } catch (err) {
-      this.fail(err);
+      if (!this.away) this.fail(err);
     }
   }
 

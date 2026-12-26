@@ -6,7 +6,7 @@
   import { costPerThousandWords, fmtPercent } from './analytics';
   import ChartFrame from './ChartFrame.svelte';
   import { fmtDuration, fmtNumber } from './helpers';
-  import { isLocalModel, modelRows, money } from './overview';
+  import { hasUnknownPrice, isLocalModel, modelRows, money } from './overview';
   import { estimateCost, type PricingSnapshot } from './pricing';
   import { barPath, fmtWait } from './story';
   import type { InsightsPayload, InsightsProviderUsage } from './types';
@@ -27,10 +27,9 @@
   const dictations = (n: number) => `${fmtNumber(n)} ${n === 1 ? 'dictation' : 'dictations'}`;
 
   const cost = $derived(estimateCost(data.providers, pricing));
-  // A model on this device costs nothing, which is a known price.
   const priced = $derived(cost.rows.some((row) => row.cost !== null || isLocalModel(row)));
   const perThousand = $derived(costPerThousandWords(priced ? cost.total : null, data.totals.words_in_range));
-  const unpriced = $derived(cost.rows.some((row) => row.cost === null && !isLocalModel(row)));
+  const unpriced = $derived(hasUnknownPrice(cost.rows));
   const models = $derived(modelRows(speed.models, cost.rows));
 
   const ofAll = (count: number) => count > 0 ? `${fmtNumber(count)} of ${fmtNumber(speed.measured)}` : 'None';
@@ -88,7 +87,7 @@
 
 {#if cost.rows.length > 0}
   <section class="block" aria-labelledby="cost-h">
-    <h2 id="cost-h">{!priced ? 'No known price for these models' : cost.total > 0 ? `It cost about ${money(cost.total)}` : 'It cost nothing'}</h2>
+    <h2 id="cost-h">{cost.total > 0 ? `It cost about ${money(cost.total)}` : unpriced ? `No known price for ${priced ? 'some' : 'these'} models` : 'It cost nothing'}</h2>
   </section>
 {/if}
 

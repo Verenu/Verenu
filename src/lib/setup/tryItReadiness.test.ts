@@ -58,6 +58,8 @@ describe('tryItReadiness', () => {
   it('reports a failed download until a retry starts', () => {
     const failed = { ...local, downloadErrors: { 'parakeet-v3': 'No connection' } };
     expect(tryItReadiness(failed)).toEqual({ kind: 'download-failed', modelId: 'parakeet-v3', error: 'No connection' });
+    const starter = { ...local, transcriptionFallbacks: ['local/moonshine-small'], downloadErrors: { 'moonshine-small': 'No connection' } };
+    expect(tryItReadiness(starter)).toEqual({ kind: 'download-failed', modelId: 'moonshine-small', error: 'No connection' });
     expect(tryItReadiness({ ...failed, transcriptionState: { is_downloading: true, downloading_model_id: 'parakeet-v3' } }).kind)
       .toBe('downloading');
   });

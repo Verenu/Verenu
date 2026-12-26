@@ -322,7 +322,7 @@
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) {
         return;
       }
-      if (typeof document !== 'undefined' && document.querySelector('[aria-expanded="true"], [role="dialog"]')) {
+      if (typeof document !== 'undefined' && document.querySelector('[aria-expanded="true"], [role="dialog"], [aria-modal="true"]')) {
         return;
       }
       close();

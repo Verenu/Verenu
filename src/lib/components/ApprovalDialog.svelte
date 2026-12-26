@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { modalFocusTrap } from '../modalFocus';
+  import { isTopModal, modalFocusTrap } from '../modalFocus';
   import { portal } from '../portal';
   import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../motion';
 
@@ -43,12 +43,13 @@
   } = $props();
 
   const id = $props.id();
+  let card = $state<HTMLDivElement | null>(null);
   let denyButton = $state<HTMLButtonElement | null>(null);
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || busy) return;
+    if (event.key !== 'Escape' || !isTopModal(card)) return;
     event.preventDefault();
-    ondeny();
+    if (!busy) ondeny();
   }
 </script>
 
@@ -56,6 +57,7 @@
 
 <button type="button" class="ui-modal-backdrop backdrop" aria-label={denyLabel} tabindex="-1" use:portal disabled={busy} onclick={ondeny} in:modalBackdrop|global={{ duration: 180 }} out:modalBackdrop|global={{ duration: 160 }}></button>
 <div
+  bind:this={card}
   class="ui-modal-card ui-modal-card--portalled approval"
   style:--ui-modal-w="{width}px"
   use:portal

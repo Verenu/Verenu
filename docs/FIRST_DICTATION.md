@@ -25,7 +25,7 @@ A small floating pill appears with animated bars that respond to your voice. It 
 2. It pastes the final text into the field that had focus when you started recording.
 3. It saves the dictation to local history.
 
-The pill turns into a busy mark, then a check. Point at the check to undo the paste.
+The pill turns into a busy mark, then a check.
 
 ## If no text appears
 

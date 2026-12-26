@@ -393,13 +393,12 @@ export function createPillEngine(
       ? LABELS[state as keyof typeof LABELS] : '';
     const next = describe({
       edge, state, note: note(), app: namesApp(), label, message: view.message, muted: isListening(state) && view.audio === 'muted',
-      copied: view.copied, open: view.canUndo && (pointed || state !== 'done'), tone: tone(),
+      copied: view.copied, tone: tone(),
     }, metrics);
     next.w = even(next.w);
     next.h = even(next.h);
     const entering = p[SHOWN] < HIDDEN;
-    // Done looks the same with or without an undo, but only one can be pointed at.
-    const live = Object.keys(next.buttons).length > 0 || (state === 'done' && view.canUndo);
+    const live = Object.keys(next.buttons).length > 0;
     const same = layout && live === interactive && JSON.stringify(layout) === JSON.stringify(next);
     if (same && t[SHOWN] === 1) return wake();
     const moved = !layout || layout.w !== next.w || layout.h !== next.h || layout.glyph !== next.glyph || layout.text !== next.text;
@@ -727,7 +726,7 @@ export function createPillEngine(
         details = on;
         if (state === 'handsfree') update();
       }, on ? 350 : 250);
-      if (state === 'done' || !on) update();
+      if (!on) update();
     },
     readTheme,
     remeasure() { measured.clear(); family = ''; readTheme(); },

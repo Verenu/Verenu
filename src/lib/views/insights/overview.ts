@@ -16,6 +16,9 @@ export const TAB_TITLES: Record<InsightsTab, string> = {
 
 export const isLocalModel = (row: { provider: string }) => row.provider === 'local' || row.provider === 'apple-intelligence';
 
+/** A model on this device costs nothing, which is a known price. */
+export const hasUnknownPrice = (rows: { provider: string; cost: number | null }[]) => rows.some((row) => row.cost === null && !isLocalModel(row));
+
 /** Dollars from a dollar up, cents with two useful digits below that. */
 export function money(n: number): string {
   if (n <= 0 || n >= 1) return fmtUsd(n);
@@ -64,10 +67,11 @@ export function overviewRows(
     : data.fillers.removed > 0 ? `${fmtNumber(data.fillers.removed)} fillers removed` : '');
 
   const summary = estimateCost(data.providers, pricing);
-  const priced = summary.rows.some((row) => row.cost !== null || isLocalModel(row));
+  // "Free" is only true when every model has a known price of nothing.
+  const free = summary.rows.length > 0 && !hasUnknownPrice(summary.rows);
   add('speed', [
     data.speed.measured > 0 && fmtWait(data.speed.median_ms),
-    priced && (summary.total > 0 ? `about ${money(summary.total)}` : 'free'),
+    summary.total > 0 ? `about ${money(summary.total)}` : free && 'free',
   ].filter(Boolean).join(', '));
   return rows;
 }

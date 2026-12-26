@@ -159,9 +159,11 @@ test('real-time setup can be retried without disabling the existing NVIDIA model
     await openMore(page);
     const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
     await section.getByText('Real-time model unavailable').waitFor();
+    await section.getByText('Noise reduction uses RNNoise until setup succeeds.').waitFor();
     assert.equal(await section.getByRole('switch', { name: 'Use NVIDIA RE-USE' }).getAttribute('aria-checked'), 'true');
     await section.getByRole('button', { name: 'Retry setup' }).click();
     await section.getByText('Real-time model unavailable').waitFor({ state: 'hidden' });
+    assert.equal(await section.getByText('RNNoise').count(), 0);
     assert.equal(retries, 1);
   } finally {
     await browser.close();

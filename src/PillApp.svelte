@@ -53,7 +53,6 @@
     retry: act,
     resume: act,
     copy: act,
-    unpaste: act,
   };
 
   onMount(() => {
@@ -83,7 +82,7 @@
         engine.show({ ...view, message: view.message && classifyIpcError(view.message).message });
         dumpExtras = {
           pillState: view.state, backendState: controller.backendState, edge: view.edge, errorMsg: view.message,
-          contextLabel: view.context, contextIsApp: view.app, cleanup: view.cleanup, audioStatus: view.audio, canUndo: view.canUndo,
+          contextLabel: view.context, contextIsApp: view.app, cleanup: view.cleanup, audioStatus: view.audio,
         };
       },
     });
@@ -143,9 +142,9 @@
 
   const LABELS: Record<ButtonName, string> = {
     dismiss: 'Dismiss', cancel: 'Cancel', confirm: 'Confirm', retry: 'Retry',
-    resume: 'Undo — keep recording', copy: 'Copy to clipboard', unpaste: 'Undo paste',
+    resume: 'Undo — keep recording', copy: 'Copy to clipboard',
   };
-  const TEXT: Partial<Record<ButtonName, string>> = { retry: 'Retry', resume: 'Undo', copy: 'Copy', unpaste: 'Undo' };
+  const TEXT: Partial<Record<ButtonName, string>> = { retry: 'Retry', resume: 'Undo', copy: 'Copy' };
 </script>
 
 <div class="stage" data-state="idle" bind:this={stage}>

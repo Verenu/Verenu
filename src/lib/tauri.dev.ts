@@ -1306,8 +1306,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'get_stats': {
       const rows = readDevList<DevHistoryEntry>(DEV_HISTORY_KEY);
       return (rows.length
-        ? { total_words: rows.reduce((sum, row) => sum + row.words, 0), avg_wpm: 142, day_streak: 12 }
-        : { total_words: 0, avg_wpm: 0, day_streak: 0 }) as T;
+        ? { total_words: rows.reduce((sum, row) => sum + row.words, 0), words_today: rows.slice(0, 3).reduce((sum, row) => sum + row.words, 0), avg_wpm: 142, day_streak: 12 }
+        : { total_words: 0, words_today: 0, avg_wpm: 0, day_streak: 0 }) as T;
     }
     case 'get_insights': {
       const raw = args?.contextId ?? args?.context_id;
@@ -1783,6 +1783,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       if (JSON.stringify(getDevSetting('autostart_enabled') ?? null) !== JSON.stringify(args?.expected)) throw new Error('Settings changed while you were editing. Reload them before saving.');
       writeDevSetting('autostart_enabled', args?.enabled);
       return undefined as T;
+    case 'start_setup_try_recording': return 1 as T;
     case 'set_hotkey_capture':
     case 'set_autostart':
     case 'initialize_autostart':
@@ -1791,7 +1792,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'open_notifications_settings':
     case 'restart_app':
     case 'start_input_recording':
-    case 'start_setup_try_recording':
     case 'stop_setup_try_recording':
     case 'discard_setup_try_recording':
     case 'retry_transcription':

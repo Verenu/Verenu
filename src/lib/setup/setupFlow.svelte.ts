@@ -16,7 +16,7 @@ import { customProviderStore } from '../customProviders.svelte';
 import { appleIntelligence, refreshAppleIntelligence } from '../appleIntelligence.svelte';
 import { APPLE_CLEANUP_MODEL, appleCleanupReadiness } from './appleCleanup';
 import { credentialStatusWithin } from './credentialStatus';
-import { parseSetupProgress, resumeScene, SCENES, type Scene } from './setupProgress';
+import { parseSetupProgress, resumeScene, SCENES, SETUP_PROGRESS_VERSION, type Scene } from './setupProgress';
 import { SETUP_APPEARANCE_MODE, setupDefaultModels } from './setupData';
 import { nextDownload, speechPlan, systemLanguage, type SpeechPlan } from './speechPlan';
 import { planSpeechUpgrade } from './speechUpgrade.svelte';
@@ -130,6 +130,8 @@ export class SetupFlow {
   private saves = 0;
   private sceneEnteredAt = performance.now();
   private alive = true;
+  /** Setup resumed early because a check did not answer in time, so the further step stays saved until they move on. */
+  private keepSavedProgress = $state(false);
 
   /** Which on-device models to use here. Undefined while unknown, null when none can run. */
   readonly plan = $derived.by((): SpeechPlan | null | undefined => {
@@ -213,8 +215,9 @@ export class SetupFlow {
       // Once their words have appeared, coming back should not ask for the same test again.
       const tested = this.scene === 'try' && this.firstWords !== '';
       const reached: Scene = tested ? (this.asksPermission ? 'typing' : 'done') : this.scene;
-      const progress = { step: SCENES.indexOf(reached), provider: (this.engine === 'key' ? this.keyProvider : 'local') as ProviderId };
-      if (this.loaded) void saveSetting('setup_progress', this.engine ? progress : { step: progress.step }).catch(() => {});
+      const progress = { version: SETUP_PROGRESS_VERSION, step: SCENES.indexOf(reached) };
+      const provider = (this.engine === 'key' ? this.keyProvider : 'local') as ProviderId;
+      if (this.loaded && !this.keepSavedProgress) void saveSetting('setup_progress', this.engine ? { ...progress, provider } : progress).catch(() => {});
     });
 
     $effect(() => {
@@ -241,7 +244,7 @@ export class SetupFlow {
     ]);
     try {
       const keyRequest = this.refreshKeys();
-      const [snapshot, , progress] = await Promise.all([
+      const [snapshot, keysKnown, progress, localKnown] = await Promise.all([
         loadSettingsSnapshot(),
         credentialStatusWithin(keyRequest, 2000),
         invoke<unknown>('get_setting', { key: 'setup_progress' }),
@@ -253,8 +256,10 @@ export class SetupFlow {
         this.engine = saved.provider === 'local' ? 'device' : 'key';
         if (this.engine === 'key') this.keyProvider = saved.provider as KeyProvider;
       }
-      this.downloading = this.engine === 'device' && !!saved && saved.step > SCENES.indexOf('engine');
+      // The longer setup had other downloads, so the ones here still have to be agreed to.
+      this.downloading = this.engine === 'device' && !!saved && !saved.older && saved.step > SCENES.indexOf('engine');
       this.scene = resumeScene(saved?.step ?? 0, { asksPermission: this.asksPermission, engineReady: this.engineReady, downloading: this.downloading });
+      this.keepSavedProgress = (!keysKnown || localKnown === null) && SCENES.indexOf(this.scene) < (saved?.step ?? 0);
     } catch (err) {
       console.error('Failed to load setup:', err);
       this.saveError = 'Could not load your settings. Reload setup and try again.';
@@ -295,17 +300,20 @@ export class SetupFlow {
     }
   }
 
-  async refreshKeys() {
+  /** Resolves to false when the keys could not be read, which is not the same as having none. */
+  async refreshKeys(): Promise<boolean> {
     const revision = ++this.keyRevision;
     let status: Partial<Record<ProviderId, boolean>> = {};
+    let known = true;
     try {
       status = await invoke<Record<ProviderId, boolean> | null>('get_api_key_status') ?? {};
-    } catch { /* The credential store may be locked. Treated as no key, which asks for one. */ }
+    } catch { known = false; /* The credential store may be locked. Treated as no key, which asks for one. */ }
     if (isAndroid && '__TAURI_INTERNALS__' in window) {
       const durable = await credentialStatusWithin(invoke<Partial<Record<ProviderId, boolean>>>('plugin:verenu-security|getCredentialStatus'), 2000);
       for (const [id, present] of Object.entries(durable ?? {})) if (present) status[id as ProviderId] = true;
     }
     if (this.alive && revision === this.keyRevision) this.keys = { ...this.keys, ...status, local: true };
+    return known;
   }
 
   chooseDevice() {
@@ -462,15 +470,26 @@ export class SetupFlow {
   /** Applies only when accepting. Skipping keeps analytics off whatever this says. */
   shareAnalytics = $state(true);
   termsError = $state('');
+  /** Set from the first press, before the consent store itself is busy. */
+  answering = $state(false);
 
   async answerTerms(accept: boolean): Promise<boolean> {
-    if (consentStore.busy) return false;
+    if (consentStore.busy || this.answering) return false;
+    this.answering = true;
+    try {
+      return await this.sendAnswer(accept, this.shareAnalytics);
+    } finally {
+      this.answering = false;
+    }
+  }
+
+  private async sendAnswer(accept: boolean, shareAnalytics: boolean): Promise<boolean> {
     this.termsError = '';
     if (accept) {
       try {
         // Saved first, so nothing can be sent between accepting and opting out.
         const saved = await invoke<boolean | null>('get_setting', { key: 'analytics_enabled' });
-        if ((saved ?? true) !== this.shareAnalytics) await saveSetting('analytics_enabled', this.shareAnalytics);
+        if ((saved ?? true) !== shareAnalytics) await saveSetting('analytics_enabled', shareAnalytics);
       } catch (err) {
         this.termsError = formatIpcError(err, 'Could not save your analytics choice');
         return false;
@@ -499,6 +518,7 @@ export class SetupFlow {
 
   go(target: Scene, result: 'completed' | 'skipped' | 'jumped' = 'completed') {
     if (target === this.scene || this.finishing) return;
+    this.keepSavedProgress = false;
     if (this.needsTerms) {
       this.scene = target;
       return;

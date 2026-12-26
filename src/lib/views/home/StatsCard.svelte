@@ -1,16 +1,15 @@
 <script lang="ts">
   import type { Stats } from './helpers';
 
-  /** `today` is null when no loaded row can tell, for example when history is not kept. */
-  let { stats, today }: { stats: Stats; today: { words: number; partial: boolean } | null } = $props();
+  let { stats }: { stats: Stats } = $props();
 
   const total = $derived(`${stats.total_words.toLocaleString()} words in total`);
 </script>
 
 <dl class="stat-card">
   <div class="stat-line" title={total}>
-    <dt class="stat-label">{today ? 'words today' : 'total words'}</dt>
-    <dd class="stat-num ui-num">{(today ? today.words : stats.total_words).toLocaleString()}{today?.partial ? '+' : ''}</dd>
+    <dt class="stat-label">{stats.words_today === undefined ? 'total words' : 'words today'}</dt>
+    <dd class="stat-num ui-num">{(stats.words_today ?? stats.total_words).toLocaleString()}</dd>
   </div>
   <div class="stat-line" title="Your average speed, in words per minute">
     <dt class="stat-label">wpm</dt>

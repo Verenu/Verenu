@@ -475,7 +475,6 @@ pub fn start_recording_session_ex_with_context(
             }
         };
         st.recording_context = Some(recording_context.clone());
-        crate::core::undo_paste::forget();
         let durable_id = if options.durable {
             let id = if st.failover_reuse_id {
                 st.failover_reuse_id = false;

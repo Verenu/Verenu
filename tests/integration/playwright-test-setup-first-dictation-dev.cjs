@@ -83,7 +83,7 @@ const { TARGET_URL, seedDevState } = require('./_dev-helpers.cjs');
       return page;
     },
     async 'a lone quick tap explains how to hold, a double-tap does not'() {
-      const page = await open({ settings: { __provider_connected: { groq: true }, setup_progress: { step: 4, provider: 'groq' } } });
+      const page = await open({ settings: { __provider_connected: { groq: true }, setup_progress: { version: 2, step: 4, provider: 'groq' } } });
       await expect(heading(page, /and answer\.$/)).toBeVisible();
       const hint = heading(page, 'Hold it a little longer.');
       const tap = async ms => {

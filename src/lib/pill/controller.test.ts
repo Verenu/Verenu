@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createPillController, DONE_MS, DONE_UNDO_MS, TAP_DELAY_MS } from './controller';
+import { createPillController, DONE_MS, TAP_DELAY_MS } from './controller';
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }); });
 afterEach(() => { vi.useRealTimers(); });
@@ -13,14 +13,13 @@ function setup() {
   });
   let revision = 0;
   const snapshot = { state: 'idle', context: null as string | null, context_is_app: false, message: null as string | null, stage: null as string | null,
-    cleanup: null as string | null, edge: 'left', monitor_scale: 1.25, can_undo: false,
+    cleanup: null as string | null, edge: 'left', monitor_scale: 1.25,
     state_revision: 0, context_revision: 0, message_revision: 0, stage_revision: 0 };
   const send = (update: Partial<typeof snapshot>) => {
     revision++;
     Object.assign(snapshot, update);
     if (update.state !== undefined) {
       snapshot.state_revision = snapshot.message_revision = revision;
-      if (update.can_undo === undefined) snapshot.can_undo = false;
       if (update.message === undefined) snapshot.message = null;
     }
     if (update.stage !== undefined) snapshot.stage_revision = revision;
@@ -88,25 +87,7 @@ it('drops a waiting stage when the dictation ends', () => {
   expect(states).toEqual(['transcribing', 'error']);
 });
 
-it('offers undo for longer, waits while pointed at, and undoes once', async () => {
-  const { pill, states, invoke, send } = setup();
-  send({ state: 'done' });
-  send({ can_undo: true });
-  expect(pill.view.canUndo).toBe(true);
-  vi.advanceTimersByTime(DONE_MS);
-  expect(pill.view.state).toBe('done');
-  pill.hold(true);
-  vi.advanceTimersByTime(DONE_UNDO_MS * 3);
-  expect(pill.view.state).toBe('done');
-  await pill.act();
-  expect(invoke).toHaveBeenCalledWith('undo_last_paste');
-  expect(states).toEqual(['done', 'undone']);
-  pill.hold(false);
-  vi.advanceTimersByTime(3000);
-  expect(pill.view.state).toBe('idle');
-});
-
-it('does nothing when done has nothing to undo', async () => {
+it('has nothing to do when done', async () => {
   const { pill, invoke, send } = setup();
   send({ state: 'done' });
   await pill.act();

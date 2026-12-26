@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { modalFocusTrap } from '../modalFocus';
+  import { isTopModal, modalFocusTrap } from '../modalFocus';
   import { portal } from '../portal';
   import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../motion';
   import Icon from './Icon.svelte';
@@ -42,10 +42,11 @@
 
   const uid = $props.id();
   const id = $derived(givenId ?? uid);
+  let card = $state<HTMLDivElement | null>(null);
   const close = () => { if (!busy) onclose(); };
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || !isTopModal(card)) return;
     event.preventDefault();
     event.stopPropagation();
     close();
@@ -56,6 +57,7 @@
 
 <button type="button" class="ui-modal-backdrop dialog-backdrop" aria-label="Close dialog" tabindex="-1" use:portal style:z-index={layer} onclick={close} transition:modalBackdrop={{ duration: 160 }}></button>
 <div
+  bind:this={card}
   class="ui-modal-card ui-modal-card--portalled dialog {className}"
   style:z-index={layer + 1}
   style:--ui-modal-w="{width}px"

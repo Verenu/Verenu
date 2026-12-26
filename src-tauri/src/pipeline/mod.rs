@@ -63,7 +63,7 @@ mod pill {
     pub(crate) fn emit_pill_cleanup(_app: &AppHandle, _cleanup: &str) {}
     pub(crate) fn dismiss_pill(_app: &AppHandle, _expected_state: Option<&str>) {}
     pub(crate) fn preview_pill_edge(_app: &AppHandle) {}
-    pub(crate) fn show_done_pill(_app: &AppHandle, _can_undo: bool) {}
+    pub(crate) fn show_done_pill(_app: &AppHandle) {}
 
     pub(crate) async fn show_error_pill(app: &AppHandle, msg: &str) {
         if !super::is_for_app(app) {
@@ -92,6 +92,7 @@ mod pill {
 }
 #[cfg(not(target_os = "android"))]
 mod pill_pointer;
+#[cfg(not(target_os = "android"))]
 mod pill_position;
 mod session;
 mod stages_cleanup;

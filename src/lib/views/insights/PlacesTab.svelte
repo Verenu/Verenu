@@ -31,7 +31,12 @@
   const most = $derived(Math.max(1, places.top[0]?.words ?? 0));
   const compared = $derived(places.prev_comparable);
   const anyChange = $derived(compared && rows.some((place) => place.prev_words > 0));
-  const missing = $derived(Math.max(0, data.totals.total_transcriptions - places.dictations));
+  const missing = $derived(Math.max(0, data.totals.total_transcriptions - places.dictations - places.unknown));
+
+  const uncounted = $derived([
+    missing > 0 && `${fmtNumber(missing)} deleted`,
+    places.unknown > 0 && `${fmtNumber(places.unknown)} without a known app`,
+  ].filter(Boolean).join(' and '));
 
   const byId = $derived(new Map(contexts.map((context) => [context.id, context])));
   // With one group chosen, the page title already names it.
@@ -70,14 +75,14 @@
         {/each}
       </tbody>
     </table>
-    {#if missing > 0}<p class="note">{fmtNumber(missing)} deleted dictations are not counted.</p>{/if}
+    {#if uncounted}<p class="note">Not counted: {uncounted}.</p>{/if}
     {#if places.top.length > SHORT_LIST}
       <button type="button" class="btn-quiet btn-compact more" aria-expanded={showAll} onclick={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : `Show ${places.top.length - SHORT_LIST} more`}</button>
     {/if}
   </section>
 {:else}
   <div>
-    <EmptyState icon="apps" title="No apps or sites to show" description={missing > 0 ? 'The dictations from this period are no longer in your history, and the app they went to was deleted with them.' : 'Verenu could not tell which app these dictations went to.'} />
+    <EmptyState icon="apps" title="No apps or sites to show" description={missing > places.unknown ? 'The dictations from this period are no longer in your history, and the app they went to was deleted with them.' : 'Verenu could not tell which app these dictations went to.'} />
   </div>
 {/if}
 

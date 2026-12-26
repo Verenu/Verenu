@@ -1,3 +1,5 @@
+import { listenForSyncCompletion } from '../../syncStore.svelte';
+import { listen } from '../../tauri';
 import type { PricingSnapshot } from './pricing';
 import type { ChartMetric, InsightsTab } from './story';
 import type { InsightsPayload, InsightsRange } from './types';
@@ -44,6 +46,25 @@ export function rememberInsights(range: InsightsRange, contextId: number | null,
   results.delete(key);
   results.set(key, payload);
   if (results.size > MAX_ENTRIES) results.delete(results.keys().next().value as string);
+}
+
+/** Goes up when history changed under the remembered results, so an open page knows to read again. */
+export const historyChanges = $state({ count: 0 });
+
+/** Deleted dictations must not come back from memory. */
+export function forgetInsights(): void {
+  results.clear();
+  historyChanges.count += 1;
+}
+
+let watched = false;
+
+/** History can be deleted or synced in while Insights is closed, so these stay on once it was opened. */
+export function watchHistoryChanges(): void {
+  if (watched) return;
+  watched = true;
+  Promise.all([listen('verenu:history-pruned', forgetInsights), listenForSyncCompletion(forgetInsights)])
+    .catch(() => { watched = false; });
 }
 
 export const cachedPricing = () => pricing;

@@ -23,7 +23,8 @@
   import { installAvailableUpdate } from '../updateActions';
   import { saveSetting } from '../settings';
   import { formatKeyLabel, defaultHotkey, isAndroid } from '../platform';
-  import { HISTORY_PAGE_SIZE, wordsToday, type Entry, type Stats } from './home/helpers';
+  import { HISTORY_PAGE_SIZE, type Entry, type Stats } from './home/helpers';
+  import { forgetInsights } from './insights/session.svelte';
   import { applyHistoryPage, HISTORY_MAX_RETAINED } from './home/historyCache';
   import DictateHint from './home/DictateHint.svelte';
   import FirstDictation from './home/FirstDictation.svelte';
@@ -93,11 +94,6 @@
   let stats: Stats = restored?.stats ?? { total_words: 0, avg_wpm: 0, day_streak: 0 };
   let statsLoaded = restored !== null;
   let unfilteredPageCurrent = false;
-  let today: ReturnType<typeof wordsToday> | null = restored ? wordsToday(restored.recents, restored.hasMore) : null;
-  // Filters hide rows, so the count only follows the full list. No rows at all means history is not kept.
-  $: if (unfilteredPageCurrent) {
-    today = recents.length > 0 || stats.total_words === 0 ? wordsToday(recents, hasMoreHistory) : null;
-  }
   let loading = restored === null;
   let historyError = '';
   let loadingMore = false;
@@ -273,6 +269,7 @@
       await invoke('delete_history_entry', { id: entry.id });
       // Home may have been left while the delete was in flight, after remembering this row.
       if (homeCache) homeCache = { ...homeCache, recents: homeCache.recents.filter((item) => item.id !== entry.id) };
+      forgetInsights();
       recents = recents.filter((item) => item.id !== entry.id);
       historyOffset = Math.max(0, historyOffset - 1);
       // A get_recent issued before the delete may still be in flight and would restore the row.
@@ -501,8 +498,8 @@
     </div>
     <!-- Three zeros tell someone new nothing. -->
     {#if !statsLoaded || stats.total_words > 0}
-      <div class="stat-stack" class:pending={!statsLoaded || (!today && !heroSettled)}>
-        <StatsCard {stats} {today} />
+      <div class="stat-stack" class:pending={!statsLoaded}>
+        <StatsCard {stats} />
       </div>
     {/if}
   </header>

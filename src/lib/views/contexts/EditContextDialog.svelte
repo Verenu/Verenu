@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { Context } from '../../stores';
-  import { deleteContext, saveContextChanges } from '../../contextsStore.svelte';
+  import { deleteContext, saveContextChanges, type ContextPatch } from '../../contextsStore.svelte';
   import { classifyIpcError } from '../../errors';
   import Dialog from '../../components/Dialog.svelte';
   import IconEditor from './IconEditor.svelte';
@@ -9,9 +9,10 @@
   let { context, onclose }: { context: Context; onclose: () => void } = $props();
 
   const NAME_LIMIT = 30;
-  let name = $state(untrack(() => context.name));
-  let icon = $state(untrack(() => context.icon));
-  let color = $state(untrack(() => context.color));
+  const opened = untrack(() => ({ name: context.name, icon: context.icon, color: context.color }));
+  let name = $state(opened.name);
+  let icon = $state(opened.icon);
+  let color = $state(opened.color);
   let input = $state<HTMLInputElement | null>(null);
   let error = $state('');
   let busy = $state(false);
@@ -24,7 +25,13 @@
   }
   function save() {
     if (!name.trim()) { error = 'Give this group a name.'; return; }
-    void run(() => saveContextChanges(context.id, { name: name.trim(), icon, color }));
+    // Only what changed here, so an edit synced from another device in the meantime stays.
+    const patch: ContextPatch = {};
+    if (name.trim() !== opened.name) patch.name = name.trim();
+    if (icon !== opened.icon) patch.icon = icon;
+    if (color !== opened.color) patch.color = color;
+    if (Object.keys(patch).length === 0) { onclose(); return; }
+    void run(() => saveContextChanges(context.id, patch));
   }
   function remove() {
     if (!armed) { armed = true; return; }

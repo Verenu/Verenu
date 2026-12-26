@@ -36,7 +36,6 @@ struct PillSnapshot {
     edge: &'static str,
     message: Option<String>,
     stage: Option<&'static str>,
-    can_undo: bool,
     revision: u64,
     state_revision: u64,
     context_revision: u64,
@@ -55,7 +54,6 @@ impl PillSnapshot {
             edge: "bottom",
             message: None,
             stage: None,
-            can_undo: false,
             revision: 0,
             state_revision: 0,
             context_revision: 0,
@@ -68,7 +66,6 @@ impl PillSnapshot {
         self.revision += 1;
         self.state_revision = self.revision;
         self.state = state.to_string();
-        self.can_undo = false;
         if !matches!(state, "processing" | "loading_local_model" | "handsfree" | "done") {
             self.context = None;
             self.context_is_app = false;
@@ -483,8 +480,8 @@ pub(crate) fn update_pill_state(app: &AppHandle, state: &str) {
         show_pill(app, state);
         return;
     };
-    REVEAL_GEN.fetch_add(1, Ordering::SeqCst);
-    reveal_pill(app, &pill, state, None, None);
+    let generation = next_reveal();
+    reveal_pill(app, &pill, state, None, None, generation);
 }
 
 fn show_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
@@ -510,9 +507,9 @@ fn show_native_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
     if created {
         wait_for_pill_frontend(app);
     }
-    REVEAL_GEN.fetch_add(1, Ordering::SeqCst);
+    let generation = next_reveal();
     let moved = next_pill_placement(app, &pill);
-    reveal_pill(app, &pill, state, message, moved);
+    reveal_pill(app, &pill, state, message, moved, generation);
 }
 
 fn wait_for_pill_frontend(app: &AppHandle) {
@@ -582,30 +579,56 @@ fn next_pill_placement(app: &AppHandle, pill: &WebviewWindow) -> Option<PillMove
     }
 }
 
+fn next_reveal() -> u64 {
+    PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
+    REVEAL_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+}
+
+/// What a reveal adds to the snapshot besides its state.
+struct Reveal {
+    edge: Option<(&'static str, Option<f64>)>,
+    context: Option<(String, bool)>,
+}
+
+impl Reveal {
+    /// `state` is `None` when a newer reveal or a hide overtook this one while the window opened.
+    fn apply(&self, snapshot: &mut PillSnapshot, state: Option<(&str, Option<&str>)>) {
+        if let Some((edge, scale)) = self.edge {
+            snapshot.edge = edge;
+            snapshot.monitor_scale = scale;
+        }
+        if let Some((state, message)) = state {
+            snapshot.set_state(state, message);
+        } else if snapshot.state == "idle" || snapshot.context.is_some() {
+            return;
+        }
+        if let Some((context, is_app)) = &self.context {
+            snapshot.set_context(context, *is_app);
+        }
+    }
+}
+
 fn reveal_pill(
     app: &AppHandle,
     pill: &WebviewWindow,
     state: &str,
     message: Option<&str>,
     moved: Option<PillMove>,
+    generation: u64,
 ) {
-    PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
     let queued = PENDING_PILL_CONTEXT.lock().ok().and_then(|mut slot| slot.take());
     // The pill names a recording app from its first frame.
     let app_label = (state == APP_RECORDING).then(|| current_app(app)).flatten();
-    let is_app = app_label.is_some();
-    let context = app_label.or(queued);
+    let reveal = Reveal {
+        edge: moved.as_ref().map(|moved| (moved.edge.as_str(), moved.scale)),
+        context: app_label.map(|label| (label, true)).or(queued.map(|context| (context, false))),
+    };
     let clickable = clickable_rect().is_some();
     let announce = |app: &AppHandle| {
+        // Checked under the snapshot lock: whatever comes later publishes after this.
         publish_to_pill(app, |snapshot| {
-            if let Some(moved) = &moved {
-                snapshot.edge = moved.edge.as_str();
-                snapshot.monitor_scale = moved.scale;
-            }
-            snapshot.set_state(state, message);
-            if let Some(context) = &context {
-                snapshot.set_context(context, is_app);
-            }
+            let latest = REVEAL_GEN.load(Ordering::SeqCst) == generation;
+            reveal.apply(snapshot, latest.then_some((state, message)));
         });
     };
 
@@ -731,7 +754,6 @@ fn pill_state_has_clickable_buttons(state: &str) -> bool {
     matches!(
         state,
         "handsfree"
-            | "done"
             | "error"
             | "cancelled"
             | "interrupted"
@@ -805,14 +827,13 @@ pub(crate) fn hide_pill(app: &AppHandle) {
     let _ = generation;
 }
 
-/// Ends a successful dictation: a short confirmation that can also take the
-/// paste back.
-pub(super) fn show_done_pill(app: &AppHandle, can_undo: bool) {
+/// Ends a successful dictation with a short confirmation.
+pub(super) fn show_done_pill(app: &AppHandle) {
     if app_keeps_pill(app, "done") {
         return;
     }
     if crate::is_dev_session() {
-        app.emit("verenu:pill-state", serde_json::json!({"state": "done", "canUndo": can_undo}))
+        app.emit("verenu:pill-state", serde_json::json!({"state": "done"}))
             .ok();
         return;
     }
@@ -820,12 +841,6 @@ pub(super) fn show_done_pill(app: &AppHandle, can_undo: bool) {
         return;
     }
     update_pill_state(app, "done");
-    publish_to_pill(app, |snapshot| {
-        if snapshot.state == "done" {
-            snapshot.revision += 1;
-            snapshot.can_undo = can_undo;
-        }
-    });
 }
 
 /// Moves the pill to a newly chosen edge and shows it there for a moment.
@@ -1036,12 +1051,22 @@ mod context_replay_tests {
     }
 
     #[test]
-    fn undo_is_only_offered_for_the_paste_it_followed() {
-        let mut snapshot = PillSnapshot::default();
-        snapshot.set_state("done", None);
-        snapshot.can_undo = true;
-        snapshot.set_state("done", None);
-        assert!(!snapshot.can_undo);
+    fn a_reveal_that_was_overtaken_keeps_the_newer_state() {
+        let late = super::Reveal { edge: Some(("left", Some(2.0))), context: Some(("Synthetic app".into(), true)) };
+        let mut hidden = PillSnapshot::default();
+        hidden.set_state("idle", None);
+        late.apply(&mut hidden, None);
+        assert_eq!((hidden.state.as_str(), hidden.edge, hidden.context.as_deref()), ("idle", "left", None));
+
+        // The newer state still needs the name that only the older reveal carried.
+        let mut working = PillSnapshot::default();
+        working.set_state("processing", None);
+        late.apply(&mut working, None);
+        assert_eq!((working.state.as_str(), working.context.as_deref()), ("processing", Some("Synthetic app")));
+
+        let mut current = PillSnapshot::default();
+        late.apply(&mut current, Some(("handsfree", None)));
+        assert_eq!((current.state.as_str(), current.context_is_app), ("handsfree", true));
     }
 
     #[test]
@@ -1087,6 +1112,7 @@ mod context_replay_tests {
             "processing",
             "loading_local_model",
             "preview",
+            "done",
             "unknown",
         ] {
             assert_eq!(
@@ -1106,7 +1132,6 @@ mod context_replay_tests {
     fn actionable_pills_open_input_only_when_the_frontend_requests_it() {
         for state in [
             "handsfree",
-            "done",
             "error",
             "cancelled",
             "interrupted",

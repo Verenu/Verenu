@@ -253,9 +253,9 @@ pub(crate) fn focus(address: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn is_terminal(class_name: &str, tags: &[String]) -> bool {
+pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Result<(), String> {
     let class = class_name.to_ascii_lowercase();
-    [
+    let terminal = [
         "foot",
         "kitty",
         "alacritty",
@@ -272,12 +272,7 @@ pub(crate) fn is_terminal(class_name: &str, tags: &[String]) -> bool {
     .any(|name| class.contains(name))
         || tags
             .iter()
-            .any(|tag| tag.trim_end_matches('*').eq_ignore_ascii_case("terminal"))
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Result<(), String> {
-    let terminal = is_terminal(class_name, tags);
+            .any(|tag| tag.trim_end_matches('*').eq_ignore_ascii_case("terminal"));
     let (mods, key) = if terminal {
         ("SHIFT", "INSERT")
     } else {
@@ -287,32 +282,15 @@ pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Re
         "linux injection: selected {} paste gesture",
         if terminal { "terminal" } else { "standard" }
     );
-    press_chord(
-        mods,
-        key,
-        "Hyprland paste IPC unavailable",
-        "Hyprland could not dispatch paste to the original target",
-    )
-}
-
-/// Sends the standard undo shortcut to the focused window.
-#[cfg(target_os = "linux")]
-pub(crate) fn dispatch_undo() -> Result<(), String> {
-    press_chord(
-        "CTRL",
-        "Z",
-        "Hyprland undo IPC unavailable",
-        "Hyprland could not send undo to the original target",
-    )
-}
-
-#[cfg(target_os = "linux")]
-fn press_chord(mods: &str, key: &str, unavailable: &str, failed: &str) -> Result<(), String> {
     for state in ["down", "up"] {
         let expression = format!(
             "hl.dsp.send_key_state({{ mods = '{mods}', key = '{key}', state = '{state}' }})"
         );
-        dispatch(&expression, unavailable, failed)?;
+        dispatch(
+            &expression,
+            "Hyprland paste IPC unavailable",
+            "Hyprland could not dispatch paste to the original target",
+        )?;
         if state == "down" {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }

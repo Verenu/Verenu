@@ -2,7 +2,6 @@
   import { onMount, tick, untrack } from 'svelte';
   import { invoke, listen } from '../tauri';
   import { startPolling } from '../polling';
-  import { listenForSyncCompletion } from '../syncStore.svelte';
   import { formatIpcError } from '../stores';
   import { normalizeExe } from '../appMappings';
   import { MOTION_MS, MOTION_PX, motionMs, motionPx } from '../motion';
@@ -22,7 +21,7 @@
   import SpeedTab from './insights/SpeedTab.svelte';
   import WordsTab from './insights/WordsTab.svelte';
   import type { PricingSnapshot } from './insights/pricing';
-  import { cachedInsights, cachedPricing, insightsSession as session, rememberInsights, rememberPricing } from './insights/session.svelte';
+  import { cachedInsights, cachedPricing, historyChanges, insightsSession as session, rememberInsights, rememberPricing, watchHistoryChanges } from './insights/session.svelte';
   import { overviewRows, TAB_TITLES } from './insights/overview';
   import type { InsightsTab } from './insights/story';
   import { EMPTY_INSIGHTS, RANGE_OPTIONS, type InsightsPayload, type InsightsPlace, type InsightsRange } from './insights/types';
@@ -147,6 +146,14 @@
     }
   }
 
+  watchHistoryChanges();
+  let seenChanges = historyChanges.count;
+  $effect(() => {
+    if (historyChanges.count === seenChanges) return;
+    seenChanges = historyChanges.count;
+    untrack(() => void load({ silent: data !== null }));
+  });
+
   onMount(() => {
     mounted = true;
     void refreshGithub();
@@ -155,13 +162,6 @@
     void loadPricing();
     const poll = startPolling(() => load({ silent: true }), 60_000, { immediate: false });
     let unlisten: (() => void) | undefined;
-    let unlistenSync: (() => void) | undefined;
-    listenForSyncCompletion(() => poll.request())
-      .then((cleanup) => {
-        if (!mounted) cleanup();
-        else unlistenSync = cleanup;
-      })
-      .catch(() => {});
     listen('verenu:transcribed', () => { if (!document.hidden) poll.request(); })
       .then((cleanup) => {
         if (!mounted) cleanup();
@@ -172,13 +172,12 @@
       mounted = false;
       session.tab = null;
       unlisten?.();
-      unlistenSync?.();
       poll.stop();
     };
   });
 </script>
 
-<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && session.tab && !event.defaultPrevented) void back(); }} />
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && session.tab && !event.defaultPrevented && !document.querySelector('[aria-modal="true"]')) void back(); }} />
 
 <div class="insights" bind:this={page}>
   <header class="head">

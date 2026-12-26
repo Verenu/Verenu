@@ -222,6 +222,7 @@ pub fn run() {
         lifecycle: pipeline::DictationLifecycle::Idle,
         analytics_run_id: None,
         target: WindowTarget::default(),
+        #[cfg(not(target_os = "android"))]
         pill_placement: None,
         pill_placement_stale: false,
         recording_context: None,
@@ -928,7 +929,6 @@ pub fn run() {
             commands::get_cancelled_capture,
             commands::copy_paste_failure_to_clipboard,
             commands::pill_placement_support,
-            commands::undo_last_paste,
             commands::set_pill_hit_rect,
             commands::set_pill_interactive,
             #[cfg(all(feature = "native-testing", debug_assertions, desktop))]

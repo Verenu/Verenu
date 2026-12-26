@@ -18,7 +18,7 @@ const MAX_LINES = 6;
 const APP_W = 300;
 const BUTTON = 24;
 
-export const BUTTONS = ['dismiss', 'cancel', 'confirm', 'retry', 'resume', 'copy', 'unpaste'] as const;
+export const BUTTONS = ['dismiss', 'cancel', 'confirm', 'retry', 'resume', 'copy'] as const;
 export type ButtonName = (typeof BUTTONS)[number];
 export type Tone = 'ink' | 'voice' | 'danger' | 'warning';
 
@@ -34,8 +34,6 @@ export type LayoutInput = {
   message: string;
   muted: boolean;
   copied: boolean;
-  /** Pointed at after a paste that can be taken back. */
-  open: boolean;
   tone: Tone;
 };
 
@@ -169,8 +167,7 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
   switch (state) {
     case 'loading_model': case 'transcribing': out.glyph = 'spokes'; words = input.label; break;
     case 'cleaning': case 'pasting': out.glyph = 'ring'; words = input.label; break;
-    case 'done': words = input.open ? 'Pasted' : ''; if (input.open) action = 'unpaste'; break;
-    case 'undone': words = 'Paste undone'; break;
+    case 'done': words = ''; break;
     case 'error': out.glyph = 'bang'; action = 'retry'; dismiss = true; out.rim = 'danger'; break;
     case 'cancelled': out.glyph = 'flat'; words = 'Cancelled'; action = 'resume'; dismiss = true; break;
     case 'interrupted': out.glyph = 'broken'; words = 'Interrupted'; action = 'resume'; dismiss = true; break;

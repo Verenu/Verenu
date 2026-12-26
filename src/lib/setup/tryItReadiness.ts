@@ -83,8 +83,9 @@ export function tryItReadiness(input: TryItReadinessInput): TryItReadiness {
   if (downloading) return { kind: 'downloading', modelId: downloading };
 
   if (provider === 'local') {
-    const error = input.downloadErrors[model];
-    return error ? { kind: 'download-failed', modelId: model, error } : { kind: 'needs-download', modelId: model };
+    // The small starter model can be the one that failed.
+    const failed = localIds.find(id => input.downloadErrors[id]);
+    return failed ? { kind: 'download-failed', modelId: failed, error: input.downloadErrors[failed]! } : { kind: 'needs-download', modelId: model };
   }
   if (provider === rejected) return { kind: 'key-rejected', provider };
   return issue.section === 'keys' ? { kind: 'needs-key', provider } : { kind: 'needs-model' };

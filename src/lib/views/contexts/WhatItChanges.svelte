@@ -62,10 +62,19 @@
     await tick();
     if (writing) box?.focus({ preventScroll: true });
   }
-  let draft = $state(untrack(() => context.custom_instructions?.trim() ?? ''));
+  // `context` already names the next group while this one leaves, so what was typed stays with its own group.
+  const typedFor = untrack(() => context.id);
+  /** Null until someone types, so a change made elsewhere shows here and is never written over. */
+  let typed = $state<string | null>(null);
+  const draft = $derived(typed ?? ownInstructions);
   function flushInstructions() {
-    const next = draft.trim();
-    if (next !== ownInstructions) void save({ custom_instructions: next || null });
+    const sent = typed;
+    const group = contextsStore.contexts.find((item) => item.id === typedFor);
+    if (sent === null || !group) return;
+    const next = sent.trim();
+    const done = () => { if (typed === sent) typed = null; };
+    if (next === (group.custom_instructions?.trim() ?? '')) return done();
+    void run(saveContextChanges(typedFor, { custom_instructions: next || null }).then(done));
   }
   onDestroy(flushInstructions);
 
@@ -109,7 +118,7 @@
   </button>
   {#if writing}
     <div id="context-instructions" class="instructions" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
-      <textarea bind:this={box} aria-label="Instructions" id="context-custom-instructions" class="ui-input scrollbar-standard" placeholder="Always write dates as DD/MM/YYYY." bind:value={draft} maxlength={INSTRUCTIONS_LIMIT} rows="2" spellcheck="false" dir="auto" onblur={flushInstructions}></textarea>
+      <textarea bind:this={box} aria-label="Instructions" id="context-custom-instructions" class="ui-input scrollbar-standard" placeholder="Always write dates as DD/MM/YYYY." value={draft} oninput={(event) => { typed = event.currentTarget.value; }} maxlength={INSTRUCTIONS_LIMIT} rows="2" spellcheck="false" dir="auto" onblur={flushInstructions}></textarea>
       {#if unusedNote}<span class="count">{unusedNote}</span>{/if}
       {#if draft.length >= INSTRUCTIONS_LIMIT}<span class="count" role="status">{INSTRUCTIONS_LIMIT} characters is the limit</span>{/if}
     </div>

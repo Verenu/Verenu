@@ -40,6 +40,8 @@ pub struct InsightsPlaces {
     pub count: i64,
     /// Saved dictations these figures cover. Pruned history leaves no app or site behind.
     pub dictations: i64,
+    /// Saved dictations where Verenu could not tell the app or site.
+    pub unknown: i64,
     /// Whether the previous period is still fully saved, so `prev_words` is a fair comparison.
     pub prev_comparable: bool,
 }
@@ -181,7 +183,7 @@ fn read_places(
     conn: &Connection,
     range: &DateRange,
     context_id: Option<i64>,
-) -> Result<(HashMap<PlaceKey, InsightsPlace>, i64)> {
+) -> Result<(HashMap<PlaceKey, InsightsPlace>, i64, i64)> {
     let mut stmt = conn.prepare(&format!(
         "SELECT NULLIF(TRIM(t.website_domain), ''), NULLIF(TRIM(t.app_name), ''),
                 SUM(t.words), COUNT(*), SUM(t.duration_ms)
@@ -193,13 +195,16 @@ fn read_places(
         context_id
     ])?;
     let mut places: HashMap<PlaceKey, InsightsPlace> = HashMap::new();
-    let mut dictations = 0;
+    let (mut dictations, mut unknown) = (0, 0);
     while let Some(row) = rows.next()? {
         let site: Option<String> = row.get(0)?;
         let app: Option<String> = row.get(1)?;
         let is_site = site.is_some();
         let count: i64 = row.get(3)?;
-        let Some(name) = site.or(app) else { continue };
+        let Some(name) = site.or(app) else {
+            unknown += count;
+            continue;
+        };
         dictations += count;
         let lower = name.to_lowercase();
         let key = lower.strip_suffix(".exe").unwrap_or(&lower).to_string();
@@ -217,7 +222,7 @@ fn read_places(
         place.transcriptions += count;
         place.speaking_ms += row.get::<_, i64>(4)?;
     }
-    Ok((places, dictations))
+    Ok((places, dictations, unknown))
 }
 
 fn query_places(
@@ -226,7 +231,7 @@ fn query_places(
     previous: Option<&DateRange>,
     context_id: Option<i64>,
 ) -> Result<InsightsPlaces> {
-    let (mut places, dictations) = read_places(conn, range, context_id)?;
+    let (mut places, dictations, unknown) = read_places(conn, range, context_id)?;
     let mut prev_comparable = false;
     if let Some(previous) = previous {
         let saved: i64 = conn.query_row(
@@ -266,6 +271,7 @@ fn query_places(
         top,
         count,
         dictations,
+        unknown,
         prev_comparable,
     })
 }
@@ -372,25 +378,16 @@ fn query_vocabulary(
     })
 }
 
-/// Common English fillers. Two-word entries are matched as neighbors.
+/// Sounds and asides that carry no meaning on their own. Words such as "like" or "so" are left out,
+/// because a changed one is as often an edit as a removed filler. Pairs are matched as neighbors.
 const FILLERS: &[(&str, &str)] = &[
     ("um", ""),
     ("uh", ""),
     ("er", ""),
     ("hmm", ""),
     ("ah", ""),
-    ("like", ""),
-    ("just", ""),
-    ("really", ""),
-    ("actually", ""),
-    ("basically", ""),
-    ("literally", ""),
-    ("so", ""),
-    ("well", ""),
     ("you", "know"),
     ("i", "mean"),
-    ("kind", "of"),
-    ("sort", "of"),
 ];
 
 /// Drawn-out spellings of the same sound: "ummm" is "um".
@@ -582,6 +579,10 @@ fn query_speed(db: &Db, range: &DateRange, context_id: Option<i64>) -> Result<In
                 continue;
             };
             if stage.stage != "transcription" && stage.stage != "cleanup" {
+                continue;
+            }
+            // A failed first attempt is part of the stage's time, so it says nothing about the model that answered.
+            if log.failures.iter().any(|f| f.stage == stage.stage) {
                 continue;
             }
             by_model

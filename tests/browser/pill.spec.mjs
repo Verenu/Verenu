@@ -25,7 +25,7 @@ async function openPill(page, session, { edge = 'bottom', runs = 99 } = {}) {
     };
     const emit = (event, payload) => { for (const handler of listeners.get(event) ?? []) handler({ event, payload, id: 0 }); };
     const snapshot = {
-      state: 'idle', context: null, cleanup: null, message: null, stage: null, edge, monitor_scale: null, can_undo: false,
+      state: 'idle', context: null, cleanup: null, message: null, stage: null, edge, monitor_scale: null,
       revision: 0, state_revision: 0, context_revision: 0, message_revision: 0, stage_revision: 0,
     };
     window.native = {
@@ -34,7 +34,7 @@ async function openPill(page, session, { edge = 'bottom', runs = 99 } = {}) {
       send(change) {
         const revision = ++snapshot.revision;
         for (const key of ['state', 'context', 'message', 'stage']) if (key in change) snapshot[`${key}_revision`] = revision;
-        Object.assign(snapshot, { can_undo: false }, change);
+        Object.assign(snapshot, change);
         emit('pill-snapshot', { ...snapshot });
       },
     };
@@ -161,23 +161,7 @@ test('takes clicks only where the capsule rests, tied to the state on screen', a
   expect((await pill.calls('set_pill_interactive')).at(-1)).toEqual({ interactive: true, expectedState: 'cancelled' });
 });
 
-test('pointing at Done offers to undo the paste', async ({ page, session }) => {
-  const pill = await openPill(page, session);
-  await pill.send({ state: 'done' });
-  await expect(pill.stage).toHaveAttribute('data-state', 'done');
-  await settle(pill);
-  await pill.send({ can_undo: true });
-  await page.mouse.move(198, 170);
-  await page.mouse.move(200, 170);
-  const undo = page.getByRole('button', { name: 'Undo paste' });
-  await expect(undo).toBeEnabled();
-  await settle(pill);
-  await undo.click();
-  expect(await pill.calls('undo_last_paste')).toHaveLength(1);
-  await expect(page.getByRole('status')).toHaveText('Paste undone');
-});
-
-test('Done without an undo leaves on its own and cannot be pointed at', async ({ page, session }) => {
+test('Done leaves on its own and cannot be pointed at', async ({ page, session }) => {
   const pill = await openPill(page, session);
   await pill.send({ state: 'done' });
   await expect(pill.stage).toHaveAttribute('data-state', 'done');

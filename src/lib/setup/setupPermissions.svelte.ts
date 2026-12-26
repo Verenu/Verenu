@@ -63,8 +63,7 @@ export class SetupPermissions {
   });
 
   readonly granted = $derived(this.items.every((item) => !item.required || item.state === 'granted'));
-  readonly microphoneGranted = $derived(this.items.find((item) => item.id === 'microphone')?.state !== 'open'
-    && this.items.find((item) => item.id === 'microphone')?.state !== 'ask');
+  readonly microphoneGranted = $derived(this.items.every((item) => item.id !== 'microphone' || item.state === 'granted'));
   readonly known = $derived(this.items.every((item) => item.state !== 'checking'));
 
   /** Watches for changes made in the system's own settings. Returns the cleanup. */

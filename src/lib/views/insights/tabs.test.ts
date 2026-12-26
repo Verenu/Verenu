@@ -7,7 +7,7 @@ import HabitsTab from './HabitsTab.svelte';
 import Overview from './Overview.svelte';
 import { modelRows, money, overviewRows } from './overview';
 import PlacesTab from './PlacesTab.svelte';
-import { cachedInsights, rememberInsights, resetInsightsSessionForTests } from './session.svelte';
+import { cachedInsights, forgetInsights, historyChanges, rememberInsights, resetInsightsSessionForTests } from './session.svelte';
 import { EMPTY_INSIGHTS, type InsightsPayload } from './types';
 import WordsTab from './WordsTab.svelte';
 
@@ -48,8 +48,16 @@ describe('Overview', () => {
     const rows = (patch: Partial<InsightsPayload>) => Object.fromEntries(overviewRows(payload(patch), null, (name) => name).map((row) => [row.tab, row.value]));
     expect(Object.values(rows({}))).toEqual(['', '', '', '']);
     const place = { name: 'code', kind: 'app' as const, words: 900, transcriptions: 9, speaking_ms: 1, prev_words: 300 };
-    expect(rows({ places: { top: [place], count: 1, dictations: 9, prev_comparable: true }, speed: { ...EMPTY_INSIGHTS.speed, measured: 9, median_ms: 1_400 } }))
+    expect(rows({ places: { top: [place], count: 1, dictations: 9, unknown: 0, prev_comparable: true }, speed: { ...EMPTY_INSIGHTS.speed, measured: 9, median_ms: 1_400 } }))
       .toMatchObject({ places: 'Mostly code', speed: '1.4 s', habits: '' });
+  });
+
+  it('calls it free only when no price is missing', () => {
+    const usage = (provider: string, model: string) => ({ provider, model, task: 'transcription', audio_ms: 60_000, input_chars: 0, output_chars: 0, calls: 1 }) as never;
+    const speed = (providers: never[]) => overviewRows(payload({ providers }), null, (name) => name).find((row) => row.tab === 'speed')?.value;
+    expect(speed([usage('local', 'parakeet')])).toBe('free');
+    expect(speed([usage('local', 'parakeet'), usage('custom', 'unlisted')])).toBe('');
+    expect(speed([usage('groq', 'whisper-large-v3'), usage('custom', 'unlisted')])).toMatch(/^about/);
   });
 
   it('puts the time and cost of one model on one line', () => {
@@ -80,10 +88,10 @@ describe('PlacesTab', () => {
   it('says which dictations the ranking cannot see', () => {
     const data = payload({
       totals: totals({ words_in_range: 100, total_transcriptions: 50 }),
-      places: { top: [{ name: 'code', kind: 'app', words: 80, transcriptions: 40, speaking_ms: 1_000, prev_words: 0 }], count: 1, dictations: 40, prev_comparable: false },
+      places: { top: [{ name: 'code', kind: 'app', words: 80, transcriptions: 40, speaking_ms: 1_000, prev_words: 0 }], count: 1, dictations: 38, unknown: 2, prev_comparable: false },
     });
     const body = text(render(PlacesTab, { props: { data, contexts, placeName: (name: string) => name, oncontext: () => {} } }).body);
-    expect(body).toContain('10 deleted dictations are not counted');
+    expect(body).toContain('Not counted: 10 deleted and 2 without a known app.');
     expect(body).not.toContain('Change');
   });
 });
@@ -135,5 +143,13 @@ describe('results kept between visits', () => {
     expect(cachedInsights(7, null)).toBeNull();
     for (let id = 10; id < 16; id++) rememberInsights(7, id, payload({ context_id: id }));
     expect(cachedInsights(30, null)).toBeNull();
+  });
+
+  it('forgets every result once history was deleted, and tells an open page', () => {
+    const before = historyChanges.count;
+    rememberInsights(30, null, payload({ range_days: 30 }));
+    forgetInsights();
+    expect(cachedInsights(30, null)).toBeNull();
+    expect(historyChanges.count).toBe(before + 1);
   });
 });

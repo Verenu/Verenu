@@ -60,6 +60,8 @@
   }
 
   async function create() {
+    // Enter in either field can arrive again while the group is being made.
+    if (busy) return;
     const finalName = name.trim();
     if (!finalName) { error = 'Give this group a name.'; nameInput?.focus(); return; }
     busy = true;

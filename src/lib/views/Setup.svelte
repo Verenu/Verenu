@@ -96,14 +96,14 @@
   $effect(() => {
     void screen;
     shownAt = performance.now();
-    recorderReset();
+    untrack(() => { recorder.visit(screen === 'try'); recorderReset(); });
     if (first) { first = false; return; }
     void tick().then(() => {
       const section = document.querySelector<HTMLElement>(`[data-screen="${screen}"]`);
       (section?.querySelector<HTMLElement>('[data-first]') ?? section?.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
     });
   });
-  function recorderReset() { if (untrack(() => recorder.phase === 'failed' || recorder.phase === 'done')) recorder.reset(); }
+  function recorderReset() { if (recorder.phase === 'failed' || recorder.phase === 'done') recorder.reset(); }
 
   /** The second click of a double-click must not answer the screen that just appeared. */
   function guardClick(event: MouseEvent) {
