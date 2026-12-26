@@ -588,7 +588,7 @@ fn dictation_target_cell() -> &'static Mutex<DictationTarget> {
     CELL.get_or_init(|| Mutex::new(DictationTarget::default()))
 }
 
-fn set_dictation_target(package: &str, domain: &str) {
+pub(super) fn set_dictation_target(package: &str, domain: &str) {
     *dictation_target_cell()
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = DictationTarget {
@@ -921,6 +921,16 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                 None => ok(json!({ "provider": Value::Null })),
             }
         }
+        ("POST", path) => match super::app_dictation::handle(state.app.as_ref(), path, &body_json).await {
+            Some(Ok(answer)) => ok(answer),
+            // Never 401 or 403, which tell the Kotlin client that its token is stale.
+            Some(Err(refusal)) => http_response(
+                409,
+                "Conflict",
+                &json!({ "ok": false, "code": refusal.code, "reason": refusal.reason }),
+            ),
+            None => err(404, "Not Found", "unknown path"),
+        },
         _ => err(404, "Not Found", "unknown path"),
     }
 }
@@ -1574,6 +1584,18 @@ mod tests {
             let (status, _) = roundtrip(addr, &authed(&token, "POST", path, "{}")).await;
             assert_eq!(status, 503, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn bridge_app_dictation_needs_a_caller_digest() {
+        let (addr, token) = spawn_test_server().await;
+        for action in ["check", "approve", "start", "status", "stop", "cancel"] {
+            let path = format!("/v1/app-dictation/{action}");
+            let (status, body) = roundtrip(addr, &authed(&token, "POST", &path, "{}")).await;
+            assert_eq!((status, &body["code"]), (409, &json!("invalid")), "{path}");
+        }
+        let (status, _) = roundtrip(addr, &authed("wrong", "POST", "/v1/app-dictation/start", "{}")).await;
+        assert_eq!(status, 401);
     }
 
     #[tokio::test]
