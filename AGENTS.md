@@ -18,7 +18,8 @@ features on them without an explicit request.
 
 - Read the relevant docs and nearby implementation before making assumptions.
 - Read `DESIGN.md` before adding or restyling frontend controls. Reuse shared
-  buttons, dropdowns, motion, colors, and selectors.
+  buttons, dropdowns, motion, colors, and selectors. A plain single-choice
+  dropdown is always `CompactSelect`, even where nearby code builds its own.
 - Treat `docs/ROADMAP.md` as recorded bugs and future context, not approved
   scope.
 - Check the `Unreleased` section of `docs/CHANGELOG.md`; the latest release is
