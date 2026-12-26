@@ -259,11 +259,13 @@ The last imported catalog remains available offline until a successful pull
 replaces it or you disconnect. Credential expiry and failed pulls require
 reconnecting to refresh, but do not erase saved skills. A failed pull from a
 changed environment retains the previously paired environment's catalog.
-Public addresses require HTTPS; localhost and private LAN addresses can use HTTP.
-Tailscale is optional.
+Public addresses require HTTPS. Localhost, private LAN, and Tailscale addresses
+can use HTTP. Tailscale is optional. Pairing needs T3 Code 0.1.16 or newer.
 
 Verenu combines all imported provider/workspace catalogs into one shared skill
-list, deduplicated by name. No workspace selection is required. Only dictation
+list, deduplicated by name. No workspace selection is required. Skills turned
+off in T3's settings are left out, unless a T3 project turns them back on. Skills
+whose names T3 cannot recognize in a message are left out too. Only dictation
 captured in the T3 desktop app receives this list.
 With cleanup enabled, only skill identifiers are sent to the configured
 cleanup provider as matching evidence. Descriptions remain local for browsing;
