@@ -16,7 +16,7 @@ export const CUSTOM_THEME_FIELDS: { id: CustomThemeField; label: string; optiona
   { id: 'background', label: 'Background', optional: false },
   { id: 'foreground', label: 'Text', optional: false },
   { id: 'sidebar', label: 'Sidebar', optional: true },
-  { id: 'surface', label: 'Surface', optional: true },
+  { id: 'surface', label: 'Cards', optional: true },
 ];
 
 /** `voice` is the palette's own hue for live and measured things. See docs/colors.md. */
@@ -72,9 +72,15 @@ export function defaultCustomTheme(dark: boolean): CustomTheme {
   return { background, foreground, sidebar: null, surface: null };
 }
 
-export function basicThemePalette(dark: boolean): CustomTheme {
-  const { background } = (dark ? CUSTOM_THEME_PRESETS[0] : CUSTOM_THEME_PRESETS[4]).theme;
+/** The standard light and dark page, so a new theme starts from what is on screen. */
+const BASIC_BACKGROUND = { light: '#FBFAF9', dark: '#151413' };
+
+export function paletteFromBackground(background: string): CustomTheme {
   return { background, foreground: deriveForeground(background), sidebar: null, surface: null };
+}
+
+export function basicThemePalette(dark: boolean): CustomTheme {
+  return paletteFromBackground(dark ? BASIC_BACKGROUND.dark : BASIC_BACKGROUND.light);
 }
 
 export function customPalette(custom: CustomTheme | null): OmarchyTheme | null {
@@ -175,19 +181,3 @@ export function findActiveSavedTheme(
   const matches = themes.filter((t) => sameThemeColors(t.palette, active));
   return matches.find((t) => t.id === hintId) ?? matches[0] ?? null;
 }
-
-export function previewColors(theme: CustomTheme): { background: string; foreground: string; sidebar: string; surface: string } {
-  const background = normalizeAccentColor(theme.background) ?? '#FFFFFF';
-  const foreground = normalizeAccentColor(theme.foreground) ?? '#000000';
-  return {
-    background,
-    foreground,
-    sidebar: normalizeAccentColor(theme.sidebar) ?? `color-mix(in srgb, ${foreground} 2%, ${background})`,
-    surface: normalizeAccentColor(theme.surface) ?? `color-mix(in srgb, ${foreground} 5%, ${background})`,
-  };
-}
-
-export const STOCK_PREVIEWS = {
-  light: { background: '#FBFAF9', foreground: '#141312', sidebar: '#F4F3F1', surface: '#FFFFFF' },
-  dark: { background: '#151413', foreground: '#F4F3F0', sidebar: '#0F0E0D', surface: '#1E1D1C' },
-} as const;

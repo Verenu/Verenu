@@ -177,6 +177,8 @@ describe('effectiveAccent', () => {
     expect(effectiveAccent('#000000', solitude)).toBe('#798186'.toUpperCase());
     expect(effectiveAccent(null, customPalette({ background: '#1E1E2E', foreground: '#CDD6F4' }))).toBe('#CDD6F4');
     expect(effectiveAccent(null, { ...solitude, colors: { background: '#101315', foreground: '#cacccc' } })).toBeNull();
+    const weak = customPalette({ background: '#182633', foreground: '#33445A' });
+    expect(contrast(effectiveAccent(null, weak)!, '#182633')).toBeGreaterThanOrEqual(4.5);
     expect(effectiveAccent('#4F7FD8', null)).toBe('#4F7FD8');
     expect(effectiveAccent(null, null)).toBeNull();
   });

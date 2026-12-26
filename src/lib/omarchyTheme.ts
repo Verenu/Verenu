@@ -1,4 +1,5 @@
-import { normalizeAccentColor, isAdaptiveDefaultAccent } from './accentTheme';
+import { skipColorTransitions } from './colorTransitions';
+import { normalizeAccentColor, isAdaptiveDefaultAccent, type TokenTarget } from './accentTheme';
 import { COMFORTABLE, READABLE, VISIBLE, channels, mixHex, readableOn, readableOnWash, relativeLuminance } from './colorMath';
 import { customPalette, type CustomTheme } from './customTheme';
 
@@ -68,7 +69,8 @@ export function isOmarchyTheme(value: unknown): value is OmarchyTheme {
   );
 }
 
-export function applyOmarchyPalette(root: HTMLElement, theme: OmarchyTheme | null): void {
+export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | null): void {
+  skipColorTransitions(root);
   if (!isOmarchyTheme(theme)) {
     for (const property of OMARCHY_PROPERTIES) root.style.removeProperty(property);
     return;
@@ -131,7 +133,7 @@ export function applyOmarchyPalette(root: HTMLElement, theme: OmarchyTheme | nul
     '--line-strong': mix(0.19),
     '--control-hover': mix(0.06),
     '--control-active': mix(0.1),
-    '--accent-theme-default': hex(c.accent) ?? (theme.customText ? fg : ink),
+    '--accent-theme-default': paletteAccent(theme) ?? ink,
     '--voice-theme-default': hex(c.voice) ?? (hex(c.accent) ? undefined : STOCK_VOICE[theme.mode]),
     ...statusTokens(theme, bg, edge),
     '--overlay': shade(dark ? 62 : 32),
@@ -184,9 +186,18 @@ export function resolvePalette(
   return null;
 }
 
+/** A palette's own accent. A custom theme without one uses its text color, made readable like the text itself. */
+function paletteAccent(palette: OmarchyTheme): string | null {
+  const accent = normalizeAccentColor(palette.colors.accent)?.toLowerCase();
+  if (accent) return accent;
+  const text = normalizeAccentColor(palette.colors.foreground);
+  const background = normalizeAccentColor(palette.colors.background);
+  if (!palette.customText || !text || !background) return null;
+  return readableOn(text, [background], READABLE, palette.mode === 'dark' ? '#ffffff' : '#000000').toLowerCase();
+}
+
 export function effectiveAccent(accentColor: string | null, palette: OmarchyTheme | null): string | null {
   if (!palette) return accentColor;
   if (accentColor && !isAdaptiveDefaultAccent(accentColor)) return accentColor;
-  const fallback = palette.customText ? palette.colors.foreground : undefined;
-  return normalizeAccentColor(palette.colors.accent ?? fallback) ?? accentColor;
+  return normalizeAccentColor(paletteAccent(palette)) ?? accentColor;
 }

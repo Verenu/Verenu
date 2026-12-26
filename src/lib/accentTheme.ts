@@ -1,3 +1,4 @@
+import { skipColorTransitions } from './colorTransitions';
 import { READABLE, contrast, mixHex, readableOn, readableOnWash, relativeLuminance } from './colorMath';
 
 export { relativeLuminance };
@@ -79,11 +80,15 @@ export function voiceForAccent(accent: string, paper: string | null): string {
   return 'var(--ink)';
 }
 
+/** The document root, or anything that collects custom properties the same way. */
+export type TokenTarget = { style: Pick<CSSStyleDeclaration, 'getPropertyValue' | 'setProperty' | 'removeProperty'> };
+
 export function applyAccentTheme(
-  root: HTMLElement,
+  root: TokenTarget,
   value: string | null,
   _options: { animate?: boolean } = {},
 ): void {
+  skipColorTransitions(root);
   const accent = normalizeAccentColor(value);
 
   if (!accent) {
