@@ -50,16 +50,21 @@ async function openPill(page, session, { edge = 'bottom', runs = 99 } = {}) {
   };
 }
 
-/** Resolves once the capsule has kept one box for a few checks. */
+/**
+ * Resolves once the capsule has kept one box, and stopped fading, for a few frames. Frames and not
+ * milliseconds, because on a busy machine they come late and the capsule waits for them halfway.
+ */
 async function settle(pill) {
-  let last = '';
-  let same = 0;
-  await expect.poll(async () => {
-    const now = JSON.stringify(await pill.box());
-    same = now === last ? same + 1 : 0;
-    last = now;
-    return same;
-  }, { intervals: [60] }).toBeGreaterThan(2);
+  await pill.stage.evaluate(async stage => {
+    const capsule = stage.querySelector('.pill');
+    let last = '';
+    for (let same = 0; same < 4;) {
+      await new Promise(done => requestAnimationFrame(done));
+      const now = JSON.stringify([capsule.getBoundingClientRect(), stage.style.opacity]);
+      same = now === last ? same + 1 : 0;
+      last = now;
+    }
+  });
   return pill.box();
 }
 
