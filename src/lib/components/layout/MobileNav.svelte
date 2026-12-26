@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { appStore } from '../../stores';
-	import { icons } from '../../icons';
+	import { preloadPage } from '../../navigation.svelte';
+	import Icon from '../Icon.svelte';
 
 	const BASE = [
 		{ id: 'home', label: 'Home', icon: 'home' },
@@ -12,7 +13,7 @@
 		{ id: 'dictionary', label: 'Words', icon: 'book' },
 		{ id: 'snippets', label: 'Snippets', icon: 'scissors' },
 	] as const;
-	const TAIL = [{ id: 'style', label: 'Style', icon: 'type' }] as const;
+	const TAIL = [{ id: 'style', label: 'Style', icon: 'pencil' }] as const;
 
 	const items = $derived([
 		...BASE,
@@ -39,10 +40,11 @@
 			class="mobile-nav-item"
 			class:active
 			aria-current={active ? 'page' : undefined}
+			onpointerdown={() => preloadPage(item.id)}
 			onclick={() => go(item.id)}
 		>
 			<span class="mobile-nav-icon" aria-hidden="true">
-				<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={active ? '2.2' : '1.7'} stroke-linecap="round" stroke-linejoin="round">{@html icons[item.icon as keyof typeof icons]}</svg>
+				<Icon name={item.icon} size={22} stroke={active ? 2.1 : 1.75} />
 			</span>
 			<span class="mobile-nav-label">{item.label}</span>
 		</button>
@@ -54,7 +56,7 @@
 		onclick={openSettings}
 	>
 		<span class="mobile-nav-icon" aria-hidden="true">
-			<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={appStore.settingsOpen ? '2.2' : '1.7'} stroke-linecap="round" stroke-linejoin="round">{@html icons.settings}</svg>
+			<Icon name="settings" size={22} stroke={appStore.settingsOpen ? 2.1 : 1.75} />
 		</span>
 		<span class="mobile-nav-label">Settings</span>
 	</button>
@@ -87,9 +89,8 @@
 		background: transparent;
 		border: 0;
 		color: var(--ink-mute);
-		font-size: 11px;
+		font-size: var(--fs-caption);
 		font-weight: 500;
-		letter-spacing: 0.01em;
 		-webkit-tap-highlight-color: transparent;
 	}
 
@@ -101,7 +102,6 @@
 		width: 56px;
 		height: 30px;
 		border-radius: 999px;
-		transition: color 180ms ease;
 	}
 
 	.mobile-nav-icon::before {
@@ -111,18 +111,11 @@
 		border-radius: 999px;
 		background: var(--control-active);
 		opacity: 0;
-		transform: scaleX(0.45);
-		transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+		transform: scaleX(0.6);
+		transition: transform var(--ui-duration-base) var(--ui-ease-out), opacity var(--ui-duration-fast) var(--ui-ease-out);
 	}
 
-	.mobile-nav-icon svg {
-		position: relative;
-		transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
-	}
-
-	.mobile-nav-item.active .mobile-nav-icon svg {
-		transform: translateY(-1px) scale(1.06);
-	}
+	.mobile-nav-icon :global(svg) { position: relative; }
 
 	.mobile-nav-item:active .mobile-nav-icon::before {
 		opacity: 1;
@@ -150,6 +143,6 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.mobile-nav-icon, .mobile-nav-icon::before, .mobile-nav-icon svg { transition: none; }
+		.mobile-nav-icon::before { transition: none; }
 	}
 </style>

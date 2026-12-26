@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+mod detail;
+pub use detail::*;
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Insights {
     pub context_id: Option<i64>,
@@ -24,6 +27,8 @@ pub struct Insights {
     /// Words per context group in the range. Empty when the request is scoped to one context.
     #[serde(default)]
     pub contexts: Vec<InsightsContextUsage>,
+    #[serde(flatten)]
+    pub detail: InsightsDetail,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -155,10 +160,6 @@ pub fn query_insights(db: &Db, days: i64, context_id: Option<i64>) -> Result<Ins
         history_started_on,
         hourly,
         providers,
-        words,
-        raw_words,
-        clean_words,
-        changed_words,
         cleanup_lifetime,
         activity,
         contexts,
@@ -178,8 +179,6 @@ pub fn query_insights(db: &Db, days: i64, context_id: Option<i64>) -> Result<Ins
         let streak_daily = compact_streak_daily(&lifetime_streak_daily);
         let hourly = query_hourly(&conn, &range, context_id)?;
         let providers = query_providers(&conn, &range, context_id)?;
-        let (words, raw_words, clean_words, changed_words) =
-            query_text_metrics(&conn, &range, context_id)?;
         let cleanup_lifetime = query_cleanup_lifetime(&conn, context_id)?;
         let activity = query_cleanup_activity(&conn, &range, context_id)?;
         let contexts = if context_id.is_none() {
@@ -197,16 +196,14 @@ pub fn query_insights(db: &Db, days: i64, context_id: Option<i64>) -> Result<Ins
             history_started_on,
             hourly,
             providers,
-            words,
-            raw_words,
-            clean_words,
-            changed_words,
             cleanup_lifetime,
             activity,
             contexts,
             text_dictations,
         )
     };
+    let range = range_bounds(days, history_started_on.as_deref())?;
+    let (words, raw_words, clean_words, changed_words) = query_text_metrics(db, &range, context_id)?;
 
     let cleanup = InsightsCleanup {
         raw_words,
@@ -221,6 +218,7 @@ pub fn query_insights(db: &Db, days: i64, context_id: Option<i64>) -> Result<Ins
         text_dictations,
     };
     let streak = compute_streak(&lifetime_streak_daily);
+    let detail = query_detail(db, &range, previous_range(days).as_ref(), context_id, &lifetime_streak_daily)?;
 
     Ok(Insights {
         context_id,
@@ -236,6 +234,7 @@ pub fn query_insights(db: &Db, days: i64, context_id: Option<i64>) -> Result<Ins
         cleanup,
         words,
         contexts,
+        detail,
     })
 }
 
@@ -815,18 +814,63 @@ fn query_cleanup_activity(conn: &Connection, range: &DateRange, context_id: Opti
     ).map_err(Into::into)
 }
 
+/// Text rows read per lock.
+const METRICS_BATCH: i64 = 500;
+
+/// Reads raw and cleaned text in rowid order, taking the lock only to fetch each batch.
+struct TextBatches {
+    start: String,
+    end: String,
+    context_id: Option<i64>,
+    last_id: i64,
+    more: bool,
+    rows: std::vec::IntoIter<(i64, String, String)>,
+}
+
+impl TextBatches {
+    fn new(start: String, end: String, context_id: Option<i64>) -> Self {
+        Self { start, end, context_id, last_id: i64::MIN, more: true, rows: Vec::new().into_iter() }
+    }
+
+    fn next(&mut self, db: &Db) -> Result<Option<(String, String)>> {
+        loop {
+            if let Some((id, raw, clean)) = self.rows.next() {
+                self.last_id = id;
+                return Ok(Some((raw, clean)));
+            }
+            if !self.more {
+                return Ok(None);
+            }
+            let rows = {
+                let conn = lock_conn(db)?;
+                let mut stmt = conn.prepare_cached(
+                    "SELECT id, raw_text, clean_text FROM transcriptions
+                      WHERE id > ?4
+                        AND (activity_day BETWEEN ?1 AND ?2
+                          OR (activity_day IS NULL AND date(created_at, 'localtime') BETWEEN ?1 AND ?2))
+                        AND (?3 IS NULL OR context_id = ?3)
+                      ORDER BY id LIMIT ?5",
+                )?;
+                let rows = stmt.query_map(
+                    params![self.start, self.end, self.context_id, self.last_id, METRICS_BATCH],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            self.more = rows.len() as i64 == METRICS_BATCH;
+            self.rows = rows.into_iter();
+        }
+    }
+}
+
+/// Counts words over saved text. Tokenizing thousands of dictations takes far longer than reading
+/// them, so it runs between batches with the lock free. Every page shares that one connection.
 fn query_text_metrics(
-    conn: &Connection,
+    db: &Db,
     range: &DateRange,
     context_id: Option<i64>,
 ) -> Result<(InsightsWords, i64, i64, i64)> {
-    let mut stmt = conn.prepare(
-        "SELECT raw_text, clean_text FROM transcriptions
-         WHERE (activity_day BETWEEN ?1 AND ?2
-           OR (activity_day IS NULL AND date(created_at, 'localtime') BETWEEN ?1 AND ?2))
-           AND (?3 IS NULL OR context_id = ?3)",
-    )?;
-    let mut rows = stmt.query(params![range.start_day.to_string(), range.end_day.to_string(), context_id])?;
+    let (start, end) = (range.start_day.to_string(), range.end_day.to_string());
     let mut counts: HashMap<String, i64> = HashMap::new();
     let mut longest: Option<String> = None;
     let mut longest_len = 0;
@@ -836,9 +880,8 @@ fn query_text_metrics(
     let mut clean_words = 0i64;
     let mut changed_words = 0i64;
 
-    while let Some(row) = rows.next()? {
-        let raw_text: String = row.get(0)?;
-        let clean_text: String = row.get(1)?;
+    let mut batch = TextBatches::new(start, end, context_id);
+    while let Some((raw_text, clean_text)) = batch.next(db)? {
         raw_words += raw_text.split_whitespace().count() as i64;
         changed_words += count_changed_words(&raw_text, &clean_text);
         for token in clean_text.split_whitespace() {
@@ -1403,6 +1446,55 @@ mod tests {
     }
 
     #[test]
+    fn text_metrics_read_every_row_once_across_batches() {
+        let db = test_db();
+        let rows = METRICS_BATCH * 2 + 1;
+        let range = {
+            let mut conn = lock_conn(&db).expect("lock");
+            let tx = conn.transaction().expect("transaction");
+            for _ in 0..rows {
+                tx.execute(
+                    "INSERT INTO transcriptions (raw_text, clean_text, words) VALUES ('um synthetic', 'synthetic', 1)",
+                    [],
+                )
+                .expect("insert");
+            }
+            tx.commit().expect("commit");
+            range_bounds(7, None).expect("range")
+        };
+        let (words, raw, clean, changed) = query_text_metrics(&db, &range, None).expect("metrics");
+        assert_eq!((raw, clean, changed), (rows * 2, rows, rows));
+        assert_eq!(words.top[0].count, rows);
+    }
+
+    #[test]
+    #[ignore = "Timing report; run with --nocapture on a release-like profile"]
+    fn insights_lock_hold_report() {
+        let db = test_db();
+        {
+            let mut conn = lock_conn(&db).expect("lock");
+            let tx = conn.transaction().expect("transaction");
+            for i in 0..5000 {
+                let text = format!("Please finish the shared draft number {i} before everyone meets again. ").repeat(3);
+                tx.execute("INSERT INTO transcriptions (raw_text, clean_text, words) VALUES (?1, ?1, 33)", [&text]).expect("insert");
+            }
+            tx.commit().expect("commit");
+        }
+        let worker = db.clone();
+        let started = std::time::Instant::now();
+        let insights = std::thread::spawn(move || query_insights(&worker, 30, None).map(|_| ()));
+        let mut worst = std::time::Duration::ZERO;
+        while !insights.is_finished() {
+            let asked = std::time::Instant::now();
+            drop(lock_conn(&db).expect("lock"));
+            worst = worst.max(asked.elapsed());
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        insights.join().expect("thread").expect("insights");
+        println!("insights took {:?}; longest wait for the lock {:?}", started.elapsed(), worst);
+    }
+
+    #[test]
     fn streaming_metrics_preserve_word_rules_and_count_excluded_tokens() {
         let db = test_db();
         let conn = lock_conn(&db).expect("lock");
@@ -1414,8 +1506,9 @@ mod tests {
         .expect("insert");
         let history_started_on = history_started_on_conn(&conn, None).expect("history start");
         let range = range_bounds(0, history_started_on.as_deref()).expect("range");
+        drop(conn);
         let (words, raw, clean, changed) =
-            query_text_metrics(&conn, &range, None).expect("metrics");
+            query_text_metrics(&db, &range, None).expect("metrics");
         assert_eq!((raw, clean), (1, 5));
         assert_eq!(changed, 5);
         assert_eq!(words.unique_words, 3);

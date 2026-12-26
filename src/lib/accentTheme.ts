@@ -1,3 +1,8 @@
+import { skipColorTransitions } from './colorTransitions';
+import { READABLE, contrast, mixHex, readableOn, readableOnWash, relativeLuminance } from './colorMath';
+
+export { relativeLuminance };
+
 export const ACCENT_CHANGE_EVENT = 'verenu:accent-color-changed';
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -31,14 +36,6 @@ export function isAdaptiveDefaultAccent(value: unknown): boolean {
   return normalized === '#000000' || normalized === '#FFFFFF';
 }
 
-export function relativeLuminance(hex: string): number {
-  const channels = [1, 3, 5].map((offset) => {
-    const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  });
-  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
-}
-
 export function foregroundForAccent(hex: string): '#17100C' | '#FFFFFF' {
   const normalized = normalizeAccentColor(hex);
   if (!normalized) return '#FFFFFF';
@@ -53,24 +50,57 @@ export function foregroundForDarkSurface(hex: string): string {
   const normalized = normalizeAccentColor(hex);
   if (!normalized) return '#FFFFFF';
 
-  const channels = [1, 3, 5].map((offset) => Number.parseInt(normalized.slice(offset, offset + 2), 16));
-  const darkest = Math.min(...channels);
-  const lightest = Math.max(...channels);
-  const isNearBlackNeutral = lightest <= 0x4d && lightest - darkest <= 0x18;
-  return isNearBlackNeutral ? '#FFFFFF' : normalized;
+  const values = [1, 3, 5].map((offset) => Number.parseInt(normalized.slice(offset, offset + 2), 16));
+  const lightest = Math.max(...values);
+  const isNearBlackNeutral = lightest <= 0x4d && lightest - Math.min(...values) <= 0x18;
+  return isNearBlackNeutral ? '#FFFFFF' : readableOn(normalized, [DARK_SURFACE], READABLE, '#FFFFFF');
 }
 
+const DARK_SURFACE = '#141312';
+const VOICE_WASH = 0.14;
+const STOCK_PAPER = { light: '#FBFAF9', dark: '#151413' };
+const STOCK_INK = { light: '#141312', dark: '#F4F3F0' };
+
+/**
+ * `--voice` is used for text and thin chart lines, so it is the accent moved just far enough toward the text
+ * color to stay readable on the page and on its own wash.
+ */
+export function voiceForAccent(accent: string, paper: string | null): string {
+  if (paper) return readableOnWash(accent, paper, VOICE_WASH, relativeLuminance(paper) <= 0.4 ? '#ffffff' : '#000000');
+  // The stock page can turn dark with the system at any time, so the mix has to work for both.
+  const readable = (theme: 'light' | 'dark', ink: number) => {
+    const voice = mixHex(accent, STOCK_INK[theme], ink / 100);
+    return contrast(voice, mixHex(STOCK_PAPER[theme], voice, VOICE_WASH)) >= READABLE;
+  };
+  for (let ink = 0; ink < 100; ink += 5) {
+    if (readable('light', ink) && readable('dark', ink)) {
+      return ink ? `color-mix(in srgb, ${accent} ${100 - ink}%, var(--ink))` : accent;
+    }
+  }
+  return 'var(--ink)';
+}
+
+/** The document root, or anything that collects custom properties the same way. */
+export type TokenTarget = { style: Pick<CSSStyleDeclaration, 'getPropertyValue' | 'setProperty' | 'removeProperty'> };
+
 export function applyAccentTheme(
-  root: HTMLElement,
+  root: TokenTarget,
   value: string | null,
   _options: { animate?: boolean } = {},
 ): void {
+  skipColorTransitions(root);
   const accent = normalizeAccentColor(value);
 
   if (!accent) {
     for (const property of ACCENT_PROPERTIES) root.style.removeProperty(property);
     return;
   }
+
+  // A theme without an accent falls back to its text color. It brings its own voice instead, so live things keep a hue.
+  const themeAccent = normalizeAccentColor(root.style.getPropertyValue('--accent-theme-default'));
+  const themeVoice = accent === themeAccent ? normalizeAccentColor(root.style.getPropertyValue('--voice-theme-default')) : null;
+  const paper = normalizeAccentColor(root.style.getPropertyValue('--paper'));
+  const voice = voiceForAccent(themeVoice ?? accent, paper);
 
   const soft = (amount: number) => `color-mix(in srgb, ${accent} ${amount}%, var(--paper))`;
   const ink = (amount: number) => `color-mix(in srgb, ${accent} ${amount}%, var(--ink))`;
@@ -88,31 +118,9 @@ export function applyAccentTheme(
     '--accent-soft': soft(14),
     '--on-accent': foregroundForAccent(accent),
     '--hero-accent': foregroundForDarkSurface(accent),
-    '--voice': accent,
-    '--voice-soft': soft(14),
+    '--voice': voice,
+    '--voice-soft': `color-mix(in srgb, ${voice} ${VOICE_WASH * 100}%, var(--paper))`,
   };
 
   for (const property of ACCENT_PROPERTIES) root.style.setProperty(property, palette[property]);
-}
-
-type ViewTransitionDocument = Document & {
-  startViewTransition?: (update: () => void | Promise<void>) => { finished: Promise<void> };
-};
-
-export async function animateAccentChange(update: () => void | Promise<void>): Promise<void> {
-  const viewTransitionDocument = document as ViewTransitionDocument;
-  if (
-    !viewTransitionDocument.startViewTransition
-    || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  ) {
-    await update();
-    return;
-  }
-
-  try {
-    const transition = viewTransitionDocument.startViewTransition(update);
-    await transition.finished.catch(() => {});
-  } catch {
-    await update();
-  }
 }

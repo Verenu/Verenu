@@ -23,9 +23,10 @@
   import { installAvailableUpdate } from '../updateActions';
   import { saveSetting } from '../settings';
   import { formatKeyLabel, defaultHotkey, isAndroid } from '../platform';
-  import { getGreeting, HISTORY_PAGE_SIZE, type Entry, type Stats } from './home/helpers';
+  import { HISTORY_PAGE_SIZE, wordsToday, type Entry, type Stats } from './home/helpers';
   import { applyHistoryPage, HISTORY_MAX_RETAINED } from './home/historyCache';
-  import HomeHero from './home/HomeHero.svelte';
+  import DictateHint from './home/DictateHint.svelte';
+  import FirstDictation from './home/FirstDictation.svelte';
   import UpdateBanner from './home/UpdateBanner.svelte';
   import ProviderStatusBanner from './home/ProviderStatusBanner.svelte';
   import GlobalMessageBanner from './home/GlobalMessageBanner.svelte';
@@ -44,14 +45,11 @@
   import DictationReadiness from './home/DictationReadiness.svelte';
   import type { InstalledApp } from '../appMappings';
 
-  // Remember the hero's last state so a returning user's first paint matches it instead of
-  // starting as one card and changing once the readiness check and history arrive.
+  // Remember whether someone has dictated, so a returning user's first paint has no teaching
+  // card that disappears once the readiness check and history arrive.
   const HERO_COMPACT_KEY = 'verenu-home-hero-compact';
   function readHeroMemory(): string | null {
     try { return localStorage.getItem(HERO_COMPACT_KEY); } catch { return null; }
-  }
-  function readHeroCompact(): boolean {
-    return readHeroMemory() === '1';
   }
 
   let hotkey = defaultHotkey;
@@ -62,9 +60,14 @@
   $: keyLabels = hotkey.filter(Boolean).map(formatKeyLabel);
   $: shortcutUnavailable = dictationShortcut?.active === null;
   $: hasDictated = stats.total_words > 0 || recents.length > 0;
-  $: heroCompact = !setupIncomplete && !shortcutUnavailable && (heroSettled ? hasDictated : readHeroCompact());
+  // Someone new keeps the teaching card for the whole visit in which they first dictate.
+  let teaching = false;
+  $: if (heroSettled && readinessKnown && !hasDictated) teaching = true;
+  $: showLesson = !setupIncomplete && !shortcutUnavailable &&
+    (teaching || (!heroSettled && readHeroMemory() === '0'));
+  $: showHint = !setupIncomplete && !shortcutUnavailable && !showLesson;
   $: if (heroSettled && readinessKnown) {
-    try { localStorage.setItem(HERO_COMPACT_KEY, setupIncomplete ? 'setup' : heroCompact ? '1' : '0'); } catch {}
+    try { localStorage.setItem(HERO_COMPACT_KEY, setupIncomplete ? 'setup' : hasDictated ? '1' : '0'); } catch {}
   }
 
   function refreshShortcut(status = desktopShortcut('dictation')) {
@@ -81,8 +84,6 @@
   let resumingCancelled = false;
   let cancelledTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const greeting = getGreeting();
-
   // Each visit takes the remembered page and leaves nothing behind, so rows deleted or
   // filtered during this visit cannot be repainted by a later one unless it re-remembers them.
   const restored = homeCache;
@@ -91,6 +92,11 @@
   let stats: Stats = restored?.stats ?? { total_words: 0, avg_wpm: 0, day_streak: 0 };
   let statsLoaded = restored !== null;
   let unfilteredPageCurrent = false;
+  let today: ReturnType<typeof wordsToday> | null = restored ? wordsToday(restored.recents, restored.hasMore) : null;
+  // Filters hide rows, so the count only follows the full list. No rows at all means history is not kept.
+  $: if (unfilteredPageCurrent) {
+    today = recents.length > 0 || stats.total_words === 0 ? wordsToday(recents, hasMoreHistory) : null;
+  }
   let loading = restored === null;
   let historyError = '';
   let loadingMore = false;
@@ -485,79 +491,71 @@
   }
 </script>
 
-<div class="content-inner" class:desktop-home={!isAndroid}>
-  <div class="home-grid">
+<div class="content-inner">
+  <header class="ui-page-head home-head">
     <div>
-      <header class="home-head">
-        <div class="home-head-title">
-          <h1 class="page-h">Welcome back</h1>
-          <p class="page-sub">{greeting}</p>
-        </div>
-        {#if !isAndroid}
-          <div class="stat-stack" class:pending={!statsLoaded}>
-            <StatsCard {stats} />
-          </div>
-        {/if}
-      </header>
-
-      <HomeHero {keyLabels} {setupIncomplete} {shortcutUnavailable} compact={heroCompact} android={isAndroid} />
-
-      <ShortcutRecovery />
-      <DictationReadiness onchange={(incomplete) => { setupIncomplete = incomplete; readinessKnown = true; }} />
-
-      {#if appStore.globalMessage}
-        <GlobalMessageBanner message={appStore.globalMessage.message} />
-      {/if}
-
-      {#if appStore.recoveryStorageWarning}
-        <GlobalMessageBanner message="Your drive is full. Some features won't work properly." />
-      {/if}
-
-      {#if appStore.providerStatusAlerts.length > 0}
-        <ProviderStatusBanner alerts={appStore.providerStatusAlerts} />
-      {:else if appStore.updateInfo}
-        <UpdateBanner
-          {currentVersion}
-          updateInfo={appStore.updateInfo}
-          installing={appStore.updateInstalling}
-          onInstall={handleInstall}
-          onDismiss={dismissUpdate}
-        />
-      {/if}
-
-      <HistoryList
-        {recents}
-        {failedEntry}
-        {cancelledEntry}
-        {loading}
-        {historyError}
-        onRetryHistory={() => load()}
-        {hasMoreHistory}
-        {loadingMore}
-        {retrying}
-        {resumingCancelled}
-        {copiedId}
-        {keyLabels}
-        {setupIncomplete}
-        {shortcutUnavailable}
-        android={isAndroid}
-        {search}
-        {apps}
-        {installedApps}
-        {appFilter}
-        onSearchChange={handleSearchChange}
-        onAppFilterChange={handleAppFilterChange}
-        onClearFilters={clearHistoryFilters}
-        onRetry={retryTranscription}
-        onContinueCancelled={continueCancelled}
-        onDismissCancelled={dismissCancelled}
-        onLoadOlder={loadOlder}
-        onCopy={copyText}
-        onViewLogs={viewLogs}
-        onDelete={deleteEntry}
-      />
+      <h1 class="ui-page-title page-h">Welcome back</h1>
+      {#if showHint}<h2 class="ui-page-desc hint"><DictateHint {keyLabels} android={isAndroid} /></h2>{/if}
     </div>
+    <!-- Three zeros tell someone new nothing. -->
+    {#if !statsLoaded || stats.total_words > 0}
+      <div class="stat-stack" class:pending={!statsLoaded || (!today && !heroSettled)}>
+        <StatsCard {stats} {today} />
+      </div>
+    {/if}
+  </header>
+
+  <!-- What stops dictation comes first, then news. -->
+  <div class="home-notices">
+    <ShortcutRecovery />
+    <DictationReadiness suspended={shortcutUnavailable} onchange={(blocked) => { setupIncomplete = blocked; readinessKnown = true; }} />
+    {#if appStore.recoveryStorageWarning}
+      <GlobalMessageBanner severity="warning" title="Your drive is full" message="Free some space so Verenu can keep working properly." />
+    {/if}
+    {#if appStore.globalMessage}
+      <GlobalMessageBanner message={appStore.globalMessage.message} />
+    {/if}
+    {#if appStore.providerStatusAlerts.length > 0}
+      <ProviderStatusBanner alerts={appStore.providerStatusAlerts} />
+    {:else if appStore.updateInfo}
+      <UpdateBanner
+        {currentVersion}
+        updateInfo={appStore.updateInfo}
+        installing={appStore.updateInstalling}
+        onInstall={handleInstall}
+        onDismiss={dismissUpdate}
+      />
+    {/if}
+    {#if showLesson}<FirstDictation {keyLabels} android={isAndroid} done={hasDictated} />{/if}
   </div>
+
+  <HistoryList
+    {recents}
+    {failedEntry}
+    {cancelledEntry}
+    {loading}
+    {historyError}
+    onRetryHistory={() => load()}
+    {hasMoreHistory}
+    {loadingMore}
+    {retrying}
+    {resumingCancelled}
+    {copiedId}
+    {search}
+    {apps}
+    {installedApps}
+    {appFilter}
+    onSearchChange={handleSearchChange}
+    onAppFilterChange={handleAppFilterChange}
+    onClearFilters={clearHistoryFilters}
+    onRetry={retryTranscription}
+    onContinueCancelled={continueCancelled}
+    onDismissCancelled={dismissCancelled}
+    onLoadOlder={loadOlder}
+    onCopy={copyText}
+    onViewLogs={viewLogs}
+    onDelete={deleteEntry}
+  />
 </div>
 
 {#if logEntry}
@@ -586,79 +584,18 @@
     min-width: 0;
   }
 
-  .home-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-    min-width: 640px;
-  }
-
-  .home-head {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 16px 28px;
-    margin-bottom: 20px;
-    min-width: 0;
-  }
-
-  :global(.app.app-linux) .home-head {
-    margin-top: var(--native-chrome-below-clearance);
-  }
-
-  .home-head-title { min-width: 0; }
-
-  .home-grid > div {
-    min-width: 0;
-  }
-
-  .page-h {
-    font-family: var(--sans);
-    font-size: 23px;
-    font-weight: 600;
-    letter-spacing: -0.025em;
-    margin: 0 0 4px;
-    line-height: 1.1;
-    color: var(--ink);
-  }
-
-  .page-sub { color: var(--ink-mute); font-size: 12.5px; margin: 0; }
+  .hint { font-weight: 400; }
+  .hint :global(kbd) { padding: 1px 5px; font-size: 11.5px; }
 
   /* Stats stay invisible until the first read so the header never shows zeros that then change width. */
   .stat-stack { flex: none; transition: opacity var(--ui-duration-base) var(--ui-ease-out); }
   .stat-stack.pending { opacity: 0; }
 
-  :global(.app[data-android='true']) .home-grid { min-width: 0; }
+  .home-notices { display: flex; flex-direction: column; gap: 8px; }
+  .home-notices:global(:has(> *)) { margin-bottom: 24px; }
+  .home-notices :global(.shortcut-recovery) { margin-bottom: 0; }
 
   @media (max-width: 720px) {
-    .content-inner {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      padding-bottom: 20px;
-    }
-
-    .home-grid {
-      flex: 1;
-      align-items: stretch;
-      grid-template-rows: 1fr auto;
-      gap: 16px;
-      min-width: 0;
-    }
-
-    .home-grid > div:first-child {
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-    }
-
-    .home-grid :global(.empty-state) {
-      flex: 1;
-      justify-content: center;
-      padding-block: 24px;
-    }
-
-    .home-head { margin-bottom: 16px; }
-    .desktop-home .stat-stack { display: none; }
+    .home-head { align-items: flex-start; flex-direction: column; gap: 16px; }
   }
 </style>

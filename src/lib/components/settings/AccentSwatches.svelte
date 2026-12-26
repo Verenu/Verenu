@@ -1,17 +1,20 @@
 <script lang="ts">
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
-  import { MOTION_MS, motionMs } from '../../motion';
-  import { normalizeAccentColor } from '../../accentTheme';
+  import { foregroundForAccent, normalizeAccentColor } from '../../accentTheme';
+  import { radioKeydown } from '../../radioKeys';
+  import Icon from '../Icon.svelte';
+  import Row from '../Row.svelte';
 
   let {
     value,
+    fallback,
     disabled = false,
     onchange,
   }: {
     value: string | null;
+    /** The accent the current colors use when none is chosen. */
+    fallback: string;
     disabled?: boolean;
-    onchange: (value: string | null) => void | Promise<void>;
+    onchange: (value: string | null) => void;
   } = $props();
 
   const presets = [
@@ -23,271 +26,155 @@
     { label: 'Rose', value: '#D2637A' },
     { label: 'Violet', value: '#8B6FD6' },
     { label: 'Slate', value: '#64748B' },
-  ] as const;
-
-  const presetMatch = $derived(presets.find((preset) => preset.value === value) ?? null);
-  const custom = $derived(value !== null && !presetMatch);
-  const currentLabel = $derived(value === null ? 'Default' : presetMatch?.label ?? 'Custom');
+  ];
+  const choices = $derived([{ label: 'Default', value: null as string | null }, ...presets]);
+  const selected = $derived(choices.findIndex((choice) => choice.value === value));
+  const custom = $derived(selected < 0 ? value : null);
 
   let customOpen = $state(false);
-  let draft = $state('');
+  /** What is being typed, which may not be a color yet. Null shows the accent in use. */
+  let draft = $state<string | null>(null);
   let invalid = $state(false);
-  let colorInput: HTMLInputElement | null = $state(null);
-
-  function defaultAccentColor(): string {
-    if (typeof document === 'undefined') return '#000000';
-    const styles = getComputedStyle(document.documentElement);
-    return normalizeAccentColor(styles.getPropertyValue('--accent')) ?? '#000000';
-  }
-
-  $effect(() => {
-    if (!customOpen) draft = (value ?? '').replace(/^#/, '');
-  });
-
-  async function choose(next: string | null) {
-    if (disabled) return;
-    invalid = false;
-    await onchange(next);
-  }
+  const current = $derived(value ?? fallback);
 
   function toggleCustom() {
     if (disabled) return;
-    if (!customOpen) draft = (value ?? defaultAccentColor()).replace(/^#/, '');
-    invalid = false;
     customOpen = !customOpen;
+    draft = null;
+    invalid = false;
   }
 
-  async function commitDraft() {
-    const normalized = normalizeAccentColor(`#${draft.replace(/^#+/, '')}`);
-    if (!normalized) {
-      invalid = true;
-      return;
-    }
-    draft = normalized.slice(1);
-    await choose(normalized);
+  function handleHex(event: Event) {
+    draft = (event.currentTarget as HTMLInputElement).value.replace(/^#+/, '').slice(0, 6).toUpperCase();
+    invalid = false;
+    const color = normalizeAccentColor(`#${draft}`);
+    if (color && color !== value) onchange(color);
   }
 
-  function handleHexKeydown(event: KeyboardEvent) {
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    void commitDraft();
+  function handleBlur() {
+    invalid = draft !== null && !normalizeAccentColor(`#${draft}`);
+    if (!invalid) draft = null;
+  }
+
+  function pick(event: Event) {
+    draft = null;
+    invalid = false;
+    onchange((event.currentTarget as HTMLInputElement).value.toUpperCase());
+  }
+
+  function choose(next: string | null) {
+    if (disabled) return;
+    customOpen = false;
+    onchange(next);
   }
 </script>
 
-<div class="accent-swatches" data-setting-target="appearance-accent">
-  <div class="swatch-row" role="radiogroup" aria-label="Accent color">
-    <button
-      class="accent-swatch default"
-      class:selected={value === null}
-      role="radio"
-      aria-checked={value === null}
-      aria-disabled={disabled}
-      aria-label="Default"
-      title="Default"
-      onclick={() => choose(null)}
-    >
-      <span class="fill"></span>
-      <svg class="tick" viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 6.2 2.1 2.1 4.9-4.8"/></svg>
-    </button>
-    {#each presets as preset (preset.value)}
-      {@const selected = value === preset.value}
-      <button
-        class="accent-swatch"
-        class:selected
-        role="radio"
-        aria-checked={selected}
-        aria-disabled={disabled}
-        aria-label={preset.label}
-        title={preset.label}
-        style:--swatch={preset.value}
-        onclick={() => choose(preset.value)}
-      >
-        <span class="fill"></span>
-        <svg class="tick" viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 6.2 2.1 2.1 4.9-4.8"/></svg>
-      </button>
-    {/each}
-    <span class="divider" aria-hidden="true"></span>
-    <button
-      class="accent-swatch custom"
-      class:selected={custom}
-      class:has-color={custom}
-      aria-pressed={custom}
-      aria-expanded={customOpen}
-      aria-controls="accent-custom-panel"
-      aria-disabled={disabled}
-      aria-label="Custom accent color"
-      title="Custom color"
-      style:--swatch={custom ? value : undefined}
-      onclick={toggleCustom}
-    >
-      <span class="fill"></span>
-      {#if custom}
-        <svg class="tick" viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 6.2 2.1 2.1 4.9-4.8"/></svg>
-      {:else}
-        <svg class="plus" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7"/></svg>
-      {/if}
-    </button>
-  </div>
-  <span class="current" aria-live="polite">{currentLabel}{#if value}<span class="hex">{value}</span>{/if}</span>
-</div>
-
-{#if customOpen}
-  <div
-    id="accent-custom-panel"
-    class="custom-panel"
-    transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}
-  >
-    <div class="custom-row">
-      <button class="color-well" aria-label="Open color picker" onclick={() => colorInput?.click()} style:--swatch={normalizeAccentColor(`#${draft}`) ?? value ?? undefined}>
-        <span></span>
-      </button>
+{#snippet customPanel()}
+  <div class="custom-panel">
+    <label class="well" style:background={current}>
       <input
-        bind:this={colorInput}
-        class="native-color-input"
         type="color"
-        tabindex="-1"
-        value={normalizeAccentColor(`#${draft}`)?.toLowerCase() ?? '#000000'}
-        aria-label="Custom accent color picker"
-        oninput={(event) => { draft = (event.currentTarget as HTMLInputElement).value.slice(1).toUpperCase(); invalid = false; }}
-        onchange={(event) => choose((event.currentTarget as HTMLInputElement).value.toUpperCase())}
+        value={current.toLowerCase()}
+        aria-label="Pick an accent color"
+        oninput={pick}
       />
-      <div class="hex-field" class:invalid>
-        <span aria-hidden="true">#</span>
-        <input
-          bind:value={draft}
-          aria-label="Accent color hex value"
-          aria-invalid={invalid}
-          maxlength="7"
-          spellcheck="false"
-          autocomplete="off"
-          oninput={() => { invalid = false; }}
-          onkeydown={handleHexKeydown}
-        />
-      </div>
-      <button class="btn-primary btn-compact" aria-disabled={disabled} onclick={() => void commitDraft()}>Apply</button>
+    </label>
+    <div class="hex" class:invalid>
+      <span aria-hidden="true">#</span>
+      <input
+        value={draft ?? current.slice(1).toUpperCase()}
+        aria-label="Accent color hex value"
+        aria-invalid={invalid}
+        maxlength="7"
+        spellcheck="false"
+        autocomplete="off"
+        oninput={handleHex}
+        onblur={handleBlur}
+      />
     </div>
-    {#if invalid}
-      <div class="color-error" role="alert">Enter a six-digit hex color, like #4F7FD8.</div>
-    {/if}
+    {#if invalid}<span class="hint" role="alert">Use six digits, like #4F7FD8.</span>{/if}
   </div>
-{/if}
+{/snippet}
+
+<Row label="Accent color" target="appearance-accent-card" class="look-row" below={customOpen ? customPanel : undefined}>
+  <div class="all">
+    <div class="swatches" role="radiogroup" aria-label="Accent color" data-setting-target="appearance-accent">
+      {#each choices as choice, index (choice.label)}
+        {@const color = choice.value ?? fallback}
+        <button
+          type="button"
+          class="swatch"
+          class:selected={index === selected}
+          role="radio"
+          aria-checked={index === selected}
+          aria-disabled={disabled}
+          aria-label={choice.label}
+          title={choice.label}
+          tabindex={index === selected || (selected < 0 && index === 0) ? 0 : -1}
+          style:--swatch={color}
+          style:--tick={foregroundForAccent(color)}
+          onclick={() => choose(choice.value)}
+          onkeydown={(event) => radioKeydown(event, choices, index, (next) => choose(next.value))}
+        ><Icon name="check" size={12} stroke={3} /></button>
+      {/each}
+    </div>
+    <button
+      type="button"
+      class="swatch custom"
+      class:selected={custom !== null}
+      aria-expanded={customOpen}
+      aria-disabled={disabled}
+      aria-label={custom ? `Custom accent color, ${custom}` : 'Custom accent color'}
+      title="Custom color"
+      style:--swatch={custom}
+      style:--tick={custom ? foregroundForAccent(custom) : undefined}
+      onclick={toggleCustom}
+    ><Icon name={custom ? 'check' : 'plus'} size={12} stroke={custom ? 3 : 2.2} /></button>
+  </div>
+</Row>
 
 <style>
-  .accent-swatches { align-items: center; display: flex; flex-wrap: wrap; gap: 10px 16px; justify-content: space-between; }
-  .swatch-row { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; }
-  .divider { background: var(--line); height: 18px; margin: 0 4px; width: 1px; }
-  .accent-swatch {
-    --swatch: var(--accent-theme-default);
-    --ring: transparent;
+  .all { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* One line of dots for the eye, but the custom color is a button and not one of the radio choices. */
+  .swatches { display: contents; }
+  .swatch {
     align-items: center;
-    background: transparent;
+    background: var(--swatch);
     border: 0;
     border-radius: 50%;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent);
+    color: var(--tick);
     cursor: pointer;
     display: inline-flex;
     flex: none;
-    height: 30px;
+    height: 24px;
     justify-content: center;
     padding: 0;
     position: relative;
     transition: transform var(--ui-duration-fast) var(--ui-ease-out);
-    width: 30px;
+    width: 24px;
   }
-  /* The ring is its own layer so selection only animates opacity and scale. */
-  .accent-swatch::before {
-    border: 2px solid var(--swatch);
-    border-radius: 50%;
-    content: '';
-    inset: 0;
-    opacity: 0;
-    position: absolute;
-    transform: scale(0.8);
-    transition: opacity var(--ui-duration-base) var(--ui-ease-out), transform var(--ui-duration-base) var(--ui-ease-out);
-  }
-  .accent-swatch .fill {
-    background: var(--swatch);
-    border-radius: 50%;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent);
-    inset: 4px;
-    position: absolute;
-    transition: transform var(--ui-duration-base) var(--ui-ease-out);
-  }
-  .accent-swatch:hover:not([aria-disabled='true']) .fill { transform: scale(1.08); }
-  .accent-swatch:active:not([aria-disabled='true']) { transform: scale(0.94); }
-  .accent-swatch.selected::before { opacity: 1; transform: scale(1); }
-  .accent-swatch.selected .fill { transform: scale(0.86); }
-  .accent-swatch[aria-disabled='true'] { cursor: default; opacity: 0.6; }
-  .accent-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .default { --swatch: var(--accent-theme-default); }
-  .custom:not(.has-color) { --swatch: var(--ink-mute); }
-  .custom:not(.has-color) .fill {
-    background: conic-gradient(from 210deg, #d2637a, #c9912e, #4f9c78, #398e94, #4f7fd8, #8b6fd6, #d2637a);
-  }
-  .tick, .plus {
-    fill: none;
-    height: 12px;
-    opacity: 0;
-    pointer-events: none;
-    position: relative;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    stroke-width: 1.9;
-    transform: scale(0.6);
-    transition: opacity var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-base) var(--ui-ease-out);
-    width: 12px;
-  }
-  .tick { stroke: var(--on-accent); }
-  .default .tick { stroke: var(--paper); }
-  .selected .tick { opacity: 1; transform: scale(1); }
-  .plus { opacity: 1; stroke: #fff; transform: none; filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.5)); }
-  .current { align-items: baseline; color: var(--ink-soft); display: inline-flex; font-size: 12.5px; font-weight: 500; gap: 8px; }
-  .hex { color: var(--ink-mute); font-family: var(--mono); font-size: 11px; font-weight: 400; }
-  .custom-panel { padding-top: 12px; }
-  .custom-row { align-items: center; display: flex; gap: 8px; }
-  .color-well {
-    --swatch: var(--accent);
-    background: var(--paper-2);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    cursor: pointer;
-    flex: none;
-    height: 30px;
-    padding: 3px;
-    width: 30px;
-  }
-  .color-well span { background: var(--swatch); border-radius: 5px; display: block; height: 100%; width: 100%; }
-  .color-well:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .native-color-input { height: 0; opacity: 0; pointer-events: none; position: absolute; width: 0; }
-  .hex-field {
-    align-items: center;
-    background: var(--paper);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    color: var(--ink-faint);
-    display: flex;
-    font-family: var(--mono);
-    font-size: 12px;
-    height: 30px;
-    padding: 0 9px;
-    transition: border-color var(--ui-duration-fast) var(--ui-ease-out);
-    width: 112px;
-  }
-  .hex-field:focus-within { border-color: var(--line-strong); }
-  .hex-field.invalid { border-color: var(--danger); }
-  .hex-field input {
-    background: transparent;
-    border: 0;
-    color: var(--ink);
-    font-family: var(--mono);
-    font-size: 12px;
-    min-width: 0;
-    outline: 0;
-    padding: 0 0 0 2px;
-    text-transform: uppercase;
-    width: 100%;
-  }
-  .color-error { color: var(--danger); font-size: 11.5px; margin-top: 6px; }
+  .swatch :global(svg) { opacity: 0; transform: scale(0.6); transition: opacity var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-base) var(--ui-ease-spring); }
+  .swatch.selected :global(svg), .custom :global(svg) { opacity: 1; transform: none; }
+  .swatch:hover:not([aria-disabled='true']) { transform: scale(1.1); }
+  .swatch:active:not([aria-disabled='true']) { transform: scale(0.94); }
+  .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .swatch[aria-disabled='true'] { cursor: default; }
+  .custom:not(.selected) { background: transparent; box-shadow: none; color: var(--ink-mute); outline: 1px dashed var(--line-strong); outline-offset: -1px; }
+  .custom:not(.selected):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .custom-panel { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 8px 0 3px; }
+  .well { border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); cursor: pointer; flex: none; height: 30px; overflow: hidden; position: relative; width: 44px; }
+  .well:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .well input { cursor: pointer; height: 100%; inset: 0; opacity: 0; position: absolute; width: 100%; }
+  .hex { align-items: center; background: var(--paper); border: 1px solid var(--line-strong); border-radius: var(--r-sm); color: var(--ink-mute); display: flex; font: 12.5px var(--mono); height: 30px; padding: 0 10px; }
+  .hex:focus-within { border-color: var(--accent); }
+  .hex.invalid { border-color: var(--danger); }
+  .hex input { background: transparent; border: 0; color: var(--ink); font: inherit; outline: 0; padding: 0 0 0 2px; width: 7ch; }
+  .hint { color: var(--danger); font-size: var(--fs-small); order: -1; }
+
+  :global(.app[data-android='true']) .swatch { height: 32px; width: 32px; }
   @media (prefers-reduced-motion: reduce) {
-    .accent-swatch, .accent-swatch::before, .accent-swatch .fill, .tick, .plus, .hex-field { transition-duration: 1ms; }
+    .swatch, .swatch :global(svg) { transition: none; }
   }
 </style>

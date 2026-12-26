@@ -4,7 +4,7 @@ const ipc = vi.hoisted(() => ({ invoke: vi.fn(), emit: vi.fn(), listen: vi.fn() 
 vi.mock('./tauri', () => ipc);
 
 import { appStore } from './stores';
-import { applyPalette, withAppearanceLock } from './appearanceActions';
+import { applyLook, applyPalette, withAppearanceLock } from './appearanceActions';
 import { ACCENT_CHANGE_EVENT } from './accentTheme';
 import { CUSTOM_THEME_CHANGE_EVENT } from './customTheme';
 import {
@@ -269,5 +269,61 @@ describe('applyPalette atomic save', () => {
     release();
     expect(await first).toBe('done');
     expect(appStore.appearanceSaving).toBe(false);
+  });
+});
+
+describe('applyLook', () => {
+  const look = (accent: string | null) => ({ mode: 'light' as const, customTheme: null, accent, themeId: null });
+  const accents = () => ipc.invoke.mock.calls
+    .filter(([cmd]) => cmd === 'save_model_settings_if_unchanged').map(([, args]) => args.values.accent_color);
+
+  /** Storage that answers from what was saved, so a look shown early does not look stored. */
+  function storage(onSave: () => Promise<void> = async () => {}) {
+    const stored: Record<string, unknown> = { appearance_mode: 'light', accent_color: null, custom_theme: null, custom_themes: [] };
+    ipc.invoke.mockImplementation(async (cmd: string, args: { key: string; values?: Record<string, unknown> }) => {
+      if (cmd === 'get_setting') return stored[args.key];
+      await onSave();
+      Object.assign(stored, args.values);
+    });
+    return stored;
+  }
+
+  it('shows the look before it is stored', async () => {
+    const stored = storage();
+    const saved = applyLook(look('#4F7FD8'));
+    expect(appStore.accentColor).toBe('#4F7FD8');
+    expect(stored.accent_color).toBeNull();
+    expect(await saved).toBe(true);
+    expect(stored.accent_color).toBe('#4F7FD8');
+  });
+
+  it('stores the last of several quick choices and skips the ones between', async () => {
+    const stored = storage();
+    const first = applyLook(look('#111122'));
+    applyLook(look('#222233'));
+    applyLook(look('#333344'));
+    expect(appStore.accentColor).toBe('#333344');
+    expect(await first).toBe(true);
+    expect(stored.accent_color).toBe('#333344');
+    expect(accents()).not.toContain('#222233');
+    expect(appStore.appearanceSaving).toBe(false);
+  });
+
+  it('puts the stored look back when saving fails', async () => {
+    storage(async () => { throw new Error('disk full'); });
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    expect(await applyLook(look('#4F7FD8'))).toBe(false);
+    expect(appStore.accentColor).toBeNull();
+    expect(appStore.appearanceSaving).toBe(false);
+  });
+
+  it('leaves the screen to an outside change that arrives while saving', async () => {
+    storage(async () => {
+      appStore.appearanceChangeVersion++;
+      appStore.accentColor = '#ABCDEF';
+    });
+    await applyLook(look('#4F7FD8'));
+    expect(appStore.accentColor).toBe('#ABCDEF');
+    expect(window.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'verenu:refresh-agent-appearance' }));
   });
 });
