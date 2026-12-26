@@ -23,7 +23,7 @@
 
 <svelte:window
   onkeydowncapture={(event) => { if (open && event.key === 'Escape') { event.stopPropagation(); hide(); } }}
-  onscrollcapture={() => { if (open) hide(); }}
+  onscrollcapture={() => { if (!open) return; if (document.activeElement === button) show(); else hide(); }}
 />
 
 <button
