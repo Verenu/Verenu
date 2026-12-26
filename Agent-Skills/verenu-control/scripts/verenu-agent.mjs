@@ -108,31 +108,33 @@ async function readDescriptor(filename) {
   } finally { await file?.close(); }
 }
 
-async function resolveSession(env) {
+/** The Verenu profiles that run now. The port and instance are public, and another program can
+ * take the port after Verenu exits, so a server only counts if it knows the session's secret. */
+async function liveSessions(env) {
   const live = [];
   for (const filename of sessionPaths(env)) {
     const session = await readDescriptor(filename);
-    if (!session) continue;
+    if (!session?.secret) continue;
     try {
-      // Any program can read the instance and take the port after Verenu exits. Only Verenu
-      // knows the secret. Verenu versions that do not write one can only be checked by instance.
       const nonce = randomBytes(32).toString('hex');
-      const response = await fetch(`http://127.0.0.1:${session.port}/v1/status${session.secret ? `?nonce=${nonce}` : ''}`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+      const response = await fetch(`http://127.0.0.1:${session.port}/v1/status?nonce=${nonce}`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
       const status = await response.json();
-      const proven = !session.secret || status.proof === createHmac('sha256', session.secret).update(nonce).digest('hex');
-      if (response.ok && proven && status.version === 1 && status.instance === session.instance) live.push({ ...session, profile: await fs.realpath(path.dirname(filename)) });
+      const proven = status.proof === createHmac('sha256', session.secret).update(nonce).digest('hex');
+      if (response.ok && proven && status.version === 1 && status.instance === session.instance) live.push({ port: session.port, instance: session.instance, profile: await fs.realpath(path.dirname(filename)) });
     } catch { /* A stale descriptor is not a running profile. */ }
   }
+  return live;
+}
+
+async function resolveSession(env) {
+  const live = await liveSessions(env);
   if (live.length > 1) throw new Error('More than one Verenu profile is running. Specify VERENU_APP_DATA_DIR_OVERRIDE before connecting.');
-  if (!live.length) throw new Error('No running Verenu agent session found. Open Verenu and try again.');
+  if (!live.length) throw new Error('No running Verenu agent session found. Open Verenu, update it if it is an older version, and try again.');
   return live[0];
 }
 
-async function verifyInstance(port, instance) {
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid agent grant port');
-  const response = await fetch(`http://127.0.0.1:${port}/v1/status`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
-  const status = await response.json();
-  if (!response.ok || status.version !== 1 || status.instance !== instance) throw new Error('Verenu restarted; request a new agent grant.');
+async function verifyInstance(env, port, instance) {
+  if (!(await liveSessions(env)).some((live) => live.port === port && live.instance === instance)) throw new Error('Verenu restarted; request a new agent grant.');
 }
 
 async function grant(baseEnv = process.env) {
@@ -151,7 +153,7 @@ async function grant(baseEnv = process.env) {
       if (typeof value.profile !== 'string' || value.profile !== session.profile) throw new Error('This long-term grant belongs to a different Verenu profile');
       return { ...value, ...session };
     }
-    await verifyInstance(value.port, value.instance);
+    await verifyInstance(env, value.port, value.instance);
     return value;
   } finally { await file.close(); }
 }
@@ -199,10 +201,10 @@ export async function connect(baseEnv = process.env, { persistent = false } = {}
       const directory = await fs.open(path.dirname(env.VERENU_AGENT_GRANT_FILE), 'r');
       try { await directory.sync(); } finally { await directory.close(); }
     }
-    await verifyInstance(port, instance);
+    await verifyInstance(env, port, instance);
     submitted = true;
     const result = await authorizationRequest(port, 'authorize', token, persistent);
-    await verifyInstance(port, instance);
+    await verifyInstance(env, port, instance);
     return result;
   } catch (error) {
     if (persistent && submitted) throw new Error('Authorization outcome is uncertain. Keep the private grant file and check status before retrying or disconnecting.', { cause: error });

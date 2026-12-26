@@ -162,7 +162,7 @@ mod tests {
         assert!(granted(&access, &[2; 32]).is_none());
         let listed = serde_json::to_value(access.list()).unwrap();
         assert_eq!((&listed[0]["kind"], &listed[0]["name"], &listed[0]["persistent"]), (&json!("android_app"), &json!("Notes"), &json!(true)));
-        access.revoke_id(&grant.id).unwrap();
+        access.revoke_id(&grant.id, |_| {}).unwrap();
         assert!(granted(&access, &[1; 32]).is_none());
     }
 

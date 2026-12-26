@@ -182,7 +182,8 @@ pub(crate) fn keep_app_pill(app: &AppHandle) {
         return;
     }
     let is_recording = app.state::<SharedState>().lock().is_ok_and(|state| state.lifecycle.is_recording());
-    if is_recording && (current_pill_state() != APP_RECORDING || !PILL_VISUALLY_ACTIVE.load(Ordering::SeqCst)) {
+    let names_app = CURRENT_PILL_SNAPSHOT.lock().is_ok_and(|snapshot| snapshot.state == APP_RECORDING && snapshot.context_is_app);
+    if is_recording && (!names_app || !PILL_VISUALLY_ACTIVE.load(Ordering::SeqCst)) {
         show_pill(app, APP_RECORDING);
         emit_pill_context(app, "");
     }
