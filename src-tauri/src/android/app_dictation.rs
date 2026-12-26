@@ -32,7 +32,7 @@ fn caller(body: &Value) -> Result<Digest, Refusal> {
     if hex.len() != digest.len() * 2 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(refuse("invalid"));
     }
-    for (byte, pair) in digest.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+    for (byte, pair) in digest.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
         let pair = std::str::from_utf8(pair).map_err(|_| refuse("invalid"))?;
         *byte = u8::from_str_radix(pair, 16).map_err(|_| refuse("invalid"))?;
     }
@@ -176,7 +176,7 @@ mod tests {
         assert!(granted(&access, &[2; 32]).is_none());
         let listed = serde_json::to_value(access.list()).unwrap();
         assert_eq!((&listed[0]["kind"], &listed[0]["name"], &listed[0]["persistent"]), (&json!("android_app"), &json!("Notes"), &json!(true)));
-        access.revoke_id(&grant.id).unwrap();
+        access.revoke_id(&grant.id, |_| {}).unwrap();
         assert!(granted(&access, &[1; 32]).is_none());
     }
 

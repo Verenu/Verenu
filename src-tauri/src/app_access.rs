@@ -89,8 +89,14 @@ fn now_ms() -> i64 {
 /// The name that Verenu's own browser extension sends. No other app may use "Verenu".
 const EXTENSION_NAME: &str = "Verenu for Chrome";
 
+/// Hidden characters, the separator the pill uses, and stacked accents. Burmese and other
+/// scripts write three or four marks in a row, so they get a higher limit.
 static MISLEADING_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\x{2800}·]|\p{M}{3}").expect("valid pattern")
+    regex::Regex::new(concat!(
+        r"[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\x{2800}·]",
+        r"|[\p{Latin}\p{Greek}\p{Cyrillic}\p{Common}]\p{M}{3}|\p{M}{6}",
+    ))
+    .expect("valid pattern")
 });
 
 /// Trims a display name and rejects one that could mislead in a dialog or on the pill.
@@ -417,12 +423,12 @@ mod tests {
     fn names_that_could_mislead_are_rejected() {
         let app = |name: &str| clean_name(name, KIND_APP);
         assert_eq!(clean_name("  Verenu for Chrome ", KIND_BROWSER_EXTENSION).as_deref(), Some("Verenu for Chrome"));
-        for good in ["Überschrift 日本語", "Notes", "Zażółć", "Việt Notes", "Liver Enumerator", &"a".repeat(40)] {
+        for good in ["Überschrift 日本語", "Notes", "Zażółć", "Việt Notes", "Liver Enumerator", "ကြိုး", "ကျွန်ုပ်တို့", &"a".repeat(40)] {
             assert_eq!(app(good).as_deref(), Some(good));
         }
         for bad in [
             "", "   ", "a\nb", "a\u{202E}b", "a\u{200B}b", "\u{3164}", "a\u{2066}b", "a\u{1D173}b", "a\u{1BCA0}b", "a\u{E0041}b",
-            "Notes · chatgpt.com", "e\u{301}\u{301}\u{301}", "Verenu", "My VERENU helper", "Ｖｅｒｅｎｕ", "Vеrеnu", "Vérénu", "νerenυ",
+            "Notes · chatgpt.com", "e\u{301}\u{301}\u{301}", "日\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}", "Verenu", "My VERENU helper", "Ｖｅｒｅｎｕ", "Vеrеnu", "Vérénu", "νerenυ",
             &"a".repeat(41),
         ] {
             assert!(app(bad).is_none(), "{bad:?}");

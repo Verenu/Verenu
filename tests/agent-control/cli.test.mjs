@@ -37,7 +37,7 @@ async function fixture(t, { restartDuringAuthorization = false, statusDelay = 0 
     res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  await writeFile(sessionFile, JSON.stringify({ version: 1, port: server.address().port, instance }), { mode: 0o600 });
+  await writeFile(sessionFile, JSON.stringify({ version: 1, port: server.address().port, instance, secret }), { mode: 0o600 });
   t.after(async () => { await new Promise((resolve) => server.close(resolve)); await rm(directory, { recursive: true, force: true }); });
   return { directory, sessionFile, port: server.address().port, request: () => request, env: { VERENU_APP_DATA_DIR_OVERRIDE: directory, VERENU_AGENT_GRANT_FILE: path.join(directory, 'grant.json') }, approve: () => { approved = true; }, restart: () => { currentInstance = '90e46383-dfaf-4be9-8761-0b60477c9300'; } };
 }
@@ -48,19 +48,21 @@ test('long-term grants discover the new session after restart', { skip: process.
   assert.equal(f.request().persistent, true);
   f.approve();
   f.restart();
-  await writeFile(f.sessionFile, JSON.stringify({ version: 1, port: f.port, instance: '90e46383-dfaf-4be9-8761-0b60477c9300' }), { mode: 0o600 });
+  await writeFile(f.sessionFile, JSON.stringify({ version: 1, port: f.port, instance: '90e46383-dfaf-4be9-8761-0b60477c9300', secret }), { mode: 0o600 });
   assert.deepEqual(await invoke('describe', {}, f.env), { ok: true });
 });
 
-test('long-term grants stay away from a server that knows the instance but not the secret', { skip: process.platform === 'win32' }, async (t) => {
-  const f = await fixture(t);
-  const session = (value) => writeFile(f.sessionFile, JSON.stringify({ version: 1, port: f.port, instance, secret: value }), { mode: 0o600 });
-  await session(secret);
-  await connect(f.env, { persistent: true });
-  f.approve();
-  assert.deepEqual(await invoke('describe', {}, f.env), { ok: true });
-  await session('cd'.repeat(32));
-  await assert.rejects(invoke('describe', {}, f.env), /No running Verenu/);
+test('no grant reaches a server that knows the instance but not the secret', { skip: process.platform === 'win32' }, async (t) => {
+  for (const persistent of [true, false]) {
+    const f = await fixture(t);
+    await connect(f.env, { persistent });
+    f.approve();
+    assert.deepEqual(await invoke('describe', {}, f.env), { ok: true });
+    for (const wrong of ['cd'.repeat(32), undefined]) {
+      await writeFile(f.sessionFile, JSON.stringify({ version: 1, port: f.port, instance, secret: wrong }), { mode: 0o600 });
+      await assert.rejects(invoke('describe', {}, f.env), persistent ? /No running Verenu/ : /restarted/);
+    }
+  }
 });
 
 test('discovery tolerates a slow local app', { skip: process.platform === 'win32' }, async (t) => {
