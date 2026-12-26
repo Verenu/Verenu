@@ -243,53 +243,75 @@ fn gain_leniency_scale(active_gain: f32) -> f32 {
     }
 }
 
-#[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 pub fn analyze_speech_with_sensitivity(
     samples_16k: &[f32],
     active_gain: f32,
     sensitivity_level: u8,
 ) -> anyhow::Result<SpeechDetectionResult> {
-    let adaptive_scale = crate::pipeline::adaptive_sensitivity_scale(sensitivity_level);
-    let probability_threshold = (SPEECH_PROBABILITY_THRESHOLD * adaptive_scale).max(0.16);
+    let probability_threshold = speech_probability_threshold(sensitivity_level);
     let model_path = staged_model_path()?;
     let mut vad = transcribe_rs::vad::SileroVad::new(&model_path, probability_threshold)
         .map_err(|e| anyhow::anyhow!("failed to load Silero VAD model: {e}"))?;
 
+    scan_for_speech(samples_16k, active_gain, sensitivity_level, |frame| {
+        vad.speech_probability(frame)
+            .map_err(|e| anyhow::anyhow!("Silero VAD inference failed: {e}"))
+    })
+}
+
+fn speech_probability_threshold(sensitivity_level: u8) -> f32 {
+    let adaptive_scale = crate::pipeline::adaptive_sensitivity_scale(sensitivity_level);
+    (SPEECH_PROBABILITY_THRESHOLD * adaptive_scale).max(0.16)
+}
+
+/// Stops at the first frame that proves speech. The user waits for this scan
+/// before transcription starts, and later frames cannot undo an accept: the clip
+/// length is fixed, while speech time and the longest run only grow.
+#[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
+fn scan_for_speech(
+    samples_16k: &[f32],
+    active_gain: f32,
+    sensitivity_level: u8,
+    mut speech_probability: impl FnMut(&[f32]) -> anyhow::Result<f32>,
+) -> anyhow::Result<SpeechDetectionResult> {
+    let probability_threshold = speech_probability_threshold(sensitivity_level);
+    let scale = gain_leniency_scale(active_gain)
+        * crate::pipeline::adaptive_sensitivity_scale(sensitivity_level);
+    let min_speech_ms = (MIN_SPEECH_MS_BASE as f32 * scale) as u64;
+    let min_ratio = MIN_SPEECH_RATIO_BASE * scale;
+    let min_longest_run_ms = (MIN_LONGEST_RUN_MS_BASE as f32 * scale) as u64;
+
+    let frames = samples_16k.chunks_exact(FRAME_SAMPLES);
+    let total_ms = frames.len() as u64 * FRAME_MS;
     let mut speech_ms: u64 = 0;
     let mut longest_run_ms: u64 = 0;
     let mut current_run_ms: u64 = 0;
-    let mut frame_count: u64 = 0;
 
-    for frame in samples_16k.chunks_exact(FRAME_SAMPLES) {
-        frame_count += 1;
-        let probability = vad
-            .speech_probability(frame)
-            .map_err(|e| anyhow::anyhow!("Silero VAD inference failed: {e}"))?;
-        if probability >= probability_threshold {
+    for frame in frames {
+        if speech_probability(frame)? >= probability_threshold {
             speech_ms += FRAME_MS;
             current_run_ms += FRAME_MS;
             longest_run_ms = longest_run_ms.max(current_run_ms);
         } else {
             current_run_ms = 0;
         }
+        if speech_evidence_passes(
+            speech_ms,
+            total_ms,
+            longest_run_ms,
+            min_speech_ms,
+            min_ratio,
+            min_longest_run_ms,
+        ) {
+            return Ok(SpeechDetectionResult {
+                contains_speech: true,
+            });
+        }
     }
 
-    let total_ms = frame_count * FRAME_MS;
-    let scale = gain_leniency_scale(active_gain) * adaptive_scale;
-    let min_speech_ms = (MIN_SPEECH_MS_BASE as f32 * scale) as u64;
-    let min_ratio = MIN_SPEECH_RATIO_BASE * scale;
-    let min_longest_run_ms = (MIN_LONGEST_RUN_MS_BASE as f32 * scale) as u64;
-
-    let contains_speech = speech_evidence_passes(
-        speech_ms,
-        total_ms,
-        longest_run_ms,
-        min_speech_ms,
-        min_ratio,
-        min_longest_run_ms,
-    );
-
-    Ok(SpeechDetectionResult { contains_speech })
+    Ok(SpeechDetectionResult {
+        contains_speech: false,
+    })
 }
 
 #[cfg(test)]
@@ -351,5 +373,222 @@ mod tests {
         let result = analyze_speech_with_sensitivity(&silence, store::DEFAULT_MIC_GAIN, 0)
             .expect("model should load and run on staged path");
         assert!(!result.contains_speech);
+    }
+
+    const GAINS: [f32; 4] = [1.0, store::DEFAULT_MIC_GAIN, 5.0, store::MAX_MIC_GAIN];
+    const SENSITIVITY_LEVELS: std::ops::RangeInclusive<u8> = 0..=4;
+
+    /// The verdict from every frame of the clip, without stopping early.
+    fn full_scan_verdict(probabilities: &[f32], active_gain: f32, level: u8) -> bool {
+        let threshold = speech_probability_threshold(level);
+        let scale =
+            gain_leniency_scale(active_gain) * crate::pipeline::adaptive_sensitivity_scale(level);
+        let speech: Vec<bool> = probabilities.iter().map(|&p| p >= threshold).collect();
+        let speech_frames = speech.iter().filter(|&&s| s).count() as u64;
+        let longest_run = speech
+            .split(|&s| !s)
+            .map(<[bool]>::len)
+            .max()
+            .unwrap_or_default() as u64;
+        speech_evidence_passes(
+            speech_frames * FRAME_MS,
+            probabilities.len() as u64 * FRAME_MS,
+            longest_run * FRAME_MS,
+            (MIN_SPEECH_MS_BASE as f32 * scale) as u64,
+            MIN_SPEECH_RATIO_BASE * scale,
+            (MIN_LONGEST_RUN_MS_BASE as f32 * scale) as u64,
+        )
+    }
+
+    /// Scans a clip with the given per-frame probabilities; returns the verdict
+    /// and how many frames were inferred.
+    fn scan_probabilities(probabilities: &[f32], active_gain: f32, level: u8) -> (bool, usize) {
+        let samples = vec![0.0; probabilities.len() * FRAME_SAMPLES];
+        let mut inferred = 0;
+        let result = scan_for_speech(&samples, active_gain, level, |_| {
+            inferred += 1;
+            Ok(probabilities[inferred - 1])
+        })
+        .expect("scan");
+        (result.contains_speech, inferred)
+    }
+
+    fn assert_matches_full_scan(probabilities: &[f32]) {
+        for gain in GAINS {
+            for level in SENSITIVITY_LEVELS {
+                assert_eq!(
+                    scan_probabilities(probabilities, gain, level).0,
+                    full_scan_verdict(probabilities, gain, level),
+                    "gain={gain} level={level} probabilities={probabilities:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn early_exit_matches_full_scan_for_every_short_speech_pattern() {
+        for frames in 0..=12 {
+            for pattern in 0u32..1 << frames {
+                let probabilities: Vec<f32> =
+                    (0..frames).map(|i| (pattern >> i & 1) as f32).collect();
+                assert_matches_full_scan(&probabilities);
+            }
+        }
+    }
+
+    #[test]
+    fn early_exit_matches_full_scan_for_random_probabilities() {
+        // xorshift with a fixed seed, so a failure repeats.
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut random = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let (mut accepted, mut rejected) = (0, 0);
+        for _ in 0..2_000 {
+            let frames = (random() * 400.0) as usize;
+            // Mostly quiet to mostly speech, in runs of varying length.
+            let speech_share = random() * random();
+            let run_change = random();
+            let mut speaking = false;
+            let probabilities: Vec<f32> = (0..frames)
+                .map(|_| {
+                    if random() < run_change {
+                        speaking = random() < speech_share;
+                    }
+                    if speaking {
+                        0.1 + random() * 0.9
+                    } else {
+                        random() * 0.2
+                    }
+                })
+                .collect();
+            assert_matches_full_scan(&probabilities);
+            if full_scan_verdict(&probabilities, store::DEFAULT_MIC_GAIN, 0) {
+                accepted += 1;
+            } else {
+                rejected += 1;
+            }
+        }
+        assert!(accepted > 200 && rejected > 200, "{accepted} / {rejected}");
+    }
+
+    #[test]
+    fn scan_cost_does_not_grow_with_the_length_of_a_spoken_clip() {
+        let fifteen_minutes = 15 * 60 * 1_000 / FRAME_MS as usize;
+        let speech = vec![0.9; fifteen_minutes];
+        assert_eq!(
+            scan_probabilities(&speech, store::DEFAULT_MIC_GAIN, 0),
+            (true, 10)
+        );
+
+        // Two-frame bursts never make a long run, so this passes on ratio alone.
+        let bursts: Vec<f32> = (0..1_000).map(|i| f32::from(i % 4 < 2)).collect();
+        assert_eq!(
+            scan_probabilities(&bursts, store::DEFAULT_MIC_GAIN, 0),
+            (true, 238)
+        );
+
+        // A rejection still needs every frame.
+        let silence = vec![0.0; 1_000];
+        assert_eq!(
+            scan_probabilities(&silence, store::DEFAULT_MIC_GAIN, 0),
+            (false, 1_000)
+        );
+    }
+
+    #[test]
+    fn inference_errors_surface_only_before_the_verdict_is_known() {
+        let scan_failing_at = |failing_frame: usize| {
+            let mut frame = 0;
+            scan_for_speech(
+                &vec![0.0; FRAME_SAMPLES * 100],
+                store::DEFAULT_MIC_GAIN,
+                0,
+                |_| {
+                    frame += 1;
+                    anyhow::ensure!(frame != failing_frame, "inference failed");
+                    Ok(0.9)
+                },
+            )
+        };
+        assert!(scan_failing_at(10).is_err());
+        assert!(
+            scan_failing_at(11)
+                .expect("already accepted")
+                .contains_speech
+        );
+    }
+
+    #[test]
+    fn early_exit_matches_full_scan_on_recorded_speech() {
+        let wav = include_bytes!("../../../resources/model-speed-sample.wav");
+        let mut reader = hound::WavReader::new(&wav[..]).expect("fixture WAV");
+        assert_eq!(reader.spec().sample_rate, 16_000);
+        let speech: Vec<f32> = reader
+            .samples::<i16>()
+            .map(|sample| f32::from(sample.expect("fixture sample")) / 32_768.0)
+            .collect();
+        let scaled = |factor: f32| speech.iter().map(|s| s * factor).collect::<Vec<_>>();
+        let silence = |seconds: usize| vec![0.0; 16_000 * seconds];
+        let mut noise_state = 1u32;
+        let noise: Vec<f32> = (0..16_000 * 3)
+            .map(|_| {
+                noise_state = noise_state
+                    .wrapping_mul(1_664_525)
+                    .wrapping_add(1_013_904_223);
+                (noise_state >> 16) as f32 / 32_768.0 * 0.1 - 0.1
+            })
+            .collect();
+        let short_bursts: Vec<f32> = speech
+            .chunks_exact(16_000)
+            .flat_map(|second| [&second[..1_600], &[0.0; 14_400]].concat())
+            .collect();
+        let clips = [
+            ("speech", speech.clone()),
+            ("quiet speech", scaled(0.02)),
+            ("very quiet speech", scaled(0.001)),
+            (
+                "speech at the end",
+                [silence(8), speech[..32_000].to_vec()].concat(),
+            ),
+            ("short bursts", short_bursts),
+            ("noise", noise),
+            ("silence", silence(2)),
+            ("empty", Vec::new()),
+            ("shorter than a frame", speech[..FRAME_SAMPLES - 1].to_vec()),
+        ];
+
+        let model_path = staged_model_path().expect("staged model");
+        for (name, samples) in &clips {
+            let mut vad =
+                transcribe_rs::vad::SileroVad::new(&model_path, SPEECH_PROBABILITY_THRESHOLD)
+                    .expect("model");
+            let probabilities: Vec<f32> = samples
+                .chunks_exact(FRAME_SAMPLES)
+                .map(|frame| vad.speech_probability(frame).expect("inference"))
+                .collect();
+            assert_matches_full_scan(&probabilities);
+            for (gain, level) in [(store::DEFAULT_MIC_GAIN, 0), (store::MAX_MIC_GAIN, 4)] {
+                assert_eq!(
+                    analyze_speech_with_sensitivity(samples, gain, level)
+                        .expect("scan")
+                        .contains_speech,
+                    full_scan_verdict(&probabilities, gain, level),
+                    "{name} gain={gain} level={level}"
+                );
+            }
+            if *name == "speech" {
+                let (accepted, inferred) =
+                    scan_probabilities(&probabilities, store::DEFAULT_MIC_GAIN, 0);
+                assert!(accepted);
+                assert!(
+                    inferred * 4 < probabilities.len(),
+                    "inferred {inferred} frames"
+                );
+            }
+        }
     }
 }
