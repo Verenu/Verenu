@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { root, sourceIdentity, changedFiles, artifact } from './verification/identity.mjs';
 import { requirements, nativeRequirements, evaluate, incompleteUnlessFailed, nextSteps, observedRecords } from './verification/policy.mjs';
 import { beginShutdown, run } from './verification/process.mjs';
-import { matchesTaskSessionMode, matchesTaskSessionPartition, taskSessionArguments, taskSessionCoverage, taskSessionPartitions } from './verification/task-session-plan.mjs';
+import { matchesTaskSessionMode, matchesTaskSessionPartition, taskSessionArguments, taskSessionCoverage, taskSessionPartitions, taskSessionPlan } from './verification/task-session-plan.mjs';
 
 for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
   process.on(signal, () => { void beginShutdown(4000).finally(() => process.exit(code)); });
@@ -74,7 +74,7 @@ const commands = {
   rust: [['cargo', ['test', '--manifest-path', 'src-tauri/Cargo.toml']], ['cargo', ['clippy', '--manifest-path', 'src-tauri/Cargo.toml', '--features', 'dev-session,native-testing', '--', '-D', 'warnings']]],
   renderer: [[npm, ['test', '--', '--suite', 'ui,accessibility,state,performance', '--strict', '--json-report', path.join(directory, 'renderer.json')]]],
   session: taskSessionPartitions().map((partition, index) => [process.execPath, ['scripts/test-owned-session.mjs', ...taskSessionArguments(partition), '--report', path.join(directory, `session-${index}.json`)]]),
-  pipeline: taskSessionPartitions().map((partition, index) => [process.execPath, ['scripts/test-owned-session.mjs', '--live', ...taskSessionArguments(partition), '--report', path.join(directory, `pipeline-${index}.json`)]]),
+  pipeline: taskSessionPlan('pipeline', required).map((partition, index) => [process.execPath, ['scripts/test-owned-session.mjs', '--live', ...taskSessionArguments(partition), '--report', path.join(directory, `pipeline-${index}.json`)]]),
   native: [[npm, ['run', 'test:native:webview', '--', '--report', path.join(directory, 'native.json')]]],
   'native-integration': [[npm, ['run', 'test:native:fixtures', '--', '--report', path.join(directory, 'native-integration.json')]]],
   migration: [['cargo', ['test', '--manifest-path', 'src-tauri/Cargo.toml', 'data::db', '--lib']]],
@@ -101,7 +101,7 @@ if (!args.includes('--inspect-only')) {
           if (result.exitCode === 2 && detail.status === 'incomplete') status = 'incomplete';
           if (detail.identity?.fingerprint !== identity.fingerprint || detail.identity?.worktree !== identity.worktree) status = incompleteUnlessFailed(status);
           else if (detail.status !== 'verified') status = detail.status === 'failed' ? 'failed' : incompleteUnlessFailed(status);
-          if (['session', 'pipeline'].includes(category) && (!matchesTaskSessionPartition(detail.partition, taskSessionPartitions()[index]) || !matchesTaskSessionMode(detail, category))) status = incompleteUnlessFailed(status);
+          if (['session', 'pipeline'].includes(category) && (!matchesTaskSessionPartition(detail.partition, taskSessionPlan(category, required)[index]) || !matchesTaskSessionMode(detail, category))) status = incompleteUnlessFailed(status);
           if (detail.checks?.some((row) => row.status === 'failed')) status = 'failed';
         } catch { status = result.status === 'failed' ? 'failed' : 'incomplete'; }
       }
@@ -117,8 +117,9 @@ if (!args.includes('--inspect-only')) {
   }
 }
 for (const category of ['session', 'pipeline']) {
-  const matching = records.filter(record => record.category === category);
-  if (required.includes(category) && matching.length && !taskSessionCoverage(matching)) {
+  const found = records.filter(record => record.category === category);
+  // Evidence recorded by an earlier full pipeline run still counts.
+  if (required.includes(category) && found.length && !taskSessionCoverage(found, taskSessionPlan(category, required)) && !taskSessionCoverage(found)) {
     records.push({ category, status: 'incomplete', fingerprint: identity.fingerprint, worktree: identity.worktree, reason: 'Session partition coverage is missing or duplicated' });
   }
 }
