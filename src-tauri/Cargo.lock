@@ -7040,6 +7040,8 @@ dependencies = [
  "uuid",
  "verenu-echo-canceller",
  "verenu-log-templates",
+ "wayland-client",
+ "wayland-protocols",
  "webkit2gtk",
  "whisper-rs",
  "windows 0.61.3",

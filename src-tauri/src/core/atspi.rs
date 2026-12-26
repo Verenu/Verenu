@@ -6,8 +6,12 @@ use std::time::Duration;
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
+pub mod caret;
+
 const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT_PATH: &str = "/org/a11y/atspi/accessible/root";
+/// Rare and cheap: apps check it only when a window becomes active.
+const KEEPALIVE_EVENT: &str = "window:activate";
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const TEXT: &str = "org.a11y.atspi.Text";
 const COLLECTION: &str = "org.a11y.atspi.Collection";
@@ -40,12 +44,9 @@ struct ObjRef {
 #[derive(Clone, Debug)]
 pub struct FocusedText {
     pub text: String,
-    pub caret: usize,
-    pub selection: Option<(usize, usize)>,
     pub starts_at_field_start: bool,
     pub ends_at_field_end: bool,
     pub field_empty: bool,
-    pub control_type: String,
     pub pid: u32,
     pub identity: String,
 }
@@ -61,11 +62,17 @@ static ENABLED_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// Ask toolkits to expose their accessibility trees. Chromium, Electron and Qt
 /// read this flag when they start, so already-running apps pick it up after a
 /// restart. This is the same switch screen readers flip.
+///
+/// The accessibility bus turns the flag off again when its last event listener
+/// leaves, and apps started after that stay unreadable. Verenu's shared bus
+/// connection therefore registers as a listener for as long as it runs. It
+/// subscribes to no signals, so nothing is delivered to it.
 pub fn ensure_accessibility_enabled() {
     if ENABLED_REQUESTED.swap(true, Ordering::SeqCst) {
         return;
     }
     std::thread::spawn(|| {
+        let _ = with_connection(|_| Some(()));
         let result = Connection::session().and_then(|session| {
             session.call_method(
                 Some("org.a11y.Bus"),
@@ -99,9 +106,19 @@ fn connect() -> zbus::Result<Connection> {
         &(),
     )?;
     let address: String = reply.body().deserialize()?;
-    zbus::blocking::connection::Builder::address(address.as_str())?
+    let conn = zbus::blocking::connection::Builder::address(address.as_str())?
         .method_timeout(METHOD_TIMEOUT)
-        .build()
+        .build()?;
+    if let Err(err) = conn.call_method(
+        Some(REGISTRY),
+        "/org/a11y/atspi/registry",
+        Some(REGISTRY),
+        "RegisterEvent",
+        &(KEEPALIVE_EVENT, Vec::<String>::new(), ""),
+    ) {
+        log::debug!("atspi: could not register as a listener: {err}");
+    }
+    Ok(conn)
 }
 
 /// zbus is built with its tokio backend, so its blocking API calls
@@ -244,12 +261,12 @@ fn focused_via_walk(conn: &Connection, app: &ObjRef) -> Option<ObjRef> {
     {
         frames = vec![active];
     }
-    let mut stack: Vec<ObjRef> = frames.into_iter().rev().collect();
+    let mut stack: Vec<(ObjRef, bool)> = frames.into_iter().rev().map(|frame| (frame, false)).collect();
     let mut visited = 0;
     // Chromium also marks the focused web document as FOCUSED; keep looking
     // below it for the editable control and only fall back to it.
     let mut focused_container = None;
-    while let Some(obj) = stack.pop() {
+    while let Some((obj, embedded_root)) = stack.pop() {
         visited += 1;
         if visited > WALK_BUDGET {
             break;
@@ -261,10 +278,19 @@ fn focused_via_walk(conn: &Connection, app: &ObjRef) -> Option<ObjRef> {
             }
             focused_container.get_or_insert_with(|| obj.clone());
         }
-        if !has(s, STATE_SHOWING) || has(s, STATE_MANAGES_DESCENDANTS) {
+        if has(s, STATE_MANAGES_DESCENDANTS) {
             continue;
         }
-        stack.extend(children(conn, &obj).into_iter().rev());
+        let mut next = children(conn, &obj);
+        if !has(s, STATE_SHOWING) && !embedded_root {
+            // WebKitGTK marks neither the node that embeds its web process nor
+            // the root of that process as showing.
+            next.retain(|child| child.bus != obj.bus);
+        }
+        stack.extend(next.into_iter().rev().map(|child| {
+            let embedded = child.bus != obj.bus;
+            (child, embedded)
+        }));
     }
     focused_container
 }
@@ -295,10 +321,6 @@ fn focused_object(conn: &Connection, pid: u32) -> Option<ObjRef> {
         }
     }
     None
-}
-
-fn char_slice(text: &str, start: usize, end: usize) -> String {
-    text.chars().skip(start).take(end.saturating_sub(start)).collect()
 }
 
 fn read_text(conn: &Connection, obj: &ObjRef, pid: u32, radius: i32) -> FocusProbe {
@@ -334,12 +356,9 @@ fn read_text_at_depth(conn: &Connection, obj: &ObjRef, pid: u32, radius: i32, de
     if count <= 0 {
         return FocusProbe::Text(FocusedText {
             text: String::new(),
-            caret: 0,
-            selection: None,
             starts_at_field_start: true,
             ends_at_field_end: true,
             field_empty: true,
-            control_type,
             pid,
             identity,
         });
@@ -386,16 +405,11 @@ fn read_text_at_depth(conn: &Connection, obj: &ObjRef, pid: u32, radius: i32, de
         }
         return FocusProbe::Unavailable;
     }
-    let len = text.chars().count();
-    let local = |offset: i32| ((offset - start).max(0) as usize).min(len);
     FocusProbe::Text(FocusedText {
-        caret: local(caret),
-        selection: selection.map(|(a, b)| (local(a), local(b))),
         starts_at_field_start: start == 0,
         ends_at_field_end: end == count,
         field_empty: false,
         text,
-        control_type,
         pid,
         identity,
     })
@@ -573,35 +587,9 @@ pub fn read_active(radius: i32) -> FocusProbe {
     }
 }
 
-impl FocusedText {
-    pub fn left_of_caret(&self) -> String {
-        let edge = self.selection.map(|(a, _)| a).unwrap_or(self.caret);
-        char_slice(&self.text, 0, edge)
-    }
-
-    pub fn right_of_caret(&self) -> String {
-        let edge = self.selection.map(|(_, b)| b).unwrap_or(self.caret);
-        char_slice(&self.text, edge, usize::MAX)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sample(text: &str, caret: usize, selection: Option<(usize, usize)>) -> FocusedText {
-        FocusedText {
-            text: text.to_string(),
-            caret,
-            selection,
-            starts_at_field_start: true,
-            ends_at_field_end: true,
-            field_empty: text.is_empty(),
-            control_type: "entry".into(),
-            pid: 1,
-            identity: String::new(),
-        }
-    }
 
     #[test]
     fn calls_from_a_tokio_runtime_do_not_panic() {
@@ -614,20 +602,6 @@ mod tests {
             .await
             .expect("AT-SPI call must not panic on a runtime worker");
         });
-    }
-
-    #[test]
-    fn caret_splits_on_character_offsets() {
-        let focused = sample("héllo wörld", 6, None);
-        assert_eq!(focused.left_of_caret(), "héllo ");
-        assert_eq!(focused.right_of_caret(), "wörld");
-    }
-
-    #[test]
-    fn selection_edges_exclude_selected_text() {
-        let focused = sample("one two three", 3, Some((4, 7)));
-        assert_eq!(focused.left_of_caret(), "one ");
-        assert_eq!(focused.right_of_caret(), " three");
     }
 
     fn wait_for_fixture<T>(timeout: Duration, mut discover: impl FnMut(std::time::Instant) -> Option<T>) -> Option<T> {
@@ -768,18 +742,16 @@ mod tests {
             }).unwrap();
             let probe = crate::core::context_probe::read_linux_injection_context_probe(pid);
             assert!(probe.left_reliable && probe.right_reliable);
-            let adjusted = crate::core::text_context::decide_insertion(payload,
-                crate::core::text_context::CaretTextContext {
-                    left: &probe.context_tail,
-                    right: &probe.context_head,
-                    left_reliable: probe.left_reliable,
-                    right_reliable: probe.right_reliable,
-                    language: "en",
-                    casing_enabled: true,
-                    preserve_sentence_case: false,
-                    protected_initial_case: false,
-                });
-            assert_eq!(adjusted.text, expected);
+            let options = crate::core::insertion::Options {
+                contextual_caps: true,
+                auto_spacing: true,
+                very_casual: false,
+                language: "en",
+                protected_initial_case: false,
+            };
+            let place = crate::core::insertion::Place::new("fixture", "", 0);
+            let adjusted = crate::core::insertion::plan_once(payload, &options, &place, &probe);
+            assert_eq!(adjusted, expected);
             println!("VERENU_FORMAT_CASE_PASSED:{}", index + 1);
         }
     }

@@ -431,6 +431,13 @@ pub fn start_recording_session_ex_with_context(
         };
 
     let target = lock_state(state).map(|st| st.target.clone()).unwrap_or_default();
+    // Apps that build their accessibility tree on demand get the length of the recording to do it.
+    #[cfg(target_os = "linux")]
+    if let Some(window) = &target.linux {
+        crate::core::atspi::caret::prewarm(window.pid);
+    }
+    #[cfg(target_os = "macos")]
+    crate::core::context_probe::prewarm((target.id & 0xFFFF_FFFF) as i32);
     let captured_context = captured_context.or_else(|| {
         lock_state(state)
             .ok()

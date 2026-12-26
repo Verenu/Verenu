@@ -1,6 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-const VK_BACK: u32 = 0x08;
 const VK_ESCAPE: u32 = 0x1B;
 const VK_SPACE: u32 = 0x20;
 const VK_SHIFT: u32 = 0x10;
@@ -19,13 +18,11 @@ static MODIFIER_VKS: &[u32] = &[
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, GetKeyboardLayout, MapVirtualKeyExW, RegisterHotKey,
-    ToUnicodeEx, UnregisterHotKey, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC, MOD_ALT, MOD_CONTROL,
-    MOD_SHIFT, MOD_WIN,
+    GetAsyncKeyState, GetKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT,
+    MOD_CONTROL, MOD_SHIFT, MOD_WIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
-    SetWindowsHookExW, TranslateMessage, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
+    CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
     WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
@@ -52,100 +49,6 @@ fn vk_matches(vk: u32, key: u32) -> bool {
 
 fn is_hotkey_modifier_vk(vk: u32) -> bool {
     matches!(vk, 0xA0..=0xA5 | 0x5B | 0x5C)
-}
-
-fn is_cursor_movement_key(vk: u32) -> bool {
-    matches!(
-        vk,
-        0x21..=0x28 |
-        0x2D |
-        0x2E
-    )
-}
-
-#[inline]
-fn map_vk_to_scan_code(vk: u32, layout: windows::Win32::UI::Input::KeyboardAndMouse::HKL) -> u32 {
-    unsafe { MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, Some(layout)) }
-}
-
-#[inline]
-fn to_unicode_layout(
-    vk: u32,
-    scan: u32,
-    state: &[u8; 256],
-    buff: &mut [u16],
-    layout: windows::Win32::UI::Input::KeyboardAndMouse::HKL,
-) -> i32 {
-    unsafe { ToUnicodeEx(vk, scan, state, buff, 0, Some(layout)) }
-}
-
-fn vk_to_char(vk: u32) -> Option<char> {
-    if vk == VK_RETURN {
-        return Some('\n');
-    }
-    if vk == 0x20 {
-        return Some(' ');
-    }
-
-    unsafe {
-        let mut state = [0u8; 256];
-        if GetAsyncKeyState(0xA0) < 0 {
-            state[0xA0] |= 0x80;
-            state[0x10] |= 0x80;
-        }
-        if GetAsyncKeyState(0xA1) < 0 {
-            state[0xA1] |= 0x80;
-            state[0x10] |= 0x80;
-        }
-        if GetAsyncKeyState(0xA2) < 0 {
-            state[0xA2] |= 0x80;
-            state[0x11] |= 0x80;
-        }
-        if GetAsyncKeyState(0xA3) < 0 {
-            state[0xA3] |= 0x80;
-            state[0x11] |= 0x80;
-        }
-        if GetAsyncKeyState(0xA4) < 0 {
-            state[0xA4] |= 0x80;
-            state[0x12] |= 0x80;
-        }
-        if GetAsyncKeyState(0xA5) < 0 {
-            state[0xA5] |= 0x80;
-            state[0x12] |= 0x80;
-        }
-        if (GetKeyState(0x14) & 0x0001) != 0 {
-            state[0x14] |= 0x01;
-        }
-
-        let foreground = GetForegroundWindow();
-        let thread_id = GetWindowThreadProcessId(foreground, None);
-        let layout = GetKeyboardLayout(thread_id);
-        let scan = map_vk_to_scan_code(vk, layout);
-        if scan == 0 {
-            return None;
-        }
-
-        let mut buff = [0u16; 8];
-        let rc = to_unicode_layout(vk, scan, &state, &mut buff, layout);
-        if rc < 0 {
-            let neutral_vk = 0x20u32;
-            let neutral_scan = map_vk_to_scan_code(neutral_vk, layout);
-            for _ in 0..4 {
-                if to_unicode_layout(neutral_vk, neutral_scan, &state, &mut buff, layout) >= 0 {
-                    break;
-                }
-            }
-            return None;
-        }
-        if rc == 0 {
-            return None;
-        }
-
-        let s = String::from_utf16_lossy(&buff[..rc as usize]);
-        s.chars()
-            .next()
-            .map(|ch| ch.to_lowercase().next().unwrap_or(ch))
-    }
 }
 
 pub fn is_hotkey_available(keys: &[String]) -> Result<bool, String> {
@@ -598,30 +501,6 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             }
             if is_up && SUB_APP_KEY_DOWN.swap(false, Ordering::SeqCst) && chord {
                 return LRESULT(1);
-            }
-        }
-
-        if !is_injected && is_down && !MODIFIER_VKS.contains(&vk) {
-            if vk == VK_BACK {
-                if unsafe { modifier_held(VK_CTRL) || modifier_held(VK_ALT) } {
-                    crate::core::injection::reset_injection_history();
-                } else {
-                    let hwnd = unsafe { GetForegroundWindow().0 as usize };
-                    crate::core::injection::backspace_injection_history(hwnd);
-                }
-            } else if (vk == VK_RETURN
-                && !unsafe {
-                    modifier_held(VK_SHIFT) || modifier_held(VK_CTRL) || modifier_held(VK_ALT)
-                })
-                || is_cursor_movement_key(vk)
-                || unsafe { modifier_held(VK_CTRL) || modifier_held(VK_ALT) }
-            {
-                crate::core::injection::reset_injection_history();
-            } else if let Some(ch) = vk_to_char(vk) {
-                let hwnd = unsafe { GetForegroundWindow().0 as usize };
-                crate::core::injection::append_or_reset_injection_history(hwnd, ch);
-            } else {
-                crate::core::injection::reset_injection_history();
             }
         }
     }

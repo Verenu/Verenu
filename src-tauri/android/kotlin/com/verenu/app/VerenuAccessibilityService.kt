@@ -1607,22 +1607,29 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         if (node.isPassword) return Pair("blocked_password", false)
         if (budget.expired) return Pair("clipboard_fallback", false)
         val actions = node.actionList.map { it.id }
-        val showingHint = Build.VERSION.SDK_INT >= 26 && node.isShowingHintText
-        val readable = node.text != null || showingHint
-        val before = if (showingHint) "" else node.text?.toString() ?: ""
-        val selKnown = showingHint || node.textSelectionStart >= 0
-        val selStart = if (showingHint) 0 else node.textSelectionStart.takeIf { it >= 0 } ?: before.length
-        val selEnd = if (showingHint) 0 else node.textSelectionEnd.takeIf { it >= 0 } ?: selStart
-        val from = minOf(selStart, selEnd).coerceIn(0, before.length)
-        val to = maxOf(selStart, selEnd).coerceIn(0, before.length)
-
-        val reliable = readable && selKnown
+        // The node may be older than the last edit.
+        node.refresh()
+        val field = VerenuFieldText(
+            text = node.text?.toString(),
+            hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString() else null,
+            showingHint = Build.VERSION.SDK_INT >= 26 && node.isShowingHintText,
+            selectionStart = node.textSelectionStart,
+            selectionEnd = node.textSelectionEnd,
+        )
+        val rewrite = field.canRewrite && actions.contains(AccessibilityNodeInfo.ACTION_SET_TEXT)
+        val before = field.before
+        val from = field.from
+        val to = field.to
+        val known = field.edgesKnown(rewrite)
         val text = bridge.formatInsertion(
             seq,
-            before.substring(0, from).takeLast(CONTEXT_CHARS),
-            before.substring(to).take(CONTEXT_CHARS),
-            reliable,
-            reliable,
+            VerenuBridge.CaretText(
+                left = field.left(CONTEXT_CHARS),
+                right = field.right(CONTEXT_CHARS),
+                selected = field.selected(CONTEXT_CHARS),
+                leftReliable = known,
+                rightReliable = known,
+            ),
             timeoutMs = budget.remainingMs.coerceAtMost(500L).toInt(),
         ) ?: dictated
 
@@ -1634,8 +1641,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         // a partial insertion that the user might then paste again.
         if (!edit.fits(node.maxTextLength, node.viewIdResourceName)) return Pair("blocked_length", false)
         val merged = edit.text
-        if (!actions.contains(AccessibilityNodeInfo.ACTION_SET_TEXT)) {
-            return Pair("clipboard_fallback", pasteAtCaret(node, budget, text, before, merged))
+        if (!rewrite) {
+            return Pair("clipboard_fallback", pasteAtCaret(node, budget, text, before, merged, canConfirm = field.canRewrite))
         }
         val set = node.performAction(
             AccessibilityNodeInfo.ACTION_SET_TEXT,
@@ -1688,14 +1695,16 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         text: String,
         before: String,
         expected: String,
+        canConfirm: Boolean = true,
     ): Boolean {
         return try {
             if (budget.expired) return false
             val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("Verenu dictation", text))
             val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-            val landed = pasted && confirmInsertion(node, budget, before, expected) ==
-                VerenuInsertionBudget.Confirmation.LANDED
+            // A field that hides its text can only report that the paste was accepted.
+            val landed = pasted && (!canConfirm || confirmInsertion(node, budget, before, expected) ==
+                VerenuInsertionBudget.Confirmation.LANDED)
             if (landed) clipboard.clearPrimaryClip()
             landed
         } catch (e: Exception) {

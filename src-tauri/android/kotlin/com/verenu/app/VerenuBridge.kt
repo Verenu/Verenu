@@ -252,22 +252,25 @@ class VerenuBridge(appContext: Context) {
                 .put("copied", copied),
         )
 
-    fun formatInsertion(
-        seq: Long,
-        left: String,
-        right: String,
-        leftReliable: Boolean,
-        rightReliable: Boolean,
-        timeoutMs: Int = 500,
-    ): String? =
+    /** Text around the caret. It is only used to format the pending insertion and is never stored. */
+    class CaretText(
+        val left: String,
+        val right: String,
+        val selected: String,
+        val leftReliable: Boolean,
+        val rightReliable: Boolean,
+    )
+
+    fun formatInsertion(seq: Long, caret: CaretText, timeoutMs: Int = 500): String? =
         request(
             "POST", "/v1/insertion/format",
             JSONObject()
                 .put("seq", seq)
-                .put("left", left)
-                .put("right", right)
-                .put("leftReliable", leftReliable)
-                .put("rightReliable", rightReliable),
+                .put("left", caret.left)
+                .put("right", caret.right)
+                .put("selected", caret.selected)
+                .put("leftReliable", caret.leftReliable)
+                .put("rightReliable", caret.rightReliable),
             timeoutMs = timeoutMs.coerceIn(1, 500),
         )?.optString("text", "")?.takeIf { it.isNotEmpty() }
 

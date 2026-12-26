@@ -101,6 +101,15 @@ switch, also off by default, keeps a WAV copy of the audio.
   the providers you name, only when you add `--send`. See
   [Cleanup prompt benchmark](PROMPT_BENCHMARK.md).
 
+### Text around the cursor
+
+To choose spaces and capitals, Verenu reads the text next to the cursor right
+before it pastes, and drops it afterwards. It keeps up to 200 bytes of what it
+inserted last in each of up to eight windows, in memory only and for at most two
+hours, for apps that hide their text. After a paste it also asks the system
+whether the keyboard or mouse was used, not which keys. None of this is logged,
+stored, or sent. Nothing from a password field is kept.
+
 ### Logs
 
 - Recent logs stay local unless you explicitly export them.
