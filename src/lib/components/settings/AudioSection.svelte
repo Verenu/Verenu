@@ -231,6 +231,7 @@
       muteAudio = mute ?? false;
       exclusiveMic = exclusive ?? false;
       pauseMediaDuringDictation = pauseMedia ?? false;
+      savedSound = null;
       microphone = device ?? '';
       soundEffectsVolume = savedVolume !== null && savedVolume !== undefined
         ? Math.max(0, Math.min(100, savedVolume))
@@ -261,7 +262,6 @@
   let duckUpCurveError = $state(false);
   let duckSettingError = $state(false);
   let exclusiveMicError = $state(false);
-  let pauseMediaError = $state(false);
 
   const handleNoiseReduction = booleanSettingHandler('noise_reduction', value => noiseReduction = value, () => noiseReductionError = true);
   const handleEchoCancellation = booleanSettingHandler('echo_cancellation', value => echoCancellation = value, () => echoCancellationError = true);
@@ -270,9 +270,9 @@
     try { echoProblem = await invoke<string | null>('get_echo_cancellation_problem'); }
     catch (err) { console.error('AudioSection: get_echo_cancellation_problem failed:', err); }
   }
-  async function saveDuckSetting(key: 'duck_target' | 'duck_fade_down_ms' | 'duck_fade_up_ms', value: number) {
-    try { await saveSetting(key, value); if (key === 'duck_target') { muteAudio = false; savedDuckTarget = value; if (value > 0 && value < 100) lastLowered = value; } duckSettingError = false; }
-    catch (err) { if (key === 'duck_target') duckTarget = savedDuckTarget; duckSettingError = true; console.error(`Saving ${key} failed:`, err); }
+  async function saveFade(key: 'duck_fade_down_ms' | 'duck_fade_up_ms', value: number) {
+    try { await saveSetting(key, value); duckSettingError = false; }
+    catch (err) { duckSettingError = true; console.error(`Saving ${key} failed:`, err); }
   }
   async function setDuckCurve(smooth: boolean) {
     try {
@@ -284,7 +284,6 @@
     }
   }
   const handleExclusiveMic = booleanSettingHandler('exclusive_mic', value => exclusiveMic = value, () => exclusiveMicError = true);
-  const handlePauseMedia = booleanSettingHandler('pause_media_during_dictation', value => pauseMediaDuringDictation = value, () => pauseMediaError = true);
 
   async function saveMicrophone(device: string) {
     const previous = microphone;
@@ -305,31 +304,44 @@
 
   const pauseHelp = `Any app that answers ${isWindows ? 'the Windows media controls' : 'Linux media controls (MPRIS)'}, such as most browsers and music players.`;
 
-  async function chooseOtherSound(choice: OtherSound) {
-    const previous = { muteAudio, savedDuckTarget, pauses: pauseMediaDuringDictation };
+  /** What is really saved. Clicks can come faster than saving, so writes take turns and each one saves the newest choice. */
+  let savedSound: { volume: number; pauses: boolean } | null = null;
+  let soundSaves = Promise.resolve();
+
+  function chooseOtherSound(choice: OtherSound) {
     const next = otherSoundSettings(choice, { volume: soundVolume, pauses: pauseMediaDuringDictation }, lastLowered);
+    setOtherSound({ volume: next.volume, pauses: soundSupport.canPause ? next.pauses : pauseMediaDuringDictation });
+  }
+
+  function showOtherSound({ volume, pauses }: { volume: number; pauses: boolean }) {
+    muteAudio = volume === 0;
+    if (isLinuxDesktop) savedDuckTarget = duckTarget = volume;
+    if (volume > 0 && volume < 100) lastLowered = volume;
+    pauseMediaDuringDictation = pauses;
+  }
+
+  function setOtherSound(next: { volume: number; pauses: boolean }) {
+    savedSound ??= { volume: soundVolume, pauses: pauseMediaDuringDictation };
     duckSettingError = false;
-    muteAudio = next.volume === 0;
-    if (isLinuxDesktop) savedDuckTarget = duckTarget = next.volume;
-    if (soundSupport.canPause) pauseMediaDuringDictation = next.pauses;
-    try {
-      if (isLinuxDesktop) { if (next.volume !== previous.savedDuckTarget) await saveSetting('duck_target', next.volume); }
-      else if (muteAudio !== previous.muteAudio) await saveSetting('mute_audio', muteAudio);
-    } catch (err) {
-      muteAudio = previous.muteAudio;
-      savedDuckTarget = duckTarget = previous.savedDuckTarget;
-      pauseMediaDuringDictation = previous.pauses;
-      duckSettingError = true;
-      console.error('Saving the sound choice failed:', err);
-      return;
-    }
-    if (!soundSupport.canPause || next.pauses === previous.pauses) return;
-    try { await saveSetting('pause_media_during_dictation', next.pauses); }
-    catch (err) {
-      pauseMediaDuringDictation = previous.pauses;
-      duckSettingError = true;
-      console.error('Saving pause_media_during_dictation failed:', err);
-    }
+    showOtherSound(next);
+    soundSaves = soundSaves.then(async () => {
+      const wanted = { volume: soundVolume, pauses: pauseMediaDuringDictation };
+      try {
+        if (wanted.volume !== savedSound!.volume) {
+          if (isLinuxDesktop) await saveSetting('duck_target', wanted.volume);
+          else await saveSetting('mute_audio', wanted.volume === 0);
+          savedSound!.volume = wanted.volume;
+        }
+        if (wanted.pauses !== savedSound!.pauses) {
+          await saveSetting('pause_media_during_dictation', wanted.pauses);
+          savedSound!.pauses = wanted.pauses;
+        }
+      } catch (err) {
+        showOtherSound(savedSound!);
+        duckSettingError = true;
+        console.error('Saving the sound choice failed:', err);
+      }
+    });
   }
 
   async function saveSoundEffectsVolume() {
@@ -428,15 +440,15 @@
   <div>
     <div class="label">Music and other sound</div>
   </div>
-  <Segmented value={soundChoice} options={otherSoundOptions(soundSupport)} label="Other sound while dictating" onchange={choice => void chooseOtherSound(choice)} />
+  <Segmented value={soundChoice} options={otherSoundOptions(soundSupport)} label="Other sound while dictating" onchange={chooseOtherSound} />
   {#if duckSettingError}<div class="span-row"><Callout severity="error" compact>Could not save this. Try again.</Callout></div>{/if}
   {#if soundChoice === 'lower'}
     <div class="span-row lowered" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
-      <SettingSlider bind:value={duckTarget} label="Turn down to" ariaLabel="Volume of audio while dictating" min={1} max={99} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={() => saveDuckSetting('duck_target', duckTarget)} />
+      <SettingSlider bind:value={duckTarget} label="Turn down to" ariaLabel="Volume of audio while dictating" min={1} max={99} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={() => setOtherSound({ volume: duckTarget, pauses: pauseMediaDuringDictation })} />
       <Disclosure label="Fade timing" id="volume-fades-details" bind:open={fadesOpen}>
         <div class="fade-rows">
-          <SettingSlider bind:value={duckFadeDown} label="Fade down duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveDuckSetting('duck_fade_down_ms', duckFadeDown)} />
-          <SettingSlider bind:value={duckFadeUp} label="Fade up duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveDuckSetting('duck_fade_up_ms', duckFadeUp)} />
+          <SettingSlider bind:value={duckFadeDown} label="Fade down duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveFade('duck_fade_down_ms', duckFadeDown)} />
+          <SettingSlider bind:value={duckFadeUp} label="Fade up duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveFade('duck_fade_up_ms', duckFadeUp)} />
           <div class="fade-toggle"><div class="label">Smooth fade up</div><Toggle checked={duckUpSmooth} onchange={setDuckCurve} label="Smooth fade up" bind:error={duckUpCurveError} /></div>
         </div>
       </Disclosure>
@@ -449,7 +461,7 @@
     <div>
       <div class="label">Also pause music and videos <InfoTip text={pauseHelp} label="About Also pause music and videos" /></div>
     </div>
-    <Toggle checked={pauseMediaDuringDictation} onchange={handlePauseMedia} label="Also pause music and videos" bind:error={pauseMediaError} />
+    <Toggle checked={pauseMediaDuringDictation} onchange={pauses => setOtherSound({ volume: soundVolume, pauses })} label="Also pause music and videos" />
   </div>
 {/if}
 

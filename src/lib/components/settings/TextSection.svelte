@@ -162,7 +162,8 @@
   let capsLockUppercase = $state(false);
   let voiceCommands = $state(false);
   let autoLearn = $state(false);
-  let wordsLearned = $state(0);
+  let learned = $state({ promotions: 0, low_confidence_rejections: 0, anchor_misses: 0 });
+  const skipped = $derived(learned.low_confidence_rejections + learned.anchor_misses);
 
   let cleanupError = $state(false);
   let contextualFormattingError = $state(false);
@@ -188,7 +189,7 @@
       console.error('TextSection load failed:', err);
     }
     try {
-      wordsLearned = (await invoke<{ promotions: number } | null>('get_auto_learn_status_summary'))?.promotions ?? 0;
+      learned = (await invoke<typeof learned | null>('get_auto_learn_status_summary')) ?? learned;
     } catch (err) {
       console.error('TextSection auto-learn status failed:', err);
     }
@@ -356,7 +357,9 @@
 <div class="setting-row" data-setting-target="text-learning">
   <div>
     <div class="label">Auto-learn corrections</div>
-    {#if wordsLearned > 0}<div class="desc" data-setting-target="text-learning-activity">{wordsLearned.toLocaleString()} {wordsLearned === 1 ? 'word' : 'words'} learned so far</div>{/if}
+    {#if learned.promotions + skipped > 0}
+      <div class="desc" data-setting-target="text-learning-activity">{learned.promotions.toLocaleString()} {learned.promotions === 1 ? 'word' : 'words'} learned{#if skipped}, {skipped.toLocaleString()} skipped <InfoTip text={`${learned.low_confidence_rejections.toLocaleString()} because Verenu was not sure it was a correction. ${learned.anchor_misses.toLocaleString()} because the corrected text could not be found again.`} label="About skipped corrections" />{/if}</div>
+    {/if}
   </div>
   <Toggle checked={autoLearn} onchange={handleAutoLearn} label="Auto-learn corrections" bind:error={autoLearnError} />
 </div>

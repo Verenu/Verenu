@@ -44,7 +44,7 @@
   import { BUILTIN_PROVIDERS, type BuiltinProvider } from './builtinProviders';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import DictationProblems from './DictationProblems.svelte';
-  import { dictationRoute, runsHere, THIS_DEVICE, type SharedSpeech } from './dictationRoute';
+  import { alsoHeardBy, dictationRoute, runsHere, THIS_DEVICE, type SharedSpeech } from './dictationRoute';
   import LocalSizes from './LocalSizes.svelte';
   import ProviderDrawer from './ProviderDrawer.svelte';
   import { formatModelSize, PROVIDER_FACTS, PROVIDER_ORDER } from './providerFacts';
@@ -125,13 +125,16 @@
   let transcriptionLanguage = $state('en');
   let performance = $state<ModelPerformance[]>([]);
   let testingLocal = $state(false);
-  let localTestResult = $state('');
+  let localTest = $state<{ id: string; text: string } | null>(null);
 
   /** Adds an on-device pair to the end of both chains, so dictation keeps working without internet. */
   function useOfflineFallback(preset: Preset) {
-    const target = preset.target;
-    if (!target) return;
-    applyPreset({ ...preset, id: `fallback-${preset.id}`, offline: false, target: {
+    if (preset.target) applyPreset({ ...preset, id: `fallback-${preset.id}`, offline: false, target: withOfflineBackup(preset.target) });
+  }
+
+  /** What is chosen now, plus the on-device pair. Worked out again after a download, so choices made meanwhile stay. */
+  function withOfflineBackup(target: PresetTarget): PresetTarget {
+    return {
       ...target,
       transcriptionDefaultModel,
       cleanupEnabled,
@@ -139,22 +142,23 @@
       dualTranscription: dualTranscriptionEnabled,
       transcriptionFallbacks: [...transcriptionFallbackModels.filter(id => !id.startsWith('local/')), target.transcriptionDefaultModel, ...target.transcriptionFallbacks],
       cleanupFallbacks: [...cleanupFallbackModels.filter(id => !id.startsWith('local/')), ...(target.cleanupDefaultModel && cleanupDefaultModel !== target.cleanupDefaultModel ? [target.cleanupDefaultModel] : [])],
-    } });
+    };
   }
 
   async function testLocalSpeed(preset: Preset) {
     if (!preset.target || testingLocal) return;
     testingLocal = true;
-    localTestResult = '';
+    localTest = { id: preset.id, text: 'Testing…' };
     try {
       const result = await invoke<{ initial_ms: number; warm_ms: number; cleanup_ms: number | null; initially_loaded: boolean }>('benchmark_local_models', {
         speechModel: preset.target.transcriptionDefaultModel.slice('local/'.length),
         cleanupModel: preset.target.cleanupDefaultModel?.slice('local/'.length) ?? null,
       });
-      localTestResult = `${result.initially_loaded ? 'First run' : 'Load and first run'}: ${(result.initial_ms / 1000).toFixed(1)}s. Warm speech: ${(result.warm_ms / 1000).toFixed(1)}s.${result.cleanup_ms === null ? '' : ` Warm cleanup: ${(result.cleanup_ms / 1000).toFixed(1)}s.`} Uses bundled English sample audio; this measures speed, not accuracy.`;
+      const text = `${result.initially_loaded ? 'First run' : 'Load and first run'}: ${(result.initial_ms / 1000).toFixed(1)}s. Warm speech: ${(result.warm_ms / 1000).toFixed(1)}s.${result.cleanup_ms === null ? '' : ` Warm cleanup: ${(result.cleanup_ms / 1000).toFixed(1)}s.`} Uses bundled English sample audio; this measures speed, not accuracy.`;
+      localTest = { id: preset.id, text };
       performance = await invoke<ModelPerformance[]>('get_model_performance');
     } catch {
-      localTestResult = 'The local test could not finish. Check that the models and cleanup engine are installed and no dictation is running.';
+      localTest = { id: preset.id, text: 'The local test could not finish. Check that the models and cleanup engine are installed and no dictation is running.' };
     } finally { testingLocal = false; }
   }
 
@@ -255,8 +259,9 @@
     pendingPresetRequestsSettled = 0;
   }
 
-  function activatePreset(target: PresetTarget, presetId: string) {
+  function activatePreset(preset: PresetTarget, presetId: string) {
     if (modelConflict) return;
+    const target = presetId.startsWith('fallback-') ? withOfflineBackup(preset) : preset;
     // A download can take a while, so the message and its Undo appear when the switch really happens.
     if (presetId.startsWith('local-')) rememberSelection(`Dictation now runs on ${THIS_DEVICE}.`);
     if (!presetId.startsWith('fallback-')) {
@@ -501,6 +506,24 @@
     }
   }
 
+  function modelState() {
+    return structuredClone($state.snapshot({
+      transcriptionModelsByProvider, cleanupModelsByProvider, transcriptionDefaultModel, cleanupDefaultModel,
+      transcriptionFallbackModels, cleanupFallbackModels, dualTranscriptionEnabled, modelSelectionMode, cleanupEnabled,
+    }));
+  }
+  /** The choice that is really saved, to go back to when saving a new one fails. */
+  let savedState: ReturnType<typeof modelState> | null = null;
+  let persistVersion = 0;
+
+  function restoreSavedState() {
+    if (!savedState) return;
+    ({ transcriptionModelsByProvider, cleanupModelsByProvider, transcriptionDefaultModel, cleanupDefaultModel,
+      transcriptionFallbackModels, cleanupFallbackModels, dualTranscriptionEnabled, modelSelectionMode, cleanupEnabled } = structuredClone(savedState));
+    undo = null;
+    pageError = 'Could not save this choice. Try again.';
+  }
+
   let persistChain: Promise<void> = Promise.resolve();
   const modelKeys = [
     'transcription_models_by_provider', 'cleanup_models_by_provider',
@@ -542,6 +565,9 @@
       cleanup_provider: cleanupProvider,
       cleanup_enabled: cleanupEnabled,
     }));
+    const state = modelState();
+    const saveVersion = ++persistVersion;
+    pageError = '';
     const writeSnapshot = async () => {
       if (!modelBaseline || modelConflict) throw new Error('Reload model settings before saving.');
       const version = agentChangeVersion;
@@ -549,12 +575,15 @@
       try {
         await invoke('save_model_settings_if_unchanged', { expected: modelBaseline, values: snapshot });
         modelBaseline = snapshot;
+        savedState = state;
         window.dispatchEvent(new Event('verenu:models-changed'));
         if (version === agentChangeVersion && cleanupVersion === appStore.cleanupChangeVersion) appStore.cleanupEnabled = snapshot.cleanup_enabled;
         void refreshTranscriptionModel();
         window.dispatchEvent(new Event('verenu:setting-saved'));
       } catch (error) {
         if (String(error).includes('changed while you were editing')) modelConflict = true;
+        // A newer choice is still on its way and includes this one.
+        else if (saveVersion === persistVersion) restoreSavedState();
         throw error;
       }
     };
@@ -656,6 +685,7 @@
       || !splitModelId(all.cleanup_default_model);
 
     ensureDefaultAndFallbacks();
+    savedState = modelState();
 
     const changed =
       needsMigration
@@ -677,28 +707,8 @@
       refreshLocalLlmState(),
     ]);
 
-    if (!readOnly) validateLocalSelectionsAfterLoad();
     await refreshTranscriptionModel();
     if (version === agentChangeVersion) modelConflict = false;
-  }
-
-  function validateLocalSelectionsAfterLoad() {
-    for (const type of ['transcription', 'cleanup'] as TaskType[]) {
-      const localModels = type === 'transcription' ? localSttStore.models : localLlmStore.models;
-      const downloadedIds = new Set(localModels.filter((model) => model.is_downloaded).map((model) => model.id));
-
-      const missingLocalIds = [...new Set(
-        [taskDefault(type), ...taskFallbacks(type)]
-          .map((id) => splitModelId(id))
-          .filter((parsed): parsed is { provider: ProviderId; model: string } => !!parsed && parsed.provider === 'local')
-          .map((parsed) => parsed.model)
-          .filter((modelName) => !downloadedIds.has(modelName)),
-      )];
-
-      for (const missingId of missingLocalIds) {
-        reassignAfterLocalModelDeleted(type, missingId);
-      }
-    }
   }
 
   /** Anything that is not on-device calls a provider over the network. */
@@ -1023,7 +1033,14 @@
   function setPickFastest(on: boolean) {
     const service = services.find(entry => entry.id === speechProvider);
     const level = (service && levelOf(service.id)) ?? 'fastest';
-    if (!on) { if (service) useService(service, level); return; }
+    if (!on) {
+      // Only the order becomes fixed. The models and backups stay as they are.
+      rememberSelection(`Verenu now starts with ${service?.name ?? 'the first service'}.`);
+      pickFastest = false;
+      modelSelectionMode = 'manual';
+      persistAll().catch((err) => console.error('persist fixed order failed', err));
+      return;
+    }
     const preset = cloudPresets().find(entry => entry.id === (level === 'fastest' ? 'cloud-fastest' : 'cloud-balanced'));
     if (!preset) return;
     rememberSelection('Verenu now picks the fastest service.');
@@ -1044,7 +1061,9 @@
     persistAll().catch((err) => console.error('persist backup removal failed', err));
   }
 
-  const backupNames = $derived([...new Set([...transcriptionFallbackModels, ...(cleanupEnabled ? cleanupFallbackModels : [])]
+  /** A backup on this device only counts once its files are here. */
+  const usable = (type: TaskType) => (id: string) => !id.startsWith('local/') || installedLocal[type].includes(id.slice('local/'.length));
+  const backupNames = $derived([...new Set([...transcriptionFallbackModels.filter(usable('transcription')), ...(cleanupEnabled ? cleanupFallbackModels.filter(usable('cleanup')) : [])]
     .map(id => splitModelId(id)?.provider)
     .filter((id): id is ProviderId => !!id && id !== speechProvider))]
     .map(id => id === 'local' ? THIS_DEVICE : services.find(service => service.id === id)?.name ?? id));
@@ -1066,13 +1085,13 @@
 
   /** Two compared models, or every service an automatic mode may start with. */
   const sharedSpeech = $derived<SharedSpeech>({
-    names: services.filter(service => service.connected && useOf(service.id).transcription === 'main').map(service => service.name),
-    how: automatic ? 'fastest' : 'compared',
+    providers: services.filter(service => service.connected && useOf(service.id).transcription === 'main').map(service => service.id),
+    how: dualTranscriptionEnabled ? 'compared' : 'fastest',
   });
-  const route = $derived(dictationRoute(transcriptionDefaultModel, cleanupEnabled ? cleanupDefaultModel : null, speechInCloud ? sharedSpeech : null));
+  const route = $derived(dictationRoute(transcriptionDefaultModel, cleanupEnabled ? cleanupDefaultModel : null, sharedSpeech));
 
   /** One service for everything is already marked In use in the list. The card is for when the answer is longer than that. */
-  const split = $derived((speechInCloud && sharedSpeech.names.length > 1) || (cleanupEnabled && !!speechProvider && splitModelId(cleanupDefaultModel)?.provider !== speechProvider));
+  const split = $derived(!!speechProvider && (alsoHeardBy(speechProvider, sharedSpeech).length > 0 || (cleanupEnabled && splitModelId(cleanupDefaultModel)?.provider !== speechProvider)));
 
   let replacingKey = $state(false);
   let removing = $state<Service | null>(null);
@@ -1177,7 +1196,8 @@
           installed={installedLocal}
           pendingId={pendingPreset?.id ?? null}
           testing={testingLocal}
-          testResult={localTestResult}
+          test={localTest}
+          engineReady={localLlmStore.runtime.installed}
           onuse={applyPreset}
           oncancel={cancelPresetDownload}
           ondelete={deletePresetModels}
@@ -1224,7 +1244,8 @@
           autofocus={typingKeyFor === service.id}
           submitLabel={service.connected ? 'Check and save' : works && level !== 'main' ? `Connect ${service.name}` : `Connect and use ${service.name}`}
           oncancel={service.connected ? () => (replacingKey = false) : undefined}
-          onsaved={(message) => onKeySavedHere(service, !service.connected && !works && level !== 'main', message)}
+          useAfterSaving={!service.connected && !works && level !== 'main'}
+          onsaved={(message, use) => onKeySavedHere(service, use, message)}
         />
       {:else}
         {#if use.transcription === 'main' && cloudPresets(service.id).length > 1}

@@ -129,6 +129,10 @@ describe('settings search', () => {
     );
     expect(searchSettings('pill', visibleSections, 24, false).map((entry) => entry.id)).toEqual(['appearance-pill-edge']);
     expect(searchSettings('pill', visibleSections, 24, true).map((entry) => entry.id)).not.toContain('appearance-pill-edge');
+    expect(searchSettings('Pill position without a keyboard', visibleSections, 24, true)[0].target).toBe('general-pill-dock-position');
+    for (const query of ['Open at startup', 'Open models folder']) {
+      expect(searchSettings(query, visibleSections, 24, true).map((entry) => entry.target)).not.toContain(searchSettings(query, visibleSections, 24, false)[0].target);
+    }
   });
 });
 
@@ -137,8 +141,8 @@ const sources = Object.values(
 ).join('\n');
 
 describe('settings search targets', () => {
-  // The Models page builds its targets from the task id and belongs to a separate redesign.
-  const entries = SETTINGS_SEARCH_ENTRIES.filter((entry) => entry.section !== 'models');
+  // These two rows build their target from the task name.
+  const entries = SETTINGS_SEARCH_ENTRIES.filter((entry) => !['models-transcription', 'models-cleanup'].includes(entry.target));
 
   it('points every entry at a known section', () => {
     for (const entry of SETTINGS_SEARCH_ENTRIES) {

@@ -58,3 +58,26 @@ test('one choice covers keeping, pausing, lowering and muting other sound', asyn
     await session.invoke('save_setting', { key: 'duck_target', value: previous.duck_target ?? 100 });
   }
 });
+
+test('quick changes end on the last choice even when saving is slow', async ({ page, session }) => {
+  test.skip(process.platform !== 'linux', 'Turning sound down is Linux only');
+  const previous = await session.invoke('get_all_settings');
+  try {
+    await session.invoke('save_setting', { key: 'duck_target', value: 100 });
+    const media = await keepPauseInPage(page, false);
+    await page.route('**/__verenu_dev/invoke', async route => {
+      if (route.request().postDataJSON().args?.key === 'duck_target') await new Promise(resolve => setTimeout(resolve, 600));
+      return route.fallback();
+    });
+    await openSound(page);
+    const option = name => page.getByRole('radiogroup', { name: 'Other sound while dictating' }).getByRole('radio', { name, exact: true });
+    for (const name of ['Turn down', 'Pause', 'Play']) await option(name).click();
+    await expect(option('Play')).toBeChecked();
+    await page.waitForTimeout(2000);
+    expect({ volume: (await session.invoke('get_all_settings')).duck_target, pauses: media.pauses }).toEqual({ volume: 100, pauses: false });
+    await expect(option('Play')).toBeChecked();
+  } finally {
+    await page.unrouteAll({ behavior: 'wait' });
+    await session.invoke('save_setting', { key: 'duck_target', value: previous.duck_target ?? 100 });
+  }
+});

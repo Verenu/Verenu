@@ -22,10 +22,18 @@ describe('where a dictation goes', () => {
   });
 
   it('names every service it may start with when it picks the fastest', () => {
-    const route = dictationRoute('groq/whisper-large-v3-turbo', 'groq/qwen/qwen3.8-27b', { names: ['Groq', 'OpenAI'], how: 'fastest' });
+    const route = dictationRoute('groq/whisper-large-v3-turbo', 'groq/qwen/qwen3.8-27b', { providers: ['groq', 'openai'], how: 'fastest' });
     expect(route.headline).toBe('Your voice goes to Groq or OpenAI');
     expect(route.detail).toContain('whichever has been fastest');
-    const compared = dictationRoute('groq/whisper-large-v3-turbo', 'groq/qwen/qwen3.8-27b', { names: ['Groq', 'OpenAI'], how: 'compared' });
+    const compared = dictationRoute('groq/whisper-large-v3-turbo', 'groq/qwen/qwen3.8-27b', { providers: ['groq', 'openai'], how: 'compared' });
     expect(compared.headline).toBe('Your voice goes to Groq and OpenAI');
+  });
+
+  it('never says your voice stays here while a compared model sends it away', () => {
+    const route = dictationRoute(LOCAL_SPEECH, LOCAL_CLEANUP, { providers: ['openai'], how: 'compared' });
+    expect(route).toEqual({ headline: 'Your voice goes to OpenAI', detail: 'Compared with the model on this computer.' });
+    expect(dictationRoute(LOCAL_SPEECH, 'groq/qwen/qwen3.8-27b', { providers: ['openai'], how: 'compared' }).headline)
+      .toBe('Your voice goes to OpenAI. The text goes to Groq.');
+    expect(dictationRoute(LOCAL_SPEECH, LOCAL_CLEANUP, { providers: [], how: 'compared' }).headline).toBe('Your voice stays on this computer');
   });
 });

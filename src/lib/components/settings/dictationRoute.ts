@@ -19,8 +19,14 @@ export function runsHere(provider: ProviderId): boolean {
 
 export type DictationRoute = { headline: string; detail: string };
 
-/** The cloud services that do speech when it is more than one, by name. */
-export type SharedSpeech = { names: string[]; how: 'fastest' | 'compared' };
+/** Every service that may hear a dictation, when speech is not left to the main model alone. */
+export type SharedSpeech = { providers: ProviderId[]; how: 'fastest' | 'compared' };
+
+/** The services outside this device that hear a dictation besides, or instead of, the main one. Empty when the main one says it all. */
+export function alsoHeardBy(speech: ProviderId, shared: SharedSpeech | null): ProviderId[] {
+  const away = shared?.providers.filter(provider => !runsHere(provider)) ?? [];
+  return away.length > 1 || runsHere(speech) ? away : [];
+}
 
 /** Where a dictation goes and what that costs, worked out from both steps so it never promises more privacy than there is. */
 export function dictationRoute(speechId: string, cleanupId: string | null, shared: SharedSpeech | null = null): DictationRoute {
@@ -28,14 +34,16 @@ export function dictationRoute(speechId: string, cleanupId: string | null, share
   const cleanup = cleanupId ? splitModelId(cleanupId)?.provider ?? null : null;
   if (!speech) return { headline: 'Nothing is chosen yet', detail: 'Pick what turns your speech into text below.' };
 
-  if (shared && shared.names.length > 1) {
-    const { names, how } = shared;
-    const list = `${names.slice(0, -1).join(', ')} ${how === 'compared' ? 'and' : 'or'} ${names[names.length - 1]}`;
+  const away = alsoHeardBy(speech, shared);
+  if (away.length) {
+    const how = shared!.how;
+    const names = away.map(providerDisplayLabel);
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} ${how === 'compared' ? 'and' : 'or'} ${names[names.length - 1]}` : names[0];
+    const text = cleanup && !runsHere(cleanup) && !away.includes(cleanup) ? `. The text goes to ${providerDisplayLabel(cleanup)}.` : '';
     return {
-      headline: `Your voice goes to ${list}`,
-      detail: how === 'compared'
-        ? 'Both count toward your bill or plan.'
-        : 'Starts with whichever has been fastest.',
+      headline: `Your voice goes to ${list}${text}`,
+      detail: how === 'fastest' ? 'Starts with whichever has been fastest.'
+        : names.length > 1 ? 'Both count toward your bill or plan.' : `Compared with the model on ${THIS_DEVICE}.`,
     };
   }
 

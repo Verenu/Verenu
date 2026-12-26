@@ -17,7 +17,8 @@
     installed,
     pendingId,
     testing,
-    testResult,
+    test,
+    engineReady,
     onuse,
     oncancel,
     ondelete,
@@ -29,7 +30,9 @@
     installed: { transcription: string[]; cleanup: string[] };
     pendingId: string | null;
     testing: boolean;
-    testResult: string;
+    test: { id: string; text: string } | null;
+    /** Cleanup models need a small engine besides their own file. */
+    engineReady: boolean;
     onuse: (preset: Preset) => void;
     oncancel: (preset: Preset) => void;
     ondelete: (preset: Preset) => void;
@@ -83,6 +86,8 @@
     return total ? (done / total) * 100 : 0;
   }
 
+  const canTest = (preset: Preset) => engineReady || !preset.target?.cleanupEnabled;
+
   const failure = (preset: Preset) => pending(preset) ? undefined : required(preset)
     .map(model => model.task === 'transcription' ? localSttStore.downloadError[model.id] : undefined)
     .find(Boolean);
@@ -108,6 +113,7 @@
         {:else}
           {#if active}<span class="ui-badge ui-badge--ok">In use</span>{/if}
           {#if !active && !missing && required(preset).length}
+            {#if canTest(preset)}<button type="button" class="btn-quiet btn-compact" aria-label={`Test the speed of ${preset.name}`} disabled={testing} onclick={() => ontest(preset)}>Test speed</button>{/if}
             <button type="button" class="btn-quiet btn-compact" onclick={() => (deleting = preset)}>Delete files</button>
           {/if}
           {#if !active}
@@ -122,10 +128,10 @@
       {#if active && !missing}
         <div class="size-wide using">
           <span>{required(preset).map(model => modelDisplayLabel('local', model.id)).join(', then ')}</span>
-          <button type="button" class="ui-link" disabled={testing} onclick={() => ontest(preset)}>{testing ? 'Testing…' : 'Test the speed'}</button>
+          {#if canTest(preset)}<button type="button" class="ui-link" disabled={testing} aria-label={`Test the speed of ${preset.name}`} onclick={() => ontest(preset)}>Test speed</button>{/if}
         </div>
-        {#if testResult}<p class="size-wide test-result" role="status">{testResult}</p>{/if}
       {/if}
+      {#if test?.id === preset.id}<p class="size-wide test-result" role="status">{test.text}</p>{/if}
     </li>
   {/each}
 </ul>
