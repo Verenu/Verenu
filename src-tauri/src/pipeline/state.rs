@@ -15,18 +15,12 @@ fn paste_failure_is_fresh(captured_at: std::time::Instant, now: std::time::Insta
         .is_some_and(|age| age < PASTE_FAILURE_WINDOW)
 }
 
-pub const DEFAULT_PILL_WIDTH_POINTS: f64 = 96.0;
-
-pub const DEFAULT_PILL_HEIGHT_POINTS: f64 = 54.0;
-
 pub struct AppState {
     pub lifecycle: DictationLifecycle,
     pub analytics_run_id: Option<String>,
     pub target: WindowTarget,
     pub pill_placement: Option<PillPlacement>,
     pub pill_placement_stale: bool,
-    pub pill_width_points: f64,
-    pub pill_height_points: f64,
     pub recording_context: Option<ResolvedContextIdentity>,
     pub retry_capture: Option<RetryCapture>,
     pub cancelled_capture: Option<CancelledCapture>,
@@ -813,8 +807,6 @@ mod tests {
             target: WindowTarget::default(),
             pill_placement: None,
             pill_placement_stale: false,
-            pill_width_points: DEFAULT_PILL_WIDTH_POINTS,
-            pill_height_points: DEFAULT_PILL_HEIGHT_POINTS,
             recording_context: None,
             retry_capture: None,
             cancelled_capture: None,

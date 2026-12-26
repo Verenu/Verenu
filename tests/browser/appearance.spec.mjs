@@ -62,8 +62,8 @@ test('theme editor previews, stays open during navigation, cancels and saves', a
   }
 });
 
-test('appearance tab saves accent and font, filters themes, and General keeps a quick mode switch', async ({ page, session }) => {
-  const keys = ['appearance_mode', 'accent_color', 'interface_font'];
+test('appearance tab saves accent and font, undoes a theme, and General keeps a quick mode switch', async ({ page, session }) => {
+  const keys = ['appearance_mode', 'accent_color', 'custom_theme', 'interface_font'];
   const previous = Object.fromEntries(await Promise.all(keys.map(async key => [key, await session.invoke('get_setting', { key })])));
   try {
     await openAppearance(page);
@@ -75,9 +75,15 @@ test('appearance tab saves accent and font, filters themes, and General keeps a 
     await expect.poll(() => session.invoke('get_setting', { key: 'interface_font' })).toBe('mono');
     await expect(page.locator('html')).toHaveAttribute('data-font', 'mono');
 
-    await page.getByRole('radio', { name: 'Light themes' }).click();
-    await expect(page.getByRole('button', { name: 'Solarized Light', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Tokyo Night', exact: true })).toHaveCount(0);
+    const before = await session.invoke('get_setting', { key: 'appearance_mode' }) ?? 'system';
+    const solarized = page.getByRole('button', { name: 'Solarized Light', exact: true });
+    await solarized.click();
+    await expect(solarized).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => session.invoke('get_setting', { key: 'appearance_mode' })).toBe('custom');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(solarized).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(async () => await session.invoke('get_setting', { key: 'appearance_mode' }) ?? 'system').toBe(before);
+    expect(await session.invoke('get_setting', { key: 'accent_color' })).toBe('#8B6FD6');
 
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-font', 'mono');

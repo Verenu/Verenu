@@ -378,6 +378,7 @@
 </script>
 
 <h2 class="settings-h">Microphone &amp; sound</h2>
+<p class="settings-lede">What Verenu listens to, and what happens to other sound meanwhile.</p>
 {#if (!micGainLoaded && !audioSettingsLoadError) || audioSettingsRetrying}<span class="sr-only" role="status">Loading sound settings…</span>{/if}
 {#if audioSettingsLoadError}<div class="load-callout"><Callout severity="error" compact action={{ label: 'Retry', onclick: retryAudioSettings, disabled: audioSettingsRetrying }}>Could not load sound settings. Retry to use these controls.</Callout></div>{/if}
 <div class="audio-settings-fields" inert={!micGainLoaded || audioSettingsRetrying} aria-busy={(!micGainLoaded && !audioSettingsLoadError) || audioSettingsRetrying} data-audio-settings>

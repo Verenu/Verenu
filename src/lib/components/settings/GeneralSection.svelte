@@ -135,6 +135,9 @@
   ] as const;
   let recordingHotkey = $state(false);
   let capturedKeys = $state<string[]>([]);
+  const copyShortcut = $derived(
+    isLinux && desktopShortcut('copy') ? desktopShortcut('copy')?.active?.split('+') ?? [] : isMac ? ['⌥', '⌘', 'C'] : ['Ctrl', 'Alt', 'C'],
+  );
   let hotkeyError = $state('');
   const hotkeyRules = isMac ? 'Use modifiers with one key, or a function key on its own.'
     : isLinux ? 'Use modifiers with one key, a function key on its own, or modifiers only.'
@@ -539,6 +542,7 @@
 <svelte:window onclick={handleWindowClick} />
 
 <h2 class="settings-h">General</h2>
+<p class="settings-lede">How you start and stop dictating, and the basics.</p>
 <DictationProblems />
 
 {#if isAndroid}
@@ -637,7 +641,7 @@
       <div class="desc">Puts your last dictation back on the clipboard.</div>
       {#if isLinux}<DesktopShortcutStatus id="copy" />{/if}
     </div>
-    <span class="badge key-badge">{isLinux && desktopShortcut('copy') ? desktopShortcut('copy')?.active?.split('+').join(' + ') ?? 'Unavailable' : isMac ? '⌥⌘C' : 'Ctrl + Alt + C'}</span>
+    <span class="keycaps">{#each copyShortcut as key}<kbd>{key}</kbd>{' '}{:else}<span class="desc">Unavailable</span>{/each}</span>
   </div>
   {#if isWindows || isLinux}
     <div class="setting-row" data-setting-target="audio-mic-mute-button">

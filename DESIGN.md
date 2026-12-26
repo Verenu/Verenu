@@ -41,6 +41,20 @@ Do not define `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.ui-dropdown-*`, or 
 </Group>
 ```
 
+## Speed limits
+
+Measured in WebKitGTK, where these caused the click lag people noticed.
+
+- Do not put a `box-shadow`, a `filter`, or a rounded `border` on anything that repeats more than about 30 times on a page. Use a background, or `outline` with `outline-offset: -1px`. Draw a grid of hundreds of squares as one SVG path per shade.
+- Cards get a 1px border or `--shadow-card`. The large shadows are for the one open popover or dialog.
+- One page is mounted at a time. A leaving page does not animate, and at most about 12 elements animate at once.
+- An open window that nobody is using repaints zero times a second: no looping animations and no ticking counters.
+- A page paints before its data arrives, and no command it waits for takes more than about 50 ms.
+
+## Charts
+
+Insights sets the pattern. The title of a chart says what it shows ("You talk most around 2 PM"). The series that matters uses `--voice` and the rest use neutrals. Every chart has a readable axis or labels, a tooltip that also works from the keyboard, and a sensible picture with one day of data. A figure that is an estimate says so in one short line.
+
 ## Page layout
 
 Home, Insights, Style, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title and one line of description on the left and, where it has usage figures, a number-over-label readout on the right. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
@@ -52,7 +66,17 @@ One page, id `models`. The old Providers id, `keys`, still opens it, so keep tha
 - **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. With no blocking problem, one sentence from `dictationRoute` says where the voice and the text go and what that costs. It reads both steps, so never write "stays on this computer" by hand.
 - **Rows, not cards.** Every choice is a `ServiceRow` with the same three facts: price, where the voice goes, and state. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
 - **Plain words.** Say service, backup, speech, and cleanup. "API key" appears once, in `ServiceConnect`, beside its explanation. Model names appear only when a size is in use and inside More options.
-- **More options.** Exact models, backup order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`. Setup uses `ModelPresetPicker`.
+- **More options.** Exact models, backup order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`.
+
+### Dictation pill
+
+One capsule covers every state. Its twelve strokes are the only ink: they are voice bars, spokes while transcribing, a ring while cleaning up, and a check, sign, or line at the end. A new state is a new arrangement of the same strokes in `src/lib/pill/glyphs.ts`, not a new component.
+
+- Positions belong in `layout.ts`, which is pure and tested for overlap on every edge. Do not place anything from CSS.
+- Everything that moves is a spring in `engine.ts`, so any state can interrupt any other. Do not add CSS transitions to the capsule, its words, or its position.
+- Show words only when they say something the strokes cannot: news, trouble, or a choice. A normal dictation shows none after the first ten.
+- Buttons never move while they can be pressed.
+- Colors come from the `--pill-*` tokens, plus `--voice` while speech is heard and `--danger` or `--warning` with a sign and words.
 
 ### Appearance
 

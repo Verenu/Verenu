@@ -647,7 +647,7 @@
     content: '';
     position: absolute;
     top: 50%;
-    left: -12px;
+    left: 0;
     width: 3px;
     height: min(28px, calc(100% - 12px));
     border-radius: 999px;
@@ -722,11 +722,8 @@
   }
 
   .settings-body :global(.setting-row .label:has(> .info-tip)) { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; }
-  .settings-body :global(.row-links) { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+  .settings-body :global(.row-links) { color: var(--ink-soft); display: flex; flex-wrap: wrap; font-size: var(--fs-small); gap: 4px 16px; margin-top: 6px; }
   .settings-body :global(.problem + .settings-subhead.first) { margin-top: 20px; }
-
-  /* Compact pages name themselves in the bar, so the intro has no title above it to tuck under. */
-  :global(.app[data-compact-nav='true']) .settings-body :global(.settings-lede) { margin-top: 0; }
 
   /* Small text controls keep their size on touch screens and get a finger-sized hit area. */
   @media (pointer: coarse) {

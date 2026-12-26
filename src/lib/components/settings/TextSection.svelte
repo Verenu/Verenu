@@ -349,6 +349,7 @@
 </script>
 
 <h2 class="settings-h">Text</h2>
+<p class="settings-lede">What happens to your words before they are typed.</p>
 
 <h3 class="settings-subhead first">What gets typed</h3>
 <div class="setting-row" data-setting-target="text-cleanup">

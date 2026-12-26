@@ -20,7 +20,7 @@
 
 .app[data-android='true'] :is(.page-h, .ui-page-title) {
   font-size: 28px;
-  font-weight: 620;
+  font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.12;
 }
@@ -104,12 +104,6 @@
 .app[data-android='true'] .setting-row .desc {
   font-size: 13px;
   line-height: 1.5;
-}
-
-.app[data-android='true'] .settings-subhead {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-mute);
 }
 
 .app[data-android='true'] .settings-body .setting-row {
@@ -273,6 +267,10 @@
   display: none;
 }
 
+.app[data-compact-nav='true'] .settings-body .settings-lede {
+  margin-top: 0;
+}
+
 .app[data-compact-nav='true'] .settings-body .panel {
   padding-top: 8px;
 }
@@ -308,7 +306,7 @@
 .m-bar-title {
   margin: 0;
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--ink);
 }
@@ -326,7 +324,7 @@
 .m-list-title {
   margin: 0;
   font-size: 28px;
-  font-weight: 620;
+  font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.12;
   color: var(--ink);
@@ -334,6 +332,7 @@
 
 .m-list-group {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   background: var(--bg-elev);
   border: 1px solid var(--line);
@@ -665,7 +664,7 @@
 
 :root:has(.app[data-android='true']) .context-modal .ui-modal-title {
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -772,7 +771,7 @@
 
 :root:has(.app[data-android='true']) .picker-title h3 {
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }
 
@@ -1023,7 +1022,7 @@
 
 :root:has(.app[data-android='true']) .prompt-head-provider {
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }
 
@@ -1053,21 +1052,4 @@
 :root:has(.app[data-android='true']) .prompt-textarea {
   font-size: 13px;
   line-height: 1.55;
-}
-
-:root:has(.app[data-android='true'][data-width-class='compact']) .setup-actionbar {
-  gap: 12px;
-  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-}
-
-:root:has(.app[data-android='true'][data-width-class='compact']) .setup-actionbar .actionbar-right {
-  flex: 1 1 auto;
-  justify-content: flex-end;
-}
-
-:root:has(.app[data-android='true'][data-width-class='compact']) .setup-actionbar .actionbar-right .btn-primary {
-  flex: 1 1 auto;
-  min-height: 52px;
-  font-size: 16px;
-  border-radius: 14px;
 }

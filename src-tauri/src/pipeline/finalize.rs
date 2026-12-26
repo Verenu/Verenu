@@ -412,7 +412,9 @@ pub(super) async fn finalize_pipeline_completion(
     } else if let Some(message) = clipboard_warning {
         super::show_clipboard_warning_pill(app, message);
     } else {
-        hide_pill(app);
+        // A chunked paste is several undo steps, so one undo would leave most of it.
+        let can_undo = !ctx.cfg.paste_in_chunks && crate::core::undo_paste::remember(&ctx.target);
+        super::show_done_pill(app, can_undo);
     }
 
     if ctx.clipboard_plan.is_none()

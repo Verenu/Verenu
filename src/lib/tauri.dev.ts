@@ -205,6 +205,7 @@ const defaultSettings: Record<string, unknown> = {
   cleanup_prompt_overrides: {},
   local_model_memory_policy: 'unload_after_5m',
   hotkey: defaultHotkey,
+  pill_edge: 'bottom',
 };
 
 let devStorageFullSimulation = false;
@@ -707,6 +708,11 @@ function devConsentState(next?: DevConsentStatus) {
   };
 }
 
+/** Opt-in state for screenshots and tests: `verenu:dev-<name>` in localStorage replaces a mock response. */
+function devPreview<T>(name: string): T | null {
+  try { return JSON.parse(localStorage.getItem(`verenu:dev-${name}`) ?? 'null') as T | null; } catch { return null; }
+}
+
 export async function devInvoke<T>(command: string, args?: CommandArgs): Promise<T> {
   switch (command) {
     case 'get_consent_state':
@@ -724,6 +730,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return 'dev-00000000-0000-4000-8000-000000000000' as T;
     case 'frontend_ready':
       return undefined as T;
+    case 'pill_placement_support':
+      return true as T;
     case 'get_setting':
       return getDevSetting(String(args?.key ?? '')) as T;
     case 'get_effective_transcription_model': {
@@ -1158,11 +1166,17 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'android_permission_rationale':
       return [] as T;
     case 'android_read_permissions':
-      return { microphone: 'granted', accessibility_service: 'granted', battery_exemption: 'granted', notifications: 'granted' } as T;
+      return {
+        microphone: 'granted', accessibility_service: 'granted', battery_exemption: 'granted', notifications: 'granted',
+        ...(getDevSetting('__android_permissions') as Record<string, string> | null),
+      } as T;
     case 'android_evaluate_permissions':
       return { functional: true } as T;
-    case 'android_request_permission':
+    case 'android_request_permission': {
+      const saved = getDevSetting('__android_permissions') as Record<string, string> | null;
+      if (saved) writeDevSetting('__android_permissions', { ...saved, [String(args?.permission)]: 'granted' });
       return undefined as T;
+    }
     case 'set_diagnostics_monitoring':
       devDiagnosticsMonitoring = Boolean(args?.enabled);
       return undefined as T;
@@ -1724,6 +1738,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'start_input_recording':
     case 'start_setup_try_recording':
     case 'stop_setup_try_recording':
+    case 'discard_setup_try_recording':
     case 'retry_transcription':
     case 'resume_cancelled_capture':
     case 'dismiss_cancelled_capture':
@@ -2015,7 +2030,9 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return undefined as T;
     case 'download_logs':
       return 'browser-dev://verenu-logs.txt' as T;
-    case 'sync_get_status':
+    case 'sync_get_status': {
+      const preview = devPreview<T>('sync-status');
+      if (preview) return preview;
       return {
         this_device: { uuid: 'dev-device', name: 'This browser' },
         listener_active: false,
@@ -2024,6 +2041,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         peers: [],
         last_error_hint: 'Sync runs in the desktop app only.',
       } as T;
+    }
     case 'sync_set_device_name':
       return undefined as T;
     case 'sync_cancel_pairing':

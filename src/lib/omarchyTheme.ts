@@ -26,9 +26,7 @@ const OMARCHY_PROPERTIES = [
   '--success', '--success-bg', '--success-line',
   '--warning', '--warning-bg', '--warning-line',
   '--overlay', '--shadow-elev', '--shadow-popover', '--shadow-card', '--shadow-control',
-  '--pill-bg', '--pill-fg', '--pill-bar', '--pill-muted', '--pill-muted-strong',
-  '--pill-line', '--pill-hover', '--pill-spinner-track', '--pill-shine-clear',
-  '--pill-shine-mid', '--pill-shine-strong',
+  '--pill-bg', '--pill-fg', '--pill-bar', '--pill-muted-strong', '--pill-line', '--pill-hover',
 ] as const;
 
 const STATUS_SOURCES = {
@@ -102,6 +100,9 @@ export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | nul
   const mute = tone(0.6, READABLE);
   const faint = tone(0.46, VISIBLE);
   const mix = (amount: number) => mixHex(bg, ink, amount);
+  // Rows are drawn on the page and on the sidebar. In a light theme the darker of the two decides, or one would hide them.
+  const under = !dark && relativeLuminance(sidebar) < relativeLuminance(bg) ? sidebar : bg;
+  const control = (amount: number) => mixHex(under, ink, amount);
   const alpha = (amount: number) => `color-mix(in srgb, ${ink} ${amount}%, transparent)`;
   const shade = (amount: number) => `color-mix(in srgb, ${dark ? '#000000' : ink} ${amount}%, transparent)`;
 
@@ -131,8 +132,8 @@ export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | nul
     '--line': mix(0.11),
     '--line-soft': mix(0.07),
     '--line-strong': mix(0.19),
-    '--control-hover': mix(0.06),
-    '--control-active': mix(0.1),
+    '--control-hover': control(0.06),
+    '--control-active': control(0.1),
     '--accent-theme-default': paletteAccent(theme) ?? ink,
     '--voice-theme-default': hex(c.voice) ?? (hex(c.accent) ? undefined : STOCK_VOICE[theme.mode]),
     ...statusTokens(theme, bg, edge),
@@ -144,14 +145,9 @@ export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | nul
     '--pill-bg': sidebar,
     '--pill-fg': ink,
     '--pill-bar': ink,
-    '--pill-muted': alpha(45),
     '--pill-muted-strong': alpha(85),
     '--pill-line': alpha(10),
     '--pill-hover': alpha(14),
-    '--pill-spinner-track': alpha(16),
-    '--pill-shine-clear': alpha(0),
-    '--pill-shine-mid': alpha(50),
-    '--pill-shine-strong': ink,
   };
   for (const property of OMARCHY_PROPERTIES) {
     const value = palette[property];

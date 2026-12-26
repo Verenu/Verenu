@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { parseSetupProgress, resumeStep } from './setupProgress';
+import { parseSetupProgress, resumeScene } from './setupProgress';
 
 const providers = ['groq', 'openai', 'google', 'local'];
-const steps = { apiKeyStep: 3, doneStep: 8 };
 
 describe('parseSetupProgress', () => {
   it('keeps a valid step and provider', () => {
@@ -18,22 +17,39 @@ describe('parseSetupProgress', () => {
   });
 });
 
-describe('resumeStep', () => {
+describe('resumeScene', () => {
+  const nothing = { asksPermission: false, engineReady: false, downloading: false };
+
   it('resumes where the user left off', () => {
-    expect(resumeStep(5, { ...steps, keyReady: true })).toBe(5);
+    expect(resumeScene(0, nothing)).toBe('welcome');
+    expect(resumeScene(1, nothing)).toBe('engine');
+    expect(resumeScene(4, { ...nothing, engineReady: true })).toBe('try');
+    expect(resumeScene(6, { ...nothing, engineReady: true })).toBe('done');
   });
 
-  it('returns to the key step when the later steps would have no key', () => {
-    expect(resumeStep(5, { ...steps, keyReady: false })).toBe(3);
+  it('never lands on the test without a key or a model on the way', () => {
+    expect(resumeScene(4, nothing)).toBe('engine');
+    expect(resumeScene(5, nothing)).toBe('engine');
+    expect(resumeScene(2, nothing)).toBe('key');
   });
 
-  it('lets someone who has not reached the key step stay before it', () => {
-    expect(resumeStep(2, { ...steps, keyReady: false })).toBe(2);
-    expect(resumeStep(3, { ...steps, keyReady: false })).toBe(3);
+  it('waits for a download at the test, not at the end', () => {
+    expect(resumeScene(6, { ...nothing, downloading: true })).toBe('try');
   });
 
-  it('stays inside the wizard', () => {
-    expect(resumeStep(40, { ...steps, keyReady: true })).toBe(8);
-    expect(resumeStep(-2, { ...steps, keyReady: true })).toBe(0);
+  it('moves past the key once there is one, by way of permissions where they exist', () => {
+    expect(resumeScene(2, { ...nothing, engineReady: true })).toBe('try');
+    expect(resumeScene(2, { ...nothing, engineReady: true, asksPermission: true })).toBe('microphone');
+    expect(resumeScene(3, { ...nothing, engineReady: true })).toBe('try');
+  });
+
+  it('asks for the typing permission only where there is one', () => {
+    expect(resumeScene(5, { ...nothing, engineReady: true, asksPermission: true })).toBe('typing');
+    expect(resumeScene(5, { ...nothing, engineReady: true })).toBe('done');
+  });
+
+  it('accepts steps saved by the longer setup it replaced', () => {
+    expect(resumeScene(12, { ...nothing, engineReady: true })).toBe('done');
+    expect(resumeScene(12, nothing)).toBe('engine');
   });
 });

@@ -379,7 +379,9 @@ received stay there under the old random ID, including after "Delete my data".
 
 Dictated audio and text, prompts, clipboard contents, history, vocabulary,
 snippets, app/window contents, URLs, credentials, microphone names, and raw
-error messages are excluded. The [analytics contract](ANALYTICS.md) documents
+error messages are excluded. A crash report names the Verenu source file and line
+where the app failed, such as `src-tauri/src/lib.rs` line 120. It never holds a
+path from your device. The [analytics contract](ANALYTICS.md) documents
 the exact event allowlists, sanitized Error Tracking fields, transport controls,
 identity storage, and opt-out behavior. Analytics is pseudonymous, not
 mathematically anonymous.

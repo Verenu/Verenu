@@ -18,12 +18,12 @@ test('About update check uses real backend and reports failures honestly', async
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.about"]:visible, button.settings-tab:visible').filter({ hasText: 'About' }).click();
   const row = page.locator('[data-setting-target="about-updates"]');
-  await expect(row.getByRole('button', { name: 'Check for Updates', exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Check for updates', exact: true })).toBeVisible();
   await page.locator('.settings-page').evaluate(async element => {
     await Promise.all(element.getAnimations({ subtree: true }).filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
   });
   await page.screenshot({ path: path.join(directory, `updater-after-${test.info().project.name}.png`) });
-  await row.getByRole('button', { name: 'Check for Updates', exact: true }).click();
+  await row.getByRole('button', { name: 'Check for updates', exact: true }).click();
   const checking = row.getByRole('button', { name: 'Checking…', exact: true });
   await expect(checking).toBeVisible({ timeout: 10_000 });
   await expect(checking).toHaveCount(0, { timeout: 30_000 });
@@ -87,7 +87,7 @@ test('a late update check cannot hide the installed update', async ({ page }) =>
     appStore.updateInfo = { version: '99.0.0', assetName: 'Verenu_99.0.0_amd64.AppImage', downloadUrl: 'https://example.invalid/synthetic.AppImage', installMode: 'install' };
   });
   const row = page.locator('[data-setting-target="about-updates"]');
-  await row.getByRole('button', { name: 'Check for Updates', exact: true }).click();
+  await row.getByRole('button', { name: 'Check for updates', exact: true }).click();
   await checkArrived;
   await page.locator('[data-debug-id="nav.back"]').click();
   await page.locator('.update-btn').click();
@@ -256,7 +256,7 @@ test('developer reinstall survives navigation and asks the user to reopen', asyn
   for (let tap = 0; tap < 10; tap++) await version.click();
   await page.locator('[data-debug-id="settings.developer"]').click();
   await page.getByRole('tab', { name: 'Developer Settings' }).click();
-  const button = page.locator('[data-setting-target="developer-installer"]');
+  const button = page.locator('[data-setting-target="developer-installer"]').getByRole('button');
   await button.click();
   await expect(button).toBeDisabled();
   await page.getByRole('tab', { name: 'Overview', exact: true }).click();

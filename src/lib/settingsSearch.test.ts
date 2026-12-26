@@ -14,7 +14,8 @@ const visibleSections = ['general', 'text', 'keys', 'models', 'privacy', 'advanc
 
 describe('settings search', () => {
   it('keeps the offline pill setting out of desktop search', () => {
-    expect(searchSettings('hide pill', visibleSections)).toEqual([]);
+    const targets = searchSettings('hide pill', visibleSections).map((result) => result.target);
+    expect(targets).not.toContain('general-hide-pill-offline');
   });
 
   it('finds the offline pill setting on Android', () => {
@@ -125,7 +126,8 @@ describe('settings search', () => {
     expect(searchSettings('pill', visibleSections, 24, true).map((entry) => entry.id)).toEqual(
       expect.arrayContaining(['general-pill-position', 'general-cover-keyboard-mic']),
     );
-    expect(searchSettings('pill', visibleSections, 24, false)).toEqual([]);
+    expect(searchSettings('pill', visibleSections, 24, false).map((entry) => entry.id)).toEqual(['appearance-pill-edge']);
+    expect(searchSettings('pill', visibleSections, 24, true).map((entry) => entry.id)).not.toContain('appearance-pill-edge');
   });
 });
 

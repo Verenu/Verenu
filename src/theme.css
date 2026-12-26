@@ -78,23 +78,10 @@
   --pill-bg: #ffffff;
   --pill-fg: #111110;
   --pill-bar: #111110;
-  --pill-muted: rgba(17, 17, 16, 0.45);
   --pill-muted-strong: rgba(17, 17, 16, 0.85);
   --pill-line: rgba(17, 17, 16, 0.12);
   --pill-hover: rgba(17, 17, 16, 0.10);
-  --pill-spinner-track: rgba(17, 17, 16, 0.16);
-  --pill-shine-clear: rgba(17, 17, 16, 0);
-  --pill-shine-mid: rgba(17, 17, 16, 0.5);
-  --pill-shine-strong: #111110;
-  --pill-stage-size: 10.5px;
-  --pill-stage-weight: 600;
-  --pill-context-bg: var(--pill-bg);
-  --pill-context-fg: var(--pill-fg);
-  --pill-context-line: var(--pill-line);
 
-  --pill-error-bg: #351613;
-  --pill-error-border: #7a3027;
-  --pill-error-fg: #ff8f80;
 
   --serif: 'Fraunces Variable', 'Fraunces', Georgia, serif;
   --sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
@@ -152,17 +139,6 @@
 
 :root[data-font="mono"] {
   --sans: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
-}
-
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 220ms;
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(root),
-  ::view-transition-new(root) { animation-duration: 1ms; }
 }
 
 :root[data-theme="dark"] {
@@ -238,17 +214,7 @@
   --pill-bg: #0f0e0e;
   --pill-fg: #ffffff;
   --pill-bar: #ffffff;
-  --pill-muted: rgba(255, 255, 255, 0.45);
   --pill-muted-strong: rgba(255, 255, 255, 0.85);
   --pill-line: rgba(255, 255, 255, 0.07);
   --pill-hover: rgba(255, 255, 255, 0.14);
-  --pill-spinner-track: rgba(255, 255, 255, 0.16);
-  --pill-shine-clear: rgba(255, 255, 255, 0);
-  --pill-shine-mid: rgba(255, 255, 255, 0.5);
-  --pill-shine-strong: #ffffff;
-  --pill-stage-size: 11px;
-  --pill-stage-weight: 600;
-  --pill-context-bg: var(--pill-bg);
-  --pill-context-fg: var(--pill-fg);
-  --pill-context-line: var(--pill-line);
 }
