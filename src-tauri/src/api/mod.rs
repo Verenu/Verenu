@@ -845,7 +845,7 @@ mod tests {
     #[test]
     fn user_errors_explain_http_failures_without_response_data() {
         for (status, guidance) in [
-            (401, "API Keys"),
+            (401, "Models & providers"),
             (403, "account access"),
             (404, "not found"),
             (408, "too long"),

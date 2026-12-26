@@ -6,16 +6,6 @@ const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
 const MAC_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
-async function reachPermissionsStep(page) {
-  await page.getByRole('button', { name: 'Get Started' }).click();
-  await page.getByRole('button', { name: 'Next' }).click();
-  await page.getByRole('button', { name: 'Next' }).click();
-  await page.getByRole('button', { name: /^(Continue|I'll add it later)$/ }).click();
-  const skipAnyway = page.getByRole('button', { name: 'Skip anyway', exact: true });
-  if (await skipAnyway.count()) await skipAnyway.click();
-  await page.getByRole('heading', { name: 'Check your macOS permissions' }).waitFor({ state: 'visible', timeout: TIMEOUT });
-}
-
 (async () => {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ userAgent: MAC_USER_AGENT });
@@ -35,33 +25,38 @@ async function reachPermissionsStep(page) {
         transcription_language: 'en',
         accessibility_permission_status: 'denied',
         input_monitoring_permission_status: 'authorized',
-        microphone_permission_status: 'authorized',
+        microphone_permission_status: 'denied',
       },
     });
 
     await page.goto(TARGET_URL, { waitUntil: 'networkidle', timeout: TIMEOUT });
-    await reachPermissionsStep(page);
-
-    const primary = page.locator('.setup-actionbar .btn-primary');
-    if (await primary.textContent() !== 'Grant permissions to continue') {
-      errors.push('Permission step did not show the hard-gate button label.');
-    }
-    if (!(await primary.isDisabled())) {
-      errors.push('Permission step Next button was enabled before all core permissions were granted.');
-    }
-
-    await page.evaluate(() => {
+    const setup = page.getByTestId('setup');
+    const press = async (name) => { await page.waitForTimeout(500); await setup.getByRole('button', { name }).click(); };
+    const screen = (name) => page.locator(`[data-screen="${name}"]`);
+    const grant = (key) => page.evaluate((setting) => {
       const saved = JSON.parse(localStorage.getItem('verenu:dev-settings') || '{}');
-      saved.accessibility_permission_status = 'authorized';
-      saved.input_monitoring_permission_status = 'authorized';
-      saved.microphone_permission_status = 'authorized';
-      saved.global_input_seen = true;
-      localStorage.setItem('verenu:dev-settings', JSON.stringify(saved));
-    });
-    await page.locator('.setup-actionbar .btn-primary:has-text("Next")').waitFor({ state: 'visible', timeout: TIMEOUT });
-    if (await primary.isDisabled()) {
-      errors.push('Permission step Next button stayed disabled after all core permissions were granted.');
-    }
+      localStorage.setItem('verenu:dev-settings', JSON.stringify({ ...saved, [setting]: 'authorized', global_input_seen: true }));
+      window.dispatchEvent(new Event('focus'));
+    }, key);
+
+    // The microphone is asked for right before the first test, and the screen moves on by itself.
+    await press('Get started');
+    await press('Use my own API key');
+    await setup.getByLabel('Groq API key').fill('dev-session-placeholder');
+    await press('Use this key');
+    await setup.getByRole('heading', { name: 'Let Verenu hear you.' }).waitFor({ state: 'visible', timeout: TIMEOUT });
+    if (await screen('try').count()) errors.push('Setup offered the test before the microphone was allowed.');
+    await grant('microphone_permission_status');
+    await screen('try').waitFor({ state: 'visible', timeout: TIMEOUT });
+
+    // Leaving early names what still keeps dictation from working.
+    await press('Finish later');
+    await page.getByTestId('setup-missing').getByText('Accessibility').first().waitFor({ state: 'visible', timeout: TIMEOUT });
+    await page.waitForTimeout(500); // setup ignores a click right after a screen change
+    await page.getByTestId('setup-missing').getByRole('button', { name: 'Allow' }).first().click();
+    await setup.getByRole('heading', { name: 'Now let it type for you.' }).waitFor({ state: 'visible', timeout: TIMEOUT });
+    await grant('accessibility_permission_status');
+    await page.getByTestId('setup-ready').waitFor({ state: 'visible', timeout: TIMEOUT });
 
     const settingsPage = await browser.newPage({ userAgent: MAC_USER_AGENT });
     await settingsPage.addInitScript(() => {
@@ -109,7 +104,7 @@ async function reachPermissionsStep(page) {
       process.exit(1);
     }
 
-    console.log('PASS - macOS permissions hard gate and settings-section event work in dev mode.');
+    console.log('PASS - macOS setup asks for each permission when it is needed, and the settings-section event works in dev mode.');
   } catch (err) {
     console.error(`FAIL - macOS permissions smoke threw: ${err.message}`);
     process.exit(1);
