@@ -3,6 +3,10 @@ export type PillSnapshot = {
   context: string | null;
   message: string | null;
   stage: string | null;
+  cleanup?: string | null;
+  monitor_scale?: number | null;
+  edge?: string;
+  can_undo?: boolean;
   revision: number;
   state_revision: number;
   context_revision: number;
@@ -15,6 +19,10 @@ export function createPillSnapshotReceiver(handlers: {
   context: (context: string | null, state: string) => void;
   message: (message: string | null) => void;
   stage: (stage: string | null) => void;
+  /** Runs first on every accepted snapshot, before a new state is shown. */
+  placement?: (snapshot: PillSnapshot) => void;
+  /** Runs last on every accepted snapshot. */
+  details?: (snapshot: PillSnapshot) => void;
 }) {
   let revision = -1;
   let stateRevision = -1;
@@ -25,6 +33,7 @@ export function createPillSnapshotReceiver(handlers: {
   return (value: unknown) => {
     if (!isPillSnapshot(value) || value.revision <= revision) return;
     revision = value.revision;
+    handlers.placement?.(value);
     if (value.message_revision > messageRevision) {
       messageRevision = value.message_revision;
       handlers.message(value.message);
@@ -41,6 +50,7 @@ export function createPillSnapshotReceiver(handlers: {
       stageRevision = value.stage_revision;
       handlers.stage(value.stage);
     }
+    handlers.details?.(value);
   };
 }
 

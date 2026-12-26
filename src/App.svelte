@@ -22,7 +22,6 @@
   import { contextsStore, loadContexts } from './lib/contextsStore.svelte';
   import { SUB_APP_CAPTURED_EVENT, SUB_APP_CAPTURE_FAILED_EVENT, type SubAppCapture } from './lib/subApps';
   import { startSyncListeners, syncStore } from './lib/syncStore.svelte';
-  import DictationPill from './lib/components/layout/DictationPill.svelte';
   import { getVersion, invoke, isTauriRuntime, listen } from './lib/tauri';
   import { startAutomaticUpdateChecks } from './lib/updates';
   import { startPolling } from './lib/polling';
@@ -725,7 +724,6 @@
       <SubAppSheet sheet={contextsStore.subAppSheet} onClose={() => (contextsStore.subAppSheet = null)} />
     {/key}
   {/if}
-  <DictationPill />
 
   {#if showWindowControls}
     <div class="window-controls-layer">

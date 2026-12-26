@@ -214,8 +214,6 @@ pub fn run() {
         target: WindowTarget::default(),
         pill_placement: None,
         pill_placement_stale: false,
-        pill_width_points: pipeline::DEFAULT_PILL_WIDTH_POINTS,
-        pill_height_points: pipeline::DEFAULT_PILL_HEIGHT_POINTS,
         recording_context: None,
         retry_capture: None,
         cancelled_capture: None,
@@ -900,7 +898,8 @@ pub fn run() {
             commands::dismiss_cancelled_capture,
             commands::get_cancelled_capture,
             commands::copy_paste_failure_to_clipboard,
-            commands::set_pill_size,
+            commands::pill_placement_support,
+            commands::undo_last_paste,
             commands::set_pill_hit_rect,
             commands::set_pill_interactive,
             #[cfg(all(feature = "native-testing", debug_assertions, desktop))]

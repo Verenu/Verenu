@@ -51,6 +51,16 @@ Providers is two groups: a single card of connected rows, then a grid of tiles f
 
 Models leads with the dictation flow: the Transcription and Clean-up `ModelTaskTile`s in step order with a connector between them, and "Advanced models" directly below because it unlocks their buttons. Setups follow as `ModelPresetPicker layout="cards"`; setup onboarding keeps the default `rows` layout. In `cards`, a preset's details panel spans the row under its group.
 
+### Dictation pill
+
+One capsule covers every state. Its twelve strokes are the only ink: they are voice bars, spokes while transcribing, a ring while cleaning up, and a check, sign, or line at the end. A new state is a new arrangement of the same strokes in `src/lib/pill/glyphs.ts`, not a new component.
+
+- Positions belong in `layout.ts`, which is pure and tested for overlap on every edge. Do not place anything from CSS.
+- Everything that moves is a spring in `engine.ts`, so any state can interrupt any other. Do not add CSS transitions to the capsule, its words, or its position.
+- Show words only when they say something the strokes cannot: news, trouble, or a choice. A normal dictation shows none after the first ten.
+- Buttons never move while they can be pressed.
+- Colors come from the `--pill-*` tokens, plus `--voice` while speech is heard and `--danger` or `--warning` with a sign and words.
+
 ### Appearance
 
 Appearance is its own Settings section. It opens with a live preview drawn from the active theme tokens, then shows mode, accent, themes, and interface font. Mode, theme, and font choices are `look-card` picture cards: the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. General keeps a compact System, Light, and Dark switch that links to the full page.

@@ -29,6 +29,7 @@
   import Segmented from '../Segmented.svelte';
   import AccentSwatches from './AccentSwatches.svelte';
   import type { MiniatureScreen } from './AppMiniature.svelte';
+  import PillEdgePicker from './PillEdgePicker.svelte';
   import ThemePreview from './ThemePreview.svelte';
 
   type Theme = { key: string; name: string; palette: CustomTheme; accent: string | null; saved: SavedTheme | null };
@@ -367,6 +368,11 @@
   </Group>
 {/if}
 
+{#if !isAndroid}
+  <Group title="Pill position">
+    <div class="pill-edge"><PillEdgePicker /></div>
+  </Group>
+{/if}
 {#if error}
   <div class="notice" role="alert" transition:fly={flyParams}><span>{error}</span></div>
 {:else if changes.length && !themeEditor.open}
