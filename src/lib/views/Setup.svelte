@@ -4,6 +4,7 @@
   import { appStore } from '../stores';
   import { isAndroid, isMac, isWindows } from '../platform';
   import { startPolling } from '../polling';
+  import { desktopShortcut } from '../shortcutStatus.svelte';
   import { pageSwap } from '../motion';
   import { localSttStore } from '../localSttStore.svelte';
   import { SetupFlow } from '../setup/setupFlow.svelte';
@@ -105,7 +106,7 @@
 
   /** The second click of a double-click must not answer the screen that just appeared. */
   function guardClick(event: MouseEvent) {
-    if (performance.now() - shownAt > 350) return;
+    if (performance.now() - shownAt > (event.detail > 1 ? 600 : 350)) return; // slow double-clicks take up to half a second
     event.preventDefault();
     event.stopPropagation();
   }
@@ -123,9 +124,11 @@
 
   const needsMicrophone = $derived(flow.asksPermission && !permissions.microphoneGranted);
   const needsTyping = $derived(flow.asksPermission && !permissions.granted);
+  const noShortcut = $derived(!isAndroid && desktopShortcut('dictation')?.active === null);
   const afterEngine = () => flow.go(needsMicrophone ? 'microphone' : 'try');
   function afterTry() {
     if (needsTyping) flow.go('typing');
+    else if (noShortcut) flow.go('done'); // it says how to turn the shortcut on
     else void flow.finish();
   }
   function useKey() {
@@ -214,7 +217,7 @@
         {:else if screen === 'key'}<Key {flow} onnext={afterEngine} ondevice={useDevice} />
         {:else if screen === 'microphone'}<Permission {permissions} kind="microphone" />
         {:else if screen === 'try'}
-          <Try {flow} {recorder} {pace} {upgrading} {noMicrophone} next={needsTyping ? 'Continue' : 'Open Verenu'}
+          <Try {flow} {recorder} {pace} {upgrading} {noMicrophone} next={needsTyping || noShortcut ? 'Continue' : 'Open Verenu'}
             onkey={useKey} onengine={() => flow.go('engine', 'jumped')} onnext={afterTry} onwriting={() => (writing = true)} />
           {#if flow.saveError && flow.firstWords}<p class="note bad" role="alert">{flow.saveError}</p>{/if}
         {:else if screen === 'typing'}

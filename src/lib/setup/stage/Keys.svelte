@@ -1,6 +1,7 @@
 <script lang="ts">
   import { isLinux, isMac, isWindows } from '../../platform';
   import { hotkeyCodes, hotkeyLabels } from '../../hotkey.svelte';
+  import { desktopShortcut } from '../../shortcutStatus.svelte';
 
   /**
    * The edge of the person's own keyboard, so they find the shortcut by place and not by name.
@@ -24,9 +25,12 @@
     : [{ label: 'Ctrl', code: 'Control' }, { label: isLinux ? 'Super' : 'Windows', logo: isWindows, code: 'Meta' }, { label: 'Alt', code: 'Alt' }, { ...SPACE, label: '' }];
   const plain = (code: string) => code.replace(/^(Control|Meta|Alt)(Left|Right)$/, '$1');
 
-  const wanted = $derived(hotkeyCodes().filter(Boolean).map(plain));
+  /** The desktop has not turned the shortcut on, so there is no key to show and this is a plain button. */
+  const TALK: Key = { label: 'Hold to talk', code: 'talk' };
+  const noShortcut = $derived(desktopShortcut('dictation')?.active === null);
+  const wanted = $derived(noShortcut ? ['talk'] : hotkeyCodes().filter(Boolean).map(plain));
   /** The bottom row when the shortcut lives there, or else only the shortcut's own keys. */
-  const keys = $derived(wanted.every((code) => row.some((key) => key.code === code))
+  const keys = $derived(noShortcut ? [TALK] : wanted.every((code) => row.some((key) => key.code === code))
     ? row
     : hotkeyLabels().map((label, i): Key => ({ label, code: wanted[i] })));
   const lit = $derived(new Set([...held].map(plain)));
@@ -74,6 +78,7 @@
   }
   .keys:not(.row) { justify-content: center; }
   .keys:not(.row) .key { flex: 0 0 auto; min-width: 88px; }
+  .keys:not(.row) .key:only-child { min-width: min(280px, 100%); }
   .keys:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; }
   .keys:disabled { cursor: default; }
   .key { position: relative; display: block; flex: 1 1 0; min-width: 0; height: 100%; }

@@ -70,7 +70,7 @@
 {#if view === 'done'}
   <h1 tabindex="-1">You said that.<br />Verenu wrote it.</h1>
   <div data-testid="setup-success">
-    <p>{#if isAndroid}Next, a button for this above your keyboard.{:else}<Chord /> does the same in any app where you can type.{/if}</p>
+    <p>{#if isAndroid}Next, a button for this above your keyboard.{:else if noShortcut}Next, a shortcut, so it works in every app.{:else}<Chord /> does the same in any app where you can type.{/if}</p>
     <div class="acts">
       <button class="btn-primary main" data-primary disabled={flow.finishing} onclick={onnext}>{next}</button>
       <button class="btn-quiet main" onclick={() => { flow.firstWords = ''; recorder.reset(); }}>Try again</button>

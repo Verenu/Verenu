@@ -196,6 +196,38 @@ const STARTER = 'moonshine-small';
       await expect.poll(async () => (await savedSettings(page)).setup_progress?.step).toBe(STEP.done);
       return page;
     },
+    async 'a desktop without the shortcut gets a button to hold, and is told what is missing'() {
+      const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.try, 'groq') } });
+      await askToTalk(page);
+      await emit(page, 'verenu:shortcuts-changed', [{ id: 'dictation', requested: 'Ctrl+Super', active: null, codes: [], note: 'No available shortcut.', conflict: null }]);
+      await expect(heading(page, 'Hold the button and answer.')).toBeVisible();
+      const talk = page.getByTestId('hold-to-talk');
+      await expect(talk).toHaveText('Hold to talk');
+      await page.waitForTimeout(400);
+      await talk.dispatchEvent('pointerdown', { button: 0, pointerId: 1 });
+      await expect(heading(page, 'Listening.')).toBeVisible();
+      await page.waitForTimeout(600);
+      await talk.dispatchEvent('pointerup', { button: 0, pointerId: 1 });
+      await emit(page, 'verenu:transcribed', 'Held with the mouse.');
+      await expect(page.getByTestId('setup-success')).toContainText('Next, a shortcut');
+      await press(page, 'Continue');
+      await expect(page.getByTestId('setup-missing')).toContainText('Shortcut');
+      await expect(button(page, 'Set it up')).toBeVisible();
+      return page;
+    },
+    async 'a slow double-click on Get started does not answer the terms'() {
+      const page = await open({ consent: 'unanswered' });
+      await page.waitForTimeout(400);
+      await button(page, 'Get started').click();
+      const accept = button(page, 'Accept');
+      await expect(accept).toBeVisible();
+      await page.waitForTimeout(400);
+      await accept.dispatchEvent('click', { detail: 2 });
+      await page.waitForTimeout(150);
+      await expect(accept).toBeEnabled();
+      await expect(heading(page, 'First, the small print.')).toBeVisible();
+      return page;
+    },
     async 'the same steps work on Windows by keyboard alone'() {
       const page = await open({ os: 'windows' });
       await page.waitForTimeout(400);
