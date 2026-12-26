@@ -3,6 +3,7 @@ import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { svelteTesting } from '@testing-library/svelte/vite';
 import pkg from './package.json';
+import { crashMapPlugin } from './scripts/crash-map.mjs';
 
 const allowedDevHosts = process.env.VERENU_DEV_ORIGINS?.split(',').flatMap((origin) => {
   try {
@@ -30,7 +31,7 @@ const buildTime = new Date().toISOString();
 const emitPrivateErrorTrackingMaps = process.env.VERENU_POSTHOG_SOURCE_MAPS === 'true';
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), crashMapPlugin({ keepMaps: emitPrivateErrorTrackingMaps || !!process.env.TAURI_DEBUG })],
   test: {
     // Component tests mount Svelte in a DOM and need the browser build; SSR render tests keep the default.
     projects: [
@@ -67,7 +68,8 @@ export default defineConfig({
   build: {
     target: ['es2020', 'chrome100'],
     minify: !process.env.TAURI_DEBUG,
-    sourcemap: emitPrivateErrorTrackingMaps ? 'hidden' : !!process.env.TAURI_DEBUG,
+    // Always built, because the crash map is made from them. They are not shipped.
+    sourcemap: process.env.TAURI_DEBUG ? true : 'hidden',
     rollupOptions: {
       input: {
         main: 'index.html',

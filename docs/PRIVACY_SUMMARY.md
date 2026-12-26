@@ -24,12 +24,13 @@ rules.
 - **Context website checks** send the domain you typed (nothing else) to DNS when you attach a website to a context group, to confirm it actually exists before saving it
 - **Terms acceptance** sends a random install ID, the accepted versions, and the time to `api.verenu.com`
 - **Update checks** request GitHub release metadata without sending dictated text, history, or keys
-- **Verenu service checks** optionally request public provider status and health data from `api.verenu.com`; disable them in Settings → Privacy
+- **Verenu service checks** optionally request public provider status, health data, and the current terms and privacy versions from `api.verenu.com`; disable them in Settings → Privacy
 
 ## Optional product analytics
 
 Configured builds send approved usage events, safe settings summaries, and
-sanitized failure categories. Analytics uses a persisted random installation
+sanitized failure categories. A crash report names the Verenu source file and
+line that failed, never a path from your device. Analytics uses a persisted random installation
 ID, session IDs, and per-dictation run IDs. The installation ID allows
 cross-launch usage measurement and is deleted from your device, with any unsent
 events, when analytics is disabled. Events already sent are not deleted.

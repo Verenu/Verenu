@@ -23,7 +23,7 @@ pub struct ReinstallResult {
 pub async fn check_for_update(
     app: AppHandle,
 ) -> Result<Option<crate::api::updater::UpdateInfo>, String> {
-    crate::legal_consent::require_consent().map_err(|e| e.to_string())?;
+    crate::legal_consent::require_network().map_err(|e| e.to_string())?;
     let channel = selected_update_channel(&app)?;
 
     match crate::api::updater::check(channel).await {
@@ -60,7 +60,7 @@ pub async fn check_for_update(
 
 #[tauri::command]
 pub async fn reinstall_latest_update(app: AppHandle) -> Result<ReinstallResult, String> {
-    crate::legal_consent::require_consent().map_err(|e| e.to_string())?;
+    crate::legal_consent::require_network().map_err(|e| e.to_string())?;
     let channel = selected_update_channel(&app)?;
     let update = crate::api::updater::latest_installable(channel)
         .await
@@ -196,11 +196,11 @@ async fn run_update_install(app: AppHandle, download_url: String) -> Result<Inst
             .get(&download_url)
             .header("User-Agent", "verenu")
             .send();
-        let response = crate::legal_consent::while_consented(request).await.map_err(|error| error.to_string())?
+        let response = crate::legal_consent::while_network_allowed(request).await.map_err(|error| error.to_string())?
             .map_err(|error| crate::api::updater::request_error_message(&error))?
             .error_for_status()
             .map_err(|error| crate::api::updater::request_error_message(&error))?;
-        let bytes = crate::legal_consent::while_consented(response.bytes()).await.map_err(|error| error.to_string())?
+        let bytes = crate::legal_consent::while_network_allowed(response.bytes()).await.map_err(|error| error.to_string())?
             .map_err(|error| crate::api::updater::request_error_message(&error))?;
 
         tokio::task::spawn_blocking(move || -> Result<(), String> {
