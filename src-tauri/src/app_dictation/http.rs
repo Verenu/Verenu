@@ -43,13 +43,23 @@ impl IntoResponse for ApiError {
 impl From<StartError> for ApiError {
     fn from(error: StartError) -> Self {
         match error {
-            StartError::Busy => Self::new(StatusCode::CONFLICT, "busy", "Another dictation is running"),
+            StartError::Busy => {
+                Self::new(StatusCode::CONFLICT, "busy", "Another dictation is running")
+            }
             StartError::NotReady(reason) => Self(
                 StatusCode::CONFLICT,
                 json!({"error": "Verenu cannot record now", "code": "not_ready", "reason": reason.as_str()}),
             ),
-            StartError::Revoked => Self::new(StatusCode::UNAUTHORIZED, "unauthorized", "This app no longer has access"),
-            StartError::Internal => Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Verenu could not start recording"),
+            StartError::Revoked => Self::new(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "This app no longer has access",
+            ),
+            StartError::Internal => Self::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "Verenu could not start recording",
+            ),
         }
     }
 }
@@ -57,7 +67,13 @@ impl From<StartError> for ApiError {
 type Reply = Result<Response, ApiError>;
 
 fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
-    serde_json::from_slice(body).map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid", "The request body is not valid"))
+    serde_json::from_slice(body).map_err(|_| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid",
+            "The request body is not valid",
+        )
+    })
 }
 
 #[derive(Deserialize)]
@@ -86,16 +102,28 @@ struct Target {
 }
 
 fn is_site(site: &str) -> bool {
-    let (host, port) = site.split_once(':').map_or((site, None), |(host, port)| (host, Some(port)));
+    let (host, port) = site
+        .split_once(':')
+        .map_or((site, None), |(host, port)| (host, Some(port)));
     site.len() <= MAX_SITE_LEN
         && !host.is_empty()
-        && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-'))
-        && port.is_none_or(|port| port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|port| port > 0))
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-'))
+        && port.is_none_or(|port| {
+            port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|port| port > 0)
+        })
 }
 
 fn owned(agent: &Agent, grant: &Grant, id: uuid::Uuid) -> Result<AppSession, ApiError> {
-    super::find(agent.app(), &grant.id, id)
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "There is no such dictation"))
+    super::find(agent.app(), &grant.id, id).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "There is no such dictation",
+        )
+    })
 }
 
 async fn ready(State(agent): State<Agent>, headers: HeaderMap, body: Bytes) -> Reply {
@@ -105,7 +133,8 @@ async fn ready(State(agent): State<Agent>, headers: HeaderMap, body: Bytes) -> R
     let readiness = tokio::task::spawn_blocking(move || super::readiness(&app))
         .await
         .map_err(|_| ApiError::from(StartError::Internal))?;
-    let mut reply = json!({"version": 1, "ready": readiness.is_ok(), "busy": super::is_busy(agent.app())});
+    let mut reply =
+        json!({"version": 1, "ready": readiness.is_ok(), "busy": super::is_busy(agent.app())});
     if let Err(reason) = readiness {
         reply["reason"] = reason.as_str().into();
     }
@@ -116,7 +145,11 @@ async fn start(State(agent): State<Agent>, headers: HeaderMap, body: Bytes) -> R
     let grant = agent.dictation_grant(&headers)?;
     let request: Start = parse(&body)?;
     if request.site.as_deref().is_some_and(|site| !is_site(site)) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid", "The site must be a bare host name"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid",
+            "The site must be a bare host name",
+        ));
     }
     // Spawned, so a client that disconnects now still gets a supervised session.
     let session = tokio::spawn(super::start(agent.app().clone(), grant, request.site))
@@ -127,17 +160,27 @@ async fn start(State(agent): State<Agent>, headers: HeaderMap, body: Bytes) -> R
         "session": session.id().to_string(),
         "state": session.status().state(),
         "max_seconds": MAX_RECORDING_SECONDS,
-    })).into_response())
+    }))
+    .into_response())
 }
 
 async fn status(State(agent): State<Agent>, headers: HeaderMap, body: Bytes) -> Reply {
     let grant = agent.dictation_grant(&headers)?;
     let request: Poll = parse(&body)?;
     if request.wait_ms > MAX_WAIT_MS {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid", "wait_ms must be 25000 or less"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid",
+            "wait_ms must be 25000 or less",
+        ));
     }
     let session = owned(&agent, &grant, request.session)?;
-    Ok(Json(session.poll(request.since, Duration::from_millis(request.wait_ms)).await).into_response())
+    Ok(Json(
+        session
+            .poll(request.since, Duration::from_millis(request.wait_ms))
+            .await,
+    )
+    .into_response())
 }
 
 async fn stop(State(agent): State<Agent>, headers: HeaderMap, body: Bytes) -> Reply {
@@ -160,11 +203,30 @@ mod tests {
 
     #[test]
     fn a_site_is_a_bare_host_name() {
-        for good in ["chatgpt.com", "localhost:5173", "xn--bcher-kva.example", "127.0.0.1"] {
+        for good in [
+            "chatgpt.com",
+            "localhost:5173",
+            "xn--bcher-kva.example",
+            "127.0.0.1",
+        ] {
             assert!(is_site(good), "{good}");
         }
         let long = "a".repeat(MAX_SITE_LEN + 1);
-        for bad in ["", ":80", "https://chatgpt.com", "chatgpt.com/path", "ChatGPT.com", "a b", "a.example:", "a.example:0", "a.example:99999", "a.example:+80", "a:1:2", "bücher.example", &long] {
+        for bad in [
+            "",
+            ":80",
+            "https://chatgpt.com",
+            "chatgpt.com/path",
+            "ChatGPT.com",
+            "a b",
+            "a.example:",
+            "a.example:0",
+            "a.example:99999",
+            "a.example:+80",
+            "a:1:2",
+            "bücher.example",
+            &long,
+        ] {
             assert!(!is_site(bad), "{bad}");
         }
     }
@@ -175,9 +237,16 @@ mod tests {
         assert!(parse::<Start>(b"{}").is_ok_and(|start| start.site.is_none()));
         assert!(parse::<Start>(br#"{"site":"chatgpt.com","text":"x"}"#).is_err());
         let id = uuid::Uuid::new_v4();
-        let poll = parse::<Poll>(format!(r#"{{"session":"{id}"}}"#).as_bytes()).ok().unwrap();
+        let poll = parse::<Poll>(format!(r#"{{"session":"{id}"}}"#).as_bytes())
+            .ok()
+            .unwrap();
         assert_eq!((poll.session, poll.since, poll.wait_ms), (id, None, 0));
-        let error = parse::<Target>(br#"{"session":"not-an-id"}"#).err().unwrap();
-        assert_eq!((error.0, &error.1["code"]), (StatusCode::BAD_REQUEST, &json!("invalid")));
+        let error = parse::<Target>(br#"{"session":"not-an-id"}"#)
+            .err()
+            .unwrap();
+        assert_eq!(
+            (error.0, &error.1["code"]),
+            (StatusCode::BAD_REQUEST, &json!("invalid"))
+        );
     }
 }

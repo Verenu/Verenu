@@ -176,7 +176,10 @@ impl AppSession {
     }
 
     fn lock(&self) -> MutexGuard<'_, Progress> {
-        self.0.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.0
+            .progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(crate) fn id(&self) -> uuid::Uuid {
@@ -197,7 +200,9 @@ impl AppSession {
 
     /// What the pill shows. A long site loses its start, because its end names the domain.
     pub(crate) fn label(&self) -> String {
-        let Some(site) = self.site() else { return self.name().to_owned() };
+        let Some(site) = self.site() else {
+            return self.name().to_owned();
+        };
         let mut name: String = self.name().chars().take(MAX_LABEL_NAME_CHARS).collect();
         if name.len() < self.name().len() {
             name = format!("{}…", name.trim_end());
@@ -278,7 +283,9 @@ impl AppSession {
     }
 
     pub(super) fn expired(&self, now: Instant) -> bool {
-        self.lock().finished_at.is_some_and(|at| now.saturating_duration_since(at) >= RESULT_LIFETIME)
+        self.lock()
+            .finished_at
+            .is_some_and(|at| now.saturating_duration_since(at) >= RESULT_LIFETIME)
     }
 
     pub(super) fn seq(&self) -> u64 {
@@ -300,10 +307,24 @@ impl AppSession {
             Phase::Cancelled(reason) => ("cancelled", None, Some(reason.code())),
         };
         let level = matches!(progress.phase, Phase::Recording).then(|| {
-            let level = progress.capture.as_ref().map_or(0.0, |capture| f32::from_bits(capture.level.load(Ordering::Relaxed)));
-            if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 }
+            let level = progress.capture.as_ref().map_or(0.0, |capture| {
+                f32::from_bits(capture.level.load(Ordering::Relaxed))
+            });
+            if level.is_finite() {
+                level.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
         });
-        Status { version: 1, session: self.0.id.to_string(), seq: self.seq(), state, level, text, code }
+        Status {
+            version: 1,
+            session: self.0.id.to_string(),
+            seq: self.seq(),
+            state,
+            level,
+            text,
+            code,
+        }
     }
 
     /// Answers a poll from the app, which also proves that the app is still there.
@@ -334,16 +355,29 @@ mod tests {
     fn a_session_ends_once_and_shows_text_only_when_done() {
         let session = recording();
         let status = json(&session);
-        assert_eq!((&status["seq"], &status["state"], &status["level"]), (&1.into(), &"recording".into(), &1.0.into()));
+        assert_eq!(
+            (&status["seq"], &status["state"], &status["level"]),
+            (&1.into(), &"recording".into(), &1.0.into())
+        );
         assert!(session.stop_capture().is_some());
         assert!(session.stop_capture().is_none());
         let status = json(&session);
-        assert_eq!((&status["seq"], &status["state"]), (&2.into(), &"processing".into()));
-        assert!(status.get("level").is_none() && status.get("text").is_none() && status.get("code").is_none());
+        assert_eq!(
+            (&status["seq"], &status["state"]),
+            (&2.into(), &"processing".into())
+        );
+        assert!(
+            status.get("level").is_none()
+                && status.get("text").is_none()
+                && status.get("code").is_none()
+        );
         assert!(session.done("Synthetic text".into()));
         assert!(!session.cancel(CancelReason::ByApp) && !session.fail(Failure::Internal));
         let status = json(&session);
-        assert_eq!((&status["seq"], &status["state"], &status["text"]), (&3.into(), &"done".into(), &"Synthetic text".into()));
+        assert_eq!(
+            (&status["seq"], &status["state"], &status["text"]),
+            (&3.into(), &"done".into(), &"Synthetic text".into())
+        );
         session.erase();
         assert_eq!(json(&session)["text"], "");
 
@@ -375,7 +409,9 @@ mod tests {
             let session = session.clone();
             async move { session.poll(Some(1), Duration::from_secs(25)).await }
         });
-        while session.lock().waiting == 0 { tokio::task::yield_now().await; }
+        while session.lock().waiting == 0 {
+            tokio::task::yield_now().await;
+        }
         assert!(!session.client_gone(Instant::now() + CLIENT_TIMEOUT));
         poll.abort();
         let _ = poll.await;
@@ -389,9 +425,14 @@ mod tests {
             let session = session.clone();
             async move { session.poll(Some(1), Duration::from_secs(25)).await }
         });
-        while session.lock().waiting == 0 { tokio::task::yield_now().await; }
+        while session.lock().waiting == 0 {
+            tokio::task::yield_now().await;
+        }
         assert!(session.stop_capture().is_some());
-        let status = tokio::time::timeout(Duration::from_secs(1), poll).await.unwrap().unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(1), poll)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!((status.state, status.seq), ("processing", 2));
         assert_eq!(session.poll(Some(1), Duration::from_secs(25)).await.seq, 2);
         assert_eq!(session.poll(Some(2), Duration::ZERO).await.seq, 2);
@@ -399,11 +440,22 @@ mod tests {
 
     #[test]
     fn labels_keep_the_end_of_a_long_site() {
-        let label = |name: &str, site: Option<&str>| AppSession::new("owner".into(), name.into(), site.map(Into::into)).label();
-        assert_eq!(label("Verenu for Chrome", Some("chatgpt.com")), "Verenu for Chrome · chatgpt.com");
+        let label = |name: &str, site: Option<&str>| {
+            AppSession::new("owner".into(), name.into(), site.map(Into::into)).label()
+        };
+        assert_eq!(
+            label("Verenu for Chrome", Some("chatgpt.com")),
+            "Verenu for Chrome · chatgpt.com"
+        );
         assert_eq!(label("Notes", None), "Notes");
-        let long = label("Notes", Some("chatgpt.com.a-very-long-subdomain.evil.example"));
-        assert!(long.starts_with("Notes · …") && long.ends_with("subdomain.evil.example"), "{long}");
+        let long = label(
+            "Notes",
+            Some("chatgpt.com.a-very-long-subdomain.evil.example"),
+        );
+        assert!(
+            long.starts_with("Notes · …") && long.ends_with("subdomain.evil.example"),
+            "{long}"
+        );
         assert!(label(&"n".repeat(40), Some("chatgpt.com")).ends_with("… · chatgpt.com"));
     }
 

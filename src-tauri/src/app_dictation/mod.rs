@@ -49,12 +49,17 @@ pub(crate) struct AppDictations(Arc<Mutex<Vec<AppSession>>>);
 
 impl AppDictations {
     fn lock(&self) -> MutexGuard<'_, Vec<AppSession>> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Another app's session looks the same as one that does not exist.
     fn find(&self, owner: &str, id: uuid::Uuid, now: Instant) -> Option<AppSession> {
-        self.lock().iter().find(|session| session.id() == id && session.owner() == owner && !session.expired(now)).cloned()
+        self.lock()
+            .iter()
+            .find(|session| session.id() == id && session.owner() == owner && !session.expired(now))
+            .cloned()
     }
 
     fn insert(&self, session: AppSession) {
@@ -66,7 +71,11 @@ impl AppDictations {
     }
 
     fn take_owned_by(&self, owner: Option<&str>) -> Vec<AppSession> {
-        self.lock().extract_if(.., |session| owner.is_none_or(|owner| session.owner() == owner)).collect()
+        self.lock()
+            .extract_if(.., |session| {
+                owner.is_none_or(|owner| session.owner() == owner)
+            })
+            .collect()
     }
 }
 
@@ -87,22 +96,32 @@ pub(crate) fn find(app: &AppHandle, owner: &str, id: uuid::Uuid) -> Option<AppSe
 }
 
 pub(crate) fn is_busy(app: &AppHandle) -> bool {
-    app.state::<SharedState>().lock().is_ok_and(|state| !state.lifecycle.is_idle())
+    app.state::<SharedState>()
+        .lock()
+        .is_ok_and(|state| !state.lifecycle.is_idle())
 }
 
 /// Whether a dictation could start now. Never opens the microphone.
 pub(crate) fn readiness(app: &AppHandle) -> Result<(), NotReady> {
-    if !matches!(crate::legal_deletion::marker_path(&crate::app_data_dir()).try_exists(), Ok(false)) {
+    if !matches!(
+        crate::legal_deletion::marker_path(&crate::app_data_dir()).try_exists(),
+        Ok(false)
+    ) {
         return Err(NotReady::ConsentRequired);
     }
     pipeline::transcription_readiness(app)?;
     #[cfg(target_os = "macos")]
     {
-        use crate::system::mac_app::{is_accessibility_verified, microphone_permission_status, MicrophonePermission};
+        use crate::system::mac_app::{
+            is_accessibility_verified, microphone_permission_status, MicrophonePermission,
+        };
         if !is_accessibility_verified() && !crate::commands::check_accessibility_permission(false) {
             return Err(NotReady::NotConfigured);
         }
-        if matches!(microphone_permission_status(), MicrophonePermission::Denied | MicrophonePermission::Restricted) {
+        if matches!(
+            microphone_permission_status(),
+            MicrophonePermission::Denied | MicrophonePermission::Restricted
+        ) {
             return Err(NotReady::MicUnavailable);
         }
     }
@@ -114,7 +133,11 @@ pub(crate) fn readiness(app: &AppHandle) -> Result<(), NotReady> {
 
 /// Starts recording for the app that holds `grant`. The returned session is already
 /// cancelled if the user or a revocation stopped it while the microphone was opening.
-pub(crate) async fn start(app: AppHandle, grant: Grant, site: Option<String>) -> Result<AppSession, StartError> {
+pub(crate) async fn start(
+    app: AppHandle,
+    grant: Grant,
+    site: Option<String>,
+) -> Result<AppSession, StartError> {
     let session = AppSession::new(grant.id, grant.name, site);
     let opened = {
         let (app, session) = (app.clone(), session.clone());
@@ -156,14 +179,21 @@ fn open(app: &AppHandle, session: &AppSession) -> Result<(), StartError> {
         state.pill_placement_stale = true;
     }
     crate::core::hotkey::set_handless_active(true);
-    let started = pipeline::start_recording_session_ex(app, &state, "handsfree", true, pipeline::RecordingStartOptions {
-        show_recording_pill: true,
-        emit_globally: false,
-        start_cue_delay_ms: pipeline::start_stop_sounds_enabled(app).then_some(crate::media::sound::START_CUE_HANDSFREE_DELAY_MS),
-        durable: false,
-        on_capture_end: pipeline::CaptureEnd::EventOnly,
-        app_session: Some(session.id()),
-    });
+    let started = pipeline::start_recording_session_ex(
+        app,
+        &state,
+        "handsfree",
+        true,
+        pipeline::RecordingStartOptions {
+            show_recording_pill: true,
+            emit_globally: false,
+            start_cue_delay_ms: pipeline::start_stop_sounds_enabled(app)
+                .then_some(crate::media::sound::START_CUE_HANDSFREE_DELAY_MS),
+            durable: false,
+            on_capture_end: pipeline::CaptureEnd::EventOnly,
+            app_session: Some(session.id()),
+        },
+    );
     if started.is_err() && !session.is_finished() {
         log::warn!("app dictation: the microphone did not open");
         if !is_busy(app) {
@@ -183,9 +213,16 @@ fn open(app: &AppHandle, session: &AppSession) -> Result<(), StartError> {
 
 /// Stops recording. The text follows through the session.
 pub(crate) fn stop(app: &AppHandle, session: &AppSession) {
-    let Some(ended_early) = session.stop_capture() else { return };
+    let Some(ended_early) = session.stop_capture() else {
+        return;
+    };
     let state = app.state::<SharedState>().inner().clone();
-    tauri::async_runtime::spawn(pipeline::run_pipeline_for_ended_capture(app.clone(), state, true, ended_early));
+    tauri::async_runtime::spawn(pipeline::run_pipeline_for_ended_capture(
+        app.clone(),
+        state,
+        true,
+        ended_early,
+    ));
 }
 
 pub(crate) fn cancel(app: &AppHandle, session: &AppSession, reason: CancelReason) {
@@ -195,7 +232,9 @@ pub(crate) fn cancel(app: &AppHandle, session: &AppSession, reason: CancelReason
     let state = app.state::<SharedState>().inner().clone();
     // Nothing to take means the pipeline is closing the microphone or saving the text.
     // It finds the session cancelled.
-    let Some(taken) = pipeline::take_for_app_cancel(&state, session) else { return };
+    let Some(taken) = pipeline::take_for_app_cancel(&state, session) else {
+        return;
+    };
     crate::core::hotkey::set_handless_active(false);
     crate::media::sound::cancel_pending_start();
     match taken {
@@ -223,9 +262,15 @@ pub(crate) fn owner_revoked(app: &AppHandle, owner: Option<&str>) {
 
 async fn supervise(app: AppHandle, session: AppSession) {
     let announce = |active: bool| {
-        let _ = app.emit("verenu:app-dictation", AppDictationEvent {
-            active, id: session.owner(), name: session.name(), site: session.site(),
-        });
+        let _ = app.emit(
+            "verenu:app-dictation",
+            AppDictationEvent {
+                active,
+                id: session.owner(),
+                name: session.name(),
+                site: session.site(),
+            },
+        );
     };
     let mark_recording = |recording: bool| {
         if let Ok(access) = app_access::store(&app) {
@@ -279,7 +324,9 @@ mod tests {
         assert!(done.done("Synthetic text".into()));
         let now = Instant::now();
         assert!(sessions.find("mine", done.id(), now).is_some());
-        assert!(sessions.find("mine", done.id(), now + session::RESULT_LIFETIME).is_none());
+        assert!(sessions
+            .find("mine", done.id(), now + session::RESULT_LIFETIME)
+            .is_none());
     }
 
     #[test]
@@ -288,7 +335,14 @@ mod tests {
         let (mine, other) = (session("mine"), session("other"));
         sessions.insert(mine.clone());
         sessions.insert(other.clone());
-        assert_eq!(sessions.take_owned_by(Some("mine")).iter().map(AppSession::id).collect::<Vec<_>>(), [mine.id()]);
+        assert_eq!(
+            sessions
+                .take_owned_by(Some("mine"))
+                .iter()
+                .map(AppSession::id)
+                .collect::<Vec<_>>(),
+            [mine.id()]
+        );
         let now = Instant::now();
         assert!(sessions.find("mine", mine.id(), now).is_none());
         assert!(sessions.find("other", other.id(), now).is_some());
