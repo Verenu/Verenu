@@ -38,7 +38,7 @@
 
 {#if bests.length > 0}
   <section class="block" aria-labelledby="bests-h">
-    <h2 id="bests-h">Your bests</h2>
+    <h2 id="bests-h">All-time bests</h2>
     <table class="rank-table">
       <tbody>
         {#each bests as best (best.label)}

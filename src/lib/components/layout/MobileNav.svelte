@@ -9,7 +9,7 @@
 		{ id: 'insights', label: 'Insights', icon: 'chart' },
 	] as const;
 
-	const LIBRARY = [{ id: 'contexts', label: 'Contexts', icon: 'layers' }] as const;
+	const LIBRARY = [{ id: 'contexts', label: 'Groups', icon: 'layers' }] as const;
 	const LEGACY_LIBRARY = [
 		{ id: 'dictionary', label: 'Words', icon: 'book' },
 		{ id: 'snippets', label: 'Snippets', icon: 'scissors' },

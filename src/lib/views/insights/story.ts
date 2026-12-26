@@ -2,7 +2,7 @@ import { pctDelta, fmtNumber, parseLocalDay } from './helpers';
 import { timeSavedMs } from './analytics';
 import type { InsightsDay, InsightsPayload } from './types';
 
-export type InsightsTab = 'habits' | 'places' | 'words' | 'records' | 'speed' | 'cost';
+export type InsightsTab = 'habits' | 'places' | 'words' | 'speed';
 export type ChartUnit = 'day' | 'week' | 'month';
 export type ChartMetric = 'words' | 'saved' | 'pace';
 

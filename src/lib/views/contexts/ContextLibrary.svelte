@@ -347,7 +347,7 @@
         {#if inherited[tab].length > 0}
           <button type="button" class="inherited-toggle" aria-expanded={listInherited} disabled={Boolean(q)} onclick={() => { showInherited = !showInherited; }}>
             <Icon name="chevronRight" size={14} />
-            {q ? 'From Everywhere' : `${inherited[tab].length.toLocaleString()} more from Everywhere`}
+            {q ? 'From Everywhere' : `${inherited[tab].length.toLocaleString()}${own[tab].length > 0 ? ' more' : ''} from Everywhere`}
           </button>
           {#if listInherited}
             <div class="item-list" in:pageSwap={{ axis: 'y', distance: -motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.fast) }}>

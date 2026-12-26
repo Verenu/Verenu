@@ -67,7 +67,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'text-cleanup', section: 'text', label: 'Cleanup', description: 'Remove filler words and fix punctuation before text is typed', target: 'text-cleanup', keywords: ['formatting', 'rewrite', 'llm', 'ai', 'filler', 'um', 'grammar', 'raw transcript'] },
   { id: 'text-voice-commands', section: 'text', label: 'Voice commands', description: 'Say spoken punctuation, line breaks, and scratch that while dictating', target: 'text-voice-commands', keywords: ['voice commands', 'spoken punctuation', 'punctuation', 'new line', 'line break', 'new paragraph', 'scratch that', 'delete that', 'commands'] },
   { id: 'text-spacing', section: 'text', label: 'Smart spacing and capitalization', description: 'Adjust inserted text using the cursor context', target: 'text-spacing', keywords: ['caps', 'capitalization', 'punctuation', 'capital letters', 'extra space'], formerly: ['Contextual formatting', 'Auto spacing', 'Contextual caps'] },
-  { id: 'text-caps-lock', section: 'text', label: 'Automatic caps lock detection', description: 'Output dictation in uppercase while Caps Lock is on', target: 'text-caps-lock', keywords: ['uppercase', 'capitalization'] },
+  { id: 'text-caps-lock', section: 'text', label: 'Capitals while Caps Lock is on', formerly: ['Automatic caps lock detection'], description: 'Output dictation in uppercase while Caps Lock is on', target: 'text-caps-lock', keywords: ['uppercase', 'capitalization'] },
   { id: 'general-legacy', section: 'general', label: 'Legacy pages', description: 'Restore App Mappings, Dictionary, and Snippets pages', target: 'general-legacy', keywords: ['old pages'], formerly: ['App Mappings', 'Dictionary', 'Snippets'] },
 
   { id: 'keys-groq', section: 'models', label: 'Groq API key', description: 'Connect Groq, or replace or remove its key', target: 'api-key-groq', fallbackTarget: 'custom-providers', keywords: ['whisper', 'qwen', 'free', 'password', 'token', 'provider'] },
@@ -209,13 +209,6 @@ function scoreEntry(entry: SettingsSearchEntry, query: string, tokens: string[],
   if (keywords.includes(query)) return 55;
   const inName = tokens.filter((token) => names.some((name) => name.includes(stem(token)))).length;
   return (partial ? 35 * (found.length / tokens.length) : 35) + inName;
-}
-
-/** The old name to show beside a result, when that is what the person typed. */
-export function formerNameFor(entry: SettingsSearchEntry, rawQuery: string): string | null {
-  const query = normalize(rawQuery);
-  if (query.length < 3 || normalize(entry.label).includes(query)) return null;
-  return entry.formerly?.find((name) => normalize(name).includes(query)) ?? null;
 }
 
 export function searchSettings(

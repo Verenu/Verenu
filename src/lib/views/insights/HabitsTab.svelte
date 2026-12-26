@@ -2,6 +2,7 @@
   import { activeDayCount, peakWeekday, weekdayStats, WEEKDAY_LONG } from './analytics';
   import { fmtHour } from './helpers';
   import HoursChart from './HoursChart.svelte';
+  import Records from './Records.svelte';
   import { peakHour } from './story';
   import type { InsightsPayload } from './types';
   import WeekdayChart from './WeekdayChart.svelte';
@@ -29,3 +30,5 @@
   <h2 id="calendar-h">Your year</h2>
   <YearCalendar daily={data.streak_daily} historyStartedOn={data.history_started_on} />
 </section>
+
+<Records {data} />

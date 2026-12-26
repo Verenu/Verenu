@@ -33,6 +33,7 @@
   const rows = $derived(showAll ? places.top : places.top.slice(0, SHORT_LIST));
   const most = $derived(Math.max(1, places.top[0]?.words ?? 0));
   const compared = $derived(places.prev_comparable);
+  const anyChange = $derived(compared && rows.some((place) => place.prev_words > 0));
   const missing = $derived(Math.max(0, data.totals.total_transcriptions - places.dictations));
 
   const byId = $derived(new Map(contexts.map((context) => [context.id, context])));
@@ -47,6 +48,7 @@
   <section class="block" aria-labelledby="places-h">
     <h2 class="sr" id="places-h">Apps and sites</h2>
     <table class="rank-table">
+      {#if anyChange}<thead class="wide-only"><tr><td></td><td class="num compared">vs previous {data.range_days} days</td><td></td></tr></thead>{/if}
       <tbody>
         {#each rows as place, i (`${place.kind}:${place.name}`)}
           {@const name = placeName(place.name, place.kind)}
@@ -114,6 +116,7 @@
 <style>
   .place { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .place-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .compared.compared { padding-block: 0 4px; border-top: 0; color: var(--ink-mute); font-size: var(--fs-caption); }
   .change { display: inline-flex; align-items: center; justify-content: flex-end; gap: 3px; }
   .change.up { color: var(--ink-strong); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

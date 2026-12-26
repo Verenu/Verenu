@@ -12,7 +12,6 @@
   import { isAndroid, isMobile } from '../../platform';
   import { isT3App } from '../../t3Skills';
   import CompactSelect from '../../components/CompactSelect.svelte';
-  import Disclosure from '../../components/Disclosure.svelte';
   import Icon from '../../components/Icon.svelte';
   import Toggle from '../../components/Toggle.svelte';
 
@@ -127,31 +126,37 @@
   {/if}
   {#each mappingNotes as text (text)}<p class="note"><Icon name="info" size={14} />{text}</p>{/each}
 
-  <Disclosure label="More options" id="context-more" class="context-more" bind:open={more}>
-    <div class="line" data-part="formatting">
-      <span class="name">Smart spacing and capitalization</span>
-      {#if solo}<Toggle checked={here.formatting} label="Smart spacing and capitalization" onchange={(on) => void run(saveEverywhereStyle({ formatting: on }))} />
-      {:else}<CompactSelect value={formattingValue} options={formattingOptions} display={formattingValue ? undefined : `${base.formatting ? 'On' : 'Off'} (default)`} label="Smart spacing and capitalization" onchange={(value) => void save({ contextual_formatting_override: value === '' ? null : value === 'off' })} />{/if}
+  <div class="line" data-part="more">
+    <span class="name" id="context-more-name">More options</span>
+    <button type="button" class="open" aria-labelledby="context-more-name" aria-expanded={more} aria-controls={more ? 'context-more' : undefined} onclick={() => { more = !more; }}><Icon name="chevronDown" size={15} /></button>
+  </div>
+  {#if more}
+    <div id="context-more" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+      <div class="line" data-part="formatting">
+        <span class="name">Smart spacing and capitalization</span>
+        {#if solo}<Toggle checked={here.formatting} label="Smart spacing and capitalization" onchange={(on) => void run(saveEverywhereStyle({ formatting: on }))} />
+        {:else}<CompactSelect value={formattingValue} options={formattingOptions} display={formattingValue ? undefined : `${base.formatting ? 'On' : 'Off'} (default)`} label="Smart spacing and capitalization" onchange={(value) => void save({ contextual_formatting_override: value === '' ? null : value === 'off' })} />{/if}
+      </div>
+      {#if !isMobile}
+        <div class="line" data-part="chunks">
+          <span class="name">Paste long text in chunks</span>
+          <Toggle checked={context.paste_in_chunks} label="Paste in chunks" onchange={(value) => void save({ paste_in_chunks: value })} />
+        </div>
+      {/if}
+      {#if hasT3}
+        <div class="line" data-part="t3">
+          <span class="name">T3 Code skill names</span>
+          <Toggle checked={!context.t3_skill_mentions_disabled} label="Format spoken skill names in T3 Code" onchange={(value) => void save({ t3_skill_mentions_disabled: !value })} />
+        </div>
+      {/if}
     </div>
-    {#if !isMobile}
-      <div class="line" data-part="chunks">
-        <span class="name">Paste long text in chunks</span>
-        <Toggle checked={context.paste_in_chunks} label="Paste in chunks" onchange={(value) => void save({ paste_in_chunks: value })} />
-      </div>
-    {/if}
-    {#if hasT3}
-      <div class="line" data-part="t3">
-        <span class="name">T3 Code skill names</span>
-        <Toggle checked={!context.t3_skill_mentions_disabled} label="Format spoken skill names in T3 Code" onchange={(value) => void save({ t3_skill_mentions_disabled: !value })} />
-      </div>
-    {/if}
-  </Disclosure>
+  {/if}
 </section>
 
 <style>
   .line { position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); width: 100%; min-height: 52px; }
   .line::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: var(--line-soft); }
-  .writes > .line:first-child::before, .writes :global(#context-more > .line:first-child)::before { display: none; }
+  .writes > .line:first-child::before { display: none; }
   .name { flex: 0 1 auto; min-width: 0; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; line-height: 1.4; }
   .name small { display: block; color: var(--ink-mute); font-size: var(--fs-small); font-weight: 400; }
 
@@ -163,7 +168,6 @@
   .open[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
   @media (hover: hover) { .open:hover { background: var(--control-hover); } }
   .open:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
-  .writes :global(.context-more) { margin-top: var(--s-3); }
 
   .instructions { display: grid; gap: var(--s-2); padding: var(--s-1) 0 var(--s-4); }
   .instructions textarea { display: block; box-sizing: border-box; width: 100%; min-height: 60px; line-height: 1.5; resize: vertical; }

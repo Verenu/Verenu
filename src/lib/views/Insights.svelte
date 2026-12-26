@@ -16,11 +16,9 @@
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import { formatAppLabel } from './home/helpers';
-  import CostTab from './insights/CostTab.svelte';
   import HabitsTab from './insights/HabitsTab.svelte';
   import Overview from './insights/Overview.svelte';
   import PlacesTab from './insights/PlacesTab.svelte';
-  import RecordsTab from './insights/RecordsTab.svelte';
   import SpeedTab from './insights/SpeedTab.svelte';
   import WordsTab from './insights/WordsTab.svelte';
   import type { PricingSnapshot } from './insights/pricing';
@@ -52,6 +50,9 @@
     if (kind === 'site') return name;
     return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || formatAppLabel(name);
   }
+
+  /** Zero stands for every group, since no group has that id. */
+  const groupOptions = $derived([{ value: 0, label: 'All groups' }, ...contexts.map((context) => ({ value: context.id, label: context.name }))]);
 
   const rows = $derived(data ? overviewRows(data, pricing, placeName) : []);
 
@@ -205,9 +206,8 @@
         <button type="button" class="filter" aria-label="Show every context group, not only {activeContext.name}" onclick={clearContext}>{activeContext.name}<Icon name="close" size={12} /></button>
       {/if}
     </div>
-    {#if session.tab !== 'records'}
-      <CompactSelect value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange} />
-    {/if}
+    <CompactSelect value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange}
+      second={contexts.length > 1 ? { label: 'Context group', value: session.contextId ?? 0, options: groupOptions, onchange: (id) => pickContext(id || null) } : undefined} />
   </header>
 
   {#if githubState.username && (github?.warning || githubState.error)}
@@ -245,9 +245,7 @@
           {#if session.tab === 'habits'}<HabitsTab {data} />
           {:else if session.tab === 'places'}<PlacesTab {data} {contexts} groups={whole} {placeName} oncontext={pickContext} />
           {:else if session.tab === 'words'}<WordsTab {data} {contextName} onadded={() => void load({ silent: true })} />
-          {:else if session.tab === 'records'}<RecordsTab {data} />
-          {:else if session.tab === 'speed'}<SpeedTab {data} />
-          {:else if session.tab === 'cost'}<CostTab {data} {pricing} />
+          {:else if session.tab === 'speed'}<SpeedTab {data} {pricing} />
           {:else}<Overview {data} {rows} metric={session.metric} {github} {rangeText} onmetric={(metric) => (session.metric = metric)} onopen={open} />{/if}
         </div>
       {/key}
@@ -258,6 +256,8 @@
 <style>
   .insights { position: relative; width: min(100%, var(--page-column)); min-width: 0; margin-inline: auto; padding: var(--page-pad-y) var(--page-pad-x) 48px; container: insights / inline-size; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); margin: var(--native-chrome-below-clearance, 0px) 0 var(--s-8); }
+  /* The menu is taller than the title, and must not push it lower than on the other pages. */
+  .head > :global(.compact-select) { margin-block: -8px; }
   .head-title { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
   .back { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 -4px 0 -8px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-mute); cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   @media (hover: hover) { .back:hover { background: var(--control-hover); color: var(--ink-strong); } .filter:hover { background: var(--control-active); } }

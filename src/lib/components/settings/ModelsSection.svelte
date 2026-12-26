@@ -947,7 +947,7 @@
 
   const LEVELS = ['fastest', 'balanced', 'accurate'] as const;
   type Level = (typeof LEVELS)[number];
-  const levelOptions: { value: Level; label: string }[] = [
+  const levelOptions: { value: Level | 'custom'; label: string }[] = [
     { value: 'fastest', label: 'Fastest' }, { value: 'balanced', label: 'Balanced' }, { value: 'accurate', label: 'Quality' },
   ];
   const LEVEL_NOTE: Record<Level, string> = {
@@ -1230,8 +1230,8 @@
         {#if use.transcription === 'main' && cloudPresets(service.id).length > 1}
           {@const current = levelOf(service.id)}
           <div class="level" data-setting-target="models-active">
-            <Segmented value={current ?? ('' as Level)} options={levelOptions} label="Speed or quality" onchange={(next) => chooseLevel(service, next)} />
-            <p class="body-text level-note">{current ? LEVEL_NOTE[current] : 'You chose your own mix of models under More options.'}</p>
+            <Segmented value={current ?? 'custom'} options={current ? levelOptions : [...levelOptions, { value: 'custom', label: 'Custom' }]} label="Speed or quality" onchange={(next) => { if (next !== 'custom') chooseLevel(service, next); }} />
+            {#if current}<p class="body-text level-note">{LEVEL_NOTE[current]}</p>{/if}
           </div>
         {/if}
         <div class="body-actions">

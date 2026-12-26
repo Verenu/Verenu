@@ -33,13 +33,27 @@ Do not define `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.ui-dropdown-*`, or 
 - **Motion.** Things respond on press, move a few pixels, and settle in under 260ms. Animate only `transform` and `opacity`. No blur, backdrop filters, or animated shadows: WebKitGTK repaints them in software. Exits are faster than entrances. `--ui-ease-spring` is for thumbs, checks, and the pill. Under reduced motion, movement becomes a short fade.
 
 ```svelte
-<PageHeader title="Sync" description="Keep your words and settings the same on every device." />
+<PageHeader title="Sync" />
 <Group title="Devices">
-  <Row label="Mute paired devices" description="While you dictate." help="Longer detail goes here.">
-    <Toggle checked={muting} label="Mute paired devices" onchange={save} />
+  <Row label="Mute my other devices while I dictate">
+    <Toggle checked={muting} label="Mute my other devices while I dictate" onchange={save} />
   </Row>
 </Group>
 ```
+
+## Show less
+
+A page opens with one answer and a few controls. Everything else is one click away. Check each page against these before you check its colors.
+
+- **A row is a label and a control.** No caption by default. Write one only when leaving it out could cost someone money, privacy, or data, or when it shows a live value, a state, or an error. If a label needs a caption to be understood, fix the label.
+- **No page or section descriptions.** The title and the content say it.
+- **Fold what most people never touch.** Use `SettingsFold` in Settings and `Disclosure` elsewhere. Open the fold by itself when something inside it needs attention or search points at it.
+- **An info icon is for a fact people look up,** such as what analytics includes. At most two or three on a page.
+- **Show one number once.** A figure worth a card is worth the top of the page. The rest belongs on a detail screen.
+- **Do not link to what the sidebar already shows.**
+- **Say an inherited value in lighter text,** such as "Medium (default)". Pass it to `CompactSelect` as `display`. "Default" alone hides the answer.
+- **Report a failed action in a message over the page** with `verenu:error`, so nothing on it moves. An inline callout is for a page that could not load.
+- **Keep the keyboard's place.** When an action removes the button that was pressed, move focus to the next one like it.
 
 ## Speed limits
 
@@ -57,16 +71,16 @@ Insights sets the pattern. The title of a chart says what it shows ("You talk mo
 
 ## Page layout
 
-Home, Insights, Style, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title and one line of description on the left and, where it has usage figures, a number-over-label readout on the right. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
+Home, Insights, Style, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title on the left and at most one control or readout on the right. The content follows without a description. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
 
 ### Models & providers
 
 One page, id `models`. The old Providers id, `keys`, still opens it, so keep that alias for saved links and setup. The order answers four questions: does it work, what can run dictation, what happens when that stops, and how do I choose exact models.
 
-- **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. With no blocking problem, one sentence from `dictationRoute` says where the voice and the text go and what that costs. It reads both steps, so never write "stays on this computer" by hand.
-- **Rows, not cards.** Every choice is a `ServiceRow` with the same three facts: price, where the voice goes, and state. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
+- **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. When speech and cleanup go to different services, or an undo is on offer, one sentence from `dictationRoute` says where the voice and the text go and what that costs. With one service for both, its row says "In use" and the sentence stays away. It reads both steps, so never write "stays on this computer" by hand.
+- **Rows, not cards.** Every choice is a `ServiceRow` with a name, a short price, and its state. Where the voice goes is in the open row. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
 - **Plain words.** Say service, backup, speech, and cleanup. "API key" appears once, in `ServiceConnect`, beside its explanation. Model names appear only when a size is in use and inside More options.
-- **More options.** Exact models, backup order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`.
+- **More options.** Exact models, one row for speech and one for cleanup, their backups in order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`.
 
 ### Dictation pill
 
@@ -80,7 +94,7 @@ One capsule covers every state. Its twelve strokes are the only ink: they are vo
 
 ### Appearance
 
-Appearance is its own Settings section. It opens with a live preview drawn from the active theme tokens, then shows mode, accent, themes, and interface font. Mode, theme, and font choices are `look-card` picture cards: the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. General keeps a compact System, Light, and Dark switch that links to the full page.
+Appearance is its own Settings section. It shows mode, pill position, accent, interface font, and one row of themes with the rest behind "Show all themes". A choice applies to the whole window at once, so there is no separate preview. A mode is a small picture of the app and a theme is a swatch of its own colors. On both, the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. General keeps a compact System, Light, and Dark switch.
 
 ## Standard controls
 
@@ -123,7 +137,7 @@ For a plain single-choice select, use [`CompactSelect.svelte`](src/lib/component
 />
 ```
 
-`CompactSelect` also accepts a per-option `description`, a fixed trigger `width` (use it where the label changes with the value, so neighboring text never moves), `menuMinWidth`, and a `menuId`.
+`CompactSelect` also accepts a per-option `description`, a fixed trigger `width` (use it where the label changes with the value, so neighboring text never moves), `menuMinWidth`, and a `menuId`. Pass `second` for one more choice under its own heading in the same menu, as the Insights period menu does for the context group. Show that choice next to the page title while it is active, since the button keeps showing the first one.
 
 When a dropdown needs more than a label per option (icons, search, descriptions), compose it from the structural classes with the same anatomy: `ui-dropdown-trigger ui-dropdown-trigger--compact` on the trigger, `ui-dropdown-menu ui-dropdown-menu--padded` on the menu, and the same fly transition. This centralizes visual treatment while allowing each feature to retain typed values, option descriptions, width constraints, and keyboard behavior.
 

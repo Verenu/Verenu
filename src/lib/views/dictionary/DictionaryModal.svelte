@@ -170,8 +170,8 @@
 
 <Dialog title={`${mode === 'add' ? 'Add' : 'Edit'} ${noun}`} width={440} class="modal-card" initialFocus={() => (inheritedTerm ? mistakeInput : termInput)} onclose={onClose}>
   <FormField label={noun === 'word' ? 'Word or name' : 'Term'} forId="dict-term" value={draftTerm} limit={TERM_LIMIT}
-    hint={inheritedTerm ? 'This one comes from Everywhere, so you can only rename it there.' : contextScoped && mode === 'edit' ? 'If another group uses this word too, it changes there as well.' : 'Spelled exactly how you want it written.'}>
-    <input id="dict-term" class="ui-input" type="text" placeholder="e.g. Kubernetes, Björk, ChatGPT" bind:value={draftTerm} bind:this={termInput} autocomplete="off" spellcheck="false" readonly={inheritedTerm} aria-describedby="dict-term-hint" />
+    hint={inheritedTerm ? 'This one comes from Everywhere, so you can only rename it there.' : contextScoped && mode === 'edit' ? 'If another group uses this word too, it changes there as well.' : ''}>
+    <input id="dict-term" class="ui-input" type="text" placeholder="e.g. Kubernetes, Björk, ChatGPT" bind:value={draftTerm} bind:this={termInput} autocomplete="off" spellcheck="false" readonly={inheritedTerm} aria-describedby={inheritedTerm || (contextScoped && mode === 'edit') ? 'dict-term-hint' : undefined} />
   </FormField>
   <FormField label="Often heard as" optional forId="dict-mistake" value={draftMistake} limit={MISTAKE_LIMIT}
     hint={contextScoped ? 'What Verenu writes by mistake, separated by commas. These only apply in this group.' : 'What Verenu writes by mistake, separated by commas.'}>

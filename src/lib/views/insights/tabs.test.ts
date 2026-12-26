@@ -5,7 +5,7 @@ import ActivityChart from './ActivityChart.svelte';
 import type { GithubSnapshot } from './github';
 import HabitsTab from './HabitsTab.svelte';
 import Overview from './Overview.svelte';
-import { money, overviewRows } from './overview';
+import { modelRows, money, overviewRows } from './overview';
 import PlacesTab from './PlacesTab.svelte';
 import { cachedInsights, rememberInsights, resetInsightsSessionForTests } from './session.svelte';
 import { EMPTY_INSIGHTS, type InsightsPayload } from './types';
@@ -41,15 +41,21 @@ describe('Overview', () => {
     const data = payload({ totals: totals({ words_in_range: 1_284, total_words: 1_284, total_transcriptions: 7, total_speaking_ms: 9 * 60_000 }), daily: week.map((d) => day(d, 180)) });
     const rows = overviewRows(data, null, (name) => name);
     const body = text(render(Overview, { props: { data, metric: 'words', rows, rangeText: 'the last 7 days', onmetric: () => {}, onopen: () => {} } }).body);
-    for (const part of ['Words 1,284', 'Time saved', 'Pace', 'When you talk', 'Apps and sites', 'Your words', 'Records', 'Speed', 'Cost']) expect(body).toContain(part);
+    for (const part of ['Words 1,284', 'Time saved', 'Pace', 'Your habits', 'Apps and sites', 'Your words', 'Speed and cost']) expect(body).toContain(part);
   });
 
   it('answers each line only when there is something to say', () => {
     const rows = (patch: Partial<InsightsPayload>) => Object.fromEntries(overviewRows(payload(patch), null, (name) => name).map((row) => [row.tab, row.value]));
-    expect(Object.values(rows({}))).toEqual(['', '', '', '', '', '']);
+    expect(Object.values(rows({}))).toEqual(['', '', '', '']);
     const place = { name: 'code', kind: 'app' as const, words: 900, transcriptions: 9, speaking_ms: 1, prev_words: 300 };
     expect(rows({ places: { top: [place], count: 1, dictations: 9, prev_comparable: true }, speed: { ...EMPTY_INSIGHTS.speed, measured: 9, median_ms: 1_400 } }))
-      .toMatchObject({ places: 'Mostly code', speed: 'Text in 1.4 s', habits: '' });
+      .toMatchObject({ places: 'Mostly code', speed: '1.4 s', habits: '' });
+  });
+
+  it('puts the time and cost of one model on one line', () => {
+    const speed = { provider: 'groq', model: 'whisper', task: 'transcription', median_ms: 400, runs: 3 } as never;
+    const usage = (model: string) => ({ provider: 'groq', model, task: 'transcription', cost: 0.01 }) as never;
+    expect(modelRows([speed], [usage('whisper'), usage('older')]).map((row) => [row.model, row.median_ms, row.usage?.cost])).toEqual([['whisper', 400, 0.01], ['older', null, 0.01]]);
   });
 
   it('shows small amounts in cents', () => {

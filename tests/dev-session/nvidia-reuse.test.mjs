@@ -8,6 +8,14 @@ import { chromium } from 'playwright';
 const accessPath = process.env.VERENU_SESSION_ACCESS_FILE;
 const runtime = process.env.VERENU_REUSE_TEST_RUNTIME;
 
+/** NVIDIA RE-USE sits under More options, which opens by itself when something in it needs attention. */
+async function openMore(page) {
+  const more = page.getByRole('button', { name: 'More options', exact: true });
+  await more.waitFor();
+  await page.locator('[data-audio-settings]:not([inert])').waitFor();
+  if (await more.getAttribute('aria-expanded') === 'false') await more.click();
+}
+
 test('advanced noise reduction is visible at desktop and phone widths', { skip: !accessPath, timeout: 90_000 }, async () => {
   const access = JSON.parse(await fs.readFile(accessPath, 'utf8'));
   const response = await fetch(`${new URL(access.localAccessUrl).origin}/__verenu_dev/invoke`, {
@@ -27,6 +35,7 @@ test('advanced noise reduction is visible at desktop and phone widths', { skip: 
       await page.goto(access.localAccessUrl);
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
+      await openMore(page);
       await page.setViewportSize(viewport);
       const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
       if (status.state === 'unavailable' && !status.has_files) {
@@ -65,6 +74,7 @@ test('downloaded files can be removed after the GPU becomes unavailable', { skip
     await page.goto(access.localAccessUrl);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
+    await openMore(page);
     const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
     await section.getByText('Downloaded NVIDIA RE-USE files').waitFor();
     assert.equal(await section.getByRole('switch', { name: 'Use NVIDIA RE-USE' }).count(), 0);
@@ -102,6 +112,7 @@ test('turning on NVIDIA RE-USE starts setup and enables it when setup succeeds',
     await page.goto(access.localAccessUrl);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
+    await openMore(page);
     const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
     const toggle = section.getByRole('switch', { name: 'Use NVIDIA RE-USE' });
     await toggle.click();
@@ -145,13 +156,12 @@ test('real-time setup can be retried without disabling the existing NVIDIA model
     await page.goto(access.localAccessUrl);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
+    await openMore(page);
     const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
     await section.getByText('Real-time model unavailable').waitFor();
-    await page.locator('[data-setting-target="audio-noise"]').getByText('Suppress background noise before transcription (RNNoise)').waitFor();
     assert.equal(await section.getByRole('switch', { name: 'Use NVIDIA RE-USE' }).getAttribute('aria-checked'), 'true');
     await section.getByRole('button', { name: 'Retry setup' }).click();
     await section.getByText('Real-time model unavailable').waitFor({ state: 'hidden' });
-    await page.locator('[data-setting-target="audio-noise"]').getByText('Enhance audio before transcription with NVIDIA RE-USE').waitFor();
     assert.equal(retries, 1);
   } finally {
     await browser.close();
@@ -188,6 +198,7 @@ test('base runtime retry still runs when real-time is enabled', { skip: !accessP
     await page.goto(access.localAccessUrl);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
+    await openMore(page);
     const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
     await section.getByRole('switch', { name: 'Use real-time RE-USE for research' }).waitFor();
     baseStatus = 'error';
@@ -324,6 +335,7 @@ test('NVIDIA RE-USE reports availability and preserves audio when the worker fai
       await page.goto(access.localAccessUrl);
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByRole('button', { name: 'Microphone & sound', exact: true }).click();
+      await openMore(page);
       const section = page.locator('[data-setting-target="audio-nvidia-reuse"]');
       await section.getByRole('button', { name: 'Delete downloaded files' }).click();
       await section.getByRole('button', { name: 'Delete files', exact: true }).click();

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SETTINGS_SEARCH_ENTRIES, formerNameFor, searchSettings } from './settingsSearch.svelte';
+import { SETTINGS_SEARCH_ENTRIES, searchSettings } from './settingsSearch.svelte';
 import { SETTINGS_SECTION_ORDER } from './settingsSections';
 
 const platform = vi.hoisted(() => ({ android: false }));
@@ -79,6 +79,7 @@ describe('settings search', () => {
 
   it('finds renamed settings by the name they used to have', () => {
     for (const [query, target] of [
+      ['Automatic caps lock detection', 'text-caps-lock'],
       ['Mute PC audio', 'audio-system-mute'],
       ['Volume of audio while dictating', 'audio-system-mute'],
       ['Pause media while dictating', 'audio-system-mute'],
@@ -91,7 +92,6 @@ describe('settings search', () => {
     ] as const) {
       const [first] = searchSettings(query, visibleSections);
       expect(first?.target, query).toBe(target);
-      if (query !== 'Snippets') expect(formerNameFor(first, query), query).toBe(query);
     }
   });
 

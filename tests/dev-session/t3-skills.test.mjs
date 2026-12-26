@@ -80,7 +80,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
         await page.locator('[data-debug-id="settings.integrations"]').click();
         await page.waitForFunction(() => document.querySelector('[aria-label="T3 Code integration"]')?.getAttribute('aria-busy') === 'false');
         const panel = page.getByRole('region', { name: 'T3 Code integration', exact: true });
-        const countButton = panel.getByRole('button', { name: '3 skills', exact: true });
+        const countButton = panel.getByRole('button', { name: 'Choose skills', exact: true });
         const actions = panel.getByRole('button', { name: 'T3 Code actions', exact: true });
         const before = await invoke('get_t3_skills');
         assert.equal(before.skills.length, 3);
@@ -92,7 +92,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
         }
 
         await countButton.click();
-        const dialog = page.getByRole('dialog', { name: 'Shared T3 skills', exact: true });
+        const dialog = page.getByRole('dialog', { name: 'Skills you can say', exact: true });
         await dialog.waitFor();
         await dialog.evaluate(async node => {
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -117,7 +117,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
         assert.deepEqual(await tokens(), ['$skill-designer']);
         await search.fill('sentinel');
         assert.deepEqual(await tokens(), []);
-        assert.ok((await dialog.innerText()).includes('No skill names match “sentinel”.'));
+        assert.ok((await dialog.innerText()).includes('No skill name contains "sentinel".'));
         await search.fill('$BABY');
         assert.deepEqual(await tokens(), ['$babysit-pr', '$pr-babysit']);
         await search.fill('');
@@ -126,11 +126,11 @@ test('provided audio captures shared T3 skills without workspace selection only 
         const designer = dialog.getByRole('checkbox', { name: '$skill-designer', exact: true });
         assert.equal(await designer.isChecked(), true);
         await designer.uncheck();
-        await dialog.getByText('2 of 3 skills sent to cleanup', { exact: true }).waitFor();
+        await dialog.getByText('2 of 3 checked', { exact: true }).waitFor();
         for (let attempt = 0; attempt < 25 && !(await invoke('get_t3_skills')).connection.excludedSkills?.length; attempt++) await new Promise(resolve => setTimeout(resolve, 200));
         assert.deepEqual((await invoke('get_t3_skills')).connection.excludedSkills, ['skill-designer']);
         await designer.check();
-        await dialog.getByText('3 of 3 skills sent to cleanup', { exact: true }).waitFor();
+        await dialog.getByText('3 of 3 checked', { exact: true }).waitFor();
 
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'detached' });
@@ -140,19 +140,18 @@ test('provided audio captures shared T3 skills without workspace selection only 
         await actions.click();
         const menu = page.getByRole('menu', { name: 'T3 Code actions', exact: true });
         await menu.waitFor();
-        assert.deepEqual((await menu.getByRole('menuitem').allTextContents()).map(text => text.trim()), ['Pull now', 'Reconnect', 'Disconnect']);
+        assert.deepEqual((await menu.getByRole('menuitem').allTextContents()).map(text => text.trim()), ['Update skills now', 'Pair again', 'Disconnect']);
         await page.keyboard.press('Escape');
         await menu.waitFor({ state: 'detached' });
         assert.equal(await actions.getAttribute('aria-expanded'), 'false');
         assert.ok(await panel.isVisible());
 
         await actions.click();
-        await menu.getByRole('menuitem', { name: 'Reconnect', exact: true }).click();
+        await menu.getByRole('menuitem', { name: 'Pair again', exact: true }).click();
         const pairing = panel.locator('#t3-pairing-link');
         await pairing.waitFor();
         assert.equal(await pairing.evaluate(node => node === document.activeElement), true);
-        assert.ok((await panel.innerText()).includes('Your current connection stays active until the new link connects.'));
-        assert.equal(await countButton.count(), 1);
+        assert.ok((await panel.innerText()).includes('Your current pairing keeps working until the new one connects.'));
         await pairing.fill('https://synthetic.invalid/pair#token=synthetic');
         await panel.getByRole('button', { name: 'Connect T3 Code', exact: true }).click();
         await panel.getByRole('alert').waitFor();
@@ -163,15 +162,15 @@ test('provided audio captures shared T3 skills without workspace selection only 
         await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
         await pairing.waitFor({ state: 'detached' });
         assert.equal(await countButton.isVisible(), true);
-        assert.ok(!(await panel.innerText()).includes('Using saved skills'), 'A failed replacement pairing is not a failed skill pull');
+        assert.ok(!(await panel.innerText()).includes('keeps using'), 'A failed replacement pairing is not a failed skill pull');
 
         await actions.click();
         await menu.getByRole('menuitem', { name: 'Disconnect', exact: true }).click();
         const confirm = page.getByRole('dialog', { name: 'Disconnect T3 Code?', exact: true });
         await confirm.waitFor();
         const confirmText = await confirm.innerText();
-        assert.ok(confirmText.includes('native credential store'));
-        assert.ok(confirmText.includes('deletes the 3 imported skill names'));
+        assert.ok(confirmText.includes('Verenu forgets this pairing'));
+        assert.ok(confirmText.includes('the 3 skills it saved'));
         await page.keyboard.press('Escape');
         await confirm.waitFor({ state: 'detached' });
         assert.equal(await actions.evaluate(node => node === document.activeElement), true);

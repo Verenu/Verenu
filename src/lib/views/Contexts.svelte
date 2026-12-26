@@ -27,14 +27,16 @@
   const context = $derived(selectedContext());
   const atLimit = $derived(contextsStore.contexts.filter((item) => !item.is_everywhere).length >= MAX_USER_CONTEXTS);
 
+  /** Why the page could not load. */
   let error = $state('');
   let mappings = $state<AppMapping[]>([]);
   let dialog = $state<{ mode: 'create' } | { mode: 'edit'; context: Context } | null>(null);
   let library = $state<ContextLibrary | null>(null);
 
+  /** A change that failed says so in a message over the page, so nothing on it moves. */
   function showError(message: string) {
     library?.dismissMenu();
-    error = message;
+    void emit('verenu:error', message);
   }
 
   onMount(() => {
@@ -57,7 +59,7 @@
     if (!request) return;
     contextsStore.modalRequest = null;
     if (request.mode === 'create') {
-      if (atLimit) error = 'You have 200 context groups, which is the most Verenu keeps. Delete one to make room.';
+      if (atLimit) showError('You have 200 context groups, which is the most Verenu keeps. Delete one to make room.');
       else dialog = { mode: 'create' };
       return;
     }

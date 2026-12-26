@@ -165,7 +165,7 @@
   }
 
   const dictationButton = $derived.by((): string | string[] => {
-    if (recordingHotkey && captureTarget === 'dictation') return capturedKeys.length ? hotkeyKeys(capturedKeys) : 'Hold your shortcut…';
+    if (recordingHotkey && captureTarget === 'dictation') return capturedKeys.length ? hotkeyKeys(capturedKeys) : 'Press keys, Esc to cancel';
     if (hotkeyState === 'saving' && captureTarget === 'dictation') return 'Saving…';
     if (!isLinux || isAndroid || !desktopShortcut('dictation')) return hotkeyKeys(hotkey);
     return desktopShortcut('dictation')?.active?.split('+').map((key) => key.trim()) ?? 'Unavailable';
@@ -566,7 +566,7 @@
   <div class="setting-row" data-setting-target="general-hotkey">
     <div>
       <div class="label">Hotkey</div>
-      <div id="hotkey-help" class="desc" class:sr-only={captureTarget !== 'dictation' || !(hotkeyError || recordingHotkey)} class:hotkey-error={captureTarget === 'dictation' && Boolean(hotkeyError)} role={captureTarget === 'dictation' && hotkeyError ? 'alert' : undefined}>
+      <div id="hotkey-help" class="desc" class:sr-only={captureTarget !== 'dictation' || !hotkeyError} class:hotkey-error={captureTarget === 'dictation' && Boolean(hotkeyError)} role={captureTarget === 'dictation' && hotkeyError ? 'alert' : undefined}>
         {(captureTarget === 'dictation' && hotkeyError) || (recordingHotkey && captureTarget === 'dictation' ? `Hold the keys you want, then let go to save. ${hotkeyRules} Press Escape or click outside to cancel.` : 'Hold it while you talk. Let go and Verenu types what you said.')}
       </div>
       {#if isMac && hotkey[0] === 'F5'}
@@ -600,7 +600,7 @@
       <div class="setting-row" data-setting-target={control.target}>
         <div>
           <div class="label">{control.label}</div>
-          <div id={`${control.id}-help`} class="desc" class:sr-only={!capturing && !(captureTarget === control.id && hotkeyError)} class:hotkey-error={captureTarget === control.id && Boolean(hotkeyError)} role={captureTarget === control.id && hotkeyError ? 'alert' : undefined}>
+          <div id={`${control.id}-help`} class="desc" class:sr-only={captureTarget !== control.id || !hotkeyError} class:hotkey-error={captureTarget === control.id && Boolean(hotkeyError)} role={captureTarget === control.id && hotkeyError ? 'alert' : undefined}>
             {captureTarget === control.id && hotkeyError ? hotkeyError : capturing
               ? 'Press and release one key to save, including Escape. Click outside to cancel.'
               : control.description}

@@ -871,6 +871,20 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       writeDevList(DEV_CONTEXTS_KEY, rows);
       return undefined as T;
     }
+    case 'save_context_if_unchanged': {
+      const original = args?.original as Record<string, unknown>;
+      const updated = args?.updated as Record<string, unknown>;
+      const rows = readDevContexts();
+      const index = rows.findIndex((row) => row.id === original?.id);
+      if (index === -1) throw new Error(`Context ${original?.id} was not found`);
+      const actual = rows[index] as unknown as Record<string, unknown>;
+      if (Object.keys(original).some((key) => (original[key] ?? null) !== (actual[key] ?? null))) {
+        throw new Error('Context changed since it was read; fetch it again before retrying');
+      }
+      rows[index] = { ...rows[index], ...updated, id: rows[index].id, updated_at: devNow() };
+      writeDevList(DEV_CONTEXTS_KEY, rows);
+      return rows[index] as T;
+    }
     case 'update_context_settings': {
       const id = Number(args?.contextId ?? args?.context_id);
       const rows = readDevContexts();

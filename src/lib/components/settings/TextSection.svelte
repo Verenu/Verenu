@@ -320,8 +320,8 @@
 </div>
 {#if !isAndroid}
   <div class="setting-row" data-setting-target="text-caps-lock">
-    <div><div class="label">Automatic caps lock detection</div></div>
-    <Toggle checked={capsLockUppercase} onchange={handleCapsLockUppercase} label="Automatic caps lock detection" bind:error={capsLockUppercaseError} />
+    <div><div class="label">Capitals while Caps Lock is on</div></div>
+    <Toggle checked={capsLockUppercase} onchange={handleCapsLockUppercase} label="Capitals while Caps Lock is on" bind:error={capsLockUppercaseError} />
   </div>
 {/if}
 

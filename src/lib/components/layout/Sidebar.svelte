@@ -402,7 +402,7 @@
   {#if showContexts}
     <div class="ctx-section" class:ctx-section-hidden={appStore.settingsOpen} inert={appStore.settingsOpen}>
       <div class="ctx-head">
-        <span class="ctx-head-label">Contexts</span>
+        <span class="ctx-head-label">Context groups</span>
         <button type="button" class="icon-btn ctx-add" aria-label="New context group" title="New context group" onpointerenter={() => preloadPage('contexts')} onclick={createContext}>
           <Icon name="plus" size={14} stroke={2} />
         </button>

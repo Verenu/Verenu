@@ -14,10 +14,6 @@
 
 <h2 class="settings-h">Permissions</h2>
 {#if isAndroid}
-  <p class="panel-note">
-    An app update can switch the Accessibility Service off, which hides the dictation pill.
-  </p>
-
   <div data-setting-target="permissions">
     <AndroidPermissions />
   </div>
@@ -26,7 +22,3 @@
     <MacPermissions variant="settings" {provider} />
   </div>
 {/if}
-
-<style>
-  h2 { margin-bottom: 6px; }
-</style>
