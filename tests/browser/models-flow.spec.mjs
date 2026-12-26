@@ -29,8 +29,9 @@ test('choosing a service names it in the status line, and its level can change',
     const row = page.locator(`[data-setting-target="api-key-${provider.id}"]`);
     await row.getByRole('button', { name: `Use ${provider.name}`, exact: true }).click();
     await expect.poll(async () => (await saved()).transcription_default_model).toContain(provider.id);
-    // The endpoint is on this computer, so the page may say the voice stays here.
-    await expect(status).toContainText('Your voice stays on this computer');
+    // The endpoint has an address on this computer, but it may pass on what it gets.
+    await expect(status).toContainText(`Your voice goes to ${provider.name}`);
+    await expect(status).not.toContainText(/stays on this computer|private|offline/);
     await expect(status).toContainText(`Switched to ${provider.name}.`);
     await expect(row).toContainText('In use');
 
@@ -97,6 +98,8 @@ test('More options shows the two steps in order and remembers that it is open', 
 async function fakeKeys(page, keyed, { downloaded = null } = {}) {
   // `downloaded` lists the on-device models that count as here. Without it the real answer is used.
   const state = { keyed: new Set(keyed), failSaves: false, downloaded: downloaded && new Set(downloaded), benchmarks: [], validating: null, saving: null, downloading: null };
+  // An unanswered request would go on to the real backend at the end, and a real download with it.
+  page.heldReplies = [];
   await page.route('**/__verenu_dev/invoke', async route => {
     const { command, args } = route.request().postDataJSON();
     const reply = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -122,6 +125,7 @@ async function fakeKeys(page, keyed, { downloaded = null } = {}) {
 }
 
 async function restore(page, session, before) {
+  for (const { release } of page.heldReplies ?? []) release();
   // The page may still be refreshing its model lists. Those replies no longer matter.
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   for (const key of keys) await session.invoke('save_setting', { key, value: before[key] ?? defaults[key] ?? null });
@@ -205,9 +209,10 @@ test('an on-device model that is not downloaded stays chosen, and the page offer
 });
 
 /** A promise and the function that ends it, for a reply the test holds back. */
-function held() {
+function held(page) {
   let release;
   const wait = new Promise(resolve => { release = resolve; });
+  page.heldReplies.push({ release });
   return { wait, release };
 }
 const base = { custom_providers: [], transcription_fallback_models: [], cleanup_fallback_models: [], dual_transcription_enabled: false, cleanup_enabled: true, model_selection_mode: 'manual', advanced_model_ui: false };
@@ -247,7 +252,7 @@ test('a key that takes long to check does not replace a newer choice', async ({ 
   try {
     await setup(session, { transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' });
     const state = await fakeKeys(page, ['google']);
-    const check = held();
+    const check = held(page);
     state.validating = check.wait;
     await openModels(page);
     const row = page.locator('[data-setting-target="api-key-openai"]');
@@ -274,7 +279,7 @@ test('choices made while the offline backup downloads are kept', async ({ page, 
     const chosen = { transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' };
     await setup(session, { ...chosen, transcription_fallback_models: ['openai/gpt-4o-transcribe'] });
     const state = await fakeKeys(page, ['groq', 'openai'], { downloaded: [] });
-    const download = held();
+    const download = held(page);
     state.downloading = download.wait;
     await openModels(page);
     await page.getByRole('switch', { name: 'Keep working offline', exact: true }).click();
@@ -295,7 +300,7 @@ test('the comparison switch shows what the last save really stored', async ({ pa
     await openModels(page);
     const compare = page.getByRole('switch', { name: 'Compare two speech models', exact: true });
     await expect(compare).not.toBeChecked();
-    const first = held();
+    const first = held(page);
     state.saving = { wait: first.wait, fail: true };
     await compare.click();
     await page.locator('[data-setting-target="models-backups"]').getByRole('button', { name: 'Use OpenAI', exact: true }).click();
@@ -319,5 +324,155 @@ test('a speed test leaves cleanup out when cleanup is off', async ({ page, sessi
     await page.locator('[data-setting-target="model-presets"] .hit').click();
     await page.getByRole('button', { name: 'Test the speed of Fastest', exact: true }).click();
     await expect.poll(() => state.benchmarks).toEqual([{ speechModel: 'parakeet-v3', cleanupModel: null }]);
+  } finally { await restore(page, session, before); }
+});
+
+test('when two keys are being checked, the service asked for last is used', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  const saved = async () => (await session.invoke('get_all_settings')).transcription_default_model;
+  try {
+    await setup(session, { transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' });
+    const state = await fakeKeys(page, []);
+    await openModels(page);
+    const connect = async (id, name) => {
+      const check = held(page);
+      state.validating = check.wait;
+      const row = page.locator(`[data-setting-target="api-key-${id}"]`);
+      await row.getByRole('button', { name: `Connect ${name}`, exact: true }).click();
+      await row.getByLabel(`${name} API key`, { exact: true }).fill('not-a-real-key');
+      const asked = page.waitForRequest(request => request.url().includes('/__verenu_dev/invoke') && request.postDataJSON()?.command === 'validate_api_key');
+      await row.getByRole('button', { name: `Connect and use ${name}`, exact: true }).click();
+      await asked;
+      return check;
+    };
+    const openai = await connect('openai', 'OpenAI');
+    const gemini = await connect('google', 'Gemini');
+    openai.release();
+    await expect.poll(saved).toMatch(/^openai\//);
+    gemini.release();
+    await expect.poll(saved).toMatch(/^google\//);
+  } finally { await restore(page, session, before); }
+});
+
+test('picking the fastest service keeps the exact models, and the page names everyone who may read the text', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  const chosen = {
+    transcription_default_model: 'groq/whisper-large-v3', transcription_fallback_models: ['openai/gpt-4o-transcribe'],
+    cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: ['google/gemini-3.5-flash-lite'],
+  };
+  const saved = async () => {
+    const all = await session.invoke('get_all_settings');
+    return { mode: all.model_selection_mode, ...Object.fromEntries(Object.keys(chosen).map(key => [key, all[key]])) };
+  };
+  try {
+    await setup(session, { ...chosen, advanced_model_ui: true });
+    await fakeKeys(page, ['groq', 'openai', 'google', 'xai']);
+    await openModels(page);
+    const fastest = page.getByRole('switch', { name: 'Pick the fastest service', exact: true });
+    await expect(fastest).not.toBeChecked();
+    await fastest.click();
+    await expect.poll(saved).toEqual({ mode: 'fastest', ...chosen });
+    await expect(fastest).toBeChecked();
+    await expect(page.getByTestId('dictation-status')).toContainText('Your voice goes to Groq or OpenAI. The text goes to Groq or Gemini.');
+  } finally { await restore(page, session, before); }
+});
+
+for (const leave of ['another settings page', 'the app itself']) {
+  test(`a download is still used after going to ${leave}`, async ({ page, session }) => {
+    const before = await session.invoke('get_all_settings');
+    const saved = async () => { const all = await session.invoke('get_all_settings'); return [all.transcription_default_model, all.transcription_fallback_models]; };
+    try {
+      await setup(session, { transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' });
+      const state = await fakeKeys(page, ['groq'], { downloaded: [] });
+      const download = held(page);
+      state.downloading = download.wait;
+      await openModels(page);
+      if (leave === 'the app itself') {
+        await page.locator('[data-setting-target="model-presets"] .hit').click();
+        await page.getByRole('button', { name: 'Download and use Fastest', exact: true }).click();
+        await page.getByRole('button', { name: 'Back to app' }).click();
+        await expect(page.locator('.settings-page')).toHaveCount(0);
+      } else {
+        await page.getByRole('switch', { name: 'Keep working offline', exact: true }).click();
+        await page.locator('[data-debug-id="settings.text"]').click();
+        await expect(page.locator('[data-setting-target="text-cleanup"]')).toBeVisible();
+      }
+      download.release();
+      await expect.poll(saved).toEqual(leave === 'the app itself' ? ['local/parakeet-v3', []] : ['groq/whisper-large-v3-turbo', ['local/parakeet-v3']]);
+    } finally { await restore(page, session, before); }
+  });
+}
+
+test('coming back during a download shows it, and it is used when it ends', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  try {
+    await setup(session, { transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' });
+    const state = await fakeKeys(page, ['groq'], { downloaded: [] });
+    const download = held(page);
+    state.downloading = download.wait;
+    await openModels(page);
+    const offline = page.getByRole('switch', { name: 'Keep working offline', exact: true });
+    await offline.click();
+    await page.locator('[data-debug-id="settings.text"]').click();
+    await expect(page.locator('[data-setting-target="models-offline"]')).toHaveCount(0);
+    await page.locator('[data-debug-id="settings.models"]').click();
+    await expect(page.locator('[data-setting-target="models-offline"]')).toContainText('Downloading');
+    await expect(offline).toBeChecked();
+    download.release();
+    await expect.poll(async () => (await session.invoke('get_all_settings')).transcription_fallback_models).toEqual(['local/parakeet-v3']);
+    await expect(offline).toBeChecked();
+  } finally { await restore(page, session, before); }
+});
+
+test('switching services, and undoing it, keeps the offline backup that is downloading', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  const saved = async () => { const all = await session.invoke('get_all_settings'); return [all.transcription_default_model.split('/')[0], all.transcription_fallback_models.includes('local/parakeet-v3')]; };
+  try {
+    await setup(session, { transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' });
+    const state = await fakeKeys(page, ['groq', 'openai'], { downloaded: [] });
+    const download = held(page);
+    state.downloading = download.wait;
+    await openModels(page);
+    const offline = page.getByRole('switch', { name: 'Keep working offline', exact: true });
+    await offline.click();
+    await page.locator('[data-setting-target="api-key-openai"]').getByRole('button', { name: 'Use OpenAI', exact: true }).click();
+    await expect.poll(saved).toEqual(['openai', false]);
+    await expect(offline).toBeChecked();
+    await page.getByTestId('dictation-status').getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(saved).toEqual(['groq', false]);
+    await expect(offline).toBeChecked();
+    download.release();
+    await expect.poll(saved).toEqual(['groq', true]);
+  } finally { await restore(page, session, before); }
+});
+
+test('a cleanup service cannot be chosen while cleanup is off', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  try {
+    await setup(session, { custom_providers: [{ ...provider, supports_transcription: false, transcription_models: [] }], transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_enabled: false });
+    await fakeKeys(page, ['groq']);
+    await openModels(page);
+    const row = page.locator(`[data-setting-target="api-key-${provider.id}"]`);
+    await expect(row.getByRole('button', { name: `Use ${provider.name}`, exact: true })).toHaveCount(0);
+    await row.locator('.hit').click();
+    await expect(row.getByRole('button', { name: 'Use for cleanup', exact: true })).toHaveCount(0);
+    await row.getByRole('button', { name: 'Open Text settings', exact: true }).click();
+    await expect(page.locator('[data-setting-target="text-cleanup"]')).toBeVisible();
+  } finally { await restore(page, session, before); }
+});
+
+test('Undo goes away once something else is changed', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  try {
+    await setup(session, { transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' });
+    await fakeKeys(page, ['groq', 'openai', 'google']);
+    await openModels(page);
+    await page.getByRole('button', { name: 'Use OpenAI', exact: true }).click();
+    const undo = page.getByTestId('dictation-status').getByRole('button', { name: 'Undo', exact: true });
+    await expect(undo).toBeVisible();
+    const gemini = page.locator('[data-setting-target="api-key-google"]');
+    await gemini.locator('.hit').click();
+    await gemini.getByRole('button', { name: 'Stop using as backup', exact: true }).click();
+    await expect(undo).toHaveCount(0);
   } finally { await restore(page, session, before); }
 });

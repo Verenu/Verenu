@@ -6,15 +6,19 @@ import { providerFacts } from './providerFacts';
 
 export const THIS_DEVICE = isAndroid ? 'this phone' : 'this computer';
 
-function isLoopback(url: string): boolean {
+export function isLoopback(url: string): boolean {
   try { return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(url).hostname); } catch { return false; }
 }
 
-/** Whether a service keeps speech and text on this device, including an app such as Ollama that runs here. */
-export function runsHere(provider: ProviderId): boolean {
-  if (provider === 'local' || provider === 'apple-intelligence') return true;
+/** An app at an address on this device, such as Ollama. It may still pass what it gets on, so it never counts as private. */
+function isLocalApp(provider: ProviderId): boolean {
   const custom = customProvider(provider);
   return !!custom && isLoopback(custom.base_url);
+}
+
+/** Whether Verenu itself runs a model here, so nothing leaves this device. */
+export function runsHere(provider: ProviderId): boolean {
+  return provider === 'local' || provider === 'apple-intelligence';
 }
 
 export type DictationRoute = { headline: string; detail: string };
@@ -31,51 +35,57 @@ export function alsoHeardBy(speech: ProviderId, shared: SharedSpeech | null): Pr
 /** The first service outside this device that takes over a step when what comes before it fails. */
 export type AwayBackups = { speech: ProviderId | null; cleanup: ProviderId | null };
 
-/** Where a dictation goes and what that costs, worked out from both steps so it never promises more privacy than there is. */
-export function dictationRoute(speechId: string, cleanupId: string | null, shared: SharedSpeech | null = null, backups: AwayBackups | null = null): DictationRoute {
+function join(providers: ProviderId[], word: 'and' | 'or'): string {
+  const names = providers.map(providerDisplayLabel);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} ${word} ${names[names.length - 1]}` : names[0];
+}
+
+const FASTEST_FIRST = 'Starts with whichever has been fastest.';
+
+/**
+ * Where a dictation goes and what that costs, worked out from both steps so it never promises more privacy than there is.
+ * `cleaners` lists every service that may clean up the text first, and is empty when cleanup is off.
+ */
+export function dictationRoute(speechId: string, cleaners: ProviderId[], shared: SharedSpeech | null = null, backups: AwayBackups | null = null): DictationRoute {
   const speech = splitModelId(speechId)?.provider ?? null;
-  const cleanup = cleanupId ? splitModelId(cleanupId)?.provider ?? null : null;
   if (!speech) return { headline: 'Nothing is chosen yet', detail: 'Pick what turns your speech into text below.' };
 
-  const away = alsoHeardBy(speech, shared);
-  if (away.length) {
-    const how = shared!.how;
-    const names = away.map(providerDisplayLabel);
-    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} ${how === 'compared' ? 'and' : 'or'} ${names[names.length - 1]}` : names[0];
-    const text = cleanup && !runsHere(cleanup) && !away.includes(cleanup) ? `. The text goes to ${providerDisplayLabel(cleanup)}.` : '';
-    return {
-      headline: `Your voice goes to ${list}${text}`,
-      detail: how === 'fastest' ? 'Starts with whichever has been fastest.'
-        : names.length > 1 ? 'Both count toward your bill or plan.' : `Compared with the model on ${THIS_DEVICE}.`,
-    };
-  }
+  const also = alsoHeardBy(speech, shared);
+  const listeners = also.length ? also : runsHere(speech) ? [] : [speech];
+  const compared = also.length > 0 && shared!.how === 'compared';
+  const readers = cleaners.filter(provider => !runsHere(provider));
+  // A service that already hears the voice needs no second mention.
+  const text = readers.every(provider => listeners.includes(provider)) ? '' : `. The text goes to ${join(readers, 'or')}.`;
+  // Two models are compared at a time, so with more than two services only some of them hear each dictation.
+  const voice = listeners.length ? `Your voice goes to ${join(listeners, compared && listeners.length === 2 ? 'and' : 'or')}` : `Your voice stays on ${THIS_DEVICE}`;
+  return { headline: `${voice}${text}`, detail: detail() };
 
-  const speechHere = runsHere(speech);
-  const cleanupHere = !cleanup || runsHere(cleanup);
-  const speechName = providerDisplayLabel(speech);
-  const cleanupName = cleanup ? providerDisplayLabel(cleanup) : '';
-  const off = cleanup ? '' : ' Cleanup is off.';
-
-  if (speechHere) {
-    const headline = `Your voice stays on ${THIS_DEVICE}${cleanupHere ? '' : `. The text goes to ${cleanupName}.`}`;
-    if (backups?.speech) return { headline, detail: `If that fails, your voice goes to ${providerDisplayLabel(backups.speech)}.` };
-    if (!cleanupHere) return { headline, detail: cost(cleanup!) };
-    if (backups?.cleanup) return { headline, detail: `If cleanup fails, the text goes to ${providerDisplayLabel(backups.cleanup)}.` };
-    return { headline, detail: `Free, private and works offline.${off}` };
+  function detail(): string {
+    if (compared) {
+      return listeners.length === 1 ? `Compared with the model on ${THIS_DEVICE}.`
+        : listeners.length === 2 ? 'Both count toward your bill or plan.' : 'Two are compared each time, and both count toward your bill or plan.';
+    }
+    if (also.length) return FASTEST_FIRST;
+    const off = cleaners.length ? '' : ' Cleanup is off.';
+    if (!listeners.length) {
+      if (backups?.speech) return `If that fails, your voice goes to ${providerDisplayLabel(backups.speech)}.`;
+      if (readers.length) return readers.length > 1 ? FASTEST_FIRST : cost(readers[0]);
+      if (backups?.cleanup) return `If cleanup fails, the text goes to ${providerDisplayLabel(backups.cleanup)}.`;
+      return `Free, private and works offline.${off}`;
+    }
+    if (!text) return `${cost(listeners[0])}${off}`;
+    return readers.length > 1 ? 'Cleanup starts with whichever has been fastest.'
+      : `${providerDisplayLabel(listeners[0])}: ${lowerCost(listeners[0])}. ${providerDisplayLabel(readers[0])}: ${lowerCost(readers[0])}.`;
   }
-  if (cleanup === speech || !cleanup) {
-    return { headline: `Your voice goes to ${speechName}`, detail: `${cost(speech)}${off}` };
-  }
-  return cleanupHere
-    ? { headline: `Your voice goes to ${speechName}`, detail: cost(speech) }
-    : { headline: `Your voice goes to ${speechName}. The text goes to ${cleanupName}.`, detail: `${speechName}: ${lowerCost(speech)}. ${cleanupName}: ${lowerCost(cleanup)}.` };
 }
 
 function lowerCost(provider: ProviderId): string {
-  return (providerFacts(provider)?.cost ?? 'Billed by them').toLowerCase();
+  return isLocalApp(provider) ? 'depends on the app' : (providerFacts(provider)?.cost ?? 'Billed by them').toLowerCase();
 }
 
 function cost(provider: ProviderId): string {
   const facts = providerFacts(provider);
-  return facts ? `${facts.cost}.` : `${providerDisplayLabel(provider)} sets the price.`;
+  if (facts) return `${facts.cost}.`;
+  const name = providerDisplayLabel(provider);
+  return isLocalApp(provider) ? `${name} runs on ${THIS_DEVICE}. What it does with your words is up to that app.` : `${name} sets the price.`;
 }
