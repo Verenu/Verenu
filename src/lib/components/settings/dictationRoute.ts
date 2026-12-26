@@ -32,8 +32,8 @@ export function alsoHeardBy(speech: ProviderId, shared: SharedSpeech | null): Pr
   return away.length > 1 || runsHere(speech) ? away : [];
 }
 
-/** The first service outside this device that takes over a step when what comes before it fails. */
-export type AwayBackups = { speech: ProviderId | null; cleanup: ProviderId | null };
+/** The services outside this device that may take over a step when what comes before them fails. */
+export type AwayBackups = { speech: ProviderId[]; cleanup: ProviderId[] };
 
 function join(providers: ProviderId[], word: 'and' | 'or'): string {
   const names = providers.map(providerDisplayLabel);
@@ -68,9 +68,14 @@ export function dictationRoute(speechId: string, cleaners: ProviderId[], shared:
     if (also.length) return FASTEST_FIRST;
     const off = cleaners.length ? '' : ' Cleanup is off.';
     if (!listeners.length) {
-      if (backups?.speech) return `If that fails, your voice goes to ${providerDisplayLabel(backups.speech)}.`;
+      const speechBackups = backups?.speech ?? [];
+      const textBackups = backups?.cleanup ?? [];
+      if (speechBackups.length) {
+        const more = !readers.length && textBackups.some(provider => !speechBackups.includes(provider));
+        return `If that fails, your voice goes to ${join(speechBackups, 'or')}${more ? ` and the text to ${join(textBackups, 'or')}` : ''}.`;
+      }
       if (readers.length) return readers.length > 1 ? FASTEST_FIRST : cost(readers[0]);
-      if (backups?.cleanup) return `If cleanup fails, the text goes to ${providerDisplayLabel(backups.cleanup)}.`;
+      if (textBackups.length) return `If cleanup fails, the text goes to ${join(textBackups, 'or')}.`;
       return `Free, private and works offline.${off}`;
     }
     if (!text) return `${cost(listeners[0])}${off}`;

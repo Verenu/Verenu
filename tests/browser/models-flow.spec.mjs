@@ -476,3 +476,38 @@ test('Undo goes away once something else is changed', async ({ page, session }) 
     await expect(undo).toHaveCount(0);
   } finally { await restore(page, session, before); }
 });
+
+test('Undo goes away when the models were changed from outside', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  try {
+    await setup(session, { transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' });
+    await fakeKeys(page, ['groq', 'openai', 'google']);
+    await openModels(page);
+    await page.locator('[data-setting-target="api-key-openai"]').getByRole('button', { name: 'Use OpenAI', exact: true }).click();
+    const undo = page.getByTestId('dictation-status').getByRole('button', { name: 'Undo', exact: true });
+    await expect(undo).toBeVisible();
+    await expect.poll(async () => (await session.invoke('get_all_settings')).transcription_default_model).toMatch(/^openai\//);
+    await session.invoke('save_setting', { key: 'transcription_default_model', value: 'google/gemini-3.5-flash' });
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('verenu:agent-settings-changed', { detail: ['transcription_default_model'] })));
+    await page.getByRole('button', { name: 'Reload model settings', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Reload model settings', exact: true })).toHaveCount(0);
+    await expect(undo).toHaveCount(0);
+  } finally { await restore(page, session, before); }
+});
+
+test('the fastest switch stays while only cleanup has services to pick from', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  try {
+    await setup(session, {
+      transcription_default_model: 'groq/whisper-large-v3-turbo', transcription_fallback_models: ['openai/gpt-4o-transcribe'],
+      cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: ['google/gemini-3.5-flash-lite'], model_selection_mode: 'fastest', advanced_model_ui: true,
+    });
+    await fakeKeys(page, ['groq', 'google']);
+    await openModels(page);
+    const fastest = page.getByRole('switch', { name: 'Pick the fastest service', exact: true });
+    await expect(fastest).toBeChecked();
+    await fastest.click();
+    await expect.poll(async () => (await session.invoke('get_all_settings')).model_selection_mode).toBe('manual');
+    await expect(fastest).not.toBeChecked();
+  } finally { await restore(page, session, before); }
+});

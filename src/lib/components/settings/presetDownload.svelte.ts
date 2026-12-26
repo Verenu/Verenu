@@ -8,7 +8,9 @@ import { localModelDownloads } from './localModelDownloads';
 import { modelSnapshot, presetValues } from './modelChoice';
 import type { Preset, RequiredLocalModel } from './modelPresets';
 
-type Pending = { preset: Preset; cleanupWas: boolean };
+/** `chosen` is what was in use when the download started, to notice a newer choice made elsewhere. */
+type Pending = { preset: Preset; cleanupWas: boolean; chosen: Chosen };
+export type Chosen = { speech: string; cleanup: string };
 type Page = { reload: () => void };
 
 /**
@@ -16,7 +18,7 @@ type Page = { reload: () => void };
  * leaving that page does not lose the choice. The page takes over when it is open, because it may hold newer edits.
  */
 class PresetDownload {
-  /** Downloading now. */
+  /** Downloading now, or being saved while no page is open. */
   pending = $state.raw<Pending | null>(null);
   /** Downloaded, and waiting for the open page to use it. */
   ready = $state.raw<Pending | null>(null);
@@ -32,7 +34,7 @@ class PresetDownload {
       this.#page = null;
       const left = this.ready;
       this.ready = null;
-      if (left) void this.#save(left);
+      if (left) this.#saveAlone(left);
     };
   }
 
@@ -41,8 +43,25 @@ class PresetDownload {
 
   clear(): void { this.pending = this.ready = null; }
 
-  start(preset: Preset, missing: RequiredLocalModel[], cleanupWas: boolean): void {
-    const pending = { preset, cleanupWas };
+  /** The page changed these itself, for example because a model was deleted. That does not count as a newer choice. */
+  rebase(chosen: Chosen): void {
+    if (this.pending) this.pending.chosen = chosen;
+    if (this.ready) this.ready.chosen = chosen;
+  }
+
+  /** Whether a finished download may still be used: nothing newer was chosen, and none of its models were deleted since. */
+  usable(pending: Pending, now: Chosen): boolean {
+    return !isOutdated(pending, now) && pending.preset.target!.requiredLocalModels.every(isInstalled);
+  }
+
+  /** The page read the saved models again. A difference it did not make itself is a newer choice. */
+  compare(now: Chosen): void {
+    const waiting = this.pending ?? this.ready;
+    if (waiting && isOutdated(waiting, now)) this.clear();
+  }
+
+  start(preset: Preset, missing: RequiredLocalModel[], cleanupWas: boolean, chosen: Chosen): void {
+    const pending = { preset, cleanupWas, chosen };
     this.ready = null;
     this.pending = pending;
     const stopped = () => this.pending !== pending;
@@ -67,14 +86,23 @@ class PresetDownload {
       this.pending = null;
       if (!done.every(Boolean)) return;
       if (this.#page) this.ready = pending;
-      else void this.#save(pending);
+      else this.#saveAlone(pending);
     });
   }
 
-  async #save({ preset, cleanupWas }: Pending): Promise<void> {
+  /** It stays `pending` until it is saved, so a choice made on a page that opens meanwhile still cancels it. */
+  #saveAlone(left: Pending): void {
+    this.pending = left;
+    void this.#save(left).finally(() => { if (this.pending === left) this.pending = null; });
+  }
+
+  async #save(left: Pending): Promise<void> {
+    const { preset, cleanupWas, chosen } = left;
     try {
       for (let attempt = 0; ; attempt += 1) {
         const all = await loadSettingsSnapshot();
+        const now = { speech: all.transcription_default_model ?? chosen.speech, cleanup: all.cleanup_default_model ?? chosen.cleanup };
+        if (this.pending !== left || !this.usable(left, now)) return;
         const values = presetValues(preset, all, cleanupWas);
         const version = ++appStore.cleanupChangeVersion;
         try {
@@ -96,6 +124,11 @@ class PresetDownload {
       window.dispatchEvent(new CustomEvent(SETTINGS_SAVE_ERROR_EVENT, { detail: 'The models are downloaded, but Verenu could not switch to them. Open Models & providers and try again.' }));
     }
   }
+}
+
+/** The offline backup goes with any choice. */
+function isOutdated({ preset, chosen }: Pending, now: Chosen): boolean {
+  return !preset.id.startsWith('fallback-') && (now.speech !== chosen.speech || now.cleanup !== chosen.cleanup);
 }
 
 export const presetDownload = new PresetDownload();

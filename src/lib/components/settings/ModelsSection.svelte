@@ -234,6 +234,7 @@
   function choiceNow(): ModelChoice {
     return { ...structuredClone($state.snapshot(activeConfig)), mode: modelSelectionMode };
   }
+  const chosenNow = () => ({ speech: transcriptionDefaultModel, cleanup: cleanupDefaultModel });
   function setChoice(choice: ModelChoice) {
     modelSelectionMode = choice.mode;
     transcriptionDefaultModel = choice.transcriptionDefaultModel;
@@ -258,16 +259,17 @@
     const missing = preset.target.requiredLocalModels.filter(model => !isInstalled(model));
     if (!missing.length) return activatePreset(preset);
     applied = ++asked;
-    presetDownload.start(preset, missing, cleanupEnabled);
+    presetDownload.start(preset, missing, cleanupEnabled, chosenNow());
   }
 
-  const page = { reload: () => { void persistChain.catch(() => {}).then(() => migrateAndLoad(true)); } };
+  const page = { reload: () => { undo = null; void persistChain.catch(() => {}).then(() => migrateAndLoad(true)); } };
   onMount(() => presetDownload.attach(page));
   $effect(() => {
     const ready = presetDownload.ready;
     if (!ready || !hydrated || modelConflict || !presetDownload.belongsTo(page)) return;
     untrack(() => {
       presetDownload.clear();
+      if (!presetDownload.usable(ready, chosenNow())) return;
       const order = applied;
       activatePreset(ready.preset, ready.cleanupWas);
       applied = order;
@@ -445,6 +447,7 @@
     if (savedState) ({ transcriptionModelsByProvider, cleanupModelsByProvider, transcriptionDefaultModel, cleanupDefaultModel,
       transcriptionFallbackModels, cleanupFallbackModels, dualTranscriptionEnabled, modelSelectionMode, cleanupEnabled } = structuredClone(savedState));
     undo = null;
+    presetDownload.rebase(chosenNow());
     pageError = 'Could not save this choice. Try again.';
   }
 
@@ -461,6 +464,7 @@
   function persistAll(): Promise<void> {
     ensureDefaultAndFallbacks();
     applied = ++asked;
+    presetDownload.rebase(chosenNow());
     // Undo goes back to before one switch. After another change it would throw that change away.
     if (undoIsNew) undoIsNew = false;
     else undo = null;
@@ -505,6 +509,8 @@
     const { advanced_model_ui: advancedRaw, cleanup_enabled: cleanupRaw,
       transcription_language: language, model_selection_mode: selectionMode } = all;
     modelBaseline = modelSnapshot(all);
+    // What Undo would go back to is older than the change made elsewhere.
+    if (modelConflict) undo = null;
 
     apiKeyStatus = { ...apiKeyStatus, ...keyStatus, local: true };
     transcriptionLanguage = language ?? 'en';
@@ -586,6 +592,7 @@
 
     ensureDefaultAndFallbacks();
     savedState = modelState();
+    presetDownload.compare(chosenNow());
 
     const changed =
       needsMigration
@@ -887,10 +894,11 @@
   const speechInCloud = $derived(isCloudModel(transcriptionDefaultModel));
   const connectedSpeech = $derived(services.filter(service => service.connected && (service.builtin?.transcription ?? service.custom?.supports_transcription)));
   let pickFastest = $state(false);
-  /** There is only an order to pick when more than one service in the cloud is chosen for speech. */
-  const canPickFastest = $derived(new Set(speechChain.filter(isCloudModel).map(id => splitModelId(id)?.provider)).size > 1);
+  const severalServices = (chain: string[]) => new Set(chain.filter(isCloudModel).map(id => splitModelId(id)?.provider)).size > 1;
+  /** There is only an order to pick when more than one service in the cloud is chosen for the same step. */
+  const canPickFastest = $derived(severalServices(speechChain) || severalServices(cleanupChain));
   /** Quality compares its first two models in order, so only the other two automatic modes start with the fastest. */
-  const automatic = $derived((modelSelectionMode === 'fastest' || modelSelectionMode === 'balanced') && speechInCloud && canPickFastest);
+  const automatic = $derived((modelSelectionMode === 'fastest' || modelSelectionMode === 'balanced') && canPickFastest);
 
   function levelOf(provider: ProviderId): Level | null {
     const match = matchActivePreset(cloudPresets(provider), activeConfig) ?? matchActivePreset(cloudPresets(), activeConfig);
@@ -929,7 +937,8 @@
   }
 
   function chooseLevel(service: Service, level: Level) {
-    if (!automatic || level === 'accurate') return useService(service, level);
+    // With one speech service, its level must not hand speech to another one.
+    if (!automatic || !severalServices(speechChain) || level === 'accurate') return useService(service, level);
     const preset = cloudPresets().find(entry => entry.id === `cloud-${level}`);
     if (!preset) return;
     pickFastest = true;
@@ -993,8 +1002,8 @@
     const first = firstCleanup ? splitModelId(firstCleanup)?.provider : null;
     return services.length || !first ? services : [first];
   });
-  const firstAway = (chain: string[]) => chain.map(id => splitModelId(id)?.provider).find((id): id is ProviderId => !!id && !runsHere(id)) ?? null;
-  const route = $derived(dictationRoute(firstSpeech, cleaners, sharedSpeech, { speech: firstAway(speechChain.slice(1)), cleanup: firstAway(cleanupChain.slice(1)) }));
+  const away = (chain: string[]) => [...new Set(chain.map(id => splitModelId(id)?.provider).filter((id): id is ProviderId => !!id && !runsHere(id)))];
+  const route = $derived(dictationRoute(firstSpeech, cleaners, sharedSpeech, { speech: away(speechChain.slice(1)), cleanup: away(cleanupChain.slice(1)) }));
 
   /** One service for everything is already marked In use in the list. The card is for when the answer is longer than that. */
   const split = $derived.by(() => {
@@ -1041,6 +1050,7 @@
       if (service.builtin) await removeProviderKey(service.builtin.id);
       else {
         await invoke('delete_custom_provider', { provider: service.id });
+        undo = null;
         await migrateAndLoad();
       }
       await refreshServices();
@@ -1064,7 +1074,7 @@
     <Callout
       severity="warning"
       role="alert"
-      action={{ label: 'Reload model settings', onclick: () => { void persistChain.catch(() => {}).then(() => migrateAndLoad(true)); } }}
+      action={{ label: 'Reload model settings', onclick: page.reload }}
     >Model settings changed outside this screen. Reload to use the latest settings; unsaved selections here will be discarded.</Callout>
   </div>
 {/if}
@@ -1267,7 +1277,7 @@
       />
     </div>
     <div class="fine-rows">
-      {#if speechInCloud && canPickFastest}
+      {#if automatic || (speechInCloud && canPickFastest)}
         <div class="setting-row" data-setting-target="models-automatic">
           <div>
             <div class="label">Pick the fastest service <InfoTip text="Verenu times each dictation and tries the service that has answered fastest lately. Turn it off to always start with the one you chose." label="About Pick the fastest service" /></div>
