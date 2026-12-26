@@ -50,11 +50,12 @@ export async function refreshLocalState() {
   }
 }
 
-export async function downloadLocalModel(modelIdValue: string): Promise<boolean> {
+/** Setup passes `askToNotify: false` so its first download does not raise a system permission prompt nobody asked for. */
+export async function downloadLocalModel(modelIdValue: string, { askToNotify = true } = {}): Promise<boolean> {
   try {
     cancelledDownloads.delete(modelIdValue);
     setDownloadError(modelIdValue, undefined);
-    ensureNotificationPermission().catch(() => {});
+    if (askToNotify) ensureNotificationPermission().catch(() => {});
     await invoke('download_local_stt_model', { modelId: modelIdValue });
     await refreshLocalModels();
     await refreshLocalState();

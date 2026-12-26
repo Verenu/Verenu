@@ -1148,11 +1148,17 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'android_permission_rationale':
       return [] as T;
     case 'android_read_permissions':
-      return { microphone: 'granted', accessibility_service: 'granted', battery_exemption: 'granted', notifications: 'granted' } as T;
+      return {
+        microphone: 'granted', accessibility_service: 'granted', battery_exemption: 'granted', notifications: 'granted',
+        ...(getDevSetting('__android_permissions') as Record<string, string> | null),
+      } as T;
     case 'android_evaluate_permissions':
       return { functional: true } as T;
-    case 'android_request_permission':
+    case 'android_request_permission': {
+      const saved = getDevSetting('__android_permissions') as Record<string, string> | null;
+      if (saved) writeDevSetting('__android_permissions', { ...saved, [String(args?.permission)]: 'granted' });
       return undefined as T;
+    }
     case 'set_diagnostics_monitoring':
       devDiagnosticsMonitoring = Boolean(args?.enabled);
       return undefined as T;

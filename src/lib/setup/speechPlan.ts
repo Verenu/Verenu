@@ -17,6 +17,8 @@ export type SpeechPlan = {
  */
 const MAIN_MODELS = ['parakeet-v3', 'moonshine-small', 'sense-voice', 'whisper-small', 'moonshine-tiny'];
 const ANDROID_MAIN_MODELS = ['moonshine-tiny', 'sense-voice', 'canary-180m-flash'];
+/** The one downloadable model that runs on Intel Macs. */
+const INTEL_MAC_MODEL = 'whisper-small';
 const STARTER_MODEL = 'moonshine-small';
 /** Below this size a second, smaller download saves too little time to be worth it. */
 const STARTER_WORTH_MB = 250;
@@ -25,20 +27,21 @@ export function speechPlan(input: {
   language: string;
   hardware: Hardware;
   models: LocalSttModelInfo[];
-  /** False on Intel Macs, where only the system's own speech recognition can run. */
+  /** False on Intel Macs, where only Whisper and the system's own speech recognition run. */
   localSupported: boolean;
 }): SpeechPlan | null {
   const options = { language: input.language, localModels: input.models };
-  if (!input.localSupported) {
-    const system = eligibleSystemSpeechId(options);
-    return system ? { main: { id: system, sizeMb: 0 }, starter: null } : null;
-  }
   const usable = (id: string): SpeechModel | null => {
     const model = input.models.find((candidate) => candidate.id === id);
     return model && supportsLocalLanguage(id, options) && fitsHardware(input.hardware, [model.size_mb])
       ? { id, sizeMb: model.size_mb }
       : null;
   };
+  if (!input.localSupported) {
+    const system = eligibleSystemSpeechId(options);
+    const main = system ? { id: system, sizeMb: 0 } : usable(INTEL_MAC_MODEL);
+    return main && { main, starter: null };
+  }
   const order = input.hardware.isAndroid ? ANDROID_MAIN_MODELS : MAIN_MODELS;
   const main = order.map(usable).find((model) => model !== null) ?? null;
   if (!main) return null;

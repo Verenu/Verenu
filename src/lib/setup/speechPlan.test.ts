@@ -37,8 +37,9 @@ describe('speechPlan', () => {
     expect(plan('hi', phone, offered)).toBeNull();
   });
 
-  it('falls back to system speech on an Intel Mac, or to a key', () => {
-    expect(plan('en', roomy, all, false)).toBeNull();
+  it('uses system speech on an Intel Mac, then Whisper, the only download that runs there', () => {
+    expect(plan('en', roomy, all, false)).toEqual({ main: { id: 'whisper-small', sizeMb: 465 }, starter: null });
+    expect(plan('en', roomy, all.filter((item) => item.id !== 'whisper-small'), false)).toBeNull();
     const system = model('apple-speech', 0, { engine_type: 'apple_speech', install_kind: 'system_managed' } as Partial<LocalSttModelInfo>);
     expect(plan('en', roomy, [...all, system], false)).toEqual({ main: { id: 'apple-speech', sizeMb: 0 }, starter: null });
   });
