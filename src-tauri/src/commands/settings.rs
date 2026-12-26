@@ -182,6 +182,8 @@ setting_specs! {
     FORCE_SETUP_ON_LAUNCH: Bool = false,
     RUIN_ACCESSIBILITY: Bool = false,
     DEV_MODE_ON_STARTUP: Bool = true,
+    DICTATION_ARCHIVE_ENABLED: Bool = false,
+    DICTATION_ARCHIVE_AUDIO_ENABLED: Bool = false,
     ADVANCED_MODEL_UI: Bool = true,
     CLEANUP_PROMPT_OVERRIDE: CleanupPromptOverride = true,
     STYLE_PROMPT_INSTRUCTIONS: StylePromptInstructions = true,
@@ -1126,6 +1128,11 @@ async fn save_setting_inner(
     };
     let credential_app = app.clone();
     let key_clone = key.clone();
+    let archive_text_off = (value == false).then_some(key.as_str()).and_then(|key| match key {
+        store::DICTATION_ARCHIVE_ENABLED => Some(true),
+        store::DICTATION_ARCHIVE_AUDIO_ENABLED => Some(false),
+        _ => None,
+    });
     let local_downloads_setting = (key == store::LOCAL_MODEL_DOWNLOADS_ENABLED)
         .then(|| value.as_bool().unwrap_or(true));
     let save_result = run_blocking("save_setting", move || {
@@ -1208,6 +1215,9 @@ async fn save_setting_inner(
     })
     .await;
     save_result?;
+    if let Some(text) = archive_text_off {
+        crate::data::archive::stop_pending(&crate::data::archive::root(), text);
+    }
     if let Some(allowed) = local_downloads_setting {
         crate::legal_consent::set_local_downloads_allowed(allowed);
     }
@@ -1383,6 +1393,8 @@ pub struct AllSettings {
     pub sync_discovered_routes: Option<serde_json::Value>,
     pub ruin_accessibility: Option<bool>,
     pub dev_mode_on_startup: Option<bool>,
+    pub dictation_archive_enabled: Option<bool>,
+    pub dictation_archive_audio_enabled: Option<bool>,
     pub transcription_provider: Option<String>,
     pub transcription_model: Option<String>,
     pub transcription_language: Option<String>,
@@ -1490,6 +1502,8 @@ all_settings! {
     sync_discovered_routes = json_val(store::SYNC_DISCOVERED_ROUTES),
     ruin_accessibility = bool_val(store::RUIN_ACCESSIBILITY),
     dev_mode_on_startup = bool_val(store::DEV_MODE_ON_STARTUP),
+    dictation_archive_enabled = bool_val(store::DICTATION_ARCHIVE_ENABLED),
+    dictation_archive_audio_enabled = bool_val(store::DICTATION_ARCHIVE_AUDIO_ENABLED),
     transcription_provider = str_val(store::TRANSCRIPTION_PROVIDER),
     transcription_model = str_val(store::TRANSCRIPTION_MODEL),
     transcription_language = str_val(store::TRANSCRIPTION_LANGUAGE),

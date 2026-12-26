@@ -88,7 +88,6 @@ describe('setup model readiness', () => {
 
   it.each([
     ['failed', { ...inventory, speechModels: [{ id: 'parakeet-v3', is_downloaded: false, is_downloading: false }] }],
-    ['cancelled', { ...inventory, speechModels: [{ id: 'parakeet-v3', is_downloaded: false, is_downloading: false }] }],
     ['missing', inventory],
   ] as Array<[string, SetupModelInventory]>)('reports a %s speech model as unavailable without calling it an API-key problem', (_state, state) => {
     expect(setupModelReadiness(transcriptionOnly, state)).toMatchObject({

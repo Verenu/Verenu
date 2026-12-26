@@ -136,6 +136,8 @@ fn sanitize_settings(settings: &mut Value) -> anyhow::Result<()> {
     }
     settings.insert(store::SYNC_ENABLED.into(), json!(false));
     settings.insert(store::ANALYTICS_ENABLED.into(), json!(false));
+    settings.insert(store::DICTATION_ARCHIVE_ENABLED.into(), json!(false));
+    settings.insert(store::DICTATION_ARCHIVE_AUDIO_ENABLED.into(), json!(false));
     settings.insert(store::AUTO_LEARN_ENABLED.into(), json!(false));
     settings.insert(store::PAUSE_MEDIA_DURING_DICTATION.into(), json!(false));
     settings.insert(store::SOUND_EFFECTS_VOLUME.into(), json!(0.0));
@@ -451,6 +453,9 @@ fn allowed(command: &str) -> bool {
             | "get_recent"
             | "get_dictation_log"
             | "delete_history_entry"
+            | "get_dictation_archive_status"
+            | "import_history_to_dictation_archive"
+            | "delete_dictation_archive"
             | "get_history_apps"
             | "get_stats"
             | "get_insights"

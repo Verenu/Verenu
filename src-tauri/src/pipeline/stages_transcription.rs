@@ -404,6 +404,11 @@ pub(super) async fn run_transcription(
         }
     };
 
+    // Kept as the provider sent it. `raw_transcript` is what is left after the fixes below.
+    telemetry.archive(|draft| {
+        draft.set("provider_transcript", serde_json::json!(raw));
+        draft.set("provider_alternate_transcript", serde_json::json!(alternate_result.as_ref().map(|(text, _, _)| text)));
+    });
     let corroborated_candidate = alternate_result.as_ref().is_some_and(|(alternate, _, _)| {
         let primary = prepare_transcript_text(alternate, false, true);
         let alternate = prepare_transcript_text(&raw, false, true);
@@ -491,6 +496,7 @@ async fn run_dual_transcription_candidates(
                 gen,
                 telemetry.usage_collector(),
             );
+            telemetry.archive(|draft| draft.secret(&cfg.key_for_request(&chain[next_index].0)));
             next_index += 1;
             if provider == store::LOCAL {
                 break;
@@ -682,6 +688,7 @@ async fn run_primary_transcription_chain(
             continue;
         }
         let key = cfg.key_for_request(&provider_id);
+        telemetry.archive(|draft| draft.secret(&key));
         match crate::api::usage::scope(Some(telemetry.usage_collector()), "transcription", &provider_id, &model, transcribe_any(
             app,
             audio,

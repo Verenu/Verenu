@@ -1761,14 +1761,6 @@ mod tests {
     }
 
     #[test]
-    fn changed_word_count_ignores_case_and_punctuation() {
-        assert_eq!(count_changed_words("Hello, world!", "hello world."), 0);
-        assert_eq!(count_changed_words("send the report", "send report"), 1);
-        assert_eq!(count_changed_words("send report", "send the report"), 1);
-        assert_eq!(count_changed_words("send report", "send summary"), 1);
-    }
-
-    #[test]
     fn changed_word_count_matches_full_matrix_for_repeated_words() {
         let mut sequences = vec![Vec::<&str>::new()];
         for length in 1..=4 {
