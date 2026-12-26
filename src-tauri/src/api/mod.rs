@@ -17,6 +17,8 @@ pub mod updater;
 
 #[cfg(test)]
 mod live_regression_tests;
+#[cfg(test)]
+mod prompt_benchmark;
 
 const AUTH_401_PREFIX: &str = "AUTH_401";
 
