@@ -39,6 +39,8 @@ pub struct LocalLlmModelManifest {
     pub name: &'static str,
     pub description: &'static str,
     pub repo_id: &'static str,
+    /// Hugging Face commit the artifact hashes below were taken from.
+    pub revision: &'static str,
     pub size_mb: u64,
     pub quantization: &'static str,
     pub privacy_label: &'static str,
@@ -49,6 +51,13 @@ pub struct LocalLlmModelManifest {
 }
 
 impl LocalLlmModelManifest {
+    pub fn artifact_url(&self, artifact: &LocalLlmArtifact) -> String {
+        format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            self.repo_id, self.revision, artifact.filename
+        )
+    }
+
     pub fn final_path(&self, root: &Path) -> PathBuf {
         root.join(self.id)
     }
@@ -108,31 +117,25 @@ impl LocalLlmModelManifest {
 }
 
 // SHA256 values below are the git-lfs OIDs published by each model's
-// Hugging Face repo (fetched from https://huggingface.co/api/models/{repo}/tree/main,
+// Hugging Face repo (fetched from https://huggingface.co/api/models/{repo}/tree/{revision},
 // where the LFS `oid` field is the file's SHA256 content hash) — not
 // computed locally, since that would require downloading every multi-GB
-// file just to populate this table.
-const GEMMA_E2B_ARTIFACTS: &[LocalLlmArtifact] = &[
-    LocalLlmArtifact {
-        filename: "gemma-4-E2B_q4_0-it.gguf",
-        sha256: Some("3646b4c147cd235a44d91df1546d3b7d8e29b547dbe4e1f80856419aa455e6fd"),
-    },
-    LocalLlmArtifact {
-        filename: "gemma-4-E2B-it-mmproj.gguf",
-        sha256: Some("58c187648007cab392bd5678b87e862c3e8794017deb945feea2cf256195e96a"),
-    },
-];
+// file just to populate this table. Update a hash and its manifest's
+// `revision` together, then run the ignored
+// `pinned_artifacts_match_hugging_face_metadata` test.
+//
+// The Gemma repos also publish an image projector (mmproj). Cleanup is
+// text-only and never loads it, so it is not listed. Older installs may
+// still have the file.
+const GEMMA_E2B_ARTIFACTS: &[LocalLlmArtifact] = &[LocalLlmArtifact {
+    filename: "gemma-4-E2B_q4_0-it.gguf",
+    sha256: Some("3646b4c147cd235a44d91df1546d3b7d8e29b547dbe4e1f80856419aa455e6fd"),
+}];
 
-const GEMMA_E4B_ARTIFACTS: &[LocalLlmArtifact] = &[
-    LocalLlmArtifact {
-        filename: "gemma-4-E4B_q4_0-it.gguf",
-        sha256: Some("e8b6a059ba86947a44ace84d6e5679795bc41862c25c30513142588f0e9dba1d"),
-    },
-    LocalLlmArtifact {
-        filename: "gemma-4-E4B-it-mmproj.gguf",
-        sha256: Some("c6398448d84a4836fdedf58f9775979e69ae0cc4dfdf4d697b5597693a555b12"),
-    },
-];
+const GEMMA_E4B_ARTIFACTS: &[LocalLlmArtifact] = &[LocalLlmArtifact {
+    filename: "gemma-4-E4B_q4_0-it.gguf",
+    sha256: Some("e8b6a059ba86947a44ace84d6e5679795bc41862c25c30513142588f0e9dba1d"),
+}];
 
 const QWEN_05B_ARTIFACTS: &[LocalLlmArtifact] = &[LocalLlmArtifact {
     filename: "qwen2.5-0.5b-instruct-q4_k_m.gguf",
@@ -192,6 +195,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "Qwen 2.5 1.5B Instruct",
             description: "Best small default for local cleanup. Reliable ChatML format, fast, low memory footprint.",
             repo_id: "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+            revision: "91cad51170dc346986eccefdc2dd33a9da36ead9",
             size_mb: 1080,
             quantization: "Q4_K_M",
             privacy_label: "Runs on this device",
@@ -205,6 +209,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "Qwen 2.5 3B Instruct",
             description: "Balanced local cleanup model with strong formatting control and good latency — a step up from the 1.5B default when you want more quality.",
             repo_id: "Qwen/Qwen2.5-3B-Instruct-GGUF",
+            revision: "7dabda4d13d513e3e842b20f0d435c732f172cbe",
             size_mb: 1960,
             quantization: "Q4_K_M",
             privacy_label: "Runs on this device",
@@ -218,6 +223,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "Phi-3 Mini 4K Instruct",
             description: "Compact Microsoft model with good cleanup reliability and a short context window.",
             repo_id: "microsoft/Phi-3-mini-4k-instruct-gguf",
+            revision: "a64113399c2f6b8ad3e11c394733a2ddadaa7f33",
             size_mb: 2280,
             quantization: "Q4",
             privacy_label: "Runs on this device",
@@ -231,6 +237,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "Gemma 4 E2B",
             description: "Not recommended for now — this curated GGUF conversion has shown reliability issues in testing (malformed tokenizer metadata, inconsistent output length). Try a Qwen or Phi-3 model above instead.",
             repo_id: "google/gemma-4-E2B-it-qat-q4_0-gguf",
+            revision: "69536a21d70340464240401ba38223d805f6a709",
             size_mb: 1640,
             quantization: "Q4_0",
             privacy_label: "Runs on this device",
@@ -244,6 +251,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "Gemma 4 E4B",
             description: "Not recommended for now — same tokenizer metadata issues as Gemma 4 E2B, just at a larger size. Try a Qwen or Phi-3 model above instead.",
             repo_id: "google/gemma-4-E4B-it-qat-q4_0-gguf",
+            revision: "7edc6763a77bbca236126a361613b834c5ea0f7a",
             size_mb: 3260,
             quantization: "Q4_0",
             privacy_label: "Runs on this device",
@@ -257,6 +265,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "Qwen 2.5 0.5B Instruct",
             description: "Tiny fallback for weak machines. Faster, but needs stricter cleanup prompting.",
             repo_id: "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+            revision: "9217f5db79a29953eb74d5343926648285ec7e67",
             size_mb: 430,
             quantization: "Q4_K_M",
             privacy_label: "Runs on this device",
@@ -270,6 +279,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "Qwen 2.5 7B Instruct",
             description: "Largest Qwen pick in the curated catalog. Good quality, much heavier download.",
             repo_id: "Qwen/Qwen2.5-7B-Instruct-GGUF",
+            revision: "bb5d59e06d9551d752d08b292a50eb208b07ab1f",
             size_mb: 4680,
             quantization: "Q4_K_M",
             privacy_label: "Runs on this device",
@@ -283,6 +293,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "SmolLM2 360M Instruct",
             description: "Extreme low-end option. Official repo only ships Q8, so it stays an advanced pick.",
             repo_id: "HuggingFaceTB/SmolLM2-360M-Instruct-GGUF",
+            revision: "593b5a2e04c8f3e4ee880263f93e0bd2901ad47f",
             size_mb: 390,
             quantization: "Q8_0",
             privacy_label: "Runs on this device",
@@ -296,6 +307,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "SmolLM2 1.7B Instruct",
             description: "Sharper than the 360M model while still staying relatively light.",
             repo_id: "HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF",
+            revision: "2d4a76a30b4af41ecd395c35725ac11688d4cfe4",
             size_mb: 1030,
             quantization: "Q4_K_M",
             privacy_label: "Runs on this device",
@@ -309,6 +321,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "Granite 3.3 2B Instruct",
             description: "Compact Granite model with solid cleanup discipline and predictable formatting.",
             repo_id: "ibm-granite/granite-3.3-2b-instruct-GGUF",
+            revision: "7cdf86ccd1f1bb3491c9b7017b033f2e51367397",
             size_mb: 1420,
             quantization: "Q4_K_M",
             privacy_label: "Runs on this device",
@@ -322,6 +335,7 @@ pub fn built_in_model_manifests() -> Vec<LocalLlmModelManifest> {
             name: "Granite 3.3 8B Instruct",
             description: "Biggest curated local cleanup model. Useful when quality matters more than load time.",
             repo_id: "ibm-granite/granite-3.3-8b-instruct-GGUF",
+            revision: "e40e9dd739c7be00fa965c16ce167088190ce114",
             size_mb: 4910,
             quantization: "Q4_K_M",
             privacy_label: "Runs on this device",
@@ -408,6 +422,89 @@ mod tests {
                     manifest.id,
                     artifact.filename
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn every_local_cleanup_download_is_pinned_to_a_full_commit() {
+        for manifest in built_in_model_manifests() {
+            assert!(
+                manifest.revision.len() == 40
+                    && manifest
+                        .revision
+                        .chars()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                "{} revision is not a full commit: {}",
+                manifest.id,
+                manifest.revision
+            );
+            for artifact in manifest.artifacts {
+                assert_eq!(
+                    manifest.artifact_url(artifact),
+                    format!(
+                        "https://huggingface.co/{}/resolve/{}/{}",
+                        manifest.repo_id, manifest.revision, artifact.filename
+                    )
+                );
+                assert!(!manifest.artifact_url(artifact).contains("resolve/main"));
+            }
+        }
+    }
+
+    #[test]
+    fn gemma_counts_as_installed_with_or_without_the_old_image_file() {
+        let root =
+            std::env::temp_dir().join(format!("verenu-gemma-installed-{}", std::process::id()));
+        for (id, image_file) in [
+            ("gemma-4-e2b", "gemma-4-E2B-it-mmproj.gguf"),
+            ("gemma-4-e4b", "gemma-4-E4B-it-mmproj.gguf"),
+        ] {
+            let manifest = manifest_by_id(id).unwrap();
+            let files: Vec<_> = manifest.artifacts.iter().map(|a| a.filename).collect();
+            assert_eq!(files, [manifest.primary_artifact]);
+
+            let dir = manifest.final_path(&root);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(image_file), b"image").unwrap();
+            assert!(!manifest.is_downloaded(&root), "{id} has no model file");
+            std::fs::write(manifest.primary_model_path(&root), b"model").unwrap();
+            assert!(manifest.is_downloaded(&root), "{id} with the image file");
+            std::fs::remove_file(dir.join(image_file)).unwrap();
+            assert!(manifest.is_downloaded(&root), "{id} without the image file");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Reads only response headers, so it downloads no model data. Run with:
+    /// `cargo test pinned_artifacts_match -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "requires network access to Hugging Face"]
+    async fn pinned_artifacts_match_hugging_face_metadata() {
+        // Hugging Face reports the hash on its redirect, not on the CDN response.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        for manifest in built_in_model_manifests() {
+            for artifact in manifest.artifacts {
+                let url = manifest.artifact_url(artifact);
+                let response = client.head(&url).send().await.unwrap();
+                let header = |name: &str| {
+                    response
+                        .headers()
+                        .get(name)
+                        .and_then(|value| value.to_str().ok())
+                        .map(|value| value.trim_matches('"').to_string())
+                };
+                assert_eq!(
+                    header("x-linked-etag").as_deref(),
+                    artifact.sha256,
+                    "{url} returned {}",
+                    response.status()
+                );
+                assert_eq!(header("x-repo-commit").as_deref(), Some(manifest.revision));
+                println!("{url} {} bytes", header("x-linked-size").unwrap());
             }
         }
     }

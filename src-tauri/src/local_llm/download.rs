@@ -132,10 +132,7 @@ async fn negotiate_total_bytes(
     let mut total = 0u64;
     for artifact in manifest.artifacts {
         crate::legal_consent::require_consent()?;
-        let url = format!(
-            "https://huggingface.co/{}/resolve/main/{}",
-            manifest.repo_id, artifact.filename
-        );
+        let url = manifest.artifact_url(artifact);
         let partial = tokio::fs::metadata(partial_file_path(root, manifest, artifact))
             .await
             .map(|meta| meta.len())
@@ -191,10 +188,7 @@ async fn download_one_artifact(
         .await
         .map(|meta| meta.len())
         .unwrap_or(0);
-    let url = format!(
-        "https://huggingface.co/{}/resolve/main/{}",
-        manifest.repo_id, artifact.filename
-    );
+    let url = manifest.artifact_url(artifact);
 
     let request = if partial_size > 0 {
         download_client()
