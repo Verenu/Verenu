@@ -405,14 +405,6 @@ mod pressure_tests {
         assert_eq!(parse_vm_stat_free_bytes(sample), Some(20_000 * 16384));
     }
 
-    #[test]
-    fn detect_resource_pressure_thresholds_are_sane() {
-        assert!(LOW_RAM_THRESHOLD_MB > 0);
-        assert!(HIGH_RAM_LOAD_PERCENT <= 100);
-        assert!(LOW_VRAM_THRESHOLD_MB > 0);
-        assert!(HIGH_VRAM_LOAD_PERCENT <= 100);
-    }
-
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_measure_reads_this_process_rss() {

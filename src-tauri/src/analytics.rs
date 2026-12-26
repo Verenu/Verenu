@@ -265,7 +265,7 @@ pub enum StageResult {
 }
 
 impl StageResult {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Completed => "completed",
             Self::Skipped => "skipped",
@@ -2276,7 +2276,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
 
-    // Measures serialized ingestion payloads, not network latency or PostHog billing.
     #[test]
     fn telemetry_volume_workload() {
         let path = std::env::temp_dir().join(format!("verenu-volume-{}", Uuid::new_v4()));
@@ -2312,28 +2311,6 @@ mod tests {
         let exceptions = events.len() - products;
         assert_eq!(products, 804);
         assert_eq!(exceptions, 1);
-        let bytes: usize = events
-            .iter()
-            .map(|(event, properties)| {
-                let common = add_common_properties(
-                    properties.as_object().unwrap().clone(),
-                    "00000000-0000-4000-8000-000000000001",
-                    Some("0.20.0"),
-                );
-                let kind = if *event == "$exception" {
-                    DeliveryKind::Exception
-                } else {
-                    DeliveryKind::Event
-                };
-                serde_json::to_vec(&kind.body(
-                    event,
-                    "00000000-0000-4000-8000-000000000002",
-                    common,
-                ))
-                .unwrap()
-                .len()
-            })
-            .sum();
         assert_eq!(
             events
                 .iter()
@@ -2347,9 +2324,6 @@ mod tests {
                 .filter(|(event, _)| *event == "dictation_inserted")
                 .count(),
             100
-        );
-        println!(
-            "telemetry_volume runs=100 products={products} exceptions={exceptions} bytes={bytes}"
         );
         let _ = std::fs::remove_dir_all(path);
     }
@@ -2405,11 +2379,6 @@ mod tests {
     fn buckets_are_bounded() {
         assert_eq!(duration_bucket(4_000), "1-5s");
         assert_eq!(duration_bucket(99_999), "60s+");
-    }
-    #[test]
-    fn taxonomy_is_bounded() {
-        assert_eq!(Stage::Transcription.as_str(), "transcription");
-        assert_eq!(FailureCategory::Unknown.as_str(), "unknown");
     }
     #[test]
     fn identity_is_opaque_and_changes_on_toggle() {

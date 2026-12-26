@@ -28,7 +28,7 @@ class NativeDriver {
     assert.ok(response.ok && !result.value?.error, `WebDriver ${method} ${endpoint} failed: ${result.value?.message || response.status}`);
     return result.value;
   }
-  execute(script) { return this.command('POST', '/execute/sync', { script, args: [] }); }
+  execute(script, timeout) { return this.command('POST', '/execute/sync', { script, args: [] }, timeout); }
   executeAsync(fn, ...args) { return this.command('POST', '/execute/async', { script: `(${fn.toString()})(...arguments);`, args }); }
   async waitForApp(options) {
     return waitForNativePage(this, options);
@@ -595,7 +595,9 @@ try {
   try {
     const previousPage = await runNativePhase('Mark native document', () => markCurrentNativePage(browser));
     await runNativePhase('Refresh native WebView', () => refreshAfterNativeNavigation(browser, session));
-    await runNativePhase('Wait for native WebView after refresh', () => browser.waitForApp({ navigationMarker: previousPage }));
+    await runNativePhase('Wait for native WebView after refresh', () => browser.waitForApp({
+      navigationMarker: previousPage, lostProbeMs: process.platform === 'linux' ? undefined : 2000,
+    }));
     const contexts = await invoke('get_contexts');
     assert.ok(contexts.some((row) => row.id === created.id && row.name === 'Synthetic native'));
     report.checks.push({ name: 'Native WebView reload waits for a new ready document before follow-up IPC', status: 'passed' });
