@@ -58,6 +58,7 @@
 <style>
   .agent-pair-backdrop { border: 0; cursor: default; padding: 0; z-index: 160; }
   .agent-pair-dialog { z-index: 161; }
+  .ui-modal-actions { flex-wrap: wrap; }
   .agent-name { overflow-wrap: anywhere; }
   .agent-code { font-family: var(--mono); font-weight: 600; }
   .agent-error { color: var(--danger); font-size: 12px; margin: 0.6rem 0 0; }

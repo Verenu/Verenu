@@ -19,6 +19,9 @@ for (const [button, scopes] of [['Allow all except dictation', everyScopeButDict
     const dialog = page.getByRole('dialog', { name: 'Allow agent access?' });
     await expect(dialog).toContainText('long-term access');
     for (const action of await dialog.locator('.ui-modal-actions button').all()) await expect(action).toBeInViewport({ ratio: 1 });
+    const card = await dialog.boundingBox();
+    const deny = await dialog.getByRole('button', { name: 'Deny', exact: true }).boundingBox();
+    expect(deny.x).toBeGreaterThanOrEqual(card.x);
     await dialog.getByRole('button', { name: button, exact: true }).click();
     await expect(dialog).toBeHidden();
     expect(await page.evaluate(() => window.__agentResponses)).toEqual([{ id: 'synthetic-request', approve: true, scopes }]);
