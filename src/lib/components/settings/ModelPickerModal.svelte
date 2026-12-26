@@ -111,9 +111,8 @@
     requestAnimationFrame(() => {
       // Android: do not raise the keyboard on open; it resizes the whole page
       // while the dialog is still animating in.
-      if (!isAndroid && modalEl?.isConnected) {
-        modalEl.querySelector<HTMLElement>('.picker-search')?.focus();
-      }
+      // The portal moves the card after it was focused, so focus it again.
+      if (modalEl?.isConnected) (isAndroid ? modalEl : modalEl.querySelector<HTMLElement>('.picker-search'))?.focus({ preventScroll: true });
     });
     return () => window.removeEventListener('resize', updatePanelLeft);
   });
@@ -554,7 +553,6 @@
     inset: 0;
     border: none;
     background: var(--overlay);
-    backdrop-filter: blur(2px);
   }
 
   .picker-card {

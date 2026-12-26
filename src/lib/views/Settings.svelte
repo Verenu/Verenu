@@ -526,9 +526,8 @@
   .settings-foot {
     text-align: center;
     font-family: var(--sans);
-    font-size: 11px;
-    letter-spacing: 0.01em;
-    color: var(--ink-faint);
+    font-size: var(--fs-caption);
+    color: var(--ink-mute);
   }
 
   .settings-tabs { display: none; }
@@ -768,7 +767,7 @@
 
   .settings-body :global(.key-badge) {
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: var(--fs-caption);
     letter-spacing: 0.04em;
   }
 

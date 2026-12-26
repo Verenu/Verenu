@@ -380,7 +380,6 @@
     position: absolute;
     inset: 0;
     background: var(--overlay);
-    backdrop-filter: blur(2px);
   }
 
   .prompt-modal-card {
@@ -442,7 +441,7 @@
 
   .prompt-head-model {
     font-family: var(--sans);
-    font-size: 11px;
+    font-size: var(--fs-caption);
     color: var(--ink-mute);
     white-space: nowrap;
     overflow: hidden;
@@ -463,7 +462,7 @@
     padding: 2px 8px;
     border-radius: 999px;
     font-family: var(--sans);
-    font-size: 10.5px;
+    font-size: var(--fs-caption);
     font-weight: 500;
     letter-spacing: 0.02em;
     border: 1px solid var(--line-strong);
@@ -597,7 +596,7 @@
 
   .prompt-tag {
     font-family: var(--mono);
-    font-size: 10px;
+    font-size: var(--fs-caption);
     padding: 2px 6px;
     border-radius: 4px;
     background: var(--accent-soft);
@@ -622,7 +621,7 @@
   .prompt-textarea {
     flex: 1;
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: var(--fs-caption);
     line-height: 1.6;
     width: 100%;
     resize: none;

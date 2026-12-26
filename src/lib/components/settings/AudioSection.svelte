@@ -536,7 +536,7 @@
     border-radius: 999px;
     background: var(--accent-soft);
     color: var(--accent-ink);
-    font-size: 10.5px;
+    font-size: var(--fs-caption);
     font-weight: 500;
     vertical-align: 1px;
   }
