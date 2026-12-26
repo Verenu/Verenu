@@ -8,6 +8,8 @@
   import { modalFocusTrap } from '../../modalFocus';
   import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../../motion';
   import { installAvailableUpdate, updateActionLabel } from '../../updateActions';
+  import { openExternal } from '../../openExternal';
+  import { feedbackUrl } from '../../feedback';
 
   let { appVersion }: { appVersion: string } = $props();
 
@@ -23,6 +25,7 @@
 
   const SOURCE_REPO = 'Verenu/Verenu';
   const WEBSITE_URL = 'https://verenu.com';
+  const feedbackLink = $derived(feedbackUrl(appVersion));
 
   $effect(() => {
     if (appStore.updateInfo) updateCheckState = 'available';
@@ -38,15 +41,6 @@
       })
       .catch((error) => console.error('Failed to load beta update setting:', error));
   });
-
-  async function openExternal(url: string) {
-    try {
-      const { open } = await import('@tauri-apps/plugin-shell');
-      await open(url);
-    } catch {
-      window.open(url, '_blank');
-    }
-  }
 
   function updateCheckSuperseded(generation: number, channelRevision: number): boolean {
     if (generation !== checkGeneration) return true;
@@ -250,6 +244,12 @@
 </div>
 
 <h3 class="settings-subhead">Links</h3>
+{#if feedbackLink}
+  <div class="setting-row" data-setting-target="about-feedback">
+    <div><div class="label">Feedback</div><div class="desc">Report a problem in a short form. Your app version and OS are included.</div></div>
+    <button class="btn-ghost link-btn" onclick={() => openExternal(feedbackLink)}>Send feedback{@render external()}</button>
+  </div>
+{/if}
 <div class="setting-row" data-setting-target="about-website">
   <div><div class="label">Website</div><div class="desc">Guides, downloads, and release notes.</div></div>
   <button class="btn-ghost link-btn" onclick={() => openExternal(WEBSITE_URL)}>verenu.com{@render external()}</button>

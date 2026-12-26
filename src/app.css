@@ -1,5 +1,6 @@
 body {
-  font-feature-settings: 'ss01', 'cv11';
+  font-feature-settings: 'ss03', 'cv11';
+  font-optical-sizing: auto;
 }
 
 .scrollbar-standard,

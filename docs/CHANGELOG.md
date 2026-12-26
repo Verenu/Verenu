@@ -18,6 +18,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - The setup test now uses the provider and language you picked. Before this, choices were saved only at the end of setup, so the test always used Groq and failed for everyone who chose OpenAI, Gemini, or an on-device model.
 - Leaving the API key step without a key now warns that dictation will not work, and offers a free on-device model that needs no key.
 - Setup is shorter and plainer. The first screen says what Verenu does and what you need, and the final screen shows a check mark only when dictation is ready. Letting go of the keys before the microphone opens no longer leaves the setup test recording.
+- Added **Send feedback** in Settings > About and **Report** beside a failed dictation. Both open a short form in the browser. The link includes only the app version and operating system.
 
 - Refreshed cloud cleanup recommendations with GPT-6 Luna, Gemini Helium, Grok 4.3, and low-cost OpenRouter options. Insights now uses OpenRouter rates only for OpenRouter calls. Transcription choices are unchanged.
 
@@ -27,10 +28,12 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Analytics now records why a dictation failed and which provider failed, separates failed cleanup from a clean result, counts short, quiet, and silent recordings as discarded instead of failed, and reports skipped setup steps and settings correctly. Events are kept on disk while offline and sent in order. See the [analytics contract](ANALYTICS.md) for the full list.
 - "Delete my data" and the setup page now describe the analytics ID correctly, and say that events already sent are not deleted.
 - Updated serde_json and spake2 (now on curve25519-dalek 5.1) to address four security advisories, and replaced yanked serde, pin-project-lite, clipboard-win, and yoke-derive releases. Pairing with T3 is unchanged: the new spake2 produces the same shared key as the old one in both directions.
+- On Linux, the app process keeps about 25 MB less memory after a run of dictations, because freed audio and network buffers can now be returned to the system.
 - On Android, a drag that lands while Verenu briefly cannot find the keyboard's mic key no longer moves a pill that is set to cover it. Before this, the pill could be saved at a screen position and stop covering the mic until you changed the setting back.
 - Importing a backup with analytics turned off now stops analytics right away instead of after a restart.
 - On Android, "Cover the keyboard's mic button" works again when the pill position is set to a screen position. The pill now covers the mic whenever the keyboard has one, and the saved position is only used for keyboards without a mic key, as the setting describes. Phones that already saved a screen position by accident cover the mic again after updating, with no setting to change.
 - On Android, the pill no longer stays hidden as "offline" after Android briefly blocked Verenu's background network access. The offline check now follows the network Android reports instead of a lookup that returns nothing while the block is on.
+- On Linux, Verenu's web process no longer keeps growing as you dictate. It now drops rebuildable caches when it gets large, which saved about 40 to 60 MB after 100 to 150 dictations in testing.
 - Fixed Linux dictation on Hyprland 0.57 starting a second recording as you let go of the shortcut, which then ran until you pressed the shortcut again. Holding one key and double-tapping the other now enters hands-free instead of toggling it on and off and discarding the clip as too short, and a tap stops hands-free recording even within three seconds of starting it.
 - The Linux dictation pill no longer gets a title bar from Omarchy's titlebar plugin.
 - On Windows, AltGr+C types its character again instead of copying your last dictation. Copy last dictation stays on Ctrl + left Alt + C.

@@ -43,7 +43,7 @@ Reset the picker to remove the custom value and restore Verenu's neutral default
 
 ## Interface font
 
-Choose Inter Tight, the platform's system font, or JetBrains Mono.
+Choose Inter, the platform's system font, or JetBrains Mono.
 
 ## Finding a setting
 

@@ -184,6 +184,6 @@ export function previewColors(theme: CustomTheme): { background: string; foregro
 }
 
 export const STOCK_PREVIEWS = {
-  light: { background: '#FCFCFA', foreground: '#111110', sidebar: '#FBFBF9', surface: '#FFFFFE' },
-  dark: { background: '#161514', foreground: '#F5F4F0', sidebar: '#10100F', surface: '#1C1B1A' },
+  light: { background: '#FBFAF9', foreground: '#141312', sidebar: '#F4F3F1', surface: '#FFFFFF' },
+  dark: { background: '#151413', foreground: '#F4F3F0', sidebar: '#0F0E0D', surface: '#1E1D1C' },
 } as const;

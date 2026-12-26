@@ -552,16 +552,11 @@
   }
 
   .settings-body {
-    --settings-card-bg: var(--bg-elev);
+    --settings-card-bg: var(--card);
     flex: 1;
     position: relative;
     overflow: hidden;
     display: grid;
-  }
-
-  /* On dark themes the elevated card is much lighter than the page, so pull it toward the page. */
-  :global(:root[data-theme='dark']) .settings-body {
-    --settings-card-bg: color-mix(in srgb, var(--bg-elev) 55%, var(--paper));
   }
 
   .fade-edge {
@@ -629,38 +624,6 @@
     container-name: settings-panel;
   }
 
-  .settings-body :global(.settings-h) {
-    font-family: var(--sans);
-    font-size: 23px;
-    font-weight: 600;
-    margin: 0 0 var(--settings-h-mb, 20px);
-    letter-spacing: -0.025em;
-    line-height: 1.1;
-    color: var(--ink);
-  }
-
-  .settings-body :global(.settings-lede) {
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--ink-mute);
-    margin: -10px 0 20px;
-    max-width: 64ch;
-  }
-
-  /* A quiet group label: the page title and the cards carry the weight. */
-  .settings-body :global(.settings-subhead) {
-    font-family: var(--sans);
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--ink-soft);
-    letter-spacing: 0;
-    line-height: 1.3;
-    margin: 28px 0 8px;
-    padding-left: 2px;
-  }
-
-  .settings-body :global(.settings-subhead.first) { margin-top: 0; }
-
   .settings-body :global([data-setting-target]) {
     position: relative;
     scroll-margin-block: 72px;
@@ -706,37 +669,6 @@
     }
   }
 
-  .settings-body :global(.setting-row) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 24px;
-    padding: 14px 16px;
-    background: var(--settings-card-bg);
-    border: 1px solid var(--line);
-    border-top-width: 0;
-  }
-
-  /* Consecutive rows read as one rounded card: the first row opens it and the last closes it. */
-  .settings-body :global(*:not(.setting-row) + .setting-row),
-  .settings-body :global(.setting-row:first-child) {
-    border-top-width: 1px;
-    border-top-left-radius: var(--r-lg, 14px);
-    border-top-right-radius: var(--r-lg, 14px);
-  }
-
-  /* Rows split by other content or a wrapper become separate cards, so keep them apart. */
-  .settings-body :global(*:has(.setting-row):not(.setting-row) + .setting-row),
-  .settings-body :global(.setting-row + *:has(.setting-row):not(.setting-row)),
-  .settings-body :global(.setting-row + *:not(.setting-row) + .setting-row) {
-    margin-top: 12px;
-  }
-
-  .settings-body :global(.setting-row:not(:has(+ .setting-row))) {
-    border-bottom-left-radius: var(--r-lg, 14px);
-    border-bottom-right-radius: var(--r-lg, 14px);
-  }
-
   @container settings-panel (max-width: 440px) {
     .settings-body :global(.setting-row) {
       grid-template-columns: minmax(0, 1fr);
@@ -779,9 +711,6 @@
     }
   }
 
-  .settings-body :global(.label) { font-size: 13px; font-weight: 500; color: var(--ink-strong); }
-  .settings-body :global(.desc)  { font-size: 12px; color: var(--ink-mute); margin-top: 3px; max-width: 76ch; line-height: 1.45; text-wrap: pretty; }
-
   .settings-body :global(.panel-note) {
     font-size: 13px;
     color: var(--ink-mute);
@@ -800,21 +729,6 @@
     font-size: 12px;
     line-height: 1.45;
   }
-
-  .settings-body :global(.btn-ghost) {
-    background: transparent;
-    border: 1px solid var(--line-strong);
-    border-radius: 6px;
-    padding: 5px 12px;
-    font-size: 12px;
-    color: var(--ink-strong);
-    font-weight: 500;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .settings-body :global(.btn-ghost:hover) { background: var(--control-hover); }
-  .settings-body :global(.btn-ghost:disabled) { opacity: var(--ui-disabled-opacity); cursor: default; }
 
   .settings-body :global(.badge) {
     background: transparent;

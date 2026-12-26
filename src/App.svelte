@@ -787,8 +787,9 @@
     background: var(--paper);
     font-size: 13.5px;
     line-height: 1.5;
+    font-optical-sizing: auto;
+    font-feature-settings: 'ss03', 'cv11';
     -webkit-font-smoothing: antialiased;
-    font-feature-settings: 'ss01', 'cv11';
   }
 
   :global(button) {
