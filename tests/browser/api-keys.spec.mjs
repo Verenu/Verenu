@@ -16,7 +16,7 @@ test('Providers lists only added providers and adds new ones from one flyout', a
   // Each connected row says what the provider does and whether a task uses it.
   for (const row of await page.locator('[data-setting-target^="api-key-"]').all()) {
     await expect(row).toContainText(/Runs |Backup for |Not in use|Needs key/);
-    await expect(row).toContainText(/Transcription|Clean-up/);
+    await expect(row).toContainText(/Transcription|Cleanup/);
   }
   // Providers without a key are offered on the page, each under its own name.
   const available = page.getByRole('group', { name: 'Available providers' });

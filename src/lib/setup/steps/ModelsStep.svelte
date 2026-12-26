@@ -272,7 +272,7 @@
       {#if downloading}
         Downloading in the background — keep going. Dictation starts working once it finishes.
       {:else}
-        {provider === 'local' ? 'Speech only needs no cleanup model or engine. Cleanup bundles are optional and include additional downloads.' : 'Change this anytime in Settings → Models, where you can also pick individual models.'}
+        {provider === 'local' ? 'Speech only needs no cleanup model or engine. Cleanup bundles are optional and include additional downloads.' : 'Change this anytime in Settings → Models & providers, where you can also pick individual models.'}
       {/if}
     </p>
   {/if}

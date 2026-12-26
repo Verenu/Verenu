@@ -303,7 +303,7 @@
       </div>
       <div class="cap" class:on={editing.supports_cleanup}>
         <ProviderCaps cleanup iconOnly />
-        <span class="cap-title">Clean-up</span>
+        <span class="cap-title">Cleanup</span>
         <Toggle checked={editing.supports_cleanup} disabled={editing.protocol === 'anthropic' || busy} label="Enable custom cleanup" onchange={v => setCapability('cleanup', v)} />
       </div>
     </div>

@@ -33,7 +33,7 @@ test('Models shows the two steps in order and a setup updates them in place', as
     const transcription = page.locator('[data-setting-target="models-transcription"]');
     const cleanup = page.locator('[data-setting-target="models-cleanup"]');
     await expect(transcription.locator('.head-title')).toHaveText('Transcription');
-    await expect(cleanup.locator('.head-title')).toHaveText('Clean-up');
+    await expect(cleanup.locator('.head-title')).toHaveText('Cleanup');
     const cloud = page.getByRole('region', { name: 'Cloud models' });
     await settled(cloud);
     const [first, second] = [await transcription.boundingBox(), await cleanup.boundingBox()];

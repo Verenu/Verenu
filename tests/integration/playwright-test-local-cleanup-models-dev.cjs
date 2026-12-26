@@ -51,8 +51,8 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
     }
 
     const tiles = page.locator('.task-tile');
-    if (await tiles.count() !== 2) errors.push(`Expected transcription and clean-up model tiles, found ${await tiles.count()}`);
-    const cleanupTile = tiles.filter({ has: page.locator('.head-title', { hasText: 'Clean-up' }) }).first();
+    if (await tiles.count() !== 2) errors.push(`Expected transcription and cleanup model tiles, found ${await tiles.count()}`);
+    const cleanupTile = tiles.filter({ has: page.locator('.head-title', { hasText: 'Cleanup' }) }).first();
 
     await cleanupTile.locator('.tile-btn-primary').click();
     const picker = page.locator('.picker-card');
@@ -88,7 +88,7 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
     }
     const providerChip = (await cleanupTile.locator('.provider-chip').textContent()) || '';
     if (!providerChip.toLowerCase().includes('local')) {
-      errors.push('Clean-up summary chip did not update to Local after selecting a local cleanup model');
+      errors.push('Cleanup summary chip did not update to Local after selecting a local cleanup model');
     }
 
     await cleanupTile.locator('.tile-btn-primary').click();

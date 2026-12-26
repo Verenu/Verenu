@@ -12,9 +12,9 @@
       </span>
     {/if}
     {#if cleanup}
-      <span class="cap" title={iconOnly ? 'Clean-up' : undefined} role={iconOnly ? 'img' : undefined} aria-label={iconOnly ? 'Clean-up' : undefined}>
+      <span class="cap" title={iconOnly ? 'Cleanup' : undefined} role={iconOnly ? 'img' : undefined} aria-label={iconOnly ? 'Cleanup' : undefined}>
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6.5 2.5l1.1 2.9 2.9 1.1-2.9 1.1-1.1 2.9-1.1-2.9-2.9-1.1 2.9-1.1zM12 9.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-        {#if !iconOnly}<span>Clean-up</span>{/if}
+        {#if !iconOnly}<span>Cleanup</span>{/if}
       </span>
     {/if}
   </span>

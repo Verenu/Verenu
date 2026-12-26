@@ -31,7 +31,7 @@ interface SettingsSection {
 // Ids are stable: the tray, setup, and saved links open sections by id. Only labels and order change.
 const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: 'general',      label: 'General',            icon: 'sliders', group: 'Dictation' },
-  { id: 'models',       label: 'Models & providers', icon: 'command', group: 'Dictation' },
+  { id: 'models',       label: 'Models & providers', icon: 'cpu',     group: 'Dictation' },
   { id: 'advanced',     label: 'Microphone & sound', icon: 'mic',     group: 'Dictation' },
   { id: 'text',         label: 'Text',               icon: 'type',    group: 'Dictation' },
   { id: 'subapps',      label: 'Sub-apps',           icon: 'apps',    group: 'Dictation', desktopOnly: true },

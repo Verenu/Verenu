@@ -1,6 +1,6 @@
 <script lang="ts">
   import { refreshAppleIntelligence } from '../../appleIntelligence.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { beginCustomProviderRefresh, customProviderStore } from '../../customProviders.svelte';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -44,7 +44,7 @@
   import { BUILTIN_PROVIDERS, type BuiltinProvider } from './builtinProviders';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import DictationProblems from './DictationProblems.svelte';
-  import { dictationRoute, runsHere, THIS_DEVICE } from './dictationRoute';
+  import { dictationRoute, runsHere, THIS_DEVICE, type SharedSpeech } from './dictationRoute';
   import LocalSizes from './LocalSizes.svelte';
   import ProviderDrawer from './ProviderDrawer.svelte';
   import { formatModelSize, PROVIDER_FACTS, PROVIDER_ORDER } from './providerFacts';
@@ -257,6 +257,8 @@
 
   function activatePreset(target: PresetTarget, presetId: string) {
     if (modelConflict) return;
+    // A download can take a while, so the message and its Undo appear when the switch really happens.
+    if (presetId.startsWith('local-')) rememberSelection(`Dictation now runs on ${THIS_DEVICE}.`);
     if (!presetId.startsWith('fallback-')) {
       const chosen = splitModelId(target.transcriptionDefaultModel)?.provider;
       const others = target.transcriptionFallbacks.some(id => isCloudModel(id) && splitModelId(id)?.provider !== chosen);
@@ -867,7 +869,7 @@
   const services = $derived<Service[]>([
     ...PROVIDER_ORDER.map(id => BUILTIN_PROVIDERS.find(entry => entry.id === id)!).map(builtin => ({
       id: builtin.id, name: builtin.label, builtin, connected: apiKeyStatus[builtin.id] === true,
-      cost: SHORT_COST[builtin.id], voice: builtin.id === 'google' ? 'Goes to Google' : `Goes to ${builtin.label}`,
+      cost: PROVIDER_FACTS[builtin.id].cost, voice: builtin.id === 'google' ? 'Goes to Google' : `Goes to ${builtin.label}`,
     })),
     ...customProviderStore.providers.map(custom => ({
       id: custom.id, name: custom.name, custom, connected: !custom.requires_key || apiKeyStatus[custom.id] === true,
@@ -875,14 +877,6 @@
       voice: runsHere(custom.id) ? 'Stays here' : `Goes to ${displayHost(custom.base_url)}`,
     })),
   ]);
-  const SHORT_COST: Record<BuiltinProvider['id'], string> = {
-    groq: 'Free to start, then about $0.04 an hour',
-    google: 'Free to start, with a daily limit',
-    assemblyai: '$50 free credit, then about $0.15 an hour',
-    openai: 'About $0.18 to $0.36 an hour',
-    xai: 'About $0.10 an hour',
-    openrouter: 'Pay as you go, price per model',
-  };
 
   /** Services nobody has touched stay behind "More services", so the first look is short. */
   const FIRST_LOOK: ProviderId[] = ['groq', 'google', 'openai'];
@@ -911,14 +905,17 @@
     if (problem && service.id !== 'local') return { tone: 'warn', text: 'Having problems' };
     if (use.transcription === 'main' && (use.cleanup === 'main' || !cleanupEnabled)) return { tone: 'ok', text: 'In use' };
     if (use.transcription === 'main') return { tone: 'ok', text: 'Does speech' };
-    if (use.cleanup === 'main') return { tone: 'ok', text: 'Does clean-up' };
+    if (use.cleanup === 'main') return { tone: 'ok', text: 'Does cleanup' };
     if (usageLevel(use) === 'backup') return { tone: 'plain', text: 'Backup' };
     return null;
   }
 
   let openRow = $state<string | null>(null);
   let listEl = $state<HTMLElement | null>(null);
-  const toggleRow = (id: string) => { openRow = openRow === id ? null : id; replacingKey = false; };
+  /** The row whose key field takes the keyboard, because someone pressed Connect or Replace key. */
+  let typingKeyFor = $state<string | null>(null);
+  const toggleRow = (id: string) => { openRow = openRow === id ? null : id; replacingKey = false; typingKeyFor = null; };
+  const connectRow = (id: string) => { toggleRow(id); typingKeyFor = id; };
 
   function showChoices() {
     listEl?.scrollIntoView({ block: 'start', behavior: reducedMotionEnabled() ? 'auto' : 'smooth' });
@@ -934,7 +931,7 @@
     showChoices();
   });
 
-  /** Leaves clean-up off for someone who turned it off, and skips downloading a model it would not use. */
+  /** Leaves cleanup off for someone who turned it off, and skips downloading a model it would not use. */
   function respectCleanup(preset: Preset): Preset {
     if (cleanupEnabled || !preset.target?.cleanupEnabled) return preset;
     return { ...preset, target: {
@@ -950,7 +947,7 @@
   ];
   const LEVEL_NOTE: Record<Level, string> = {
     fastest: 'Lighter models that answer quickest.',
-    balanced: 'Stronger speech recognition with quick clean-up.',
+    balanced: 'Stronger speech recognition with quick cleanup.',
     accurate: 'Compares two speech models to catch mistakes. Slower, and uses about twice as much of your plan.',
   };
 
@@ -967,7 +964,8 @@
   const speechInCloud = $derived(isCloudModel(transcriptionDefaultModel));
   const connectedSpeech = $derived(services.filter(service => service.connected && (service.builtin?.transcription ?? service.custom?.supports_transcription)));
   let pickFastest = $state(false);
-  const automatic = $derived(modelSelectionMode !== 'manual' && speechInCloud && connectedSpeech.length > 1);
+  /** Quality compares its first two models in order, so only the other two automatic modes start with the fastest. */
+  const automatic = $derived((modelSelectionMode === 'fastest' || modelSelectionMode === 'balanced') && speechInCloud && connectedSpeech.length > 1);
 
   function levelOf(provider: ProviderId): Level | null {
     const match = matchActivePreset(cloudPresets(provider), activeConfig) ?? matchActivePreset(cloudPresets(), activeConfig);
@@ -997,20 +995,20 @@
   function useService(service: Service, level: Level = 'balanced') {
     const custom = service.custom;
     if (custom && !custom.supports_transcription) {
-      rememberSelection(`${service.name} now does clean-up.`);
+      rememberSelection(`${service.name} now does cleanup.`);
       if (custom.cleanup_models[0]) selectModel('cleanup', modelId(service.id, custom.cleanup_models[0]));
       return;
     }
     const presets = cloudPresets(service.id);
     const preset = presets.find(entry => entry.id === `cloud-${level}`) ?? presets[0];
     if (!preset) return;
-    rememberSelection(`Switched to ${service.name}.`);
+    rememberSelection(service.id === speechProvider ? `${service.name} is now set to ${levelOptions.find(option => option.value === level)?.label}.` : `Switched to ${service.name}.`);
     pickFastest = false;
     applyPreset(preset);
   }
 
   function chooseLevel(service: Service, level: Level) {
-    if (!automatic) return useService(service, level);
+    if (!automatic || level === 'accurate') return useService(service, level);
     const preset = cloudPresets().find(entry => entry.id === `cloud-${level}`);
     if (!preset) return;
     pickFastest = true;
@@ -1021,15 +1019,10 @@
     const service = services.find(entry => entry.id === speechProvider);
     const level = (service && levelOf(service.id)) ?? 'fastest';
     if (!on) { if (service) useService(service, level); return; }
-    const preset = cloudPresets().find(entry => entry.id === `cloud-${level}`);
+    const preset = cloudPresets().find(entry => entry.id === (level === 'fastest' ? 'cloud-fastest' : 'cloud-balanced'));
     if (!preset) return;
     rememberSelection('Verenu now picks the fastest service.');
     pickFastest = true;
-    applyPreset(preset);
-  }
-
-  function useLocal(preset: Preset) {
-    rememberSelection(`Dictation now runs on ${THIS_DEVICE}.`);
     applyPreset(preset);
   }
 
@@ -1066,7 +1059,12 @@
     if (offlinePreset) useOfflineFallback(offlinePreset);
   }
 
-  const route = $derived(dictationRoute(transcriptionDefaultModel, cleanupEnabled ? cleanupDefaultModel : null));
+  /** Two compared models, or every service an automatic mode may start with. */
+  const sharedSpeech = $derived<SharedSpeech>({
+    names: services.filter(service => service.connected && useOf(service.id).transcription === 'main').map(service => service.name),
+    how: automatic ? 'fastest' : 'compared',
+  });
+  const route = $derived(dictationRoute(transcriptionDefaultModel, cleanupEnabled ? cleanupDefaultModel : null, speechInCloud ? sharedSpeech : null));
 
   let replacingKey = $state(false);
   let removing = $state<Service | null>(null);
@@ -1084,6 +1082,7 @@
     replacingKey = false;
     notice = message;
     if (use) useService(service);
+    void tick().then(() => listEl?.querySelector<HTMLElement>(`[data-setting-target="api-key-${service.id}"] .hit`)?.focus({ preventScroll: true }));
   }
 
   async function removeService(service: Service) {
@@ -1168,13 +1167,13 @@
           pendingId={pendingPreset?.id ?? null}
           testing={testingLocal}
           testResult={localTestResult}
-          onuse={useLocal}
+          onuse={applyPreset}
           oncancel={cancelPresetDownload}
           ondelete={deletePresetModels}
           ontest={testLocalSpeed}
         />
       {:else}
-        <p class="body-text">None of the ready-made sizes supports your spoken language here. You can still choose an exact model under Fine-tune.</p>
+        <p class="body-text">None of the ready-made sizes supports your spoken language here. You can still choose an exact model under More options.</p>
       {/if}
     </ServiceRow>
   {/if}
@@ -1193,16 +1192,16 @@
       badge={badgeFor(service)}
       open={openRow === service.id}
       ontoggle={() => toggleRow(service.id)}
-      action={!service.connected ? { label: 'Connect', onclick: () => toggleRow(service.id) } : level === 'main' ? null : { label: 'Use', onclick: () => useService(service) }}
+      action={!service.connected ? { label: 'Connect', onclick: () => connectRow(service.id) } : level === 'main' ? null : { label: 'Use', onclick: () => useService(service) }}
     >
       {#snippet mark()}{@render serviceMark(service)}{/snippet}
       {#if facts}
         <p class="body-text">{facts.costDetail} {facts.privacy}</p>
       {:else if service.custom}
-        <p class="body-text">{doesSpeech && doesCleanup ? 'Speech and clean-up' : doesSpeech ? 'Speech only' : 'Clean-up only'} through {displayHost(service.custom.base_url)}.</p>
+        <p class="body-text">{doesSpeech && doesCleanup ? 'Speech and cleanup' : doesSpeech ? 'Speech only' : 'Cleanup only'} through {displayHost(service.custom.base_url)}.</p>
       {/if}
       {#if service.connected && doesSpeech && !doesCleanup && cleanupEnabled && !cloudPresets(service.id)[0]?.target?.cleanupEnabled}
-        <p class="body-text">It cannot do clean-up, and nothing else is connected for that, so your words would be typed as you say them.</p>
+        <p class="body-text">It cannot do cleanup, and nothing else is connected for that, so your words would be typed as you say them.</p>
       {/if}
 
       {#if service.builtin && (!service.connected || replacingKey)}
@@ -1211,6 +1210,7 @@
         <ServiceConnect
           provider={builtin}
           replacing={service.connected}
+          autofocus={typingKeyFor === service.id}
           submitLabel={service.connected ? 'Check and save' : works && level !== 'main' ? `Connect ${service.name}` : `Connect and use ${service.name}`}
           oncancel={service.connected ? () => (replacingKey = false) : undefined}
           onsaved={(message) => onKeySavedHere(service, !service.connected && !works && level !== 'main', message)}
@@ -1220,12 +1220,12 @@
           {@const current = levelOf(service.id)}
           <div class="level" data-setting-target="models-active">
             <Segmented value={current ?? ('' as Level)} options={levelOptions} label="Speed or quality" onchange={(next) => chooseLevel(service, next)} />
-            <p class="body-text level-note">{current ? LEVEL_NOTE[current] : 'You chose your own mix of models under Fine-tune.'}</p>
+            <p class="body-text level-note">{current ? LEVEL_NOTE[current] : 'You chose your own mix of models under More options.'}</p>
           </div>
         {/if}
         <div class="body-actions">
           {#if level !== 'main' && service.connected}
-            <button type="button" class="btn-primary btn-compact" onclick={() => useService(service)}>{doesSpeech ? `Use ${service.name}` : 'Use for clean-up'}</button>
+            <button type="button" class="btn-primary btn-compact" onclick={() => useService(service)}>{doesSpeech ? `Use ${service.name}` : 'Use for cleanup'}</button>
             {#if level === 'backup'}
               <button type="button" class="btn-ghost btn-compact" onclick={() => removeBackup(service.id)}>Stop using as backup</button>
             {:else}
@@ -1233,7 +1233,7 @@
             {/if}
           {/if}
           {#if service.builtin}
-            <button type="button" class="btn-ghost btn-compact" aria-label={`Replace ${service.name} key`} onclick={() => (replacingKey = true)}>Replace key</button>
+            <button type="button" class="btn-ghost btn-compact" aria-label={`Replace ${service.name} key`} onclick={() => { replacingKey = true; typingKeyFor = service.id; }}>Replace key</button>
           {:else if service.custom}
             {@const custom = service.custom}
             <button type="button" class="btn-ghost btn-compact" aria-label={`Edit ${service.name}`} onclick={() => drawer?.edit({ kind: 'custom', provider: custom })}>{service.connected ? 'Edit' : 'Add its key'}</button>
@@ -1284,9 +1284,9 @@
 {/if}
 
 <div class="fine-tune" data-setting-target="advanced-models">
-  <Disclosure label="Fine-tune" id="models-fine-tune" bind:open={() => advancedModelUi, (value) => { void handleAdvancedModelUi(value); }}>
+  <Disclosure label="More options" id="models-fine-tune" bind:open={() => advancedModelUi, (value) => { void handleAdvancedModelUi(value); }}>
     {#if advancedModelUiError}<Callout severity="error" compact>Could not remember that this is open.</Callout>{/if}
-    <p class="body-text fine-note">For exact models. Dictation runs in two steps: speech becomes text, then clean-up tidies it.</p>
+    <p class="body-text fine-note">For exact models. Dictation runs in two steps: speech becomes text, then cleanup tidies it.</p>
     <div class="flow">
       <ModelTaskTile
         type="transcription"
@@ -1355,6 +1355,7 @@
       {/if}
     </div>
   </Disclosure>
+  {#if !advancedModelUi}<p class="more-note">Exact models, backup order, cleanup prompt and memory.</p>{/if}
 </div>
 <p class="fineprint">Prices were checked in December 2026 and can change. Logos belong to their owners. Verenu is not affiliated with these companies.</p>
 </div>
@@ -1406,6 +1407,7 @@
 
   .fine-tune { margin-top: 28px; }
   .fine-note { margin-top: 4px; }
+  .more-note { margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; }
   .flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: var(--s-3); }
   .fine-rows { margin-top: var(--s-3); }
   .fineprint { margin: 20px 2px 0; color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.5; }

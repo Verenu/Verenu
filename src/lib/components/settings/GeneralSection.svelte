@@ -576,7 +576,7 @@
     <Toggle checked={hidePillOffline} onchange={handleHidePillOffline} label="Hide pill when offline" bind:error={hidePillOfflineError} />
   </div>
 {:else}
-  <h3 class="settings-subhead first">Start and stop</h3>
+  <h3 class="settings-subhead first">Shortcuts</h3>
   <div class="setting-row" data-setting-target="general-hotkey">
     <div>
       <div class="label">Hotkey</div>

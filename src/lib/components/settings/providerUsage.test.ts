@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { providerUse, usageLabel, usageLevel } from './providerUsage';
+import { providerUse, usageLevel } from './providerUsage';
 
 const settings = {
   transcription_default_model: 'groq/whisper-large-v3-turbo',
@@ -13,41 +13,39 @@ describe('providerUse', () => {
   it('reports the provider that runs both tasks', () => {
     const use = providerUse('groq', settings);
     expect(use).toEqual({ transcription: 'main', cleanup: 'main' });
-    expect(usageLabel(use)).toBe('Runs transcription and clean-up');
     expect(usageLevel(use)).toBe('main');
   });
 
   it('reports a provider that only appears in a fallback chain', () => {
     const use = providerUse('openai', settings);
-    expect(usageLabel(use)).toBe('Backup for transcription');
+    expect(use).toEqual({ transcription: 'backup', cleanup: null });
     expect(usageLevel(use)).toBe('backup');
-    expect(usageLabel(providerUse('custom:12345678-1234-1234-8234-1234567890ab', settings))).toBe('Backup for clean-up');
+    expect(providerUse('custom:12345678-1234-1234-8234-1234567890ab', settings)).toEqual({ transcription: null, cleanup: 'backup' });
   });
 
   it('reports a provider that runs one task and backs up the other', () => {
     const use = providerUse('groq', { ...settings, cleanup_default_model: 'openai/gpt-5-mini', cleanup_fallback_models: ['groq/qwen/qwen3.8-27b'] });
-    expect(usageLabel(use)).toBe('Runs transcription, backup for clean-up');
+    expect(use).toEqual({ transcription: 'main', cleanup: 'backup' });
   });
 
-  it('ignores clean-up models while clean-up is turned off', () => {
+  it('ignores cleanup models while cleanup is turned off', () => {
     const use = providerUse('groq', { ...settings, transcription_default_model: 'openai/whisper-1', cleanup_enabled: false });
     expect(use).toEqual({ transcription: null, cleanup: null });
-    expect(usageLabel(use)).toBe('Not in use');
     expect(usageLevel(use)).toBe('idle');
   });
 
   it('treats missing settings as not in use', () => {
-    expect(usageLabel(providerUse('xai', {}))).toBe('Not in use');
+    expect(usageLevel(providerUse('xai', {}))).toBe('idle');
   });
 
   it('falls back to the older model and provider fields the way the backend does', () => {
-    expect(usageLabel(providerUse('groq', {}))).toBe('Runs transcription and clean-up');
+    expect(providerUse('groq', {})).toEqual({ transcription: 'main', cleanup: 'main' });
     const legacy = { transcription_model: 'openai/whisper-1', cleanup_model: 'gpt-5-mini', cleanup_provider: 'openai' };
     // An unset older model is a Groq model in the backend, whatever provider is saved beside it.
     expect(providerUse('openai', { transcription_provider: 'openai' }).transcription).toBeNull();
     expect(providerUse('openai', { transcription_default_model: ' OpenAI/whisper-1' }).transcription).toBe('main');
     expect(providerUse('openai', legacy)).toEqual({ transcription: 'main', cleanup: 'main' });
-    expect(usageLabel(providerUse('groq', legacy))).toBe('Not in use');
+    expect(usageLevel(providerUse('groq', legacy))).toBe('idle');
   });
 
   it('counts the first fallback as running transcription when two models are compared', () => {
@@ -70,7 +68,7 @@ describe('providerUse', () => {
     expect(providerUse('custom:12345678-1234-1234-8234-1234567890ab', quality).cleanup).toBe('main');
   });
 
-  it('keeps cloud clean-up as a backup behind a selected Apple Intelligence model in every mode', () => {
+  it('keeps cloud cleanup as a backup behind a selected Apple Intelligence model in every mode', () => {
     const apple = { ...settings, cleanup_default_model: 'apple-intelligence/system', cleanup_fallback_models: ['openai/gpt-5-mini', 'groq/qwen/qwen3.8-27b'] };
     for (const model_selection_mode of ['manual', 'fastest', 'balanced', 'quality']) {
       expect(providerUse('openai', { ...apple, model_selection_mode }).cleanup).toBe('backup');

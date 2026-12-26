@@ -44,7 +44,7 @@ export const providerGuides: Record<WizardProviderId, ProviderGuide> = {
     url: 'No API key needed',
     steps: [
       { caption: 'Choose "On this device" for transcription', alt: 'On this device provider option' },
-      { caption: 'Download Parakeet V3 from Settings → Models', alt: 'Local transcription model download' },
+      { caption: 'Download Parakeet V3 from Settings → Models & providers', alt: 'Local transcription model download' },
       { caption: 'Set Cleanup to Off to keep the transcript local too', alt: 'Cleanup Off setting' },
       { caption: 'You can add a cloud cleanup provider later', alt: 'Cloud cleanup provider setting' },
     ],

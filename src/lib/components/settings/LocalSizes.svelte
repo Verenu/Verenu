@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { localLlmStore } from '../../localLlmStore.svelte';
   import { localSttStore } from '../../localSttStore.svelte';
   import Callout from '../Callout.svelte';
@@ -36,12 +37,20 @@
   } = $props();
 
   let deleting = $state<Preset | null>(null);
+  let list = $state<HTMLElement | null>(null);
+
+  /** The button turns into Cancel once a download starts, so the keyboard follows it there. */
+  async function start(preset: Preset, index: number) {
+    onuse(preset);
+    await tick();
+    list?.children[index]?.querySelector<HTMLElement>('.cancel')?.focus({ preventScroll: true });
+  }
 
   const BLURB: Record<string, string> = {
     fastest: 'Quick, and light on memory. Good for most computers.',
     balanced: 'Tidier wording and punctuation. A little slower.',
     accurate: 'The most accurate. Slower, and wants a strong computer.',
-    only: 'Writes down what you say, with no clean-up.',
+    only: 'Writes down what you say, with no cleanup.',
   };
   const blurb = (preset: Preset) => BLURB[preset.id.slice(preset.id.lastIndexOf('-') + 1)] ?? preset.tagline;
 
@@ -68,8 +77,8 @@
     .find(Boolean);
 </script>
 
-<ul class="sizes" aria-label="Sizes for this device">
-  {#each presets as preset (preset.id)}
+<ul bind:this={list} class="sizes" aria-label="Sizes for this device">
+  {#each presets as preset, index (preset.id)}
     {@const active = preset.id === activeId}
     {@const missing = missingMb(preset)}
     {@const error = failure(preset)}
@@ -84,14 +93,14 @@
       </div>
       <div class="size-actions">
         {#if pending(preset)}
-          <button type="button" class="btn-ghost btn-compact" onclick={() => oncancel(preset)}>Cancel download</button>
+          <button type="button" class="btn-ghost btn-compact cancel" onclick={() => oncancel(preset)}>Cancel download</button>
         {:else}
           {#if active}<span class="ui-badge ui-badge--ok">In use</span>{/if}
-          {#if !missing && required(preset).length}
+          {#if !active && !missing && required(preset).length}
             <button type="button" class="btn-quiet btn-compact" onclick={() => (deleting = preset)}>Delete files</button>
           {/if}
           {#if !active}
-            <button type="button" class="btn-ghost btn-compact" aria-label={missing ? `Download and use ${preset.name}` : `Use local ${preset.name}`} disabled={pendingId !== null} onclick={() => onuse(preset)}>{missing ? 'Download and use' : 'Use this'}</button>
+            <button type="button" class="btn-ghost btn-compact" aria-label={missing ? `Download and use ${preset.name}` : `Use local ${preset.name}`} disabled={pendingId !== null} onclick={() => start(preset, index)}>{missing ? 'Download and use' : 'Use this'}</button>
           {/if}
         {/if}
       </div>

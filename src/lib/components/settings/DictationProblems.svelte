@@ -83,7 +83,7 @@
             replacing={dictationHealth.input?.keys[provider.id] === true}
             submitLabel="Check and save"
             oncancel={() => (connecting = null)}
-            onsaved={() => { connecting = null; onconnected?.(provider.id); }}
+            onsaved={() => { connecting = null; onconnected?.(provider.id); document.querySelector<HTMLElement>('.settings-page .settings-h')?.focus({ preventScroll: true }); }}
           />
         </div>
       {/if}

@@ -355,7 +355,7 @@ export function unavailableMessages(
   ctx: PickerContext,
 ): string[] {
   const chain = [defaultModel, ...fallbacks];
-  const taskName = task === 'transcription' ? 'Transcription' : 'Clean-up';
+  const taskName = task === 'transcription' ? 'Transcription' : 'Cleanup';
 
   const unsupported = chain.flatMap((id, index) => {
     if (!unsupportedLocalPick(id, ctx)) return [];
