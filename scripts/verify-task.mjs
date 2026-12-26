@@ -112,7 +112,7 @@ if (!args.includes('--inspect-only')) {
           else if (renderer.tests.some((row) => row.status !== 'passed' || row.regression_status === 'flaky')) status = incompleteUnlessFailed(status);
         } catch { status = result.status === 'failed' ? 'failed' : 'incomplete'; }
       }
-      records.push({ ...result, category, status, observed: `${category} check ${index + 1} ${status}`, fingerprint: identity.fingerprint, worktree: identity.worktree, artifacts: [artifact(result.log), ...(detail ? [artifact(childReport)] : [])], reason: detail?.reason || result.reason, ...(['session', 'pipeline'].includes(category) ? { partition: detail?.partition, ...(detail ? { sessionReport: artifact(childReport) } : {}) } : {}), ...(detail?.scope ? { scope: detail.scope, platform: detail.platform } : {}) });
+      records.push({ ...result, category, status, observed: `${category} check ${index + 1} ${status}`, fingerprint: identity.fingerprint, worktree: identity.worktree, artifacts: [artifact(result.log), ...(detail ? [artifact(childReport)] : [])], reason: detail?.reason || result.reason, ...(['session', 'pipeline'].includes(category) ? { partition: detail?.partition, ...(detail ? { sessionReport: artifact(childReport) } : {}) } : {}), ...(detail?.scope ? { scope: detail.scope, platform: detail.platform } : {}), ...(detail?.unsupported ? { unsupported: true } : {}) });
     }
   }
 }

@@ -102,7 +102,7 @@ test('a missing native check does not hide that only other platforms are left', 
   const windows = evaluate(['native-integration'], [], identity, [], [{ platform: 'win32', scope: 'shortcuts' }]);
   assert.equal(windows.status, 'incomplete');
   assert.match(nextSteps(windows.issues, 'linux').join('\n'), /^Needs another platform: win32 shortcuts.*ready for review/);
-  const unsupported = evaluate(['native-integration'], [{ ...passed, category: 'native-integration', status: 'incomplete', platform: 'darwin', scope: ['focused-text'] }], identity, [], [{ platform: 'win32', scope: 'shortcuts' }]);
+  const unsupported = evaluate(['native-integration'], [{ ...passed, category: 'native-integration', status: 'incomplete', unsupported: true, platform: 'darwin', scope: ['focused-text'] }], identity, [], [{ platform: 'win32', scope: 'shortcuts' }]);
   assert.equal(unsupported.status, 'incomplete');
   assert.match(nextSteps(unsupported.issues, 'darwin').join('\n'), /^Needs another platform: win32 shortcuts.*ready for review/);
   const both = evaluate(['native-integration', 'inspection'], [], identity, [], [{ platform: 'win32', scope: 'shortcuts' }, { platform: 'linux', scope: 'shortcuts' }]);
@@ -110,6 +110,25 @@ test('a missing native check does not hide that only other platforms are left', 
   assert.match(steps[0], /^Record inspection: look/);
   assert.match(steps[1], /^Record linux shortcuts: test it on this machine.*--evidence/);
   assert.doesNotMatch(steps[2], /ready for review/);
+});
+
+test('an unusable native record still blocks the handoff', () => {
+  const linux = { ...passed, category: 'native-integration', platform: 'linux', scope: ['focused-text'] };
+  for (const problem of [{ fingerprint: 'old' }, { flaky: true }, { status: 'incomplete', reason: 'Fixture was not ready in time' }]) {
+    const { issues } = evaluate(['native-integration'], [{ ...linux, ...problem }], identity, [], [{ platform: 'win32', scope: 'shortcuts' }]);
+    const steps = nextSteps(issues, 'linux').join('\n');
+    assert.match(steps, /^Resolve native-integration/);
+    assert.doesNotMatch(steps, /ready for review/);
+  }
+});
+
+test('only Linux is told to run the native fixture', () => {
+  const { issues } = evaluate(['rust', 'native-integration'], [], identity);
+  assert.match(nextSteps(issues, 'linux').join('\n'), /^Record rust, native-integration: run verify:task/);
+  const mac = nextSteps(issues, 'darwin');
+  assert.equal(mac.length, 2);
+  assert.match(mac[0], /^Record native-integration: its automatic fixture needs Linux.*--evidence/);
+  assert.match(mac[1], /^Record rust: run verify:task/);
 });
 
 test('evidence that is present but unusable gets a next step', () => {

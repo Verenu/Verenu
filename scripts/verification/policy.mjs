@@ -69,10 +69,11 @@ export function observedRecords(args, acceptance, identity, describe) {
 export function nextSteps(issues, platform) {
   const steps = [];
   const scoped = issues.filter((issue) => issue.platform);
-  // A general native gap, such as an unsupported fixture, only repeats the per-platform ones.
-  const gaps = issues.filter((issue) => !(scoped.length && !issue.platform && issue.status === 'incomplete' && issue.category === 'native-integration'));
+  // With per-platform gaps listed, no native record or an unsupported fixture adds nothing. Stale, flaky, or incomplete records do.
+  const gaps = issues.filter((issue) => !(scoped.length && !issue.platform && (issue.missing || issue.unsupported) && issue.category === 'native-integration'));
   const unchecked = new Set(gaps.filter((issue) => issue.missing).map((issue) => issue.category));
   unchecked.delete('inspection');
+  if (platform !== 'linux' && unchecked.delete('native-integration')) steps.push('Record native-integration: its automatic fixture needs Linux, so test the change on this machine, then supply a record with --evidence');
   if (gaps.some((issue) => issue.category === 'inspection')) steps.push('Record inspection: look at the changed UI, then supply a current inspection record with --evidence. See docs/AGENT_VERIFICATION.md');
   if (unchecked.size) steps.push(`Record ${[...unchecked].join(', ')}: run verify:task without --inspect-only, or supply their records with --evidence`);
   const here = scoped.filter((issue) => issue.platform === platform).map((issue) => issue.scope);
@@ -98,7 +99,7 @@ export function evaluate(required, records, identity, acceptance = [], native = 
     if (!matching.length) { issues.push({ category, status: 'incomplete', missing: true, reason: 'No evidence recorded' }); continue; }
     for (const record of matching) {
       if (record.status === 'failed') issues.push({ category, status: 'failed', reason: record.reason || 'Check failed' });
-      else if (record.status !== 'passed') issues.push({ category, status: 'incomplete', reason: record.reason || 'Check did not pass' });
+      else if (record.status !== 'passed') issues.push({ category, status: 'incomplete', ...(record.unsupported ? { unsupported: true } : {}), reason: record.reason || 'Check did not pass' });
       if (record.fingerprint !== identity.fingerprint || record.worktree !== identity.worktree) issues.push({ category, status: 'incomplete', reason: 'Evidence is stale or belongs to another worktree' });
       if (record.flaky) issues.push({ category, status: 'incomplete', reason: 'Check needed retries' });
       if (category === 'native-integration' && (!['linux', 'darwin', 'win32', 'android'].includes(record.platform) || !record.scope?.some(scope => nativeScopes.includes(scope)))) {

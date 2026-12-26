@@ -17,7 +17,7 @@ const reportPath = index < 0 ? path.join(directory, 'verification.json') : path.
 const report = { schemaVersion: 1, identity: sourceIdentity(), status: 'incomplete', scope: ['focused-text'], platform: process.platform, checks: [], artifacts: [] };
 let fixture;
 try {
-  if (process.platform !== 'linux') { report.reason = 'This automated disposable target currently verifies Linux AT-SPI only'; }
+  if (process.platform !== 'linux') { report.unsupported = true; report.reason = 'This automated disposable target currently verifies Linux AT-SPI only'; }
   else if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) { report.reason = 'Linux native fixture needs a desktop display'; }
   else {
     await fs.mkdir(directory, { recursive: true });
