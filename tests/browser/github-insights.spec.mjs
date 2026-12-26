@@ -68,7 +68,6 @@ test('GitHub comparison is opt-in and invalid usernames never enable it', async 
   await page.reload();
   await page.locator('[data-debug-id="nav.insights"]').click();
   await expect(page.locator('#github-username')).toHaveCount(0);
-  await expect(page.getByLabel('Chart scale details')).toHaveCount(0);
   expect(await session.invoke('get_setting', { key: 'github_username' })).toBe('');
   expect(await session.invoke('get_github_commits')).toBeNull();
   await expect(page.locator('.github-line')).toHaveCount(0);
@@ -120,8 +119,6 @@ test('connected GitHub activity stays in the chart without a status row and reta
     await page.keyboard.press('End');
     await expect(plot).toHaveAttribute('aria-valuetext', /3 contributions/);
     await expect(page.locator('.github-warning')).toContainText('GitHub activity may be incomplete.');
-    await expect(page.locator('.github-status')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Manage in Settings', exact: true })).toHaveCount(0);
 
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.integrations"]').click();

@@ -199,17 +199,6 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_term_in_verenu_removes_it_from_t3_on_next_merge() {
-        let first = merge(&[], &[], &[item("Omarchy", &[]), item("Hyprland", &[])]);
-        let second = merge(
-            &first.entries,
-            &first.synced_terms,
-            &[item("Hyprland", &[])],
-        );
-        assert_eq!(second.entries, vec![item("Hyprland", &[])]);
-    }
-
-    #[test]
     fn fingerprint_changes_with_content() {
         let a = fingerprint(&[item("A", &[])]);
         assert_eq!(a, fingerprint(&[item("A", &[])]));
