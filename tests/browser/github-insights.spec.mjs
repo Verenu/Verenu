@@ -59,6 +59,7 @@ test('GitHub comparison is opt-in and invalid usernames never enable it', async 
   await expect(page.locator('#github-username')).toHaveCount(0);
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.integrations"]').click();
+  await page.getByRole('button', { name: 'Set up GitHub', exact: true }).click();
   const input = page.getByRole('textbox', { name: 'GitHub username', exact: true });
   await input.fill('a repo:private');
   await page.getByRole('button', { name: 'Connect GitHub', exact: true }).click();

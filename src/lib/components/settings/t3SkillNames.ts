@@ -22,7 +22,7 @@ export function timeAgo(epochSeconds: number, nowMs = Date.now()): string {
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes} min ago`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
+  if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
   const days = Math.round(hours / 24);
-  return `${days} d ago`;
+  return days === 1 ? '1 day ago' : `${days} days ago`;
 }
