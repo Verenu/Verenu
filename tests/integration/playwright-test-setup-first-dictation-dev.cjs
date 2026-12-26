@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { chromium, expect } = require('playwright/test');
 const { openSetup, setup, button, heading, press, emit, commands, savedSettings, holdShortcut, runCases, downloading } = require('./_setup-helpers.cjs');
 
-const STEP = { engine: 1, key: 2, microphone: 3, try: 4, typing: 5, done: 6 };
+const STEP = { engine: 1, key: 2, microphone: 3, try: 4, choices: 5, typing: 6, done: 7 };
 const MAIN = 'parakeet-v3';
 const STARTER = 'moonshine-small';
 
@@ -52,6 +52,8 @@ const STARTER = 'moonshine-small';
       await emit(page, 'verenu:transcribed', 'Order without me.');
       await expect(page.getByTestId('setup-success')).toBeVisible();
       await expect(page.getByTestId('setup-words')).toContainText('Order without me.');
+      await press(page, 'Continue');
+      await expect(heading(page, 'Make it yours.')).toBeVisible();
       await press(page, 'Open Verenu');
       await expect(setup(page)).toHaveCount(0);
       assert.equal((await savedSettings(page)).setup_complete, true);
@@ -193,7 +195,7 @@ const STARTER = 'moonshine-small';
       await holdShortcut(page);
       await emit(page, 'verenu:transcribed', 'Hello.');
       await expect(page.getByTestId('setup-success')).toBeVisible();
-      await expect.poll(async () => (await savedSettings(page)).setup_progress?.step).toBe(STEP.done);
+      await expect.poll(async () => (await savedSettings(page)).setup_progress?.step).toBe(STEP.choices);
       return page;
     },
     async 'a desktop without the shortcut gets a button to hold, and is told what is missing'() {
@@ -209,10 +211,49 @@ const STARTER = 'moonshine-small';
       await page.waitForTimeout(600);
       await talk.dispatchEvent('pointerup', { button: 0, pointerId: 1 });
       await emit(page, 'verenu:transcribed', 'Held with the mouse.');
-      await expect(page.getByTestId('setup-success')).toContainText('Next, a shortcut');
+      await expect(page.getByTestId('setup-success')).toContainText('Next, how you want it written');
+      await press(page, 'Continue');
+      await expect(heading(page, 'Make it yours.')).toBeVisible();
       await press(page, 'Continue');
       await expect(page.getByTestId('setup-missing')).toContainText('Shortcut');
+      await expect(heading(page, 'One thing left: the shortcut.')).toBeVisible();
       await expect(button(page, 'Set it up')).toBeVisible();
+      return page;
+    },
+    async 'the first choices show their effect and are saved, theme and all'() {
+      const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq'), transcription_provider: 'groq', transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' } });
+      const choose = (group, name) => page.getByTestId('setup-choices').getByRole('radiogroup', { name: group }).getByRole('radio', { name, exact: true }).click();
+      await expect(heading(page, 'Make it yours.')).toBeVisible();
+      await choose('Writing', 'Strong');
+      await expect(page.getByTestId('setup-sample')).toHaveText('We should ship it tomorrow.');
+      await choose('Tone', 'Very casual');
+      await expect(page.getByTestId('setup-sample')).toHaveText('we should ship it tomorrow');
+      await choose('You listen with', 'Speakers');
+      await choose('Theme', 'Dark');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await press(page, 'Open Verenu');
+      await expect(setup(page)).toHaveCount(0);
+      const saved = await savedSettings(page);
+      assert.deepEqual([saved.cleanup_intensity, saved.default_tone, saved.mute_audio, saved.appearance_mode, saved.setup_complete], ['high', 'very_casual', true, 'dark', true]);
+      return page;
+    },
+    async 'a change made in Settings during setup is kept'() {
+      const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq'), transcription_provider: 'groq', transcription_default_model: 'groq/whisper-large-v3-turbo' } });
+      await press(page, 'Change the speech model');
+      await expect(setup(page)).toBeHidden();
+      await page.evaluate(async () => { const { invoke } = await import('/src/lib/tauri.ts'); await invoke('save_setting', { key: 'transcription_default_model', value: 'groq/whisper-large-v3' }); });
+      await page.keyboard.press('Escape');
+      await expect(heading(page, 'Make it yours.')).toBeVisible();
+      await press(page, 'Open Verenu');
+      await expect(setup(page)).toHaveCount(0);
+      assert.equal((await savedSettings(page)).transcription_default_model, 'groq/whisper-large-v3');
+      return page;
+    },
+    async 'the logo ends up in the sidebar'() {
+      const page = await open({ motion: true, settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq') } });
+      await press(page, 'Open Verenu');
+      await expect(setup(page)).toHaveCount(0);
+      await expect(page.locator('.rail .brand svg')).toHaveCSS('opacity', '1');
       return page;
     },
     async 'a slow double-click on Get started does not answer the terms'() {
@@ -241,6 +282,9 @@ const STARTER = 'moonshine-small';
       await expect(page.getByTestId('setup-success')).toBeVisible();
       await page.waitForTimeout(400);
       await page.keyboard.press('Enter');
+      await expect(heading(page, 'Make it yours.')).toBeVisible();
+      await page.waitForTimeout(400);
+      await page.keyboard.press('Enter');
       await expect(setup(page)).toHaveCount(0);
       return page;
     },
@@ -266,6 +310,9 @@ const STARTER = 'moonshine-small';
       await page.waitForTimeout(600);
       await button(page, 'Stop').click();
       await emit(page, 'verenu:transcribed', 'From a phone.');
+      await press(page, 'Continue');
+      await expect(heading(page, 'Make it yours.')).toBeVisible();
+      await expect(setup(page).getByText('You listen with')).toHaveCount(0);
       await press(page, 'Continue');
       await expect(heading(page, 'Now let it type for you.')).toBeVisible();
       await press(page, 'Open settings');

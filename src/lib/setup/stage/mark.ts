@@ -16,6 +16,8 @@ export type Pose = {
   /** Stand inside this element (or at its edge, for a caret) instead of on the floor. */
   el?: Element | null;
   edge?: 'start' | 'end';
+  /** Travel as one piece instead of one bar after the other. */
+  whole?: boolean;
 };
 
 const SHAPE = [70, 140, 208, 120, 62].map((v) => v / 208); // from verenu-mark.svg
@@ -53,6 +55,9 @@ export class LivingMark {
   private sampled = 0;
   private started = false;
   private posedAt = 0;
+  /** Each bar takes up a new pose a moment after its neighbour, so a change travels through the mark. */
+  private waits = new Array(5).fill(0) as number[];
+  private knocks: { bar: number; at: number; power: number }[] = [];
   private root?: HTMLElement;
   private line?: HTMLElement;
 
@@ -66,16 +71,28 @@ export class LivingMark {
   setFloor(y: number) { this.floor.to = y; if (!this.started || this.reduced) this.floor.snap(); this.measure(); this.wake(); }
   set(pose: Pose) {
     this.root?.classList.toggle('live', ['listen', 'think', 'caret'].includes(pose.kind));
-    const jumped = pose.kind !== this.pose.kind || pose.el !== this.pose.el;
+    const changed = pose.kind !== this.pose.kind;
+    const jumped = changed || pose.el !== this.pose.el;
     this.pose = pose;
-    if (jumped) this.posedAt = performance.now();
+    if (jumped) {
+      this.posedAt = performance.now();
+      this.waits = this.waits.map((_, i) => this.posedAt + (pose.whole ? 0 : pose.kind === 'caret' ? (changed ? i * 18 : 0) : pose.kind === 'listen' ? Math.abs(i - 2) * 22 : i * 26));
+    }
     this.measure();
-    if (!this.started) { this.started = true; this.aim(0); this.snap(); }
+    if (!this.started) { this.started = true; this.waits.fill(0); this.aim(0); this.snap(); }
     else if (this.reduced && jumped) { this.aim(0); this.snap(); this.root?.animate({ opacity: [0.2, 1] }, 200); }
     this.wake();
   }
   /** Knock one bar, as a word does when it lands. */
   kick(i: number, power = 900) { if (!this.reduced) this.bars[i].h.v += power; this.wake(); }
+  /** A ripple from the first bar to the last, for something that just went right. */
+  wave(strength = 1) {
+    if (this.reduced) return;
+    const power = strength * (this.pose.h ?? 100) * 7;
+    const now = performance.now();
+    for (let i = 0; i < 5; i++) this.knocks.push({ bar: i, at: now + i * 62, power: power * (0.6 + 0.4 * SHAPE[i]) });
+    this.wake();
+  }
   barX(i: number) { return this.bars[i].x.x; }
 
   private measure() {
@@ -91,6 +108,7 @@ export class LivingMark {
     const now = performance.now();
     const { kind, h = 100, cx = innerWidth / 2, el } = this.pose;
     this.bars.forEach((b, i) => {
+      if (now < this.waits[i] && !this.reduced) return;
       const side = i - 2;
       if (kind === 'caret') {
         b.x.to = this.spot.x; b.up.to = this.spot.up; b.h.to = this.spot.h; b.w.to = Math.max(2, this.spot.h * 0.085); b.ink.to = 1;
@@ -126,6 +144,13 @@ export class LivingMark {
     const kind = this.pose.kind;
     this.aim(this.reduced && kind !== 'listen' ? 0 : now / 1000);
     const live = kind === 'listen' || kind === 'think';
+    this.knocks = this.knocks.filter((knock) => {
+      if (now < knock.at) return true;
+      // Taller and a little thinner, then back, like something soft.
+      this.bars[knock.bar].h.v += knock.power;
+      this.bars[knock.bar].w.v -= knock.power * 0.06;
+      return false;
+    });
     const steps = 4;
     let moving = live || (kind === 'ready' && now - this.posedAt < BREATH_MS);
     if (this.reduced && kind !== 'listen') { this.snap(); moving = false; }
@@ -134,15 +159,17 @@ export class LivingMark {
       this.floor.step(150, 1, d);
       this.bars.forEach((b, i) => {
         // The middle leads and the outside follows, so the group moves like one soft thing.
-        const lead = 1.15 - Math.abs(i - 2) * 0.17 - i * 0.02;
-        const k = (kind === 'caret' ? 330 : 150) * lead;
-        const z = kind === 'caret' ? 0.95 : 0.8;
+        // As a cursor, or crossing the window, they stay one piece.
+        const whole = kind === 'caret' || this.pose.whole;
+        const lead = whole ? 1 : 1.15 - Math.abs(i - 2) * 0.17 - i * 0.02;
+        const k = (kind === 'caret' ? 520 : whole ? 120 : 150) * lead;
+        const z = whole ? 1 : 0.8;
         b.x.step(k, z, d); b.up.step(k, z, d); b.w.step(k, 1, d);
-        b.h.step(live ? 420 : k, live ? 0.62 : 0.72, d);
+        b.h.step(live ? 420 : k, live ? 0.62 : whole ? 1 : 0.72, d);
         b.ink.step(90, 1, d);
       });
     }
-    moving ||= this.floor.moving || this.bars.some((b) => b.x.moving || b.up.moving || b.h.moving || b.w.moving || b.ink.moving);
+    moving ||= this.knocks.length > 0 || now < this.waits[4] || now < this.waits[0] || this.floor.moving || this.bars.some((b) => b.x.moving || b.up.moving || b.h.moving || b.w.moving || b.ink.moving);
     this.draw();
     if (moving) this.raf = requestAnimationFrame(this.frame);
   };

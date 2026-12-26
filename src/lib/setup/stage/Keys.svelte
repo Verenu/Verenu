@@ -55,9 +55,9 @@
     onkeydown={keydown} onkeyup={(event) => { if (event.key === 'Enter') onrelease(); }}
     oncontextmenu={(event) => event.preventDefault()}
   >
-    {#each keys as key (key.code ?? key.label)}
+    {#each keys as key, i (key.code ?? key.label)}
       {@const mine = wanted.includes(key.code ?? '')}
-      <span class="key" class:mine class:down={mine && (down || lit.has(key.code ?? ''))} style:flex-grow={key.grow ?? (mine ? 1.35 : 1)}>
+      <span class="key" class:mine class:down={mine && (down || lit.has(key.code ?? ''))} style:--i={i} style:flex-grow={key.grow ?? (mine ? 1.35 : 1)}>
         <span class="side"></span>
         <span class="cap">
           {#if key.logo}<svg width="16" height="16" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><path d="M1 1h7.4v7.4H1zM9.6 1H17v7.4H9.6zM1 9.6h7.4V17H1zM9.6 9.6H17V17H9.6z"/></svg>{/if}
@@ -82,21 +82,25 @@
   .keys:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; }
   .keys:disabled { cursor: default; }
   .key { position: relative; display: block; flex: 1 1 0; min-width: 0; height: 100%; }
+  /* The row is laid down key by key. */
+  .keys:not(.show) .key { animation: lay 480ms var(--ui-ease-out) calc(160ms + var(--i) * 45ms) backwards; }
+  @keyframes lay { from { opacity: 0; transform: translate3d(0, 18px, 0); } }
   .side, .cap { position: absolute; inset: 0; border-radius: var(--r-md); }
   .cap {
     display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 12px; box-sizing: border-box;
     border: 1px solid var(--line); color: var(--ink-mute); font-size: 13.5px; font-weight: 500; white-space: nowrap;
-    transition: transform 160ms var(--ui-ease-spring);
+    transition: transform 260ms var(--ui-ease-spring), background-color 200ms ease, border-color 200ms ease, color 200ms ease;
   }
   /* The cap travels over a wall that stays put, so pressing it looks like a real key. */
   .mine .side { background: var(--ink); transform: translateY(var(--travel)); }
   .mine .cap { background: var(--card); border-color: var(--ink); color: var(--ink); font-size: 15.5px; }
-  .mine.down .cap { transform: translateY(var(--travel)); background: var(--voice); border-color: var(--voice); color: var(--on-accent); transition: transform 50ms ease-out; }
+  .mine.down .cap { transform: translateY(var(--travel)); background: var(--voice); border-color: var(--voice); color: var(--on-accent); transition: transform 60ms ease-out, background-color 60ms ease-out, border-color 60ms ease-out; }
   .glyph { font-size: 18px; }
   .show .mine:not(.down) .cap { animation: hold 1.9s var(--ui-ease-out) 200ms; }
   @keyframes hold { 0%, 100% { transform: none; } 12%, 82% { transform: translateY(var(--travel)); } }
   @media (prefers-reduced-motion: reduce) {
     .cap { transition: none; }
+    .keys:not(.show) .key { animation: none; }
     .show .mine:not(.down) .cap { animation: none; }
   }
 </style>

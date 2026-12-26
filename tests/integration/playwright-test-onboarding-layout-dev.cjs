@@ -15,7 +15,7 @@ const WINDOWS = [
 (async () => {
   const browser = await chromium.launch({ headless: true });
   const failures = [];
-  for (const { name, width, height, android } of WINDOWS) {
+  await Promise.all(WINDOWS.map(async ({ name, width, height, android }) => {
     const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
     try {
       if (android) await page.addInitScript(() => { window.__VERENU_ANDROID__ = true; });
@@ -49,11 +49,30 @@ const WINDOWS = [
       await page.waitForTimeout(500);
       await setup.getByRole('button', { name: 'Finish later' }).click();
       await check('done');
+
+      // The first choices may scroll, but the way on stays in view and no control covers its label.
+      await seedDevState(page, {
+        settings: { setup_complete: false, force_setup_on_launch: true, verenu_service_checks_enabled: false, __provider_connected: { groq: true }, transcription_provider: 'groq', transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b', setup_progress: { step: 5, provider: 'groq' } },
+        consent: 'skipped',
+      });
+      await page.reload({ waitUntil: 'networkidle' });
+      const choices = page.getByTestId('setup-choices');
+      await expect(choices).toBeVisible();
+      await expect(choices.getByRole('radiogroup', { name: 'Tone' })).toBeVisible();
+      await expect(choices.locator('[data-primary]')).toBeInViewport({ ratio: 1 });
+      const covered = await page.evaluate(() => [...document.querySelectorAll('[data-testid="setup-choices"] .ui-row')].flatMap((row) => {
+        const control = row.querySelector('.ui-row-control').getBoundingClientRect();
+        const text = document.createRange();
+        const words = [...row.querySelectorAll('.ui-row-label, .ui-row-desc')].map((part) => { text.selectNodeContents(part); return text.getBoundingClientRect(); });
+        const hit = words.some((box) => box.right > control.left + 1 && box.left < control.right && box.bottom > control.top + 1 && box.top < control.bottom - 1);
+        return hit || control.right > innerWidth + 1 ? [row.textContent.trim().slice(0, 30)] : [];
+      }));
+      if (covered.length) failures.push(`${name}, choices: ${covered.join('; ')}`);
     } catch (error) {
       failures.push(`${name}: ${error.message}`);
     }
     await page.close();
-  }
+  }));
   await browser.close();
   if (failures.length) { console.error(`FAIL\n${failures.join('\n')}`); process.exit(1); }
   console.log(`PASS - setup fits ${WINDOWS.length} window sizes.`);

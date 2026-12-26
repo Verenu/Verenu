@@ -12,8 +12,8 @@ const { TARGET_URL, seedDevState } = require('./_dev-helpers.cjs');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => new URL(route.request().url()).origin === new URL(TARGET_URL).origin ? route.continue() : route.abort());
-    // Seed once. A reload has to find what setup itself saved.
-    await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded' });
+    // Seed once. A reload has to find what setup itself saved. Requests cut off by a reload never finish, so load fully first.
+    await page.goto(TARGET_URL, { waitUntil: 'networkidle' });
     await seedDevState({ addInitScript: (script, value) => page.evaluate(script, value) }, {
       settings: { setup_complete: false, force_setup_on_launch: true, verenu_service_checks_enabled: false },
       consent: 'unanswered',

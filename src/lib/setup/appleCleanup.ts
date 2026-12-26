@@ -23,6 +23,6 @@ export function appleCleanupReadiness(
   const reason = appleCleanupOffer(status).visible && status.message ? ` ${status.message}` : '';
   return {
     ready: false,
-    message: `Apple Intelligence cleanup is selected but is not ready on this Mac.${reason} Fix it, or turn it off under Writing style.`,
+    message: `Apple Intelligence cleanup is selected but is not ready on this Mac.${reason} Fix it, or turn it off under Writing.`,
   };
 }

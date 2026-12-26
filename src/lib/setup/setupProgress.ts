@@ -1,7 +1,7 @@
 import type { ProviderId } from '../settings';
 
 /** The screens of setup in order. Their position is what `setup_progress.step` stores. */
-export const SCENES = ['welcome', 'engine', 'key', 'microphone', 'try', 'typing', 'done'] as const;
+export const SCENES = ['welcome', 'engine', 'key', 'microphone', 'try', 'choices', 'typing', 'done'] as const;
 export type Scene = (typeof SCENES)[number];
 
 export interface SetupProgress {

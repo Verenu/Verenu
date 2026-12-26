@@ -24,7 +24,8 @@ describe('resumeScene', () => {
     expect(resumeScene(0, nothing)).toBe('welcome');
     expect(resumeScene(1, nothing)).toBe('engine');
     expect(resumeScene(4, { ...nothing, engineReady: true })).toBe('try');
-    expect(resumeScene(6, { ...nothing, engineReady: true })).toBe('done');
+    expect(resumeScene(5, { ...nothing, engineReady: true })).toBe('choices');
+    expect(resumeScene(7, { ...nothing, engineReady: true })).toBe('done');
   });
 
   it('never lands on the test without a key or a model on the way', () => {
@@ -34,7 +35,7 @@ describe('resumeScene', () => {
   });
 
   it('waits for a download at the test, not at the end', () => {
-    expect(resumeScene(6, { ...nothing, downloading: true })).toBe('try');
+    expect(resumeScene(7, { ...nothing, downloading: true })).toBe('try');
   });
 
   it('moves past the key once there is one, by way of permissions where they exist', () => {
@@ -44,8 +45,8 @@ describe('resumeScene', () => {
   });
 
   it('asks for the typing permission only where there is one', () => {
-    expect(resumeScene(5, { ...nothing, engineReady: true, asksPermission: true })).toBe('typing');
-    expect(resumeScene(5, { ...nothing, engineReady: true })).toBe('done');
+    expect(resumeScene(6, { ...nothing, engineReady: true, asksPermission: true })).toBe('typing');
+    expect(resumeScene(6, { ...nothing, engineReady: true })).toBe('done');
   });
 
   it('accepts steps saved by the longer setup it replaced', () => {
