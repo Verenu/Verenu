@@ -178,6 +178,10 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
         let mut handsfree_stop_guard = HandsfreeStopGuard::default();
         let mut handsfree_conversion_guard = HandsfreeConversionGuard::default();
         while let Some(event) = hotkey_rx.recv().await {
+            // Anything but the release of a lone tap means the shortcut did more.
+            if !matches!(event, HotkeyEvent::Cancel) {
+                pipeline::forget_tap();
+            }
             let now = Instant::now();
             if handsfree_conversion_guard.expired(now) {
                 pipeline::clear_handless_hold_marker(&state_hk);
@@ -221,6 +225,7 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                         PressAction::None => {}
                         PressAction::Fresh => {
                             if pipeline::reserve_starting(&state_hk).is_ok() {
+                                pipeline::expect_tap();
                                 let target = WindowTarget::capture_foreground();
                                 if let Some(mut st) = lock_app_state(&state_hk) {
                                     st.target = target;
@@ -346,7 +351,6 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                 }
 
                 HotkeyEvent::Cancel | HotkeyEvent::ChordCancel => {
-                    let quick_tap = matches!(event, HotkeyEvent::Cancel);
                     crate::media::sound::cancel_pending_start();
                     if pipeline::consume_handless_hold_stop(&state_hk) {
                         log::debug!(
@@ -369,7 +373,9 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                             state_hk.clone(),
                         ));
                     } else {
-                        if quick_tap {
+                        if !crate::core::hotkey::CHORD_USED_OTHER_KEY
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                        {
                             pipeline::note_quick_tap(&app_hk, &state_hk);
                         }
                         let taken = pipeline::take_recording_for_cancel(&state_hk);

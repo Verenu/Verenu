@@ -345,7 +345,7 @@ pub fn query_distinct_apps(db: &Db) -> Result<Vec<String>> {
     Ok(rows)
 }
 
-/// Dictations that produced text, including any whose history was deleted since.
+/// Dictations that produced text. Deleting one from history lowers this.
 pub fn completed_dictations(db: &Db) -> Result<i64> {
     Ok(lock_conn(db)?.query_row(
         "SELECT COALESCE(SUM(total_transcriptions), 0) FROM transcription_daily_stats",

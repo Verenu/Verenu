@@ -57,8 +57,13 @@
   let localStartInFlight = false;
   let stopWhenStarted = false;
   let heldSince = 0;
+  let tapHintTimer: number | undefined;
+  // Set for the second half of a double-tap, and when the window lost focus mid-hold.
+  let ignoreShortHold = false;
   // Matches the shortest recording the pipeline accepts (MIN_RECORDING_MS).
   const MIN_HOLD_MS = 700;
+  // Longer than the double-tap window, so a double-tap never sees the hint.
+  const TAP_HINT_DELAY_MS = 500;
   let pressedHotkeyCodes = new Set<string>();
   let destroyed = false;
 
@@ -81,6 +86,22 @@
     showRecordingError('Recording too short');
   }
 
+  function cancelTapHint() {
+    const waiting = tapHintTimer !== undefined;
+    window.clearTimeout(tapHintTimer);
+    tapHintTimer = undefined;
+    return waiting;
+  }
+
+  function showTapHintSoon() {
+    cancelTapHint();
+    if (ignoreShortHold) return;
+    tapHintTimer = window.setTimeout(() => {
+      tapHintTimer = undefined;
+      if (!destroyed && canTry) showTapHint();
+    }, TAP_HINT_DELAY_MS);
+  }
+
   function tryItFieldFocused() {
     return typeof document !== 'undefined' && document.activeElement === textareaEl;
   }
@@ -93,7 +114,6 @@
     if (!canTry || localRecording || localStartInFlight || destroyed) return;
     localStartInFlight = true;
     stopWhenStarted = false;
-    heldSince = performance.now();
     errorMessage = '';
     try {
       await invoke('start_setup_try_recording');
@@ -113,7 +133,7 @@
   }
 
   async function stopLocalRecording() {
-    if ((localRecording || localStartInFlight) && performance.now() - heldSince < MIN_HOLD_MS) showTapHint();
+    if ((localRecording || localStartInFlight) && performance.now() - heldSince < MIN_HOLD_MS) showTapHintSoon();
     // Keys released while the microphone was still opening.
     if (localStartInFlight && !localRecording) stopWhenStarted = true;
     if (!localRecording) return;
@@ -131,6 +151,10 @@
     if (!isSetupTryChord()) return;
     event.preventDefault();
     event.stopPropagation();
+    if (!event.repeat) {
+      heldSince = performance.now();
+      ignoreShortHold = cancelTapHint();
+    }
     void startLocalRecording();
   }
 
@@ -155,6 +179,7 @@
 
     listen<string>('verenu:transcribed', (ev) => {
       if (destroyed) return;
+      cancelTapHint();
       errorMessage = '';
       if (ev.payload) {
         succeeded = true;
@@ -175,7 +200,9 @@
     listen<string>('verenu:error', (ev) => {
       // Without a working engine the panel above already says what is missing.
       if (destroyed || !canTry) return;
-      showRecordingError(ev.payload);
+      // Android has no shortcut to hold or double-tap, so nothing to wait for.
+      if (!isAndroid && classifyIpcError(ev.payload).kind === 'too-short') showTapHintSoon();
+      else showRecordingError(ev.payload);
     }).then((unsub) => {
       if (destroyed) unsub();
       else unlistenError = unsub;
@@ -190,6 +217,7 @@
     });
 
     function handleBlur() {
+      if (localRecording || localStartInFlight) ignoreShortHold = true;
       void stopLocalRecording();
       pressedHotkeyCodes.clear();
     }
@@ -200,6 +228,7 @@
 
     return () => {
       destroyed = true;
+      cancelTapHint();
       if (localRecording || localStartInFlight) void invoke('stop_setup_try_recording');
       unlistenTranscribed?.();
       unlistenError?.();

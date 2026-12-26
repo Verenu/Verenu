@@ -1,6 +1,6 @@
 //! Tells new users what a quick tap of the dictation shortcut did wrong.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -16,7 +16,49 @@ const MAX_HINTS: u64 = 3;
 /// Someone who has finished this many dictations knows how to hold the shortcut.
 const LEARNED_AFTER_DICTATIONS: i64 = 3;
 
-static LATEST_TAP: AtomicU64 = AtomicU64::new(0);
+static TAP: Mutex<TapTracker> = Mutex::new(TapTracker::new());
+
+/// Follows one press of the shortcut, so only a lone tap from idle gets a hint.
+struct TapTracker {
+    expected: bool,
+    latest: u64,
+}
+
+impl TapTracker {
+    const fn new() -> Self {
+        Self { expected: false, latest: 0 }
+    }
+
+    /// The shortcut started a fresh recording, so letting go early is a tap.
+    fn expect(&mut self) {
+        self.expected = true;
+    }
+
+    /// Drops the current press and any hint still waiting to show.
+    fn forget(&mut self) {
+        self.expected = false;
+        self.latest += 1;
+    }
+
+    fn take(&mut self) -> Option<u64> {
+        std::mem::take(&mut self.expected).then(|| {
+            self.latest += 1;
+            self.latest
+        })
+    }
+}
+
+fn tracker() -> std::sync::MutexGuard<'static, TapTracker> {
+    TAP.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub(crate) fn expect_tap() {
+    tracker().expect();
+}
+
+pub(crate) fn forget_tap() {
+    tracker().forget();
+}
 
 fn should_show_pill(setup_complete: bool, hints_shown: u64, dictations: i64) -> bool {
     // Setup shows the hint in its own window.
@@ -25,20 +67,29 @@ fn should_show_pill(setup_complete: bool, hints_shown: u64, dictations: i64) -> 
 
 /// Call when the shortcut was pressed and let go too fast to record anything.
 pub(crate) fn note_quick_tap(app: &AppHandle, state: &SharedState) {
-    let tap = LATEST_TAP.fetch_add(1, Ordering::Relaxed) + 1;
+    let Some(tap) = tracker().take() else {
+        return;
+    };
     let (app, state) = (app.clone(), state.clone());
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(TAP_HINT_DELAY).await;
-        let idle = || lock_state(&state).is_ok_and(|st| st.lifecycle.is_idle());
-        if LATEST_TAP.load(Ordering::Relaxed) != tap || !idle() {
+        let waiting = || {
+            tracker().latest == tap
+                && lock_state(&state).is_ok_and(|st| st.lifecycle.is_idle())
+        };
+        if !waiting() {
             return;
         }
         app.emit(TAP_HINT_EVENT, ()).ok();
+        // Checked first so a hint that cannot show does not use up a turn.
+        if super::current_pill_state() != "idle" {
+            return;
+        }
         let owner = app.clone();
         let show = tokio::task::spawn_blocking(move || claim_pill_hint(&owner))
             .await
             .unwrap_or(false);
-        if show && idle() && super::current_pill_state() == "idle" {
+        if show && waiting() && super::current_pill_state() == "idle" {
             super::show_hint_pill(&app, TAP_HINT_MESSAGE);
         }
     });
@@ -73,10 +124,10 @@ fn claim_pill_hint(app: &AppHandle) -> bool {
             return false;
         }
     };
-    should_show_pill(setup_complete, shown, dictations)
-        && settings
-            .save_value(store::TAP_HINTS_SHOWN, (shown + 1).into())
-            .is_ok()
+    let show = should_show_pill(setup_complete, shown, dictations);
+    // Use up every turn once learned, so clearing history cannot bring it back.
+    let used = if show { shown + 1 } else { MAX_HINTS };
+    settings.save_value(store::TAP_HINTS_SHOWN, used.into()).is_ok() && show
 }
 
 #[cfg(test)]
@@ -98,6 +149,27 @@ mod tests {
     #[test]
     fn setup_uses_its_own_window_instead_of_the_pill() {
         assert!(!should_show_pill(false, 0, 0));
+    }
+
+    #[test]
+    fn only_a_lone_tap_from_idle_waits_for_a_hint() {
+        let mut tap = TapTracker::new();
+        // Not started from idle, such as a tap that interrupts processing.
+        assert_eq!(tap.take(), None);
+
+        tap.expect();
+        let waiting = tap.take().unwrap();
+        assert_eq!(tap.latest, waiting);
+        assert_eq!(tap.take(), None);
+
+        // The second half of a double-tap drops the hint for good.
+        tap.forget();
+        assert_ne!(tap.latest, waiting);
+
+        // Escape during the hold, then letting go.
+        tap.expect();
+        tap.forget();
+        assert_eq!(tap.take(), None);
     }
 
     #[test]

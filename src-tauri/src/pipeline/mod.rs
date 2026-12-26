@@ -128,7 +128,7 @@ pub(crate) use stages_cleanup::cleanup_output_is_unusable_against_candidates;
 use stages_style::*;
 use stages_transcription::*;
 pub use state::*;
-pub(crate) use tap_hint::note_quick_tap;
+pub(crate) use tap_hint::{expect_tap, forget_tap, note_quick_tap};
 use telemetry::PipelineTelemetry;
 
 pub(crate) const MAX_ADAPTIVE_SENSITIVITY: u8 = 4;

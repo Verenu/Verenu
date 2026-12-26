@@ -194,6 +194,17 @@ const downloadingState = {
           setTimeout(() => { key('keyup', 'MetaLeft'); key('keyup', 'ControlLeft'); done(); }, hold);
         }), ms);
       };
+      // A double-tap, and losing focus mid-hold, are not mistakes to explain.
+      await press(80);
+      await press(80);
+      await page.waitForTimeout(700);
+      await expect(hint).toHaveCount(0);
+      await page.evaluate(() => {
+        for (const code of ['ControlLeft', 'MetaLeft']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }));
+        window.dispatchEvent(new Event('blur'));
+      });
+      await page.waitForTimeout(700);
+      await expect(hint).toHaveCount(0);
       await press(80);
       await expect(hint).toContainText('Hold a little longer');
       await expect(hint).toContainText('double-tap it for hands-free');
