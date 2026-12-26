@@ -90,7 +90,8 @@ npm run test:smoke
 - A platform nobody can reach from here, or a one-off timeout that passed on
   rerun, is reported and handed off, not waited on. For a timeout, first check
   that its log gives no cause and that the diff cannot reach the failing code.
-  List the gap as unverified in the pull request and mark it ready. See
+  List the gap as unverified in the pull request, and mark it ready when no other
+  gap or blocker is left. See
   "Incomplete is a finished state for some gaps" in
   `Agent-Skills/verify-work/SKILL.md`.
 - Native WebView/IPC tests do not prove OS shortcuts, permissions, clipboard

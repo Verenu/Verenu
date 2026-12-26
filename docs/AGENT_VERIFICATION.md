@@ -91,8 +91,9 @@ session restart but no Rust recompile. Verification checks both. Add any new
 path that Rust embeds from outside `src-tauri/` to `rustInputs` in
 `scripts/verification/identity.mjs`.
 
-Record an observed outcome from the command line. The gate fills in the
-fingerprint, worktree, and hash:
+Record that a criterion passed from the command line. `--observed` always records
+a pass, so supply a failure through `--evidence` with `"status": "failed"`. The
+gate fills in the fingerprint, worktree, and hash:
 
 ```bash
 npm run verify:task -- --inspect-only --task test-results/task.json --evidence test-results/outcomes.json \

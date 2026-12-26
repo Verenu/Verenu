@@ -68,15 +68,19 @@ export function observedRecords(args, acceptance, identity, describe) {
 }
 export function nextSteps(issues, platform) {
   const steps = [];
-  const unchecked = [...new Set(issues.filter((issue) => issue.missing).map((issue) => issue.category))];
-  if (unchecked.length) steps.push(`Record ${unchecked.join(', ')}: run verify:task without --inspect-only, or supply their records with --evidence`);
-  for (const issue of issues.filter((issue) => issue.criterion)) steps.push(issue.recorded
+  const scoped = issues.filter((issue) => issue.platform);
+  // Without any native record, the general gap only repeats the per-platform ones.
+  const gaps = issues.filter((issue) => !(scoped.length && issue.missing && issue.category === 'native-integration'));
+  const unchecked = new Set(gaps.filter((issue) => issue.missing || issue.platform === platform).map((issue) => issue.category));
+  if (unchecked.delete('inspection')) steps.push('Record inspection: look at the changed UI, then supply an inspection record with --evidence. See docs/AGENT_VERIFICATION.md');
+  if (unchecked.size) steps.push(`Record ${[...unchecked].join(', ')}: run verify:task without --inspect-only, or supply their records with --evidence`);
+  for (const issue of gaps.filter((issue) => issue.criterion)) steps.push(issue.recorded
     ? `Resolve the failed, flaky, or stale outcome recorded for ${issue.criterion}. A new passing outcome does not replace it`
-    : `Record ${issue.criterion}: --observed "${issue.criterion}=WHAT YOU SAW" --artifact PATH`);
-  const elsewhere = issues.filter((issue) => issue.platform && issue.platform !== platform);
+    : `Record ${issue.criterion}: if it passed, --observed "${issue.criterion}=WHAT YOU SAW" --artifact PATH`);
+  const elsewhere = scoped.filter((issue) => issue.platform !== platform);
   if (elsewhere.length) {
-    const gaps = elsewhere.map((issue) => `${issue.platform} ${issue.scope}`).join(', ');
-    steps.push(`Needs another platform: ${gaps}. If no device, emulator, or machine for it is reachable from here, list these as unverified in the pull request${elsewhere.length === issues.length ? ' and hand the work off ready for review, because no other gap is left' : ''}.`);
+    const names = elsewhere.map((issue) => `${issue.platform} ${issue.scope}`).join(', ');
+    steps.push(`Needs another platform: ${names}. If no device, emulator, or machine for it is reachable from here, list these as unverified in the pull request${elsewhere.length === gaps.length ? ' and hand the work off ready for review, because no other gap is left' : ''}.`);
   }
   return steps;
 }

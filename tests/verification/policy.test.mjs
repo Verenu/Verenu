@@ -95,7 +95,18 @@ test('next steps cover missing checks and never offer a new pass to clear a reco
   assert.equal(steps.length, 3);
   assert.match(steps[0], /static, unit/);
   assert.match(steps[1], /^Resolve .* saved/);
-  assert.match(steps[2], /^Record shown: --observed/);
+  assert.match(steps[2], /^Record shown: if it passed, --observed/);
+});
+
+test('a missing native check does not hide that only other platforms are left', () => {
+  const windows = evaluate(['native-integration'], [], identity, [], [{ platform: 'win32', scope: 'shortcuts' }]);
+  assert.equal(windows.status, 'incomplete');
+  assert.match(nextSteps(windows.issues, 'linux').join('\n'), /^Needs another platform: win32 shortcuts.*ready for review/);
+  const both = evaluate(['native-integration', 'inspection'], [], identity, [], [{ platform: 'win32', scope: 'shortcuts' }, { platform: 'linux', scope: 'shortcuts' }]);
+  const steps = nextSteps(both.issues, 'linux');
+  assert.match(steps[0], /^Record inspection: look/);
+  assert.match(steps[1], /^Record native-integration: run/);
+  assert.doesNotMatch(steps[2], /ready for review/);
 });
 
 test('observed outcomes become acceptance evidence bound to current source', () => {

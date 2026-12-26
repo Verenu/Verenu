@@ -20,7 +20,7 @@ function option(name, fallback) {
 }
 if (args.includes('--help')) {
   console.log('npm run verify:task -- [--task private-task.json] [--evidence report.json] [--require session,native] [--base master] [--report PATH] [--inspect-only]');
-  console.log('Record an outcome you observed: --observed "ID=OUTCOME" --artifact PATH [--artifact PATH], repeated for each acceptance criterion.');
+  console.log('Record that a criterion passed: --observed "ID=OUTCOME" --artifact PATH [--artifact PATH], repeated for each one. Record a failure with --evidence and status "failed".');
   console.log('A changed task without acceptance criteria stays incomplete; provide --task to record observable outcomes.');
   process.exit(0);
 }
@@ -114,7 +114,8 @@ if (!args.includes('--inspect-only')) {
   }
 }
 for (const category of ['session', 'pipeline']) {
-  if (required.includes(category) && !taskSessionCoverage(records.filter(record => record.category === category))) {
+  const matching = records.filter(record => record.category === category);
+  if (required.includes(category) && matching.length && !taskSessionCoverage(matching)) {
     records.push({ category, status: 'incomplete', fingerprint: identity.fingerprint, worktree: identity.worktree, reason: 'Session partition coverage is missing or duplicated' });
   }
 }
