@@ -17,7 +17,7 @@
     type WritableSettingKey,
   } from '../../settings';
   import ConfirmDialog from './ConfirmDialog.svelte';
-  import RowDetails from './RowDetails.svelte';
+  import InfoTip from '../InfoTip.svelte';
   import { directionFromOrder, SETTINGS_SECTION_ORDER } from '../../motion';
 
   let settingsBaseline: SettingsSnapshot | null = null;
@@ -341,7 +341,7 @@
 <h3 class="settings-subhead first">What gets typed</h3>
 <div class="setting-row" data-setting-target="text-cleanup">
   <div><div class="label">Cleanup</div><div class="desc">Removes filler words and fixes punctuation before your text is typed.</div>
-    <div class="row-links"><button type="button" class="row-link" onclick={openStyle}>Choose how much in Style</button><button type="button" class="row-link" onclick={openModels}>Choose the model</button></div></div>
+    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Choose how much in Style</button><button type="button" class="ui-link" onclick={openModels}>Choose the model</button></div></div>
   <Toggle checked={appStore.cleanupEnabled} onchange={handleCleanup} label="Cleanup" bind:error={cleanupError} />
 </div>
 
@@ -400,9 +400,7 @@
     <div class="label">Auto-learn corrections</div>
     <div class="desc">Remembers a word after you correct it. Nothing leaves this device.</div>
     {#if autoLearnTotal > 0}
-      <RowDetails id="auto-learn-details" label={`${autoLearnSummary.promotions} learned so far`}>
-        <p>{autoLearnSummary.promotions} learned, {autoLearnSummary.low_confidence_rejections} skipped as unsure, {autoLearnSummary.anchor_misses} not matched.{#if latestAutoLearnLabel} Latest: {latestAutoLearnLabel}.{/if}</p>
-      </RowDetails>
+      <div class="desc" data-setting-target="text-learning-activity">{autoLearnSummary.promotions} learned · {autoLearnSummary.low_confidence_rejections} blocked · {autoLearnSummary.anchor_misses} missed{#if latestAutoLearnLabel} · Latest: {latestAutoLearnLabel}{/if}</div>
     {/if}
   </div>
   <Toggle checked={autoLearn} onchange={handleAutoLearn} label="Auto-learn corrections" bind:error={autoLearnError} />
@@ -410,12 +408,8 @@
 
 <div class="setting-row" data-setting-target="text-vocabulary-expiration">
   <div>
-    <div class="label">Delete unused vocabulary</div>
+    <div class="label">Delete unused vocabulary <InfoTip text="The wait starts when you turn this on. A word stays if its spelling or a correction of it appears in a dictation. Snippets are never deleted. This setting and the deletions sync to paired devices. Recorded activity is kept if you turn this off." label="About Delete unused vocabulary" /></div>
     <div class="desc">Removes words you have not said for a while. You can restore them here.</div>
-    <RowDetails id="expiration-details">
-      <p>The wait starts when you turn this on. A word stays if its spelling or a correction of it appears in a dictation. Snippets are never deleted.</p>
-      <p>This setting and the deletions sync to paired devices. Recorded activity is kept if you turn this off.</p>
-    </RowDetails>
     {#if expirationLoadState === 'ready' && expiration.days !== null && expiration.paused_for_sync}
       <div class="desc">Paused until all paired devices support vocabulary activity tracking and complete a sync.</div>
     {/if}

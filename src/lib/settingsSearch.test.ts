@@ -98,7 +98,7 @@ describe('settings search', () => {
     const targets = (query: string) => searchSettings(query, visibleSections).slice(0, 3).map((entry) => entry.target);
     expect(targets('stop it muting my music')).toContain('audio-system-mute');
     expect(targets('stop it muting my music')).toContain('audio-pause-media');
-    expect(targets('how do i change the key')).toContain('general-hotkey');
+    expect(targets('how do i change my shortcut')).toContain('general-hotkey');
     expect(searchSettings('zzzz qqqq', visibleSections)).toEqual([]);
   });
 
@@ -127,7 +127,7 @@ describe('settings search', () => {
 });
 
 const sources = Object.values(
-  import.meta.glob('./components/**/*.svelte', { query: '?raw', import: 'default', eager: true }),
+  import.meta.glob(['./components/**/*.svelte', './legal/*.svelte'], { query: '?raw', import: 'default', eager: true }),
 ).join('\n');
 
 describe('settings search targets', () => {
@@ -144,7 +144,7 @@ describe('settings search targets', () => {
     const missing = entries.filter((entry) => {
       if (entry.target.startsWith('api-key-')) return !sources.includes('api-key-${');
       // A row component can receive the target as a prop instead of rendering the attribute itself.
-      return !sources.includes(`data-setting-target="${entry.target}"`) && !sources.includes(`target="${entry.target}"`);
+      return !sources.includes(`data-setting-target="${entry.target}"`) && !sources.includes(`target="${entry.target}"`) && !sources.includes(`target: '${entry.target}'`);
     });
     expect(missing.map((entry) => `${entry.id} -> ${entry.target}`)).toEqual([]);
   });

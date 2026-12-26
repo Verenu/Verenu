@@ -6,10 +6,9 @@
   import { saveSetting } from '../../settings';
   import Toggle from '../Toggle.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
-  import GatedButton from '../../legal/GatedButton.svelte';
-  import ConsentHint from '../../legal/ConsentHint.svelte';
-  import { consentBlocked, requireConsent, handleConsentError } from '../../legal/consentStore.svelte';
   import { installAvailableUpdate, updateActionLabel } from '../../updateActions';
+  import { openExternal } from '../../openExternal';
+  import { feedbackUrl } from '../../feedback';
 
   let { appVersion }: { appVersion: string } = $props();
 
@@ -24,6 +23,7 @@
 
   const SOURCE_REPO = 'Verenu/Verenu';
   const WEBSITE_URL = 'https://verenu.com';
+  const feedbackLink = $derived(feedbackUrl(appVersion));
 
   $effect(() => {
     if (appStore.updateInfo) updateCheckState = 'available';
@@ -39,15 +39,6 @@
       })
       .catch((error) => console.error('Failed to load beta update setting:', error));
   });
-
-  async function openExternal(url: string) {
-    try {
-      const { open } = await import('@tauri-apps/plugin-shell');
-      await open(url);
-    } catch {
-      window.open(url, '_blank');
-    }
-  }
 
   function updateCheckSuperseded(generation: number, channelRevision: number): boolean {
     if (generation !== checkGeneration) return true;
@@ -83,7 +74,7 @@
       if (updateCheckSuperseded(generation, channelRevision)) return;
       updateCheckState = 'idle';
       updateCheckError = formatIpcError(err, 'Could not check for updates');
-      if (!handleConsentError(err, checkForUpdateManual)) void emit('verenu:error', formatIpcError(err, 'Could not check for updates'));
+      void emit('verenu:error', formatIpcError(err, 'Could not check for updates'));
     }
   }
 
@@ -136,7 +127,7 @@
       await installAvailableUpdate();
     } catch (e) {
       console.error('Install failed:', e);
-      if (!handleConsentError(e, handleInstall)) void emit('verenu:error', appStore.updateInstallError || formatIpcError(e, 'Could not install the update'));
+      void emit('verenu:error', appStore.updateInstallError || formatIpcError(e, 'Could not install the update'));
     }
   }
 
@@ -176,7 +167,6 @@
     <div class="label">Version</div>
     <div class="desc"><button class="version-tap" data-setting-target="about-version" onclick={handleVersionTap}>v{appVersion}</button></div>
     {#if devModeHintVisible}<div class="desc dev-hint">Developer mode enabled for this session.</div>{/if}
-    <ConsentHint feature="Update checks" thenEnable={checkForUpdateManual} />
     <div role="status" aria-live="polite">
     {#if appStore.updateInstallError || updateCheckError}
       <div class="desc">{appStore.updateInstallError || updateCheckError}</div>
@@ -202,24 +192,25 @@
   </div>
   <div class="update-controls">
     {#if updateCheckState === 'available' && appStore.updateInfo}
-      <GatedButton class="btn-ghost" onclick={handleInstall} disabled={appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging}>
+      <button type="button" class="btn-ghost ui-focus-ring" onclick={handleInstall} disabled={appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging}>
         {appStore.updateInstalled ? 'Installed' : appStore.updateInstalling
           ? (appStore.updateInfo?.installMode === 'download' ? 'Opening…' : 'Updating…')
           : updateActionLabel(appStore.updateInfo, false)}
-      </GatedButton>
+      </button>
       {#if !appStore.updateInstalled}
-        <GatedButton class="btn-ghost" onclick={checkForUpdateManual} disabled={appStore.updateInstalling || appStore.updateChannelChanging}>
+        <button type="button" class="btn-ghost ui-focus-ring" onclick={checkForUpdateManual} disabled={appStore.updateInstalling || appStore.updateChannelChanging}>
           Check for Updates
-        </GatedButton>
+        </button>
       {/if}
     {:else}
-      <GatedButton
-        class="btn-ghost"
+      <button
+        type="button"
+        class="btn-ghost ui-focus-ring"
         onclick={checkForUpdateManual}
         disabled={updateCheckState === 'checking' || appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging}
       >
         {updateCheckState === 'checking' ? 'Checking…' : 'Check for Updates'}
-      </GatedButton>
+      </button>
     {/if}
   </div>
 </div>
@@ -227,9 +218,8 @@
   <div>
     <div class="label">Beta updates</div>
     <div class="desc">Get early releases. Expect bugs and possible data loss.</div>
-    <ConsentHint feature="Beta updates" thenEnable={() => handleBetaUpdatesToggle(true)} />
   </div>
-  <Toggle checked={appStore.betaUpdatesEnabled && !consentBlocked()} gated={consentBlocked()} disabled={appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging} onchange={(v) => (v ? requireConsent(() => handleBetaUpdatesToggle(true)) : handleBetaUpdatesToggle(false))} label="Beta updates" bind:error={betaUpdatesError} />
+  <Toggle checked={appStore.betaUpdatesEnabled} disabled={appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging} onchange={handleBetaUpdatesToggle} label="Beta updates" bind:error={betaUpdatesError} />
 </div>
 <div class="setting-row" data-setting-target="about-setup">
   <div>
@@ -240,6 +230,12 @@
 </div>
 
 <h3 class="settings-subhead">Links</h3>
+{#if feedbackLink}
+  <div class="setting-row" data-setting-target="about-feedback">
+    <div><div class="label">Feedback</div><div class="desc">Report a problem in a short form. Your app version and OS are included.</div></div>
+    <button class="btn-ghost link-btn" onclick={() => openExternal(feedbackLink)}>Send feedback{@render external()}</button>
+  </div>
+{/if}
 <div class="setting-row" data-setting-target="about-website">
   <div><div class="label">Website</div><div class="desc">Guides, downloads, and release notes.</div></div>
   <button class="btn-ghost link-btn" onclick={() => openExternal(WEBSITE_URL)}>verenu.com{@render external()}</button>

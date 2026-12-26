@@ -70,7 +70,7 @@
     <div class="label">Terms and Privacy Policy</div>
     <div class="desc">
       <span data-testid="consent-status">{status ? CONSENT_STATUS_LABEL[status] : 'Loading…'}</span>{statusDetail}
-      {#if status === 'skipped'}Analytics and online features are off until you accept.{/if}
+      {#if status === 'skipped'}Analytics and Verenu service checks are off until you accept.{/if}
     </div>
     <div class="consent-links"><LegalLinks /></div>
     {#if consentStore.notice}<div class="desc consent-error" role="alert" data-testid="consent-notice">{consentStore.notice}</div>{/if}
@@ -132,7 +132,7 @@
     <div class="ui-modal-head"><h2 id="delete-data-title" class="ui-modal-title">Delete your data?</h2></div>
     <div class="ui-modal-body">
       <p class="ui-modal-copy">
-        This deletes your history, settings, dictionary, and saved API keys on this device, and the record Verenu holds for this install, including your recorded acceptance. It also deletes the random analytics ID on this device. Analytics events already sent stay with PostHog under that random ID. Verenu restarts when it is done. It cannot be undone, and online features stay off until you accept again.
+        This deletes your history, settings, dictionary, and saved API keys on this device, and the record Verenu holds for this install, including your recorded acceptance. It also deletes the random analytics ID on this device. Analytics events already sent stay with PostHog under that random ID. Verenu restarts when it is done. It cannot be undone, and analytics and Verenu service checks stay off until you accept again.
       </p>
       {#if consentStore.error}<p class="ui-modal-copy consent-error" role="alert">{consentStore.error}</p>{/if}
     </div>

@@ -4,16 +4,14 @@
 </script>
 
 <script lang="ts">
-  import ConsentHint from '../../legal/ConsentHint.svelte';
-  import { consentBlocked, handleConsentError, requireConsent } from '../../legal/consentStore.svelte';
   import { slide } from 'svelte/transition';
   import { onDestroy } from 'svelte';
   import Toggle from '../Toggle.svelte';
   import Callout from '../Callout.svelte';
   import Disclosure from '../Disclosure.svelte';
   import MicrophonePicker from './MicrophonePicker.svelte';
-  import RowDetails from './RowDetails.svelte';
-  import SegmentedChoice from './SegmentedChoice.svelte';
+  import InfoTip from '../InfoTip.svelte';
+  import Segmented from '../Segmented.svelte';
   import SettingSlider from './SettingSlider.svelte';
   import LocalDownloadProgress from './LocalDownloadProgress.svelte';
   import { isAndroid, isLinux, isMac, isWindows } from '../../platform';
@@ -82,19 +80,16 @@
   }
 
   async function installReuse() {
-    if (consentBlocked()) { requireConsent(() => installReuse()); return; }
     if (reuseTimer) clearTimeout(reuseTimer);
     try { await invoke('nvidia_reuse_install'); await refreshReuseStatus(); }
     catch (err) {
       enableReuseAfterSetup = false;
-      if (handleConsentError(err, installReuse)) { void refreshReuseStatus(); return; }
       reuseStatus = { state: 'error', message: reuseErrorMessage(err, 'Could not start runtime setup.') };
       if (!reuseDisposed) reuseTimer = setTimeout(() => void refreshReuseStatus(), 10000);
     }
   }
 
   async function checkReuse() {
-    if (consentBlocked()) { requireConsent(() => checkReuse()); return; }
     if (reuseTimer) clearTimeout(reuseTimer);
     reuseStatus = { state: 'checking', message: 'Testing the GPU and model…' };
     try { await invoke('nvidia_reuse_check'); await refreshReuseStatus(); }
@@ -124,7 +119,6 @@
   async function changeRealtime(value: boolean) {
     if (!value) realtimeSetupError = false;
     if (value && !realtimeReady) {
-      if (consentBlocked()) { requireConsent(() => changeRealtime(true)); return; }
       realtimeSetupError = false;
       enableRealtimeAfterSetup = true;
       if (reuseTimer) clearTimeout(reuseTimer);
@@ -170,7 +164,6 @@
       if (realtimeEnabled) return;
     }
     if (value && reuseStatus.state !== 'ready') {
-      if (consentBlocked()) { requireConsent(() => changeReuse(true)); return; }
       enableReuseAfterSetup = true;
       await installReuse();
       return;
@@ -393,9 +386,8 @@
 {#if isLinux && !isAndroid}
   <div class="setting-row" data-setting-target="audio-echo-cancellation">
     <div>
-      <div class="label">Echo cancellation</div>
+      <div class="label">Echo cancellation <InfoTip text="Needs PipeWire echo cancellation and the Default Device microphone. Leave this off if your microphone already cancels echo." label="About Echo cancellation" /></div>
       <div class="desc">Stops your speakers from being picked up by the microphone.</div>
-      <RowDetails id="echo-details"><p>Needs PipeWire echo cancellation and the Default Device microphone. Leave this off if your microphone already cancels echo.</p></RowDetails>
     </div>
     <Toggle checked={echoCancellation} onchange={handleEchoCancellation} label="Echo cancellation" bind:error={echoCancellationError} />
   </div>
@@ -416,9 +408,8 @@
         <div>
           <div class="label">NVIDIA noise removal (RE-USE) <span class="reuse-tag">Experimental</span></div>
           <div class="desc">{reuseDesc}</div>
-          {#if reuseStatus.state !== 'ready'}<ConsentHint feature="The NVIDIA runtime download" thenEnable={() => changeReuse(true)} />{/if}
         </div>
-        <Toggle checked={reuseEnabled} gated={consentBlocked() && reuseStatus.state !== 'ready'} onchange={changeReuse} label="Use NVIDIA RE-USE" disabled={reuseBusy} bind:error={reuseError} />
+        <Toggle checked={reuseEnabled} onchange={changeReuse} label="Use NVIDIA RE-USE" disabled={reuseBusy} bind:error={reuseError} />
       {/if}
       {#if reuseBusy}
         <div class="reuse-progress" transition:slide={{ duration: motionMs(MOTION_MS.base) }} role="status" aria-live="polite">
@@ -470,7 +461,7 @@
       <div class="label">Other sound</div>
       <div class="desc">Applies to everything this computer plays, then goes back to normal.</div>
     </div>
-    <SegmentedChoice value={otherSound} options={otherSoundOptions} label="Other sound while dictating" onchange={chooseOtherSound} />
+    <Segmented value={otherSound} options={otherSoundOptions} label="Other sound while dictating" onchange={chooseOtherSound} />
     {#if duckSettingError}<div class="span-row"><Callout severity="error" compact>Could not save the volume setting. Try changing it again.</Callout></div>{/if}
     {#if otherSound === 'lower'}
       <div class="span-row lowered" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
@@ -495,9 +486,8 @@
 {#if isWindows || (isLinux && !isAndroid)}
   <div class="setting-row" data-setting-target="audio-pause-media">
     <div>
-      <div class="label">Pause music and videos</div>
+      <div class="label">Pause music and videos <InfoTip text={`Any app that answers ${isWindows ? 'the Windows media controls' : 'Linux media controls (MPRIS)'}, such as most browsers and music players.`} label="About Pause music and videos" /></div>
       <div class="desc">Pauses what is playing and resumes it when you finish.</div>
-      <RowDetails id="pause-media-details" label="Which apps?"><p>Any app that answers {isWindows ? 'the Windows media controls' : 'Linux media controls (MPRIS)'}, such as most browsers and music players.</p></RowDetails>
     </div>
     <Toggle checked={pauseMediaDuringDictation} onchange={handlePauseMedia} label="Pause music and videos" bind:error={pauseMediaError} />
   </div>

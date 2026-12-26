@@ -292,6 +292,10 @@
   }
   :global(.setup-overlay .btn-primary:disabled) { opacity: 0.45; cursor: not-allowed; }
 
+  :global(.setup-overlay .btn-primary.btn-compact) { padding: 5px 12px; font-size: 12px; }
+
+  .actionbar-right :global(.btn-ghost) { padding: 9px 22px; font-size: 13.5px; }
+
   :global(.setup-overlay .btn-primary.btn-lg) {
     padding: 11px 32px;
     font-size: 14.5px;

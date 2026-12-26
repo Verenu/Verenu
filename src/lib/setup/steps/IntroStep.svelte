@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { isAndroid, isMac, isLinux } from '../../platform';
+  import { isAndroid } from '../../platform';
   import { hotkeyLabels } from '../../hotkey.svelte';
   import LogoMark from '../../components/layout/LogoMark.svelte';
   import ShortcutRecovery from '../../components/ShortcutRecovery.svelte';
   import { desktopShortcut } from '../../shortcutStatus.svelte';
 
-  const platformTagline = isAndroid ? 'Android' : isMac ? 'macOS' : isLinux ? 'Linux' : 'Windows';
+  let { onDeviceSizeMb = null }: { onDeviceSizeMb?: number | null } = $props();
+
   const keyLabels = $derived(hotkeyLabels());
   const shortcutUnavailable = $derived(!isAndroid && desktopShortcut('dictation')?.active === null);
 
@@ -25,46 +26,33 @@
       </div>
       <div class="intro-wordmark">
         <h1 class="brand-name">Verenu</h1>
-        <p class="brand-tagline">open-source AI dictation for {platformTagline}</p>
+        <p class="brand-tagline">Talk instead of typing</p>
       </div>
     </div>
   </div>
 
   <div class="how-it-works" class:ready={introReady}>
-    <p class="how-label">How it works</p>
-    <div class="how-steps">
-      <div class="how-step">
-        <div class="how-num">1</div>
-        <div>
-          {#if isAndroid}
-            <strong>Tap the Verenu pill</strong>
-          {:else if shortcutUnavailable}
-            <strong>Configure a recording shortcut</strong>
-          {:else}
-            <strong>Hold {#each keyLabels as k, i}{#if i > 0}<span class="how-plus">+</span>{/if}<kbd>{k}</kbd>{/each}</strong>
-          {/if}
-          <p>{isAndroid ? 'The pill appears above your keyboard when you focus a text field.' : shortcutUnavailable ? 'Use the shortcut setup action below before recording.' : 'Start recording. A floating pill shows your audio level.'}</p>
-        </div>
-      </div>
-      <div class="how-step">
-        <div class="how-num">2</div>
-        <div>
-          <strong>{isAndroid ? 'Tap Stop to transcribe' : 'Release to transcribe'}</strong>
-          <p>{isAndroid ? 'The pill stays visible while Verenu listens.' : 'Your speech is sent to the AI provider and converted to text.'}</p>
-        </div>
-      </div>
-      <div class="how-step">
-        <div class="how-num">3</div>
-        <div>
-          <strong>Text appears instantly</strong>
-          <p>{isAndroid ? 'The text is inserted into the field you were typing in.' : "Cleaned text is injected into whatever app you're focused on."}</p>
-        </div>
-      </div>
+    <p class="how-line">
+      {#if isAndroid}
+        Tap the pill above your keyboard, talk, then tap Stop.
+      {:else if shortcutUnavailable}
+        Hold a shortcut, talk, let go.
+      {:else}
+        Hold {#each keyLabels as k, i}{#if i > 0}<span class="how-plus">+</span>{/if}<kbd>{k}</kbd>{/each}, talk, let go.
+      {/if}
+      <span class="how-result">Your words appear wherever you were typing.</span>
+    </p>
+    <div class="how-needs">
+      <p class="how-label">You need</p>
+      <ul>
+        <li>A microphone</li>
+        <li>A free API key, or a {onDeviceSizeMb ? `${onDeviceSizeMb} MB ` : ''}model that runs on this {isAndroid ? 'phone' : 'computer'}</li>
+      </ul>
     </div>
   </div>
 
   <ShortcutRecovery />
-  {#if !shortcutUnavailable}<p class="intro-note" class:ready={introReady}>Takes about 2 minutes · You can change anything later</p>{/if}
+  {#if !shortcutUnavailable}<p class="intro-note" class:ready={introReady}>Setup takes about 2 minutes</p>{/if}
 </div>
 
 <style>
@@ -125,45 +113,23 @@
 
   .how-it-works.ready { opacity: 1; transform: none; }
 
-  .how-label {
-    font-size: 11px;
-    font-weight: 500;
-    text-transform: none;
-    letter-spacing: 0;
-    color: var(--ink-faint);
-    margin: 0 0 14px;
+  .how-line {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--ink-strong);
   }
 
-  .how-steps { display: grid; gap: 14px; }
+  .how-plus { color: var(--ink-faint); padding: 0 4px; }
+  .how-result { display: block; color: var(--ink-mute); font-size: 13.5px; }
 
-  .how-step { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .how-needs { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 
-  .how-num {
-    width: 14px;
-    color: var(--accent);
-    font-size: 12px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    display: flex;
-    align-items: center;
-    min-height: 24px;
-    flex-shrink: 0;
-  }
+  .how-label { margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--ink-faint); }
 
-  .how-step strong {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 5px;
-    min-height: 24px;
-    font-size: 13px;
-    color: var(--ink-soft);
-    margin-bottom: 2px;
-  }
-
-  .how-plus { color: var(--ink-faint); font-weight: 400; padding: 0 3px; }
-
-  .how-step p { margin: 0; font-size: 12.5px; color: var(--ink-mute); line-height: 1.4; }
+  .how-needs ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+  .how-needs li { font-size: 13px; line-height: 1.5; color: var(--ink-soft); }
+  .how-needs li::marker { color: var(--accent); }
 
   .intro-note {
     font-size: 12px;
@@ -187,7 +153,6 @@
   @media (max-height: 660px) {
     .intro-step { gap: 14px; }
     .how-it-works { padding: 14px 18px; }
-    .how-label { margin-bottom: 10px; }
-    .how-steps { gap: 10px; }
+    .how-needs { margin-top: 10px; padding-top: 10px; }
   }
 </style>

@@ -11,13 +11,7 @@ vi.mock('../tauri', async (original) => ({
 vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));
 
 import ConsentFlowDialog from './ConsentFlowDialog.svelte';
-import ConsentArea from './ConsentArea.svelte';
-import GatedButton from './GatedButton.svelte';
 import PrivacySection from '../components/settings/PrivacySection.svelte';
-import AboutSection from '../components/settings/AboutSection.svelte';
-import ApiKeysSection from '../components/settings/ApiKeysSection.svelte';
-import IntegrationsSection from '../components/settings/IntegrationsSection.svelte';
-import ProviderStep from '../setup/steps/ProviderStep.svelte';
 import { downloadLocalModel } from '../localSttStore.svelte';
 import { classifyIpcError } from '../errors';
 import { consentFlow, consentStore, handleConsentError, loadConsent, requireConsent, resetConsentStoreForTests } from './consentStore.svelte';
@@ -72,37 +66,16 @@ const CASES: GatedCase[] = [
   {
     feature: 'product analytics toggle',
     mount: () => render(PrivacySection),
-    control: () => screen.getByRole('switch', { name: 'Share pseudonymous product analytics' }),
+    control: () => screen.getByRole('switch', { name: 'Share usage analytics' }),
     hint: /Product analytics is off/,
     enabled: () => saved('analytics_enabled', true),
   },
   {
     feature: 'Verenu service checks toggle',
     mount: () => render(PrivacySection),
-    control: () => screen.getByRole('switch', { name: 'Allow Verenu service checks' }),
+    control: () => screen.getByRole('switch', { name: 'Outage and service checks' }),
     hint: /Service checks is off/,
     enabled: () => saved('verenu_service_checks_enabled', true),
-  },
-  {
-    feature: 'Check for Updates button',
-    mount: () => render(AboutSection, { appVersion: '1.0.0' }),
-    control: () => screen.getByRole('button', { name: 'Check for Updates' }),
-    hint: /Update checks is off/,
-    enabled: () => called('check_for_update'),
-  },
-  {
-    feature: 'cloud provider card in setup',
-    mount: () => render(ProviderStep, { provider: 'local' as never }),
-    control: () => screen.getByRole('button', { name: /Groq/ }),
-    hint: /Cloud providers is off/,
-    enabled: () => screen.getByRole('button', { name: /Groq/ }).getAttribute('aria-pressed') === 'true',
-  },
-  {
-    feature: 'Add provider button (provider pickers and API keys)',
-    mount: () => render(ApiKeysSection),
-    control: () => screen.getByRole('button', { name: /Add provider/ }),
-    hint: /Adding or changing cloud providers is off/,
-    enabled: () => !!document.querySelector('[role="dialog"]:not([data-testid="consent-flow"]), .drawer, [aria-label="Back to providers"], [class*="drawer"]'),
   },
 ];
 
@@ -151,68 +124,13 @@ describe.each(CASES)('$feature after Skip', (c) => {
   });
 });
 
-describe('IntegrationsSection (GitHub and T3 Code)', () => {
-  it('marks every connect action as needing consent and shows the hint', async () => {
-    backend('skipped');
-    render(IntegrationsSection);
-    await loadConsent();
-    await waitFor(() => expect(screen.getAllByText(/Integrations is off/).length).toBe(1));
-    const connectButtons = screen.getAllByRole('button', { name: /^Connect (GitHub|T3 Code)$/ });
-    expect(connectButtons.length).toBe(2);
-    await waitFor(() => connectButtons.forEach((b) => expect(b.getAttribute('aria-disabled')).toBe('true')));
-  });
-});
-
-describe('ConsentArea', () => {
-  it('re-clicks the tapped control after Accept and ignores unmarked controls', async () => {
-    backend('skipped');
-    const action = vi.fn();
-    const { getByText } = render(ConsentFlowDialog);
-    void getByText;
-    const harness = document.createElement('div');
-    document.body.append(harness);
-    render(ConsentArea, {
-      target: harness,
-      props: {
-        children: ((anchor: Comment) => {
-          const area = document.createElement('div');
-          area.innerHTML = '<button data-needs-consent id="gated">Sync now</button><button id="free">Rename</button>';
-          anchor.before(area);
-          area.querySelector('#gated')!.addEventListener('click', action);
-        }) as never,
-      },
-    });
-    await loadConsent();
-    await fireEvent.click(document.getElementById('free')!);
-    expect(consentFlow.open).toBe(false);
-    await fireEvent.click(document.getElementById('gated')!);
-    expect(consentFlow.open).toBe(true);
-    expect(action).not.toHaveBeenCalled();
-    await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
-    await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
-  });
-});
-
-describe('GatedButton', () => {
-  it('runs immediately when accepted', async () => {
-    backend('accepted');
-    const onclick = vi.fn();
-    render(GatedButton, { onclick });
-    await loadConsent();
-    await fireEvent.click(screen.getByRole('button'));
-    expect(onclick).toHaveBeenCalledTimes(1);
-  });
-});
-
 describe('local model downloads', () => {
-  it('do not start after Skip, and start after Accept', async () => {
+  it('start after Skip without asking for the terms', async () => {
     backend('skipped');
-    render(ConsentFlowDialog);
     await loadConsent();
-    expect(await downloadLocalModel('tiny')).toBe(false);
-    expect(called('download_local_stt_model')).toBe(false);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
-    await waitFor(() => expect(called('download_local_stt_model')).toBe(true));
+    expect(await downloadLocalModel('tiny')).toBe(true);
+    expect(called('download_local_stt_model')).toBe(true);
+    expect(consentFlow.open).toBe(false);
   });
 });
 

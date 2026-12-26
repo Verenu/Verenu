@@ -1,8 +1,13 @@
 :root {
-  --ui-duration-fast: 150ms;
-  --ui-duration-base: 220ms;
+  --ui-duration-press: 90ms;
+  --ui-duration-fast: 140ms;
+  --ui-duration-base: 200ms;
+  --ui-duration-panel: 260ms;
   --ui-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ui-focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+  --ui-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  /* A small overshoot for thumbs, checks, and the pill. Never for text or whole pages. */
+  --ui-ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ui-focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
   --ui-disabled-opacity: 0.45;
   --ui-dropdown-radius: var(--r-sm);
   --ui-dropdown-menu-radius: 10px;
@@ -36,26 +41,31 @@
   cursor: pointer;
   display: inline-flex;
   font-family: var(--sans);
-  font-size: 12.5px;
-  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  gap: 7px;
   justify-content: center;
   line-height: 1.2;
-  min-height: 30px;
+  min-height: 32px;
   padding: 6px 14px;
   transition:
     background-color var(--ui-duration-fast) var(--ui-ease-out),
     border-color var(--ui-duration-fast) var(--ui-ease-out),
     color var(--ui-duration-fast) var(--ui-ease-out),
     opacity var(--ui-duration-fast) var(--ui-ease-out),
-    transform var(--ui-duration-fast) var(--ui-ease-out);
+    transform var(--ui-duration-press) var(--ui-ease-out);
   white-space: nowrap;
+}
+
+:where(button):is(.btn-primary, .btn-ghost, .btn-danger, .btn-quiet):not(:disabled):active {
+  transform: scale(0.975);
 }
 
 :where(button).btn-primary {
   background: var(--ink);
   border: 1px solid var(--ink);
+  box-shadow: var(--shadow-control);
   color: var(--amber-50);
-  font-weight: 500;
 }
 
 :where(button).btn-primary:not(:disabled):hover {
@@ -64,12 +74,41 @@
 }
 
 :where(button).btn-ghost {
-  background: transparent;
-  border: 1px solid var(--line);
-  color: var(--ink-soft);
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-control);
+  color: var(--ink-strong);
 }
 
 :where(button).btn-ghost:not(:disabled):hover {
+  background: var(--control-hover);
+}
+
+/* The lowest-emphasis action: no edge until hover. */
+:where(button).btn-quiet {
+  align-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  color: var(--ink-mute);
+  cursor: pointer;
+  display: inline-flex;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  gap: 7px;
+  justify-content: center;
+  line-height: 1.2;
+  min-height: 32px;
+  padding: 6px 10px;
+  transition:
+    background-color var(--ui-duration-fast) var(--ui-ease-out),
+    color var(--ui-duration-fast) var(--ui-ease-out),
+    transform var(--ui-duration-press) var(--ui-ease-out);
+  white-space: nowrap;
+}
+
+:where(button).btn-quiet:not(:disabled):hover {
   background: var(--control-hover);
   color: var(--ink-strong);
 }
@@ -88,20 +127,23 @@
 }
 
 :where(button).btn-compact {
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: 7px;
+  font-size: 12.5px;
   min-height: 28px;
-  padding: 5px 12px;
+  padding: 4px 11px;
 }
 
 :where(button).btn-primary:disabled,
+:where(button).btn-quiet:disabled,
 :where(button).btn-ghost:disabled,
 :where(button).btn-danger:disabled {
+  box-shadow: none;
   cursor: default;
   opacity: var(--ui-disabled-opacity);
 }
 
 :where(button).btn-primary:focus-visible,
+:where(button).btn-quiet:focus-visible,
 :where(button).btn-ghost:focus-visible,
 :where(button).btn-danger:focus-visible,
 .ui-dropdown-trigger:focus-visible,
@@ -124,9 +166,10 @@
 
 :where(button, select).ui-dropdown-trigger {
   align-items: center;
-  background: var(--ui-dropdown-trigger-bg, var(--paper-2));
-  border: 1px solid var(--line);
+  background: var(--ui-dropdown-trigger-bg, var(--card));
+  border: 1px solid var(--line-strong);
   border-radius: var(--ui-dropdown-radius);
+  box-shadow: var(--shadow-control);
   color: var(--ink);
   cursor: pointer;
   display: inline-flex;
@@ -241,7 +284,7 @@
   border-radius: var(--ui-dropdown-option-radius);
   color: var(--ink-soft);
   flex-shrink: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   padding: 6px 10px;
 }
 
@@ -259,18 +302,16 @@
 .ui-dropdown-option-desc {
   color: var(--ink-mute);
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
-  line-height: 1.35;
+  line-height: 1.4;
   margin-top: 2px;
   white-space: normal;
 }
 
 :where(button, select).ui-dropdown-trigger--compact {
-  --ui-dropdown-trigger-bg: transparent;
-  border-color: var(--line-strong);
-  font-size: 12px;
-  min-height: 28px;
+  font-size: 12.5px;
+  min-height: 30px;
 }
 
 .ui-chevron {
@@ -286,18 +327,18 @@
   align-items: center;
   background: transparent;
   border: 0;
-  border-radius: 6px;
-  color: var(--ink-soft);
+  border-radius: var(--r-xs);
+  color: var(--ink-mute);
   cursor: pointer;
   display: inline-flex;
   flex: 0 0 auto;
-  height: 26px;
+  height: 28px;
   justify-content: center;
   padding: 0;
   transition:
     background-color var(--ui-duration-fast) var(--ui-ease-out),
     color var(--ui-duration-fast) var(--ui-ease-out);
-  width: 26px;
+  width: 28px;
 }
 
 :where(button).icon-btn:hover {
@@ -306,8 +347,8 @@
 }
 
 :where(input, textarea).ui-input {
-  background: var(--paper);
-  border: 1px solid var(--line);
+  background: var(--card);
+  border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   color: var(--ink);
   font-family: var(--sans);
@@ -324,7 +365,8 @@
 }
 
 :where(input, textarea).ui-input:focus-visible {
-  border-color: var(--line-strong);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong));
+  box-shadow: var(--ui-focus-ring);
   outline: none;
 }
 
@@ -430,10 +472,274 @@
   padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
 }
 
+/* ---------- Page header ---------- */
+
+.ui-page-head {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3) var(--s-6);
+  justify-content: space-between;
+  margin: var(--native-chrome-below-clearance, 0px) 0 var(--s-6);
+}
+
+.ui-page-title {
+  color: var(--ink);
+  font-size: var(--fs-title);
+  font-weight: 620;
+  letter-spacing: -0.021em;
+  line-height: 1.2;
+  margin: 0;
+}
+
+.ui-page-desc {
+  color: var(--ink-mute);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  margin: 4px 0 0;
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+
+.ui-page-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+/* ---------- Groups and rows ---------- */
+
+.ui-group + .ui-group { margin-top: 28px; }
+
+.ui-group-head {
+  align-items: baseline;
+  display: flex;
+  gap: var(--s-3);
+  justify-content: space-between;
+  margin: 0 0 var(--s-2);
+  padding: 0 2px;
+}
+
+.ui-group-title {
+  color: var(--ink-strong);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.4;
+  margin: 0;
+}
+
+.ui-group-desc {
+  color: var(--ink-mute);
+  font-size: var(--fs-small);
+  line-height: 1.5;
+  margin: 1px 0 0;
+}
+
+.ui-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-card);
+}
+
+.ui-row {
+  align-items: center;
+  display: grid;
+  gap: 4px var(--s-5);
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 52px;
+  padding: 11px var(--s-4);
+  position: relative;
+}
+
+.ui-row + .ui-row::before,
+.ui-row-divided::before {
+  background: var(--line-soft);
+  content: '';
+  height: 1px;
+  left: var(--s-4);
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.ui-row-label {
+  align-items: center;
+  color: var(--ink-strong);
+  display: flex;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  gap: 6px;
+  line-height: 1.4;
+}
+
+.ui-row-desc {
+  color: var(--ink-mute);
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  margin-top: 1px;
+  max-width: 68ch;
+  text-wrap: pretty;
+}
+
+.ui-row-control {
+  align-items: center;
+  display: flex;
+  gap: var(--s-2);
+  justify-content: flex-end;
+}
+
+.ui-row-below { grid-column: 1 / -1; }
+
+button.ui-row {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  transition: background-color var(--ui-duration-fast) var(--ui-ease-out);
+  width: 100%;
+}
+
+button.ui-row:hover { background: var(--control-hover); }
+button.ui-row:first-child { border-radius: calc(var(--r-md) - 1px) calc(var(--r-md) - 1px) 0 0; }
+button.ui-row:last-child { border-radius: 0 0 calc(var(--r-md) - 1px) calc(var(--r-md) - 1px); }
+button.ui-row:only-child { border-radius: calc(var(--r-md) - 1px); }
+button.ui-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* ---------- Settings rows ----------
+   Loose `.setting-row` elements in a settings page. New work uses Group and Row. */
+
+.settings-body .settings-h {
+  color: var(--ink);
+  font-size: var(--fs-title);
+  font-weight: 620;
+  letter-spacing: -0.021em;
+  line-height: 1.2;
+  margin: 0 0 var(--settings-h-mb, 20px);
+}
+
+.settings-body .settings-lede {
+  color: var(--ink-mute);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  margin: -16px 0 20px;
+  max-width: 62ch;
+}
+
+.settings-body .settings-subhead {
+  color: var(--ink-strong);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.4;
+  margin: 28px 0 8px;
+  padding-left: 2px;
+}
+
+.settings-body .settings-subhead.first { margin-top: 0; }
+
+.settings-body .setting-row {
+  align-items: center;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-top-width: 0;
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 52px;
+  padding: 11px var(--s-4);
+}
+
+/* Consecutive rows read as one rounded card: the first row opens it and the last closes it. */
+.settings-body *:not(.setting-row) + .setting-row,
+.settings-body .setting-row:first-child {
+  border-top-left-radius: var(--r-md);
+  border-top-right-radius: var(--r-md);
+  border-top-width: 1px;
+}
+
+.settings-body .setting-row:has(+ .setting-row) { border-bottom-color: var(--line-soft); }
+
+/* Rows split by other content or a wrapper become separate cards, so keep them apart. */
+.settings-body *:has(.setting-row):not(.setting-row) + .setting-row,
+.settings-body .setting-row + *:has(.setting-row):not(.setting-row),
+.settings-body .setting-row + *:not(.setting-row) + .setting-row {
+  margin-top: 12px;
+}
+
+.settings-body .setting-row:not(:has(+ .setting-row)) {
+  border-bottom-left-radius: var(--r-md);
+  border-bottom-right-radius: var(--r-md);
+}
+
+.settings-body .label { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; }
+.settings-body .desc { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; margin-top: 1px; max-width: 68ch; text-wrap: pretty; }
+
+/* ---------- Badges, dots, numbers ---------- */
+
+.ui-badge {
+  align-items: center;
+  background: var(--paper-2);
+  border-radius: var(--r-full);
+  color: var(--ink-soft);
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  gap: 5px;
+  line-height: 1.2;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.ui-badge--ok { background: var(--success-bg); color: var(--success); }
+.ui-badge--warn { background: var(--warning-bg); color: var(--warning); }
+.ui-badge--bad { background: var(--danger-bg); color: var(--danger); }
+.ui-badge--voice { background: var(--voice-soft); color: var(--voice); }
+
+.ui-dot {
+  background: var(--ink-faint);
+  border-radius: 50%;
+  display: inline-block;
+  flex: 0 0 auto;
+  height: 7px;
+  width: 7px;
+}
+
+.ui-dot--ok { background: var(--success); }
+.ui-dot--warn { background: var(--warning); }
+.ui-dot--bad { background: var(--danger); }
+.ui-dot--voice { background: var(--voice); }
+
+.ui-num { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+
+.ui-link {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  padding: 0;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--ui-duration-fast) var(--ui-ease-out);
+}
+
+.ui-link:hover { text-decoration-color: currentColor; }
+.ui-link:focus-visible { border-radius: 3px; outline: 2px solid var(--accent); outline-offset: 2px; }
+
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --ui-duration-press: 1ms;
     --ui-duration-fast: 80ms;
     --ui-duration-base: 120ms;
+    --ui-duration-panel: 120ms;
+    --ui-ease-spring: var(--ui-ease-out);
   }
 }
 

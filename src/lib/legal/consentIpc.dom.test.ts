@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // Runs the UI through the real `invoke` in src/lib/tauri.ts and Tauri's IPC layer. Only the Rust side is
 // replaced, by a fake that follows docs/legal-consent-api.md (command names, argument shapes, statuses).
+import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,8 +12,8 @@ import ConsentFlowDialog from './ConsentFlowDialog.svelte';
 import LegalConsentScreen from './LegalConsentScreen.svelte';
 import DeletionPendingScreen from './DeletionPendingScreen.svelte';
 import PrivacySection from '../components/settings/PrivacySection.svelte';
-import { consentStore, loadConsent, resetConsentStoreForTests } from './consentStore.svelte';
-import { PRIVACY_VERSION, TERMS_VERSION, type ConsentState, type ConsentStatus } from './consent';
+import { consentStore, loadConsent, resetConsentStoreForTests, startConsentListener } from './consentStore.svelte';
+import { CONSENT_CHANGED_EVENT, PRIVACY_VERSION, TERMS_VERSION, type ConsentState, type ConsentStatus } from './consent';
 
 type Call = { cmd: string; args: Record<string, unknown> | undefined };
 let calls: Call[] = [];
@@ -53,7 +54,7 @@ function rust(initial: ConsentStatus) {
       case 'save_setting': return null;
       default: return null;
     }
-  });
+  }, { shouldMockEvents: true });
 }
 
 const ran = (cmd: string) => calls.filter((c) => c.cmd === cmd);
@@ -93,13 +94,58 @@ describe('consent commands over IPC', () => {
   });
 });
 
+describe('new terms found while the app is open', () => {
+  it('moves to the update screen with the new versions and links, and accepts exactly those', async () => {
+    rust('accepted');
+    await loadConsent();
+    const stop = await startConsentListener();
+    expect(consentStore.state?.status).toBe('accepted');
+
+    serverVersions = { terms: '2027-01-05', privacy: '2027-01-05.1' };
+    current = st('update_required');
+    await emit(CONSENT_CHANGED_EVENT);
+    await waitFor(() => expect(consentStore.state?.status).toBe('update_required'));
+
+    render(LegalConsentScreen, { mode: 'update' });
+    expect(screen.getByText('Our terms and privacy policy changed')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Terms of Service' }).getAttribute('href')).toBe('https://verenu.com/legal/terms/2027-01-05');
+    expect(screen.getByRole('link', { name: 'Privacy Policy' }).getAttribute('href')).toBe('https://verenu.com/legal/privacy/2027-01-05.1');
+    await fireEvent.click(screen.getByRole('button', { name: 'Accept and continue' }));
+    await waitFor(() => expect(consentStore.state?.status).toBe('accepted'));
+    expect(ran('accept_legal').map((call) => call.args)).toEqual([{ termsVersion: '2027-01-05', privacyVersion: '2027-01-05.1' }]);
+    stop();
+  });
+
+  it('catches a check that finished before the listener was ready', async () => {
+    rust('accepted');
+    await loadConsent();
+    current = st('update_required');
+    const stop = await startConsentListener();
+    await waitFor(() => expect(consentStore.state?.status).toBe('update_required'));
+    stop();
+  });
+
+  it('ignores a slow earlier read that answers after a newer one', async () => {
+    const replies: Array<(state: ConsentState) => void> = [];
+    mockIPC((cmd) => (cmd === 'get_consent_state' ? new Promise((resolve) => replies.push(resolve)) : null));
+    const slow = loadConsent();
+    const fresh = loadConsent();
+    await waitFor(() => expect(replies).toHaveLength(2));
+    replies[1](st('update_required'));
+    await fresh;
+    replies[0](st('accepted'));
+    await slow;
+    expect(consentStore.state?.status).toBe('update_required');
+  });
+});
+
 describe('re-enabling after Skip requires Accept', () => {
   it('does not save the setting until the Terms dialog is accepted', async () => {
     rust('skipped');
     render(ConsentFlowDialog);
     render(PrivacySection);
     await loadConsent();
-    const toggle = await screen.findByRole('switch', { name: 'Share pseudonymous product analytics' });
+    const toggle = await screen.findByRole('switch', { name: 'Share usage analytics' });
     await waitFor(() => expect(toggle.getAttribute('aria-disabled')).toBe('true'));
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     await fireEvent.click(toggle);
@@ -116,7 +162,7 @@ describe('re-enabling after Skip requires Accept', () => {
     render(ConsentFlowDialog);
     render(PrivacySection);
     await loadConsent();
-    await fireEvent.click(await screen.findByRole('switch', { name: 'Share pseudonymous product analytics' }));
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Share usage analytics' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Not now' }));
     expect(savedAnalytics()).toBe(false);
     expect(ran('accept_legal')).toHaveLength(0);
@@ -132,7 +178,7 @@ describe('HTTP 409 on acceptance (obsolete versions)', () => {
     await loadConsent();
     // The service moves to newer documents after the dialog was prepared with the old ones.
     serverVersions = { terms: '2026-11-03', privacy: '2026-11-04' };
-    await fireEvent.click(await screen.findByRole('switch', { name: 'Share pseudonymous product analytics' }));
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Share usage analytics' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
 
     const flow = await screen.findByTestId('consent-flow');
@@ -156,7 +202,7 @@ describe('HTTP 409 on acceptance (obsolete versions)', () => {
     render(ConsentFlowDialog);
     render(PrivacySection);
     await loadConsent();
-    await fireEvent.click(await screen.findByRole('switch', { name: 'Share pseudonymous product analytics' }));
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Share usage analytics' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Accept and continue' }));
     const flow = await screen.findByTestId('consent-flow');
     await waitFor(() => expect(within(flow).getByTestId('consent-notice')).toBeTruthy());

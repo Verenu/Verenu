@@ -10,7 +10,7 @@
   import CompactSelect from '../CompactSelect.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import MicrophonePicker from './MicrophonePicker.svelte';
-  import RowDetails from './RowDetails.svelte';
+  import InfoTip from '../InfoTip.svelte';
   import { appStore } from '../../stores';
   import {
     loadSettingsSnapshot,
@@ -129,8 +129,8 @@
   let captureTarget = $state<CaptureTarget>('dictation');
   let controlKeys = $state({ cancel: 'Escape', handsfree: 'Space' });
   const secondaryControls = [
-    { id: 'cancel', label: 'Cancel dictation', description: 'One key that throws away what you just said.' },
-    { id: 'handsfree', label: 'Switch to hands-free', description: 'Press while holding the hotkey to keep recording after you let go.' },
+    { id: 'cancel', target: 'general-cancel-key', label: 'Cancel dictation', description: 'One key that throws away what you just said.' },
+    { id: 'handsfree', target: 'general-handsfree-key', label: 'Switch to hands-free', description: 'Press while holding the hotkey to keep recording after you let go.' },
   ] as const;
   let recordingHotkey = $state(false);
   let capturedKeys = $state<string[]>([]);
@@ -561,21 +561,15 @@
   </div>
   <div class="setting-row" data-setting-target="general-cover-keyboard-mic">
     <div>
-      <div class="label">Cover the keyboard's mic button</div>
+      <div class="label">Cover the keyboard's mic button <InfoTip text="If the keyboard has no mic button, the pill uses the position above. The pill cannot be moved while it covers the button. Hold it and drag it to the top to hide it for 15 minutes." label="About Cover the keyboard's mic button" /></div>
       <div class="desc">Puts the pill over your keyboard's own voice button.</div>
-      <RowDetails id="cover-mic-details">
-        <p>If the keyboard has no mic button, the pill uses the position above. The pill cannot be moved while it covers the button. Hold it and drag it to the top to hide it for 15 minutes.</p>
-      </RowDetails>
     </div>
     <Toggle checked={coverKeyboardMic} onchange={handleCoverKeyboardMic} label="Cover the keyboard's mic button" bind:error={coverKeyboardMicError} />
   </div>
   <div class="setting-row" data-setting-target="general-hide-pill-offline">
     <div>
-      <div class="label">Hide pill when offline</div>
+      <div class="label">Hide pill when offline <InfoTip text="This applies when any selected speech or cleanup model, including a backup, runs online. With only on-device models the pill stays. Turn this off if you use a model on your own network." label="About Hide pill when offline" /></div>
       <div class="desc">Hides the pill when your models need the internet and there is none.</div>
-      <RowDetails id="hide-offline-details">
-        <p>This applies when any selected speech or cleanup model, including a backup, runs online. With only on-device models the pill stays. Turn this off if you use a model on your own network.</p>
-      </RowDetails>
     </div>
     <Toggle checked={hidePillOffline} onchange={handleHidePillOffline} label="Hide pill when offline" bind:error={hidePillOfflineError} />
   </div>
@@ -588,9 +582,7 @@
         {(captureTarget === 'dictation' && hotkeyError) || (recordingHotkey && captureTarget === 'dictation' ? `Hold the keys you want, then let go to save. ${hotkeyRules} Press Escape or click outside to cancel.` : 'Hold it while you talk. Let go and Verenu types what you said.')}
       </div>
       {#if isMac && hotkey[0] === 'F5'}
-        <RowDetails id="hotkey-f5-details" label="Does F5 open macOS Dictation?">
-          <p>F5 is the microphone key on Mac keyboards. Turn off Dictation in <strong>System Settings > Keyboard > Dictation</strong>, hold <strong>Fn</strong> with F5, or pick another key.</p>
-        </RowDetails>
+        <div class="desc">If F5 opens macOS Dictation, turn Dictation off in System Settings > Keyboard, hold Fn with F5, or pick another key.</div>
       {/if}
       {#if isLinux && !isAndroid}<DesktopShortcutStatus id="dictation" />{/if}
     </div>
@@ -617,7 +609,7 @@
     {#each secondaryControls as control}
       {@const status = desktopShortcut(control.id)}
       {@const capturing = recordingHotkey && captureTarget === control.id}
-      <div class="setting-row" data-setting-target={`general-${control.id}-key`}>
+      <div class="setting-row" data-setting-target={control.target}>
         <div>
           <div class="label">{control.label}</div>
           <div id={`${control.id}-help`} class="desc" class:hotkey-error={captureTarget === control.id && Boolean(hotkeyError)} role={captureTarget === control.id && hotkeyError ? 'alert' : undefined}>
@@ -648,11 +640,8 @@
   {#if isWindows || isLinux}
     <div class="setting-row" data-setting-target="audio-mic-mute-button">
       <div>
-        <div class="label">Use microphone mute button for dictation</div>
+        <div class="label">Use microphone mute button for dictation <InfoTip text="Mute, then unmute the selected microphone within about 3 seconds. This works with the system mixer and with USB or headset mute buttons. Your hotkey keeps working." label="About Use microphone mute button for dictation" /></div>
         <div class="desc">Mute and unmute your mic to start or stop hands-free dictation.</div>
-        <RowDetails id="mic-mute-details">
-          <p>Mute, then unmute the selected microphone within about 3 seconds. This works with the system mixer and with USB or headset mute buttons. Your hotkey keeps working.</p>
-        </RowDetails>
       </div>
       <Toggle checked={micMuteButtonDictation} onchange={handleMicMuteButtonDictation} label="Use microphone mute button for dictation" bind:error={micMuteButtonDictationError} />
     </div>

@@ -51,6 +51,10 @@ const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
     for (let i = 0; i < 6 && await nextShot.isEnabled(); i++) await nextShot.click();
     await page.locator('.paste-slide .key-input').waitFor({ state: 'visible', timeout: TIMEOUT });
     if (!(await page.getByRole('button', { name: 'Skip for now' }).count())) errors.push('Tutorial paste slide has no Skip for now');
+    await page.getByRole('button', { name: 'Skip for now' }).click();
+    await page.locator('.key-skip-warning').waitFor({ state: 'visible', timeout: TIMEOUT });
+    await page.locator('.paste-slide .key-input').fill('dev-session-placeholder');
+    await page.getByRole('button', { name: 'Save Key' }).click();
     await page.getByRole('button', { name: 'Continue' }).click();
 
     const permissionHeading = page.getByRole('heading', { name: 'Check your macOS permissions' });

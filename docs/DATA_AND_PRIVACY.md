@@ -355,6 +355,10 @@ Verenu periodically asks `api.verenu.com` for the operating status of the transc
 - Every 20 minutes, it does a plain up/down health check of `api.verenu.com` itself. This currently has no UI; the result is kept in memory for future features.
 - If a transcription or cleanup call fails in a way that looks provider-side (a quota error, or a retryable timeout/429/5xx), Verenu immediately re-checks provider status instead of waiting for the next scheduled poll.
 
+- Once per launch, after you have accepted the terms, it asks `api.verenu.com/v1/legal/versions` which Terms and Privacy Policy versions are current. If newer ones exist, Verenu asks you to review them. A failed check changes nothing. With service checks off, new terms are only noticed after an app update, or when Verenu sends an acceptance and the server refuses it as outdated.
+
+- None of these requests are sent unless you have accepted the current terms. Dictation and cleanup with your own provider keys do not need them.
+
 These are plain GET requests with no request body. They never include your dictated audio, transcripts, history, dictionary, snippets, prompts, or API keys — Verenu's server only ever sends back public status data in response, it does not receive anything from you beyond the bare HTTP request.
 
 ### Optional desktop and Android product analytics
@@ -380,6 +384,24 @@ the exact event allowlists, sanitized Error Tracking fields, transport controls,
 identity storage, and opt-out behavior. Analytics is pseudonymous, not
 mathematically anonymous.
 See [the event contract](ANALYTICS.md) for the complete allowlist.
+
+### Feedback form
+
+**Send feedback** in Settings > About and **Report** beside a failed dictation
+open a form in your browser. PostHog hosts the form. Verenu adds two values to
+the link: the app version and the operating system name. It does not add dictated
+text, audio, API keys, file paths, logs, or the analytics installation ID.
+Verenu sends nothing until you choose one of these buttons. Like the other links
+that open your browser, they work the same whether product analytics is on or off
+and after you skip the terms.
+
+Opening the form tells PostHog that it was viewed. Submitting it sends your
+answers. Both include the app version and OS from the link, and technical
+details from your browser, such as its version, language, time zone, and screen
+size. PostHog receives your IP address to serve the page; the Verenu project is
+set to discard it and not to look up a location. The form sets no cookies and
+uses a new random ID each time it loads, so responses are not linked to product
+analytics. Contact details are optional.
 
 ## History Loading
 
@@ -416,6 +438,8 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Connectivity check | current app state stays local | native OS network-state check; a short active probe only after a real request fails |
 | Provider status check | current app state stays local | optional periodic GET to `api.verenu.com/v1/provider-status` (every 5 min, plus an immediate recheck after a provider-side pipeline failure) |
 | API health check | current app state stays local | on-demand GET to `api.verenu.com/v1/health`; no automatic polling |
+| Feedback form | nothing is stored | app version and OS name in the link; your answers and browser details go to PostHog from your browser |
+| Terms and privacy version check | the versions you accepted | GET to `api.verenu.com/v1/legal/versions` at launch, retried while it fails, and after a refused acceptance |
 | Export data | backup file on local disk | nothing unless you share the file yourself |
 | Logs export | log file on local disk | nothing unless you share the file yourself |
 | Optional agent control | settings, Contexts, and explicitly requested history stay in the local app and local caller; the failure journal is opt-in and metadata-only | local loopback only, except when its prompt-test operation calls the configured AI provider |

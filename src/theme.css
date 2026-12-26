@@ -1,38 +1,38 @@
 @import '@fontsource-variable/fraunces/standard.css';
-@import '@fontsource-variable/inter-tight/wght.css';
+@import '@fontsource-variable/inter/opsz.css';
 @import '@fontsource-variable/jetbrains-mono/wght.css';
 
 :root {
   color-scheme: light;
 
-  --amber-50: #fcfcfa;
+  --amber-50: #fbfaf9;
   --amber-100: #f5f4f2;
-  --amber-200: #e6e4e0;
+  --amber-200: #eae8e6;
 
-  --jap-50: #f8f8f7;
-  --jap-100: #ededeb;
-  --jap-200: #d9d9d6;
+  --jap-50: #f8f7f6;
+  --jap-100: #edebe9;
+  --jap-200: #d9d7d4;
   --jap-300: #a3a3a0;
   --jap-400: #000000;
   --jap-500: #000000;
   --jap-600: #000000;
   --jap-700: #000000;
 
-  --arm-200: #e3e2e0;
-  --arm-300: #d3d2cf;
-  --arm-400: #9b9a96;
-  --arm-500: #757471;
-  --arm-600: #5f5e5a;
-  --arm-700: #4a4947;
-  --arm-800: #252424;
-  --arm-900: #1a1919;
-  --arm-950: #111110;
+  --arm-200: #e6e4e2;
+  --arm-300: #d4d2cf;
+  --arm-400: #83817d;
+  --arm-500: #6b6966;
+  --arm-600: #575552;
+  --arm-700: #413f3d;
+  --arm-800: #232120;
+  --arm-900: #1b1918;
+  --arm-950: #141312;
 
   --paper: var(--amber-50);
   --paper-2: var(--amber-100);
   --paper-3: var(--amber-200);
-  --sidebar-bg: #fbfbf9;
-  --bg-elev: #fffffe;
+  --sidebar-bg: #f4f3f1;
+  --bg-elev: #ffffff;
 
   --ink: var(--arm-950);
   --ink-strong: var(--arm-800);
@@ -41,7 +41,7 @@
   --ink-faint: var(--arm-400);
 
   --line: var(--arm-200);
-  --line-soft: #ededea;
+  --line-soft: #efedeb;
   --line-strong: var(--arm-300);
 
   --accent: var(--jap-400);
@@ -50,23 +50,30 @@
   --on-accent: #ffffff;
   --accent-theme-default: #000000;
 
+  /* Live and measured things: recording, charts, progress. Follows the accent once one is chosen. */
+  --voice: #3a62d8;
+  --voice-soft: #e8edfb;
+
   --hero-accent: #ffffff;
 
   --danger: #b91c1c;
-  --danger-bg: #fef2f2;
-  --danger-line: #fca5a5;
-  --success: #5a8a52;
-  --success-bg: rgba(90, 138, 82, 0.10);
-  --success-line: rgba(90, 138, 82, 0.25);
-  --warning: #f97316;
-  --warning-bg: rgba(249, 115, 22, 0.10);
-  --warning-line: rgba(249, 115, 22, 0.25);
+  --danger-bg: #fdf2f1;
+  --danger-line: #efbdb8;
+  --success: #3f7d47;
+  --success-bg: #eff6ef;
+  --success-line: #bcd8bf;
+  --warning: #a85a08;
+  --warning-bg: #fdf5ea;
+  --warning-line: #ecd0a6;
 
-  --overlay: rgba(17, 17, 16, 0.30);
-  --shadow-elev: 0 20px 60px -12px rgba(17, 17, 16, 0.16);
-  --shadow-popover: 0 8px 24px rgba(17, 17, 16, 0.14);
-  --control-hover: #f2f2f1;
-  --control-active: #ebeae7;
+  --overlay: rgba(19, 19, 18, 0.32);
+  --shadow-elev: 0 24px 64px -16px rgba(19, 19, 18, 0.24), 0 2px 8px rgba(19, 19, 18, 0.06);
+  --shadow-popover: 0 10px 28px -6px rgba(19, 19, 18, 0.18), 0 1px 3px rgba(19, 19, 18, 0.08);
+  --control-hover: #ecebe8;
+  --control-active: #e3e1de;
+  --card: var(--bg-elev);
+  --shadow-card: 0 1px 2px rgba(19, 19, 18, 0.04);
+  --shadow-control: 0 1px 1.5px rgba(19, 19, 18, 0.07);
 
   --pill-bg: #ffffff;
   --pill-fg: #111110;
@@ -90,9 +97,31 @@
   --pill-error-fg: #ff8f80;
 
   --serif: 'Fraunces Variable', 'Fraunces', Georgia, serif;
-  --sans: 'Inter Tight Variable', 'Inter Tight', ui-sans-serif, system-ui, sans-serif;
+  --sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
   --mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
 
+  /* Type. Use these steps, not one-off sizes. */
+  --fs-caption: 11.5px;
+  --fs-small: 12.5px;
+  --fs-body: 13.5px;
+  --fs-lead: 15px;
+  --fs-heading: 17px;
+  --fs-title: 24px;
+  --fs-display: 32px;
+
+  /* Space, on a 4px grid. */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+
+  /* Corners. xs: chips and menu options. sm: controls. md: cards. lg: dialogs. */
+  --r-xs: 6px;
+  --r-full: 999px;
   --r-sm: 8px;
   --r-md: 12px;
   --r-lg: 16px;
@@ -139,12 +168,12 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --amber-50: #161514;
-  --amber-100: #1d1b1a;
+  --amber-50: #151413;
+  --amber-100: #1d1c1b;
   --amber-200: #292726;
 
   --jap-50: #20201f;
-  --jap-100: #2b2b29;
+  --jap-100: #2c2a29;
   --jap-200: #474744;
   --jap-300: #b8b8b4;
   --jap-400: #ffffff;
@@ -153,53 +182,58 @@
   --jap-700: #ffffff;
 
   --arm-200: #2b2928;
-  --arm-300: #3d3a38;
-  --arm-400: #706d69;
-  --arm-500: #9c9993;
-  --arm-600: #bebbb4;
-  --arm-700: #d2cfc8;
-  --arm-800: #f7f6f2;
-  --arm-900: #f9f8f4;
-  --arm-950: #10100f;
+  --arm-300: #3c3a38;
+  --arm-400: #807d79;
+  --arm-500: #9c9995;
+  --arm-600: #bab7b3;
+  --arm-700: #cecbc8;
+  --arm-800: #f5f4f1;
+  --arm-900: #f8f8f5;
+  --arm-950: #0f0e0d;
 
   --paper: var(--amber-50);
   --paper-2: var(--amber-100);
   --paper-3: var(--amber-200);
-  --sidebar-bg: #10100f;
-  --bg-elev: #1c1b1a;
+  --sidebar-bg: #0f0e0d;
+  --bg-elev: #1e1d1c;
 
-  --ink: #f5f4f0;
-  --ink-strong: #fbfaf6;
-  --ink-soft: #d2cfc8;
-  --ink-mute: #9c9993;
-  --ink-faint: #706d69;
+  --ink: #f4f3f0;
+  --ink-strong: #fbfbf9;
+  --ink-soft: #cecbc8;
+  --ink-mute: #9c9995;
+  --ink-faint: #807d79;
 
   --line: #2b2928;
-  --line-soft: #242321;
-  --line-strong: #3d3a38;
+  --line-soft: #232120;
+  --line-strong: #3c3a38;
 
   --accent: #ffffff;
-  --accent-soft: #2b2b29;
+  --accent-soft: #2c2a29;
   --accent-ink: #ffffff;
-  --on-accent: #111110;
+  --on-accent: #141312;
   --accent-theme-default: #ffffff;
+  --voice: #8fa9ff;
+  --voice-soft: #1c2338;
   --hero-accent: #ffffff;
 
   --danger: #ff8f80;
-  --danger-bg: #351613;
-  --danger-line: #7a3027;
+  --danger-bg: #2c1715;
+  --danger-line: #5f2c26;
   --success: #a7d39b;
-  --success-bg: #182a16;
-  --success-line: #365c31;
+  --success-bg: #172318;
+  --success-line: #33502f;
   --warning: #f2aa63;
-  --warning-bg: #332214;
-  --warning-line: #714a23;
+  --warning-bg: #291f13;
+  --warning-line: #594023;
 
   --overlay: rgba(0, 0, 0, 0.62);
-  --shadow-elev: 0 20px 60px -12px rgba(0, 0, 0, 0.48);
-  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.34);
-  --control-hover: #201f1e;
-  --control-active: #272524;
+  --shadow-elev: 0 24px 64px -16px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-popover: 0 10px 28px -6px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --control-hover: #232221;
+  --control-active: #2c2a29;
+  --card: color-mix(in srgb, var(--bg-elev) 60%, var(--paper));
+  --shadow-card: none;
+  --shadow-control: 0 1px 1.5px rgba(0, 0, 0, 0.3);
 
   --pill-bg: #0f0e0e;
   --pill-fg: #ffffff;

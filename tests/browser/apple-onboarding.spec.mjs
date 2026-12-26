@@ -32,6 +32,7 @@ test('Finish rechecks native Apple availability before saving setup choices', as
     await session.invoke('save_setting', { key: 'cleanup_intensity', value: 'medium' });
     await openResumedSetup(page, session);
     await page.getByRole('button', { name: "I'll add it later", exact: true }).click();
+    await page.getByRole('button', { name: 'Skip anyway', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Speed or accuracy?' })).toBeVisible();
     await page.evaluate(async () => {
       const { appleIntelligence, refreshAppleIntelligence } = await import('/src/lib/appleIntelligence.svelte.ts');

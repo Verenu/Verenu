@@ -54,7 +54,7 @@ describe('onboarding consent screen', () => {
     expect(terms.getAttribute('href')).toBe(TERMS_URL);
     expect(privacy.getAttribute('href')).toBe(PRIVACY_URL);
     expect(TERMS_URL).toContain('2026-11-03');
-    expect(document.body.textContent).toContain('Analytics and online features stay off');
+    expect(document.body.textContent).toContain('your own AI providers, model downloads, sync, and updates keep working');
     expect(document.body.textContent).toContain('Settings → Privacy');
     await fireEvent.click(terms);
     await waitFor(() => expect(openShell).toHaveBeenCalledWith(TERMS_URL));
@@ -167,18 +167,5 @@ describe('gated feature hints', () => {
     await loadConsent();
     render(ConsentHint, { feature: 'Product analytics' });
     expect(screen.queryByTestId('consent-hint')).toBeNull();
-  });
-
-  it('renders a page-level hint as a status callout with the same copy and action', async () => {
-    backend(state('skipped'));
-    await loadConsent();
-    const onaccept = vi.fn();
-    render(ConsentHint, { feature: 'Integrations', banner: true, thenEnable: onaccept });
-    const banner = await screen.findByTestId('consent-hint');
-    expect(banner.getAttribute('role')).toBe('status');
-    expect(banner.classList.contains('callout')).toBe(true);
-    expect(banner.textContent).toContain('Integrations is off because you have not accepted the Terms and Privacy Policy.');
-    await fireEvent.click(screen.getByRole('button', { name: 'Review and accept' }));
-    expect(onaccept).not.toHaveBeenCalled();
   });
 });

@@ -354,6 +354,9 @@ if (screenshotDir) fs.mkdirSync(screenshotDir, { recursive: true });
     await unsupportedLocalResume.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(unsupportedLocalResume.getByText('Do you already have a Groq API key?')).toBeVisible();
     await unsupportedLocalResume.getByRole('button', { name: "I'll add it later", exact: true }).click();
+    await expect(unsupportedLocalResume.locator('.key-skip-warning')).toBeVisible();
+    await expect(unsupportedLocalResume.getByRole('button', { name: 'Use on-device model' })).toHaveCount(0);
+    await unsupportedLocalResume.getByRole('button', { name: 'Skip anyway', exact: true }).click();
     await expect(unsupportedLocalResume.locator('.models-picker .preset-row')).toContainText('Add an API key');
     await unsupportedLocalResume.getByRole('button', { name: 'Open API keys', exact: true }).click();
     await expect(unsupportedLocalResume.getByText('Do you already have a Groq API key?')).toBeVisible();
@@ -406,7 +409,7 @@ if (screenshotDir) fs.mkdirSync(screenshotDir, { recursive: true });
       },
       chooseMissingSpeech: true,
     });
-    await expect(pendingLocalDone.getByRole('heading', { name: 'Your choices are saved when you finish.' })).toBeVisible();
+    await expect(pendingLocalDone.getByRole('heading', { name: 'Almost ready' })).toBeVisible();
     await expect(pendingLocalDone.locator('.done-model-warning')).toContainText('speech model is still downloading');
     await expect(pendingLocalDone.locator('.done-model-warning')).toContainText('Review models');
     await expect(pendingLocalDone.getByRole('button', { name: 'Finish setup', exact: true })).toBeEnabled();

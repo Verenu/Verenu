@@ -12,7 +12,7 @@
   import { loadSettingsSnapshot, saveSetting, type HistoryRetention } from '../../settings';
   import { setServiceChecksEnabled } from '../../serviceStatus';
   import ConfirmDialog from './ConfirmDialog.svelte';
-  import RowDetails from './RowDetails.svelte';
+  import InfoTip from '../InfoTip.svelte';
   import { animateWidth, MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
 
   const historyOptions = ['7 days', '30 days', '90 days', 'Forever'];
@@ -405,23 +405,20 @@
 </div>
 <div class="setting-row" data-setting-target="privacy-cache">
   <div>
-    <div class="label">Cleanup cache</div>
+    <div class="label">Cleanup cache <InfoTip text="Results expire after 2 idle days or 7 days total. Turning this off clears them." label="About Cleanup cache" /></div>
     <div class="desc">Remembers cleaned text for a few days so repeats are faster.</div>
     <div class="desc cache-status" data-setting-target="privacy-cache-storage">
       {#if cleanupCacheStatus}
         {cleanupCacheEntries} cached result{cleanupCacheEntries === 1 ? '' : 's'} · {cacheSize(cleanupCacheStatus.payload_bytes)} of text.
+        {#if cleanupCacheStatus.session.hits + cleanupCacheStatus.session.misses > 0}
+          Reused {cleanupCacheStatus.session.hits} of {cleanupCacheStatus.session.hits + cleanupCacheStatus.session.misses} this session.
+        {/if}
       {:else}
         Cache status unavailable.
       {/if}
       {#if cleanupCacheError}<span class="cache-note" role="alert">{cleanupCacheError}</span>{/if}
       {#if cleanupCacheMessage}<span class="cache-note" role="status">{cleanupCacheMessage}</span>{/if}
     </div>
-    <RowDetails id="cache-details">
-      <p>Results expire after 2 idle days or 7 days total. Turning this off clears them.</p>
-      {#if cleanupCacheStatus && cleanupCacheStatus.session.hits + cleanupCacheStatus.session.misses > 0}
-        <p>Reused {cleanupCacheStatus.session.hits} of {cleanupCacheStatus.session.hits + cleanupCacheStatus.session.misses} eligible requests this session.</p>
-      {/if}
-    </RowDetails>
   </div>
   <div class="row-actions">
     <button class="btn-ghost btn-compact" onclick={clearCleanupCache} disabled={clearingCleanupCache || savingCleanupCache}>
@@ -432,12 +429,8 @@
 </div>
 <div class="setting-row" data-setting-target="privacy-backup">
   <div>
-    <div class="label">Back up and restore</div>
+    <div class="label">Back up and restore <InfoTip text="Settings, Contexts, Insights, and transcription history. API keys are left out. Import adds the backup to what is already here. Your history limit can remove old imported entries." label="About Back up and restore" /></div>
     <div class="desc">Save everything to a file, or bring a saved file back. The file contains your private text.</div>
-    <RowDetails id="backup-details" label="What is in the file?">
-      <p>Settings, Contexts, Insights, and transcription history. API keys are left out.</p>
-      <p>Import adds the backup to what is already here. Your history limit can remove old imported entries.</p>
-    </RowDetails>
     {#each [{ msg: exportMsg, kind: exportMsgKind }, { msg: importMsg, kind: importMsgKind }] as status}
       {#if status.msg}
         <div class="desc data-status" class:data-ok={status.kind === 'ok'} class:data-err={status.kind === 'err'}>{status.msg}</div>
@@ -462,55 +455,41 @@
 <h3 class="settings-subhead">Online features</h3>
 <div class="setting-row" data-setting-target="privacy-analytics">
   <div>
-    <div class="label">Share usage analytics</div>
+    <div class="label">Share usage analytics <InfoTip text="Feature usage, which settings are on, how reliable dictation is, retries, and use of backup models. Dictated content, prompts, clipboard contents, app names, and raw errors are never included." label="About Share usage analytics" /></div>
     <div class="desc">Shows which features are used and what fails, under a random ID. Never what you say.</div>
-    <RowDetails id="analytics-details" label="What is sent?">
-      <p>Feature usage, which settings are on, how reliable dictation is, retries, and use of backup models.</p>
-      <p>Dictated content, prompts, clipboard contents, app names, and raw errors are never included.</p>
-    </RowDetails>
     <ConsentHint feature="Product analytics" thenEnable={() => handleAnalytics(true)} />
   </div>
   <Toggle checked={analyticsEnabled && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleAnalytics(true)) : handleAnalytics(false))} label="Share usage analytics" bind:error={analyticsError} />
 </div>
 <div class="setting-row" data-setting-target="privacy-service-checks">
   <div>
-    <div class="label">Outage and service checks</div>
+    <div class="label">Outage and service checks <InfoTip text="Verenu asks api.verenu.com for provider status, service health, messages, and new terms in the background. Turn this off to stop those requests. Dictation requests to your AI provider are not affected." label="About Outage and service checks" /></div>
     <div class="desc">Tells you when your AI provider is down.</div>
-    <RowDetails id="service-checks-details">
-      <p>Verenu asks api.verenu.com for provider status, service health, and global messages in the background. Turn this off to stop those requests. Dictation requests to your AI provider are not affected.</p>
-    </RowDetails>
     <ConsentHint feature="Service checks" thenEnable={() => handleServiceChecks(true)} />
   </div>
   <Toggle checked={serviceChecksEnabled && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleServiceChecks(true)) : handleServiceChecks(false))} label="Outage and service checks" bind:error={serviceChecksError} />
 </div>
 <div class="setting-row" data-setting-target="privacy-local-downloads">
   <div>
-    <div class="label">Local model downloads</div>
+    <div class="label">Local model downloads <InfoTip text="Models come from Hugging Face or blob.handy.computer, and the engine that runs them comes from GitHub. Nothing is downloaded until you choose a local model." label="About Local model downloads" /></div>
     <div class="desc">Lets Verenu download models that run on this device. Ones you already have keep working.</div>
-    <RowDetails id="local-downloads-details" label="Where from?">
-      <p>Models come from Hugging Face or blob.handy.computer, and the engine that runs them comes from GitHub. Nothing is downloaded until you choose a local model.</p>
-    </RowDetails>
   </div>
-  <Toggle checked={localModelDownloads && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleLocalModelDownloads(true)) : handleLocalModelDownloads(false))} label="Local model downloads" bind:error={localModelDownloadsError} />
+  <Toggle checked={localModelDownloads} onchange={handleLocalModelDownloads} label="Local model downloads" bind:error={localModelDownloadsError} />
 </div>
 <div class="setting-row" data-setting-target="privacy-model-details">
   <div>
-    <div class="label">Model details from models.dev</div>
+    <div class="label">Model details from models.dev <InfoTip text={`When you open a provider's model list, Verenu downloads a public catalog from models.dev. The request shows your IP address. It contains no dictation or typed text.`} label="About Model details from models.dev" /></div>
     <div class="desc">Labels each model in the model list. Without it, labels are missing.</div>
-    <RowDetails id="model-details-details" label="What is sent?">
-      <p>When you open a provider's model list, Verenu downloads a public catalog from models.dev. The request shows your IP address. It contains no dictation or typed text.</p>
-    </RowDetails>
   </div>
-  <Toggle checked={modelDetailsOnline && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleModelDetails(true)) : handleModelDetails(false))} label="Model details from models.dev" bind:error={modelDetailsError} />
+  <Toggle checked={modelDetailsOnline} onchange={handleModelDetails} label="Model details from models.dev" bind:error={modelDetailsError} />
 </div>
 
 {#if !isAndroid && isTauriRuntime()}
   <h3 class="settings-subhead">Agent access</h3>
   <div class="setting-row" data-setting-target="privacy-agent-access">
     <div>
-      <div class="label">Connected agents</div>
+      <div class="label">Connected agents <InfoTip text="Temporary access lasts up to one hour. Long-term access lasts until you revoke it." label="About Connected agents" /></div>
       <div class="desc">AI agents you allowed to control Verenu. {agentAccessMessage}</div>
-      <RowDetails id="agent-access-details"><p>Temporary access lasts up to one hour. Long-term access lasts until you revoke it.</p></RowDetails>
     </div>
     <button class="btn-ghost" onclick={revokeAgentAccess}>Revoke access</button>
   </div>
