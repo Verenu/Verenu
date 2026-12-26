@@ -2507,6 +2507,147 @@ fn repair_aligns_legacy_inflated_counts_and_refunds_lifetime() {
     assert_eq!(daily, 3);
 }
 
+/// SQLite virtual-machine steps spent in `f`: counts work, so it does not
+/// depend on how fast the machine is.
+fn sqlite_steps(conn: &mut Connection, f: impl FnOnce(&mut Connection)) -> u64 {
+    unsafe extern "C" fn tick(count: *mut std::ffi::c_void) -> std::ffi::c_int {
+        *count.cast::<u64>() += 1;
+        0
+    }
+    let mut steps = 0u64;
+    let handle = unsafe { conn.handle() };
+    unsafe { rusqlite::ffi::sqlite3_progress_handler(handle, 1, Some(tick), (&raw mut steps).cast()) };
+    f(conn);
+    unsafe { rusqlite::ffi::sqlite3_progress_handler(handle, 0, None, std::ptr::null_mut()) };
+    steps
+}
+
+/// `count` dictations, eight per day, each with one stray "-" that older
+/// versions counted as a word. `spoken_words` is an SQL expression.
+fn legacy_history(count: i64, words: i64, spoken_words: &str) -> Db {
+    let db = test_db();
+    lock_conn(&db).unwrap().execute_batch(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {count})
+         INSERT INTO transcriptions (raw_text, clean_text, words, spoken_words, duration_ms, api_used, created_at)
+         SELECT 'please - reply', 'Please reply', {words}, {spoken_words}, 1000 + i % 7, 'test',
+                datetime('2026-01-01 12:00:00', '-' || (i / 8) || ' days') FROM n;
+         INSERT OR REPLACE INTO lifetime_stats (id, total_words, wpm_sum, wpm_count)
+         SELECT 1, {words} * {count}, wpm_sum, wpm_count FROM lifetime_stats WHERE id = 1;"
+    )).unwrap();
+    db
+}
+
+fn word_totals(conn: &Connection) -> (i64, i64, i64, i64) {
+    conn.query_row(
+        "SELECT (SELECT SUM(words) FROM transcriptions),
+                (SELECT total_words FROM lifetime_stats),
+                (SELECT SUM(total_words) FROM transcription_daily_stats),
+                (SELECT SUM(total_words) FROM transcription_context_daily_stats)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )
+    .unwrap()
+}
+
+#[test]
+fn launch_word_check_does_not_read_history_that_needs_no_repair() {
+    let steps = |rows| {
+        let db = legacy_history(rows, 2, "2");
+        let mut conn = lock_conn(&db).unwrap();
+        sqlite_steps(&mut conn, |conn| repair_inflated_word_counts(conn).unwrap())
+    };
+    let (small, large) = (steps(100), steps(2_000));
+    assert!(large <= small + 50, "100 rows took {small} steps, 2,000 rows took {large}");
+}
+
+#[test]
+fn word_repair_and_history_deletes_do_not_rescan_history_per_row() {
+    for (words, spoken_words) in [(3, "NULL"), (3, "2")] {
+        let steps = |rows| {
+            let db = legacy_history(rows, words, spoken_words);
+            let mut conn = lock_conn(&db).unwrap();
+            let repair = sqlite_steps(&mut conn, |conn| repair_inflated_word_counts(conn).unwrap());
+            assert_eq!(word_totals(&conn), (2 * rows, 2 * rows, 2 * rows, 2 * rows));
+            let delete = sqlite_steps(&mut conn, |conn| {
+                conn.execute("DELETE FROM transcriptions WHERE id = 50", []).unwrap();
+            });
+            (repair, delete)
+        };
+        let ((repair, delete), (repair_4x, delete_4x)) = (steps(400), steps(1_600));
+        assert!(repair_4x < repair * 6, "4x the rows took {repair} then {repair_4x} steps");
+        assert!(delete_4x < delete * 2, "one delete took {delete} then {delete_4x} steps");
+    }
+}
+
+#[test]
+fn upgrade_from_0_21_0_indexes_days_before_counting_them() {
+    let path = temp_db_path("day_index_upgrade");
+    drop(open(&path).unwrap());
+    // 0.21.0 released schema 32, before the day column had an index.
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DROP INDEX idx_transcriptions_activity_day;
+             DROP INDEX idx_transcriptions_context_created_at;
+             PRAGMA user_version = 32;",
+        )
+        .unwrap();
+    let db = open(&path).unwrap();
+    let conn = lock_conn(&db).unwrap();
+    // The refresh after all migrations creates the context index first. The day
+    // index only precedes it in the catalog if migration 34 made it, which is
+    // what keeps that migration from reading the history once per dictation.
+    let day_index_is_older: bool = conn
+        .query_row(
+            "SELECT (SELECT rowid FROM sqlite_master WHERE name = 'idx_transcriptions_activity_day')
+                  < (SELECT rowid FROM sqlite_master WHERE name = 'idx_transcriptions_context_created_at')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    drop(conn);
+    drop(db);
+    std::fs::remove_file(path).unwrap();
+    assert!(day_index_is_older, "migration 34 must create the day index before it counts days");
+}
+
+#[test]
+fn interrupted_word_backfill_keeps_finished_batches_and_exact_totals() {
+    let db = legacy_history(700, 3, "NULL");
+    let mut conn = lock_conn(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER stop_backfill BEFORE UPDATE OF spoken_words ON transcriptions WHEN NEW.id = 600
+         BEGIN SELECT RAISE(ABORT, 'synthetic stop'); END;",
+    )
+    .unwrap();
+    assert!(repair_inflated_word_counts(&mut conn).is_err());
+    let done: i64 = conn
+        .query_row("SELECT COUNT(*) FROM transcriptions WHERE spoken_words IS NOT NULL", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(done, 512, "two whole batches stay, the third is undone");
+    assert_eq!(word_totals(&conn), (2_100, 2_100, 2_100, 2_100));
+
+    conn.execute_batch("DROP TRIGGER stop_backfill;").unwrap();
+    repair_inflated_word_counts(&mut conn).unwrap();
+    assert_eq!(word_totals(&conn), (1_400, 1_400, 1_400, 1_400));
+}
+
+#[test]
+fn best_wpm_recount_includes_rows_without_a_stored_day() {
+    let db = legacy_history(3, 2, "2");
+    let conn = lock_conn(&db).unwrap();
+    conn.execute_batch(
+        "UPDATE transcriptions SET duration_ms = id * 1000;
+         UPDATE transcriptions SET activity_day = NULL WHERE id = 2;
+         DELETE FROM transcriptions WHERE id = 1;",
+    )
+    .unwrap();
+    for table in ["transcription_daily_stats", "transcription_context_daily_stats"] {
+        let best: f64 = conn.query_row(&format!("SELECT best_wpm FROM {table}"), [], |r| r.get(0)).unwrap();
+        assert_eq!(best, 60.0, "{table} must fall back to the 2 second dictation");
+    }
+}
+
 #[test]
 fn dict_rejection_only_removes_auto_learned_entries() {
     let db = test_db();

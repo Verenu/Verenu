@@ -1026,6 +1026,10 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
                    LEFT JOIN (SELECT date(created_at, 'localtime') AS day, COUNT(*) AS retained
                                 FROM transcriptions GROUP BY 1) t ON t.day = s.day
                    WHERE s.total_transcriptions > COALESCE(t.retained, 0);
+                 -- The next statement counts each dictation's day. Without this
+                 -- index it reads the whole history twice per dictation.
+                 CREATE INDEX IF NOT EXISTS idx_transcriptions_activity_day
+                   ON transcriptions(activity_day);
                  INSERT OR IGNORE INTO backup_preupgrade_history(uuid)
                    SELECT t.uuid FROM transcriptions t
                    LEFT JOIN transcription_daily_stats s ON s.day = t.activity_day
@@ -2507,6 +2511,10 @@ fn ensure_cleanup_cache_schema(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The `best_wpm` subqueries spell the day test as `activity_day = X OR
+/// (activity_day IS NULL AND ...)`, not `COALESCE(activity_day, ...) = X`. Only
+/// the first form can use `idx_transcriptions_activity_day`; the other reads the
+/// whole history for every row that is updated or deleted.
 fn ensure_stats_summary_triggers(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "DROP TRIGGER IF EXISTS trg_transcriptions_daily_ins;
@@ -2578,7 +2586,7 @@ fn ensure_stats_summary_triggers(conn: &Connection) -> Result<()> {
                 AND total_transcriptions <= 0
                 AND NOT EXISTS (SELECT 1 FROM stats_maintenance WHERE retention_prune = 1);
              UPDATE transcription_daily_stats
-                SET best_wpm = MAX(COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words, words) > 0 THEN CAST(COALESCE(spoken_words, words) AS REAL) * 60000.0 / duration_ms ELSE 0 END) FROM transcriptions WHERE NOT EXISTS (SELECT 1 FROM backup_held_history h WHERE h.uuid = transcriptions.uuid) AND COALESCE(activity_day, date(created_at, 'localtime')) = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime'))), 0), COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words,words) > 0 THEN CAST(COALESCE(spoken_words,words) AS REAL)*60000.0/duration_ms ELSE 0 END) FROM transcription_receipts WHERE counted=1 AND day=COALESCE(OLD.activity_day,date(OLD.created_at,'localtime'))),0))
+                SET best_wpm = MAX(COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words, words) > 0 THEN CAST(COALESCE(spoken_words, words) AS REAL) * 60000.0 / duration_ms ELSE 0 END) FROM transcriptions WHERE NOT EXISTS (SELECT 1 FROM backup_held_history h WHERE h.uuid = transcriptions.uuid) AND (activity_day = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime')) OR (activity_day IS NULL AND date(created_at, 'localtime') = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime'))))), 0), COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words,words) > 0 THEN CAST(COALESCE(spoken_words,words) AS REAL)*60000.0/duration_ms ELSE 0 END) FROM transcription_receipts WHERE counted=1 AND day=COALESCE(OLD.activity_day,date(OLD.created_at,'localtime'))),0))
               WHERE day = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime'))
                 AND NOT EXISTS (SELECT 1 FROM stats_maintenance WHERE retention_prune = 1);
            END;
@@ -2599,7 +2607,7 @@ fn ensure_stats_summary_triggers(conn: &Connection) -> Result<()> {
                 AND total_transcriptions <= 0
                 AND NOT EXISTS (SELECT 1 FROM stats_maintenance WHERE retention_prune = 1);
              UPDATE transcription_context_daily_stats
-                SET best_wpm = MAX(COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words, words) > 0 THEN CAST(COALESCE(spoken_words, words) AS REAL) * 60000.0 / duration_ms ELSE 0 END) FROM transcriptions WHERE NOT EXISTS (SELECT 1 FROM backup_held_history h WHERE h.uuid = transcriptions.uuid) AND COALESCE(activity_day, date(created_at, 'localtime')) = day AND COALESCE((SELECT uuid FROM contexts WHERE id = context_id), 'unscoped') = context_uuid), 0), COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words,words) > 0 THEN CAST(COALESCE(spoken_words,words) AS REAL)*60000.0/duration_ms ELSE 0 END) FROM transcription_receipts r WHERE r.counted=1 AND r.day=transcription_context_daily_stats.day AND (CASE WHEN EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=r.uuid) THEN 'unscoped' ELSE COALESCE(r.context_uuid,'unscoped') END)=transcription_context_daily_stats.context_uuid),0))
+                SET best_wpm = MAX(COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words, words) > 0 THEN CAST(COALESCE(spoken_words, words) AS REAL) * 60000.0 / duration_ms ELSE 0 END) FROM transcriptions WHERE NOT EXISTS (SELECT 1 FROM backup_held_history h WHERE h.uuid = transcriptions.uuid) AND (activity_day = day OR (activity_day IS NULL AND date(created_at, 'localtime') = day)) AND COALESCE((SELECT uuid FROM contexts WHERE id = context_id), 'unscoped') = context_uuid), 0), COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words,words) > 0 THEN CAST(COALESCE(spoken_words,words) AS REAL)*60000.0/duration_ms ELSE 0 END) FROM transcription_receipts r WHERE r.counted=1 AND r.day=transcription_context_daily_stats.day AND (CASE WHEN EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=r.uuid) THEN 'unscoped' ELSE COALESCE(r.context_uuid,'unscoped') END)=transcription_context_daily_stats.context_uuid),0))
               WHERE day = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime'))
                 AND context_uuid = COALESCE((SELECT uuid FROM contexts WHERE id = OLD.context_id), 'unscoped')
                 AND NOT EXISTS (SELECT 1 FROM stats_maintenance WHERE retention_prune = 1);
@@ -2619,7 +2627,7 @@ fn ensure_stats_summary_triggers(conn: &Connection) -> Result<()> {
                 AND day = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime'))
                 AND context_uuid = COALESCE((SELECT uuid FROM contexts WHERE id = OLD.context_id), 'unscoped');
              UPDATE transcription_context_daily_stats
-                SET best_wpm = MAX(COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words, words) > 0 THEN CAST(COALESCE(spoken_words, words) AS REAL) * 60000.0 / duration_ms ELSE 0 END) FROM transcriptions WHERE NOT EXISTS (SELECT 1 FROM backup_held_history h WHERE h.uuid = transcriptions.uuid) AND COALESCE(activity_day, date(created_at, 'localtime')) = day AND COALESCE((SELECT uuid FROM contexts WHERE id = context_id), 'unscoped') = context_uuid), 0), COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words,words) > 0 THEN CAST(COALESCE(spoken_words,words) AS REAL)*60000.0/duration_ms ELSE 0 END) FROM transcription_receipts r WHERE r.counted=1 AND r.day=transcription_context_daily_stats.day AND (CASE WHEN EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=r.uuid) THEN 'unscoped' ELSE COALESCE(r.context_uuid,'unscoped') END)=transcription_context_daily_stats.context_uuid),0))
+                SET best_wpm = MAX(COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words, words) > 0 THEN CAST(COALESCE(spoken_words, words) AS REAL) * 60000.0 / duration_ms ELSE 0 END) FROM transcriptions WHERE NOT EXISTS (SELECT 1 FROM backup_held_history h WHERE h.uuid = transcriptions.uuid) AND (activity_day = day OR (activity_day IS NULL AND date(created_at, 'localtime') = day)) AND COALESCE((SELECT uuid FROM contexts WHERE id = context_id), 'unscoped') = context_uuid), 0), COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words,words) > 0 THEN CAST(COALESCE(spoken_words,words) AS REAL)*60000.0/duration_ms ELSE 0 END) FROM transcription_receipts r WHERE r.counted=1 AND r.day=transcription_context_daily_stats.day AND (CASE WHEN EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=r.uuid) THEN 'unscoped' ELSE COALESCE(r.context_uuid,'unscoped') END)=transcription_context_daily_stats.context_uuid),0))
               WHERE day = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime'))
                 AND context_uuid = COALESCE((SELECT uuid FROM contexts WHERE id = OLD.context_id), 'unscoped')
                 AND NOT EXISTS (SELECT 1 FROM stats_maintenance WHERE retention_prune = 1);
@@ -2650,7 +2658,7 @@ fn ensure_stats_summary_triggers(conn: &Connection) -> Result<()> {
               WHERE day = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime'))
                 AND total_transcriptions <= 0;
              UPDATE transcription_daily_stats
-                SET best_wpm = MAX(COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words, words) > 0 THEN CAST(COALESCE(spoken_words, words) AS REAL) * 60000.0 / duration_ms ELSE 0 END) FROM transcriptions WHERE NOT EXISTS (SELECT 1 FROM backup_held_history h WHERE h.uuid = transcriptions.uuid) AND COALESCE(activity_day, date(created_at, 'localtime')) = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime'))), 0), COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words,words) > 0 THEN CAST(COALESCE(spoken_words,words) AS REAL)*60000.0/duration_ms ELSE 0 END) FROM transcription_receipts WHERE counted=1 AND day=COALESCE(OLD.activity_day,date(OLD.created_at,'localtime'))),0))
+                SET best_wpm = MAX(COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words, words) > 0 THEN CAST(COALESCE(spoken_words, words) AS REAL) * 60000.0 / duration_ms ELSE 0 END) FROM transcriptions WHERE NOT EXISTS (SELECT 1 FROM backup_held_history h WHERE h.uuid = transcriptions.uuid) AND (activity_day = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime')) OR (activity_day IS NULL AND date(created_at, 'localtime') = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime'))))), 0), COALESCE((SELECT MAX(CASE WHEN duration_ms > 0 AND COALESCE(spoken_words,words) > 0 THEN CAST(COALESCE(spoken_words,words) AS REAL)*60000.0/duration_ms ELSE 0 END) FROM transcription_receipts WHERE counted=1 AND day=COALESCE(OLD.activity_day,date(OLD.created_at,'localtime'))),0))
               WHERE day = COALESCE(OLD.activity_day, date(OLD.created_at, 'localtime'))
                 AND NOT EXISTS (SELECT 1 FROM stats_maintenance WHERE retention_prune = 1);
              INSERT INTO transcription_daily_stats (day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm)
@@ -2924,10 +2932,19 @@ fn backfill_spoken_words(conn: &Connection) -> Result<()> {
                 )
             })
             .collect::<Vec<_>>();
-        let mut update =
-            conn.prepare("UPDATE transcriptions SET spoken_words = ?2 WHERE id = ?1")?;
-        for (id, spoken_words) in updates {
-            update.execute(params![id, spoken_words])?;
+        // One commit per batch, not per row: each commit waits for the disk. An
+        // interrupted launch keeps the finished batches. Migrations already hold
+        // a transaction, which this must not end.
+        let tx = conn.is_autocommit().then(|| conn.unchecked_transaction()).transpose()?;
+        {
+            let mut update =
+                conn.prepare("UPDATE transcriptions SET spoken_words = ?2 WHERE id = ?1")?;
+            for (id, spoken_words) in updates {
+                update.execute(params![id, spoken_words])?;
+            }
+        }
+        if let Some(tx) = tx {
+            tx.commit()?;
         }
     }
 
@@ -2935,6 +2952,14 @@ fn backfill_spoken_words(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn repair_inflated_word_counts(conn: &mut Connection) -> Result<()> {
+    // Holds only rows that need work, so it is normally empty and this check does
+    // not read the history on every launch. SQLite maintains it on each write,
+    // including from sync, backup import and older versions, so it cannot go
+    // stale the way a "repaired" flag could.
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_transcriptions_word_repair
+           ON transcriptions(id) WHERE spoken_words IS NULL OR words > spoken_words;",
+    )?;
     backfill_spoken_words(conn)?;
     let needs_repair: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM transcriptions
