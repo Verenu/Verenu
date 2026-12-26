@@ -12,7 +12,7 @@
 
   let selected = $state<string[]>(['metadata']);
   const permissions: { id: string; label: string; note?: string }[] = [
-    { id: 'metadata', label: 'Read settings, Contexts, and library', note: 'Also when and in which app you dictated, not the words.' },
+    { id: 'metadata', label: 'Read settings, Contexts, and library', note: 'Also when and where you dictated, not the words.' },
     { id: 'history_text', label: 'Read dictation text' },
     { id: 'settings_write', label: 'Change settings' },
     { id: 'context_write', label: 'Change Contexts' },

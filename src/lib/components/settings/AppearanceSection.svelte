@@ -289,7 +289,7 @@
   </div>
 </section>
 
-<Group title="Mode" flush target="appearance-mode">
+<Group title="Mode" description={customMode ? `${activeSaved?.name ?? activePreset?.label ?? 'Your own theme'} is in use. Pick a mode to leave it.` : ''} flush target="appearance-mode">
   <div class="mode-grid" style:--modes={modes.length} role="radiogroup" aria-label="Mode">
     {#each modes as mode, index (mode.id)}
       {@const checked = appStore.appearanceMode === mode.id}
