@@ -121,6 +121,7 @@ use pill::{
     reject_with_pill, show_cancelled_pill, show_error_pill, show_interrupted_pill,
     show_done_pill, show_partial_paste_pill, show_paste_failed_pill,
 };
+#[cfg(target_os = "linux")]
 pub(crate) use pill_position::{placement_backend, PlacementBackend};
 pub(crate) use session::*;
 use stages_cleanup::*;

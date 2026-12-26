@@ -14,6 +14,7 @@
   import Segmented from '../Segmented.svelte';
   import { otherSoundChoice, otherSoundOptions, otherSoundSettings, type OtherSound } from './otherSound';
   import SettingSlider from './SettingSlider.svelte';
+  import SettingsFold from './SettingsFold.svelte';
   import LocalDownloadProgress from './LocalDownloadProgress.svelte';
   import { isAndroid, isLinux, isMac, isWindows } from '../../platform';
   import { booleanSettingHandler, loadSettingsSnapshot, saveSetting, saveSettingIfUnchanged } from '../../settings';
@@ -36,6 +37,7 @@
   let reuseCleanupOnly = $state(false);
   let reuseConfirmRemove = $state(false);
   let fadesOpen = $state(false);
+  let moreOpen = $state(false);
   let reuseRemoveError = $state('');
   let realtimeSetupError = $state(false);
 
@@ -195,11 +197,18 @@
   let audioSettingsRetrying = $state(false);
   let micGainSaving: Promise<void> | null = null;
   let micGainError = $state(false);
+  let micMuteButton = $state(false);
+  let micMuteButtonError = $state(false);
   const gainAdvice = $derived(micGainAdvice(micGain, noiseReduction));
+
+  // A folded row must not hide something that needs attention.
+  $effect(() => {
+    if ((micGainLoaded && gainAdvice) || (reuseEnabled && reuseStatus.state === 'error') || realtimeSetupError) moreOpen = true;
+  });
 
   async function loadSettings() {
     try {
-      const { noise_reduction: nr, nvidia_reuse_enabled: reuse, nvidia_reuse_realtime_enabled: realtime, echo_cancellation: echo, mute_audio: mute, exclusive_mic: exclusive,
+      const { noise_reduction: nr, nvidia_reuse_enabled: reuse, nvidia_reuse_realtime_enabled: realtime, echo_cancellation: echo, mic_mute_button_dictation: muteButton, mute_audio: mute, exclusive_mic: exclusive,
         pause_media_during_dictation: pauseMedia, microphone_device: device,
         play_start_stop_sounds: legacySounds, sound_effects_volume: savedVolume,
         mic_gain: savedGain, duck_audio: duck, duck_target: target,
@@ -209,6 +218,7 @@
       reuseEnabled = reuse ?? false;
       realtimeEnabled = realtime ?? false;
       echoCancellation = echo ?? false;
+      micMuteButton = muteButton ?? false;
       duckTarget = isLinux && !isAndroid && mute ? 0 : duck ? target ?? 25 : 100;
       savedDuckTarget = duckTarget;
       if (duckTarget > 0 && duckTarget < 100) lastLowered = duckTarget;
@@ -252,6 +262,7 @@
 
   const handleNoiseReduction = booleanSettingHandler('noise_reduction', value => noiseReduction = value, () => noiseReductionError = true);
   const handleEchoCancellation = booleanSettingHandler('echo_cancellation', value => echoCancellation = value, () => echoCancellationError = true);
+  const handleMicMuteButton = booleanSettingHandler('mic_mute_button_dictation', value => micMuteButton = value, () => micMuteButtonError = true);
   async function saveDuckSetting(key: 'duck_target' | 'duck_fade_down_ms' | 'duck_fade_up_ms', value: number) {
     try { await saveSetting(key, value); if (key === 'duck_target') { muteAudio = false; savedDuckTarget = value; if (value > 0 && value < 100) lastLowered = value; } duckSettingError = false; }
     catch (err) { if (key === 'duck_target') duckTarget = savedDuckTarget; duckSettingError = true; console.error(`Saving ${key} failed:`, err); }
@@ -286,12 +297,6 @@
   const soundChoice = $derived(otherSoundChoice({ volume: soundVolume, pauses: pauseMediaDuringDictation }, soundSupport));
 
   const pauseHelp = `Any app that answers ${isWindows ? 'the Windows media controls' : 'Linux media controls (MPRIS)'}, such as most browsers and music players.`;
-  const soundExplained: Record<OtherSound, string> = {
-    keep: 'Plays on while you dictate.',
-    pause: 'Music and videos pause, then resume when you finish.',
-    lower: 'Gets quieter, then goes back to normal.',
-    mute: 'Goes silent, then comes back when you finish.',
-  };
 
   async function chooseOtherSound(choice: OtherSound) {
     const previous = { muteAudio, savedDuckTarget, pauses: pauseMediaDuringDictation };
@@ -378,18 +383,54 @@
 </script>
 
 <h2 class="settings-h">Microphone &amp; sound</h2>
-<p class="settings-lede">What Verenu listens to, and what happens to other sound meanwhile.</p>
 {#if (!micGainLoaded && !audioSettingsLoadError) || audioSettingsRetrying}<span class="sr-only" role="status">Loading sound settings…</span>{/if}
 {#if audioSettingsLoadError}<div class="load-callout"><Callout severity="error" compact action={{ label: 'Retry', onclick: retryAudioSettings, disabled: audioSettingsRetrying }}>Could not load sound settings. Retry to use these controls.</Callout></div>{/if}
 <div class="audio-settings-fields" inert={!micGainLoaded || audioSettingsRetrying} aria-busy={(!micGainLoaded && !audioSettingsLoadError) || audioSettingsRetrying} data-audio-settings>
 
-<h3 class="settings-subhead first">Microphone</h3>
 <MicrophonePicker value={microphone} target="audio-microphone" onselect={saveMicrophone} />
+<div class="setting-row" data-setting-target="audio-noise">
+  <div class="label">Noise reduction</div>
+  <Toggle checked={noiseReduction} onchange={handleNoiseReduction} label="Noise reduction" bind:error={noiseReductionError} />
+</div>
+<h3 class="settings-subhead">Sound while you dictate</h3>
+<div class="setting-row wraps" data-setting-target="audio-system-mute">
+  <div>
+    <div class="label">Music and other sound</div>
+  </div>
+  <Segmented value={soundChoice} options={otherSoundOptions(soundSupport)} label="Other sound while dictating" onchange={choice => void chooseOtherSound(choice)} />
+  {#if duckSettingError}<div class="span-row"><Callout severity="error" compact>Could not save this. Try again.</Callout></div>{/if}
+  {#if soundChoice === 'lower'}
+    <div class="span-row lowered" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+      <SettingSlider bind:value={duckTarget} label="Turn down to" ariaLabel="Volume of audio while dictating" min={1} max={99} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={() => saveDuckSetting('duck_target', duckTarget)} />
+      <Disclosure label="Fade timing" id="volume-fades-details" bind:open={fadesOpen}>
+        <div class="fade-rows">
+          <SettingSlider bind:value={duckFadeDown} label="Fade down duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveDuckSetting('duck_fade_down_ms', duckFadeDown)} />
+          <SettingSlider bind:value={duckFadeUp} label="Fade up duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveDuckSetting('duck_fade_up_ms', duckFadeUp)} />
+          <div class="fade-toggle"><div class="label">Smooth fade up</div><Toggle checked={duckUpSmooth} onchange={setDuckCurve} label="Smooth fade up" bind:error={duckUpCurveError} /></div>
+        </div>
+      </Disclosure>
+      <p class="desc">Turning down needs PipeWire's PulseAudio service and pactl.</p>
+    </div>
+  {/if}
+</div>
+{#if soundSupport.canPause && (soundChoice === 'lower' || soundChoice === 'mute')}
+  <div class="setting-row" data-setting-target="audio-pause-media">
+    <div>
+      <div class="label">Also pause music and videos <InfoTip text={pauseHelp} label="About Also pause music and videos" /></div>
+    </div>
+    <Toggle checked={pauseMediaDuringDictation} onchange={handlePauseMedia} label="Also pause music and videos" bind:error={pauseMediaError} />
+  </div>
+{/if}
+
+<div class="setting-row full-row" data-setting-target="audio-sounds">
+  <SettingSlider bind:value={soundEffectsVolume} label="Sound effects volume" min={0} max={100} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={saveSoundEffectsVolume} />
+</div>
+
+<SettingsFold id="audio-more" targets={['audio-gain', 'audio-echo-cancellation', 'audio-exclusive', 'audio-nvidia-reuse', 'audio-mic-mute-button']} bind:open={moreOpen}>
 <div class="setting-row full-row" data-setting-target="audio-gain">
   <SettingSlider
     bind:value={micGain}
     label="Microphone gain"
-    description="Raise this only if quiet speech is missed. Verenu already adjusts the level for you."
     min={1} max={8} step={0.1} decimals={1} suffix="×"
     ticks={['1×', '4.5×', '8×']}
     disabled={!micGainLoaded}
@@ -406,23 +447,24 @@
     {/if}
   </SettingSlider>
 </div>
-<div class="setting-row" data-setting-target="audio-noise">
-  <div><div class="label">Noise reduction</div><div class="desc">{reuseEnabled && reuseStatus.state === 'ready' && (!realtimeEnabled || realtimeReady) ? 'Removes background noise with NVIDIA RE-USE.' : 'Removes background noise before your speech is turned into text.'}</div></div>
-  <Toggle checked={noiseReduction} onchange={handleNoiseReduction} label="Noise reduction" bind:error={noiseReductionError} />
-</div>
 {#if isLinux && !isAndroid}
   <div class="setting-row" data-setting-target="audio-echo-cancellation">
     <div>
       <div class="label">Echo cancellation <InfoTip text="Needs PipeWire echo cancellation and the Default Device microphone. Leave this off if your microphone already cancels echo." label="About Echo cancellation" /></div>
-      <div class="desc">Stops your speakers from being picked up by the microphone.</div>
     </div>
     <Toggle checked={echoCancellation} onchange={handleEchoCancellation} label="Echo cancellation" bind:error={echoCancellationError} />
   </div>
 {/if}
 {#if isMac}
   <div class="setting-row" data-setting-target="audio-exclusive">
-    <div><div class="label">Exclusive microphone access</div><div class="desc">Other apps cannot hear you while you dictate.</div></div>
+    <div><div class="label">Exclusive microphone access</div></div>
     <Toggle checked={exclusiveMic} onchange={handleExclusiveMic} label="Exclusive microphone access" bind:error={exclusiveMicError} />
+  </div>
+{/if}
+{#if isWindows || (isLinux && !isAndroid)}
+  <div class="setting-row" data-setting-target="audio-mic-mute-button">
+    <div class="label">Dictate with the mic's mute button <InfoTip text="Mute, then unmute the selected microphone within about 3 seconds to start or stop hands-free dictation. This works with the system mixer and with USB or headset mute buttons. Your hotkey keeps working." label="About dictating with the mic's mute button" /></div>
+    <Toggle checked={micMuteButton} onchange={handleMicMuteButton} label="Use microphone mute button for dictation" bind:error={micMuteButtonError} />
   </div>
 {/if}
 
@@ -480,43 +522,7 @@
     {/if}
   </div>
 {/if}
-
-<h3 class="settings-subhead">While you dictate</h3>
-<div class="setting-row wraps" data-setting-target="audio-system-mute">
-  <div>
-    <div class="label">Music and other sound</div>
-    <div class="desc" aria-live="polite">{soundExplained[soundChoice]}</div>
-  </div>
-  <Segmented value={soundChoice} options={otherSoundOptions(soundSupport)} label="Other sound while dictating" onchange={choice => void chooseOtherSound(choice)} />
-  {#if duckSettingError}<div class="span-row"><Callout severity="error" compact>Could not save this. Try again.</Callout></div>{/if}
-  {#if soundChoice === 'lower'}
-    <div class="span-row lowered" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
-      <SettingSlider bind:value={duckTarget} label="Turn down to" ariaLabel="Volume of audio while dictating" min={1} max={99} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={() => saveDuckSetting('duck_target', duckTarget)} />
-      <Disclosure label="Fade timing" id="volume-fades-details" bind:open={fadesOpen}>
-        <div class="fade-rows">
-          <SettingSlider bind:value={duckFadeDown} label="Fade down duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveDuckSetting('duck_fade_down_ms', duckFadeDown)} />
-          <SettingSlider bind:value={duckFadeUp} label="Fade up duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveDuckSetting('duck_fade_up_ms', duckFadeUp)} />
-          <div class="fade-toggle"><div><div class="label">Smooth fade up</div><div class="desc">Turn off for a steady, even rise.</div></div><Toggle checked={duckUpSmooth} onchange={setDuckCurve} label="Smooth fade up" bind:error={duckUpCurveError} /></div>
-        </div>
-      </Disclosure>
-      <p class="desc">Turning down needs PipeWire's PulseAudio service and pactl.</p>
-    </div>
-  {/if}
-</div>
-{#if soundSupport.canPause && (soundChoice === 'lower' || soundChoice === 'mute')}
-  <div class="setting-row" data-setting-target="audio-pause-media">
-    <div>
-      <div class="label">Also pause music and videos <InfoTip text={pauseHelp} label="About Also pause music and videos" /></div>
-      <div class="desc">Resumes them when you finish.</div>
-    </div>
-    <Toggle checked={pauseMediaDuringDictation} onchange={handlePauseMedia} label="Also pause music and videos" bind:error={pauseMediaError} />
-  </div>
-{/if}
-
-<h3 class="settings-subhead">Verenu's own sounds</h3>
-<div class="setting-row full-row" data-setting-target="audio-sounds">
-  <SettingSlider bind:value={soundEffectsVolume} label="Sound effects volume" description="The chimes when dictation starts and stops. 0% turns them off." min={0} max={100} step={1} suffix="%" ticks={['0%', '50%', '100%']} sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={saveSoundEffectsVolume} />
-</div>
+</SettingsFold>
 </div>
 
 <style>

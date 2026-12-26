@@ -7,7 +7,7 @@
   import { acceptConsent, consentStore, loadConsent, requestDataDeletion } from './consentStore.svelte';
 
   /** Settings places the status and the delete action in different groups; onboarding and tests use both. */
-  let { show = 'all', heading = 'Terms and data', first = true }: { show?: 'all' | 'terms' | 'delete'; heading?: string; first?: boolean } = $props();
+  let { show = 'all', heading = 'Terms and data', first = true }: { show?: 'all' | 'terms' | 'install' | 'delete'; heading?: string; first?: boolean } = $props();
 
   let installId = $state('');
   let installIdError = $state('');
@@ -61,7 +61,7 @@
   }
 </script>
 
-{#if show !== 'delete'}
+{#if show === 'all' || show === 'terms'}
 <h3 class="settings-subhead" class:first>{heading}</h3>
 
 <div class="setting-row" data-setting-target="privacy-consent-status">
@@ -79,11 +79,13 @@
     <button class="btn-primary" onclick={acceptConsent} disabled={consentStore.busy}>Accept terms</button>
   {/if}
 </div>
+{/if}
 
+{#if show === 'all' || show === 'install'}
 <div class="setting-row" data-setting-target="privacy-install-id">
   <div>
     <div class="label">Install ID</div>
-    <div class="desc">A random ID to give support if you need help. It cannot open or delete your data.</div>
+    <div class="desc">Support may ask for this.</div>
     {#if installIdError}<div class="desc consent-error" role="alert">{installIdError}</div>{/if}
     <code class="install-id" data-testid="install-id">{installId || '…'}</code>
     {#if copyError}<div class="desc consent-error" role="alert">Could not copy. Select the ID and copy it manually.</div>{/if}
@@ -92,10 +94,9 @@
     <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
   </button>
 </div>
-
 {/if}
 
-{#if show !== 'terms'}
+{#if show === 'all' || show === 'delete'}
 <div class="setting-row" data-setting-target="privacy-delete-data">
   <div>
     <div class="label">Delete my data</div>
@@ -103,7 +104,7 @@
       {#if pending}
         <span data-testid="deletion-pending">Deletion pending.</span> Local data on this device is being removed, and Verenu is waiting for the server to confirm it deleted your record. This stays here until the server confirms.
       {:else}
-        Deletes your history, settings, dictionary, and API keys from this device, and the record Verenu holds for this install. This cannot be undone.
+        History, settings, words, and API keys. This cannot be undone.
       {/if}
     </div>
   </div>

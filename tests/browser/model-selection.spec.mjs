@@ -24,6 +24,9 @@ async function restoreModelSettings(session, before, keys) {
   }
 }
 
+/** A device with no working model shows its own alert on this page, so look for this one by its text. */
+const modelsChanged = page => page.getByRole('alert').filter({ hasText: 'Model settings changed outside this screen' });
+
 test('a delayed language choice preserves an agent change', async ({ page, session }) => {
   const previous = await session.invoke('get_setting', { key: 'transcription_language' });
   let release;
@@ -162,7 +165,7 @@ test('a late model save response cannot restore state after an agent change', as
     await session.invoke('save_setting', { key: 'transcription_default_model', value: 'local/parakeet-v2' });
     const refreshed = page.waitForResponse(response => response.url().includes('/__verenu_dev/invoke') && response.request().postDataJSON()?.command === 'get_effective_transcription_model');
     await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', ['transcription_default_model']));
-    await expect(page.getByRole('alert')).toContainText('Model settings changed');
+    await expect(modelsChanged(page)).toBeVisible();
     await refreshed;
     const completionRefresh = page.waitForResponse(response => response.url().includes('/__verenu_dev/invoke') && response.request().postDataJSON()?.command === 'get_effective_transcription_model');
     release();
@@ -190,17 +193,17 @@ test('external model-related changes block preset writes until reload', async ({
     await expect(page.getByTestId('dictation-status')).toBeVisible();
     await session.invoke('save_setting', { key: 'cleanup_enabled', value: false });
     await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', ['cleanup_enabled']));
-    await expect(page.getByRole('alert')).toContainText('Model settings changed');
+    await expect(modelsChanged(page)).toBeVisible();
     await expect(page.getByRole('button', { name: `Use ${syntheticProvider.name}`, exact: true }).locator('xpath=ancestor::*[@inert]')).toHaveCount(1);
     expect(await session.invoke('get_setting', { key: 'cleanup_enabled' })).toBe(false);
     await page.getByRole('button', { name: 'Reload model settings' }).click();
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(modelsChanged(page)).toHaveCount(0);
     expect(await session.invoke('get_setting', { key: 'cleanup_enabled' })).toBe(false);
     for (const key of ['custom_providers', 'local_model_memory_policy']) {
       await page.evaluate(async key => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', [key]), key);
-      await expect(page.getByRole('alert')).toContainText('Model settings changed');
+      await expect(modelsChanged(page)).toBeVisible();
       await page.getByRole('button', { name: 'Reload model settings' }).click();
-      await expect(page.getByRole('alert')).toHaveCount(0);
+      await expect(modelsChanged(page)).toHaveCount(0);
     }
   } finally {
     await session.invoke('save_setting', { key: 'custom_providers', value: providers ?? [] });
@@ -245,9 +248,9 @@ test('model settings warn and reload after an external change', async ({ page, s
   await expect(page.getByTestId('dictation-status')).toBeVisible();
   await session.invoke('save_setting', { key: 'transcription_default_model', value: 'groq/agent-model' });
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('verenu:agent-settings-changed', { detail: ['transcription_default_model'] })));
-  await expect(page.getByRole('alert')).toContainText('Model settings changed outside this screen');
+  await expect(modelsChanged(page)).toBeVisible();
   await page.getByRole('button', { name: 'Reload model settings' }).click();
-  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(modelsChanged(page)).toHaveCount(0);
   expect(await session.invoke('get_setting', { key: 'transcription_default_model' })).toBe('groq/agent-model');
   } finally {
     await session.invoke('save_setting', { key: 'custom_providers', value: providers ?? [] });

@@ -19,21 +19,17 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { scopedThemeStyle, type ScopedLook } from '../../themeScope';
-  import AppMiniature, { type MiniatureScreen } from './AppMiniature.svelte';
+  import AppMiniature from './AppMiniature.svelte';
 
   let {
     look = null,
     other = null,
-    screen = 'home',
-    cut = false,
     later = false,
   }: {
     /** Leave out to follow the window as it is now. */
     look?: ScopedLook | null;
     /** Shown across a diagonal, for a mode that can be either. */
     other?: ScopedLook | null;
-    screen?: MiniatureScreen;
-    cut?: boolean;
     /** For pictures that start out of view: they show their page color first and are drawn in the next frames. */
     later?: boolean;
   } = $props();
@@ -43,9 +39,9 @@
 </script>
 
 <div class="theme-preview" style={look ? scopedThemeStyle(look) : undefined}>
-  <AppMiniature {screen} {cut} blank={!drawn} />
+  <AppMiniature blank={!drawn} />
   {#if other}
-    <div class="other" style={scopedThemeStyle(other)}><AppMiniature {screen} {cut} /></div>
+    <div class="other" style={scopedThemeStyle(other)}><AppMiniature /></div>
   {/if}
 </div>
 

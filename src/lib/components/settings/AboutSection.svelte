@@ -160,7 +160,6 @@
 {#snippet external()}<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5H3.5v9h9V10M9 3.5h3.5V7M12.5 3.5 7 9"/></svg>{/snippet}
 
 <h2 class="settings-h">About</h2>
-<p class="settings-lede">Your version, updates, and where to get help.</p>
 
 <h3 class="settings-subhead first">This app</h3>
 <div class="setting-row" data-setting-target="about-updates">
@@ -218,14 +217,12 @@
 <div class="setting-row" data-setting-target="about-beta">
   <div>
     <div class="label">Beta updates</div>
-    <div class="desc">Get early releases. Expect bugs and possible data loss.</div>
   </div>
   <Toggle checked={appStore.betaUpdatesEnabled} disabled={appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging} onchange={handleBetaUpdatesToggle} label="Beta updates" bind:error={betaUpdatesError} />
 </div>
 <div class="setting-row" data-setting-target="about-setup">
   <div>
     <div class="label">Setup</div>
-    <div class="desc">Go through the first-time setup again.</div>
   </div>
   <button class="btn-ghost" onclick={rerunSetup}>Re-run setup</button>
 </div>
@@ -233,16 +230,16 @@
 <h3 class="settings-subhead">Links</h3>
 {#if feedbackLink}
   <div class="setting-row" data-setting-target="about-feedback">
-    <div><div class="label">Feedback</div><div class="desc">Report a problem in a short form. Your app version and OS are included.</div></div>
+    <div><div class="label">Feedback</div></div>
     <button class="btn-ghost link-btn" onclick={() => openExternal(feedbackLink)}>Send feedback{@render external()}</button>
   </div>
 {/if}
 <div class="setting-row" data-setting-target="about-website">
-  <div><div class="label">Website</div><div class="desc">Guides, downloads, and release notes.</div></div>
+  <div><div class="label">Website</div></div>
   <button class="btn-ghost link-btn" onclick={() => openExternal(WEBSITE_URL)}>verenu.com{@render external()}</button>
 </div>
 <div class="setting-row" data-setting-target="about-source">
-  <div><div class="label">Source</div><div class="desc" data-setting-target="about-license">Open source under the MIT license.</div></div>
+  <div><div class="label">Source</div><div class="desc" data-setting-target="about-license">MIT license</div></div>
   <button class="btn-ghost link-btn" onclick={() => openExternal(`https://github.com/${SOURCE_REPO}`)}>github.com/{SOURCE_REPO}{@render external()}</button>
 </div>
 

@@ -157,7 +157,6 @@
   <div class="head">
     <div>
       <h2 class="settings-h">Developer</h2>
-      <p class="settings-lede">What is going wrong, how long each dictation takes, and a report you can share.</p>
     </div>
     <button type="button" class="btn-primary btn-compact copy" onclick={() => void copyReport()}><Icon name="copy" size={14} />Copy report</button>
   </div>
@@ -190,7 +189,6 @@
   .head { align-items: flex-start; display: flex; gap: 16px; justify-content: space-between; }
   .head > div { min-width: 0; }
   /* The phone header already says "Developer", so there is no heading for the lede to tuck under. */
-  :global(.app[data-compact-nav='true']) .head .settings-lede { margin-top: 0; }
   :global(.app[data-compact-nav='true']) .head { gap: 12px; }
   .copy { align-items: center; display: inline-flex; flex: 0 0 auto; gap: 7px; }
   .status-line { align-items: center; color: var(--ink-soft); display: flex; font-size: var(--fs-small); line-height: 1.4; min-height: 24px; overflow-wrap: anywhere; padding: 4px 0; }

@@ -26,33 +26,25 @@
   import Group from '../Group.svelte';
   import Icon from '../Icon.svelte';
   import Row from '../Row.svelte';
-  import Segmented from '../Segmented.svelte';
   import AccentSwatches from './AccentSwatches.svelte';
-  import type { MiniatureScreen } from './AppMiniature.svelte';
   import PillEdgePicker from './PillEdgePicker.svelte';
   import ThemePreview from './ThemePreview.svelte';
 
   type Theme = { key: string; name: string; palette: CustomTheme; accent: string | null; saved: SavedTheme | null };
   type Change = { label: string; look: AppearanceSnapshot; font: InterfaceFont };
 
-  const modes: { id: AppearanceMode; label: string; detail: string }[] = $derived([
-    { id: 'system', label: 'System', detail: isMac ? 'Follows macOS' : isAndroid ? 'Follows Android' : isLinux ? 'Follows your desktop' : 'Follows Windows' },
-    { id: 'light', label: 'Light', detail: 'Always light' },
-    { id: 'dark', label: 'Dark', detail: 'Always dark' },
+  const modes: { id: AppearanceMode; label: string }[] = $derived([
+    { id: 'system', label: 'System' },
+    { id: 'light', label: 'Light' },
+    { id: 'dark', label: 'Dark' },
     ...(isLinux && !isAndroid && appStore.appearanceMode === 'omarchy'
-      ? [{ id: 'omarchy' as const, label: 'Omarchy', detail: 'Follows your Omarchy theme' }]
+      ? [{ id: 'omarchy' as const, label: 'Omarchy' }]
       : []),
   ]);
-  const screens: { value: MiniatureScreen; label: string }[] = [
-    { value: 'home', label: 'Home' },
-    { value: 'insights', label: 'Insights' },
-    { value: 'settings', label: 'Settings' },
-  ];
 
   const ACCENT_CHANGE = 'Changed the accent color';
   const SAVE_FAILED = 'Could not save that. Your previous look is back.';
 
-  let screen = $state<MiniatureScreen>('home');
   let accentChangedAt = 0;
   let error = $state('');
   let fontSaving = $state(false);
@@ -70,13 +62,6 @@
   );
   const unsavedColors = $derived(customMode && !activeSaved && !activePreset && !themeEditor.open ? appStore.customTheme : null);
   const activeMode = $derived(modes.find((mode) => mode.id === appStore.appearanceMode) ?? null);
-  const lookName = $derived(
-    themeEditor.open ? themeEditor.draft.name.trim() || 'New theme'
-      : activeMode?.label ?? activeSaved?.name ?? activePreset?.label ?? 'Custom colors',
-  );
-  const lookDetail = $derived(
-    themeEditor.open ? 'Not saved yet' : activeMode?.detail ?? (activeSaved ? 'Your theme' : activePreset ? 'Theme' : 'Not saved as a theme'),
-  );
   const isDefaultLook = $derived(
     appStore.appearanceMode === 'system' && appStore.accentColor === null && appStore.interfaceFont === DEFAULT_INTERFACE_FONT,
   );
@@ -278,24 +263,13 @@
   {#if !isAndroid}{@render resetButton()}{/if}
 </div>
 
-<section class="ui-card stage" aria-label="Preview">
-  <ThemePreview {screen} />
-  <div class="stage-foot">
-    <div class="stage-name">
-      <strong>{lookName}</strong>
-      <span>{lookDetail}</span>
-    </div>
-    <Segmented value={screen} options={screens} label="Page in the preview" onchange={(next) => (screen = next)} />
-  </div>
-</section>
-
-<Group title="Mode" description={customMode ? `${activeSaved?.name ?? activePreset?.label ?? 'Your own theme'} is in use. Pick a mode to leave it.` : ''} flush target="appearance-mode">
+<Group title="Mode" flush target="appearance-mode">
   <div class="mode-grid" style:--modes={modes.length} role="radiogroup" aria-label="Mode">
     {#each modes as mode, index (mode.id)}
       {@const checked = appStore.appearanceMode === mode.id}
       <div class="look" class:selected={checked}>
         <div class="look-picture">
-          <ThemePreview cut look={modeLook(mode.id)} other={mode.id === 'system' && !appStore.omarchyTheme ? stockLook('dark') : null} />
+          <ThemePreview look={modeLook(mode.id)} other={mode.id === 'system' && !appStore.omarchyTheme ? stockLook('dark') : null} />
           <span class="look-check" aria-hidden="true"><Icon name="check" size={12} stroke={3} /></span>
         </div>
         <button
@@ -349,7 +323,7 @@
           {@const selected = themeSelected(theme)}
           <div class="look" class:selected>
             <div class="look-picture">
-              <ThemePreview cut later look={themeLook(theme)} />
+              <ThemePreview later look={themeLook(theme)} />
               <span class="look-check" aria-hidden="true"><Icon name="check" size={12} stroke={3} /></span>
             </div>
             <button type="button" class="look-pick" aria-pressed={selected} aria-disabled={busy} title={theme.name} onclick={() => chooseTheme(theme)}>{theme.name}</button>
@@ -389,11 +363,6 @@
   .appearance-head .settings-h { margin: 0; outline: none; }
 
   /* The preview is a picture of the window, so it runs to the card's edge instead of sitting in a frame of its own. */
-  .stage { margin-bottom: 28px; overflow: hidden; }
-  .stage-foot { align-items: center; border-top: 1px solid var(--line); display: flex; gap: 16px; justify-content: space-between; padding: 10px 12px 10px 16px; }
-  .stage-name { display: flex; flex-direction: column; min-width: 0; }
-  .stage-name strong { color: var(--ink); font-size: var(--fs-body); font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .stage-name span { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.4; }
 
   .mode-grid { display: grid; gap: 14px; grid-template-columns: repeat(var(--modes), minmax(0, 1fr)); }
   .theme-grid { display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -510,8 +479,7 @@
     .theme-grid { gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @container settings-panel (max-width: 420px) {
-    .stage-foot { align-items: stretch; flex-direction: column; gap: 10px; padding: 12px 16px 14px; }
-    :global(.look-row.ui-row) { grid-template-columns: minmax(0, 1fr); padding-block: 14px; row-gap: 10px; }
+      :global(.look-row.ui-row) { grid-template-columns: minmax(0, 1fr); padding-block: 14px; row-gap: 10px; }
     :global(.look-row .ui-row-control) { justify-content: flex-start; }
   }
   :global(.app[data-android='true']) .look-check { bottom: auto; left: auto; right: 6px; top: 6px; }

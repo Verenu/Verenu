@@ -22,7 +22,6 @@
         <span class="style-radio" aria-hidden="true"></span>
         <span class="style-copy">
           <span class="style-card-title">{choice.name}</span>
-          <span class="desc">{choice.desc}</span>
         </span>
         <span class="style-sample" dir="auto">{choice.sample}</span>
       </button>
@@ -39,7 +38,7 @@
   .style-grid { container: style-choices / inline-size; }
   .style-card-wrap { position: relative; }
   .style-card-wrap + .style-card-wrap::before { content: ''; position: absolute; z-index: 1; top: 0; left: 46px; right: 0; height: 1px; background: var(--line-soft); }
-  .style-card { display: grid; grid-template-columns: 18px minmax(150px, 0.7fr) minmax(0, 1.3fr); align-items: center; gap: 4px var(--s-3); width: 100%; min-height: 64px; padding: 11px var(--s-4); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
+  .style-card { display: grid; grid-template-columns: 18px 96px minmax(0, 1fr); align-items: center; gap: 4px var(--s-3); width: 100%; min-height: 52px; padding: 11px var(--s-4); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   .editable .style-card { padding-right: 84px; }
   .style-card:hover { background: var(--control-hover); }
   .style-card-wrap:first-child .style-card { border-radius: calc(var(--r-md) - 1px) calc(var(--r-md) - 1px) 0 0; }
@@ -53,7 +52,6 @@
 
   .style-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   .style-card-title { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; line-height: 1.4; }
-  .desc { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; }
   .style-sample { min-width: 0; color: var(--ink-mute); font-size: var(--fs-body); line-height: 1.5; overflow-wrap: anywhere; text-wrap: pretty; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
   .style-card.active .style-card-title { font-weight: 600; }
   .style-card.active .style-sample { color: var(--ink-strong); }

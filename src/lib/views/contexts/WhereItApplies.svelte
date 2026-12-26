@@ -8,7 +8,6 @@
   import { isAndroid } from '../../platform';
   import AppIcon from '../../components/AppIcon.svelte';
   import Icon from '../../components/Icon.svelte';
-  import InfoTip from '../../components/InfoTip.svelte';
   import SiteIcon from '../../components/SiteIcon.svelte';
   import SubAppIcon from '../../components/SubAppIcon.svelte';
   import AddTargetsDialog from './AddTargetsDialog.svelte';
@@ -76,16 +75,9 @@
   }
 </script>
 
-<section class="ui-group" aria-labelledby="context-where-title">
-  <div class="ui-group-head">
-    <h3 id="context-where-title" class="ui-group-title title-tip">Where it applies <InfoTip label="Which group wins" text="Every app and website belongs to one group at most. If more than one still fits, the most specific wins. A sub-app comes before a website, and a website before its browser." /></h3>
-  </div>
-  <div class="ui-card target-strip">
+<section class="where" aria-label="Where it applies">
     {#if total === 0}
-      <div class="empty">
-        <p>Add an app or website, and Verenu switches to this group whenever you dictate there.</p>
-        <button type="button" class="btn-primary btn-compact" onclick={() => { adding = true; }}><Icon name="plus" size={14} />Add app or website</button>
-      </div>
+      <button type="button" class="btn-primary btn-compact" onclick={() => { adding = true; }}><Icon name="plus" size={14} />Add app or website</button>
     {:else}
       <div class="chips">
         {#each shownApps as target (target.id)}
@@ -109,7 +101,6 @@
         <span>{notice.text}</span><button type="button" class="ui-link" onclick={undo}>Undo</button>
       </div>
     {/if}
-  </div>
   {#each notes.slice(0, 3) as text (text)}<p class="note"><Icon name="info" size={14} />{text}</p>{/each}
 </section>
 
@@ -118,12 +109,10 @@
 {/if}
 
 <style>
-  .title-tip { display: inline-flex; align-items: center; gap: 6px; }
-  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-4); }
+  .where { margin-bottom: var(--s-6); }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
   .chip-action { min-height: 30px; }
-  .empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3) var(--s-6); padding: var(--s-4); }
-  .empty p { flex: 1 1 280px; max-width: 58ch; margin: 0; color: var(--ink-soft); font-size: var(--fs-body); line-height: 1.5; text-wrap: pretty; }
-  .notice { display: flex; align-items: baseline; gap: var(--s-3); padding: 9px var(--s-4); border-top: 1px solid var(--line-soft); color: var(--ink-soft); font-size: var(--fs-small); overflow-wrap: anywhere; }
+  .notice { display: flex; align-items: baseline; gap: var(--s-3); margin-top: var(--s-3); color: var(--ink-soft); font-size: var(--fs-small); overflow-wrap: anywhere; }
   .notice .ui-link { flex: 0 0 auto; color: var(--ink-strong); }
   .note { display: flex; align-items: flex-start; gap: 7px; margin: var(--s-2) 2px 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; overflow-wrap: anywhere; }
   .note :global(svg) { flex: 0 0 auto; margin-top: 2px; }

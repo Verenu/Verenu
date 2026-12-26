@@ -770,7 +770,7 @@
     }
   }
 
-  const ADVANCED_ONLY_TARGETS = ['models-transcription', 'models-cleanup', 'models-strategy', 'models-memory', 'models-folder', 'advanced-models'];
+  const ADVANCED_ONLY_TARGETS = ['models-automatic', 'models-transcription', 'models-cleanup', 'models-strategy', 'models-memory', 'models-folder', 'advanced-models'];
 
   $effect(() => {
     const target = settingsSearchNavigation.request?.target;
@@ -1114,7 +1114,6 @@
 {/snippet}
 
 <h2 class="settings-h">Models &amp; providers</h2>
-<p class="settings-lede">Pick what turns your speech into text. Verenu is free. Some services charge for their part, and that is billed by them.</p>
 
 {#if modelConflict}
   <div class="models-conflict">
@@ -1151,7 +1150,7 @@
   {#if pageError}<div class="page-error"><Callout severity="error" compact>{pageError}</Callout></div>{/if}
 </div>
 
-<h3 class="settings-subhead" id="models-choices">What runs your dictation</h3>
+<h3 class="settings-subhead" id="models-choices">Services</h3>
 <ul class="ui-card services" aria-labelledby="models-choices" bind:this={listEl}>
   {#if localModelsSupported || localPresets.length}
     <ServiceRow
@@ -1165,7 +1164,7 @@
       action={usageLevel(useOf('local')) === 'main' ? null : { label: 'Set up', onclick: () => toggleRow('local') }}
     >
       {#snippet mark()}<span class="device-mark"><Icon name={isAndroid ? 'phone' : 'laptop'} size={20} /></span>{/snippet}
-      <p class="body-text">Private, and works without internet after one download. Speed depends on your {isAndroid ? 'phone' : 'computer'}.</p>
+      <p class="body-text">Works without internet after one download.</p>
       {#if localPresets.length}
         <LocalSizes
           presets={localPresets}
@@ -1254,16 +1253,16 @@
 
   <li class="more-row" data-setting-target="custom-providers">
     {#if hiddenCount}<button type="button" class="btn-quiet btn-compact" onclick={() => (showAll = true)}>Show {hiddenCount} more</button>{/if}
-    {#if !isAndroid}<button type="button" class="btn-quiet btn-compact" onclick={() => drawer?.openPicker()}>Add another service<span class="more-hint">Ollama, LM Studio, Anthropic, or your own</span></button>{/if}
+    {#if !isAndroid}<button type="button" class="btn-quiet btn-compact" onclick={() => drawer?.openPicker()}>Add another service</button>{/if}
   </li>
 </ul>
 
 {#if speechInCloud && hydrated}
-  <h3 class="settings-subhead">If it stops working</h3>
+  <h3 class="settings-subhead">When it is unavailable</h3>
   <div class="setting-row" data-setting-target="models-backups">
     <div>
       <div class="label">Backup</div>
-      <div class="desc">{backupNames.length ? `Verenu tries ${backupNames.join(', then ')}.` : spareService ? `None yet. ${spareService.name} is connected and could take over.` : 'None yet. Connect a second service, or turn on offline use.'}</div>
+      <div class="desc">{backupNames.length ? backupNames.join(', then ') : 'None'}</div>
     </div>
     {#if backupNames.length}
       <button type="button" class="btn-ghost btn-compact" onclick={() => { if (!advancedModelUi) void handleAdvancedModelUi(true); }}>Change order</button>
@@ -1275,18 +1274,9 @@
     <div class="setting-row" data-setting-target="models-offline">
       <div>
         <div class="label">Keep working offline</div>
-        <div class="desc">{offlinePending ? 'Downloading. You can leave this page.' : `A free model on ${THIS_DEVICE} takes over when there is no internet.${offlineReady || !offlineDownloadMb ? '' : ` ${formatModelSize(offlineDownloadMb)} download.`}`}</div>
+        <div class="desc">{offlinePending ? 'Downloading. You can leave this page.' : offlineReady || !offlineDownloadMb ? '' : `${formatModelSize(offlineDownloadMb)} download`}</div>
       </div>
       <Toggle checked={offlineReady || offlinePending} disabled={pendingPreset !== null && !offlinePending} label="Keep working offline" onchange={setOffline} />
-    </div>
-  {/if}
-  {#if connectedSpeech.length > 1}
-    <div class="setting-row" data-setting-target="models-automatic">
-      <div>
-        <div class="label">Pick the fastest service <InfoTip text="Verenu times each dictation and tries the service that has answered fastest lately. Turn it off to always start with the one you chose." label="About Pick the fastest service" /></div>
-        <div class="desc">Tries whichever connected service has been quickest.</div>
-      </div>
-      <Toggle checked={automatic} label="Pick the fastest service" onchange={setPickFastest} />
     </div>
   {/if}
 {/if}
@@ -1294,7 +1284,6 @@
 <div class="fine-tune" data-setting-target="advanced-models">
   <Disclosure label="More options" id="models-fine-tune" bind:open={() => advancedModelUi, (value) => { void handleAdvancedModelUi(value); }}>
     {#if advancedModelUiError}<Callout severity="error" compact>Could not remember that this is open.</Callout>{/if}
-    <p class="body-text fine-note">For exact models. Dictation runs in two steps: speech becomes text, then cleanup tidies it.</p>
     <div class="flow">
       <ModelTaskTile
         type="transcription"
@@ -1331,17 +1320,24 @@
       />
     </div>
     <div class="fine-rows">
+      {#if speechInCloud && connectedSpeech.length > 1}
+        <div class="setting-row" data-setting-target="models-automatic">
+          <div>
+            <div class="label">Pick the fastest service <InfoTip text="Verenu times each dictation and tries the service that has answered fastest lately. Turn it off to always start with the one you chose." label="About Pick the fastest service" /></div>
+          </div>
+          <Toggle checked={automatic} label="Pick the fastest service" onchange={setPickFastest} />
+        </div>
+      {/if}
       <div class="setting-row" data-setting-target="models-strategy">
         <div>
           <div class="label">Compare two speech models</div>
-          <div class="desc">Runs your main model and first backup, then keeps the best of both. Slower, and both are billed.</div>
+          <div class="desc">Slower, and both are billed.</div>
         </div>
         <Toggle checked={dualTranscriptionEnabled} label="Compare two speech models" onchange={(value) => { void handleDualTranscription(value); }} />
       </div>
       <div class="setting-row" data-setting-target="models-memory">
         <div>
           <div class="label">Free up memory</div>
-          <div class="desc">When models on {THIS_DEVICE} are unloaded. The next dictation then starts a little slower.</div>
         </div>
         <CompactSelect
           value={localModelMemoryPolicy}
@@ -1356,16 +1352,14 @@
         <div class="setting-row" data-setting-target="models-folder">
           <div>
             <div class="label">Downloaded models</div>
-            <div class="desc">The folder on {THIS_DEVICE} that holds them.</div>
           </div>
           <button class="btn-ghost btn-compact" type="button" onclick={openLocalModelsFolder}>Open folder</button>
         </div>
       {/if}
     </div>
+    <p class="fineprint">Prices were checked in December 2026 and can change. Logos belong to their owners. Verenu is not affiliated with these companies.</p>
   </Disclosure>
-  {#if !advancedModelUi}<p class="more-note">Exact models, backup order, cleanup prompt and memory.</p>{/if}
 </div>
-<p class="fineprint">Prices were checked in December 2026 and can change. Logos belong to their owners. Verenu is not affiliated with these companies.</p>
 </div>
 
 <ProviderDrawer
@@ -1412,17 +1406,13 @@
   .level { display: grid; justify-items: start; gap: 8px; margin-bottom: var(--s-3); }
   .level-note { margin: 0; }
   .more-row { position: relative; display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-top: 1px solid var(--line-soft); }
-  .more-hint { margin-left: 6px; color: var(--ink-mute); font-weight: 400; }
 
   .fine-tune { margin-top: 28px; }
-  .fine-note { margin-top: 4px; }
-  .more-note { margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; }
   .flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: var(--s-3); }
   .fine-rows { margin-top: var(--s-3); }
   .fineprint { margin: 20px 2px 0; color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.5; }
 
   @container settings-panel (max-width: 560px) {
     .flow { grid-template-columns: minmax(0, 1fr); }
-    .more-hint { display: none; }
   }
 </style>

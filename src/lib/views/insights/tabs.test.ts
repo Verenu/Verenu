@@ -4,9 +4,9 @@ import type { Context } from '../../stores';
 import ActivityChart from './ActivityChart.svelte';
 import type { GithubSnapshot } from './github';
 import HabitsTab from './HabitsTab.svelte';
-import KeyFigures from './KeyFigures.svelte';
+import Overview from './Overview.svelte';
+import { money, overviewRows } from './overview';
 import PlacesTab from './PlacesTab.svelte';
-import Recap from './Recap.svelte';
 import { cachedInsights, rememberInsights, resetInsightsSessionForTests } from './session.svelte';
 import { EMPTY_INSIGHTS, type InsightsPayload } from './types';
 import WordsTab from './WordsTab.svelte';
@@ -36,25 +36,24 @@ describe('HabitsTab', () => {
   });
 });
 
-describe('Recap', () => {
-  const recap = (patch: Partial<InsightsPayload>) => text(render(Recap, { props: { data: payload(patch) } }).body);
-
-  it('compares with the period before, but never for all time', () => {
-    const both = totals({ words_in_range: 4_000, words_prev_range: 100 });
-    expect(recap({ totals: both })).toContain('40×');
-    expect(recap({ totals: both, range_days: 0 })).not.toContain('40×');
+describe('Overview', () => {
+  it('opens with three figures and one line per detail screen', () => {
+    const data = payload({ totals: totals({ words_in_range: 1_284, total_words: 1_284, total_transcriptions: 7, total_speaking_ms: 9 * 60_000 }), daily: week.map((d) => day(d, 180)) });
+    const rows = overviewRows(data, null, (name) => name);
+    const body = text(render(Overview, { props: { data, metric: 'words', rows, rangeText: 'the last 7 days', onmetric: () => {}, onopen: () => {} } }).body);
+    for (const part of ['Words 1,284', 'Time saved', 'Pace', 'When you talk', 'Apps and sites', 'Your words', 'Records', 'Speed', 'Cost']) expect(body).toContain(part);
   });
 
-  it('leaves out time saved when there is none to speak of', () => {
-    const small = recap({ totals: totals({ words_in_range: 12, total_speaking_ms: 6_000 }) });
-    expect(small).toContain('12 words');
-    expect(small).not.toContain('typing');
+  it('answers each line only when there is something to say', () => {
+    const rows = (patch: Partial<InsightsPayload>) => Object.fromEntries(overviewRows(payload(patch), null, (name) => name).map((row) => [row.tab, row.value]));
+    expect(Object.values(rows({}))).toEqual(['', '', '', '', '', '']);
+    const place = { name: 'code', kind: 'app' as const, words: 900, transcriptions: 9, speaking_ms: 1, prev_words: 300 };
+    expect(rows({ places: { top: [place], count: 1, dictations: 9, prev_comparable: true }, speed: { ...EMPTY_INSIGHTS.speed, measured: 9, median_ms: 1_400 } }))
+      .toMatchObject({ places: 'Mostly code', speed: '1.4 s to your text', habits: '' });
   });
-});
 
-describe('KeyFigures', () => {
-  it('says so when pace was never measured', () => {
-    expect(text(render(KeyFigures, { props: { data: payload({ daily: week.map((d) => day(d, 2)) }) } }).body)).toContain('Not measured yet');
+  it('shows small amounts in cents', () => {
+    expect([0.771, 0.0011, 0.00001].map(money)).toEqual(['77¢', '0.11¢', 'Under 0.01¢']);
   });
 });
 
@@ -78,7 +77,7 @@ describe('PlacesTab', () => {
       places: { top: [{ name: 'code', kind: 'app', words: 80, transcriptions: 40, speaking_ms: 1_000, prev_words: 0 }], count: 1, dictations: 40, prev_comparable: false },
     });
     const body = text(render(PlacesTab, { props: { data, contexts, placeName: (name: string) => name, oncontext: () => {} } }).body);
-    expect(body).toContain('Covers the 40 dictations still in your history');
+    expect(body).toContain('10 deleted dictations are not counted');
     expect(body).not.toContain('Change');
   });
 });
@@ -108,13 +107,13 @@ describe('ActivityChart with GitHub', () => {
   });
 
   it.each(['contributions', 'public_commits'] as const)('names %s and says it has its own scale', (source) => {
-    const { body } = render(ActivityChart, { props: { daily: week.map((d) => day(d, 200)), metric: 'words', onmetric: () => {}, github: github(source), rangeText: 'the last 7 days' } });
+    const { body } = render(ActivityChart, { props: { daily: week.map((d) => day(d, 200)), metric: 'words', github: github(source), rangeText: 'the last 7 days' } });
     expect(text(body)).toContain(source === 'contributions' ? 'Contributions, own scale' : 'Public commits, own scale');
     expect(body).toContain('on a separate scale');
   });
 
   it('draws no legend without GitHub', () => {
-    const { body } = render(ActivityChart, { props: { daily: week.map((d) => day(d, 200)), metric: 'words', onmetric: () => {}, rangeText: 'the last 7 days' } });
+    const { body } = render(ActivityChart, { props: { daily: week.map((d) => day(d, 200)), metric: 'words', rangeText: 'the last 7 days' } });
     expect(body).not.toContain('chart-legend');
   });
 });

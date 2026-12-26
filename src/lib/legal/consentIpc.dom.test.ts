@@ -228,6 +228,7 @@ describe('Settings > Privacy over IPC', () => {
     render(ConsentFlowDialog);
     render(PrivacySection);
     await loadConsent();
+    await fireEvent.click(screen.getByRole('button', { name: 'More options' }));
     await waitFor(() => expect(screen.getByTestId('install-id').textContent).toBe(INSTALL_ID));
   }
 

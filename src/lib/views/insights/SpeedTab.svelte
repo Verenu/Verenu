@@ -32,11 +32,10 @@
 </script>
 
 {#if speed.measured === 0}
-  <div class="ui-card"><EmptyState icon="gauge" title="No timings in this period" description="Verenu times each dictation and keeps the result with your history. Newer dictations will show up here." /></div>
+  <div><EmptyState icon="gauge" title="No timings in this period" /></div>
 {:else}
-  <section class="ui-card pad" aria-labelledby="wait-h">
-    <h2 class="ui-group-title" id="wait-h">{speed.measured === 1 ? `Your text took ${fmtWait(speed.median_ms)}` : `Your text usually takes ${fmtWait(speed.median_ms)}`}</h2>
-    <p class="ui-group-desc">From letting go of the shortcut to the text landing. {#if speed.measured >= 10}Nine in ten took under {fmtWait(speed.p90_ms)}.{/if}</p>
+  <section class="block" aria-labelledby="wait-h">
+    <h2 id="wait-h">{speed.measured === 1 ? `Your text took ${fmtWait(speed.median_ms)}` : `Your text usually takes ${fmtWait(speed.median_ms)}`}</h2>
     <div class="chart">
       <ChartFrame
         count={waits.length}
@@ -62,15 +61,12 @@
         {/snippet}
       </ChartFrame>
     </div>
-    {#if speed.measured > 1}<p class="key" aria-hidden="true"><i></i>Half of your dictations are done by here</p>{/if}
   </section>
 
   {#if speed.models.length > 0}
-    <section class="ui-card pad" aria-labelledby="models-h">
-      <h2 class="ui-group-title" id="models-h">Where the time goes</h2>
-      <p class="ui-group-desc">How long each model takes to answer.</p>
+    <section class="block" aria-labelledby="models-h">
+      <h2 id="models-h">Models</h2>
       <table class="rank-table">
-        <thead><tr><th scope="col">Model</th><th scope="col" class="num">Usually</th><th scope="col" class="num">Nine in ten</th><th scope="col" class="num wide-only">Dictations</th></tr></thead>
         <tbody>
           {#each speed.models as model (`${model.task}:${model.provider}:${model.model}`)}
             <tr>
@@ -83,19 +79,15 @@
                 </span>
               </th>
               <td class="num strong">{fmtWait(model.median_ms)}</td>
-              <td class="num">{fmtWait(model.p90_ms)}</td>
-              <td class="num wide-only">{fmtNumber(model.dictations)}</td>
             </tr>
           {/each}
         </tbody>
       </table>
-      <p class="key" aria-hidden="true"><i></i>Usual wait<i class="rest"></i>Nine in ten waits</p>
     </section>
   {/if}
 
-  <section class="ui-card pad" aria-labelledby="smooth-h">
-    <h2 class="ui-group-title" id="smooth-h">{speed.smooth === speed.measured ? (speed.measured === 1 ? 'It went through without a hitch' : `All ${fmtNumber(speed.measured)} went through without a hitch`) : `${fmtPercent(speed.smooth / speed.measured)} went through without a hitch`}</h2>
-    <p class="ui-group-desc">Out of {dictations(speed.measured)} with a saved log. A dictation that produced no text leaves none, so it is not counted.</p>
+  <section class="block" aria-labelledby="smooth-h">
+    <h2 id="smooth-h">{speed.smooth === speed.measured ? (speed.measured === 1 ? 'It went through without a hitch' : `All ${fmtNumber(speed.measured)} went through without a hitch`) : `${fmtPercent(speed.smooth / speed.measured)} went through without a hitch`}</h2>
     <dl class="figure-row">
       {#each problems as problem (problem.label)}
         <div><dt>{problem.label}</dt><dd class="ui-num">{fmtNumber(problem.count)}{#if problem.count > 0}<small>{fmtPercent(problem.count / speed.measured)}</small>{/if}</dd></div>
@@ -111,9 +103,6 @@
   .wait.on { opacity: 1; }
   .wait.on:not(.middle) { fill: var(--ink-soft); }
   line { stroke: var(--line-strong); shape-rendering: crispEdges; }
-  .key { display: flex; align-items: center; gap: 6px; margin: var(--s-2) 0 0; color: var(--ink-mute); font-size: var(--fs-caption); }
-  .key i { width: 8px; height: 8px; border-radius: 2px; background: var(--voice); }
-  .key i.rest { margin-left: 10px; background: var(--line-strong); }
   .model { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   th small { display: block; color: var(--ink-mute); font-size: var(--fs-small); font-weight: 400; }
 </style>

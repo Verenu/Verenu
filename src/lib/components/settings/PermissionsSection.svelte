@@ -13,22 +13,15 @@
 </script>
 
 <h2 class="settings-h">Permissions</h2>
-<p class="settings-lede">What Verenu needs from your system, and why.</p>
 {#if isAndroid}
   <p class="panel-note">
-    Review what Verenu can do on this device. Reinstalling or updating the app can
-    switch the Accessibility Service off, which hides the dictation pill.
+    An app update can switch the Accessibility Service off, which hides the dictation pill.
   </p>
 
   <div data-setting-target="permissions">
     <AndroidPermissions />
   </div>
 {:else}
-  <p class="panel-note">
-    Verenu needs these macOS permissions to capture your voice and type into other
-    apps. Anything not granted will stop dictation from working everywhere.
-  </p>
-
   <div data-setting-target="permissions">
     <MacPermissions variant="settings" {provider} />
   </div>

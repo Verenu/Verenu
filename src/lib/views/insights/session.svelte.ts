@@ -10,7 +10,8 @@ import type { InsightsPayload, InsightsRange } from './types';
 export const insightsSession = $state({
   range: 30 as InsightsRange,
   contextId: null as number | null,
-  tab: 'habits' as InsightsTab,
+  /** The open detail screen, or null for the overview. */
+  tab: null as InsightsTab | null,
   metric: 'words' as ChartMetric,
 });
 
@@ -51,7 +52,7 @@ export const rememberPricing = (snapshot: PricingSnapshot | null) => { pricing =
 export function resetInsightsSessionForTests(): void {
   results.clear();
   pricing = null;
-  Object.assign(insightsSession, { range: 30, contextId: null, tab: 'habits', metric: 'words' });
+  Object.assign(insightsSession, { range: 30, contextId: null, tab: null, metric: 'words' });
 }
 
 const TYPING_KEY = 'verenu:typing-wpm';

@@ -70,9 +70,9 @@ describe('settings search', () => {
     expect(searchSettings('notification test', visibleSections)).toEqual([]);
   });
 
-  it('routes microphone mute-button dictation to the shortcuts on General', () => {
+  it('routes microphone mute-button dictation to Microphone and sound', () => {
     expect(searchSettings('mute button dictation', visibleSections)[0]).toMatchObject({
-      section: 'general',
+      section: 'advanced',
       target: 'audio-mic-mute-button',
     });
   });
@@ -86,8 +86,8 @@ describe('settings search', () => {
       ['Microphone device', 'general-microphone'],
       ['Allow Verenu service checks', 'privacy-service-checks'],
       ['Share pseudonymous product analytics', 'privacy-analytics'],
-      ['App Mappings', 'text-contexts'],
-      ['Snippets', 'text-contexts'],
+      ['App Mappings', 'general-legacy'],
+      ['Snippets', 'general-legacy'],
     ] as const) {
       const [first] = searchSettings(query, visibleSections);
       expect(first?.target, query).toBe(target);

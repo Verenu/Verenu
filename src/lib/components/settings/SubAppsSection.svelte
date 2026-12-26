@@ -87,11 +87,9 @@
 <svelte:window onkeydown={handleRecordKeydown} />
 
 <h2 class="settings-h">Sub-apps</h2>
-<p class="settings-lede">A sub-app is one window inside an app, such as a Discord server or a code project. It can have its own context group.</p>
 
-<h3 class="settings-subhead first">Shortcut</h3>
 <div class="ui-card">
-  <Row label="Capture shortcut" description="Focus a window and press this to save it as a sub-app." target="sub-apps-shortcut">
+  <Row label="Capture shortcut" target="sub-apps-shortcut" class="capture-row">
     {#if !isDefault && !recording}<button type="button" class="btn-quiet btn-compact" onclick={() => void saveChord(DEFAULT_SUB_APP_CAPTURE_HOTKEY)}>Reset</button>{/if}
     <button
       type="button"
@@ -112,7 +110,7 @@
 <div class="ui-card">
   {#if subApps.length === 0}
     <EmptyState icon="browser" title="No sub-apps yet">
-      {#if unavailable}Choose a shortcut that works above.{:else}Focus a window and press <Keycaps {keys} />{/if}
+      {#if unavailable}Choose a shortcut that works above.{:else}A sub-app is one window inside an app, like a Discord server. Focus it and press <Keycaps {keys} />{/if}
     </EmptyState>
   {:else}
     <ul class="sub-app-list">
@@ -148,6 +146,9 @@
   .sub-app-name { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
   .sub-app-meta { overflow: hidden; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
   .sub-app-context { max-width: 180px; overflow: hidden; color: var(--ink-mute); font-size: var(--fs-small); text-overflow: ellipsis; white-space: nowrap; }
+  @container settings-panel (max-width: 440px) {
+    :global(.ui-row.capture-row) { align-items: flex-start; display: flex; flex-direction: column; gap: var(--s-2); }
+  }
   @container sub-app-list (max-width: 480px) {
     .sub-app-row { grid-template-columns: auto minmax(0, 1fr) auto; }
     .sub-app-context { grid-row: 2; grid-column: 2; }

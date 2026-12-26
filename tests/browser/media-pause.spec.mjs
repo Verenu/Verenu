@@ -40,7 +40,7 @@ test('one choice covers keeping, pausing, lowering and muting other sound', asyn
     await page.getByRole('button', { name: 'About Also pause music and videos' }).focus();
     await expect(page.getByRole('tooltip')).toContainText('MPRIS');
 
-    await option('Keep playing').click();
+    await option('Play').click();
     await expect.poll(saved).toEqual({ duck_target: 100, mute_audio: false, pauses: false });
     await expect(alsoPause).toHaveCount(0);
 

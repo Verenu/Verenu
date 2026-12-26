@@ -53,7 +53,6 @@
     <span class="mark" aria-hidden="true">{@render mark()}</span>
     <span class="name">{name}</span>
     <span class="cost">{cost}</span>
-    <span class="voice">{voice}</span>
     <span class="state">
       {#if badge}<span class="ui-badge" class:ui-badge--ok={badge.tone === 'ok'} class:ui-badge--warn={badge.tone === 'warn'} class:ui-badge--bad={badge.tone === 'bad'}>{badge.text}</span>{/if}
       {#if action && !open && !badge}<button type="button" class="btn-ghost btn-compact action" aria-label={`${action.label} ${name}`} onclick={() => { action.onclick(); keepFocus(); }}>{action.label}</button>{/if}
@@ -69,7 +68,7 @@
 <style>
   .service { position: relative; }
   .service + :global(.service)::before { content: ''; position: absolute; top: 0; left: var(--s-4); right: 0; height: 1px; background: var(--line-soft); }
-  .head { position: relative; display: grid; grid-template-columns: 36px minmax(0, 0.8fr) minmax(0, 1.25fr) minmax(0, 0.95fr) 116px 14px; align-items: center; column-gap: 12px; min-height: 56px; padding: 8px 14px; pointer-events: none; }
+  .head { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr) 116px 14px; align-items: center; column-gap: 12px; min-height: 56px; padding: 8px 14px; pointer-events: none; }
   .hit { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; pointer-events: auto; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   .hit:hover { background: var(--control-hover); }
   .hit:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; border-radius: var(--r-md); }
@@ -77,8 +76,7 @@
   .head > span { position: relative; min-width: 0; }
   .mark { display: grid; place-items: center; }
   .name { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
-  .cost, .voice { color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.4; }
-  .voice { color: var(--ink-mute); }
+  .cost { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.4; }
   .state { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
   .action { pointer-events: auto; }
   .chevron { display: grid; color: var(--ink-mute); }
@@ -88,10 +86,9 @@
     .head { grid-template-columns: 36px minmax(0, 1fr) auto 14px; row-gap: 1px; padding-block: 10px; }
     .name { grid-column: 2; }
     .cost { grid-column: 2; grid-row: 2; }
-    .voice { grid-column: 2; grid-row: 3; }
-    .mark { grid-row: 1 / span 3; align-self: start; }
-    .state { grid-column: 3; grid-row: 1 / span 3; flex-direction: column; align-items: flex-end; }
-    .chevron { grid-column: 4; grid-row: 1 / span 3; }
+    .mark { grid-row: 1 / span 2; align-self: start; }
+    .state { grid-column: 3; grid-row: 1 / span 2; flex-direction: column; align-items: flex-end; }
+    .chevron { grid-column: 4; grid-row: 1 / span 2; }
     .body { padding-left: var(--s-4); }
   }
 </style>

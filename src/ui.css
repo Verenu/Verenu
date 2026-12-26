@@ -242,7 +242,7 @@
   border: 1px solid var(--line);
   border-radius: var(--ui-dropdown-menu-radius);
   box-shadow: var(--shadow-popover);
-  max-height: var(--ui-dropdown-menu-max-height, 240px);
+  max-height: var(--ui-dropdown-menu-max-height, 320px);
   overflow-y: auto;
   position: absolute;
   right: 0;
@@ -631,14 +631,6 @@ button.ui-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -
   letter-spacing: -0.021em;
   line-height: 1.2;
   margin: 0 0 var(--settings-h-mb, 20px);
-}
-
-.settings-body .settings-lede {
-  color: var(--ink-mute);
-  font-size: var(--fs-body);
-  line-height: 1.5;
-  margin: -16px 0 20px;
-  max-width: 62ch;
 }
 
 .settings-body .settings-subhead {

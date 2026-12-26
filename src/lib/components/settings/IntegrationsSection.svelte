@@ -5,7 +5,6 @@
 </script>
 
 <h2 class="settings-h">Integrations</h2>
-<p class="settings-lede">Connect Verenu to the other tools you use.</p>
 
 <Group title="Tools">
   <T3Integration />
