@@ -345,6 +345,7 @@
 .m-list-group {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   background: var(--bg-elev);
   border: 1px solid var(--line);
   border-radius: var(--m-radius);
