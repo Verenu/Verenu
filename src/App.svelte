@@ -33,6 +33,7 @@
   import { startLocalLlmListeners } from './lib/localLlmStore.svelte';
   import { startDownloadManagerListeners } from './lib/downloadManager.svelte';
   import { refreshTranscriptionModel } from './lib/transcriptionModelStore.svelte';
+  import { startDictationFailureTracking } from './lib/dictationHealthStore.svelte';
   import { startProviderStatusChecks } from './lib/serviceStatus';
   import { crashFrames } from './lib/crashFrames';
   import { classifyIpcError, errorClass, fixLabelForKind, settingsSectionForKind, severityForKind, type ErrorKind } from './lib/errors';
@@ -301,6 +302,7 @@
   onMount(() => {
     const stopGithubRefresh = startGithubRefresh();
     const stopT3Refresh = startT3Refresh();
+    const stopFailureTracking = startDictationFailureTracking();
     let mounted = true;
     let cleanupFn: (() => void) | undefined;
     let stopNotificationClickListener: (() => void) | undefined;
@@ -626,6 +628,7 @@
     return () => {
       stopGithubRefresh();
       stopT3Refresh();
+      stopFailureTracking();
       mounted = false;
       window.removeEventListener('verenu:refresh-agent-appearance', refreshAgentAppearance);
       stopInsets();

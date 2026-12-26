@@ -110,7 +110,7 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings, closeSettings } = requi
     const historyRetentionButton = page.getByRole('button', { name: 'Transcription history retention' });
     await historyRetentionButton.click();
     await page.locator('.mic-item:has-text("Forever")').click();
-    const analyticsToggle = page.getByRole('switch', { name: 'Share pseudonymous product analytics' });
+    const analyticsToggle = page.getByRole('switch', { name: 'Share usage analytics' });
     const analyticsBefore = await analyticsToggle.getAttribute('aria-checked');
     await analyticsToggle.click();
     const analyticsAfter = await analyticsToggle.getAttribute('aria-checked');

@@ -1,10 +1,12 @@
 <script lang="ts">
   import { appStore } from '../../stores';
+  import { currentProblems } from '../../dictationHealthStore.svelte';
   import { icons } from '../../icons';
   import { isMac, isWindows } from '../../platform';
   import { MOTION_MS, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx } from '../../motion';
-  import { visibleSettingsSections, type SettingsSectionId } from '../../settingsSections';
+  import { settingsPage, visibleSettingsSections, type SettingsSectionId } from '../../settingsSections';
   import {
+    formerNameFor,
     requestSettingsSearchNavigation,
     searchSettings,
     type SettingsSearchEntry,
@@ -15,6 +17,10 @@
   const settingsGroups = $derived(
     visibleSettingsSections({ isMac, devMode: appStore.devModeEnabled, legacyMode: appStore.legacyFeaturesEnabled })
   );
+
+  const page = $derived(settingsPage(appStore.settingsSection));
+
+  const problem = $derived(currentProblems()[0]?.level ?? null);
 
   type RailEntry =
     | { kind: 'label'; key: string; label: string }
@@ -48,12 +54,12 @@
       resultsBySection.set(result.section, results);
     }
 
-    return settingsGroups.flatMap((group) =>
-      group.items.flatMap((item) => {
-        const results = resultsBySection.get(item.id);
-        return results?.length ? [{ section: item, results }] : [];
-      }),
-    );
+    // Sections follow their best match, so the likeliest setting is always at the top.
+    const items = settingsGroups.flatMap((group) => group.items);
+    return [...resultsBySection].flatMap(([id, results]) => {
+      const item = items.find((candidate) => candidate.id === id);
+      return item ? [{ section: item, results }] : [];
+    });
   });
 
   function searchResultReorder(
@@ -73,7 +79,7 @@
   }
 
   function goToSection(id: SettingsSectionId) {
-    if (id === appStore.settingsSection) return;
+    if (id === page) return;
     appStore.settingsAnimDir = directionFromOrder(
       appStore.settingsSection,
       id,
@@ -86,6 +92,27 @@
     goToSection(result.section);
     requestSettingsSearchNavigation(result);
     settingsQuery = '';
+  }
+
+  /** Enter opens the best match, and the arrow keys walk the list. */
+  function onSettingsSearchKeydown(event: KeyboardEvent) {
+    if (event.key === 'Enter' && settingsSearchGroups[0]) {
+      event.preventDefault();
+      openSettingsSearchResult(settingsSearchGroups[0].results[0]);
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      railEl?.querySelector<HTMLElement>('.settings-search-result')?.focus();
+    }
+  }
+
+  function onSearchResultKeydown(event: KeyboardEvent) {
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    if (!step || !railEl) return;
+    event.preventDefault();
+    const results = [...railEl.querySelectorAll<HTMLElement>('.settings-search-result')];
+    const next = results.indexOf(event.currentTarget as HTMLElement) + step;
+    if (next < 0) railEl.querySelector<HTMLElement>('.settings-search input')?.focus();
+    else results[Math.min(next, results.length - 1)]?.focus();
   }
 
   let railEl = $state<HTMLElement | null>(null);
@@ -120,7 +147,7 @@
   <div class="settings-rail-content" class:searching={Boolean(settingsQuery.trim())}>
     <div class="settings-search">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-      <input type="search" bind:value={settingsQuery} placeholder="Search settings..." aria-label="Search settings" />
+      <input type="search" bind:value={settingsQuery} placeholder="Search settings" aria-label="Search settings" onkeydown={onSettingsSearchKeydown} />
       {#if settingsQuery}
         <button
           type="button"
@@ -150,12 +177,13 @@
                 type="button"
                 class="settings-search-result"
                 onclick={() => openSettingsSearchResult(result)}
+                onkeydown={onSearchResultKeydown}
                 animate:searchResultReorder
                 in:fade={{ duration: motionMs(120) }}
                 out:fade={{ duration: motionMs(120) }}
               >
                 <span class="settings-search-result-title">{result.label}</span>
-                <span class="settings-search-result-hint">Open in {group.section.label}</span>
+                <span class="settings-search-result-hint">{formerNameFor(result, settingsQuery) ? `Was “${formerNameFor(result, settingsQuery)}”` : result.description}</span>
               </button>
             {/each}
           </div>
@@ -173,14 +201,14 @@
             <button
               type="button"
               class="settings-nav-item"
-              class:active={appStore.settingsSection === entry.id}
+              class:active={page === entry.id}
               data-debug-id={`settings.${entry.id}`}
               onclick={() => goToSection(entry.id)}
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={appStore.settingsSection === entry.id ? '2.2' : '1.6'} stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={page === entry.id ? '2.2' : '1.6'} stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
               <span>{entry.label}</span>
-              {#if entry.id === 'advanced' && import.meta.env.DEV}
-                <span class="legacy-label" aria-hidden="true">Microphone</span>
+              {#if entry.id === 'models' && problem}
+                <span class="ui-dot rail-dot" class:ui-dot--bad={problem === 'blocked'} class:ui-dot--warn={problem === 'warning'} role="img" aria-label={problem === 'blocked' ? 'Dictation is not working' : 'Needs a look'}></span>
               {/if}
             </button>
           {/if}
@@ -416,6 +444,8 @@
     outline-offset: -2px;
   }
 
+  .rail-dot { margin-left: auto; margin-right: 6px; }
+
   .settings-nav-item.active {
     color: var(--ink);
     font-weight: 500;
@@ -430,17 +460,6 @@
     padding: 6px 10px 3px;
   }
 
-  .legacy-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
 
   @media (max-width: 720px) {
     .settings-rail { padding-inline: 7px; }

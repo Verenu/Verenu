@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SETTINGS_SEARCH_ENTRIES, searchSettings } from './settingsSearch.svelte';
+import { SETTINGS_SEARCH_ENTRIES, formerNameFor, searchSettings } from './settingsSearch.svelte';
 import { SETTINGS_SECTION_ORDER } from './settingsSections';
 
 const platform = vi.hoisted(() => ({ android: false }));
 vi.mock('./platform', async (importOriginal) => ({
   ...await importOriginal<typeof import('./platform')>(),
   get isAndroid() { return platform.android; },
+  isLinux: true,
 }));
 beforeEach(() => { platform.android = false; });
 
@@ -13,7 +14,8 @@ const visibleSections = ['general', 'text', 'keys', 'models', 'privacy', 'advanc
 
 describe('settings search', () => {
   it('keeps the offline pill setting out of desktop search', () => {
-    expect(searchSettings('hide pill', visibleSections)).toEqual([]);
+    const targets = searchSettings('hide pill', visibleSections).map((result) => result.target);
+    expect(targets).not.toContain('general-hide-pill-offline');
   });
 
   it('finds the offline pill setting on Android', () => {
@@ -68,11 +70,37 @@ describe('settings search', () => {
     expect(searchSettings('notification test', visibleSections)).toEqual([]);
   });
 
-  it('routes microphone mute-button dictation to audio settings', () => {
+  it('routes microphone mute-button dictation to the shortcuts on General', () => {
     expect(searchSettings('mute button dictation', visibleSections)[0]).toMatchObject({
-      section: 'advanced',
+      section: 'general',
       target: 'audio-mic-mute-button',
     });
+  });
+
+  it('finds renamed settings by the name they used to have', () => {
+    for (const [query, target] of [
+      ['Mute PC audio', 'audio-system-mute'],
+      ['Volume of audio while dictating', 'audio-system-mute'],
+      ['Pause media while dictating', 'audio-pause-media'],
+      ['Start on boot', 'general-startup'],
+      ['Microphone device', 'general-microphone'],
+      ['Allow Verenu service checks', 'privacy-service-checks'],
+      ['Share pseudonymous product analytics', 'privacy-analytics'],
+      ['App Mappings', 'text-contexts'],
+      ['Snippets', 'text-contexts'],
+    ] as const) {
+      const [first] = searchSettings(query, visibleSections);
+      expect(first?.target, query).toBe(target);
+      if (query !== 'Snippets') expect(formerNameFor(first, query), query).toBe(query);
+    }
+  });
+
+  it('answers a plain sentence with the closest settings', () => {
+    const targets = (query: string) => searchSettings(query, visibleSections).slice(0, 3).map((entry) => entry.target);
+    expect(targets('stop it muting my music')).toContain('audio-system-mute');
+    expect(targets('stop it muting my music')).toContain('audio-pause-media');
+    expect(targets('how do i change my shortcut')).toContain('general-hotkey');
+    expect(searchSettings('zzzz qqqq', visibleSections)).toEqual([]);
   });
 
   it('finds synchronous muting by its name and routes it to sync', () => {
@@ -101,7 +129,7 @@ describe('settings search', () => {
 });
 
 const sources = Object.values(
-  import.meta.glob('./components/**/*.svelte', { query: '?raw', import: 'default', eager: true }),
+  import.meta.glob(['./components/**/*.svelte', './legal/*.svelte'], { query: '?raw', import: 'default', eager: true }),
 ).join('\n');
 
 describe('settings search targets', () => {
@@ -118,7 +146,7 @@ describe('settings search targets', () => {
     const missing = entries.filter((entry) => {
       if (entry.target.startsWith('api-key-')) return !sources.includes('api-key-${');
       // A row component can receive the target as a prop instead of rendering the attribute itself.
-      return !sources.includes(`data-setting-target="${entry.target}"`) && !sources.includes(`target="${entry.target}"`);
+      return !sources.includes(`data-setting-target="${entry.target}"`) && !sources.includes(`target="${entry.target}"`) && !sources.includes(`target: '${entry.target}'`);
     });
     expect(missing.map((entry) => `${entry.id} -> ${entry.target}`)).toEqual([]);
   });
