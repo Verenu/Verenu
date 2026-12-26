@@ -19,22 +19,23 @@ export const CUSTOM_THEME_FIELDS: { id: CustomThemeField; label: string; optiona
   { id: 'surface', label: 'Surface', optional: true },
 ];
 
-export const CUSTOM_THEME_PRESETS: { label: string; theme: CustomTheme }[] = [
-  { label: 'Catppuccin Mocha', theme: { background: '#1E1E2E', foreground: '#CDD6F4', sidebar: '#181825', surface: '#313244' } },
-  { label: 'Tokyo Night', theme: { background: '#1A1B26', foreground: '#C0CAF5', sidebar: '#16161E', surface: '#24283B' } },
-  { label: 'Nord', theme: { background: '#2E3440', foreground: '#D8DEE9', sidebar: '#272C36', surface: '#3B4252' } },
-  { label: 'Gruvbox Dark', theme: { background: '#282828', foreground: '#EBDBB2', sidebar: '#1D2021', surface: '#3C3836' } },
-  { label: 'Catppuccin Latte', theme: { background: '#EFF1F5', foreground: '#4C4F69', sidebar: '#E6E9EF', surface: '#FFFFFF' } },
-  { label: 'Solarized Light', theme: { background: '#FDF6E3', foreground: '#586E75', sidebar: '#EEE8D5', surface: '#FFFBF0' } },
-  { label: 'Dracula', theme: { background: '#282A36', foreground: '#F8F8F2', sidebar: '#21222C', surface: '#343746' } },
-  { label: 'Rosé Pine', theme: { background: '#191724', foreground: '#E0DEF4', sidebar: '#16141F', surface: '#1F1D2E' } },
-  { label: 'Everforest', theme: { background: '#2D353B', foreground: '#D3C6AA', sidebar: '#272E33', surface: '#343F44' } },
-  { label: 'Kanagawa', theme: { background: '#1F1F28', foreground: '#DCD7BA', sidebar: '#16161D', surface: '#2A2A37' } },
-  { label: 'Rosé Pine Dawn', theme: { background: '#FAF4ED', foreground: '#575279', sidebar: '#F2E9E1', surface: '#FFFAF3' } },
-  { label: 'One Dark', theme: { background: '#282C34', foreground: '#ABB2BF', sidebar: '#21252B', surface: '#2C313A' } },
-  { label: 'Gruvbox Light', theme: { background: '#FBF1C7', foreground: '#3C3836', sidebar: '#F2E5BC', surface: '#FFF8DA' } },
-  { label: 'GitHub Light', theme: { background: '#FFFFFF', foreground: '#1F2328', sidebar: '#F6F8FA', surface: '#FFFFFF' } },
-  { label: 'Paper', theme: { background: '#F6F5F1', foreground: '#2B2A27', sidebar: '#EFEDE7', surface: '#FFFFFF' } },
+/** `voice` is the palette's own hue for live and measured things. See docs/colors.md. */
+export const CUSTOM_THEME_PRESETS: { label: string; voice: string; theme: CustomTheme }[] = [
+  { label: 'Catppuccin Mocha', voice: '#89B4FA', theme: { background: '#1E1E2E', foreground: '#CDD6F4', sidebar: '#181825', surface: '#313244' } },
+  { label: 'Tokyo Night', voice: '#7AA2F7', theme: { background: '#1A1B26', foreground: '#C0CAF5', sidebar: '#16161E', surface: '#24283B' } },
+  { label: 'Nord', voice: '#88C0D0', theme: { background: '#2E3440', foreground: '#D8DEE9', sidebar: '#272C36', surface: '#3B4252' } },
+  { label: 'Gruvbox Dark', voice: '#83A598', theme: { background: '#282828', foreground: '#EBDBB2', sidebar: '#1D2021', surface: '#3C3836' } },
+  { label: 'Catppuccin Latte', voice: '#1E66F5', theme: { background: '#EFF1F5', foreground: '#4C4F69', sidebar: '#E6E9EF', surface: '#FFFFFF' } },
+  { label: 'Solarized Light', voice: '#268BD2', theme: { background: '#FDF6E3', foreground: '#586E75', sidebar: '#EEE8D5', surface: '#FFFBF0' } },
+  { label: 'Dracula', voice: '#BD93F9', theme: { background: '#282A36', foreground: '#F8F8F2', sidebar: '#21222C', surface: '#343746' } },
+  { label: 'Rosé Pine', voice: '#C4A7E7', theme: { background: '#191724', foreground: '#E0DEF4', sidebar: '#16141F', surface: '#1F1D2E' } },
+  { label: 'Everforest', voice: '#7FBBB3', theme: { background: '#2D353B', foreground: '#D3C6AA', sidebar: '#272E33', surface: '#343F44' } },
+  { label: 'Kanagawa', voice: '#7E9CD8', theme: { background: '#1F1F28', foreground: '#DCD7BA', sidebar: '#16161D', surface: '#2A2A37' } },
+  { label: 'Rosé Pine Dawn', voice: '#907AA9', theme: { background: '#FAF4ED', foreground: '#575279', sidebar: '#F2E9E1', surface: '#FFFAF3' } },
+  { label: 'One Dark', voice: '#61AFEF', theme: { background: '#282C34', foreground: '#ABB2BF', sidebar: '#21252B', surface: '#2C313A' } },
+  { label: 'Gruvbox Light', voice: '#076678', theme: { background: '#FBF1C7', foreground: '#3C3836', sidebar: '#F2E5BC', surface: '#FFF8DA' } },
+  { label: 'GitHub Light', voice: '#0969DA', theme: { background: '#FFFFFF', foreground: '#1F2328', sidebar: '#F6F8FA', surface: '#FFFFFF' } },
+  { label: 'Paper', voice: '#3A62D8', theme: { background: '#F6F5F1', foreground: '#2B2A27', sidebar: '#EFEDE7', surface: '#FFFFFF' } },
 ];
 
 export function normalizeCustomTheme(value: unknown): CustomTheme | null {
@@ -85,6 +86,9 @@ export function customPalette(custom: CustomTheme | null): OmarchyTheme | null {
   };
   if (theme.sidebar) colors.dark_background = theme.sidebar.toLowerCase();
   if (theme.surface) colors.lighter_background = theme.surface.toLowerCase();
+  // Matched by background, so a customized copy of a built-in theme keeps its hue.
+  const voice = CUSTOM_THEME_PRESETS.find((preset) => preset.theme.background === theme.background)?.voice;
+  if (voice) colors.voice = voice.toLowerCase();
   return { name: 'custom', mode: isDarkColor(theme.background) ? 'dark' : 'light', colors, customText: true };
 }
 
