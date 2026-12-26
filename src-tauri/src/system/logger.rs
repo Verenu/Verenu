@@ -409,7 +409,7 @@ impl Log for SessionLogger {
             &redacted,
             origin,
         );
-        if record.level() == log::Level::Error {
+        if structured.is_some() && record.level() == log::Level::Error {
             let _ = crate::system::diagnostics::record_failure(
                 crate::system::diagnostics::FailureInput {
                     origin,
@@ -464,7 +464,8 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    static LOGGER_TEST_LOCK: Mutex<()> = Mutex::new(());
+    // Diagnostics tests also switch verbose logging on.
+    use crate::system::diagnostics::TEST_LOCK as LOGGER_TEST_LOCK;
 
     fn reset_buffer() {
         let _ = LOG_BUFFER.set(Mutex::new(VecDeque::new()));

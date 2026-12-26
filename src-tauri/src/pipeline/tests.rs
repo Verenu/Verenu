@@ -2416,7 +2416,7 @@ async fn pipeline_fixture_keeps_dictated_text_out_of_diagnostics() {
     use crate::agent_diagnostics::tests::{assert_no_canary, every_answer, CANARY};
     let _guard = harness_test_lock().lock().expect("harness lock");
     let _diagnostics = crate::system::diagnostics::TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    crate::system::diagnostics::reset_for_test();
+    let _logs = crate::system::diagnostics::reset_for_test();
     crate::system::logger::register_for_test();
     let was_verbose = crate::system::logger::is_verbose();
     crate::system::logger::set_verbose(true);

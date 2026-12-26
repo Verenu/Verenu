@@ -562,6 +562,10 @@ pub fn should_sample_resources() -> bool {
 }
 
 pub fn record_log(level: &str, subsystem: &str, message: &str, origin: Origin) -> Option<StructuredLogEntry> {
+    #[cfg(test)]
+    if !LOGS_REACH_STORE.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
     Some(record_log_with_fields(
         parse_log_level(level),
         subsystem,
@@ -1695,9 +1699,28 @@ fn elapsed_ms(duration: Duration) -> u64 {
 #[cfg(test)]
 pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
+/// The logger is shared by all tests, so its lines stay out of the store
+/// unless the test holding `TEST_LOCK` wants them.
 #[cfg(test)]
-pub(crate) fn reset_for_test() {
+static LOGS_REACH_STORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) struct LogsReachStore;
+
+#[cfg(test)]
+impl Drop for LogsReachStore {
+    fn drop(&mut self) {
+        LOGS_REACH_STORE.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Empties the store and records log lines until the result is dropped. Needs `TEST_LOCK`.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn reset_for_test() -> LogsReachStore {
     with_store(|state| *state = DiagnosticsStore::new(DiagnosticsConfig::default()));
+    LOGS_REACH_STORE.store(true, std::sync::atomic::Ordering::SeqCst);
+    LogsReachStore
 }
 
 #[cfg(test)]

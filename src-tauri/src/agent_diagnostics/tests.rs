@@ -3,7 +3,8 @@ use crate::system::diagnostics::{self, FailureInput};
 use crate::system::dictation_records::{Failure, ProviderProblem, StageTiming};
 
 /// Invented words, with a quote inside so a redactor that stops at `"` would leak it.
-pub(crate) const CANARY: &str = "velvet \"otter\" parade 4821 at zebra";
+/// The number is long, because a timestamp can contain a short one.
+pub(crate) const CANARY: &str = "velvet \"otter\" parade 48213957 at zebra";
 
 /// Everything the `diagnostics` permission can read, as one string.
 pub(crate) fn every_answer(database: &db::Db) -> String {
@@ -23,8 +24,11 @@ pub(crate) fn every_answer(database: &db::Db) -> String {
 
 pub(crate) fn assert_no_canary(answer: &str) {
     let answer = answer.to_lowercase();
-    for word in ["velvet", "otter", "parade", "4821", "zebra"] {
-        assert!(!answer.contains(word), "dictated word `{word}` reached a diagnostics answer");
+    for word in ["velvet", "otter", "parade", "48213957", "zebra"] {
+        if let Some(at) = answer.find(word) {
+            let around: String = answer.chars().skip(answer[..at].chars().count().saturating_sub(40)).take(90).collect();
+            panic!("dictated word `{word}` reached a diagnostics answer: {around}");
+        }
     }
 }
 
@@ -32,7 +36,7 @@ pub(crate) fn assert_no_canary(answer: &str) {
 #[allow(clippy::await_holding_lock)]
 async fn logs_and_failures_never_carry_dictated_text() {
     let _guard = diagnostics::TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    diagnostics::reset_for_test();
+    let _logs = diagnostics::reset_for_test();
     crate::system::logger::register_for_test();
     let was_verbose = crate::system::logger::is_verbose();
     crate::system::logger::set_verbose(true);
