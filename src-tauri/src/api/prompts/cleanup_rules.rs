@@ -173,7 +173,11 @@ pub fn cleanup_max_output_tokens(intensity: &str, input_text: &str) -> u32 {
     }
 }
 
+/// Sized from bytes, because words undercount tokens and Chinese and Japanese
+/// have no spaces. Half the longer transcript's bytes is about twice the tokens
+/// English needs, and 1.5 per Chinese or Japanese character. The cap covers a
+/// 15 minute English recording and still stops runaway replies.
 pub fn fusion_max_output_tokens(primary: &str, alternate: &str) -> u32 {
-    let input_words = (count_words(primary) + count_words(alternate)) as u32;
-    (input_words / 2 + 32).clamp(64, 512)
+    let longest = primary.len().max(alternate.len());
+    (longest / 2 + 32).clamp(64, 4096) as u32
 }

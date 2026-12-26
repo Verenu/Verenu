@@ -29,10 +29,42 @@ mod notice_tests {
     }
 }
 
-fn cleanup_soft_timeout_error(provider: &str, model: &str) -> anyhow::Error {
+fn cleanup_soft_timeout_error(provider: &str, model: &str, timeout_secs: u64) -> anyhow::Error {
     anyhow::anyhow!(
-        "CLEANUP_SOFT_TIMEOUT provider={provider} model={model} timeout_secs={CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS}"
+        "CLEANUP_SOFT_TIMEOUT provider={provider} model={model} timeout_secs={timeout_secs}"
     )
+}
+
+/// Seconds per attempt, and attempts per cloud model. A long merge of two
+/// transcripts cannot be written in the usual 3 seconds, and repeating it would
+/// time out again, so it gets one longer attempt instead of two short ones.
+fn cloud_attempt_budget(intensity: &str, primary: &str, alternate: Option<&str>) -> (u64, u8) {
+    let extra_secs = match alternate {
+        Some(alternate) if intensity == "none" => {
+            u64::from(prompts::fusion_max_output_tokens(primary, alternate) / 512)
+        }
+        _ => 0,
+    };
+    let attempts = if extra_secs > 0 { 1 } else { CLEANUP_FAST_ATTEMPTS };
+    (CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS + extra_secs, attempts)
+}
+
+#[cfg(test)]
+mod attempt_budget_tests {
+    use super::cloud_attempt_budget;
+
+    #[test]
+    fn only_long_merges_trade_the_retry_for_a_longer_attempt() {
+        let words = |count: usize| "dictated ".repeat(count);
+        let budget = |intensity, count| {
+            cloud_attempt_budget(intensity, &words(count), Some(words(count).as_str()))
+        };
+        assert_eq!(budget("none", 100), (3, 2));
+        assert_eq!(budget("none", 400), (6, 1));
+        assert_eq!(budget("none", 5000), (11, 1));
+        assert_eq!(budget("medium", 1000), (3, 2));
+        assert_eq!(cloud_attempt_budget("none", &words(1000), None), (3, 2));
+    }
 }
 
 fn is_cleanup_soft_timeout(error: &anyhow::Error) -> bool {
@@ -251,6 +283,8 @@ async fn run_cleanup_provider_chain(
     let mut last_cleanup_err: Option<anyhow::Error> = None;
     let mut saw_soft_timeout = false;
     let mut offline = crate::system::connectivity::recently_confirmed_offline();
+    let (cloud_timeout_secs, cloud_attempts) =
+        cloud_attempt_budget(&cfg.cleanup_intensity, expanded, alternate_transcript);
     for (provider_index, (provider_id, model)) in runtime_model_chain(app, cfg, "cleanup")
         .into_iter()
         .enumerate()
@@ -287,7 +321,7 @@ async fn run_cleanup_provider_chain(
         let attempts = if is_local || is_apple {
             1
         } else {
-            CLEANUP_FAST_ATTEMPTS
+            cloud_attempts
         };
         for attempt in 1..=attempts {
             if attempt > 1 {
@@ -320,7 +354,7 @@ async fn run_cleanup_provider_chain(
                     std::time::Duration::from_secs(if is_apple {
                         crate::api::apple_intelligence::TIMEOUT_SECS + 1
                     } else {
-                        CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS
+                        cloud_timeout_secs
                     }),
                     crate::api::usage::scope(telemetry.map(|t| t.usage_collector()), "cleanup", &provider_id, &model, cleanup::cleanup_with_alternate_and_evidence(
                         expanded,
@@ -340,7 +374,7 @@ async fn run_cleanup_provider_chain(
                 .await
                 {
                     Ok(result) => result,
-                    Err(_) => Err(cleanup_soft_timeout_error(&provider_id, &model)),
+                    Err(_) => Err(cleanup_soft_timeout_error(&provider_id, &model, cloud_timeout_secs)),
                 }
             };
             crate::model_performance::record(

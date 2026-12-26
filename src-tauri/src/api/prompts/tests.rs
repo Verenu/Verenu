@@ -430,6 +430,14 @@ fn strong_cleanup_budget_accounts_for_long_technical_text() {
 }
 
 #[test]
+fn fusion_budget_follows_the_longer_transcript_up_to_a_cap() {
+    let long = "word ".repeat(400);
+    assert_eq!(fusion_max_output_tokens(&long, "word"), 1032);
+    assert_eq!(fusion_max_output_tokens("word", &long), 1032);
+    assert_eq!(fusion_max_output_tokens(&long.repeat(50), &long), 4096);
+}
+
+#[test]
 fn gemini_25_flash_lite_has_an_actual_zero_thinking_budget() {
     assert!(gemini_generation_reasoning_supported(
         "gemini-2.5-flash-lite"
