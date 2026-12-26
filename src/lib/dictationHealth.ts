@@ -63,7 +63,7 @@ function failureProblem(failure: DictationFailure, speech: ProviderId | null): D
     case 'auth-401':
       return {
         ...base,
-        title: `${name} did not accept your key`,
+        title: `${name} did not accept your API key`,
         detail: 'Your last dictation failed. The key may be mistyped, deleted or expired. A new one fixes it.',
         fix: provider ? { kind: 'connect', provider, label: 'Replace the key' } : null,
       };
@@ -105,8 +105,10 @@ export function dictationProblems(
       const name = providerDisplayLabel(mainProvider);
       problems.push({
         level, provider: mainProvider,
-        title: `${name} needs a key`,
-        detail: `${name} turns your speech into text, but Verenu cannot use it until you connect your account.${covered}`,
+        title: `${name} is not connected`,
+        detail: running
+          ? `${name} should turn your speech into text, but it has no account to use.${covered}`
+          : `${name} turns your speech into text. Dictation starts working when you connect an account.`,
         fix: { kind: 'connect', provider: mainProvider, label: `Connect ${name}` },
       });
     } else if (mainProvider === 'local') {
@@ -165,7 +167,7 @@ export function dictationProblems(
       if (!problems.some(problem => problem.fix?.kind === 'connect' && problem.provider === provider)) {
         problems.push({
           level: 'warning', provider,
-          title: first?.needsKey && provider ? `Cleanup needs a key for ${providerDisplayLabel(provider)}` : 'Cleanup is not ready',
+          title: first?.needsKey && provider ? `${providerDisplayLabel(provider)} is not connected, so cleanup is off` : 'Cleanup is not ready',
           detail: 'Dictation works, but your words are typed exactly as you said them.',
           fix: first?.needsKey && provider
             ? { kind: 'connect', provider, label: `Connect ${providerDisplayLabel(provider)}` }

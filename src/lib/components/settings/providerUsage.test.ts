@@ -68,6 +68,11 @@ describe('providerUse', () => {
     expect(providerUse('custom:12345678-1234-1234-8234-1234567890ab', quality).cleanup).toBe('main');
   });
 
+  it('counts on-device models as running in an automatic mode when there is nothing in the cloud', () => {
+    const local = { transcription_default_model: 'local/parakeet-v3', cleanup_default_model: 'local/qwen2.5-1.5b-instruct', model_selection_mode: 'fastest' };
+    expect(providerUse('local', local)).toEqual({ transcription: 'main', cleanup: 'main' });
+  });
+
   it('keeps cloud cleanup as a backup behind a selected Apple Intelligence model in every mode', () => {
     const apple = { ...settings, cleanup_default_model: 'apple-intelligence/system', cleanup_fallback_models: ['openai/gpt-5-mini', 'groq/qwen/qwen3.8-27b'] };
     for (const model_selection_mode of ['manual', 'fastest', 'balanced', 'quality']) {

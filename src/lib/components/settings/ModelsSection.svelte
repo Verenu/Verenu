@@ -900,7 +900,7 @@
   function badgeFor(service: Pick<Service, 'id' | 'connected' | 'custom'>): Badge | null {
     const use = useOf(service.id);
     const problem = problems.find(entry => entry.provider === service.id);
-    if (usageLevel(use) !== 'idle' && !service.connected) return { tone: 'bad', text: 'Needs a key' };
+    if (usageLevel(use) !== 'idle' && !service.connected) return { tone: 'bad', text: 'Not connected' };
     if (problem?.fix?.kind === 'connect') return { tone: 'bad', text: 'Key not accepted' };
     if (problem && service.id !== 'local') return { tone: 'warn', text: 'Having problems' };
     if (use.transcription === 'main' && (use.cleanup === 'main' || !cleanupEnabled)) return { tone: 'ok', text: 'In use' };

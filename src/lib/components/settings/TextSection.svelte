@@ -353,7 +353,7 @@
 <h3 class="settings-subhead first">What gets typed</h3>
 <div class="setting-row" data-setting-target="text-cleanup">
   <div><div class="label">Cleanup</div><div class="desc">Removes filler words and fixes punctuation before your text is typed.</div>
-    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Choose how much in Style</button><button type="button" class="ui-link" onclick={openModels}>Choose the model</button><button type="button" class="ui-link" onclick={editInstructions}>Edit its instructions</button></div>
+    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Choose how much</button><button type="button" class="ui-link" onclick={openModels}>Choose the model</button><button type="button" class="ui-link" onclick={editInstructions}>Edit its instructions</button></div>
     {#if promptError}<div class="desc" role="alert">{promptError}</div>{/if}</div>
   <Toggle checked={appStore.cleanupEnabled} onchange={handleCleanup} label="Cleanup" bind:error={cleanupError} />
 </div>

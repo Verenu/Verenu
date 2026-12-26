@@ -1415,6 +1415,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     }
     case 'download_local_llm_model': {
       const modelId = String(args?.modelId ?? '');
+      // The backend installs its engine along with the first cleanup model.
+      if (!readDevLocalLlmRuntimeState().installed) writeDevLocalLlmRuntimeState({ installed: true, is_downloading: false });
       const state = readDevLocalLlmModelsState();
       const loadState = readDevLocalLlmState();
       writeDevLocalLlmState({

@@ -46,6 +46,17 @@
     list?.children[index]?.querySelector<HTMLElement>('.cancel')?.focus({ preventScroll: true });
   }
 
+  // When a download ends, its Cancel button goes away. Keep the keyboard on the size it was for.
+  let lastPending: string | null = null;
+  $effect(() => {
+    const ended = lastPending && !pendingId ? presets.findIndex(preset => preset.id === lastPending) : -1;
+    lastPending = pendingId;
+    if (ended < 0) return;
+    void tick().then(() => {
+      if (!document.activeElement || document.activeElement === document.body) (list?.children[ended] as HTMLElement | undefined)?.focus({ preventScroll: true });
+    });
+  });
+
   const BLURB: Record<string, string> = {
     fastest: 'Quick, and light on memory. Good for most computers.',
     balanced: 'Tidier wording and punctuation. A little slower.',
@@ -82,7 +93,7 @@
     {@const active = preset.id === activeId}
     {@const missing = missingMb(preset)}
     {@const error = failure(preset)}
-    <li class="size">
+    <li class="size" tabindex="-1">
       <div class="size-text">
         <span class="size-name">{preset.name}</span>
         <span class="size-desc">{blurb(preset)}</span>
@@ -136,6 +147,7 @@
 <style>
   .sizes { list-style: none; margin: 0; padding: 0; }
   .size { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px var(--s-4); padding: 12px 0; }
+  .size:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
   .size + .size { border-top: 1px solid var(--line-soft); }
   .size:last-child { padding-bottom: 0; }
   .size-text { display: grid; gap: 1px; min-width: 0; }

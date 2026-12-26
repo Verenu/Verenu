@@ -22,7 +22,7 @@ describe('dictation problems', () => {
   it('says once that a service needs a key when it does both steps', () => {
     const problems = dictationProblems({ ...groq, keys: {} });
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatchObject({ level: 'blocked', title: 'Groq needs a key', fix: { kind: 'connect', provider: 'groq' } });
+    expect(problems[0]).toMatchObject({ level: 'blocked', title: 'Groq is not connected', fix: { kind: 'connect', provider: 'groq' } });
   });
 
   it('is only a warning when a backup covers for the missing key', () => {
@@ -35,7 +35,7 @@ describe('dictation problems', () => {
     const failure = failureFromError(REJECTED);
     expect(failure).toMatchObject({ kind: 'auth-401', provider: 'groq' });
     expect(dictationProblems(groq, { failure })[0]).toMatchObject({
-      level: 'blocked', title: 'Groq did not accept your key', fix: { kind: 'connect', provider: 'groq', label: 'Replace the key' },
+      level: 'blocked', title: 'Groq did not accept your API key', fix: { kind: 'connect', provider: 'groq', label: 'Replace the key' },
     });
   });
 

@@ -56,7 +56,8 @@ function taskUse(target: string, task: 'transcription' | 'cleanup', settings: Us
   const fallbacks = (task === 'transcription' ? settings.transcription_fallback_models : settings.cleanup_fallback_models) ?? [];
   const chain = [main, ...fallbacks.map(provider).filter((id): id is string => id !== null)];
   // A selected Apple Intelligence cleanup model stays first in every mode, so nothing after it is reordered ahead.
-  const savedOrder = (settings.model_selection_mode ?? 'manual') === 'manual' || (task === 'cleanup' && main === 'apple-intelligence');
+  // With nothing in the cloud there is nothing to reorder either.
+  const savedOrder = (settings.model_selection_mode ?? 'manual') === 'manual' || (task === 'cleanup' && main === 'apple-intelligence') || chain.every(onDevice);
   // Automatic modes try cloud models before on-device ones; otherwise the chain runs in the saved order.
   const ordered = savedOrder ? chain : chain.filter((id) => !onDevice(id));
   const position = ordered.indexOf(target);
