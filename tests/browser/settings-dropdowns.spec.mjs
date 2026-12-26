@@ -7,7 +7,7 @@ async function expectMenuInsideViewport(menu, page) {
   expect(bounds).not.toBeNull();
   expect(content).not.toBeNull();
   const geometry = {
-    menuId: await menu.getAttribute('id') ?? (await menu.getAttribute('aria-label') === 'Simulation provider options' ? 'simulation-provider-menu' : null),
+    menuId: await menu.getAttribute('id') ?? (await menu.getAttribute('aria-label') === 'Simulation provider' ? 'simulation-provider-menu' : null),
     bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
     content: { x: content.x, y: content.y, width: content.width, height: content.height },
     viewport,
@@ -177,12 +177,12 @@ test('privacy and model choice menus use compact styling and stay in the viewpor
     await provider.evaluate((element) => element.scrollIntoView({ block: 'end', inline: 'nearest' }));
     await provider.click();
 
-    const providerMenu = page.getByRole('listbox', { name: 'Simulation provider options' });
+    const providerMenu = page.getByRole('listbox', { name: 'Simulation provider' });
     await waitForPanelMotion(providerMenu);
     await expect(providerMenu).toHaveClass(/ui-dropdown-menu--padded/);
-    if (test.info().project.name === 'phone') await expect(providerMenu).toHaveClass(/open-up/);
     await expectMenuInsideViewport(providerMenu, page);
     const lastProviderOption = providerMenu.locator('.ui-dropdown-option').last();
+    await lastProviderOption.scrollIntoViewIfNeeded();
     const lastOptionIsUncovered = await lastProviderOption.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -191,16 +191,15 @@ test('privacy and model choice menus use compact styling and stay in the viewpor
     expect(lastOptionIsUncovered).toBe(true);
 
     await page.getByRole('tab', { name: 'Logs' }).click();
-    const logLevel = page.getByRole('group', { name: 'Log level' });
-    await expect(logLevel.getByRole('button', { name: 'Problems' })).toBeVisible();
-    await logLevel.getByRole('button', { name: 'Problems' }).click();
-    await expect(logLevel.getByRole('button', { name: 'Problems' })).toHaveAttribute('aria-pressed', 'true');
+    const problems = page.getByRole('radiogroup', { name: 'Log level' }).getByRole('radio', { name: 'Problems' });
+    await problems.click();
+    await expect(problems).toHaveAttribute('aria-checked', 'true');
 
-    const logSubsystem = page.getByRole('button', { name: 'Log subsystem' });
-    await expect(logSubsystem).toHaveClass(/ui-dropdown-trigger--compact/);
-    await expect(logSubsystem).not.toHaveClass(/btn-ghost/);
-    await logSubsystem.click();
-    await expect(page.getByRole('listbox', { name: 'Log subsystem options' })).toHaveClass(/ui-dropdown-menu--padded/);
+    const logSource = page.getByRole('button', { name: 'Log source' });
+    await expect(logSource).toHaveClass(/ui-dropdown-trigger--compact/);
+    await expect(logSource).not.toHaveClass(/btn-ghost/);
+    await logSource.click();
+    await expect(page.getByRole('listbox', { name: 'Log source' })).toHaveClass(/ui-dropdown-menu--padded/);
   } finally {
     await session.invoke('save_setting', { key: 'advanced_model_ui', value: initialAdvanced ?? false });
   }

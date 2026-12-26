@@ -1213,6 +1213,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
           dropped_traces: 0, dropped_spans: 0, dropped_resource_samples: 0,
           collector_samples: 0, collector_duration_us_total: 0,
         },
+        ...devPreview<object>('diagnostics'),
       } as T;
     }
     case 'get_dictation_archive_status':

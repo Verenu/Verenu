@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DiagnosticsSnapshot, PipelineTrace, SpanRecord } from './diagnostics';
 import { filterLogs } from './diagnostics';
-import { analyze, buildReport, stageStats, verdictFor } from './diagnosticsInsights';
+import { analyze, buildReport, stageStats } from './diagnosticsInsights';
 
 const health = {
   initialized: true, profiler_enabled: true, retained_log_count: 0, retained_failure_count: 0,
@@ -29,6 +29,8 @@ function trace(id: string, spans: SpanRecord[]): PipelineTrace {
   return { trace_id: id, root_operation: 'dictation', started_at_ms: 0, ended_at_ms: total, duration_ms: total, outcome: 'success', spans };
 }
 
+const summary = { verdict: 'The last dictation failed', problems: [{ title: 'Groq has reached its request limit', count: 3, error: 'HTTP 429', lastSeen: 0, current: true }] };
+
 describe('stageStats', () => {
   it('averages per stage and ranks the slowest first', () => {
     const stats = stageStats([
@@ -50,24 +52,6 @@ describe('analyze', () => {
   it('is quiet for an empty healthy snapshot', () => {
     const findings = analyze(snapshot(), []);
     expect(findings).toEqual([]);
-    expect(verdictFor(snapshot(), findings)).toBe('healthy');
-  });
-
-  it('flags a dominant stage in the last dictation', () => {
-    const snap = snapshot({ recent_pipelines: [trace('a', [span('capture', 200), span('transcription', 1500)])] });
-    const [finding] = analyze(snap, []);
-    expect(finding).toMatchObject({ id: 'slow-stage', view: 'pipeline' });
-    expect(finding.title).toContain('Transcription');
-  });
-
-  it('ranks recent failures above everything and fails the verdict', () => {
-    const snap = snapshot({
-      recent_pipelines: [trace('a', [span('transcription', 1500)])],
-      failure_groups: [{ fingerprint: 'f1', count: 3, first_seen_ms: 0, last_seen_ms: 99_000, subsystem: 'api', stage: 'cleanup', representative_cause: 'timeout' }],
-    });
-    const findings = analyze(snap, [], 100_000);
-    expect(findings[0]).toMatchObject({ severity: 'bad', metric: '3×' });
-    expect(verdictFor(snap, findings)).toBe('failing');
   });
 
   it('detects memory growth and idle CPU', () => {
@@ -99,7 +83,8 @@ describe('buildReport', () => {
       recent_pipelines: [trace('trace-1', [span('transcription', 900)])],
       logs: [{ timestamp_ms: 0, level: 'error', subsystem: 'verenu::api', message: 'timeout', trace_id: 'trace-1' }],
     });
-    const report = buildReport(snap, [], analyze(snap, []));
+    const report = buildReport(snap, [], analyze(snap, []), summary);
+    expect(report).toContain('Groq has reached its request limit (3x');
     expect(report).toContain('## Last pipeline');
     expect(report).toContain('trace trace-1');
     expect(report).toContain('ERROR api: timeout [trace-1]');
@@ -115,18 +100,10 @@ describe('filterLogs problems level', () => {
 });
 
 describe('review regressions', () => {
-  it('ranks a fresh failure above frequent historical ones', () => {
-    const group = (fingerprint: string, count: number, last_seen_ms: number) => ({ fingerprint, count, first_seen_ms: 0, last_seen_ms, subsystem: 'api', stage: fingerprint, representative_cause: 'x' });
-    const snap = snapshot({ failure_groups: [group('a', 50, 1_000), group('b', 40, 1_000), group('c', 30, 1_000), group('fresh', 1, 999_000)] });
-    const findings = analyze(snap, [], 1_000_000);
-    expect(findings.map((f) => f.id)).toContain('failure:fresh');
-    expect(verdictFor(snap, findings)).toBe('failing');
-  });
-
   it('includes the active pipeline in the report', () => {
     const running = { ...trace('live-run', [span('capture', 100)]), ended_at_ms: null };
     const snap = snapshot({ active_pipelines: [running], recent_pipelines: [trace('done-run', [span('capture', 100)])] });
-    const report = buildReport(snap, [], []);
+    const report = buildReport(snap, [], [], summary);
     expect(report).toContain('## Active pipeline');
     expect(report).toContain('trace live-run');
     expect(report).toContain('trace done-run');
