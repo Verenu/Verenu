@@ -21,7 +21,7 @@
   } from '../setup/setupData';
   import { buildPresets, getHardware, type Preset } from '../components/settings/modelPresets';
   import { customProviderStore } from '../customProviders.svelte';
-  import { tryItReadiness } from '../setup/tryItReadiness';
+  import { tryItReadiness, understandsLanguage } from '../setup/tryItReadiness';
   import { splitModelId } from '../components/settings/models';
   import { parseSetupProgress, resumeStep } from '../setup/setupProgress';
   import { credentialStatusWithin } from '../setup/credentialStatus';
@@ -174,6 +174,8 @@
   let tryItSave = $state<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   let tryItSaveError = $state('');
   let pendingSave: Promise<unknown> = Promise.resolve();
+  let latestSave = 0;
+  let latestKeyCheck = 0;
 
   const transcriptionModel = $derived(preserveModels
     ? retainedModels.transcriptionDefaultModel
@@ -185,6 +187,7 @@
   const engineReadiness = $derived(tryItReadiness({
     transcriptionModel,
     transcriptionFallbacks,
+    language,
     keys: providerKeyStatus,
     rejectedKeyProvider: keyValidation.status === 'invalid' ? keyProvider : null,
     speechModels: localSttStore.models,
@@ -195,6 +198,10 @@
   }));
   // The recorder reads saved settings, so a test means nothing until they are written.
   const tryReadiness = $derived(engineReadiness.kind === 'ready' && tryItSave !== 'saved' ? { kind: 'checking' as const } : engineReadiness);
+
+  const languageProblem = $derived(engineReadiness.kind === 'unsupported-language'
+    ? `${localSttStore.models.find((model) => model.id === localSpeechModelId)?.name ?? 'Your speech model'} cannot understand ${languageLabel}.`
+    : '');
 
   let setupMounted = true;
   onDestroy(() => { setupMounted = false; });
@@ -207,7 +214,7 @@
       refreshLocalModels().finally(() => { speechModelsLoaded = true; }), refreshLocalState(),
       refreshLocalLlmModels(), refreshLocalLlmState(), refreshLocalLlmRuntimeInfo(),
     ]);
-    if (!isAndroid) void loadOnDevicePreset();
+    void loadOnDevicePreset();
     if (isAndroid && typeof window !== 'undefined' && !('__TAURI_INTERNALS__' in window)) {
       localAiSupported = true;
     } else if (isAndroid) {
@@ -362,6 +369,7 @@
       keyError = '';
       keyValidation = { status: 'idle', message: '' };
       apiKeyMode = 'fork';
+      latestKeyCheck++;
     }
     if (previousProvider !== keyProvider) keySkipWarning = false;
     previousProvider = keyProvider;
@@ -526,11 +534,14 @@
       keyValidation = { status: 'idle', message: '' };
       return;
     }
+    const check = ++latestKeyCheck;
     keyValidation = { status: 'checking', message: '' };
     try {
       const result = await invoke<{ ok: boolean; status: 'valid' | 'invalid' | 'unknown'; message: string }>('validate_api_key', { provider: keyProvider, key });
+      if (check !== latestKeyCheck) return;
       keyValidation = { status: result.status, message: result.message };
     } catch (err) {
+      if (check !== latestKeyCheck) return;
       if (handleConsentError(err)) { keyValidation = { status: 'idle', message: '' }; return; }
       keyValidation = { status: 'unknown', message: formatIpcError(err, 'Could not verify this API key') };
     }
@@ -635,18 +646,21 @@
   }
 
   /** The test dictation runs on saved settings, so save the choices before it. */
-  function saveForTryIt() {
+  function saveForTryIt(askConsent = false) {
+    const save = ++latestSave;
     tryItSave = 'saving';
     tryItSaveError = '';
     pendingSave = pendingSave.then(async () => {
       if (!setupBaseline || setupConflict) return;
       try {
         await saveChoices(setupBaseline);
-        tryItSave = 'saved';
+        if (save === latestSave) tryItSave = 'saved';
       } catch (err) {
         console.error('Failed to save setup choices before the test:', err);
+        if (save !== latestSave) return;
         tryItSave = 'failed';
         tryItSaveError = saveFailureMessage(err);
+        if (askConsent) handleConsentError(err, () => saveForTryIt());
       }
     });
   }
@@ -656,7 +670,7 @@
     if (step !== onboardingTryItStep || !settingsLoaded) return;
     // Switching engine from this step needs another save.
     void transcriptionModel;
-    untrack(saveForTryIt);
+    untrack(() => saveForTryIt());
   });
 
   async function finish() {
@@ -939,11 +953,13 @@
         readiness={tryReadiness}
         providerName={providerName(keyProvider)}
         bind:succeeded={trySucceeded}
-        saveError={tryItSaveError}
-        onRetrySave={saveForTryIt}
+        {languageProblem}
+        saveError={engineReadiness.kind === 'ready' ? tryItSaveError : ''}
+        onRetrySave={() => saveForTryIt(true)}
         onAddKey={() => { apiKeyMode = 'paste'; jumpToStep(apiKeyStep); }}
-        onUseOnDevice={onDeviceModel ? useOnDeviceModel : undefined}
+        onUseOnDevice={onDeviceModel && understandsLanguage(`local/${onDeviceModel.id}`, language) ? useOnDeviceModel : undefined}
         onChooseProvider={() => jumpToStep(providerStep)}
+        onChangeLanguage={() => jumpToStep(languageStep)}
         onReviewModels={() => jumpToStep(modelsStep >= 0 ? modelsStep : providerStep)}
       />
     {:else if step === onboardingDoneStep}
@@ -954,8 +970,9 @@
         {languageLabel}
         {usesHeadphones}
         hasKey={doneHasKey}
-        modelsReady={doneModelReadiness.ready && appleReadiness.ready}
-        modelReadinessMessage={appleReadiness.ready ? doneModelReadiness.message : appleReadiness.message}
+        keyRejected={engineReadiness.kind === 'key-rejected'}
+        modelsReady={doneModelReadiness.ready && appleReadiness.ready && !languageProblem}
+        modelReadinessMessage={languageProblem || (appleReadiness.ready ? doneModelReadiness.message : appleReadiness.message)}
         presetName={preserveModels ? 'Saved model settings' : modelPreset?.name ?? ''}
         onReviewModels={() => jumpToStep(modelsStep >= 0 ? modelsStep : providerStep)}
         modelRecoveryDisabled={animating || finishing}

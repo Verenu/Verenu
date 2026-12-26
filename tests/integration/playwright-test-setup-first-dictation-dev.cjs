@@ -130,6 +130,48 @@ const downloadingState = {
       await expect(page.locator('.setup-overlay')).toHaveCount(0);
       return page;
     },
+    async 'an on-device model that cannot understand the language is not offered as ready'() {
+      const page = await open({ settings: { ...localTry, transcription_language: 'ja' }, localSttModels: { [MODEL]: { downloaded: true } } });
+      const blocked = page.locator('.tryit-blocked');
+      await expect(blocked).toContainText('cannot understand Japanese');
+      await expect(page.locator('.tryit-field')).toHaveCount(0);
+      await blocked.getByRole('button', { name: 'Change language' }).click();
+      await page.getByRole('option', { name: /^German/ }).click();
+      for (let i = 0; i < 2; i++) await button(page, 'Next').click();
+      await expect(page.locator('.tryit-blocked')).toHaveCount(0);
+      await expect.poll(async () => (await savedSettings(page)).transcription_language).toBe('de');
+      return page;
+    },
+    async 'a refused key blocks the test and the last screen'() {
+      const page = await open({ settings: { __key_validation: { status: 'invalid' } } });
+      await toKeyStep(page);
+      await page.locator('.fork-card').first().click();
+      await page.locator('.key-input').fill('dev-session-placeholder');
+      await button(page, 'Save Key').click();
+      await button(page, 'Continue').click();
+      await toTryIt(page);
+      await expect(page.locator('.tryit-blocked')).toContainText('rejected your key');
+      await button(page, 'Next').click();
+      await expect(page.locator('.done-warning')).toContainText('rejected your key');
+      await expect(page.locator('.done-title')).toHaveText('Almost ready');
+      return page;
+    },
+    async 'a late key check does not block a provider chosen since'() {
+      const page = await open({ settings: { __provider_connected: { openai: true }, __key_validation: { status: 'invalid', delayMs: 1500 } } });
+      await toKeyStep(page);
+      await page.locator('.fork-card').first().click();
+      await page.locator('.key-input').fill('dev-session-placeholder');
+      await button(page, 'Save Key').click();
+      await expect(button(page, 'Continue')).toBeVisible();
+      await button(page, 'Back').click();
+      await page.locator('.provider-card:has-text("OpenAI")').click();
+      await button(page, 'Next').click();
+      await page.waitForTimeout(2000);
+      await button(page, 'Continue').click();
+      await toTryIt(page);
+      await expect(page.locator('.tryit-field')).toBeVisible();
+      return page;
+    },
     async 'releasing the keys before the microphone opens still stops it'() {
       const page = await open({ settings: { __provider_connected: { groq: true }, setup_progress: { step: TRY_STEP, provider: 'groq' } } });
       await expect(page.locator('.tryit-field')).toBeFocused();

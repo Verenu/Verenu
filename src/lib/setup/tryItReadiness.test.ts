@@ -5,6 +5,7 @@ vi.mock('../tauri', () => ({ invoke: vi.fn(), listen: vi.fn() }));
 
 const base: TryItReadinessInput = {
   transcriptionModel: 'groq/whisper-large-v3-turbo',
+  language: 'en',
   keys: {},
   speechModels: [{ id: 'parakeet-v3', is_downloaded: false, is_downloading: false }],
   speechModelsLoaded: true,
@@ -39,6 +40,14 @@ describe('tryItReadiness', () => {
       .toEqual({ kind: 'downloading', modelId: 'parakeet-v3' });
     expect(tryItReadiness({ ...local, speechModels: [{ id: 'parakeet-v3', is_downloaded: true, is_downloading: false }] }))
       .toEqual({ kind: 'ready' });
+  });
+
+  it('does not accept an on-device model that cannot understand the chosen language', () => {
+    const installed = [{ id: 'parakeet-v3', is_downloaded: true, is_downloading: false }];
+    const unsupported = { kind: 'unsupported-language', modelId: 'parakeet-v3' };
+    expect(tryItReadiness({ ...local, language: 'ja' })).toEqual(unsupported);
+    expect(tryItReadiness({ ...local, language: 'ja', speechModels: installed })).toEqual(unsupported);
+    expect(tryItReadiness({ ...local, language: 'de', speechModels: installed })).toEqual({ kind: 'ready' });
   });
 
   it('does not count another model that is downloading', () => {
