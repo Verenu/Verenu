@@ -15,6 +15,8 @@ const ACCENT_PROPERTIES = [
   '--accent-soft',
   '--on-accent',
   '--hero-accent',
+  '--voice',
+  '--voice-soft',
 ] as const;
 
 export function normalizeAccentColor(value: unknown): string | null {
@@ -86,6 +88,8 @@ export function applyAccentTheme(
     '--accent-soft': soft(14),
     '--on-accent': foregroundForAccent(accent),
     '--hero-accent': foregroundForDarkSurface(accent),
+    '--voice': accent,
+    '--voice-soft': soft(14),
   };
 
   for (const property of ACCENT_PROPERTIES) root.style.setProperty(property, palette[property]);

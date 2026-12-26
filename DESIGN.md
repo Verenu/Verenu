@@ -14,9 +14,32 @@ This is the source of truth for shared frontend controls. Use it before adding o
 | [`src/lib/components/Callout.svelte`](src/lib/components/Callout.svelte) | The shared warning surface for provider, key, quota, outage, and model-readiness messages. |
 | [`src/lib/components/Disclosure.svelte`](src/lib/components/Disclosure.svelte) | The animated "show more" trigger and region. Use it instead of a native `<details>`. |
 | [`src/lib/components/RollingNumber.svelte`](src/lib/components/RollingNumber.svelte) | A numeric readout whose digits roll when the value changes, for sliders and counters. |
+| [`PageHeader`](src/lib/components/PageHeader.svelte), [`Group`](src/lib/components/Group.svelte), [`Row`](src/lib/components/Row.svelte) | Every page's title block, titled cards, and label-plus-control rows. |
+| [`Segmented`](src/lib/components/Segmented.svelte), [`Tabs`](src/lib/components/Tabs.svelte) | Two to four short choices, and switching views inside a page. |
+| [`Dialog`](src/lib/components/Dialog.svelte) | Every modal: focus trap, Escape, backdrop, phone bottom sheet. |
+| [`InfoTip`](src/lib/components/InfoTip.svelte), [`EmptyState`](src/lib/components/EmptyState.svelte), [`Icon`](src/lib/components/Icon.svelte) | Help on demand, empty lists, and icons from `src/lib/icons.ts`. |
 | [`docs/colors.md`](docs/colors.md) | Palette and typography reference. |
 
 Do not define `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.ui-dropdown-*`, or their basic interactive states inside a Svelte component. Add a semantic modifier only for layout or content that the primitive cannot know, such as a menu width or text truncation.
+
+## The look in one page
+
+- **Surfaces.** The sidebar is the darkest plane, the page is lit, cards sit on the page with a 1px `--line` edge and almost no shadow. Do not nest a card in a card; divide with `--line-soft`.
+- **Type.** Use the steps in `theme.css`: `--fs-caption` 11.5, `--fs-small` 12.5, `--fs-body` 13.5, `--fs-lead` 15, `--fs-heading` 17, `--fs-title` 24, `--fs-display` 32. Nothing is smaller than 11.5px. Weights are 400, 500, 600. Leave letter spacing alone below 17px. Figures use `ui-num`.
+- **Space.** `--s-1` to `--s-10` on a 4px grid. Rows are at least 52px tall, groups are 28px apart, a page header is followed by 24px.
+- **Corners.** `--r-xs` 6 for chips and menu options, `--r-sm` 8 for controls, `--r-md` 12 for cards, `--r-lg` 16 for dialogs. Inner corners are concentric.
+- **Color.** Ink does the work. `--voice` is only for live and measured things. Status colors always come with a word or icon. Never write a hex value in a component; custom and Omarchy themes replace the tokens.
+- **Copy.** A label, then at most one short sentence. Anything longer goes in `help` on a `Row`, which shows an info button. Delete text that repeats the label.
+- **Motion.** Things respond on press, move a few pixels, and settle in under 260ms. Animate only `transform` and `opacity`. No blur, backdrop filters, or animated shadows: WebKitGTK repaints them in software. Exits are faster than entrances. `--ui-ease-spring` is for thumbs, checks, and the pill. Under reduced motion, movement becomes a short fade.
+
+```svelte
+<PageHeader title="Sync" description="Keep your words and settings the same on every device." />
+<Group title="Devices">
+  <Row label="Mute paired devices" description="While you dictate." help="Longer detail goes here.">
+    <Toggle checked={muting} label="Mute paired devices" onchange={save} />
+  </Row>
+</Group>
+```
 
 ## Page layout
 
@@ -53,8 +76,9 @@ Appearance is its own Settings section. It opens with a live preview drawn from 
 | Variant | Use for | Shared behavior |
 | --- | --- | --- |
 | `btn-primary` | The main action in a local context, such as Save, Add, or Confirm. | Ink surface, strong contrast, hover, disabled state, focus ring. |
-| `btn-ghost` | Secondary actions, utilities, external links, and dismiss actions. | Transparent surface, bordered hover state, disabled state, focus ring. |
+| `btn-ghost` | Secondary actions, utilities, external links, and dismiss actions. | Card surface with a visible edge, disabled state, focus ring. |
 | `btn-danger` | Confirmed destructive actions only. | Warning surface, filled destructive hover, disabled state, focus ring. |
+| `btn-quiet` | The lowest-emphasis action beside other buttons, such as Reset. | No edge until hover. |
 | `btn-compact` | A space-constrained button that still has a complete label. | Reduces height, padding, and type size. It is a size modifier, not a visual variant. |
 
 Do not use a standard button for navigation rows, selection cards, tabs, microphone recording, or the dictation pill. Those controls communicate different states and are intentionally specialized.
@@ -144,12 +168,15 @@ Every warning, error, or notice about a provider, API key, quota, outage, or mod
 
 | Token or helper | Value | Use |
 | --- | --- | --- |
-| `--ui-duration-fast` | `150ms` | Hover, focus, chevron rotation, button feedback. |
-| `--ui-duration-base` | `220ms` | A shared CSS duration reserved for more deliberate control transitions. |
+| `--ui-duration-press` | `90ms` | Press feedback. |
+| `--ui-duration-fast` | `140ms` | Hover, focus, chevron rotation. |
+| `--ui-duration-base` | `200ms` | Thumbs, tabs, and other control movement. |
+| `--ui-duration-panel` | `260ms` | Panels and sheets. |
 | `--ui-ease-out` | `cubic-bezier(0.22, 1, 0.36, 1)` | CSS control transitions. |
-| `MOTION_MS.fast` | `150` | Short Svelte transitions. |
-| `MOTION_MS.base` | `220` | Standard Svelte transitions. |
-| `MOTION_MS.panel` | `280` | Menu and panel entrance transitions. |
+| `--ui-ease-spring` | `cubic-bezier(0.34, 1.4, 0.64, 1)` | A small overshoot for thumbs, checks, and the pill. |
+| `MOTION_MS.fast` | `140` | Short Svelte transitions. |
+| `MOTION_MS.base` | `200` | Standard Svelte transitions. |
+| `MOTION_MS.panel` | `260` | Menu and panel entrance transitions. |
 
 Shared controls must use opacity, color, border, or transform for motion. Do not animate layout properties in CSS. `src/lib/motion.ts` scales transition duration and distance for users who prefer reduced motion; `src/ui.css` shortens its CSS durations to match.
 

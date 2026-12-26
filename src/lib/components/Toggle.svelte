@@ -48,8 +48,8 @@
 
 <style>
   .toggle {
-    width: 30px;
-    height: 16px;
+    width: 34px;
+    height: 20px;
     display: block;
     box-sizing: border-box;
     padding: 0;
@@ -66,15 +66,15 @@
 
   .toggle-thumb {
     position: absolute;
-    width: 12px;
-    height: 12px;
-    background: var(--bg-elev);
+    width: 16px;
+    height: 16px;
+    background: #ffffff;
     border-radius: 50%;
     top: 50%;
     left: 2px;
     transform: translate3d(0, -50%, 0);
-    transition: transform var(--ui-duration-base) var(--ui-ease-out);
-    box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 15%, transparent);
+    transition: transform var(--ui-duration-base) var(--ui-ease-spring);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -85,6 +85,10 @@
   .toggle.on {
     background: var(--accent);
   }
+
+  .toggle.on .toggle-thumb { background: var(--on-accent); }
+
+  :global(:root[data-theme='dark']) .toggle:not(.on) .toggle-thumb { background: #d6d6d1; }
 
   .toggle:disabled { opacity: 0.45; cursor: default; }
 
@@ -103,8 +107,8 @@
   }
 
   .toggle-x {
-    width: 9px;
-    height: 9px;
+    width: 11px;
+    height: 11px;
     color: var(--danger);
     animation: toggle-x-in 0.25s cubic-bezier(0.22, 1, 0.36, 1);
   }

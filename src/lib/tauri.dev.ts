@@ -110,6 +110,18 @@ const DEV_LOCAL_STT_STATE_KEY = 'verenu:dev-local-stt-state';
 const DEV_LOCAL_LLM_MODELS_KEY = 'verenu:dev-local-llm-models';
 const DEV_LOCAL_LLM_STATE_KEY = 'verenu:dev-local-llm-state';
 const DEV_LOCAL_LLM_RUNTIME_KEY = 'verenu:dev-local-llm-runtime';
+/** Optional synthetic history for the browser preview. Set this localStorage key to an array of rows, newest first. */
+const DEV_HISTORY_KEY = 'verenu:dev-history';
+type DevHistoryEntry = { id: number; clean_text: string; words: number; created_at: string; app_name?: string | null };
+
+function devHistoryPage(args?: CommandArgs): DevHistoryEntry[] {
+  const search = String(args?.search ?? '').toLowerCase();
+  const appName = args?.appName ? String(args.appName) : null;
+  const beforeId = args?.beforeId === undefined || args?.beforeId === null ? Infinity : Number(args.beforeId);
+  return readDevList<DevHistoryEntry>(DEV_HISTORY_KEY)
+    .filter((row) => row.id < beforeId && (!appName || row.app_name === appName) && row.clean_text.toLowerCase().includes(search))
+    .slice(0, Number(args?.limit ?? 100));
+}
 let devEventId = 0;
 let devSyncPairing: {
   kind: 'incoming' | 'outgoing';
@@ -1139,8 +1151,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     }
     case 'get_dictionary':
       return readDevList<DevDictionaryEntry>(DEV_DICTIONARY_KEY) as T;
-    case 'get_recent':
-      return [] as T;
     case 'get_cancelled_capture':
       return null as T;
     case 'android_get_platform_info':
@@ -1211,6 +1221,10 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return (args?.format === 'text'
         ? 'browser-dev://verenu-logs.txt'
         : 'browser-dev://verenu-diagnostics.json') as T;
+    case 'get_recent':
+      return devHistoryPage(args) as T;
+    case 'get_history_apps':
+      return [...new Set(readDevList<DevHistoryEntry>(DEV_HISTORY_KEY).flatMap((row) => row.app_name ? [row.app_name] : []))] as T;
     case 'get_recent_auto_learn_activity':
     case 'get_microphones':
     case 'get_recent_logs':
@@ -1221,8 +1235,12 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         { name: 'Discord', exe: 'discord.exe', developer: 'Discord Inc.' },
         { name: 'Windows Terminal', exe: 'wt.exe', developer: 'Microsoft Corporation' },
       ] as T;
-    case 'get_stats':
-      return { total_words: 0, avg_wpm: 0, day_streak: 0 } as T;
+    case 'get_stats': {
+      const rows = readDevList<DevHistoryEntry>(DEV_HISTORY_KEY);
+      return (rows.length
+        ? { total_words: rows.reduce((sum, row) => sum + row.words, 0), avg_wpm: 142, day_streak: 12 }
+        : { total_words: 0, avg_wpm: 0, day_streak: 0 }) as T;
+    }
     case 'get_insights': {
       const raw = args?.contextId ?? args?.context_id;
       const id = raw === null || raw === undefined ? null : Number(raw);
