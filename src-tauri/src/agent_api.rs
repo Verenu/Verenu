@@ -286,7 +286,7 @@ fn required_scopes(request: &Request) -> Vec<&'static str> {
         "create_dictionary_entry" | "edit_dictionary_entry" | "rename_dictionary_entry_global" | "remove_dictionary_entry"
         | "create_snippet" | "edit_snippet" | "remove_snippet"
         | "set_dictionary_context_assignment" | "set_snippet_context_assignment" | "move_dictionary_entry_to_context" | "move_dictionary_entry_by_term_to_context" | "move_snippet_entry_to_context" | "move_snippet_context_assignment" | "library.apply_delete" | "library.undo_delete" => scopes.push("library_write"),
-        "diagnostics.snapshot" | "diagnostics.logs" | "diagnostics.top" | "diagnostics.retention" => scopes.push("diagnostics"),
+        "diagnostics.snapshot" | "diagnostics.dictations" | "diagnostics.logs" | "diagnostics.top" | "diagnostics.retention" => scopes.push("diagnostics"),
         "test_cleanup_prompt" => scopes.push("provider_calls"),
         "describe" => {},
         "get_all_settings" | "get_setting" | "get_microphones" | "get_contexts"
@@ -794,6 +794,7 @@ fn additional_command_schemas() -> Value {
         "history.page":object(json!({"start":date,"end":date,"after_id":{"type":"integer","default":0},"limit":{"type":"integer","minimum":1,"maximum":500,"default":100},"include_text":{"type":"boolean","default":false}}),vec!["start","end"]),
         "audit.page":object(json!({"limit":{"type":["integer","null"],"minimum":1,"maximum":500,"default":100}}),vec![]),
         "diagnostics.retention":object(json!({"days":{"type":["integer","null"],"minimum":0,"maximum":365}}),vec![]),
+        "diagnostics.dictations":object(json!({"limit":{"type":["integer","null"],"minimum":1,"maximum":100,"default":20},"since_ms":{"type":["integer","null"],"minimum":0},"problems_only":{"type":"boolean","default":false}}),vec![]),
         "diagnostics.logs":object(json!({"since_ms":{"type":["integer","null"],"minimum":0},"until_ms":{"type":["integer","null"],"minimum":0},"subsystem":{"type":["string","null"]},"level":{"enum":["error","warn","info","debug","trace",null]},"limit":{"type":["integer","null"],"minimum":1,"maximum":1000}}),vec![]),
         "prompts.lint":object(json!({"template":{"type":"string"},"intensity":{"type":["string","null"]},"tone":{"type":["string","null"]}}),vec!["template"]),
         "save_setting":object(json!({"key":{"type":"string","enum":WRITABLE_SETTINGS},"value":{"description":"See writable_setting_schemas for the selected key"},"expected":{"type":"object"}}),vec!["key","value","expected"]),
@@ -897,7 +898,8 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value, String> {
                 "t3.connect": {"pairingLink": "private pairing link; supply through stdin"},
                 "context.patch_settings": {"contextId": "integer", "expected": "original Context returned by get_contexts", "settings": "object: icon, tone, cleanupIntensity, customInstructions, contextualFormattingOverride, pasteInChunks; omitted fields are preserved, null clears nullable fields"},
                 "context.set_pinned": {"contextId": "integer", "pinned": "boolean", "expected": "original Context returned by get_contexts"},
-                "get_microphones": {}, "diagnostics.snapshot": {},
+                "get_microphones": {}, "diagnostics.snapshot": {"description": "Start here when something is wrong. `problems` lists what Verenu found, with the next step for each"},
+                "diagnostics.dictations": {"description": "What happened to each recent dictation, newest first, without its text", "limit": "1..100 (default 20)", "since_ms": "optional inclusive UTC milliseconds", "problems_only": "boolean, default false"},
                 "diagnostics.logs": {"since_ms": "optional inclusive UTC milliseconds", "until_ms": "optional exclusive UTC milliseconds", "subsystem": "optional substring", "level": "optional exact level: error, warn, info, debug, trace", "limit": "1..1000 (default 200); newest matches"},
                 "prompts.lint": {"template": "string", "intensity": "optional string", "tone": "optional string"},
                 "history.report": {"start": "YYYY-MM-DD UTC inclusive", "end": "YYYY-MM-DD UTC exclusive"},
@@ -1104,17 +1106,14 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value, String> {
                 args.tone
             )))
         }
-        "diagnostics.snapshot" => serde_json::to_value(
-            commands::get_diagnostics_snapshot(app.clone(), app.state::<crate::SharedState>())
-                .await?,
-        )
-        .map_err(|e| e.to_string()),
+        "diagnostics.snapshot" => crate::agent_diagnostics::snapshot(app).await,
         "diagnostics.logs" => crate::system::diagnostics::query_logs(
             serde_json::from_value(request.args).map_err(|e| e.to_string())?,
         ),
         "history.report"
         | "history.usage"
         | "history.page"
+        | "diagnostics.dictations"
         | "diagnostics.top"
         | "diagnostics.retention" => {
             let db = app.state::<crate::DbHandle>().inner().clone();
@@ -1128,6 +1127,9 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value, String> {
                     }
                     "history.page" => {
                         db::agent_history_page(&db, serde_json::from_value(request.args)?)
+                    }
+                    "diagnostics.dictations" => {
+                        crate::agent_diagnostics::dictations(&db, serde_json::from_value(request.args)?)
                     }
                     "diagnostics.top" => {
                         let mut result =

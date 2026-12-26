@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 
-pub const MIN_T3_VERSION: &str = "0.46";
+/// First release with the dictionary, settings and ticket routes we call and
+/// with the current `$skill` token rules.
+pub const MIN_T3_VERSION: &str = "0.1.16";
 pub const MAX_SKILLS: usize = 2_000;
 
 #[derive(Clone, Deserialize, Serialize, Debug, Eq, PartialEq, Hash)]
@@ -47,6 +49,7 @@ pub fn is_t3_app(executable: &str) -> bool {
         "t3code"
             | "t3-code"
             | "t3 code"
+            | "t3 code (beta)"
             | "t3 code (nightly)"
             | "t3code-nightly"
             | "t3-code-nightly"
@@ -64,33 +67,73 @@ pub fn is_t3_app(executable: &str) -> bool {
 }
 
 pub fn supported_version(version: &str) -> bool {
-    let Some(core) = version.split(['-', '+']).next() else {
-        return false;
+    let release = |version: &str| -> Option<[u32; 3]> {
+        let core = version.split(['-', '+']).next()?;
+        let parts: Option<Vec<u32>> = core.split('.').map(|part| part.parse().ok()).collect();
+        parts?.try_into().ok()
     };
-    let parts: Option<Vec<u32>> = core.split('.').map(|part| part.parse().ok()).collect();
-    let Some(parts) = parts else {
-        return false;
-    };
-    let base = match parts.as_slice() {
-        [0, release] => (0, 0, *release),
-        [major, minor, patch] => (*major, *minor, *patch),
-        _ => return false,
-    };
-    base >= (0, 0, 46)
+    release(version)
+        .zip(release(MIN_T3_VERSION))
+        .is_some_and(|(version, minimum)| version >= minimum)
 }
 
-fn valid_name(name: &str) -> bool {
-    let mut chars = name.chars();
+/// T3 reads `$20k`, `$40mn`, `$1e5` and `$50-100k` as money, not skills.
+fn is_amount(name: &str) -> bool {
+    let amount = |part: &str| {
+        let digits = part
+            .find(|c: char| !c.is_ascii_digit() && c != '_')
+            .unwrap_or(part.len());
+        part.starts_with(|c: char| c.is_ascii_digit())
+            && match part[digits..].as_bytes() {
+                [] | [b'k' | b'K'] => true,
+                [b'm' | b'M' | b'b' | b'B' | b't' | b'T', rest @ ..] => matches!(rest, [] | [b'n']),
+                [b'e' | b'E', exponent @ ..] => {
+                    !exponent.is_empty() && exponent.iter().all(u8::is_ascii_digit)
+                }
+                _ => false,
+            }
+    };
+    match name.split_once('-') {
+        Some((low, high)) => amount(low) && amount(high),
+        None => amount(name),
+    }
+}
+
+/// Names T3's composer can turn into a skill chip (`SKILL_MENTION_PATTERN`).
+/// A provider can report others, which only the skill picker can reach.
+pub fn valid_name(name: &str) -> bool {
     name.len() <= 160
-        && chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-'))
-        && name.chars().any(|c| c.is_ascii_alphabetic())
-        && !(name.len() > 1
-            && name[..name.len() - 1].bytes().all(|c| c.is_ascii_digit())
-            && matches!(
-                name.as_bytes().last(),
-                Some(b'k' | b'K' | b'm' | b'M' | b'b' | b'B')
-            ))
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.bytes().any(|c| c.is_ascii_alphabetic())
+        && name.split(':').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        })
+        && !is_amount(name)
+}
+
+/// Length of the skill-name characters at the start of `text`. A colon joins
+/// name parts, so one that ends the run is punctuation.
+fn name_length(text: &str) -> usize {
+    let run = text
+        .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, ':' | '_' | '-'))
+        .unwrap_or(text.len());
+    text[..run].trim_end_matches(':').len()
+}
+
+/// T3's `SCRIPT_PUNCTUATION`: full-width and Arabic marks bound a token
+/// without a space.
+fn is_script_punctuation(c: char) -> bool {
+    matches!(c, '\u{060c}' | '\u{061b}' | '\u{061f}' | '\u{06d4}')
+        || (matches!(c, '\u{3000}'..='\u{303f}' | '\u{ff00}'..='\u{ffef}')
+            && !c.is_alphanumeric()
+            && !c.is_whitespace())
+}
+
+fn is_token_boundary(c: Option<char>) -> bool {
+    c.is_none_or(|c| c.is_whitespace() || is_script_punctuation(c))
 }
 
 pub fn valid_catalog(catalog: &Catalog) -> bool {
@@ -208,15 +251,8 @@ impl Catalog {
                 continue;
             }
 
-            let mut end = index + ch.len_utf8();
-            let name_start = end;
-            for name_char in text[end..].chars() {
-                if name_char.is_ascii_alphanumeric() || matches!(name_char, ':' | '_' | '-') {
-                    end += name_char.len_utf8();
-                } else {
-                    break;
-                }
-            }
+            let name_start = index + ch.len_utf8();
+            let end = name_start + name_length(&text[name_start..]);
             let name = &text[name_start..end];
             let skill = self.skills.iter().find(|skill| {
                 !name.is_empty() && skill.name.eq_ignore_ascii_case(name)
@@ -226,7 +262,7 @@ impl Catalog {
                 continue;
             };
 
-            if previous.is_some_and(|previous| !previous.is_whitespace()) {
+            if !is_token_boundary(previous) {
                 output.push(' ');
             }
             output.push('$');
@@ -239,11 +275,7 @@ impl Catalog {
             }
 
             let rest = &text[end..];
-            if rest
-                .chars()
-                .next()
-                .is_some_and(|next| !next.is_whitespace())
-            {
+            if !is_token_boundary(rest.chars().next()) {
                 output.push(' ');
             }
             terminal_mention |= rest
@@ -278,10 +310,7 @@ impl Catalog {
         let Some(token) = leading.strip_prefix('$') else {
             return false;
         };
-        let name = token
-            .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, ':' | '_' | '-'))
-            .next()
-            .unwrap_or("");
+        let name = &token[..name_length(token)];
         !name.is_empty()
             && self
                 .skills
@@ -334,10 +363,7 @@ fn skill_tokens(text: &str) -> Vec<&str> {
                 return None;
             }
             let rest = &text[index + 1..];
-            let length = rest
-                .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, ':' | '_' | '-'))
-                .unwrap_or(rest.len());
-            let name = &rest[..length];
+            let name = &rest[..name_length(rest)];
             valid_name(name).then_some(name)
         })
         .collect()

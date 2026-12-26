@@ -189,6 +189,26 @@ fn status(settings: &store::SettingsSnapshot) -> Status {
     }
 }
 
+/// Pairing state for agents. Error texts, addresses and names stay in `get_t3_skills`.
+pub(crate) fn t3_diagnostics(settings: &store::SettingsSnapshot) -> serde_json::Value {
+    let Some(connection) = connection(settings) else {
+        return serde_json::json!({"paired": false});
+    };
+    serde_json::json!({
+        "paired": true,
+        "version": crate::system::dictation_records::id(&connection.version),
+        "supported": crate::system::t3_skills::supported_version(&connection.version),
+        "expired": connection.expires_at <= now(),
+        "expires_at": connection.expires_at,
+        "skills": captured_catalog(settings).map_or(0, |catalog| catalog.skills.len()),
+        "last_pull_at": connection.fetched_at,
+        "last_pull_failed": connection.error.is_some(),
+        "dictionary_shared": connection.can_share_dictionary(),
+        "dictionary_synced_at": connection.dictionary.synced_at,
+        "dictionary_failed": connection.dictionary.error.is_some(),
+    })
+}
+
 pub fn captured_catalog(settings: &store::SettingsSnapshot) -> Option<std::sync::Arc<Catalog>> {
     let connection = connection(settings)?;
     let mut catalog = merged_catalog(&connection.environment_id, &connection.catalogs)?;
@@ -811,7 +831,7 @@ mod tests {
             "T3 pairing expired.",
             "T3 credential is unavailable.",
             "This address now belongs to another T3 environment.",
-            "Requires T3 Code 0.46 or newer.",
+            "Requires T3 Code 0.1.16 or newer.",
             "This T3 protocol version is not supported.",
         ] {
             let mut value = sample();

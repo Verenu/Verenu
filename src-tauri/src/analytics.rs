@@ -425,10 +425,8 @@ impl FailureCategory {
             return Self::Network;
         }
         let lower = message.to_ascii_lowercase();
-        if let Some(status) = crate::api::extract_http_status_code(
-            message.split("body_preview=").next().unwrap_or(&message),
-        )
-        .filter(|status| (400..600).contains(status))
+        if let Some(status) = crate::api::extract_http_status_code(&message)
+            .filter(|status| (400..600).contains(status))
         {
             return Self::from_status(status);
         }
@@ -469,6 +467,11 @@ impl FailureCategory {
                 | Self::InsertionUnavailable
         )
     }
+}
+
+/// The release channel and the coarse operating system version.
+pub(crate) fn environment_facts() -> (&'static str, &'static str) {
+    (environment::release_channel(), environment::os_version())
 }
 
 /// Reads consent and the analytics setting, applies them, and reports the launch
@@ -2907,7 +2910,6 @@ mod tests {
     fn provider_errors_are_classified_without_their_text() {
         let cases = [
             ("groq", "HTTP 429 Too Many Requests", FailureCategory::RateLimited),
-            ("groq", "groq error status=503 body_preview=status 429", FailureCategory::ProviderUnavailable),
             ("openai", "request timed out", FailureCategory::Timeout),
             ("openai", "No API key configured", FailureCategory::NotConfigured),
             ("local", "model crashed", FailureCategory::LocalModelFailure),

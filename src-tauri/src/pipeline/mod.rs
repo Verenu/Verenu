@@ -99,7 +99,7 @@ pub use fixture::{
 pub(crate) use gates::diagnostic_recording_gate_rms;
 use gates::{
     effective_recording_rms, has_deliverable_cleanup, has_spoken_content, is_transcription_hallucination,
-    normalize_transcription_math_artifacts, preview_text, recording_gate_rms,
+    normalize_transcription_math_artifacts, recording_gate_rms,
     recording_gate_rms_for_sensitivity, silence_floor_gate_rms_for_sensitivity,
     strip_hallucinated_suffix, strip_trailing_hallucination, MIN_RECORDING_MS, MIN_RECORDING_RMS,
 };
@@ -828,7 +828,7 @@ async fn run_pipeline_with_delivery(
     }
     // Noise removal may have replaced the samples, and this is what gets transcribed.
     archive_audio(&telemetry, &captured_audio);
-    archive_config(&telemetry, &cfg, &profile, &process_name, &resolved_context_identity);
+    record_config(&telemetry, &cfg, &profile, &process_name, &resolved_context_identity);
     emit_pill_context(&app, &resolved_context_identity.label);
     log::debug!(
         "pipeline: config t_provider={} c_provider={} t_model={} c_model={} cleanup_enabled={} intensity={} profile={}",
@@ -987,10 +987,9 @@ async fn run_pipeline_with_delivery(
         );
     }
     log::debug!(
-        "pipeline: transcription ok provider={} raw_chars={} raw_preview=\"{}\"",
+        "pipeline: transcription ok provider={} raw_chars={}",
         api_used,
-        raw.chars().count(),
-        preview_text(&raw, 140)
+        raw.chars().count()
     );
     let raw_words = raw.split_whitespace().count();
     telemetry.words(raw_words);
@@ -1025,8 +1024,8 @@ async fn run_pipeline_with_delivery(
     if !has_spoken_content(&raw) || is_transcription_hallucination(&raw) {
         telemetry.discarded(FailureCategory::EmptyResponse);
         log::warn!(
-            "pipeline: transcription had no spoken content or matched a hallucination pattern, dropping silently raw=\"{}\"",
-            preview_text(&raw, 60)
+            "pipeline: transcription had no spoken content or matched a hallucination pattern, dropping silently raw_chars={}",
+            raw.chars().count()
         );
         if state::leave_processing_if_owned(&state, generation) {
             hide_pill(&app);
@@ -1094,9 +1093,8 @@ async fn run_pipeline_with_delivery(
     }
     let api_used = append_cleanup_api_used(api_used, &cleanup_api_used);
     log::debug!(
-        "pipeline: cleanup/snippets ok final_chars={} final_preview=\"{}\" dict_entries={}",
+        "pipeline: cleanup/snippets ok final_chars={} dict_entries={}",
         final_text.chars().count(),
-        preview_text(&final_text, 140),
         dict_entries.len()
     );
     if let Some(span) = cleanup_span {
@@ -1211,13 +1209,39 @@ fn archive_transcript(
 }
 
 /// Records where a dictation went and every setting that can change its cleanup prompt.
-fn archive_config(
+fn record_config(
     telemetry: &PipelineTelemetry,
     cfg: &store::PipelineConfig,
     profile: &str,
     process_name: &str,
     context: &crate::core::context::ResolvedContextIdentity,
 ) {
+    telemetry.record(|record| {
+        use crate::system::dictation_records::{app, id, AppliedSettings};
+        record.app = app(process_name);
+        record.context_id = Some(context.id);
+        record.matched_website = context.website_domain.is_some();
+        record.settings = Some(AppliedSettings {
+            transcription_model: id(&cfg.transcription_default_model),
+            transcription_fallbacks: cfg.transcription_fallback_models.len(),
+            transcription_language: id(&cfg.transcription_language),
+            dual_transcription: cfg.dual_transcription_enabled,
+            cleanup_enabled: cfg.cleanup_enabled,
+            cleanup_model: id(&cfg.cleanup_default_model),
+            cleanup_fallbacks: cfg.cleanup_fallback_models.len(),
+            cleanup_intensity: id(&cfg.cleanup_intensity),
+            cleanup_cache: cfg.cleanup_cache_enabled,
+            custom_cleanup_prompt: !cfg.cleanup_prompt_override.trim().is_empty(),
+            tone: id(profile),
+            contextual_formatting: cfg.contextual_formatting_enabled,
+            caps_lock_uppercase: cfg.caps_lock_uppercase_enabled,
+            voice_commands: cfg.voice_commands_enabled,
+            clipboard_phrase: cfg.clipboard_phrase_enabled,
+            paste_in_chunks: cfg.paste_in_chunks,
+            auto_learn: cfg.auto_learn_enabled,
+            t3_skills: cfg.t3_skill_catalog.is_some(),
+        });
+    });
     telemetry.archive(|draft| {
         for key in [&cfg.key_groq, &cfg.key_openai, &cfg.key_google, &cfg.key_assemblyai, &cfg.key_openrouter, &cfg.key_xai]
             .into_iter()
@@ -1406,7 +1430,7 @@ pub async fn retry_transcription_impl(
     let everywhere_context = db::query_context(&db_handle, db::EVERYWHERE_CONTEXT_ID).ok();
     capture.profile = apply_app_style_overrides(&mut cfg, mapping.as_ref(), context.as_ref(), everywhere_context.as_ref());
     cfg.paste_in_chunks = cfg!(desktop) && capture.paste_in_chunks;
-    archive_config(&telemetry, &cfg, &capture.profile, &capture.process_name, &capture.context);
+    record_config(&telemetry, &cfg, &capture.profile, &capture.process_name, &capture.context);
     emit_pill_context(app, &capture.context.label);
 
     emit_pill_stage(app, "transcribing");
@@ -1434,8 +1458,8 @@ pub async fn retry_transcription_impl(
     if !has_spoken_content(&raw) || is_transcription_hallucination(&raw) {
         telemetry.discarded(FailureCategory::EmptyResponse);
         log::warn!(
-            "pipeline: retry transcription had no spoken content or matched a hallucination pattern, dropping raw=\"{}\"",
-            preview_text(&raw, 60)
+            "pipeline: retry transcription had no spoken content or matched a hallucination pattern, dropping raw_chars={}",
+            raw.chars().count()
         );
         hide_pill(app);
         anyhow::bail!("Recording was too quiet — nothing was transcribed");

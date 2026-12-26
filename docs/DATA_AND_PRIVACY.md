@@ -112,6 +112,8 @@ switch, also off by default, keeps a WAV copy of the audio.
 - Unlocking Developer mode does not enable verbose logging by itself.
 - Verbose logging must be enabled explicitly from the Developer panel.
 
+Verenu's own log messages leave out dictated text, with verbose logging on or off. When a provider's error answer repeats a transcript or prompt, the logs and error messages leave that answer out.
+
 Current logging paths are intended to use redacted metadata rather than raw private content. That means counts, ids, model names, app identifiers, filenames, and redacted path labels are preferred over dictated text, prompt bodies, raw dictionary terms, raw snippet expansions, or full local paths.
 
 Even with that hardening, log exports can still contain sensitive operational detail. Do not share them casually.
@@ -131,7 +133,11 @@ Contexts, vocabulary, snippets, sub-apps and sync configuration. It can replace
 or delete API keys in the native credential store but cannot read them back.
 The grant is not a boundary against a malicious process running as the same OS
 user, which may be able to inspect process environments or access app data.
-History text is returned only when the caller explicitly requests it. The API
+History text is returned only when the caller explicitly requests it.
+The diagnostics permission never returns dictated text. Its answers are built from
+numbers, flags, fixed labels, app identifiers, and provider and model names. Verenu keeps the outcome,
+timings and applied settings of the last 100 dictations in memory for it, without
+text, until the app closes. The API
 has no credential-read, arbitrary SQL,
 shell, audio-capture, or text-injection operation. Requests stay on the device;
 the prompt-test operation can make the same provider request as the app and
@@ -259,11 +265,13 @@ The last imported catalog remains available offline until a successful pull
 replaces it or you disconnect. Credential expiry and failed pulls require
 reconnecting to refresh, but do not erase saved skills. A failed pull from a
 changed environment retains the previously paired environment's catalog.
-Public addresses require HTTPS; localhost and private LAN addresses can use HTTP.
-Tailscale is optional.
+Public addresses require HTTPS. Localhost, private LAN, and Tailscale addresses
+can use HTTP. Tailscale is optional. Pairing needs T3 Code 0.1.16 or newer.
 
 Verenu combines all imported provider/workspace catalogs into one shared skill
-list, deduplicated by name. No workspace selection is required. Only dictation
+list, deduplicated by name. No workspace selection is required. Skills turned
+off in T3's settings are left out, unless a T3 project turns them back on. Skills
+whose names T3 cannot recognize in a message are left out too. Only dictation
 captured in the T3 desktop app receives this list.
 With cleanup enabled, only skill identifiers are sent to the configured
 cleanup provider as matching evidence. Descriptions remain local for browsing;

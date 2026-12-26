@@ -387,14 +387,17 @@ impl Log for SessionLogger {
             "[{}] {:<5} [{}] {}", timestamp, record.level(), record.target(), redacted
         );
         super::log_files::append(&line);
+        let origin = record.file_static().zip(record.line());
         let structured = crate::system::diagnostics::record_log(
             record.level().as_str(),
             record.target(),
             &redacted,
+            origin,
         );
         if record.level() == log::Level::Error {
             let _ = crate::system::diagnostics::record_failure(
                 crate::system::diagnostics::FailureInput {
+                    origin,
                     subsystem: record.target().to_owned(),
                     cause: redacted.clone(),
                     error_category: Some("log.error".to_owned()),
@@ -434,6 +437,12 @@ impl Log for SessionLogger {
 }
 
 #[cfg(test)]
+pub(crate) fn register_for_test() {
+    let _ = log::set_logger(&LOGGER);
+    log::set_max_level(LevelFilter::Debug);
+}
+
+#[cfg(test)]
 mod tests {
     use super::{find_json_string_end, recent, redact_json_key_ci, LOG_BUFFER};
     use log::Log;
@@ -459,13 +468,7 @@ mod tests {
         super::SessionLogger.log(&record);
     }
 
-    fn ensure_logger_registered() {
-        static REGISTERED: std::sync::Once = std::sync::Once::new();
-        REGISTERED.call_once(|| {
-            let _ = log::set_logger(&super::LOGGER);
-            log::set_max_level(log::LevelFilter::Debug);
-        });
-    }
+    use super::register_for_test as ensure_logger_registered;
 
     fn buffer_lines() -> Vec<String> {
         recent(Some(50))
