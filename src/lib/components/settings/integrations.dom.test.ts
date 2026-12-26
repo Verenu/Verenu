@@ -77,7 +77,7 @@ describe('Integrations', () => {
 describe('Agent approval', () => {
   const show = (persistent = false) => {
     const spies = { ondeny: vi.fn(), onapprove: vi.fn() };
-    render(AgentPairDialog, { busy: false, code: 'A1B2C3D4E5F6', persistent, ...spies });
+    render(AgentPairDialog, { allowReady: true, busy: false, code: 'A1B2C3D4E5F6', persistent, ...spies });
     return spies;
   };
 
@@ -94,8 +94,8 @@ describe('Agent approval', () => {
     const dialog = screen.getByRole('dialog', { name: 'Allow agent access?' });
     expect(within(dialog).getByText('A1B2C3D4E5F6')).toBeTruthy();
     expect(dialog.textContent).toContain('not Verenu itself');
-    expect(dialog.textContent).toContain('long-term access');
-    expect(within(dialog).getAllByRole('switch')).toHaveLength(10);
+    expect(dialog.textContent).toContain('until you remove it in Settings, Integrations');
+    expect(within(dialog).getAllByRole('switch')).toHaveLength(11);
     expect(dialog.querySelector('[aria-expanded]')).toBeNull();
     expect(dialog.querySelector('.btn-primary')).toBeNull();
   });

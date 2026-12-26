@@ -17,6 +17,8 @@ export type PillView = {
   state: PillState;
   edge: PillEdge;
   context: string | null;
+  /** The context is the name of another app that is recording. */
+  app: boolean;
   cleanup: string | null;
   message: string;
   audio: AudioStatus;
@@ -62,7 +64,7 @@ export function createPillController({ change, invoke }: {
 }) {
   const timers = createTimers<'appear' | 'stage' | 'leave' | 'preview' | 'trouble'>();
   const view: PillView = {
-    state: 'idle', edge: 'bottom', context: null, cleanup: null, message: '',
+    state: 'idle', edge: 'bottom', context: null, app: false, cleanup: null, message: '',
     audio: 'starting', trouble: false, canUndo: false, copied: false, demo: false, monitorScale: null,
   };
   /** The state the backend is in, which is what it checks replies against. */
@@ -110,6 +112,7 @@ export function createPillController({ change, invoke }: {
     audio.stop();
     nextStage = null;
     view.context = null;
+    view.app = false;
     view.cleanup = null;
     view.demo = false;
     if (view.state !== 'idle') show('idle');
@@ -198,7 +201,11 @@ export function createPillController({ change, invoke }: {
     message: (message) => { view.message = message ?? ''; },
     state: onState,
     // Leaving clears these once; an idle update must not blank them mid-exit.
-    context: (context, state) => { if (state !== 'idle') view.context = context?.trim() || null; },
+    context: (context, state, isApp) => {
+      if (state === 'idle') return;
+      view.context = context?.trim() || null;
+      view.app = isApp;
+    },
     stage: onStage,
     details: ({ state, cleanup, can_undo: canUndo }) => {
       if (state === 'idle') return;

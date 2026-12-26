@@ -57,6 +57,16 @@ group.each(PILL_EDGES.map(({ id }) => id))('on the %s edge', (edge) => {
     });
   }
 
+  test('an app that is recording is named in full', () => {
+    for (const note of ['App: Notes', `App: ${'W'.repeat(40)}`, `Browser: …${'x'.repeat(34)}\nCan’t hear you`]) {
+      const l = describe(input({ edge, state: 'handsfree', note, app: true }), metrics);
+      expect(l.text.replace(/\s/g, '')).toBe(note.replace(/\s/g, ''));
+      expect(originX(edge, l.w)).toBeGreaterThanOrEqual(EDGE_GAP);
+      expect(originX(edge, l.w) + l.w).toBeLessThanOrEqual(CANVAS_W - EDGE_GAP);
+      if (edge === 'top' || edge === 'bottom') expect(l.h).toBeGreaterThanOrEqual(32 + l.lines * LINE + 6);
+    }
+  });
+
   test('hands-free buttons stay put when words open', () => {
     const plain = describe(input({ edge, state: 'handsfree' }), metrics);
     const worded = describe(input({ edge, state: 'handsfree', note: 'Customer support\nLight cleanup' }), metrics);

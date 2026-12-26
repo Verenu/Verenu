@@ -83,7 +83,7 @@
         engine.show({ ...view, message: view.message && classifyIpcError(view.message).message });
         dumpExtras = {
           pillState: view.state, backendState: controller.backendState, edge: view.edge, errorMsg: view.message,
-          contextLabel: view.context, cleanup: view.cleanup, audioStatus: view.audio, canUndo: view.canUndo,
+          contextLabel: view.context, contextIsApp: view.app, cleanup: view.cleanup, audioStatus: view.audio, canUndo: view.canUndo,
         };
       },
     });
@@ -194,6 +194,8 @@
   .inner { position: absolute; left: 0; top: 0; width: 0; height: 0; font: 500 var(--fs-small, 12.5px)/16px var(--sans); will-change: transform; }
   .word { position: absolute; left: 0; top: 0; opacity: 0; white-space: pre; overflow: hidden; pointer-events: none; will-change: transform, opacity; }
   .word:global(.scroll) { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: auto; }
+  /* Another app is recording. Inverted, so it never looks like the name of a context. */
+  .word:global(.app) { overflow: visible; background: var(--pill-fg); color: var(--pill-bg); box-shadow: 0 0 0 3px var(--pill-fg), -4px 0 0 3px var(--pill-fg), 4px 0 0 3px var(--pill-fg); border-radius: 2px; }
   /* The last line fades while there is more below it. */
   .word:global(.scroll.more) { -webkit-mask-image: linear-gradient(#000 calc(100% - 20px), transparent); mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
   .control {

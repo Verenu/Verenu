@@ -2,6 +2,7 @@ pub mod apps;
 pub mod connectivity;
 pub mod diagnostics;
 pub mod diagnostic_journal;
+pub mod dictation_records;
 pub mod icons;
 pub mod logger;
 #[cfg(target_os = "linux")]
@@ -22,6 +23,7 @@ pub mod memory;
 pub mod notify;
 pub mod omarchy_theme;
 pub mod platform;
+pub mod public_log;
 pub mod session;
 pub mod t3_dictionary;
 pub mod t3_skills;

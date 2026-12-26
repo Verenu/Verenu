@@ -612,6 +612,8 @@ pub(crate) const T3_INTEGRATION: &str = "t3_integration";
 pub(crate) const KEY_T3_INTEGRATION: &str = "key_t3_integration";
 pub(crate) const T3_INTEGRATION_ALTERNATE: &str = "t3_integration_alternate";
 pub(crate) const KEY_T3_INTEGRATION_ALTERNATE: &str = "key_t3_integration_alternate";
+/// Changed only by `browser_apps_set`, never through `save_setting` or by an agent.
+pub(crate) const BROWSER_APPS: &str = "browser_apps";
 pub(crate) const GITHUB_COMMIT_CACHE: &str = "github_commit_cache";
 pub const AUTOSTART_ENABLED: &str = "autostart_enabled";
 pub const CAPS_LOCK_UPPERCASE: &str = "caps_lock_uppercase_enabled";

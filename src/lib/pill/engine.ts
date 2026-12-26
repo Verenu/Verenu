@@ -258,6 +258,7 @@ export function createPillEngine(
           snap(WORD + word * 3 + 1, x + (roll || edge === 'top' || edge === 'bottom' ? 0 : edge === 'right' ? 5 : -5));
           snap(WORD + word * 3 + 2, y + (roll ? 7 : 0));
         }
+        el.words[word].classList.toggle('app', !!l.app);
         el.words[word].style.width = `${l.tw}px`;
         el.words[word].style.height = `${l.lines * LINE}px`;
         el.words[word].style.textAlign = isListening(state) && (edge === 'top' || edge === 'bottom') ? 'center' : 'left';
@@ -344,14 +345,19 @@ export function createPillEngine(
   function note(): string {
     if (!isListening(state)) return '';
     if (view.demo) return '';
-    if (view.audio === 'muted') return TROUBLE.muted;
-    if (view.trouble && (view.audio === 'unheard' || view.audio === 'weak')) return TROUBLE[view.audio];
+    const trouble = view.audio === 'muted' || (view.trouble && (view.audio === 'unheard' || view.audio === 'weak'))
+      ? TROUBLE[view.audio] : '';
+    if (namesApp()) return [view.context, trouble].filter(Boolean).join('\n');
+    if (trouble) return trouble;
     if (details && state === 'handsfree') {
       const cleanup = cleanupLabel(view.cleanup);
       return [view.context, cleanup].filter(Boolean).join('\n');
     }
     return noteFor ?? '';
   }
+
+  /** While another app records, the pill says so the whole time. */
+  const namesApp = () => isListening(state) && view.app && !!view.context;
 
   function tone(): Tone {
     if (isListening(state)) {
@@ -386,7 +392,7 @@ export function createPillEngine(
     const label = isWorking(state) && (state === 'loading_model' || slow || explain())
       ? LABELS[state as keyof typeof LABELS] : '';
     const next = describe({
-      edge, state, note: note(), label, message: view.message, muted: isListening(state) && view.audio === 'muted',
+      edge, state, note: note(), app: namesApp(), label, message: view.message, muted: isListening(state) && view.audio === 'muted',
       copied: view.copied, open: view.canUndo && (pointed || state !== 'done'), tone: tone(),
     }, metrics);
     next.w = even(next.w);
@@ -701,7 +707,7 @@ export function createPillEngine(
         }
       }
       // Only news gets words: a context that differs from the last dictation's.
-      if (isListening(state) && !next.demo && next.context && next.context !== knownContext) {
+      if (isListening(state) && !next.demo && !next.app && next.context && next.context !== knownContext) {
         knownContext = next.context;
         if (next.context !== 'Everywhere') {
           noteFor = next.context;

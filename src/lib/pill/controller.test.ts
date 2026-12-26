@@ -12,7 +12,7 @@ function setup() {
     invoke,
   });
   let revision = 0;
-  const snapshot = { state: 'idle', context: null as string | null, message: null as string | null, stage: null as string | null,
+  const snapshot = { state: 'idle', context: null as string | null, context_is_app: false, message: null as string | null, stage: null as string | null,
     cleanup: null as string | null, edge: 'left', monitor_scale: 1.25, can_undo: false,
     state_revision: 0, context_revision: 0, message_revision: 0, stage_revision: 0 };
   const send = (update: Partial<typeof snapshot>) => {
@@ -53,6 +53,18 @@ it('goes from a whole dictation to done and leaves by itself', () => {
   vi.advanceTimersByTime(DONE_MS);
   expect(states).toEqual(['recording', 'transcribing', 'cleaning', 'done', 'idle']);
   expect(invoke).toHaveBeenCalledWith('hide_dictation_pill', { expectedState: 'done' });
+});
+
+it('knows an app that is recording from a context, until the next dictation', () => {
+  const { pill, send } = setup();
+  send({ state: 'handsfree' });
+  send({ context: 'App: Notes', context_is_app: true });
+  expect(pill.view).toMatchObject({ context: 'App: Notes', app: true });
+  send({ state: 'recording', context: 'Slack', context_is_app: false });
+  expect(pill.view).toMatchObject({ context: 'Slack', app: false });
+  send({ state: 'handsfree', context: 'App: Notes', context_is_app: true });
+  send({ state: 'idle' });
+  expect(pill.view).toMatchObject({ context: null, app: false });
 });
 
 it('keeps each stage readable and skips to the newest', () => {

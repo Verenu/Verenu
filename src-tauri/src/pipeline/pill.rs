@@ -28,6 +28,8 @@ static PILL_INPUT: Mutex<PillInput> = Mutex::new(PillInput { interactive: false,
 struct PillSnapshot {
     state: String,
     context: Option<String>,
+    /// The context names an app that is recording, not a Context.
+    context_is_app: bool,
     /// Name of the cleanup level this dictation will use, or "none".
     cleanup: Option<String>,
     monitor_scale: Option<f64>,
@@ -47,6 +49,7 @@ impl PillSnapshot {
         Self {
             state: String::new(),
             context: None,
+            context_is_app: false,
             cleanup: None,
             monitor_scale: None,
             edge: "bottom",
@@ -68,6 +71,7 @@ impl PillSnapshot {
         self.can_undo = false;
         if !matches!(state, "processing" | "loading_local_model" | "handsfree" | "done") {
             self.context = None;
+            self.context_is_app = false;
             self.cleanup = None;
             self.context_revision = self.revision;
         }
@@ -101,7 +105,8 @@ impl PillSnapshot {
         self.stage = next;
     }
 
-    fn set_context(&mut self, context: &str) {
+    fn set_context(&mut self, context: &str, is_app: bool) {
+        self.context_is_app = is_app;
         self.revision += 1;
         self.context_revision = self.revision;
         self.context = Some(context.to_string());
@@ -141,6 +146,35 @@ fn publish_to_pill(app: &AppHandle, change: impl FnOnce(&mut PillSnapshot)) {
 pub(crate) fn queue_pill_context(context: &str) {
     if let Ok(mut slot) = PENDING_PILL_CONTEXT.lock() {
         *slot = Some(context.to_string());
+    }
+}
+
+/// Label of the app that owns the running dictation.
+fn current_app(app: &AppHandle) -> Option<String> {
+    let state = app.try_state::<SharedState>()?;
+    let guard = state.lock().ok()?;
+    guard.current_app().map(|session| session.label())
+}
+
+const APP_RECORDING: &str = "handsfree";
+
+/// The user must see that another app is recording, so late events of earlier dictations
+/// cannot change or hide the pill.
+fn app_keeps_pill(app: &AppHandle, next: &str) -> bool {
+    next != APP_RECORDING
+        && app.try_state::<SharedState>().is_some_and(|state| state.lock().is_ok_and(|state| state.pill_is_held_by_app()))
+}
+
+/// Puts the pill back if an event that raced with the start of an app recording replaced it.
+pub(crate) fn keep_app_pill(app: &AppHandle) {
+    if crate::is_dev_session() || !app_keeps_pill(app, "") {
+        return;
+    }
+    let is_recording = app.state::<SharedState>().lock().is_ok_and(|state| state.lifecycle.is_recording());
+    let names_app = CURRENT_PILL_SNAPSHOT.lock().is_ok_and(|snapshot| snapshot.state == APP_RECORDING && snapshot.context_is_app);
+    if is_recording && (!names_app || !PILL_VISUALLY_ACTIVE.load(Ordering::SeqCst)) {
+        show_pill(app, APP_RECORDING);
+        emit_pill_context(app, "");
     }
 }
 
@@ -442,6 +476,9 @@ pub(crate) fn show_pill(app: &AppHandle, state: &str) {
 
 /// Changes the state of a pill that is already where it belongs.
 pub(crate) fn update_pill_state(app: &AppHandle, state: &str) {
+    if app_keeps_pill(app, state) {
+        return;
+    }
     let Some(pill) = app.get_webview_window("pill") else {
         show_pill(app, state);
         return;
@@ -451,6 +488,9 @@ pub(crate) fn update_pill_state(app: &AppHandle, state: &str) {
 }
 
 fn show_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
+    if app_keeps_pill(app, state) {
+        return;
+    }
     if crate::is_dev_session() {
         app.emit(
             "verenu:pill-state",
@@ -550,7 +590,11 @@ fn reveal_pill(
     moved: Option<PillMove>,
 ) {
     PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
-    let context = PENDING_PILL_CONTEXT.lock().ok().and_then(|mut slot| slot.take());
+    let queued = PENDING_PILL_CONTEXT.lock().ok().and_then(|mut slot| slot.take());
+    // The pill names a recording app from its first frame.
+    let app_label = (state == APP_RECORDING).then(|| current_app(app)).flatten();
+    let is_app = app_label.is_some();
+    let context = app_label.or(queued);
     let clickable = clickable_rect().is_some();
     let announce = |app: &AppHandle| {
         publish_to_pill(app, |snapshot| {
@@ -560,7 +604,7 @@ fn reveal_pill(
             }
             snapshot.set_state(state, message);
             if let Some(context) = &context {
-                snapshot.set_context(context);
+                snapshot.set_context(context, is_app);
             }
         });
     };
@@ -720,6 +764,9 @@ pub(crate) fn dismiss_pill(app: &AppHandle, expected_state: Option<&str>) {
 }
 
 pub(crate) fn hide_pill(app: &AppHandle) {
+    if app_keeps_pill(app, "idle") {
+        return;
+    }
     if crate::is_dev_session() {
         app.emit("verenu:pill-state", serde_json::json!({"state": "idle"}))
             .ok();
@@ -761,6 +808,9 @@ pub(crate) fn hide_pill(app: &AppHandle) {
 /// Ends a successful dictation: a short confirmation that can also take the
 /// paste back.
 pub(super) fn show_done_pill(app: &AppHandle, can_undo: bool) {
+    if app_keeps_pill(app, "done") {
+        return;
+    }
     if crate::is_dev_session() {
         app.emit("verenu:pill-state", serde_json::json!({"state": "done", "canUndo": can_undo}))
             .ok();
@@ -829,7 +879,7 @@ pub(crate) fn native_test_pill(
         } else {
             show_native_pill_msg(app, state, message);
             if let Some(context) = context {
-                publish_to_pill(app, |snapshot| snapshot.set_context(context));
+                publish_to_pill(app, |snapshot| snapshot.set_context(context, false));
             }
         }
     }
@@ -888,6 +938,9 @@ pub(super) fn show_partial_paste_pill(app: &AppHandle) {
 }
 
 pub(crate) fn show_copied_pill(app: &AppHandle, msg: &str) {
+    if current_app(app).is_some() {
+        return;
+    }
     if super::start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Stop);
     }
@@ -903,17 +956,25 @@ pub(crate) fn emit_pill_stage(app: &AppHandle, stage: &str) {
 }
 
 pub(crate) fn emit_pill_context(app: &AppHandle, context: &str) {
+    let label = current_app(app);
+    let is_app = label.is_some();
+    let context = label.as_deref().unwrap_or(context);
     if crate::is_dev_session() {
         app.emit("verenu:pill-context", context).ok();
         return;
     }
-    publish_to_pill(app, |snapshot| snapshot.set_context(context));
+    publish_to_pill(app, |snapshot| snapshot.set_context(context, is_app));
 }
 
 pub(crate) fn emit_pill_cleanup(app: &AppHandle, cleanup: &str) {
     if !crate::is_dev_session() {
         publish_to_pill(app, |snapshot| snapshot.set_cleanup(cleanup));
     }
+}
+
+/// The error pill offers Retry, which only exists for the user's own dictation.
+fn error_state(app: &AppHandle) -> &'static str {
+    if current_app(app).is_some() { "clipboard_warning" } else { "error" }
 }
 
 pub(super) async fn show_error_pill(app: &AppHandle, msg: &str) {
@@ -931,11 +992,11 @@ pub(super) fn show_hint_pill(app: &AppHandle, msg: &str) {
 }
 
 pub(super) fn reject_with_pill(app: &AppHandle, msg: &str) {
-    app.emit("verenu:error", msg).ok();
+    super::emit_error(app, msg);
     if super::start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Error);
     }
-    show_pill_msg(app, "error", Some(msg));
+    show_pill_msg(app, error_state(app), Some(msg));
 }
 
 #[cfg(test)]
@@ -999,7 +1060,10 @@ mod context_replay_tests {
         let mut snapshot = PillSnapshot::default();
         snapshot.set_state("processing", None);
         let first = snapshot.clone();
-        snapshot.set_context("Synthetic context");
+        snapshot.set_context("Browser: example.org", true);
+        assert!(snapshot.context_is_app);
+        snapshot.set_context("Synthetic context", false);
+        assert!(!snapshot.context_is_app);
         snapshot.set_stage("cleaning");
         let updated = snapshot.clone();
         assert_eq!(updated.state_revision, first.state_revision);
