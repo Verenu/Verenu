@@ -196,6 +196,11 @@ fn clipping_advice(stats: &InputLevelStats, gain: f32) -> &'static str {
     }
 }
 
+/// Cheap check that does not open or list devices.
+pub(crate) fn has_input_device() -> bool {
+    cpal::default_host().default_input_device().is_some()
+}
+
 pub fn list_input_devices() -> Vec<String> {
     let host = cpal::default_host();
     let names: Vec<String> = host
@@ -504,6 +509,8 @@ pub struct RecordingSession {
     /// Capture stopped by itself, at the duration limit or after losing samples.
     pub(crate) ended_early: Arc<AtomicBool>,
     pub(crate) started_at: std::time::Instant,
+    /// Recorded for another app, so the audio is never kept for this user to resume.
+    pub(crate) for_app: bool,
 }
 
 /// The microphone delivered no samples before the recording stopped.
@@ -694,6 +701,7 @@ impl RecordingSession {
             stream_error: Arc::new(AtomicBool::new(false)),
             ended_early: Arc::new(AtomicBool::new(false)),
             started_at: std::time::Instant::now(),
+            for_app: false,
         }
     }
 
@@ -1181,6 +1189,7 @@ impl RecordingSession {
             stream_error,
             ended_early,
             started_at: std::time::Instant::now(),
+            for_app: false,
         })
     }
 

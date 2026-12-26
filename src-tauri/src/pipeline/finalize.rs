@@ -24,6 +24,24 @@ pub(super) struct PipelineCompletionContext<'a> {
     pub(super) context: ResolvedContextIdentity,
 }
 
+/// Where the finished text goes.
+#[derive(Debug, PartialEq)]
+enum Delivery {
+    App,
+    Events,
+    Clipboard,
+    Insert,
+}
+
+fn delivery(for_app: bool, event_only: bool, self_inject: bool) -> Delivery {
+    match (for_app, event_only, self_inject) {
+        (true, _, _) => Delivery::App,
+        (_, true, _) => Delivery::Events,
+        (_, _, true) => Delivery::Clipboard,
+        _ => Delivery::Insert,
+    }
+}
+
 fn dictionary_protects_initial_case(text: &str, entries: &[db::DictionaryEntry]) -> bool {
     let Some(start) = text
         .char_indices()
@@ -53,6 +71,8 @@ pub(super) async fn finalize_pipeline_completion(
     state: &SharedState,
     ctx: PipelineCompletionContext<'_>,
 ) -> anyhow::Result<db::RecentEntry> {
+    let app_session = ctx.telemetry.and_then(PipelineTelemetry::app);
+    let event_only = ctx.event_only || app_session.is_some();
     let dict_stage = std::time::Instant::now();
     let (mut final_text_substituted, mut applied_dict_ids, mut applied_term_ids, mut vocabulary_replacements) =
         dictionary::apply_substitutions_details(ctx.final_text_before_dict, ctx.dict_entries);
@@ -178,7 +198,10 @@ pub(super) async fn finalize_pipeline_completion(
     .await
     {
         Ok(Ok(entry)) => {
-            super::failover::discard_durable();
+            // An app dictation has no durable copy. What is on disk belongs to the user.
+            if app_session.is_none() {
+                super::failover::discard_durable();
+            }
             if let Ok(mut st) = lock_state(state) {
                 st.failover_session_id = None;
                 st.failover_reuse_id = false;
@@ -232,10 +255,10 @@ pub(super) async fn finalize_pipeline_completion(
     let inject_stage = std::time::Instant::now();
     if let Some(telemetry) = ctx.telemetry {
         telemetry.insertion_attempted();
-        if ctx.cfg.contextual_formatting_enabled && !ctx.event_only {
+        if ctx.cfg.contextual_formatting_enabled && !event_only {
             telemetry.feature("contextual_formatting");
         }
-        if ctx.cfg.auto_learn_enabled && !ctx.event_only {
+        if ctx.cfg.auto_learn_enabled && !event_only {
             telemetry.feature("auto_learn");
         }
     }
@@ -251,7 +274,7 @@ pub(super) async fn finalize_pipeline_completion(
     log::debug!(
         "pipeline: injection decision target_hwnd={} event_only={} self_inject={}",
         ctx.target_hwnd,
-        ctx.event_only,
+        event_only,
         self_inject
     );
 
@@ -260,7 +283,11 @@ pub(super) async fn finalize_pipeline_completion(
             .first()
             .is_some_and(|marker| final_text_substituted.trim_start().starts_with(marker))
     });
-    let injected = if ctx.event_only {
+    let delivery = delivery(app_session.is_some(), event_only, self_inject);
+    if let Some(app_session) = app_session {
+        app_session.done(delivered_text.clone());
+    }
+    let injected = if matches!(delivery, Delivery::App | Delivery::Events) {
         injection::InjectionOutcome {
             text: delivered_text.clone(),
             context_state: "event_only",
@@ -268,7 +295,7 @@ pub(super) async fn finalize_pipeline_completion(
             probe_source: "unavailable",
             selection_state: "unknown",
         }
-    } else if self_inject {
+    } else if delivery == Delivery::Clipboard {
         log::info!("pipeline: self-inject detected — clipboard fallback");
         if let Err(e) = injection::copy_to_clipboard(&delivered_text).await {
             log::warn!("pipeline: clipboard fallback write failed: {e}");
@@ -336,7 +363,7 @@ pub(super) async fn finalize_pipeline_completion(
         "pipeline: dictation outcome id={} result={} event_only={} words={} duration_ms={} inject_ms={}",
         entry.id,
         injected.case_decision,
-        ctx.event_only,
+        event_only,
         entry.words,
         ctx.duration_ms,
         injection_elapsed.as_millis()
@@ -358,7 +385,7 @@ pub(super) async fn finalize_pipeline_completion(
             }
             "clipboard_fallback" => telemetry.delivered("clipboard_fallback", entry.words),
             _ => telemetry.delivered(
-                if ctx.event_only {
+                if event_only {
                     "event_only"
                 } else {
                     "direct_insertion"
@@ -394,9 +421,10 @@ pub(super) async fn finalize_pipeline_completion(
         injected_text.chars().count(),
         injection_elapsed.as_millis()
     );
-    app.emit("verenu:transcribed", &injected_text).ok();
+    // Verenu's own pages only learn that history changed. The text is the app's.
+    app.emit("verenu:transcribed", if app_session.is_some() { "" } else { &injected_text }).ok();
 
-    if ctx.event_only {
+    if event_only {
         hide_pill(app);
         return Ok(entry);
     }
@@ -458,6 +486,18 @@ pub(super) async fn finalize_pipeline_completion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_dictation_is_never_inserted_or_copied() {
+        for event_only in [false, true] {
+            for self_inject in [false, true] {
+                assert_eq!(delivery(true, event_only, self_inject), Delivery::App);
+            }
+        }
+        assert_eq!(delivery(false, true, true), Delivery::Events);
+        assert_eq!(delivery(false, false, true), Delivery::Clipboard);
+        assert_eq!(delivery(false, false, false), Delivery::Insert);
+    }
 
     fn entry(term: &str) -> db::DictionaryEntry {
         db::DictionaryEntry {

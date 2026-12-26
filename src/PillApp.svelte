@@ -1216,7 +1216,7 @@
     border-radius: 999px;
     padding: 3px 7px;
     white-space: nowrap;
-    max-width: 180px;
+    max-width: 320px;
      overflow: hidden;
      text-overflow: ellipsis;
      animation: chipIn 0.18s ease-out both;

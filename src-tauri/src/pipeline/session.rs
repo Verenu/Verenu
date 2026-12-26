@@ -164,6 +164,8 @@ pub struct RecordingStartOptions {
     pub start_cue_delay_ms: Option<u64>,
     pub durable: bool,
     pub on_capture_end: CaptureEnd,
+    /// The app session that reserved this start. `None` for the user's own dictation.
+    pub app_session: Option<uuid::Uuid>,
 }
 
 pub fn start_recording_session(
@@ -193,6 +195,7 @@ pub fn start_recording_session(
             start_cue_delay_ms,
             durable: pill_state == "recording" || pill_state == "handsfree",
             on_capture_end: CaptureEnd::Insert,
+            app_session: None,
         },
     ) {
         log::error!("start recording: {e}");
@@ -216,6 +219,10 @@ pub fn start_recording_session_ex(
     options: RecordingStartOptions,
 ) -> Result<(), String> {
     start_recording_session_ex_with_context(app, state, pill_state, handless, options, None)
+}
+
+fn reserved_by(state: &AppState, app_session: Option<uuid::Uuid>) -> bool {
+    state.app_session.as_ref().map(|app| app.id()) == app_session
 }
 
 pub fn start_recording_session_ex_with_context(
@@ -243,7 +250,7 @@ pub fn start_recording_session_ex_with_context(
         if !crate::system::mac_app::is_accessibility_verified()
             && !crate::commands::check_accessibility_permission(false)
         {
-            release_starting_reservation(state);
+            release_starting_reservation_for_claim(state, None, options.app_session);
             crate::analytics::with(app, |analytics| {
                 analytics.permission_event("accessibility", "missing");
             });
@@ -256,7 +263,7 @@ pub fn start_recording_session_ex_with_context(
         match crate::system::mac_app::microphone_permission_status() {
             crate::system::mac_app::MicrophonePermission::Denied
             | crate::system::mac_app::MicrophonePermission::Restricted => {
-                release_starting_reservation(state);
+                release_starting_reservation_for_claim(state, None, options.app_session);
                 crate::analytics::with(app, |analytics| {
                     analytics.input_health("microphone_permission_missing");
                 });
@@ -326,12 +333,12 @@ pub fn start_recording_session_ex_with_context(
                 if let Some(session_id) = exclusive_mic_session_id {
                     crate::system::volume::release_mic(session_id);
                 }
-                release_starting_reservation(state);
+                release_starting_reservation_for_claim(state, None, options.app_session);
                 return Err(e.to_string());
             }
         };
         let prepend_audio = match &st.lifecycle {
-            DictationLifecycle::Starting { prepend_audio } => prepend_audio.clone(),
+            DictationLifecycle::Starting { prepend_audio } if reserved_by(&st, options.app_session) => prepend_audio.clone(),
             _ => {
                 log::warn!(
                     "start_recording_session_ex: lifecycle was not Starting when installing Recording"
@@ -340,7 +347,6 @@ pub fn start_recording_session_ex_with_context(
                 if let Some(session_id) = exclusive_mic_session_id {
                     crate::system::volume::release_mic(session_id);
                 }
-                release_starting_reservation(state);
                 return Err(
                     "Recording start reservation was lost before the microphone opened".to_string(),
                 );
@@ -441,7 +447,7 @@ pub fn start_recording_session_ex_with_context(
                     Ok(st) => st,
                     Err(e) => {
                         let _ = session.stop();
-                        release_starting_reservation_for_claim(state, mute_claim);
+                        release_starting_reservation_for_claim(state, mute_claim, options.app_session);
                         if let Some(claim) = mute_claim {
                             claim.release();
                         }
@@ -455,6 +461,7 @@ pub fn start_recording_session_ex_with_context(
                     }
                 };
                 if !matches!(&st.lifecycle, DictationLifecycle::Starting { .. })
+                    || !reserved_by(&st, options.app_session)
                     || mute_claim.is_some_and(|claim| !claim.is_current())
                 {
                     log::warn!(
@@ -478,6 +485,10 @@ pub fn start_recording_session_ex_with_context(
                 }
                 if pause_media {
                     crate::system::media_control::begin_dictation_media_pause();
+                }
+                if let Some(app) = st.current_app() {
+                    app.begin_recording(level_arc.clone(), ended_early_arc.clone());
+                    session.for_app = true;
                 }
                 st.lifecycle = DictationLifecycle::Recording {
                     session,
@@ -571,7 +582,7 @@ pub fn start_recording_session_ex_with_context(
             if options.durable {
                 super::failover::abandon_live();
             }
-            release_starting_reservation_for_claim(state, mute_claim);
+            release_starting_reservation_for_claim(state, mute_claim, options.app_session);
             if let Some(claim) = mute_claim {
                 claim.release();
             }
@@ -646,6 +657,35 @@ impl Drop for CancelledRun<'_> {
     }
 }
 
+/// Drops a recording that nobody may resume. The microphone closes before the pill hides.
+pub(crate) async fn discard_recording(
+    app: &AppHandle,
+    state: &SharedState,
+    session: audio::RecordingSession,
+    exclusive_mic_session_id: Option<u64>,
+) {
+    let _run = CancelledRun { app, run_id: super::state::analytics_run_id(state) };
+    let stopped = tokio::task::spawn_blocking(move || {
+        let _ = session.stop();
+        if let Some(session_id) = exclusive_mic_session_id {
+            crate::system::volume::release_mic(session_id);
+        }
+    })
+    .await;
+    if stopped.is_err() {
+        log::error!("recording: the discarded recording did not stop cleanly");
+    }
+    if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>() {
+        manager.set_recording_active(false);
+    }
+    if start_stop_sounds_enabled(app) {
+        crate::media::sound::play(crate::media::sound::SoundCue::Cancel);
+    }
+    if state_is_idle(state) {
+        hide_pill(app);
+    }
+}
+
 pub async fn cancel_recording_with_resume(
     app: &AppHandle,
     state: &SharedState,
@@ -654,6 +694,9 @@ pub async fn cancel_recording_with_resume(
     prepend_audio: Option<CapturedAudio>,
     recording_context: ResolvedContextIdentity,
 ) {
+    if session.for_app {
+        return discard_recording(app, state, session, exclusive_mic_session_id).await;
+    }
     let run = CancelledRun { app, run_id: super::state::analytics_run_id(state) };
     let stopped_capture = match stop_and_capture_audio(app, session, exclusive_mic_session_id).await {
         Ok(capture) => capture,
@@ -852,12 +895,13 @@ pub fn stash_cancelled_capture(
 }
 
 pub(crate) fn release_starting_reservation(state: &SharedState) {
-    release_starting_reservation_for_claim(state, None);
+    release_starting_reservation_for_claim(state, None, None);
 }
 
 pub(super) fn release_starting_reservation_for_claim(
     state: &SharedState,
     claim: Option<crate::media::sound::LocalMuteClaim>,
+    app_session: Option<uuid::Uuid>,
 ) {
     let mut st = match state.lock() {
         Ok(st) => st,
@@ -870,6 +914,7 @@ pub(super) fn release_starting_reservation_for_claim(
     };
     if matches!(st.lifecycle, DictationLifecycle::Starting { .. })
         && claim.is_none_or(|claim| claim.is_current())
+        && reserved_by(&st, app_session)
     {
         st.lifecycle = DictationLifecycle::Idle;
     }

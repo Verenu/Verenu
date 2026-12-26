@@ -12,6 +12,8 @@ mod agent_api;
 mod agent_discovery;
 mod android;
 mod api;
+mod app_access;
+mod app_dictation;
 mod app_hotkey;
 mod app_setup;
 #[cfg(desktop)]
@@ -221,6 +223,7 @@ pub fn run() {
         failover_session_id: None,
         failover_reuse_id: false,
         failover_started_at_unix: 0,
+        app_session: None,
     }));
 
     crate::system::logger::init_early();
@@ -409,6 +412,10 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 crate::system::linux_webview::configure_window(&window);
             }
+            if let Err(error) = app_access::manage(app.handle()) {
+                log::warn!("App access is unavailable: {error}");
+            }
+            app_dictation::manage(app.handle());
             #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
             if is_dev_session() {
                 app.manage(settings.clone());
@@ -789,6 +796,8 @@ pub fn run() {
             #[cfg(desktop)] agent_api::agent_pending_request,
             #[cfg(desktop)] agent_api::agent_respond,
             #[cfg(desktop)] agent_api::agent_revoke_all,
+            app_access::access_list,
+            app_access::access_revoke,
             system::windows_titlebar::get_native_titlebar_metrics,
             system::windows_titlebar::set_native_titlebar_theme,
             system::omarchy_theme::get_omarchy_theme,

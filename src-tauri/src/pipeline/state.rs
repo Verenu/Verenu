@@ -1,4 +1,5 @@
 use super::*;
+use crate::app_dictation::{AppSession, CancelReason};
 use crate::core::context::ResolvedContextIdentity;
 use crate::core::window_geometry::WindowTarget;
 use crate::pipeline::pill_position::PillPlacement;
@@ -37,6 +38,21 @@ pub struct AppState {
     pub failover_session_id: Option<String>,
     pub failover_reuse_id: bool,
     pub failover_started_at_unix: i64,
+    /// The app that owns this dictation. Every reservation sets or clears it, so while
+    /// idle it describes the dictation before.
+    pub(crate) app_session: Option<AppSession>,
+}
+
+impl AppState {
+    pub(crate) fn current_app(&self) -> Option<&AppSession> {
+        self.app_session.as_ref().filter(|_| !self.lifecycle.is_idle())
+    }
+
+    fn cancelled_by_user(&self) {
+        if let Some(app) = self.current_app() {
+            app.cancel(CancelReason::ByUser);
+        }
+    }
 }
 
 pub enum DictationLifecycle {
@@ -94,6 +110,8 @@ pub struct ActivePipeline {
     pub context: ResolvedContextIdentity,
     #[allow(dead_code)]
     pub target: WindowTarget,
+    /// Belongs to another app, so its audio is never kept for this user to resume.
+    pub for_app: bool,
 }
 
 pub type SharedState = Arc<Mutex<AppState>>;
@@ -242,6 +260,7 @@ pub(super) fn reserve_provided_capture(state: &SharedState) -> Result<u64, Strin
         return Err("A dictation is already running in this session".into());
     }
     let generation = next_pipeline_generation();
+    st.app_session = None;
     st.lifecycle = DictationLifecycle::Stopping {
         generation,
         prepend_audio: None,
@@ -250,6 +269,14 @@ pub(super) fn reserve_provided_capture(state: &SharedState) -> Result<u64, Strin
 }
 
 pub fn reserve_starting(state: &SharedState) -> Result<(), String> {
+    reserve(state, None)
+}
+
+pub(crate) fn reserve_starting_for_app(state: &SharedState, session: &AppSession) -> Result<(), String> {
+    reserve(state, Some(session.clone()))
+}
+
+fn reserve(state: &SharedState, app_session: Option<AppSession>) -> Result<(), String> {
     if !matches!(crate::legal_deletion::marker_path(&crate::app_data_dir()).try_exists(), Ok(false)) {
         return Err("deletion_pending".into());
     }
@@ -265,6 +292,7 @@ pub fn reserve_starting(state: &SharedState) -> Result<(), String> {
         prepend_audio: None,
     };
     st.recording_context = None;
+    st.app_session = app_session;
     Ok(())
 }
 
@@ -314,8 +342,12 @@ pub fn set_starting_prepend_audio(state: &SharedState, audio: CapturedAudio) {
     }
 }
 
+/// Leaves another app's dictation alone, so its audio cannot start a dictation for the user.
 pub fn take_active_pipeline_for_interrupt(state: &SharedState) -> Option<ActivePipeline> {
     let mut st = lock_state(state).ok()?;
+    if st.current_app().is_some() {
+        return None;
+    }
     match std::mem::replace(&mut st.lifecycle, DictationLifecycle::Idle) {
         DictationLifecycle::Processing(active) => {
             crate::core::hotkey::clear_processing_generation(active.generation);
@@ -380,7 +412,13 @@ pub fn clear_paste_failure(state: &SharedState) {
 }
 
 pub fn take_active_pipeline_for_escape(state: &SharedState) -> Option<ActivePipeline> {
-    let mut st = lock_state(state).ok()?;
+    take_processing(&mut *lock_state(state).ok()?)
+}
+
+fn take_processing(st: &mut AppState) -> Option<ActivePipeline> {
+    if matches!(st.lifecycle, DictationLifecycle::Processing(_)) {
+        st.cancelled_by_user();
+    }
     match std::mem::replace(&mut st.lifecycle, DictationLifecycle::Idle) {
         DictationLifecycle::Processing(active) => {
             crate::core::hotkey::clear_processing_generation(active.generation);
@@ -397,7 +435,33 @@ pub fn take_active_pipeline_for_escape(state: &SharedState) -> Option<ActivePipe
     }
 }
 
+pub(crate) enum AppTake {
+    Starting,
+    Recording(audio::RecordingSession, Option<u64>),
+    Processing(ActivePipeline),
+}
+
+/// Takes whatever this app session still holds, and nothing that belongs to anyone else.
+pub(crate) fn take_for_app_cancel(state: &SharedState, session: &AppSession) -> Option<AppTake> {
+    let mut st = lock_state(state).ok()?;
+    if st.current_app().is_none_or(|current| current.id() != session.id()) {
+        return None;
+    }
+    let was_starting = matches!(st.lifecycle, DictationLifecycle::Starting { .. });
+    if let Some(active) = take_processing(&mut st) {
+        return Some(AppTake::Processing(active));
+    }
+    match take_recording(&mut st, crate::system::media_control::end_dictation_media_pause) {
+        Some((session, mic, _, _)) => Some(AppTake::Recording(session, mic)),
+        None => was_starting.then_some(AppTake::Starting),
+    }
+}
+
+/// For Verenu's own text fields. Leaves another app's recording alone.
 pub fn take_recording_plain(state: &SharedState) -> Option<(audio::RecordingSession, Option<u64>)> {
+    if lock_state(state).ok()?.current_app().is_some() {
+        return None;
+    }
     take_recording_plain_with_prepend(state)
         .map(|(session, mic_id, _prepend, _context)| (session, mic_id))
 }
@@ -433,7 +497,22 @@ fn take_recording_with_prepend(
     Option<CapturedAudio>,
     ResolvedContextIdentity,
 )> {
-    let mut st = lock_state(state).ok()?;
+    take_recording(&mut *lock_state(state).ok()?, release_media)
+}
+
+/// Discards the recording or a pending start. Every caller cancels.
+fn take_recording(
+    st: &mut AppState,
+    release_media: impl FnOnce(),
+) -> Option<(
+    audio::RecordingSession,
+    Option<u64>,
+    Option<CapturedAudio>,
+    ResolvedContextIdentity,
+)> {
+    if matches!(st.lifecycle, DictationLifecycle::Recording { .. } | DictationLifecycle::Starting { .. }) {
+        st.cancelled_by_user();
+    }
     match std::mem::replace(&mut st.lifecycle, DictationLifecycle::Idle) {
         DictationLifecycle::Recording {
             session,
@@ -476,6 +555,7 @@ fn cancel_starting_reservation_with(state: &SharedState, release_mute: impl FnOn
     if matches!(st.lifecycle, DictationLifecycle::Starting { .. }) {
         log::info!("lifecycle: starting -> idle (start reservation cancelled)");
         release_mute();
+        st.cancelled_by_user();
         st.lifecycle = DictationLifecycle::Idle;
         st.recording_context = None;
         true
@@ -568,6 +648,15 @@ pub(super) fn take_recording_for_stopping(
         }
     }
     let target = st.target.clone();
+    match &st.lifecycle {
+        DictationLifecycle::Recording { .. } => {
+            if let Some(app) = st.current_app() {
+                app.begin_processing();
+            }
+        }
+        DictationLifecycle::Starting { .. } => st.cancelled_by_user(),
+        _ => {}
+    }
     match std::mem::replace(&mut st.lifecycle, DictationLifecycle::Idle) {
         DictationLifecycle::Recording {
             session,
@@ -825,7 +914,107 @@ mod tests {
             failover_session_id: None,
             failover_reuse_id: false,
             failover_started_at_unix: 0,
+            app_session: None,
         }))
+    }
+
+    fn recording() -> DictationLifecycle {
+        DictationLifecycle::Recording {
+            session: audio::RecordingSession::lifecycle_fixture(),
+            mute_claim: None,
+            exclusive_mic_session_id: None,
+            handless: true,
+            handless_from_hold: false,
+            prepend_audio: None,
+        }
+    }
+
+    /// An app dictation that has reached `lifecycle`.
+    fn app_state(lifecycle: DictationLifecycle) -> (SharedState, AppSession) {
+        let state = fresh_state();
+        let app = AppSession::fixture();
+        app.begin_recording(Arc::default(), Arc::default());
+        let mut st = lock_state(&state).unwrap();
+        st.app_session = Some(app.clone());
+        st.lifecycle = lifecycle;
+        drop(st);
+        (state, app)
+    }
+
+    fn outcome(app: &AppSession) -> serde_json::Value {
+        let status = serde_json::to_value(app.status()).unwrap();
+        status.get("code").unwrap_or(&status["state"]).clone()
+    }
+
+    #[test]
+    fn the_hotkey_cannot_take_over_an_app_dictation() {
+        let (state, app) = app_state(DictationLifecycle::Processing(fake_active(1)));
+        assert!(take_active_pipeline_for_interrupt(&state).is_none());
+        assert!(reserve_starting(&state).is_err());
+        assert!(!app.is_finished());
+
+        let (state, app) = app_state(recording());
+        assert!(take_recording_plain(&state).is_none());
+        assert!(lock_state(&state).unwrap().lifecycle.is_recording());
+        assert!(take_recording_for_stopping(&state, None).is_some());
+        assert_eq!(outcome(&app), "processing");
+    }
+
+    #[test]
+    fn every_way_to_discard_an_app_dictation_ends_its_session() {
+        let starting = || DictationLifecycle::Starting { prepend_audio: None };
+        type Discard = fn(&SharedState);
+        let cases: [(DictationLifecycle, Discard); 7] = [
+            (recording(), |state| assert!(take_recording_with_prepend(state, || {}).is_some())),
+            (recording(), |state| assert!(take_recording_plain_with_prepend(state).is_some())),
+            (starting(), |state| assert!(take_recording_with_prepend(state, || {}).is_none())),
+            (starting(), |state| assert!(take_recording_for_stopping(state, None).is_none())),
+            (starting(), |state| assert!(cancel_starting_reservation_with(state, || {}))),
+            (DictationLifecycle::Processing(fake_active(1)), |state| assert!(take_active_pipeline_for_escape(state).is_some())),
+            (starting(), |state| assert!(cancel_starting_reservation(state))),
+        ];
+        for (index, (lifecycle, discard)) in cases.into_iter().enumerate() {
+            let (state, app) = app_state(lifecycle);
+            discard(&state);
+            assert_eq!(outcome(&app), "cancelled_by_user", "case {index}");
+            assert!(lock_state(&state).unwrap().lifecycle.is_idle());
+        }
+    }
+
+    #[test]
+    fn revoking_takes_the_recording_and_keeps_its_reason() {
+        for lifecycle in [recording(), DictationLifecycle::Processing(fake_active(1)), DictationLifecycle::Starting { prepend_audio: None }] {
+            let (state, app) = app_state(lifecycle);
+            assert!(app.cancel(CancelReason::Revoked));
+            assert!(take_for_app_cancel(&state, &app).is_some());
+            assert!(lock_state(&state).unwrap().lifecycle.is_idle());
+            assert_eq!(outcome(&app), "revoked");
+        }
+    }
+
+    #[test]
+    fn an_app_cannot_cancel_a_dictation_that_is_not_its_own() {
+        let (state, app) = app_state(recording());
+        assert!(take_for_app_cancel(&state, &AppSession::fixture()).is_none());
+        assert!(lock_state(&state).unwrap().lifecycle.is_recording());
+        assert!(take_recording_for_cancel(&state).is_some());
+
+        reserve_starting(&state).unwrap();
+        assert!(take_for_app_cancel(&state, &app).is_none());
+        assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { .. }));
+        assert!(reserve_starting_for_app(&state, &AppSession::fixture()).is_err());
+        assert!(lock_state(&state).unwrap().app_session.is_none());
+    }
+
+    #[test]
+    fn a_late_app_start_leaves_a_newer_reservation_alone() {
+        let state = fresh_state();
+        let app = AppSession::fixture();
+        reserve_starting_for_app(&state, &app).unwrap();
+        assert!(cancel_starting_reservation(&state));
+        reserve_starting(&state).unwrap();
+        crate::pipeline::session::release_starting_reservation_for_claim(&state, None, Some(app.id()));
+        assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { .. }));
     }
 
     fn fake_audio(duration_ms: u64) -> CapturedAudio {
@@ -845,6 +1034,7 @@ mod tests {
             captured_audio: fake_audio(1000),
             context: ResolvedContextIdentity::everywhere(),
             target: WindowTarget::default(),
+            for_app: false,
         }
     }
 
@@ -1139,7 +1329,7 @@ mod tests {
         reserve_starting(&state).unwrap();
         let old = crate::media::sound::claim_local_mute();
         let _replacement = crate::media::sound::claim_local_mute();
-        crate::pipeline::session::release_starting_reservation_for_claim(&state, Some(old));
+        crate::pipeline::session::release_starting_reservation_for_claim(&state, Some(old), None);
         assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { .. }));
     }
 
