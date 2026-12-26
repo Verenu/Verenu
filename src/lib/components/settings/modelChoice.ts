@@ -31,11 +31,12 @@ function withOfflineBackup(target: PresetTarget, current: ModelChoice): ModelCho
 export function presetChoice(preset: Preset, current: ModelChoice, { pickFastest = false, cleanupWas = current.cleanupEnabled } = {}): ModelChoice {
   const target = preset.target!;
   if (preset.id.startsWith('fallback-')) return withOfflineBackup(target, current);
-  const chosen = splitModelId(target.transcriptionDefaultModel)?.provider;
-  const others = target.transcriptionFallbacks.some(id => isCloudModel(id) && splitModelId(id)?.provider !== chosen);
+  const ranked = (main: string | null, backups: string[]) => !!main && isCloudModel(main)
+    && backups.some(id => isCloudModel(id) && splitModelId(id)?.provider !== splitModelId(main)?.provider);
+  const others = ranked(target.transcriptionDefaultModel, target.transcriptionFallbacks) || ranked(target.cleanupDefaultModel, target.cleanupFallbacks);
   return {
     // The automatic modes run whichever cloud service answered fastest, so naming one service has to save its order as is.
-    mode: others && isCloudModel(target.transcriptionDefaultModel) && !pickFastest
+    mode: others && !pickFastest
       ? 'manual'
       : preset.id.endsWith('-accurate') ? 'quality' : preset.id.endsWith('-balanced') ? 'balanced' : 'fastest',
     transcriptionDefaultModel: target.transcriptionDefaultModel,

@@ -40,10 +40,12 @@ describe('where a dictation goes', () => {
   });
 
   it('says when a backup would send something away', () => {
-    expect(dictationRoute(LOCAL_SPEECH, LOCAL_CLEANUP, null, { speech: 'groq', cleanup: 'openai' }))
+    expect(dictationRoute(LOCAL_SPEECH, LOCAL_CLEANUP, null, { speech: ['groq'], cleanup: ['groq'] }))
       .toEqual({ headline: 'Your voice stays on this computer', detail: 'If that fails, your voice goes to Groq.' });
-    expect(dictationRoute(LOCAL_SPEECH, LOCAL_CLEANUP, null, { speech: null, cleanup: 'openai' }).detail).toBe('If cleanup fails, the text goes to OpenAI.');
-    expect(dictationRoute(LOCAL_SPEECH, [], null, { speech: null, cleanup: null }).detail).toContain('works offline');
+    expect(dictationRoute(LOCAL_SPEECH, LOCAL_CLEANUP, null, { speech: ['groq'], cleanup: ['openai'] }).detail)
+      .toBe('If that fails, your voice goes to Groq and the text to OpenAI.');
+    expect(dictationRoute(LOCAL_SPEECH, LOCAL_CLEANUP, null, { speech: [], cleanup: ['groq', 'google'] }).detail).toBe('If cleanup fails, the text goes to Groq or Gemini.');
+    expect(dictationRoute(LOCAL_SPEECH, [], null, { speech: [], cleanup: [] }).detail).toContain('works offline');
   });
 
   it('names every service that may clean up first', () => {
