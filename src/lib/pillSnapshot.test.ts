@@ -34,6 +34,14 @@ describe('pill snapshot delivery', () => {
     expect(states).toEqual(['processing', 'processing']);
   });
 
+  it('tells an app that is recording from a Context', () => {
+    const contexts: unknown[] = [];
+    const receive = createPillSnapshotReceiver({ state: () => {}, context: (value, _state, isApp) => contexts.push([value, isApp]), message: () => {}, stage: () => {} });
+    receive({ ...initial, context: 'App: Notes', context_is_app: true, revision: 1, context_revision: 1 });
+    receive({ ...initial, context: 'App: Notes', context_is_app: false, revision: 2, context_revision: 2 });
+    expect(contexts).toEqual([['App: Notes', true], ['App: Notes', false]]);
+  });
+
   it('rejects malformed and stale snapshots without affecting later valid delivery', () => {
     const states: string[] = [];
     const receive = createPillSnapshotReceiver({ state: (value) => states.push(value), context: () => {}, message: () => {}, stage: () => {} });

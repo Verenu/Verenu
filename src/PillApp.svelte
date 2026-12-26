@@ -52,6 +52,7 @@
   let inputChain: Promise<void> = Promise.resolve();
 
   let contextLabel: string | null = null;
+  let contextIsApp = false;
 
   type AudioStatus = 'starting' | 'healthy' | 'weak' | 'unheard' | 'muted';
   const AUDIO_START_GRACE_MS = 800;
@@ -805,8 +806,9 @@
       const receiveSnapshot = createPillSnapshotReceiver({
         state: applyPillState,
         message: (message) => applyPillMessage(message ?? ''),
-        context: (context, incoming) => {
+        context: (context, incoming, isApp) => {
           if (incoming === 'idle' && context === null) return;
+          contextIsApp = isApp;
           contextLabel = context?.trim() || null;
         },
         stage: (stage) => stage === null ? clearStage() : onPillStage(stage),
@@ -827,10 +829,12 @@
         onSpeechDetected();
       });
 
-      void listen<string>('pill-context', (ev) => {
-        const name = ev.payload?.trim();
-        contextLabel = name ? name : null;
-      });
+      for (const [event, isApp] of [['pill-context', false], ['pill-app-context', true]] as const) {
+        void listen<string>(event, (ev) => {
+          contextLabel = ev.payload?.trim() || null;
+          contextIsApp = isApp;
+        });
+      }
 
       void listen<string>('pill-stage', (ev) => {
         onPillStage(ev.payload);
@@ -954,6 +958,7 @@
   {#if recordingAudioActive || (contextLabel && (state === 'recording' || state === 'processing' || state === 'handsfree' || state === 'loading_local_model'))}
       <span
         class="pill-context"
+        class:from-app={contextIsApp && contextLabel}
         class:status-only={recordingAudioActive && !contextLabel}
         class:audio-healthy={recordingAudioActive && audioStatus === 'healthy'}
         class:audio-weak={recordingAudioActive && audioStatus === 'weak'}
@@ -1216,11 +1221,16 @@
     border-radius: 999px;
     padding: 3px 7px;
     white-space: nowrap;
-    max-width: 180px;
+    max-width: 320px;
      overflow: hidden;
      text-overflow: ellipsis;
      animation: chipIn 0.18s ease-out both;
      transition: color var(--ui-duration-fast, 150ms), background-color var(--ui-duration-fast, 150ms), box-shadow var(--ui-duration-fast, 150ms);
+   }
+   .pill-context.from-app {
+     color: var(--pill-context-bg);
+     background: var(--pill-context-fg);
+     border-radius: 5px;
    }
    .pill-context.status-only {
      min-width: 10px;
@@ -1273,6 +1283,9 @@
    }
    .pill-context.audio-unheard .pill-audio-status {
      color: var(--danger);
+   }
+   .pill-context.from-app .pill-audio-status {
+     color: currentColor;
    }
    .pill-context.audio-muted {
      color: var(--danger);

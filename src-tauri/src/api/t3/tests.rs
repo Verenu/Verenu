@@ -15,7 +15,7 @@ async fn t3_skill_pull_negotiates_protocol_two_and_uses_ticket_rpc() {
             assert!(bytes.len() < 8192);
         }
         let request = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
-        assert!(request.starts_with("post /api/auth/websocket-ticket "));
+        assert!(request.starts_with("post /api/auth/websocket-ticket/rpc "));
         assert!(request.contains("authorization: bearer synthetic-credential"));
         let body = r#"{"ticket":"synthetic-ticket","expiresAt":"2099-01-01T00:00:00Z"}"#;
         stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
@@ -44,6 +44,9 @@ async fn t3_skill_pull_negotiates_protocol_two_and_uses_ticket_rpc() {
                     .unwrap();
             assert_eq!(request["tag"], method);
             assert_eq!(request["_tag"], "Request");
+            if method == "server.refreshProviders" {
+                assert_eq!(request["payload"], json!({"omitProviders": true}));
+            }
             let value = if method == "server.getConfig" {
                 json!({"cwd":"/synthetic", "providers":[{"instanceId":"codex", "enabled":true, "skills":[{"name":"babysit-pr", "enabled":true}]}]})
             } else {
@@ -87,7 +90,7 @@ async fn t3_dictionary_sync_merges_into_shared_dictionary_and_writes_only_change
                 let Ok(text) = message.to_text() else { continue };
                 let request: Value = serde_json::from_str(text).unwrap();
                 let value = match request["tag"].as_str().unwrap() {
-                    "server.getConfig" => json!({"settings":{"speechProjectCustomWords":existing}}),
+                    "server.getSettings" => json!({"speechProjectCustomWords":existing}),
                     "server.updateSettings" => {
                         updates.push(request["payload"].clone());
                         json!({})
@@ -160,6 +163,8 @@ fn pairing_supports_direct_hosted_and_websocket_links_without_retaining_secrets(
         "https://example.test/pair?token=synthetic",
         "https://app.t3.codes/pair?host=%2F%2Fexample.test#token=synthetic",
         "wss://example.test/pair#token=synthetic",
+        "t3code://pair?pairingUrl=https%3A%2F%2Fexample.test%2Fpair%23token%3Dsynthetic",
+        "t3code-nightly://pair?pairingUrl=https%3A%2F%2Fexample.test%2Fpair%23token%3Dsynthetic",
     ] {
         let target = parse_pairing_link(link).unwrap();
         assert_eq!(target.base_url.as_str(), "https://example.test/");
@@ -173,6 +178,8 @@ fn pairing_supports_direct_hosted_and_websocket_links_without_retaining_secrets(
         "http://10.0.0.25:3773/pair#token=synthetic",
         "http://172.16.0.25:3773/pair#token=synthetic",
         "http://169.254.1.25:3773/pair#token=synthetic",
+        "http://100.101.102.103:3773/pair#token=synthetic",
+        "t3code://pair?pairingUrl=http%3A%2F%2F127.0.0.1%3A3773%2Fpair%23token%3Dsynthetic",
         "http://[::1]:3773/pair#token=synthetic",
         "http://[fd12::25]:3773/pair#token=synthetic",
         "ws://192.168.1.25:3773/pair#token=synthetic",
@@ -189,6 +196,10 @@ fn pairing_supports_direct_hosted_and_websocket_links_without_retaining_secrets(
         "ftp://example.test/#token=x",
         "http://remote.test/#token=x",
         "http://8.8.8.8/#token=x",
+        "http://100.128.0.1/#token=x",
+        "t3code://pair",
+        "t3code://thread?pairingUrl=https%3A%2F%2Fexample.test%2Fpair%23token%3Dx",
+        "t3code://pair?pairingUrl=http%3A%2F%2F8.8.8.8%2Fpair%23token%3Dx",
         "http://[2001:db8::25]/#token=x",
         "https://user:password@example.test/#token=x",
     ] {
@@ -231,4 +242,40 @@ fn incomplete_same_cwd_workspace_snapshot_does_not_hide_default_catalog() {
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].skills.len(), 1);
     assert_eq!(catalogs[0].skills[0].name, "default-only");
+}
+
+/// Captured from `server.getConfig` on T3 Code 0.1.18 with a disposable home,
+/// with paths replaced and the long description shortened to a repeat.
+#[test]
+fn t3_0_1_18_config_keeps_usable_skills_beside_ones_the_composer_cannot_name() {
+    let config = json!({
+        "cwd": "/synthetic",
+        "providers": [{
+            "instanceId": "claudeAgent", "driver": "claudeAgent", "displayName": "Claude",
+            "enabled": true, "installed": true, "version": "2.1.353", "status": "error",
+            "auth": {"status": "unauthenticated"}, "checkedAt": "2026-12-26T00:00:00.000Z",
+            "models": [], "slashCommands": [], "skills": [],
+            "workspaceSnapshots": [{
+                "cwd": "/synthetic", "checkedAt": "2026-12-26T00:00:00.000Z", "slashCommands": [],
+                "skills": [
+                    {"name":"agent-only","description":"Hidden.","path":"/p","scope":"user","enabled":true,"userInvocable":false},
+                    {"name":"babysit-pr","description":"Keep a pull request green.","path":"/p","scope":"user","enabled":true},
+                    {"name":"disabled-here","description":"Off in settings.","path":"/p","scope":"user","enabled":true},
+                    {"name":"dotted.name","description":"Dotted.","path":"/p","scope":"user","enabled":true},
+                    {"name":"long-text","description":"wörd ".repeat(600),"path":"/p","scope":"user","enabled":true},
+                    {"name":"project-skill","description":"Back on in one project.","path":"/p","scope":"user","enabled":true},
+                    {"name":"user-only","description":"Only users.","path":"/p","scope":"user","enabled":true,"userInvocationOnly":true}
+                ]
+            }]
+        }],
+        "settings": {
+            "disabledSkills": ["Disabled-Here", "project-skill"],
+            "projectSettingsOverrides": {"project": {"disabledSkills": {"project-skill": false, "babysit-pr": true}}}
+        }
+    });
+    let catalogs = parse_catalogs(&config, "env").unwrap();
+    let names: Vec<_> = catalogs.iter().flat_map(|catalog| &catalog.skills).map(|skill| skill.name.as_str()).collect();
+    assert_eq!(names, ["babysit-pr", "long-text", "project-skill", "user-only"]);
+    let long = catalogs[0].skills.iter().find(|skill| skill.name == "long-text").unwrap();
+    assert!(long.description.as_ref().unwrap().len() <= 2_000);
 }

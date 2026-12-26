@@ -96,7 +96,8 @@ the raw transcript was inserted. Before schema 5 those runs counted as
 
 `first_dictation` answers whether Verenu worked the first time it was used for
 real. Dictations made during setup are practice and never count. A cancelled or
-interrupted dictation is passed over, and the next one is reported instead. If
+interrupted dictation is passed over, and the next one is reported instead. A
+dictation that another app started does not count here or towards milestones. If
 the microphone or a permission stops the recording, the event has no `run_id`.
 Only installations whose first launch was reported are tracked, so an update
 does not turn an existing installation into a new one. Progress is kept in

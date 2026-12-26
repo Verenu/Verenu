@@ -117,7 +117,7 @@
         <button type="submit" class="btn-primary" disabled={t3State.connecting || !draft.trim()}>{t3State.connecting ? 'Connecting…' : 'Connect T3 Code'}</button>
         {#if replacing}<button type="button" class="btn-ghost" disabled={t3State.connecting} onclick={() => { replacing = false; draft = ''; }}>Cancel</button>{/if}
       </div>
-      <p id="t3-pairing-help" class="int-help">Create a link in T3 Code under Settings, Connections. Use localhost, a private LAN address, or an HTTPS address. Needs T3 Code {t3State.status?.minimumVersion ?? '0.46'} or newer.</p>
+      <p id="t3-pairing-help" class="int-help">Create a link in T3 Code under Settings, Sharing & access, or run <code>t3 pair</code>. Use a localhost, private LAN, Tailscale, or HTTPS address. Needs T3 Code {t3State.status?.minimumVersion ?? '0.1.16'} or newer.</p>
     </form>
   {/if}
 

@@ -13,9 +13,9 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 const status = (label: string | null) => ({
-  minimumVersion: '0.46',
+  minimumVersion: '0.1.16',
   skills: [],
-  connection: label ? { id: 'c', label, version: '0.46.0', expiresAt: 4102444800, fetchedAt: 1, selectedCatalog: null, catalogs: [], error: null } : null,
+  connection: label ? { id: 'c', label, version: '0.1.18', expiresAt: 4102444800, fetchedAt: 1, selectedCatalog: null, catalogs: [], error: null } : null,
 });
 
 describe('T3 store request ordering', () => {

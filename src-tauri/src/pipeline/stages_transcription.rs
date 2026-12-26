@@ -107,7 +107,7 @@ pub(super) async fn stop_and_capture_audio(
                 "Recording stopped at the {} minute limit. Verenu is using what it recorded.",
                 audio::MAX_RECORDING_SECONDS / 60
             );
-            app.emit("verenu:error", notice).ok();
+            emit_error(app, &notice);
         }
         audio::RecordingTermination::DroppedSamples => {
             log::warn!("pipeline: rejected recording because audio samples were dropped");

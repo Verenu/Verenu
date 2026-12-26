@@ -1,0 +1,11 @@
+{
+  "name": "verenu-client",
+  "version": "0.1.0",
+  "description": "Use Verenu dictation from your own app",
+  "type": "module",
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test" },
+  "license": "MIT"
+}
