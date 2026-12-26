@@ -4,6 +4,8 @@
   import { expoOut } from 'svelte/easing';
   import { appStore } from '../../stores';
   import { motionMs } from '../../motion';
+  import { feedbackUrl } from '../../feedback';
+  import { openExternal } from '../../openExternal';
   import { fmtDuration } from '../insights/helpers';
   import HistoryToolbar from './HistoryToolbar.svelte';
   import HistoryRowMenu from './HistoryRowMenu.svelte';
@@ -44,6 +46,12 @@
   $: hasBanner = !!failedEntry || !!cancelledEntry;
   $: filtersActive = search.trim().length > 0 || appFilter !== null;
   $: firstLabel = recents.length > 0 ? fmtDate(recents[0].created_at) : '';
+
+  // Built on click: the app version loads after this list first renders.
+  function reportFailure() {
+    const url = feedbackUrl(appStore.appVersion);
+    if (url) void openExternal(url);
+  }
 
   function durationText(entry: Entry): string {
     if (
@@ -385,18 +393,30 @@
       {/if}
       {#if failedEntry}
         <div
-          class="day-row banner-row"
+          class="day-row banner-row failed-row"
           transition:fly={{ y: -10, duration: motionMs(400), easing: expoOut }}
         >
           <div class="day-time">{fmtTime(failedEntry.created_at)}</div>
           <div class="day-text error-msg">Your last dictation could not be transcribed. Retry to use the same recording.</div>
-          <button
-            class="retry-btn"
-            onclick={onRetry}
-            disabled={retrying}
-          >
-            {retrying ? '…' : 'Retry'}
-          </button>
+          <div class="row-actions">
+            {#if feedbackUrl(appStore.appVersion)}
+              <button
+                class="report-btn"
+                onclick={reportFailure}
+                title="Report this problem in your browser"
+                aria-label="Report this problem"
+              >
+                Report
+              </button>
+            {/if}
+            <button
+              class="retry-btn"
+              onclick={onRetry}
+              disabled={retrying}
+            >
+              {retrying ? '…' : 'Retry'}
+            </button>
+          </div>
         </div>
       {/if}
     </div>
@@ -622,7 +642,8 @@
     font-style: italic;
   }
 
-  .retry-btn {
+  .retry-btn,
+  .report-btn {
     all: unset;
     cursor: pointer;
     font-size: 11px;
@@ -640,7 +661,10 @@
     background: var(--accent);
     color: var(--on-accent);
   }
-  .retry-btn:focus-visible {
+  .report-btn { color: var(--ink-soft); }
+  .report-btn:hover { background: var(--control-active); color: var(--ink-strong); }
+  .retry-btn:focus-visible,
+  .report-btn:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
@@ -710,6 +734,12 @@
       grid-template-columns: 68px 1fr auto;
       gap: 10px;
     }
+  }
+
+  /* Two actions leave no room for the message beside them on a small window. */
+  @media (max-width: 560px) {
+    .day-row.failed-row { grid-template-columns: 68px 1fr; }
+    .failed-row .row-actions { grid-column: 2; }
   }
 
   .day-row.first-in-table {
