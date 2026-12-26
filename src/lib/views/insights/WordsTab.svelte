@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import EmptyState from '../../components/EmptyState.svelte';
   import Icon from '../../components/Icon.svelte';
   import { formatIpcError } from '../../stores';
@@ -7,12 +8,17 @@
   import { fmtCompact, fmtNumber } from './helpers';
   import type { InsightsCorrection, InsightsPayload } from './types';
 
-  let { data, contextName, onadded }: {
+  let { data, contextName, onadded, more = $bindable(false) }: {
     data: InsightsPayload;
     contextName: (id: number) => string | null;
     /** The vocabulary changed, so the page has newer figures to read. */
     onadded: () => void;
+    /** The figures behind "Show more". */
+    more?: boolean;
   } = $props();
+
+  const SHORT_LIST = 5;
+  let list = $state<HTMLElement | null>(null);
 
   const cleanup = $derived(data.cleanup);
   const hasText = $derived(cleanup.raw_words > 0);
@@ -44,11 +50,15 @@
 
   async function add(item: InsightsCorrection) {
     const key = keyOf(item);
+    if (states[key] === 'saving') return;
     states[key] = 'saving';
     try {
       await invoke<unknown>('create_dictionary_entry', { term: item.correct, mistake: item.wrong, contextId: item.context_id });
       kept = [...kept, item];
       states[key] = 'added';
+      // The pressed button is gone, so the keyboard moves on to the next word.
+      await tick();
+      (list?.querySelector<HTMLElement>('button') ?? list)?.focus({ preventScroll: true });
       onadded();
     } catch (error) {
       states[key] = { error: formatIpcError(error, 'Could not add this word') };
@@ -56,10 +66,23 @@
   }
 </script>
 
+{#snippet usedMost()}
+  {#if vocabulary.used.length > 0}
+    <section class="block" aria-labelledby="used-h">
+      <h2 id="used-h">Vocabulary used most</h2>
+      <ul class="used">
+        {#each vocabulary.used as item (`${item.kind}:${item.text}`)}
+          <li title={item.text}><span class="word">{item.text}</span><b class="ui-num">{fmtNumber(item.hits)}</b></li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
+{/snippet}
+
 {#if suggestions.length > 0}
   <section class="block" aria-labelledby="suggest-h">
     <h2 id="suggest-h">Teach Verenu</h2>
-    <ul class="suggestions">
+    <ul class="suggestions" bind:this={list} tabindex="-1">
       {#each suggestions as item (keyOf(item))}
         {@const status = states[keyOf(item)]}
         {@const where = contextName(item.context_id)}
@@ -69,7 +92,7 @@
             {#if typeof status === 'object'}<small class="failed" role="alert">{status.error}</small>{/if}
           </span>
           {#if status === 'added'}<span class="added" role="status"><Icon name="check" size={14} />Added</span>
-          {:else}<button type="button" class="btn-ghost btn-compact" disabled={status === 'saving'} aria-label={`Add ${item.correct} to vocabulary`} onclick={() => add(item)}>Add</button>{/if}
+          {:else}<button type="button" class="btn-ghost btn-compact" aria-disabled={status === 'saving'} aria-label={`Add ${item.correct} to vocabulary`} onclick={() => add(item)}>Add</button>{/if}
         </li>
       {/each}
     </ul>
@@ -78,26 +101,14 @@
 
 {#if expired}
   <EmptyState icon="history" title="The text from this period is gone" description="These dictations were deleted, by you or by your history limit." />
+  {@render usedMost()}
 {:else}
-  <section class="block" aria-labelledby="cleanup-h">
-    <h2 id="cleanup-h">
-      {#if !hasText}Nothing to compare in this period yet{:else if change <= -0.005}Cleanup made your text {fmtPercent(-change)} shorter{:else if change >= 0.005}Cleanup made your text {fmtPercent(change)} longer{:else}Cleanup kept your text the same length{/if}
-    </h2>
-    {#if partial && hasText}<p class="note">From the {fmtNumber(cleanup.text_dictations ?? 0)} dictations whose text is still in your history.</p>{/if}
-    <dl class="figure-row">
-      <div><dt>Words changed</dt><dd class="ui-num">{hasText ? short(cleanup.edits_applied) : '–'}</dd></div>
-      <div><dt>Vocabulary fixes</dt><dd class="ui-num">{#if untracked}–{:else}{#if atLeast}<small>{atLeast}</small>{/if}{short(cleanup.vocabulary_replacements)}{/if}</dd></div>
-      <div><dt>Snippets</dt><dd class="ui-num">{#if untracked}–{:else}{#if atLeast}<small>{atLeast}</small>{/if}{short(cleanup.snippet_expansions)}{/if}</dd></div>
-      <div><dt>Different words</dt><dd class="ui-num">{words.unique_words > 0 ? short(words.unique_words) : '–'}</dd></div>
-    </dl>
-  </section>
-
   <div class="pair">
     <section class="block" aria-labelledby="top-h">
       <h2 id="top-h">Said most</h2>
       {#if words.top.length > 0}
         <ol class="ranked">
-          {#each words.top.slice(0, 8) as entry, i (entry.word)}
+          {#each words.top.slice(0, SHORT_LIST) as entry, i (entry.word)}
             <li>
               <span class="word" title={entry.word}>{entry.word}</span>
               <span class="rank-track" aria-hidden="true"><span class:strong={i === 0} style:width="{(entry.count / wordMost) * 100}%"></span></span>
@@ -111,7 +122,7 @@
       <h2 id="fillers-h">{fillers.removed > 0 ? `${fmtNumber(fillers.removed)} ${fillers.removed === 1 ? 'filler' : 'fillers'} removed` : 'Fillers'}</h2>
       {#if fillers.top.length > 0}
         <ul class="ranked">
-          {#each fillers.top as filler, i (filler.word)}
+          {#each fillers.top.slice(0, SHORT_LIST) as filler, i (filler.word)}
             <li title="{fmtNumber(filler.removed)} of {fmtNumber(filler.said)} removed">
               <span class="word">{filler.word}</span>
               <span class="rank-track" aria-hidden="true"><span class:strong={i === 0} style:width="{(filler.removed / fillerMost) * 100}%"></span></span>
@@ -122,21 +133,28 @@
       {:else}<p class="note">None found.</p>{/if}
     </section>
   </div>
-{/if}
 
-{#if vocabulary.used.length > 0}
-  <section class="block" aria-labelledby="used-h">
-    <h2 id="used-h">Vocabulary used most</h2>
-    <ul class="used">
-      {#each vocabulary.used as item (`${item.kind}:${item.text}`)}
-        <li title={item.text}><span class="word">{item.text}</span><b class="ui-num">{fmtNumber(item.hits)}</b></li>
-      {/each}
-    </ul>
-  </section>
+  {#if more}
+    <section class="block" aria-labelledby="cleanup-h">
+      <h2 id="cleanup-h">
+        {#if !hasText}Nothing to compare in this period yet{:else if change <= -0.005}Cleanup made your text {fmtPercent(-change)} shorter{:else if change >= 0.005}Cleanup made your text {fmtPercent(change)} longer{:else}Cleanup kept your text the same length{/if}
+      </h2>
+      {#if partial && hasText}<p class="note">From the {fmtNumber(cleanup.text_dictations ?? 0)} dictations whose text is still in your history.</p>{/if}
+      <dl class="figure-row">
+        <div><dt>Words changed</dt><dd class="ui-num">{hasText ? short(cleanup.edits_applied) : '–'}</dd></div>
+        <div><dt>Vocabulary fixes</dt><dd class="ui-num">{#if untracked}–{:else}{#if atLeast}<small>{atLeast}</small>{/if}{short(cleanup.vocabulary_replacements)}{/if}</dd></div>
+        <div><dt>Snippets</dt><dd class="ui-num">{#if untracked}–{:else}{#if atLeast}<small>{atLeast}</small>{/if}{short(cleanup.snippet_expansions)}{/if}</dd></div>
+        <div><dt>Different words</dt><dd class="ui-num">{words.unique_words > 0 ? short(words.unique_words) : '–'}</dd></div>
+      </dl>
+    </section>
+    {@render usedMost()}
+  {/if}
+  <button type="button" class="btn-quiet btn-compact more" aria-expanded={more} onclick={() => (more = !more)}>{more ? 'Show less' : 'Show more'}</button>
 {/if}
 
 <style>
   .suggestions, .ranked, .used { margin: 0; padding: 0; list-style: none; }
+  .suggestions:focus { outline: none; }
   .suggestions li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-height: 48px; }
   .suggestions li + li { border-top: 1px solid var(--line-soft); }
   .suggestion { min-width: 0; color: var(--ink-strong); font-size: var(--fs-body); overflow-wrap: anywhere; }
@@ -149,6 +167,7 @@
   .num { color: var(--ink-mute); font-size: var(--fs-body); font-variant-numeric: tabular-nums; text-align: right; }
   .ranked li { display: grid; grid-template-columns: minmax(72px, 38%) minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); min-height: 32px; }
   .word { min-width: 0; overflow: hidden; color: var(--ink-strong); font-size: var(--fs-body); text-overflow: ellipsis; white-space: nowrap; }
+  .more { margin: var(--s-5) 0 0 calc(var(--s-3) * -1); }
   .used { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-6); }
   .used li { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; }
   .used b { color: var(--ink-mute); font-size: var(--fs-small); font-weight: 400; }

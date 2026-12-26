@@ -21,6 +21,3 @@
   {@render children()}
 </Disclosure>
 
-<style>
-  :global(.settings-fold) { margin-top: var(--s-5); }
-</style>

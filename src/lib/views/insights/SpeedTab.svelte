@@ -1,5 +1,7 @@
 <script lang="ts">
   import EmptyState from '../../components/EmptyState.svelte';
+  import { modelDisplayLabel } from '../../components/settings/models';
+  import type { ProviderId } from '../../settings';
   import { fmtPercent } from './analytics';
   import ChartFrame from './ChartFrame.svelte';
   import { fmtNumber } from './helpers';
@@ -17,7 +19,7 @@
   const lastBucket = $derived(waits.length - 1);
   const max = $derived(Math.max(1, ...waits));
   const middle = $derived(Math.min(lastBucket, Math.floor(speed.median_ms / 1000 / BUCKET_S)));
-  const slowest = $derived(Math.max(1, ...speed.models.map((model) => model.p90_ms)));
+  const slowest = $derived(Math.max(1, ...speed.models.map((model) => model.median_ms)));
   const tall = (i: number) => (waits[i] > 0 ? Math.max(3, (waits[i] / max) * (HEIGHT - 4)) : 0);
   const span = (i: number) => (i === lastBucket ? `${i * BUCKET_S} s or more` : `${(i * BUCKET_S).toFixed(1)} to ${((i + 1) * BUCKET_S).toFixed(1)} s`);
   const dictations = (n: number) => `${fmtNumber(n)} ${n === 1 ? 'dictation' : 'dictations'}`;
@@ -25,10 +27,10 @@
   // A dictation can hit more than one of these, so they are listed and never summed.
   const problems = $derived([
     { label: 'Used a backup model', count: speed.fallbacks },
-    { label: 'Pasted without clean-up', count: speed.cleanup_failures },
+    { label: 'Pasted without cleanup', count: speed.cleanup_failures },
     { label: 'Could not insert the text', count: speed.insert_failures },
   ]);
-  const TASKS: Record<string, string> = { transcription: 'Speech to text', cleanup: 'Clean-up' };
+  const TASKS: Record<string, string> = { transcription: 'Speech to text', cleanup: 'Cleanup' };
 </script>
 
 {#if speed.measured === 0}
@@ -71,12 +73,9 @@
           {#each speed.models as model (`${model.task}:${model.provider}:${model.model}`)}
             <tr>
               <th scope="row">
-                <span class="model" title={model.model}>{model.model}</span>
+                <span class="model" title={model.model}>{modelDisplayLabel(model.provider as ProviderId, model.model)}</span>
                 <small>{TASKS[model.task] ?? model.task}</small>
-                <span class="rank-track range" aria-hidden="true">
-                  <span style:width="{(model.p90_ms / slowest) * 100}%"></span>
-                  <span class="strong" style:width="{(model.median_ms / slowest) * 100}%"></span>
-                </span>
+                <span class="rank-track" aria-hidden="true"><span class:strong={model.median_ms === slowest} style:width="{(model.median_ms / slowest) * 100}%"></span></span>
               </th>
               <td class="num strong">{fmtWait(model.median_ms)}</td>
             </tr>

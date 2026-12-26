@@ -80,6 +80,7 @@
       <button type="button" class="btn-primary btn-compact" onclick={() => { adding = true; }}><Icon name="plus" size={14} />Add app or website</button>
     {:else}
       <div class="chips">
+        <span class="lead">Used in</span>
         {#each shownApps as target (target.id)}
           {@const name = appLabel(target.executable, target.app_name)}
           <TargetChip label={name} onremove={() => dropApp(target)}><AppIcon exe={target.executable} label={name} size={16} /></TargetChip>
@@ -111,6 +112,7 @@
 <style>
   .where { margin-bottom: var(--s-6); }
   .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+  .lead { margin-right: var(--s-1); color: var(--ink-mute); font-size: var(--fs-body); }
   .chip-action { min-height: 30px; }
   .notice { display: flex; align-items: baseline; gap: var(--s-3); margin-top: var(--s-3); color: var(--ink-soft); font-size: var(--fs-small); overflow-wrap: anywhere; }
   .notice .ui-link { flex: 0 0 auto; color: var(--ink-strong); }

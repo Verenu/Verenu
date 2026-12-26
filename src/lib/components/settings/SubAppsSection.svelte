@@ -110,7 +110,7 @@
 <div class="ui-card">
   {#if subApps.length === 0}
     <EmptyState icon="browser" title="No sub-apps yet">
-      {#if unavailable}Choose a shortcut that works above.{:else}A sub-app is one window inside an app, like a Discord server. Focus it and press <Keycaps {keys} />{/if}
+      {#if unavailable}Choose a shortcut that works above.{:else}Open one window inside an app, like a Discord server, and press the shortcut above.{/if}
     </EmptyState>
   {:else}
     <ul class="sub-app-list">

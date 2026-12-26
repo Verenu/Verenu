@@ -108,12 +108,12 @@ describe('words for numbers', () => {
 
 describe('nextMilestone', () => {
   it('estimates a date only from a real pace', () => {
-    expect(nextMilestone(900, series(30, () => 10))).toMatchObject({ previous: 500, next: 1_000, progress: 0.8, daysAway: 10 });
+    expect(nextMilestone(900, series(30, () => 10))).toMatchObject({ next: 1_000, progress: 0.9, daysAway: 10 });
     expect(nextMilestone(12, series(30, (i) => (i === 29 ? 12 : 0))).daysAway).toBeNull();
     expect(nextMilestone(0, []).daysAway).toBeNull();
   });
 
   it('keeps going past the last fixed mark', () => {
-    expect(nextMilestone(1_200_000, [])).toMatchObject({ previous: 1_000_000, next: 1_500_000 });
+    expect(nextMilestone(1_200_000, [])).toMatchObject({ next: 1_500_000, progress: 0.8 });
   });
 });

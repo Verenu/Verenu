@@ -248,7 +248,7 @@
       onblur={() => void saveName()}
     />
   </Row>
-  <Row label="Synchronous muting" description="Mutes your other devices while you dictate." target="sync-muting">
+  <Row label="Mute my other devices while I dictate" target="sync-muting">
     <Toggle checked={muting.enabled} onchange={(value) => muting.setEnabled(value)} disabled={muting.disabled} label="Synchronous muting" bind:error={muting.flashError} />
     {#snippet below()}
       {#if muting.loadFailed}

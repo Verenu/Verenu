@@ -43,13 +43,13 @@ export function overviewRows(
   add('places', top ? `Mostly ${placeName(top.name, top.kind)}` : '');
 
   add('words', data.vocabulary.suggestions.length > 0
-    ? `${fmtNumber(data.vocabulary.suggestions.length)} to teach Verenu`
+    ? `${fmtNumber(data.vocabulary.suggestions.length)} ${data.vocabulary.suggestions.length === 1 ? 'word' : 'words'} to add`
     : data.fillers.removed > 0 ? `${fmtNumber(data.fillers.removed)} fillers removed` : '');
 
   const streak = data.streak.current_days;
   add('records', streak > 1 ? `${fmtNumber(streak)} day streak` : data.records.best_day ? `${fmtNumber(data.records.best_day.words)} words in a day` : '');
 
-  add('speed', data.speed.measured > 0 ? `${fmtWait(data.speed.median_ms)} to your text` : '');
+  add('speed', data.speed.measured > 0 ? `Text in ${fmtWait(data.speed.median_ms)}` : '');
 
   const summary = estimateCost(data.providers, pricing);
   const priced = summary.rows.some((row) => row.cost !== null || isLocalModel(row));

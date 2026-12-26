@@ -720,7 +720,7 @@
     }
   }
 
-  .settings-body :global(.setting-row .label:has(> .info-tip)) { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; }
+  .settings-body :global(.setting-row .label:has(> .info-tip)) { display: flex; align-items: center; gap: 0 6px; }
   .settings-body :global(.row-links) { color: var(--ink-soft); display: flex; flex-wrap: wrap; font-size: var(--fs-small); gap: 4px 16px; margin-top: 6px; }
   .settings-body :global(.problem + .settings-subhead.first) { margin-top: 20px; }
 

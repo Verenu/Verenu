@@ -142,7 +142,6 @@ export function fmtChange(current: number, previous: number): { text: string; di
 const MILESTONES = [100, 500, 1_000, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000];
 
 export interface Milestone {
-  previous: number;
   next: number;
   progress: number;
   /** Whole days until `next` at the pace of the last 30 days, or null when idle or far off. */
@@ -150,12 +149,7 @@ export interface Milestone {
 }
 
 export function nextMilestone(totalWords: number, recentDaily: InsightsDay[]): Milestone {
-  let next = MILESTONES.find((mark) => mark > totalWords);
-  let previous = [...MILESTONES].reverse().find((mark) => mark <= totalWords) ?? 0;
-  if (next === undefined) {
-    previous = Math.floor(totalWords / 500_000) * 500_000;
-    next = previous + 500_000;
-  }
+  const next = MILESTONES.find((mark) => mark > totalWords) ?? (Math.floor(totalWords / 500_000) + 1) * 500_000;
   const recent = recentDaily.slice(-30);
   const active = recent.findIndex((day) => day.words > 0);
   const span = active < 0 ? [] : recent.slice(active);
@@ -163,9 +157,8 @@ export function nextMilestone(totalWords: number, recentDaily: InsightsDay[]): M
   const perDay = span.filter((day) => day.words > 0).length >= 3 ? span.reduce((sum, day) => sum + day.words, 0) / span.length : 0;
   const daysAway = perDay > 0 ? Math.ceil((next - totalWords) / perDay) : null;
   return {
-    previous,
     next,
-    progress: Math.max(0, Math.min(1, (totalWords - previous) / (next - previous))),
+    progress: Math.max(0, Math.min(1, totalWords / next)),
     daysAway: daysAway !== null && daysAway <= 730 ? daysAway : null,
   };
 }

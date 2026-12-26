@@ -21,7 +21,7 @@
   import { guardThemeEditor, openThemeEditor, themeEditor } from '../../themeEditor.svelte';
   import { DEFAULT_INTERFACE_FONT, INTERFACE_FONT_OPTIONS, applyInterfaceFont, normalizeInterfaceFont } from '../../interfaceFont';
   import { radioKeydown } from '../../radioKeys';
-  import type { ScopedLook } from '../../themeScope';
+  import { scopedThemeStyle, type ScopedLook } from '../../themeScope';
   import { invoke } from '../../tauri';
   import Group from '../Group.svelte';
   import Icon from '../Icon.svelte';
@@ -90,6 +90,16 @@
     { label: 'Dark', themes: builtIn.filter((theme) => isDarkColor(theme.palette.background)) },
     { label: 'Light', themes: builtIn.filter((theme) => !isDarkColor(theme.palette.background)) },
   ].filter((shelf) => shelf.themes.length));
+
+  const FIRST_ROW = 5;
+  let allThemes = $state(false);
+  const everyTheme = $derived([...themes, ...builtIn]);
+  /** One row while the list is closed. The theme in use is always in it. */
+  const firstRow = $derived.by(() => {
+    const row = everyTheme.slice(0, FIRST_ROW);
+    const current = everyTheme.find(themeSelected);
+    return current && !row.includes(current) ? [...row.slice(0, -1), current] : row;
+  });
 
   function stockLook(theme: 'light' | 'dark'): ScopedLook {
     return { theme, palette: null, accent: carriedAccent };
@@ -254,6 +264,24 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
+{#snippet swatch(theme: Theme)}
+  {@const selected = themeSelected(theme)}
+  <div class="look" class:selected>
+    <div class="look-picture swatch" style={scopedThemeStyle(themeLook(theme))} aria-hidden="true">
+      <span class="swatch-side"></span><span class="swatch-page"><i></i><i></i><b></b></span>
+    </div>
+    <button type="button" class="look-pick" aria-pressed={selected} aria-disabled={busy} title={theme.name} onclick={() => chooseTheme(theme)}>{theme.name}</button>
+    <button
+      type="button"
+      class="look-edit"
+      aria-disabled={busy}
+      aria-label={theme.key === 'unsaved' ? 'Save custom colors as a theme' : `${theme.saved ? 'Edit' : 'Customize'} ${theme.name}`}
+      title={theme.key === 'unsaved' ? 'Save as a theme' : theme.saved ? 'Edit' : 'Customize a copy'}
+      onclick={() => customize(theme)}
+    ><Icon name="pencil" size={13} /></button>
+  </div>
+{/snippet}
+
 {#snippet resetButton()}
   <button type="button" class="btn-ghost btn-compact" disabled={isDefaultLook} aria-disabled={busy || fontSaving} onclick={reset}>Reset look</button>
 {/snippet}
@@ -288,6 +316,12 @@
   </div>
 </Group>
 
+{#if !isAndroid}
+  <Group title="Pill position">
+    <div class="pill-edge"><PillEdgePicker /></div>
+  </Group>
+{/if}
+
 <Group title="Accent and font">
   <AccentSwatches value={appStore.accentColor} fallback={themeDefaultAccent} disabled={busy} onchange={chooseAccent} />
   <Row label="Interface font" target="appearance-font" class="look-row">
@@ -316,37 +350,20 @@
     {#snippet actions()}
       <button type="button" class="btn-ghost btn-compact" aria-disabled={busy} onclick={createTheme}><Icon name="plus" size={14} />Create theme</button>
     {/snippet}
-    {#each shelves as shelf (shelf.label)}
-      <h3 class="shelf-label">{shelf.label}</h3>
-      <div class="theme-grid" role="group" aria-label="{shelf.label} themes">
-        {#each shelf.themes as theme (theme.key)}
-          {@const selected = themeSelected(theme)}
-          <div class="look" class:selected>
-            <div class="look-picture">
-              <ThemePreview later look={themeLook(theme)} />
-              <span class="look-check" aria-hidden="true"><Icon name="check" size={12} stroke={3} /></span>
-            </div>
-            <button type="button" class="look-pick" aria-pressed={selected} aria-disabled={busy} title={theme.name} onclick={() => chooseTheme(theme)}>{theme.name}</button>
-            <button
-              type="button"
-              class="look-edit"
-              aria-disabled={busy}
-              aria-label={theme.key === 'unsaved' ? 'Save custom colors as a theme' : `${theme.saved ? 'Edit' : 'Customize'} ${theme.name}`}
-              title={theme.key === 'unsaved' ? 'Save as a theme' : theme.saved ? 'Edit' : 'Customize a copy'}
-              onclick={() => customize(theme)}
-            ><Icon name="pencil" size={14} /></button>
-          </div>
-        {/each}
-      </div>
-    {/each}
+    <div id="all-themes">
+      {#each allThemes ? shelves : [{ label: 'Themes', themes: firstRow }] as shelf (shelf.label)}
+        {#if allThemes}<h3 class="shelf-label">{shelf.label}</h3>{/if}
+        <div class="theme-grid" class:one-row={!allThemes} role="group" aria-label={allThemes ? `${shelf.label} themes` : 'Themes'}>
+          {#each shelf.themes as theme (theme.key)}{@render swatch(theme)}{/each}
+        </div>
+      {/each}
+    </div>
+    {#if allThemes || everyTheme.length > firstRow.length}
+      <button type="button" class="btn-quiet btn-compact all-themes" aria-expanded={allThemes} aria-controls="all-themes" onclick={() => (allThemes = !allThemes)}>{allThemes ? 'Show fewer' : 'Show all themes'}</button>
+    {/if}
   </Group>
 {/if}
 
-{#if !isAndroid}
-  <Group title="Pill position">
-    <div class="pill-edge"><PillEdgePicker /></div>
-  </Group>
-{/if}
 {#if error}
   <div class="notice" role="alert" transition:fly={flyParams}><span>{error}</span></div>
 {:else if changes.length && !themeEditor.open}
@@ -362,10 +379,17 @@
   .phone-reset { margin-top: 20px; }
   .appearance-head .settings-h { margin: 0; outline: none; }
 
-  /* The preview is a picture of the window, so it runs to the card's edge instead of sitting in a frame of its own. */
-
   .mode-grid { display: grid; gap: 14px; grid-template-columns: repeat(var(--modes), minmax(0, 1fr)); }
-  .theme-grid { display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .theme-grid { display: grid; gap: 12px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .all-themes { margin: var(--s-2) 0 0 calc(var(--s-3) * -1); }
+
+  /* A theme as its own few colors: sidebar, page, two lines of text and its color. */
+  .swatch { display: flex; height: 58px; background: var(--paper); }
+  .swatch-side { flex: 0 0 26%; background: var(--sidebar-bg); border-right: 1px solid var(--line); }
+  .swatch-page { position: relative; flex: 1; padding: 12px 10px; }
+  .swatch-page i { display: block; width: 78%; height: 4px; border-radius: 2px; background: var(--ink); }
+  .swatch-page i + i { width: 52%; margin-top: 6px; background: var(--ink-mute); }
+  .swatch-page b { position: absolute; right: 8px; bottom: 8px; width: 12px; height: 12px; border-radius: 50%; background: var(--voice); }
   .shelf-label { color: var(--ink-mute); font-size: var(--fs-small); font-weight: 500; margin: 20px 2px 8px; }
   .shelf-label:first-of-type { margin-top: 4px; }
 
@@ -375,6 +399,7 @@
   .look-picture::after { border-radius: inherit; content: ''; inset: 0; outline: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); outline-offset: -1px; position: absolute; }
   .look:hover .look-picture::after { outline-color: color-mix(in srgb, var(--ink) 34%, transparent); }
   .look.selected .look-picture::after { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .swatch::after { z-index: 1; }
   .look-check {
     align-items: center;
     background: var(--accent);
@@ -424,17 +449,17 @@
     color: var(--ink-soft);
     cursor: pointer;
     display: flex;
-    height: 28px;
+    height: 24px;
     justify-content: center;
     opacity: 0;
     outline: 1px solid var(--line-strong);
     outline-offset: -1px;
     padding: 0;
     position: absolute;
-    right: 8px;
-    top: 8px;
+    right: 5px;
+    top: 5px;
     transition: opacity var(--ui-duration-fast) var(--ui-ease-out);
-    width: 28px;
+    width: 24px;
     z-index: 2;
   }
   .look:hover .look-edit, .look:focus-within .look-edit { opacity: 1; }
@@ -476,7 +501,7 @@
 
   @container settings-panel (max-width: 520px) {
     .mode-grid { gap: 10px; }
-    .theme-grid { gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .theme-grid { gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
   @container settings-panel (max-width: 420px) {
       :global(.look-row.ui-row) { grid-template-columns: minmax(0, 1fr); padding-block: 14px; row-gap: 10px; }

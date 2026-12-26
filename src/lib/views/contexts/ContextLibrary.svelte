@@ -115,6 +115,7 @@
   let menuArmed = $state(false);
   let menuMove = $state(false);
   let menuTrigger: HTMLElement | null = null;
+  let section = $state<HTMLElement | null>(null);
 
   const menuEntry = $derived(menu?.kind === 'dictionary' ? dictionary.find((entry) => dictionaryEntryId(entry) === menu?.id) ?? null : null);
   const menuSnippet = $derived(menu?.kind === 'snippet' ? snippets.find((snippet) => snippet.id === menu?.id) ?? null : null);
@@ -138,10 +139,11 @@
     menu = { kind, id, top: rect.bottom + 4, above: rect.top - 4, right: window.innerWidth - rect.right };
   }
 
-  function onrowclick(kind: Kind, id: number, event: MouseEvent) {
+  function onrowclick(edit: () => void, event: MouseEvent) {
     if (event.target instanceof Element && event.target.closest('button')) return;
     if (window.getSelection()?.toString()) return;
-    toggleMenu(kind, id, (event.currentTarget as HTMLElement).querySelector<HTMLElement>('.item-kebab'));
+    closeMenu();
+    edit();
   }
 
   function placeMenu(node: HTMLElement, above: number) {
@@ -195,24 +197,35 @@
 
   async function moveItem(targetId: number) {
     try {
-      if (menuEntry) await moveContextDictionaryEntry(menuEntry, contextId, targetId);
-      else if (menuSnippet) await invoke('move_snippet_context_assignment', { sourceId: contextId, targetId, snippetId: menuSnippet.id });
-      closeMenu();
-      await load();
+      await leaveRow(async () => {
+        if (menuEntry) await moveContextDictionaryEntry(menuEntry, contextId, targetId);
+        else if (menuSnippet) await invoke('move_snippet_context_assignment', { sourceId: contextId, targetId, snippetId: menuSnippet.id });
+      });
     } catch (error) {
       closeMenu();
       onerror(classifyIpcError(error).message);
     }
   }
 
+  /** Moving or deleting takes the focused row away, so the row that takes its place gets the focus. */
+  async function leaveRow(work: () => Promise<unknown>) {
+    const at = Array.from(section?.querySelectorAll('.item-kebab') ?? []).indexOf(menuTrigger as Element);
+    await work();
+    closeMenu();
+    await load();
+    await tick();
+    const left = section?.querySelectorAll<HTMLElement>('.item-kebab');
+    (left?.[Math.min(Math.max(at, 0), left.length - 1)] ?? section?.querySelector<HTMLElement>('.library-add'))?.focus({ preventScroll: true });
+  }
+
   async function deleteItem() {
     if (loading) return;
     if (!menuArmed) { menuArmed = true; return; }
     try {
-      if (menuEntry) await removeContextDictionaryEntry(menuEntry, contextId);
-      else if (menuSnippet) await invoke('remove_snippet', { id: menuSnippet.id });
-      closeMenu();
-      await load();
+      await leaveRow(async () => {
+        if (menuEntry) await removeContextDictionaryEntry(menuEntry, contextId);
+        else if (menuSnippet) await invoke('remove_snippet', { id: menuSnippet.id });
+      });
     } catch (error) {
       closeMenu();
       onerror(classifyIpcError(error).message);
@@ -267,8 +280,8 @@
 {/snippet}
 
 {#snippet termRow(entry: DictionaryEntry, fromEverywhere: boolean)}
-  <!-- The button in the row does the same thing for the keyboard. -->
-  <div class="item-row" role="presentation" class:inherited-only={fromEverywhere} onclick={(event) => { if (!fromEverywhere) onrowclick('dictionary', dictionaryEntryId(entry), event); }}>
+  <!-- For the keyboard, Edit is the first item in the row's menu. -->
+  <div class="item-row" role="presentation" class:inherited-only={fromEverywhere} onclick={(event) => { if (!fromEverywhere) onrowclick(() => openEntry(entry), event); }}>
     <span class="item-main">
       <span class="item-term" dir="auto">{entry.term}</span>
       {#if entry.auto_learned}<span class="ui-badge" title="Verenu added this after you corrected it">Learned</span>{/if}
@@ -283,7 +296,7 @@
 {/snippet}
 
 {#snippet snippetRow(snippet: Snippet)}
-  <div class="item-row" role="presentation" class:inherited-only={snippet.inherited_from_everywhere} onclick={(event) => { if (!snippet.inherited_from_everywhere) onrowclick('snippet', snippet.id, event); }}>
+  <div class="item-row" role="presentation" class:inherited-only={snippet.inherited_from_everywhere} onclick={(event) => { if (!snippet.inherited_from_everywhere) onrowclick(() => openSnippet(snippet), event); }}>
     <span class="item-main snippet-main">
       <span class="item-term" dir="auto">{snippet.trigger}</span>
       <span class="item-detail" dir="auto">{snippet.expansion}</span>
@@ -296,7 +309,7 @@
   </div>
 {/snippet}
 
-<section class="ui-group library" aria-label="Vocabulary and snippets">
+<section bind:this={section} class="ui-group library" aria-label="Vocabulary and snippets">
   <div class="library-head">
     <Tabs value={tab} label="Vocabulary and snippets" controls={`context-panel-${tab}`} onchange={selectTab}
       tabs={[{ value: 'vocabulary', label: 'Vocabulary' }, { value: 'snippets', label: 'Snippets' }]} />

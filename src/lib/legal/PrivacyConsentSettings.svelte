@@ -27,12 +27,6 @@
       : null,
   );
 
-  const statusDetail = $derived.by(() => {
-    if (status !== 'accepted') return '.';
-    const when = acceptedOn ? ` on ${acceptedOn}` : '';
-    return `${when}${consentStore.state?.syncPending ? ', will sync when you are online' : ''}.`;
-  });
-
   onMount(() => {
     void loadConsent();
     getInstallId().then(
@@ -66,18 +60,17 @@
 
 <div class="setting-row" data-setting-target="privacy-consent-status">
   <div>
-    <div class="label">Terms and Privacy Policy</div>
+    <div class="label">Terms and privacy</div>
     <div class="desc">
-      <span data-testid="consent-status">{status ? CONSENT_STATUS_LABEL[status] : 'Loading…'}</span>{statusDetail}
-      {#if status === 'skipped'}Analytics and Verenu service checks are off until you accept.{/if}
+      <span data-testid="consent-status" title={status === 'accepted' && acceptedOn ? `Accepted on ${acceptedOn}` : undefined}>{status ? CONSENT_STATUS_LABEL[status] : 'Loading…'}</span>{#if status === 'accepted' && consentStore.state?.syncPending}, will sync when you are online{/if}{#if status === 'skipped'}. Analytics and Verenu service checks are off until you accept.{/if}
     </div>
-    <div class="consent-links"><LegalLinks /></div>
     {#if consentStore.notice}<div class="desc consent-error" role="alert" data-testid="consent-notice">{consentStore.notice}</div>{/if}
     {#if consentStore.error}<div class="desc consent-error" role="alert">{consentStore.error}</div>{/if}
   </div>
-  {#if canAccept}
-    <button class="btn-primary" onclick={acceptConsent} disabled={consentStore.busy}>Accept terms</button>
-  {/if}
+  <div class="consent-actions">
+    <LegalLinks compact />
+    {#if canAccept}<button class="btn-primary" onclick={acceptConsent} disabled={consentStore.busy}>Accept terms</button>{/if}
+  </div>
 </div>
 {/if}
 
@@ -139,7 +132,7 @@
 {/if}
 
 <style>
-  .consent-links { margin-top: 8px; }
+  .consent-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
   .install-id { display: inline-block; margin-top: 8px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-sm, 6px); background: var(--paper-2); color: var(--ink-soft); font-size: 12px; user-select: all; word-break: break-all; }
   .consent-error { color: var(--danger); }
 </style>

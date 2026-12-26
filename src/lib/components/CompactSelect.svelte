@@ -8,6 +8,7 @@
     value,
     options,
     label,
+    display,
     onchange,
     class: className = '',
     menuId,
@@ -19,6 +20,8 @@
     value: T;
     options: { value: T; label: string; description?: string }[];
     label: string;
+    /** Shown on the button instead of the option's label, in lighter text, when the value is inherited. */
+    display?: string;
     onchange: (value: T) => void;
     class?: string;
     menuId?: string;
@@ -52,7 +55,7 @@
       aria-controls={menuId}
       onclick={() => (open = !open)}
     >
-      <span class="compact-select-label">{current}</span>
+      <span class="compact-select-label" class:inherited={display !== undefined}>{display ?? current}</span>
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>
     {#if open}
@@ -105,6 +108,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  .compact-select-label.inherited { color: var(--ink-mute); }
 
   .compact-select-menu {
     max-width: min(320px, 100cqw);

@@ -7,11 +7,8 @@
 
   /**
    * A corner of Insights drawn small from the app's own components and theme tokens, so a card shows every kind of
-   * color a theme sets. It is a picture: inert, hidden from assistive technology, and still. `blank` keeps the space
-   * without drawing anything in it.
+   * color a theme sets. It is a picture: inert, hidden from assistive technology, and still.
    */
-  let { blank = false }: { blank?: boolean } = $props();
-
   const nav: { label: string; icon: keyof typeof icons }[] = [
     { label: 'Home', icon: 'home' },
     { label: 'Insights', icon: 'chart' },
@@ -27,26 +24,24 @@
 </script>
 
 <div class="mini" class:phone={isAndroid} inert aria-hidden="true">
-  {#if !blank}
-    <div class="scene">
-      {#if !isAndroid}
-        <div class="side">
-          <Brand />
-          <div class="list">
-            {#each nav as item (item.label)}
-              <span class="item" class:active={item.icon === 'chart'}><Icon name={item.icon} /><span>{item.label}</span></span>
-            {/each}
-          </div>
+  <div class="scene">
+    {#if !isAndroid}
+      <div class="side">
+        <Brand />
+        <div class="list">
+          {#each nav as item (item.label)}
+            <span class="item" class:active={item.icon === 'chart'}><Icon name={item.icon} /><span>{item.label}</span></span>
+          {/each}
         </div>
-      {/if}
-      <div class="page">
-        <PageHeader title="Insights" />
-        <span class="caption">Words</span>
-        <strong class="ui-num">59,570</strong>
-        <div class="bars" style:clip-path={bars}></div>
       </div>
+    {/if}
+    <div class="page">
+      <PageHeader title="Insights" />
+      <span class="caption">Words</span>
+      <strong class="ui-num">59,570</strong>
+      <div class="bars" style:clip-path={bars}></div>
     </div>
-  {/if}
+  </div>
 </div>
 
 <style>

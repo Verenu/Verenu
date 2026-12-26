@@ -53,8 +53,9 @@
   <ActivityChart daily={data.daily} {metric} kept={keptShare(data)} {github} {rangeText} />
 {/if}
 
-{#if metric === 'saved' && !quiet}
-  <div class="against">
+<!-- The line keeps its height, so switching figures moves nothing below it. -->
+{#if !quiet}<div class="against">
+  {#if metric === 'saved'}
     Compared with typing
     <Dropdown bind:open={speedOpen} closeSelector=".typing-speed">
       <span class="ui-dropdown typing-speed">
@@ -79,8 +80,8 @@
         {/if}
       </span>
     </Dropdown>
-  </div>
-{/if}
+  {/if}
+</div>{/if}
 
 <ul class="rows">
   {#each rows as row (row.tab)}
@@ -98,17 +99,17 @@
   .quiet { margin: 0 0 var(--s-8); color: var(--ink-mute); font-size: var(--fs-lead); }
 
   /* The numbers are the chart's switch, so there is no second set of labels to read. */
-  .figures { display: flex; flex-wrap: wrap; gap: var(--s-4) 44px; margin-bottom: var(--s-8); }
-  .figure { display: grid; gap: 2px; margin: 0; padding: 0; border: 0; background: transparent; color: var(--ink-mute); font: inherit; text-align: left; cursor: pointer; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
+  .figures { display: flex; flex-wrap: wrap; gap: var(--s-2) 20px; margin: 0 calc(-1 * var(--s-3)) var(--s-6); }
+  .figure { position: relative; display: grid; gap: 2px; margin: 0; padding: var(--s-2) var(--s-3) 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-mute); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
+  .figure::after { content: ''; position: absolute; right: var(--s-3); bottom: 2px; left: var(--s-3); height: 2px; border-radius: 1px; background: var(--ink); opacity: 0; transition: opacity var(--ui-duration-fast) var(--ui-ease-out); }
+  .figure[aria-pressed='true']::after { opacity: 1; }
   .figure-label { font-size: var(--fs-body); }
-  .figure-value { font-size: 34px; font-weight: 600; line-height: 1.15; letter-spacing: -0.025em; }
+  .figure-value { color: var(--ink); font-size: 34px; font-weight: 600; line-height: 1.15; letter-spacing: -0.025em; }
   .figure-value small { margin-left: 5px; font-size: var(--fs-lead); font-weight: 500; letter-spacing: 0; }
-  .figure[aria-pressed='false'] .figure-value { color: var(--ink-faint); }
-  .figure[aria-pressed='true'] .figure-value { color: var(--ink); }
-  @media (hover: hover) { .figure[aria-pressed='false']:hover .figure-value { color: var(--ink-soft); } }
-  .figure:focus-visible { border-radius: var(--r-xs); outline: 2px solid var(--focus); outline-offset: 6px; }
+  @media (hover: hover) { .figure:hover { background: var(--control-hover); } }
+  .figure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
-  .rows { margin: 44px 0 0; padding: 0; list-style: none; }
+  .rows { margin: var(--s-4) 0 0; padding: 0; list-style: none; }
   .rows li + li { border-top: 1px solid var(--line-soft); }
   .rows button { display: flex; align-items: center; gap: var(--s-3); width: calc(100% + 2 * var(--s-3)); min-height: 48px; margin: 0 calc(-1 * var(--s-3)); padding: 0 var(--s-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-faint); font: inherit; font-size: var(--fs-body); text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   @media (hover: hover) { .rows button:hover { background: var(--control-hover); } }
@@ -117,7 +118,7 @@
   .row-label { flex: 0 0 auto; color: var(--ink-strong); font-weight: 500; }
   .row-value { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--ink-mute); text-align: right; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-  .against { margin-top: var(--s-3); color: var(--ink-mute); font-size: var(--fs-small); }
+  .against { min-height: 24px; margin-top: var(--s-2); color: var(--ink-mute); font-size: var(--fs-small); }
   .typing-speed { display: inline-block; }
   .typing-button { display: inline-flex; align-items: center; gap: 3px; min-height: 24px; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--ink-soft); font: inherit; font-weight: 500; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   @media (hover: hover) { .typing-button:hover { background: var(--control-hover); color: var(--ink-strong); } }
@@ -131,13 +132,13 @@
   input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   @container insights (max-width: 520px) {
-    .figures { justify-content: space-between; gap: var(--s-4); margin-bottom: var(--s-6); }
+    .figures { justify-content: space-between; gap: 0; margin-bottom: var(--s-5); }
     .figure-value { font-size: 24px; }
     .figure-value small { margin-left: 3px; font-size: var(--fs-small); }
-    .rows { margin-top: var(--s-8); }
     .rows button { min-height: 52px; }
     .against { position: relative; }
     .typing-speed.typing-speed { position: static; }
   }
+  :global(.app[data-android='true']) .against { min-height: 40px; }
   :global(.app[data-android='true']) .typing-button { min-height: 40px; }
 </style>

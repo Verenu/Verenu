@@ -1,5 +1,7 @@
 <script lang="ts">
   import EmptyState from '../../components/EmptyState.svelte';
+  import { modelDisplayLabel } from '../../components/settings/models';
+  import type { ProviderId } from '../../settings';
   import { costPerThousandWords, fmtPercent } from './analytics';
   import { fmtDuration, fmtNumber } from './helpers';
   import { isLocalModel, money } from './overview';
@@ -42,8 +44,8 @@
         {#each summary.rows as row, i (`${row.provider}:${row.model}:${row.task}`)}
           <tr>
             <th scope="row">
-              <span class="model" title={row.model}>{row.model}</span>
-              <small>{row.task === 'transcription' ? 'Speech to text' : 'Clean-up'}, {used(row)}</small>
+              <span class="model" title="{row.model}, {used(row)}">{modelDisplayLabel(row.provider as ProviderId, row.model)}</span>
+              <small>{row.task === 'transcription' ? 'Speech to text' : 'Cleanup'}</small>
               {#if row.share > 0}<span class="rank-track" aria-hidden="true"><span class:strong={i === 0} style:width="{(Math.max(0.006, row.share / most)) * 100}%"></span></span>{/if}
             </th>
             <td class="num strong">{isLocalModel(row) ? 'Free' : row.cost === null ? 'No price' : money(row.cost)}</td>

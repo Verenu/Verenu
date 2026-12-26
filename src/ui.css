@@ -665,9 +665,12 @@ button.ui-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -
 
 .settings-body .setting-row:has(+ .setting-row) { border-bottom-color: var(--line-soft); }
 
+/* "More options" at the end of a page keeps the same distance, open or closed. */
+.settings-body .settings-fold { margin-top: var(--s-5); }
+
 /* Rows split by other content or a wrapper become separate cards, so keep them apart. */
 .settings-body *:has(.setting-row):not(.setting-row) + .setting-row,
-.settings-body .setting-row + *:has(.setting-row):not(.setting-row),
+.settings-body .setting-row + *:has(.setting-row):not(.setting-row, .settings-fold),
 .settings-body .setting-row + *:not(.setting-row, .settings-subhead) + .setting-row {
   margin-top: 12px;
 }

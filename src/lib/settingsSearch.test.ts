@@ -109,7 +109,7 @@ describe('settings search', () => {
 
   it('finds synchronous muting by its name and routes it to sync', () => {
     expect(searchSettings('synchronous muting', ['sync'])[0]).toMatchObject({
-      label: 'Synchronous muting',
+      label: 'Mute my other devices while I dictate',
       section: 'sync',
       target: 'sync-muting',
     });

@@ -7,8 +7,7 @@
   import Toggle from '../Toggle.svelte';
   import Disclosure from '../Disclosure.svelte';
   import CompactSelect from '../CompactSelect.svelte';
-  import { appStore, openCleanupPromptEditor } from '../../stores.svelte';
-  import { splitModelId } from './models';
+  import { appStore } from '../../stores.svelte';
   import {
     loadSettingsSnapshot,
     saveSetting,
@@ -19,7 +18,6 @@
   } from '../../settings';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import InfoTip from '../InfoTip.svelte';
-  import { directionFromOrder, SETTINGS_SECTION_ORDER } from '../../motion';
 
   let settingsBaseline: SettingsSnapshot | null = null;
   type ReviewCandidate = { kind: 'dictionary' | 'correction'; row_uuid: string; origin: string; origin_seq: number; value: { term?: string; mistake?: string; replacement_confidence?: string; correction_count?: number; confidence_tier?: string } };
@@ -234,22 +232,6 @@
     appStore.currentPage = 'style';
   }
 
-  function openModels() {
-    appStore.settingsAnimDir = directionFromOrder(appStore.settingsSection, 'models', SETTINGS_SECTION_ORDER);
-    appStore.settingsSection = 'models';
-  }
-
-  let promptError = $state('');
-  async function editInstructions(event: MouseEvent) {
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    promptError = '';
-    try {
-      const target = splitModelId(await invoke<string | null>('get_setting', { key: 'cleanup_default_model' }) ?? 'groq/openai/gpt-oss-20b');
-      if (!target) throw new Error('Choose a cleanup model first.');
-      openCleanupPromptEditor(target.provider, target.model, rect);
-    } catch (error) { promptError = formatIpcError(error, 'Could not open the instructions'); }
-  }
-
   async function handleContextualFormatting(value: boolean) {
     contextualFormatting = value;
     try {
@@ -328,13 +310,12 @@
 
 <div class="setting-row" data-setting-target="text-cleanup">
   <div><div class="label">Cleanup</div>
-    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Style</button><button type="button" class="ui-link" onclick={openModels}>Model</button><button type="button" class="ui-link" onclick={editInstructions}>Prompt</button></div>
-    {#if promptError}<div class="desc" role="alert">{promptError}</div>{/if}</div>
+    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Choose a style</button></div></div>
   <Toggle checked={appStore.cleanupEnabled} onchange={handleCleanup} label="Cleanup" bind:error={cleanupError} />
 </div>
 
 <div class="setting-row" data-setting-target="text-spacing">
-  <div><div class="label">Smart spacing &amp; capitalization</div></div>
+  <div><div class="label">Smart spacing and capitalization</div></div>
   <Toggle checked={contextualFormatting} onchange={handleContextualFormatting} label="Smart spacing and capitalization" bind:error={contextualFormattingError} />
 </div>
 {#if !isAndroid}

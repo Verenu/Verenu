@@ -1071,10 +1071,14 @@
   });
   const route = $derived(dictationRoute(transcriptionDefaultModel, cleanupEnabled ? cleanupDefaultModel : null, speechInCloud ? sharedSpeech : null));
 
+  /** One service for everything is already marked In use in the list. The card is for when the answer is longer than that. */
+  const split = $derived((speechInCloud && sharedSpeech.names.length > 1) || (cleanupEnabled && !!speechProvider && splitModelId(cleanupDefaultModel)?.provider !== speechProvider));
+
   let replacingKey = $state(false);
   let removing = $state<Service | null>(null);
   let notice = $state('');
   let pageError = $state('');
+  const statusShown = $derived(split || !!undo || !!notice || !!pageError || problems.length > 0);
   let drawer = $state<ProviderDrawer | null>(null);
 
   async function refreshServices() {
@@ -1126,9 +1130,9 @@
 {/if}
 
 <div class="models-body" class:hydrating={!hydrated || !dictationHealth.checked} inert={modelConflict}>
-<div class="status" data-testid="dictation-status" data-setting-target="models-status">
+<div class="status" data-testid="dictation-status">
   <DictationProblems onchoose={showChoices} onconnected={() => (notice = 'Key saved. Try a dictation.')} />
-  {#if !blocked}
+  {#if !blocked && (split || undo)}
     <div class="route">
       <span class="ui-dot ui-dot--ok" aria-hidden="true"></span>
       <div>
@@ -1150,8 +1154,8 @@
   {#if pageError}<div class="page-error"><Callout severity="error" compact>{pageError}</Callout></div>{/if}
 </div>
 
-<h3 class="settings-subhead" id="models-choices">Services</h3>
-<ul class="ui-card services" aria-labelledby="models-choices" bind:this={listEl}>
+<h3 class="settings-subhead" class:first={!statusShown} id="models-choices">Services</h3>
+<ul class="ui-card services" aria-labelledby="models-choices" data-setting-target="models-status" bind:this={listEl}>
   {#if localModelsSupported || localPresets.length}
     <ServiceRow
       name={THIS_DEVICE === 'this phone' ? 'This phone' : 'This computer'}
@@ -1258,7 +1262,7 @@
 </ul>
 
 {#if speechInCloud && hydrated}
-  <h3 class="settings-subhead">When it is unavailable</h3>
+  <h3 class="settings-subhead">If {automatic ? 'a service' : services.find(service => service.id === speechProvider)?.name ?? 'it'} is down</h3>
   <div class="setting-row" data-setting-target="models-backups">
     <div>
       <div class="label">Backup</div>
@@ -1281,13 +1285,12 @@
   {/if}
 {/if}
 
-<div class="fine-tune" data-setting-target="advanced-models">
+<div class="settings-fold" data-setting-target="advanced-models">
   <Disclosure label="More options" id="models-fine-tune" bind:open={() => advancedModelUi, (value) => { void handleAdvancedModelUi(value); }}>
     {#if advancedModelUiError}<Callout severity="error" compact>Could not remember that this is open.</Callout>{/if}
     <div class="flow">
       <ModelTaskTile
         type="transcription"
-        step={1}
         {advancedModelUi}
         {apiKeyStatus}
         context={pickerContext('transcription')}
@@ -1303,7 +1306,6 @@
       />
       <ModelTaskTile
         type="cleanup"
-        step={2}
         enabled={cleanupEnabled}
         {advancedModelUi}
         {apiKeyStatus}
@@ -1407,12 +1409,6 @@
   .level-note { margin: 0; }
   .more-row { position: relative; display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-top: 1px solid var(--line-soft); }
 
-  .fine-tune { margin-top: 28px; }
-  .flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: var(--s-3); }
   .fine-rows { margin-top: var(--s-3); }
   .fineprint { margin: 20px 2px 0; color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.5; }
-
-  @container settings-panel (max-width: 560px) {
-    .flow { grid-template-columns: minmax(0, 1fr); }
-  }
 </style>

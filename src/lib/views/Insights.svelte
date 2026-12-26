@@ -31,6 +31,8 @@
 
   // Whatever was here last time is on screen in the first frame, then refreshed behind it.
   let data = $state.raw<InsightsPayload | null>(untrack(() => cachedInsights(session.range, session.contextId)));
+  /** Every group's share of the period, kept while one group is chosen. */
+  let whole = $state.raw<InsightsPayload | null>(untrack(() => cachedInsights(session.range, null)));
   let pricing = $state.raw<PricingSnapshot | null>(cachedPricing());
   let status = $state<'loading' | 'loaded' | 'error'>('loading');
   let error = $state('');
@@ -56,7 +58,7 @@
   // A context group can be deleted while it is selected here.
   $effect(() => {
     if (session.contextId === null || contexts.length === 0) return;
-    if (!contexts.some((context) => context.id === session.contextId)) untrack(() => pickContext(0));
+    if (!contexts.some((context) => context.id === session.contextId)) untrack(() => pickContext(null));
   });
 
   async function load(opts?: { silent?: boolean }) {
@@ -71,6 +73,8 @@
       if (!mounted || token !== fetchToken) return;
       data = { ...EMPTY_INSIGHTS, ...payload };
       rememberInsights(range, contextId, data);
+      if (contextId === null) whole = data;
+      else if (!whole) void loadWhole(range);
       status = 'loaded';
       error = '';
     } catch (err) {
@@ -85,7 +89,18 @@
     }
   }
 
+  async function loadWhole(range: InsightsRange) {
+    try {
+      const payload = { ...EMPTY_INSIGHTS, ...await invoke<InsightsPayload>('get_insights', { days: range, contextId: null }) };
+      rememberInsights(range, null, payload);
+      if (mounted && session.range === range) whole = payload;
+    } catch (err) {
+      console.warn('IPC get_insights failed for the group list:', err);
+    }
+  }
+
   function show() {
+    whole = cachedInsights(session.range, null);
     const cached = cachedInsights(session.range, session.contextId);
     if (cached) data = cached;
     void load({ silent: cached !== null });
@@ -96,9 +111,16 @@
     show();
   }
 
-  function pickContext(next: number) {
-    session.contextId = next === 0 ? null : next;
+  function pickContext(next: number | null) {
+    session.contextId = next;
     show();
+  }
+
+  /** The button that cleared the group is gone, so the keyboard goes to the one next to it. */
+  async function clearContext() {
+    pickContext(null);
+    await tick();
+    page?.querySelector<HTMLElement>('.back, .head button')?.focus({ preventScroll: true });
   }
 
   /** The nearest scrolling parent, so each screen starts at its top. */
@@ -109,7 +131,6 @@
   async function open(tab: InsightsTab) {
     session.tab = tab;
     await tick();
-    scrollTop();
     page?.querySelector<HTMLElement>('.back')?.focus({ preventScroll: true });
   }
 
@@ -120,12 +141,10 @@
     page?.querySelector<HTMLElement>(`[data-insight="${from}"]`)?.focus();
   }
 
-  async function openContext(id: number) {
-    pickContext(id);
-    session.tab = null;
-    await tick();
-    scrollTop();
-  }
+  $effect(() => {
+    void session.tab;
+    void tick().then(scrollTop);
+  });
 
   const contextName = (id: number) => {
     const context = contexts.find((entry) => entry.id === id);
@@ -183,7 +202,7 @@
       {/if}
       <h1 class="ui-page-title page-h">{session.tab ? TAB_TITLES[session.tab] : 'Insights'}</h1>
       {#if activeContext}
-        <button type="button" class="filter" aria-label="Show every context group, not only {activeContext.name}" onclick={() => pickContext(0)}>{activeContext.name}<Icon name="close" size={12} /></button>
+        <button type="button" class="filter" aria-label="Show every context group, not only {activeContext.name}" onclick={clearContext}>{activeContext.name}<Icon name="close" size={12} /></button>
       {/if}
     </div>
     {#if session.tab !== 'records'}
@@ -213,7 +232,7 @@
     <div>
       {#if activeContext}
         <EmptyState icon="trend" title="Nothing dictated in {activeContext.name} yet">
-          {#snippet actions()}<button type="button" class="btn-ghost" onclick={() => pickContext(0)}>Show all context groups</button>{/snippet}
+          {#snippet actions()}<button type="button" class="btn-ghost" onclick={clearContext}>Show all context groups</button>{/snippet}
         </EmptyState>
       {:else}
         <EmptyState icon="trend" title="Your first dictation starts this page" description={isAndroid ? 'Tap the Verenu pill above your keyboard and say something.' : 'Hold your shortcut and say something.'} />
@@ -224,7 +243,7 @@
       {#key session.tab}
         <div class="screen" in:fly={{ y: motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.base), easing: expoOut }}>
           {#if session.tab === 'habits'}<HabitsTab {data} />
-          {:else if session.tab === 'places'}<PlacesTab {data} {contexts} {placeName} oncontext={openContext} />
+          {:else if session.tab === 'places'}<PlacesTab {data} {contexts} groups={whole} {placeName} oncontext={pickContext} />
           {:else if session.tab === 'words'}<WordsTab {data} {contextName} onadded={() => void load({ silent: true })} />
           {:else if session.tab === 'records'}<RecordsTab {data} />
           {:else if session.tab === 'speed'}<SpeedTab {data} />

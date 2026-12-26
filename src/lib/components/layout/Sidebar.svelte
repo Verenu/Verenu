@@ -11,6 +11,7 @@
   import { isAndroid } from '../../platform';
   import { MOTION_MS, motionMs } from '../../motion';
   import { preloadPage } from '../../navigation.svelte';
+  import { insightsSession } from '../../views/insights/session.svelte';
   import Brand from './Brand.svelte';
   import SettingsRail from './SettingsRail.svelte';
   import { classifyIpcError } from '../../errors';
@@ -388,7 +389,7 @@
             data-debug-id={`nav.${entry.id}`}
             onpointerenter={() => preloadPage(entry.id)}
             onfocus={() => preloadPage(entry.id)}
-            onclick={() => { appStore.currentPage = entry.id; }}
+            onclick={() => { if (entry.id === 'insights') insightsSession.tab = null; appStore.currentPage = entry.id; }}
           >
             <Icon name={entry.icon} />
             <span>{entry.label}</span>

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { appStore } from '../../stores';
 	import { preloadPage } from '../../navigation.svelte';
+	import { insightsSession } from '../../views/insights/session.svelte';
 	import Icon from '../Icon.svelte';
 
 	const BASE = [
@@ -29,6 +30,7 @@
 	function go(page: (typeof items)[number]['id']) {
 		appStore.settingsOpen = false;
 		appStore.settingsMobileList = false;
+		if (page === 'insights') insightsSession.tab = null;
 		appStore.currentPage = page;
 	}
 </script>

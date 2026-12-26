@@ -1,45 +1,20 @@
-<script module lang="ts">
-  const waiting: (() => void)[] = [];
-
-  /** Draws a few waiting pictures in each frame, so a page full of them opens at once. */
-  function drawSome() {
-    for (const draw of waiting.splice(0, 3)) draw();
-    if (waiting.length) requestAnimationFrame(drawSome);
-  }
-
-  function drawLater(draw: () => void) {
-    if (waiting.push(draw) === 1) requestAnimationFrame(drawSome);
-    return () => {
-      const index = waiting.indexOf(draw);
-      if (index >= 0) waiting.splice(index, 1);
-    };
-  }
-</script>
-
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
   import { scopedThemeStyle, type ScopedLook } from '../../themeScope';
   import AppMiniature from './AppMiniature.svelte';
 
   let {
     look = null,
     other = null,
-    later = false,
   }: {
     /** Leave out to follow the window as it is now. */
     look?: ScopedLook | null;
     /** Shown across a diagonal, for a mode that can be either. */
     other?: ScopedLook | null;
-    /** For pictures that start out of view: they show their page color first and are drawn in the next frames. */
-    later?: boolean;
   } = $props();
-
-  let drawn = $state(untrack(() => !later));
-  onMount(() => (drawn ? undefined : drawLater(() => (drawn = true))));
 </script>
 
 <div class="theme-preview" style={look ? scopedThemeStyle(look) : undefined}>
-  <AppMiniature blank={!drawn} />
+  <AppMiniature />
   {#if other}
     <div class="other" style={scopedThemeStyle(other)}><AppMiniature /></div>
   {/if}

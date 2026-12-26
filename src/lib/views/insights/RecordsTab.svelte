@@ -32,7 +32,7 @@
 <section class="block" aria-labelledby="total-h">
   <h2 id="total-h">All your words</h2>
   <p class="total ui-num">{fmtNumber(total)}</p>
-  <div class="track" role="img" aria-label="{fmtPercent(milestone.progress)} of the way from {fmtNumber(milestone.previous)} to {fmtNumber(milestone.next)} words"><span style:width="{milestone.progress * 100}%"></span></div>
+  <div class="track" role="img" aria-label="{fmtPercent(milestone.progress)} of the way to {fmtNumber(milestone.next)} words"><span style:width="{milestone.progress * 100}%"></span></div>
   <p class="next">{fmtNumber(milestone.next)} next{#if milestone.daysAway !== null}, around {fmtFutureDay(milestone.daysAway)}{/if}</p>
 </section>
 
