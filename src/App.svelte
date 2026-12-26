@@ -196,6 +196,15 @@
     if (appStore.isOnline) offlineDismissed = false;
   });
 
+  /** The first Tab stop. The target is focusable only while it is needed, so clicks never move focus to it. */
+  function skipToContent() {
+    const target = appStore.settingsOpen ? document.querySelector<HTMLElement>('.settings-body') : contentEl;
+    if (!target) return;
+    target.tabIndex = -1;
+    target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true });
+    target.focus({ preventScroll: true });
+  }
+
   const PAGE_TEARDOWN_MS = 260;
 
   /** Holds the hidden page back so taking it apart never lands in the first frames of the next one. */
@@ -675,6 +684,9 @@
   data-compact-nav={compactNav ? 'true' : 'false'}
   data-keyboard={keyboardOpen ? 'open' : 'closed'}
 >
+  {#if !compactNav && appStore.setupComplete !== false && !consentPrompt && !deletionPending}
+    <button type="button" class="skip-link" onclick={skipToContent}>Skip to content</button>
+  {/if}
   {#if isLinuxDesktop}
     <div class="native-drag-region" data-tauri-drag-region aria-hidden="true"></div>
   {/if}
@@ -990,8 +1002,25 @@
     animation: page-settle var(--ui-duration-base) var(--ui-ease-out);
   }
 
+  .skip-link {
+    position: absolute;
+    z-index: 135;
+    top: 10px;
+    left: 10px;
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-sm);
+    background: var(--paper);
+    color: var(--ink);
+    font: 500 13px/30px var(--sans);
+  }
+  .skip-link:not(:focus) { opacity: 0; pointer-events: none; }
+  .content:focus { outline: 0; }
+
   /* The leaving page is gone from the first frame. */
-  .page-wrapper:global([hidden]) { display: none; }
+  /* !important: the phone layout sets a display of its own, and two pages must never show at once. */
+  .page-wrapper:global(:is([hidden], [inert])) { display: none !important; }
 
   @keyframes page-settle {
     from { opacity: 0.001; transform: translate3d(0, 5px, 0); }

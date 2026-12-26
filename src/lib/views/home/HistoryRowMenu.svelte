@@ -24,8 +24,10 @@
   }
 
   function choose(action: () => void) {
-    close(true);
+    if (trigger.isConnected) trigger.focus();
+    // Before closing: the list forgets which row this is as soon as the menu closes.
     action();
+    onclose();
   }
 
   function onKeydown(event: KeyboardEvent) {

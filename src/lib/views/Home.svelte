@@ -76,6 +76,7 @@
   }
 
   let copiedId: number | null = null;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   let currentVersion = '';
   let failedEntry: { created_at: string } | null = null;
   let retrying = false;
@@ -207,7 +208,8 @@
     try {
       await navigator.clipboard.writeText(entry.clean_text);
       copiedId = entry.id;
-      setTimeout(() => { copiedId = null; }, 1500);
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => { copiedId = null; }, 1500);
     } catch (err) {
       void emit('verenu:error', formatIpcError(err, 'Could not copy this dictation to the clipboard'));
     }
