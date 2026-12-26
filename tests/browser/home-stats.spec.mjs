@@ -67,12 +67,13 @@ test('Home stats sit in the page header on desktop and follow the title on phone
     if (testInfo.project.name === 'desktop') {
       const expectInHeader = async () => {
         await expect(stats).toBeVisible();
-        const head = await page.locator('.home-head').boundingBox();
-        const title = await page.locator('h1.page-h').boundingBox();
-        const bounds = await stats.boundingBox();
-        const firstRow = await page.locator('.day-row').first().boundingBox();
+        // One reading. The page may still be easing in, and two readings would disagree.
+        const { head, title, bounds, firstRow } = await stats.evaluate(node => {
+          const box = element => { const { x, y, width, height } = element.getBoundingClientRect(); return { x, y, width, height }; };
+          return { head: box(document.querySelector('.home-head')), title: box(document.querySelector('h1.page-h')), bounds: box(node), firstRow: box(document.querySelector('.day-row')) };
+        });
         expect(bounds.x).toBeGreaterThan(title.x + title.width);
-        expect(bounds.y).toBeGreaterThanOrEqual(head.y);
+        expect(bounds.y).toBeGreaterThanOrEqual(head.y - 0.5);
         expect(bounds.y + bounds.height).toBeLessThanOrEqual(head.y + head.height + 0.5);
         expect(Math.abs(bounds.x + bounds.width - (firstRow.x + firstRow.width))).toBeLessThan(1);
         const numbers = await stats.locator('.stat-num').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().y));
