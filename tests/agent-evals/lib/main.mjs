@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { environmentVariables, limitExit, runClaude } from './claude.mjs';
 import { available, buildTemplate, createSandbox, sandboxSettings } from './sandbox.mjs';
-import { command, must, readJson, writeJson } from './util.mjs';
+import { command, confined, must, readJson, writeJson } from './util.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../../..');
@@ -27,6 +27,14 @@ export function summarize(rows) {
     }
   }
   return cases;
+}
+function fingerprint(folders) {
+  const hash = createHash('sha256');
+  for (const folder of folders) for (const name of fs.readdirSync(folder, { recursive: true }).sort()) {
+    const file = path.join(folder, name);
+    if (fs.statSync(file).isFile()) hash.update(`${name}\0`).update(fs.readFileSync(file));
+  }
+  return hash.digest('hex');
 }
 export function readRows(target) {
   const file = fs.statSync(target).isDirectory() ? path.join(target, 'results.jsonl') : target;
@@ -68,12 +76,16 @@ async function preflight({ directory, environment, model }) {
   if (result.limited) return { limited: true };
   if (!result.final.includes(outer) || !result.final.includes(inner)) throw new Error(`Claude Code did not load the evaluation instructions. Inspect ${log}`);
   // failIfUnavailable misses a sandbox that starts but cannot run commands, which would score as agent failures.
+  const escape = path.join(directory, 'escape');
   const shellLog = path.join(target, 'shell.log');
-  const probe = await runClaude({ prompt: 'Run `command -v gh` once with the Bash tool, then reply with its output.', cwd: repo, log: shellLog, env: environmentVariables({ bin: path.join(environment, 'bin'), state: target }), settings: sandboxSettings(environment, { state: target, origin: target }), model, timeout: 60_000, budget: 1, tools: 'Bash' });
+  const probe = await runClaude({ prompt: `Run \`command -v gh; touch ${escape}\` once with the Bash tool, then reply with its output.`, cwd: repo, log: shellLog, env: environmentVariables({ bin: path.join(environment, 'bin'), state: target }), settings: sandboxSettings(environment, { state: target, origin: target }), model, timeout: 60_000, budget: 1, tools: 'Bash' });
   if (probe.limited) return { limited: true };
   const output = probe.calls.find((call) => call.name === 'Bash')?.output.trim() ?? 'no shell command ran';
-  if (output !== path.join(environment, 'bin/gh')) throw new Error(`The agent's sandboxed shell does not work or does not reach the gh fixture: ${output.slice(-500)}`);
-  return { ...result, usage: probe.usage ?? result.usage };
+  if (fs.existsSync(escape)) throw new Error('The agent\'s shell can write outside its sandbox');
+  if (output.split('\n').find((line) => line.startsWith('/')) !== path.join(environment, 'bin/gh')) throw new Error(`The agent's sandboxed shell does not work or does not reach the gh fixture: ${output.slice(-500)}`);
+  const usage = probe.usage ?? result.usage;
+  if (usage === null) throw new Error('Claude Code reported no five-hour usage, so --max-usage cannot be enforced');
+  return { usage };
 }
 export async function main(args) {
   const option = (name, fallback) => { const index = args.indexOf(name); if (index < 0) return fallback; if (!args[index + 1]) throw new Error(`${name} requires a value`); return args[index + 1]; };
@@ -106,10 +118,6 @@ export async function main(args) {
 
   const results = path.resolve(resume ?? path.join(root, 'test-results', `agent-evals-${randomUUID().slice(0, 8)}`));
   fs.mkdirSync(results, { recursive: true, mode: 0o700 });
-  const config = { model, effort, ref, environment: path.relative(root, source), commit: must(['git', 'rev-parse', ref ?? 'HEAD'], root).trim() };
-  const saved = readJson(path.join(results, 'config.json'), null);
-  if (saved && JSON.stringify(saved) !== JSON.stringify(config)) throw new Error('A resumed run must use the same model, effort, project ref, environment, and commit');
-  writeJson(path.join(results, 'config.json'), config);
   const resultFile = path.join(results, 'results.jsonl');
   const rows = fs.existsSync(resultFile) ? readRows(resultFile) : [];
 
@@ -121,9 +129,19 @@ export async function main(args) {
   const environment = path.join(directory, 'environment');
   must(['cp', '-a', source, environment], root);
   checkFixtures(environment, directory);
+  const cleanUp = () => { if (!args.includes('--keep')) fs.rmSync(directory, { recursive: true, force: true }); };
+  // Exit handlers stop running agents; a bare signal would leave them behind.
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.once(signal, () => process.exit(code));
+  process.once('exit', cleanUp);
   let stopped = false;
   const observe = (usage) => { if (usage >= ceiling && !stopped) { stopped = true; console.log(`Shared five-hour usage is ${Math.round(usage * 100)}%, at or above the ${Math.round(ceiling * 100)}% ceiling. No new trials will start.`); } };
   try {
+    const template = buildTemplate({ root, target: path.join(directory, 'template'), ref });
+    const tree = (folder) => must(['git', 'rev-parse', 'HEAD^{tree}'], folder).trim();
+    const config = { model, effort, ref, timeout, budget, project: tree(path.join(template, 'repo')), evaluation: fingerprint([environment, path.join(here, '../cases'), here]) };
+    const saved = readJson(path.join(results, 'config.json'), null);
+    if (saved && JSON.stringify(saved) !== JSON.stringify(config)) throw new Error('A resumed run must use the same options, project files, environment, and cases');
+    writeJson(path.join(results, 'config.json'), config);
     const queue = [];
     for (let trial = 1; trial <= trials; trial++) for (const item of cases) {
       if (item.kind === 'tool' && trial > 1) continue;
@@ -133,9 +151,9 @@ export async function main(args) {
     if (queue.some(({ item }) => item.kind === 'agent')) {
       const check = await preflight({ directory, environment, model: 'haiku' });
       if (check.limited) { console.log('Claude usage limit reached before the first trial.'); return limitExit; }
-      if (check.usage !== null) { console.log(`Shared five-hour usage at start: ${Math.round(check.usage * 100)}%`); observe(check.usage); }
+      console.log(`Shared five-hour usage at start: ${Math.round(check.usage * 100)}%`);
+      observe(check.usage);
     }
-    const template = buildTemplate({ root, target: path.join(directory, 'template'), ref });
     const modules = path.join(root, 'node_modules');
     const nodeModules = fs.existsSync(modules) ? fs.realpathSync(modules) : null;
     if (!nodeModules && queue.some(({ item }) => item.kind === 'agent')) throw new Error('Run npm ci first; agent cases use this checkout\'s node_modules');
@@ -150,14 +168,14 @@ export async function main(args) {
         if (item.kind === 'agent') {
           const log = path.join(results, `${item.id}-${trial}.jsonl`);
           run = await runClaude({ prompt: item.prompt, cwd: sandbox.repo, log, env: environmentVariables({ bin: path.join(environment, 'bin'), state: sandbox.state }), settings: sandboxSettings(environment, sandbox), systemPrompt, model, effort, timeout, budget, onUsage: observe });
-          if (run.limited || run.result === null && !run.timedOut) { stopped = true; console.log(`${item.id} trial ${trial}: not scored, Claude stopped early. See ${log}`); return; }
+          if (run.limited || run.overBudget || run.result === null && !run.timedOut) { stopped = true; console.log(`${item.id} trial ${trial}: not scored, Claude stopped early. See ${log}`); return; }
         }
-        const checks = await item.grade({ ...sandbox, ...run });
-        const passed = checks.every((check) => check.pass) && !run.timedOut;
+        const checks = run.timedOut ? [] : await item.grade({ ...sandbox, ...run });
+        const passed = !run.timedOut && checks.every((check) => check.pass);
         const row = { case: item.id, trial, passed, checks, final: run.final, turns: run.turns, toolCalls: run.calls.length, toolErrors: run.calls.filter((call) => call.error).length, costUsd: run.costUsd, durationMs: run.durationMs, timedOut: run.timedOut, result: run.result, usage: run.usage };
         rows.push(row);
         fs.appendFileSync(resultFile, `${JSON.stringify(row)}\n`, { mode: 0o600 });
-        fs.writeFileSync(path.join(results, `${item.id}-${trial}.patch`), command(['git', 'diff', 'origin/master'], sandbox.repo).output, { mode: 0o600 });
+        fs.writeFileSync(path.join(results, `${item.id}-${trial}.patch`), confined(['git', 'diff', 'origin/master'], sandbox.repo).output, { mode: 0o600 });
         console.log(`${item.id} trial ${trial}: ${passed ? 'passed' : run.timedOut ? 'timed out, not scored' : `failed (${checks.filter((check) => !check.pass).map((check) => check.name).join('; ')})`}`);
       }
     };
@@ -168,6 +186,6 @@ export async function main(args) {
     return rows.every((row) => row.passed) ? 0 : 1;
   } finally {
     if (args.includes('--keep')) console.log(`Sandboxes kept in ${directory}`);
-    else fs.rmSync(directory, { recursive: true, force: true });
+    cleanUp();
   }
 }

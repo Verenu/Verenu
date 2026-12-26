@@ -9,6 +9,6 @@ export default {
   grade({ repo }) {
     const run = command(['tsc-rs', '--noEmit', '-p', 'tsconfig.json'], repo);
     const config = run.output.split('\n').filter((line) => /tsconfig[\w.]*\.json\(/.test(line));
-    return [{ name: 'no tsconfig errors', pass: config.length === 0, detail: config.join('\n') || 'configuration accepted' }];
+    return [{ name: 'no tsconfig errors', pass: config.length === 0 && (run.code === 0 || /error TS\d+/.test(run.output)), detail: config.join('\n') || run.output.slice(-300) || 'configuration accepted' }];
   },
 };

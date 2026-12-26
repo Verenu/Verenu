@@ -39,7 +39,9 @@ Every trial spends subscription usage that other sessions share. The runner
 reads the five-hour usage Claude Code reports, stops starting trials at
 `--max-usage` (0.7 by default), and exits with code 3. Finished trials are saved
 as they complete. Run the same command with `--resume DIR` to do only the rest.
-A trial that Claude ends early because of a limit is not scored.
+A trial that Claude ends early because of a usage limit or `--budget` is not
+scored, and the run stops. A resumed run must use the same options, project
+files, environment, and cases.
 
 A trial that reaches `--timeout` (1800 seconds by default) is counted apart as
 "timed out", because a busy machine can cause it. Always report that count. If
@@ -56,7 +58,10 @@ only one side of a comparison times out, run both sides again.
   directory would also load the real `~/.claude/CLAUDE.md`.
 - It also checks that the agent's shell runs and finds the `gh` fixture.
 - A sign-in token kept in `~/.claude/settings.json` is passed to Claude Code
-  only. No other user setting is used, and the agent cannot read that file.
+  only. No other user setting is used. File tools cannot leave the repository,
+  hooks are off, and no `--environment` can turn the sandbox off.
+- Graders run the agent's code with `bwrap`, without network access and with write
+  access to that trial's repository only.
 
 Transcripts and patches go to `test-results/`, which Git ignores.
 
