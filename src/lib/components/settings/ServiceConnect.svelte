@@ -1,7 +1,7 @@
 <script lang="ts">
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { MOTION_MS, motionMs, reducedMotionEnabled } from '../../motion';
   import Callout from '../Callout.svelte';
   import Icon from '../Icon.svelte';
   import type { BuiltinProvider } from './builtinProviders';
@@ -54,7 +54,11 @@
   }
 
   function focusWhenAsked(node: HTMLInputElement) {
-    if (autofocus) requestAnimationFrame(() => node.focus({ preventScroll: true }));
+    if (!autofocus) return;
+    requestAnimationFrame(() => node.focus({ preventScroll: true }));
+    // Bring the steps and the field into view once the row has finished opening.
+    const timer = setTimeout(() => node.form?.scrollIntoView({ block: 'nearest', behavior: reducedMotionEnabled() ? 'auto' : 'smooth' }), motionMs(MOTION_MS.base) + 40);
+    return { destroy: () => clearTimeout(timer) };
   }
 </script>
 
@@ -62,10 +66,10 @@
   <ol class="steps">
     {#each facts.steps as step, index (step)}
       <li>
-        {#if index === 0}
-          <button type="button" class="ui-link site" onclick={openSite}>Open {facts.site}<Icon name="external" size={13} /></button>
+        <div>
+          {#if index === 0}<button type="button" class="ui-link site" onclick={openSite}>Open {facts.site}<Icon name="external" size={13} /></button>{/if}
           <span>{step}</span>
-        {:else}<span>{step}</span>{/if}
+        </div>
       </li>
     {/each}
   </ol>
@@ -100,10 +104,11 @@
 </form>
 
 <style>
-  .connect { display: grid; gap: var(--s-2); }
+  .connect { display: grid; gap: var(--s-2); scroll-margin-bottom: 36px; }
   .steps { list-style: none; counter-reset: step; display: grid; gap: 6px; margin: 0 0 var(--s-2); padding: 0; color: var(--ink-soft); font-size: var(--fs-body); line-height: 1.45; }
-  .steps li { counter-increment: step; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
-  .steps li::before { content: counter(step); flex: none; width: 14px; color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+  .steps li { counter-increment: step; display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: baseline; column-gap: 8px; }
+  .steps li::before { content: counter(step); color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+  .steps div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
   .site { display: inline-flex; align-items: center; gap: 5px; }
   .key-label { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; }
   .key-line { display: flex; flex-wrap: wrap; gap: var(--s-2); }

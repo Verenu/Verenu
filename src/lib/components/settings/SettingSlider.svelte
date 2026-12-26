@@ -119,7 +119,7 @@
     justify-content: space-between;
     color: var(--ink-mute);
     font-family: var(--mono);
-    font-size: 10px;
+    font-size: var(--fs-caption);
     user-select: none;
   }
   :global(.app[data-compact-nav='true']) .slider-input { height: 32px; margin-top: 4px; }

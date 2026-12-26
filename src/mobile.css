@@ -817,6 +817,17 @@
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+:root:has(.app[data-android='true']) .picker-card .picker-tabs {
+  align-items: center;
+  height: auto;
+  padding-left: 0;
+}
+
+/* The pills carry the active state here, so the sliding underline is not needed. */
+:root:has(.app[data-android='true']) .picker-card .rail-ink {
+  display: none;
+}
+
 :root:has(.app[data-android='true']) .picker-rail {
   flex-direction: row;
   align-items: center;
@@ -825,7 +836,7 @@
   overflow-x: auto;
   overflow-y: hidden;
   border-right: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 0;
   scrollbar-width: none;
 }
 

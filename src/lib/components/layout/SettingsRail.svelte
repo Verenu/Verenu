@@ -304,7 +304,7 @@
 
   .settings-search-empty {
     color: var(--ink-mute);
-    font-size: 11.5px;
+    font-size: var(--fs-caption);
     margin: 6px 10px;
   }
 
@@ -345,7 +345,7 @@
 
   .settings-search-section {
     color: var(--ink-mute);
-    font-size: 11px;
+    font-size: var(--fs-caption);
     font-weight: 500;
     padding: 2px 8px 4px;
   }
@@ -382,7 +382,7 @@
 
   .settings-search-result-hint {
     color: var(--ink-mute);
-    font-size: 10.5px;
+    font-size: var(--fs-caption);
     line-height: 1.3;
   }
 
@@ -454,7 +454,7 @@
 
   .settings-section-label {
     font-family: var(--sans);
-    font-size: 11px;
+    font-size: var(--fs-caption);
     font-weight: 500;
     color: var(--ink-mute);
     padding: 6px 10px 3px;
