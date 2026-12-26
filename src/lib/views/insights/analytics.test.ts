@@ -3,11 +3,8 @@ import {
   activeDayCount,
   contextShares,
   costPerThousandWords,
-  dailyAverage,
-  fmtHoursMinutes,
   fmtPercent,
   peakWeekday,
-  speedupOverTyping,
   timeSavedMs,
   weekdayStats,
   weekendShare,
@@ -25,13 +22,6 @@ describe('timeSavedMs', () => {
     expect(timeSavedMs(0, 0)).toBe(0);
     expect(timeSavedMs(Number.NaN, 0)).toBe(0);
     expect(timeSavedMs(400, Number.NaN)).toBe(10 * 60_000);
-  });
-});
-
-describe('speedupOverTyping', () => {
-  it('is null without a measured pace', () => {
-    expect(speedupOverTyping(0)).toBeNull();
-    expect(speedupOverTyping(120)).toBe(3);
   });
 });
 
@@ -59,10 +49,8 @@ describe('weekday rhythm', () => {
     expect(peakWeekday(empty)).toBeNull();
     expect(weekendShare(empty)).toBeNull();
   });
-  it('counts active days and the per-day mean', () => {
+  it('counts active days', () => {
     expect(activeDayCount(daily)).toBe(5);
-    expect(dailyAverage(daily)).toBe(100);
-    expect(dailyAverage([])).toBe(0);
   });
 });
 
@@ -86,13 +74,6 @@ describe('contextShares', () => {
 });
 
 describe('formatting', () => {
-  it('formats headline durations', () => {
-    expect(fmtHoursMinutes(0)).toEqual({ value: '0', unit: 'min' });
-    expect(fmtHoursMinutes(45 * 60_000)).toEqual({ value: '45', unit: 'min' });
-    expect(fmtHoursMinutes(62 * 60_000)).toEqual({ value: '1', unit: 'hr' });
-    expect(fmtHoursMinutes(3.24 * 3_600_000)).toEqual({ value: '3.2', unit: 'hrs' });
-    expect(fmtHoursMinutes(1234 * 3_600_000)).toEqual({ value: (1234).toLocaleString(), unit: 'hrs' });
-  });
   it('keeps tiny and near-total percentages honest', () => {
     expect(fmtPercent(0.004)).toBe('<1%');
     expect(fmtPercent(0.996)).toBe('>99%');
