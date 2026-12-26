@@ -16,7 +16,7 @@
 </div>
 
 <style>
-  .sample { width: min(100%, clamp(420px, 40vw, 600px)); margin: 0 auto; font-size: clamp(16px, 1.35vw, 20px); line-height: 1.4; }
+  .sample { width: min(100%, clamp(500px, 42vw, 620px)); margin: 0 auto; font-size: clamp(16px, 1.35vw, 20px); line-height: 1.4; }
   .said { margin: 0 0 12px; padding-inline: 19px; color: var(--ink-mute); }
   .reply { padding: 11px 18px; border: 1px solid var(--ink); border-radius: 23px; background: var(--card); color: var(--ink); }
   @media (max-height: 699px), (max-width: 759px) { .said { display: none; } }

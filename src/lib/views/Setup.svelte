@@ -54,7 +54,7 @@
   const narrow = $derived(vw < 760);
   const FLOOR: Record<Screen, [wide: number, short: number, narrow: number]> = {
     welcome: [0.6, 0.58, 0.6], terms: [0.27, 0.21, 0.15], engine: [0.52, 0.42, 0.4], key: [0.27, 0.21, 0.14], microphone: [0.54, 0.5, 0.46],
-    try: [0.5, 0.47, 0.46], choices: [0.36, 0.3, 0.26], typing: [0.5, 0.42, 0.34], done: [0.5, 0.46, 0.38],
+    try: [0.5, 0.47, 0.46], choices: [0.31, 0.3, 0.26], typing: [0.5, 0.42, 0.34], done: [0.5, 0.46, 0.38],
   };
   const REACHED: Record<Screen, number> = { welcome: 0, terms: 0.12, engine: 0.28, key: 0.4, microphone: 0.5, try: 0.62, choices: 0.8, typing: 0.9, done: 1 };
   const floorOf = (which: Screen) => Math.round(vh * FLOOR[which][narrow ? 2 : vh < 700 ? 1 : 0]);
