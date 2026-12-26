@@ -14,9 +14,12 @@ pub mod prompts;
 pub mod service_status;
 pub mod transcription;
 pub mod updater;
+pub(crate) mod verenu;
 
 #[cfg(test)]
 mod live_regression_tests;
+#[cfg(test)]
+mod prompt_benchmark;
 
 const AUTH_401_PREFIX: &str = "AUTH_401";
 

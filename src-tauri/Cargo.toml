@@ -12,7 +12,8 @@ path = "src/main.rs"
 [lib]
 name = "verenu"
 path = "src/lib.rs"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Android loads the cdylib; desktop links the rlib. A staticlib is only for iOS.
+crate-type = ["cdylib", "rlib"]
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

@@ -8,7 +8,7 @@ const STATE_CHECK: Duration = Duration::from_millis(100);
 static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 
 fn enabled(app: &AppHandle) -> bool {
-    if crate::legal_consent::require_consent().is_err() { return false; }
+    if crate::legal_consent::require_network().is_err() { return false; }
     store::settings_snapshot(app).is_ok_and(|settings| {
         settings
             .get(store::SYNC_MUTING_ENABLED)

@@ -37,7 +37,7 @@
     <div class="legal-card">
       <div class="legal-block">
         <span class="legal-heading">If you accept</span>
-        <span>Verenu records your acceptance of the Terms (version {versions.termsVersion}) and Privacy Policy (version {versions.privacyVersion}), tied to a random install ID. Product analytics and online features turn on.</span>
+        <span>Verenu records your acceptance of the Terms (version {versions.termsVersion}) and Privacy Policy (version {versions.privacyVersion}), tied to a random install ID. Product analytics and Verenu service checks turn on.</span>
       </div>
       <div class="legal-block">
         <span class="legal-heading">What we never collect</span>
@@ -45,7 +45,7 @@
       </div>
       <div class="legal-block">
         <span class="legal-heading">If you skip</span>
-        <span>Dictation works only with a speech model already on this device. Analytics and online features stay off, including cloud transcription, model downloads, sync, and updates. AI cleanup is off too, even with an on-device model. You can turn them on later in Settings → Privacy.</span>
+        <span>Dictation, your own AI providers, model downloads, sync, and updates keep working. Product analytics and Verenu service checks (provider status, health, and messages) stay off. You can turn them on later in Settings → Privacy.</span>
       </div>
       <LegalLinks />
     </div>

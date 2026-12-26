@@ -442,7 +442,7 @@ impl SyncManager {
 
         let init = manager.clone();
         tauri::async_runtime::spawn(async move {
-            while crate::legal_consent::require_consent().is_err() {
+            while crate::legal_consent::require_network().is_err() {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
             if let Err(err) = init.initialize().await {
@@ -603,7 +603,7 @@ impl SyncManager {
     }
 
     async fn start_discovery(&self) -> Result<()> {
-        crate::legal_consent::require_consent()?;
+        crate::legal_consent::require_network()?;
         let mut mdns = self.inner.mdns.lock().await;
         if let Some(previous) = mdns.take() {
             let _ = previous.shutdown();
@@ -1567,7 +1567,7 @@ impl SyncManager {
     }
 
     pub async fn sync_now(&self, peer_uuid: Option<String>) -> Result<()> {
-        crate::legal_consent::require_consent()?;
+        crate::legal_consent::require_network()?;
         let targets = match peer_uuid {
             Some(uuid) => vec![uuid],
             None => {
@@ -1626,7 +1626,7 @@ impl SyncManager {
     }
 
     async fn monitor_tick(&self) {
-        if crate::legal_consent::require_consent().is_err() { return; }
+        if crate::legal_consent::require_network().is_err() { return; }
         self.monitor_muting();
         let paired = conn_peers(&self.inner.db);
         if paired.is_empty() {
@@ -1706,7 +1706,7 @@ impl SyncManager {
 
     /// `trigger` is `manual` for Sync now and `automatic` for background syncs.
     pub async fn sync_to_peer(&self, peer_uuid: &str, trigger: &'static str) -> Result<()> {
-        crate::legal_consent::require_consent()?;
+        crate::legal_consent::require_network()?;
         if peer_uuid == self.device_uuid() {
             return Err(anyhow!("Cannot sync this device with itself"));
         }
@@ -1821,11 +1821,11 @@ impl SyncManager {
         };
         let connector = transport::tls_connector(transport::client_config(cert, key)?);
         let consent = crate::legal_consent::network_permit().await?;
-        let tcp = crate::legal_consent::while_consented(tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)))
+        let tcp = crate::legal_consent::while_network_allowed(tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)))
             .await?
             .map_err(|_| connection_error(&peer.name, addr, "connection timed out"))?
             .map_err(|e| connection_error(&peer.name, addr, &e.to_string()))?;
-        let mut tls = crate::legal_consent::while_consented(tokio::time::timeout(
+        let mut tls = crate::legal_consent::while_network_allowed(tokio::time::timeout(
             CONNECT_TIMEOUT,
             connector.connect(transport::server_name_for(&peer.device_uuid), tcp),
         ))

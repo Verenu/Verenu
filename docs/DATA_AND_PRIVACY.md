@@ -96,6 +96,10 @@ switch, also off by default, keeps a WAV copy of the audio.
   history. It is not sent to cleanup models or recorded.
 - Dictation into Verenu's own fields runs no cleanup and is not recorded.
 - Export writes readable text, and audio if kept, to your Downloads folder.
+- Benchmark labels, including the text you write, are stored in the archive and
+  deleted with their dictation. The benchmark command sends labelled dictations to
+  the providers you name, only when you add `--send`. See
+  [Cleanup prompt benchmark](PROMPT_BENCHMARK.md).
 
 ### Logs
 
@@ -347,9 +351,13 @@ If a real provider or Verenu service request fails, Verenu can run a short activ
 Verenu periodically asks `api.verenu.com` for the operating status of the transcription and cleanup providers you have selected:
 
 - Settings → Privacy includes **Allow Verenu service checks**, enabled by default. Turn it off to stop these background requests. Verenu clears the in-memory status and health results when you disable the setting.
-- Every 5 minutes, it fetches provider status and shows an in-app banner only if the status API flags a real problem for a provider you have actually selected. A provider reporting `operational` or `unknown` does not trigger a banner, and providers you have not selected never surface regardless of their status.
-- Every 20 minutes, it does a plain up/down health check of `api.verenu.com` itself. This currently has no UI; the result is kept in memory for future features.
+- When the app starts, and then every 30 to 35 minutes, it fetches provider status and the global message. It skips a round if the window is hidden and you have not dictated since the last round, and catches up when you open the window. It shows an in-app banner only if the status API flags a real problem for a provider you have actually selected. A provider reporting `operational` or `unknown` does not trigger a banner, and providers you have not selected never surface regardless of their status.
+- Debug builds, dev sessions, tests, and anything run under CI never contact `api.verenu.com`, including for terms records.
 - If a transcription or cleanup call fails in a way that looks provider-side (a quota error, or a retryable timeout/429/5xx), Verenu immediately re-checks provider status instead of waiting for the next scheduled poll.
+
+- Once per launch, after you have accepted the terms, it asks `api.verenu.com/v1/legal/versions` which Terms and Privacy Policy versions are current. If newer ones exist, Verenu asks you to review them. A failed check changes nothing. With service checks off, new terms are only noticed after an app update, or when Verenu sends an acceptance and the server refuses it as outdated.
+
+- None of these requests are sent unless you have accepted the current terms. Dictation and cleanup with your own provider keys do not need them.
 
 These are plain GET requests with no request body. They never include your dictated audio, transcripts, history, dictionary, snippets, prompts, or API keys — Verenu's server only ever sends back public status data in response, it does not receive anything from you beyond the bare HTTP request.
 
@@ -371,11 +379,31 @@ received stay there under the old random ID, including after "Delete my data".
 
 Dictated audio and text, prompts, clipboard contents, history, vocabulary,
 snippets, app/window contents, URLs, credentials, microphone names, and raw
-error messages are excluded. The [analytics contract](ANALYTICS.md) documents
+error messages are excluded. A crash report names the Verenu source file and line
+where the app failed, such as `src-tauri/src/lib.rs` line 120. It never holds a
+path from your device. The [analytics contract](ANALYTICS.md) documents
 the exact event allowlists, sanitized Error Tracking fields, transport controls,
 identity storage, and opt-out behavior. Analytics is pseudonymous, not
 mathematically anonymous.
 See [the event contract](ANALYTICS.md) for the complete allowlist.
+
+### Feedback form
+
+**Send feedback** in Settings > About and **Report** beside a failed dictation
+open a form in your browser. PostHog hosts the form. Verenu adds two values to
+the link: the app version and the operating system name. It does not add dictated
+text, audio, API keys, file paths, logs, or the analytics installation ID.
+Verenu sends nothing until you choose one of these buttons. Like the other links
+that open your browser, they work the same whether product analytics is on or off
+and after you skip the terms.
+
+Opening the form tells PostHog that it was viewed. Submitting it sends your
+answers. Both include the app version and OS from the link, and technical
+details from your browser, such as its version, language, time zone, and screen
+size. PostHog receives your IP address to serve the page; the Verenu project is
+set to discard it and not to look up a location. The form sets no cookies and
+uses a new random ID each time it loads, so responses are not linked to product
+analytics. Contact details are optional.
 
 ## History Loading
 
@@ -410,8 +438,10 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Auto-learn | local monitoring data and promoted entries | nothing by default |
 | Update check | current app state stays local | GitHub release metadata request |
 | Connectivity check | current app state stays local | native OS network-state check; a short active probe only after a real request fails |
-| Provider status check | current app state stays local | optional periodic GET to `api.verenu.com/v1/provider-status` (every 5 min, plus an immediate recheck after a provider-side pipeline failure) |
+| Provider status check | current app state stays local | optional periodic GET to `api.verenu.com/v1/provider-status` (every 30 to 35 min, skipped while idle in the tray, plus an immediate recheck after a provider-side pipeline failure) |
 | API health check | current app state stays local | on-demand GET to `api.verenu.com/v1/health`; no automatic polling |
+| Terms and privacy version check | the versions you accepted | GET to `api.verenu.com/v1/legal/versions` at launch, retried while it fails, and after a refused acceptance |
+| Feedback form | nothing is stored | app version and OS name in the link; your answers and browser details go to PostHog from your browser |
 | Export data | backup file on local disk | nothing unless you share the file yourself |
 | Logs export | log file on local disk | nothing unless you share the file yourself |
 | Optional agent control | settings, Contexts, and explicitly requested history stay in the local app and local caller; the failure journal is opt-in and metadata-only | local loopback only, except when its prompt-test operation calls the configured AI provider |

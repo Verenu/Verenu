@@ -74,14 +74,16 @@ pub fn analytics_frontend_exception(
     kind: String,
     handled: bool,
     class: Option<String>,
+    frames: Option<Vec<crate::analytics::BundlePosition>>,
 ) -> Result<(), String> {
     let code = match kind.as_str() {
         "frontend_unhandled" => "frontend_unhandled",
         "frontend_handled" => "frontend_handled",
         _ => return Err("Unsupported frontend analytics exception".to_owned()),
     };
+    let location = crate::analytics::locate_in_interface(&app, &frames.unwrap_or_default());
     crate::analytics::with(&app, |analytics| {
-        analytics.capture_frontend_exception(code, handled, class.as_deref().unwrap_or_default());
+        analytics.capture_frontend_exception(code, handled, class.as_deref().unwrap_or_default(), location);
     });
     Ok(())
 }
