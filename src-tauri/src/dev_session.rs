@@ -495,6 +495,8 @@ fn allowed(command: &str) -> bool {
             | "cancel_local_llm_runtime_download"
             | "get_contexts"
             | "set_context_t3_skill_mentions"
+            | "browser_support_status"
+            | "browser_support_set"
             | "get_t3_skills"
             | "pull_t3_skills"
             | "select_t3_catalog"

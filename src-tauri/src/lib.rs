@@ -16,6 +16,12 @@ mod app_hotkey;
 mod app_setup;
 #[cfg(desktop)]
 mod app_tray;
+#[cfg(desktop)]
+mod browser_support;
+#[cfg(desktop)]
+mod native_host;
+#[cfg(desktop)]
+pub use native_host::run_native_host;
 #[cfg(not(desktop))]
 mod app_tray {
     use tauri::AppHandle;
@@ -516,6 +522,12 @@ pub fn run() {
             }
 
             #[cfg(desktop)]
+            {
+                let settings = settings.clone();
+                tauri::async_runtime::spawn_blocking(move || browser_support::refresh_at_startup(&settings));
+            }
+
+            #[cfg(desktop)]
             if !crate::is_dev_session() {
                 let app_handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -789,6 +801,8 @@ pub fn run() {
             #[cfg(desktop)] agent_api::agent_pending_request,
             #[cfg(desktop)] agent_api::agent_respond,
             #[cfg(desktop)] agent_api::agent_revoke_all,
+            #[cfg(desktop)] browser_support::browser_support_status,
+            #[cfg(desktop)] browser_support::browser_support_set,
             system::windows_titlebar::get_native_titlebar_metrics,
             system::windows_titlebar::set_native_titlebar_theme,
             system::omarchy_theme::get_omarchy_theme,
