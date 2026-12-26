@@ -171,9 +171,11 @@ release artifacts keep their settings. Local dev builds keep line tables for thi
 crate, so panics and backtraces still name files and lines. Set
 `CARGO_PROFILE_DEV_DEBUG=full` to inspect variables in a debugger.
 
-`tauri dev` recompiles the app for each session because it embeds the session's
-config. To avoid that, build once and point sessions at the binary. Rebuild it
-after any source edit; a stale binary fails the source identity check.
+Browser sessions compile one shared Tauri config and load their own identifier
+and URL at startup, so a session on unchanged source reuses the last build.
+Native-test sessions still compile their own config. To skip Cargo entirely,
+build once and point sessions at the binary. Rebuild it after any source edit; a
+stale binary fails the source identity check.
 
 ```bash
 node scripts/build-dev-session.mjs --out /tmp/session-backend
