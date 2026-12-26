@@ -5,7 +5,7 @@ import type { SubAppCapture } from './subApps';
 import type { InstalledApp } from './appMappings';
 import { cleanAppName, normalizeExe } from './appMappings';
 import type { StyleDefaults } from './contextStyle';
-import { saveSetting, type CleanupIntensity, type ToneId } from './settings';
+import { saveSetting, SETTINGS_SAVE_ERROR_EVENT, type CleanupIntensity, type ToneId } from './settings';
 
 export const EVERYWHERE_ID = 1;
 
@@ -145,6 +145,16 @@ export function saveContextChanges(id: number, patch: ContextPatch): Promise<voi
   return next;
 }
 
+/** Lets the Style page's setting win again. A failure shows the same message as a setting that did not save. */
+async function clearEverywhere(id: number, patch: ContextPatch): Promise<void> {
+  try {
+    await saveContextChanges(id, patch);
+  } catch (error) {
+    window.dispatchEvent(new CustomEvent(SETTINGS_SAVE_ERROR_EVENT, { detail: `Could not save this setting. ${classifyIpcError(error).message}` }));
+    throw error;
+  }
+}
+
 /**
  * Everywhere and the Style page are the same thing, so both write the app-wide default. A value an
  * older version saved on Everywhere itself would keep winning over it, so that is cleared as well.
@@ -155,16 +165,16 @@ export async function saveEverywhereStyle(change: { cleanup: string } | { tone: 
   if ('cleanup' in change) {
     await saveSetting('cleanup_intensity', change.cleanup as CleanupIntensity);
     apply();
-    if (everywhere?.cleanup_intensity) await saveContextChanges(everywhere.id, { cleanup_intensity: null });
+    if (everywhere?.cleanup_intensity) await clearEverywhere(everywhere.id, { cleanup_intensity: null });
   } else if ('tone' in change) {
     await saveSetting('default_tone', change.tone as ToneId);
     apply();
-    if (everywhere?.tone) await saveContextChanges(everywhere.id, { tone: null });
+    if (everywhere?.tone) await clearEverywhere(everywhere.id, { tone: null });
   } else {
     await saveSetting('contextual_formatting_enabled', change.formatting);
     apply();
     if (everywhere && (everywhere.contextual_formatting_override !== null || everywhere.contextual_formatting_disabled)) {
-      await saveContextChanges(everywhere.id, { contextual_formatting_override: null });
+      await clearEverywhere(everywhere.id, { contextual_formatting_override: null });
     }
   }
 }

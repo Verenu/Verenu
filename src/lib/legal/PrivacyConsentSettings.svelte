@@ -1,8 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { formatIpcError } from '../errors';
-  import { modalFocusTrap } from '../modalFocus';
-  import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../motion';
+  import Dialog from '../components/Dialog.svelte';
   import LegalLinks from './LegalLinks.svelte';
   import { CONSENT_STATUS_LABEL, getInstallId } from './consent';
   import { acceptConsent, consentStore, loadConsent, requestDataDeletion } from './consentStore.svelte';
@@ -118,33 +117,24 @@
 {/if}
 
 {#if confirmOpen}
-  <button class="ui-modal-backdrop" aria-label="Close dialog" tabindex="-1" onclick={() => (confirmOpen = false)} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
-  <div
-    class="ui-modal-card"
-    use:modalFocusTrap={{ active: confirmOpen, initialFocus: () => cancelButton, restoreFocus: () => deleteButton }}
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="delete-data-title"
-    tabindex="-1"
-    in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-    out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
+  <Dialog
+    title="Delete your data?"
+    busy={consentStore.busy}
+    initialFocus={() => cancelButton}
+    restoreFocus={() => deleteButton}
+    onclose={() => (confirmOpen = false)}
   >
-    <div class="ui-modal-head"><h2 id="delete-data-title" class="ui-modal-title">Delete your data?</h2></div>
-    <div class="ui-modal-body">
-      <p class="ui-modal-copy">
-        This deletes your history, settings, dictionary, and saved API keys on this device, and the record Verenu holds for this install, including your recorded acceptance. It also deletes the random analytics ID on this device. Analytics events already sent stay with PostHog under that random ID. Verenu restarts when it is done. It cannot be undone, and analytics and Verenu service checks stay off until you accept again.
-      </p>
-      {#if consentStore.error}<p class="ui-modal-copy consent-error" role="alert">{consentStore.error}</p>{/if}
-    </div>
-    <div class="ui-modal-foot">
-      <div class="ui-modal-actions">
-        <button bind:this={cancelButton} class="btn-ghost" onclick={() => (confirmOpen = false)}>Cancel</button>
-        <button class="btn-danger btn-compact" onclick={confirmDelete} disabled={consentStore.busy}>
-          {consentStore.busy ? 'Deleting…' : 'Delete my data'}
-        </button>
-      </div>
-    </div>
-  </div>
+    <p class="ui-modal-copy">
+      This deletes your history, settings, dictionary, and saved API keys on this device, and the record Verenu holds for this install, including your recorded acceptance. It also deletes the random analytics ID on this device. Analytics events already sent stay with PostHog under that random ID. Verenu restarts when it is done. It cannot be undone, and analytics and Verenu service checks stay off until you accept again.
+    </p>
+    {#if consentStore.error}<p class="ui-modal-copy consent-error" role="alert">{consentStore.error}</p>{/if}
+    {#snippet footer()}
+      <button bind:this={cancelButton} class="btn-ghost" onclick={() => (confirmOpen = false)} disabled={consentStore.busy}>Cancel</button>
+      <button class="btn-danger" onclick={confirmDelete} disabled={consentStore.busy}>
+        {consentStore.busy ? 'Deleting…' : 'Delete my data'}
+      </button>
+    {/snippet}
+  </Dialog>
 {/if}
 
 <style>

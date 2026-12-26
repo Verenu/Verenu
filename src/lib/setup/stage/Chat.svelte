@@ -24,5 +24,5 @@
   }
   .reply.filled { border-color: var(--ink); }
   .reply.long { font-size: 0.86em; }
-  .empty { color: var(--ink-faint); }
+  .empty { color: var(--ink-mute); }
 </style>

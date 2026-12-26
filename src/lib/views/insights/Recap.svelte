@@ -99,7 +99,12 @@
   input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 20px; margin: var(--s-2) 0 0; background: linear-gradient(to right, var(--accent) var(--pct), var(--line-strong) var(--pct)) center / 100% 4px no-repeat; border-radius: 2px; outline: none; cursor: pointer; }
   input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border: 2px solid var(--accent); border-radius: 50%; background: var(--bg-elev); }
   input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
-  @container insights (max-width: 520px) { .recap-line { font-size: 22px; } }
+  @container insights (max-width: 520px) {
+    .recap-line { font-size: 22px; }
+    /* The button can start mid-line, so the panel lines up with the notes instead. */
+    .recap-notes { position: relative; }
+    .typing-speed.typing-speed { position: static; }
+  }
   @container insights (max-width: 620px) { .recap-line span { display: inline; } }
   :global(.app[data-android='true']) .typing-button { min-height: 40px; }
 </style>

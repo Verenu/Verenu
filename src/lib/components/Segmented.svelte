@@ -59,7 +59,7 @@
   .segmented:focus { outline: none; }
   .segmented-thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--count)); border-radius: 6px; background: var(--bg-elev); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); transform: translateX(calc(var(--index) * 100%)); transition: transform var(--ui-duration-base) var(--ui-ease-out); }
   :global(:root[data-theme='dark']) .segmented-thumb { background: var(--line-strong); }
-  .segmented-option { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 26px; padding: 3px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-mute); font-size: 12.5px; font-weight: 500; line-height: 1.3; white-space: nowrap; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
+  .segmented-option { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 26px; padding: 3px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); font-size: 12.5px; font-weight: 500; line-height: 1.3; white-space: nowrap; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
   .segmented-option:hover, .segmented-option.active { color: var(--ink-strong); }
   .segmented-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
   .segmented-option:disabled { cursor: default; opacity: var(--ui-disabled-opacity); }
