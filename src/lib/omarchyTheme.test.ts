@@ -171,6 +171,16 @@ describe('custom palettes', () => {
   });
 });
 
+describe('selected rows', () => {
+  it.each(CUSTOM_THEME_PRESETS.map((preset) => [preset.label, preset.theme] as const))('%s shows them on the page and the sidebar', (_label, theme) => {
+    const { root, values } = fakeRoot();
+    applyOmarchyPalette(root, customPalette(theme));
+    for (const surface of ['--paper', '--sidebar-bg']) {
+      expect(contrast(values.get('--control-active')!, values.get(surface)!)).toBeGreaterThanOrEqual(1.12);
+    }
+  });
+});
+
 describe('effectiveAccent', () => {
   it('prefers a picked accent, then the palette accent, then its text color', () => {
     expect(effectiveAccent('#4F7FD8', solitude)).toBe('#4F7FD8');

@@ -102,6 +102,9 @@ export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | nul
   const mute = tone(0.6, READABLE);
   const faint = tone(0.46, VISIBLE);
   const mix = (amount: number) => mixHex(bg, ink, amount);
+  // Rows are drawn on the page and on the sidebar. In a light theme the darker of the two decides, or one would hide them.
+  const under = !dark && relativeLuminance(sidebar) < relativeLuminance(bg) ? sidebar : bg;
+  const control = (amount: number) => mixHex(under, ink, amount);
   const alpha = (amount: number) => `color-mix(in srgb, ${ink} ${amount}%, transparent)`;
   const shade = (amount: number) => `color-mix(in srgb, ${dark ? '#000000' : ink} ${amount}%, transparent)`;
 
@@ -131,8 +134,8 @@ export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | nul
     '--line': mix(0.11),
     '--line-soft': mix(0.07),
     '--line-strong': mix(0.19),
-    '--control-hover': mix(0.06),
-    '--control-active': mix(0.1),
+    '--control-hover': control(0.06),
+    '--control-active': control(0.1),
     '--accent-theme-default': paletteAccent(theme) ?? ink,
     '--voice-theme-default': hex(c.voice) ?? (hex(c.accent) ? undefined : STOCK_VOICE[theme.mode]),
     ...statusTokens(theme, bg, edge),
