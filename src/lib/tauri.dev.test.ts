@@ -11,14 +11,11 @@ function browserStorage() {
   });
 }
 
-it('does not probe a website until consent is accepted', async () => {
+it('probes a website without accepted terms', async () => {
   browserStorage();
   const fetchMock = vi.fn().mockResolvedValue({});
   vi.stubGlobal('fetch', fetchMock);
   await devInvoke('skip_legal');
-  await expect(devInvoke('check_domain_exists', { domain: 'example.test' })).rejects.toThrow('consent_required');
-  expect(fetchMock).not.toHaveBeenCalled();
-  await devInvoke('accept_legal', { termsVersion: '2026-11-03', privacyVersion: '2026-11-03.1' });
   await expect(devInvoke('check_domain_exists', { domain: 'example.test' })).resolves.toBe(true);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });

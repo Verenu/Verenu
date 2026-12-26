@@ -380,7 +380,7 @@ async fn openai_compat(
         prompt.chars().count()
     );
     let request_started = std::time::Instant::now();
-    crate::legal_consent::require_consent()?;
+    crate::legal_consent::require_network()?;
     let resp = request.send().await?;
     let status = resp.status();
     let request_id = super::response_request_id(&resp);
@@ -611,7 +611,7 @@ async fn anthropic_cleanup(
         model,
         text.chars().count()
     );
-    crate::legal_consent::require_consent()?;
+    crate::legal_consent::require_network()?;
     let resp = wire
         .apply(wire.client().post(url), api_key)
         .json(&body)
@@ -769,7 +769,7 @@ async fn google_cleanup(
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
 
     let request_started = std::time::Instant::now();
-    crate::legal_consent::require_consent()?;
+    crate::legal_consent::require_network()?;
     let resp = super::client::get()
         .post(&url)
         .header("x-goog-api-key", api_key)

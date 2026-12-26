@@ -392,7 +392,7 @@
     <div class="label">Model details from models.dev</div>
     <div class="desc">When you open a cloud provider's model list, Verenu downloads a public model catalog from models.dev to label each model for transcription or cleanup. The request sends your IP address and no dictation or typed text. Turn this off to skip the request. Model labels will be missing.</div>
   </div>
-  <Toggle checked={modelDetailsOnline && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleModelDetails(true)) : handleModelDetails(false))} label="Model details from models.dev" bind:error={modelDetailsError} />
+  <Toggle checked={modelDetailsOnline} onchange={handleModelDetails} label="Model details from models.dev" bind:error={modelDetailsError} />
 </div>
 
 <div class="setting-row" data-setting-target="privacy-local-downloads">
@@ -400,7 +400,7 @@
     <div class="label">Local model downloads</div>
     <div class="desc">Downloads speech and cleanup models from Hugging Face or blob.handy.computer, and the local runtime from GitHub, when you choose a local model. Turn this off to block those downloads. Models already on this device keep working.</div>
   </div>
-  <Toggle checked={localModelDownloads && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleLocalModelDownloads(true)) : handleLocalModelDownloads(false))} label="Local model downloads" bind:error={localModelDownloadsError} />
+  <Toggle checked={localModelDownloads} onchange={handleLocalModelDownloads} label="Local model downloads" bind:error={localModelDownloadsError} />
 </div>
 
 <h3 class="settings-subhead">Stored on this device</h3>

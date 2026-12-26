@@ -16,7 +16,6 @@
 </script>
 
 <script lang="ts">
-  import { handleConsentError } from '../legal/consentStore.svelte';
   import { formatIpcError } from '../errors';
   import { onDestroy, onMount } from 'svelte';
   import { invoke, getVersion, listen, emit } from '../tauri';
@@ -161,7 +160,7 @@
       await invoke('retry_transcription');
     } catch (err) {
       console.error('Retry failed:', err);
-      if (!handleConsentError(err, retryTranscription)) void emit('verenu:error', formatIpcError(err, 'Could not retry this dictation'));
+      void emit('verenu:error', formatIpcError(err, 'Could not retry this dictation'));
     } finally {
       retrying = false;
     }

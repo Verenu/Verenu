@@ -20,8 +20,11 @@ pub(crate) const EVER_ACCEPTED: &str = "legal_ever_accepted";
 static IDENTITY_LOCK: Mutex<()> = Mutex::new(());
 static SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static DELETE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Held while any network work runs. Only a data deletion waits for it.
 static NETWORK_GATE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
-static REVOKING: AtomicBool = AtomicBool::new(false);
+/// Held while analytics or Verenu's service is contacted. Skipping the terms waits for it.
+static VERENU_GATE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+static DELETING: AtomicBool = AtomicBool::new(false);
 static FORCED_OFF: AtomicBool = AtomicBool::new(false);
 static NETWORK_SETTINGS: OnceLock<crate::data::store::SettingsHandle> = OnceLock::new();
 
@@ -46,28 +49,44 @@ pub(crate) fn enable_test_consent() {
     });
 }
 
+/// The Verenu terms cover analytics and Verenu's own service, so only those need this. AI
+/// providers, downloads, updates, sync, and integrations use `require_network` instead.
 pub(crate) fn require_consent() -> anyhow::Result<()> {
-    let allowed = !REVOKING.load(Ordering::Acquire) && !FORCED_OFF.load(Ordering::Acquire) && NETWORK_SETTINGS
+    let allowed = require_network().is_ok() && !FORCED_OFF.load(Ordering::Acquire) && NETWORK_SETTINGS
         .get()
-        .is_some_and(|settings| {
-            settings.data_directory().is_some_and(|dir| matches!(crate::legal_deletion::marker_path(dir).try_exists(), Ok(false)))
-                && settings.snapshot().is_ok_and(|snapshot| permits_network(&snapshot))
-        });
+        .is_some_and(|settings| settings.snapshot().is_ok_and(|snapshot| permits_network(&snapshot)));
     consent_result(allowed)
 }
 
-pub(crate) async fn network_permit() -> anyhow::Result<tokio::sync::RwLockReadGuard<'static, ()>> {
-    network_permit_now()
-}
-
-pub(crate) fn network_permit_now() -> anyhow::Result<tokio::sync::RwLockReadGuard<'static, ()>> {
-    let guard = NETWORK_GATE.try_read().map_err(|_| anyhow::anyhow!("consent_required"))?;
+/// Permission to send analytics or contact Verenu's service. Needs accepted terms.
+pub(crate) async fn verenu_permit() -> anyhow::Result<tokio::sync::RwLockReadGuard<'static, ()>> {
+    let guard = VERENU_GATE.try_read().map_err(|_| anyhow::anyhow!("consent_required"))?;
     require_consent()?;
     Ok(guard)
 }
 
-pub(crate) async fn while_consented<F: std::future::Future>(future: F) -> anyhow::Result<F::Output> {
-    while_checked(require_consent, future).await
+/// Allowed whether or not the terms are accepted, but never while the user's data is being deleted.
+pub(crate) fn require_network() -> anyhow::Result<()> {
+    let allowed = !DELETING.load(Ordering::Acquire) && NETWORK_SETTINGS
+        .get()
+        .is_some_and(|settings| {
+            settings.data_directory().is_some_and(|dir| matches!(crate::legal_deletion::marker_path(dir).try_exists(), Ok(false)))
+                && settings.snapshot().is_ok_and(|snapshot| snapshot.get(DELETE_PENDING).and_then(|v| v.as_bool()) != Some(true))
+        });
+    if allowed { Ok(()) } else { anyhow::bail!(DELETION_PENDING) }
+}
+
+const DELETION_PENDING: &str = "Data deletion is still pending";
+
+/// Permission for network work that does not involve Verenu's service. See `require_network`.
+pub(crate) async fn network_permit() -> anyhow::Result<tokio::sync::RwLockReadGuard<'static, ()>> {
+    let guard = NETWORK_GATE.try_read().map_err(|_| anyhow::anyhow!(DELETION_PENDING))?;
+    require_network()?;
+    Ok(guard)
+}
+
+pub(crate) async fn while_network_allowed<F: std::future::Future>(future: F) -> anyhow::Result<F::Output> {
+    while_checked(require_network, future).await
 }
 
 /// Mirrors the Settings > Privacy toggle for local model downloads. Defaults on.
@@ -77,9 +96,9 @@ pub(crate) fn set_local_downloads_allowed(allowed: bool) {
     LOCAL_DOWNLOADS_ALLOWED.store(allowed, Ordering::Release);
 }
 
-/// Consent plus the local-download toggle. Used by speech, cleanup, and runtime downloads only.
+/// The local-download toggle. Used by speech, cleanup, and runtime downloads only.
 pub(crate) fn require_local_download() -> anyhow::Result<()> {
-    require_consent()?;
+    require_network()?;
     if LOCAL_DOWNLOADS_ALLOWED.load(Ordering::Acquire) {
         Ok(())
     } else {
@@ -128,7 +147,7 @@ fn record_refusal() {
             .is_ok()
     {
         let count = REFUSALS_SINCE_LOG.swap(0, Ordering::Relaxed);
-        log::info!("legal: refused {count} network operation(s) because current consent is absent");
+        log::info!("legal: refused {count} analytics or Verenu service operation(s) because current consent is absent");
     }
 }
 
@@ -196,12 +215,8 @@ pub(crate) async fn skip_legal(app: AppHandle) -> Result<ConsentState, String> {
 }
 
 async fn skip_legal_locked(app: AppHandle) -> Result<ConsentState, String> {
-    log::info!("legal: user skipped consent; online features are off");
-    struct ResetRevoking;
-    impl Drop for ResetRevoking { fn drop(&mut self) { REVOKING.store(false, Ordering::Release); } }
+    log::info!("legal: user skipped consent; analytics and Verenu service requests are off");
     FORCED_OFF.store(true, Ordering::Release);
-    REVOKING.store(true, Ordering::Release);
-    let _reset = ResetRevoking;
     let settings = crate::data::store::settings_handle(&app)?;
     let ever_accepted = possible_prior_acceptance(&settings.snapshot()?);
     settings.save_values([
@@ -213,6 +228,21 @@ async fn skip_legal_locked(app: AppHandle) -> Result<ConsentState, String> {
         (EVER_ACCEPTED, serde_json::json!(ever_accepted)),
     ])?;
     crate::analytics::refresh(&app);
+    drop(VERENU_GATE.write().await);
+    get_consent_state(app).await
+}
+
+/// Refuses all network work until dropped. After a deletion starts, its marker keeps refusing it.
+pub(crate) struct NetworkStop;
+
+impl Drop for NetworkStop {
+    fn drop(&mut self) { DELETING.store(false, Ordering::Release); }
+}
+
+/// Stops downloads, sync, and every other network operation before the user's data is deleted.
+pub(crate) async fn stop_network(app: &AppHandle) -> Result<NetworkStop, String> {
+    DELETING.store(true, Ordering::Release);
+    let stop = NetworkStop;
     {
         use tauri::Manager;
         if let Some(manager) = app.try_state::<crate::local_llm::LocalLlmManager>() {
@@ -235,7 +265,7 @@ async fn skip_legal_locked(app: AppHandle) -> Result<ConsentState, String> {
             sync.wait_for_sessions_to_stop().await.map_err(|error| error.to_string())?;
         }
     }
-    get_consent_state(app).await
+    Ok(stop)
 }
 
 #[tauri::command]
@@ -251,6 +281,7 @@ pub(crate) async fn delete_my_data(app: AppHandle) -> Result<ConsentState, Strin
     if secret.len() != 64 { return Err("The installation secret is unavailable".into()); }
     let _sync_guard = SYNC_LOCK.lock().await;
     skip_legal_locked(app.clone()).await?;
+    let _network_stop = stop_network(&app).await?;
     let _check_guard = crate::media::nvidia_reuse::hold_checks_for_deletion().await;
     let settings = crate::data::store::settings_handle(&app)?;
     let needs_remote = possible_prior_acceptance(&settings.snapshot()?);
@@ -433,7 +464,7 @@ async fn adopt_newer_versions(app: &AppHandle) -> bool {
     let Ok(settings) = crate::data::store::settings_snapshot(app) else { return false; };
     match crate::legal_versions::check(&url, &crate::legal_versions::required(&settings)).await {
         Check::Newer(versions) => {
-            require_newer_versions(app, versions).await;
+            require_newer_versions(app, versions);
             true
         }
         Check::Same | Check::Failed(_) => false,
@@ -442,19 +473,12 @@ async fn adopt_newer_versions(app: &AppHandle) -> bool {
 
 /// Puts the app in the same state as an update that ships new terms. The stored acceptance stays.
 /// The caller holds `SYNC_LOCK`, so an acceptance cannot interleave.
-async fn require_newer_versions(app: &AppHandle, versions: Versions) {
-    use tauri::{Emitter, Manager};
+fn require_newer_versions(app: &AppHandle, versions: Versions) {
+    use tauri::Emitter;
     log::info!("legal: review needed for terms {} and privacy {}", versions.terms, versions.privacy);
     crate::legal_versions::announce(versions);
     crate::analytics::refresh(app);
     let _ = app.emit(CONSENT_CHANGED_EVENT, ());
-    if let Some(sync) = app.try_state::<crate::sync::SyncManager>() {
-        // Let a sync start-up that began with consent finish, so it cannot outlive the suspend.
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), NETWORK_GATE.write()).await;
-        if let Err(error) = sync.suspend_discovery().await {
-            log::warn!("sync: discovery suspend failed: {error}");
-        }
-    }
 }
 
 fn dictation_active(app: &AppHandle) -> bool {
@@ -499,7 +523,7 @@ impl LaunchCheck {
         let Ok(settings) = crate::data::store::settings_snapshot(app) else { return; };
         if !Self::allowed(&settings) { return; }
         let result = {
-            let Ok(_permit) = network_permit().await else { return; };
+            let Ok(_permit) = verenu_permit().await else { return; };
             crate::legal_versions::check(&url, &crate::legal_versions::required(&settings)).await
         };
         match result {
@@ -509,7 +533,7 @@ impl LaunchCheck {
                 self.failed(std::time::Instant::now());
             }
             Check::Newer(versions) => {
-                // A pause cancels network work in progress, so let the current dictation finish.
+                // The review screen covers the window, so let the current dictation finish.
                 let _sync_guard = loop {
                     let guard = SYNC_LOCK.lock().await;
                     if !dictation_active(app) { break guard; }
@@ -518,7 +542,7 @@ impl LaunchCheck {
                 };
                 // The person may have turned the check off or skipped the terms in the meantime.
                 if !crate::data::store::settings_snapshot(app).is_ok_and(|settings| Self::allowed(&settings)) { return; }
-                require_newer_versions(app, versions).await;
+                require_newer_versions(app, versions);
                 self.done = true;
             }
         }
@@ -556,7 +580,7 @@ async fn sync_acceptance_to(
     accepted_at: i64,
     endpoint: &str,
 ) -> bool {
-    let Ok(_permit) = network_permit().await else { return false; };
+    let Ok(_permit) = verenu_permit().await else { return false; };
     let Ok(snapshot) = settings.snapshot() else { return false; };
     // Permitted, so the accepted pair is the required one.
     match post_acceptance(endpoint, id, secret, &crate::legal_versions::required(&snapshot), accepted_at).await {
@@ -773,13 +797,13 @@ mod tests {
     }
 
     #[test]
-    fn local_download_toggle_blocks_downloads_even_with_consent() {
+    fn local_download_toggle_blocks_downloads() {
         enable_test_consent();
         set_local_downloads_allowed(false);
         let error = require_local_download().expect_err("toggle off must block downloads");
         assert!(error.to_string().contains("Local model downloads are turned off"));
         set_local_downloads_allowed(true);
-        require_local_download().expect("toggle on with consent allows downloads");
+        require_local_download().expect("toggle on allows downloads");
     }
 
     use super::*;
@@ -829,6 +853,7 @@ mod tests {
         let Check::Newer(newer) = ask("200 OK", pair(TERMS_VERSION, "2026-11-03.2")).await else { panic!("expected newer versions") };
         announce(newer.clone());
         assert!(require_consent().is_err());
+        require_network().expect("new terms pause only analytics and Verenu's service");
         let snapshot = settings.snapshot().unwrap();
         assert!(has_outdated_acceptance(&snapshot));
         assert_eq!(analytics_state(&snapshot), crate::analytics::AnalyticsState::Paused);
@@ -968,11 +993,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn transcription_transport_requires_consent() {
+    async fn only_analytics_and_verenu_service_transport_need_consent() {
         const CHILD: &str = "VERENU_CONSENT_TRANSPORT_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "legal_consent::tests::transcription_transport_requires_consent"])
+                .args(["--exact", "legal_consent::tests::only_analytics_and_verenu_service_transport_need_consent"])
                 .env(CHILD, "1")
                 .status().unwrap();
             assert!(status.success());
@@ -1011,21 +1036,12 @@ mod tests {
         let cleanup_request = || crate::api::cleanup::cleanup_with_alternate_and_evidence(
             "synthetic", crate::api::Target::Custom(Box::new(cleanup_provider.clone())), "", "fixture", "formal", "medium", "", "", None, None, None, 0,
         );
-        assert!(request().await.is_err());
-        assert!(cleanup_request().await.is_err());
-        assert_eq!(cleanup_listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
         assert!(crate::analytics::deliver_analytics(&analytics_url, &json!({"event": "synthetic"}), &analytics_enabled).await.is_none());
         assert_eq!(analytics_listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
         assert!(!sync_acceptance_to(&settings, "synthetic-id", "synthetic-secret", 1, &acceptance_url).await);
         assert_eq!(acceptance_listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
-        assert_eq!(crate::commands::check_domain_exists("127.0.0.1".into()).await.unwrap_err(), "consent_required");
-        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
-        settings.set(ACCEPTED_TERMS, json!(TERMS_VERSION)).unwrap();
-        settings.set(ACCEPTED_PRIVACY, json!(PRIVACY_VERSION)).unwrap();
-        settings.set(SKIPPED, json!(false)).unwrap();
-        FORCED_OFF.store(true, Ordering::Release);
-        assert!(network_permit_now().is_err());
-        FORCED_OFF.store(false, Ordering::Release);
+        assert_eq!(crate::api::service_status::fetch_raw().await.unwrap_err().to_string(), "consent_required");
+        // The terms are still skipped, and the person's own providers keep working.
         assert!(crate::commands::check_domain_exists("127.0.0.1".into()).await.unwrap());
         let cleanup_server = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1057,6 +1073,12 @@ mod tests {
         });
         assert_eq!(cleanup_request().await.unwrap(), "fixture");
         cleanup_server.join().unwrap();
+        FORCED_OFF.store(true, Ordering::Release);
+        settings.set(ACCEPTED_TERMS, json!(TERMS_VERSION)).unwrap();
+        settings.set(ACCEPTED_PRIVACY, json!(PRIVACY_VERSION)).unwrap();
+        settings.set(SKIPPED, json!(false)).unwrap();
+        assert!(verenu_permit().await.is_err());
+        FORCED_OFF.store(false, Ordering::Release);
         settings.set(SYNC_PENDING, json!(true)).unwrap();
         let acceptance_server = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1129,10 +1151,13 @@ mod tests {
         let download = tokio::spawn(async move {
             let _permit = network_permit().await.unwrap();
             started_tx.send(()).unwrap();
-            while_consented(std::future::pending::<()>()).await
+            while_network_allowed(std::future::pending::<()>()).await
         });
         started_rx.await.unwrap();
         settings.set(ACCEPTED_TERMS, serde_json::Value::Null).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!download.is_finished(), "outdated terms do not stop a download");
+        settings.set(DELETE_PENDING, json!(true)).unwrap();
         assert!(tokio::time::timeout(std::time::Duration::from_secs(2), download).await.unwrap().unwrap().is_err());
         std::fs::remove_dir_all(test_dir).unwrap();
     }

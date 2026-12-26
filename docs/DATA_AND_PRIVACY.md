@@ -344,6 +344,8 @@ Verenu periodically asks `api.verenu.com` for the operating status of the transc
 
 - Once per launch, after you have accepted the terms, it asks `api.verenu.com/v1/legal/versions` which Terms and Privacy Policy versions are current. If newer ones exist, Verenu asks you to review them. A failed check changes nothing. With service checks off, new terms are only noticed after an app update, or when Verenu sends an acceptance and the server refuses it as outdated.
 
+- None of these requests are sent unless you have accepted the current terms. Dictation and cleanup with your own provider keys do not need them.
+
 These are plain GET requests with no request body. They never include your dictated audio, transcripts, history, dictionary, snippets, prompts, or API keys — Verenu's server only ever sends back public status data in response, it does not receive anything from you beyond the bare HTTP request.
 
 ### Optional desktop and Android product analytics

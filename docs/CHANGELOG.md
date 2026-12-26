@@ -8,8 +8,9 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Restored downloads for Parakeet, Canary, Cohere, and Moonshine Tiny, Small, and Medium speech models, which the local presets on desktop and Android need.
 - A microphone that disconnects, or a dictation that reaches the 15 minute limit, no longer discards the recording. Verenu stops and uses what it recorded. A microphone that sends no audio now shows a message.
 - Fixed Linux dictation switching USB headsets and audio interfaces to an input-only profile, which stopped their playback. Echo cancellation that cannot start no longer blocks recording. Volume recovery for an unplugged output now retries less often.
+- The terms now apply only to product analytics and Verenu's own service checks. Dictation and cleanup with your own API keys, model downloads, app updates, sync, and integrations work whether you accept, skip, or have new terms to review.
 - Verenu can now ask you to review new terms or a new privacy policy without an app update. It checks the current versions at launch. If the check fails, or returns an older or invalid version, nothing changes. If the server refuses an acceptance as outdated, Verenu shows the current versions to accept. Turning off Verenu service checks also turns off the launch check.
-- The terms prompt now says what stops working if you skip it, and skipping no longer shows "No internet connection".
+- Skipping the terms prompt no longer shows "No internet connection".
 
 - Refreshed cloud cleanup recommendations with GPT-6 Luna, Gemini Helium, Grok 4.3, and low-cost OpenRouter options. Insights now uses OpenRouter rates only for OpenRouter calls. Transcription choices are unchanged.
 

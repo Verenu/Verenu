@@ -80,7 +80,7 @@ async fn download(
         .get(url)
         .header("User-Agent", "verenu")
         .send();
-    let mut response = crate::legal_consent::while_consented(request).await.map_err(|error| error.to_string())?
+    let mut response = crate::legal_consent::while_network_allowed(request).await.map_err(|error| error.to_string())?
         .map_err(|e| crate::api::updater::request_error_message(&e))?
         .error_for_status()
         .map_err(|e| crate::api::updater::request_error_message(&e))?;
@@ -98,7 +98,7 @@ async fn download(
     let mut downloaded = 0;
     let mut last_event = std::time::Instant::now();
     progress(app, "downloading", 0, total);
-    while let Some(chunk) = crate::legal_consent::while_consented(response.chunk())
+    while let Some(chunk) = crate::legal_consent::while_network_allowed(response.chunk())
         .await.map_err(|error| error.to_string())?
         .map_err(|e| crate::api::updater::request_error_message(&e))?
     {
