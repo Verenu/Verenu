@@ -6,7 +6,8 @@
   import Toggle from './Toggle.svelte';
   import { ACCESS_PERMISSIONS, NEVER_IN_ALLOW_ALL, type AccessClient } from '../appAccess';
 
-  let { busy, code, persistent = false, client = null, error = '', ondeny, onapprove }: {
+  let { allowReady, busy, code, persistent = false, client = null, error = '', ondeny, onapprove }: {
+    allowReady: boolean;
     busy: boolean;
     code: string;
     persistent?: boolean;
@@ -31,12 +32,12 @@
 
 <svelte:window onkeydown={onKeydown} />
 <button type="button" class="ui-modal-backdrop agent-pair-backdrop" aria-label="Deny agent access"
-  use:portal disabled={busy} onclick={ondeny} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
+  use:portal disabled={busy} onclick={ondeny} in:modalBackdrop|global={{ duration: 180 }} out:modalBackdrop|global={{ duration: 160 }}></button>
 <div class="ui-modal-card ui-modal-card--portalled agent-pair-dialog" use:portal
   use:modalFocusTrap={{ active: true, initialFocus: () => denyButton, restoreFocus: () => null }}
   role="dialog" aria-modal="true" aria-labelledby="agent-pair-title" aria-describedby="agent-pair-body" tabindex="-1"
-  in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-  out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}>
+  in:modalCard|global={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
+  out:modalCard|global={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}>
   <div class="ui-modal-head"><h2 id="agent-pair-title" class="ui-modal-title agent-name">{client ? `Allow access for ${client.name}?` : 'Allow agent access?'}</h2></div>
   <div class="ui-modal-body"><p id="agent-pair-body" class="ui-modal-copy">Check that the code matches the one shown by {client?.name ?? 'the agent'}: <strong class="agent-code">{code}</strong>. Choose what this {client ? 'app' : 'agent'} can access. {persistent ? 'It requests long-term access that persists until revoked, including after Verenu restarts.' : 'Access expires after one hour or when Verenu quits.'} Read access includes history metadata.</p>
     <div class="agent-permissions">
@@ -50,8 +51,8 @@
   </div>
   <div class="ui-modal-foot"><div class="ui-modal-actions">
     <button bind:this={denyButton} type="button" class="btn-ghost" disabled={busy} onclick={ondeny}>Deny</button>
-    {#if allowAll.length}<button type="button" class="btn-ghost" disabled={busy} onclick={() => onapprove(allowAll)}>Allow all except dictation</button>{/if}
-    <button type="button" class="btn-primary" disabled={busy || (!!client && !selected.length)} onclick={() => onapprove(selected)}>Allow selected</button>
+    {#if allowAll.length}<button type="button" class="btn-ghost" disabled={busy || !allowReady} onclick={() => onapprove(allowAll)}>Allow all except dictation</button>{/if}
+    <button type="button" class="btn-primary" disabled={busy || !allowReady || (!!client && !selected.length)} onclick={() => onapprove(selected)}>Allow selected</button>
   </div></div>
 </div>
 

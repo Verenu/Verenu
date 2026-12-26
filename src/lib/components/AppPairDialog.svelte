@@ -4,8 +4,9 @@
   import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../motion';
   import type { AccessClient } from '../appAccess';
 
-  let { client, busy, code, persistent = false, error = '', ondeny, onapprove }: {
+  let { client, allowReady, busy, code, persistent = false, error = '', ondeny, onapprove }: {
     client: AccessClient;
+    allowReady: boolean;
     busy: boolean;
     code: string;
     persistent?: boolean;
@@ -24,12 +25,12 @@
 
 <svelte:window onkeydown={onKeydown} />
 <button type="button" class="ui-modal-backdrop app-pair-backdrop" aria-label={`Deny ${client.name}`}
-  use:portal disabled={busy} onclick={ondeny} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
+  use:portal disabled={busy} onclick={ondeny} in:modalBackdrop|global={{ duration: 180 }} out:modalBackdrop|global={{ duration: 160 }}></button>
 <div class="ui-modal-card ui-modal-card--portalled app-pair-dialog" use:portal
   use:modalFocusTrap={{ active: true, initialFocus: () => denyButton, restoreFocus: () => null }}
   role="alertdialog" aria-modal="true" aria-labelledby="app-pair-title" aria-describedby="app-pair-body" tabindex="-1"
-  in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-  out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}>
+  in:modalCard|global={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
+  out:modalCard|global={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}>
   <div class="ui-modal-head"><h2 id="app-pair-title" class="ui-modal-title app-name">Allow {client.name} to use dictation?</h2></div>
   <div class="ui-modal-body" id="app-pair-body">
     <p class="ui-modal-copy">{client.kind === 'browser_extension' ? 'A browser extension' : 'Another app on this device'} is asking, not Verenu itself.</p>
@@ -41,7 +42,7 @@
   </div>
   <div class="ui-modal-foot"><div class="ui-modal-actions">
     <button bind:this={denyButton} type="button" class="btn-ghost" disabled={busy} onclick={ondeny}>Deny</button>
-    <button type="button" class="btn-primary" disabled={busy} onclick={onapprove}>Allow</button>
+    <button type="button" class="btn-primary" disabled={busy || !allowReady} onclick={onapprove}>Allow</button>
   </div></div>
 </div>
 
