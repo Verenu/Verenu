@@ -45,8 +45,9 @@ test('advanced noise reduction is visible at desktop and phone widths', { skip: 
       if (status.state === 'unavailable') {
         await section.getByText('Downloaded NVIDIA RE-USE files').waitFor();
         assert.equal(await section.getByRole('switch', { name: 'Use NVIDIA RE-USE' }).count(), 0);
+      } else {
+        await section.getByText('NVIDIA noise removal (RE-USE)').waitFor();
       }
-      await section.getByText('NVIDIA RE-USE', { exact: false }).first().waitFor();
       const box = await section.boundingBox();
       assert.ok(box && box.x >= 0 && box.x + box.width <= viewport.width, `${name} setting must fit the viewport`);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
