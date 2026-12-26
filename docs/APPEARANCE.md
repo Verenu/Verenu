@@ -1,6 +1,6 @@
 # Appearance and settings
 
-Open **Settings -> General** to change how Verenu looks. Appearance preferences are stored locally and apply to the main window and dictation pill.
+Open **Settings -> Appearance** to change how Verenu looks. Appearance preferences are stored locally and apply to the main window and dictation pill. **Settings -> General** also has the System, Light, and Dark switch. In 0.21.0 beta, all appearance controls are under General.
 
 ## Theme
 
@@ -16,7 +16,7 @@ The current palette avoids the older cream light theme and orange-brown dark the
 
 ### Themes
 
-Under Appearance, **System**, **Light**, and **Dark** are preview cards. Below them the **Themes** gallery lists built-in palettes (Catppuccin, Tokyo Night, Nord, Gruvbox, Solarized) and your saved themes. Click a card to apply it. Themes are available on Windows, macOS, and Linux.
+Under Appearance, **System**, **Light**, and **Dark** are preview cards. Below them the **Themes** gallery lists built-in palettes (Catppuccin Mocha and Latte, Tokyo Night, Nord, Gruvbox Dark and Light, Solarized Light, Dracula, Rosé Pine and Rosé Pine Dawn, Everforest, Kanagawa, One Dark, GitHub Light, and Paper) and your saved themes. Click a card to apply it. Themes are available on Windows, macOS, and Linux.
 
 **Create theme** (or the pencil on any card) opens the theme editor in the bottom-right corner. It is not a dialog: it stays open while you move around the app, and every color you change previews live across the whole window.
 
@@ -40,6 +40,10 @@ The accent defaults to the Omarchy theme's accent (or your text color for Custom
 Accent color controls actions, selection indicators, focus rings, and status details. Choose a preset or enter a six-digit hex color in the accent picker. Verenu derives the related soft background, readable text, and foreground colors for both light and dark themes.
 
 Reset the picker to remove the custom value and restore Verenu's neutral default accent: black in light mode and white in dark mode. Changing the accent does not tint the neutral page backgrounds.
+
+## Interface font
+
+Choose Inter Tight, the platform's system font, or JetBrains Mono.
 
 ## Finding a setting
 
