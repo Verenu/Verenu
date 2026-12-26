@@ -323,6 +323,65 @@ fn retry_reason(attempt: &ChatAttempt, input_texts: &[&str]) -> Option<&'static 
     None
 }
 
+fn cleanup_request_body(
+    model_id: &str,
+    prompt: &str,
+    primary_text: &str,
+    alternate_text: Option<&str>,
+    max_tokens: u32,
+) -> ChatReq {
+    // Folded into a single "user" turn rather than a separate "system" role:
+    // several local chat templates (Gemma's notably) don't define a system
+    // slot at all, and llama-server can silently produce an empty completion
+    // instead of erroring when one is sent. A single user turn works
+    // regardless of whether the model's template supports a system role.
+    let stop = prompt_family_for_model(model_id)
+        .map(stop_sequences_for_family)
+        .unwrap_or_default();
+    ChatReq {
+        model: model_id.to_string(),
+        messages: vec![Msg {
+            role: "user".into(),
+            content: format!(
+                "{prompt}\n\n{}",
+                crate::api::cleanup::format_transcript_input(primary_text, alternate_text)
+            ),
+        }],
+        max_tokens,
+        cache_prompt: true,
+        temperature: 0.15,
+        repeat_penalty: 1.1,
+        stop,
+    }
+}
+
+/// Has the engine read `prompt` before there is a transcript, so its prompt
+/// cache covers the shared beginning of the first real cleanup. The reply and
+/// any failure are ignored, and the request is dropped once `still_wanted` says
+/// the dictation is over.
+pub async fn read_prompt_ahead(
+    endpoint: &str,
+    model_id: &str,
+    prompt: &str,
+    still_wanted: impl Fn() -> bool,
+) {
+    let body = cleanup_request_body(model_id, prompt, "", None, 1);
+    let abandoned = async {
+        while still_wanted() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = abandoned => log::debug!("local-llm: reading the prompt ahead was dropped"),
+        result = send_chat_completion(endpoint, &body) => {
+            if let Err(error) = result {
+                log::debug!("local-llm: reading the prompt ahead failed: {error}");
+            }
+        }
+    }
+}
+
 pub async fn request_cleanup(
     endpoint: &str,
     model_id: &str,
@@ -341,29 +400,7 @@ pub async fn request_cleanup_with_alternate(
     alternate_text: Option<&str>,
     max_tokens: u32,
 ) -> anyhow::Result<String> {
-    // Folded into a single "user" turn rather than a separate "system" role:
-    // several local chat templates (Gemma's notably) don't define a system
-    // slot at all, and llama-server can silently produce an empty completion
-    // instead of erroring when one is sent. A single user turn works
-    // regardless of whether the model's template supports a system role.
-    let stop = prompt_family_for_model(model_id)
-        .map(stop_sequences_for_family)
-        .unwrap_or_default();
-    let body = ChatReq {
-        model: model_id.to_string(),
-        messages: vec![Msg {
-            role: "user".into(),
-            content: format!(
-                "{prompt}\n\n{}",
-                crate::api::cleanup::format_transcript_input(primary_text, alternate_text)
-            ),
-        }],
-        max_tokens,
-        cache_prompt: true,
-        temperature: 0.15,
-        repeat_penalty: 1.1,
-        stop,
-    };
+    let body = cleanup_request_body(model_id, prompt, primary_text, alternate_text, max_tokens);
     crate::api::cleanup_capture::request(|| serde_json::json!(body));
     let mut attempt = send_chat_completion(endpoint, &body).await?;
     let input_texts = alternate_text
@@ -391,7 +428,106 @@ pub async fn request_cleanup_with_alternate(
 
 #[cfg(test)]
 mod tests {
-    use super::{looks_truncated, stop_sequences_for_family, ChatAttempt, LocalLlmPromptFamily};
+    use super::{
+        cleanup_request_body, looks_truncated, read_prompt_ahead, stop_sequences_for_family,
+        ChatAttempt, LocalLlmPromptFamily,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const MODEL: &str = "qwen2.5-0.5b-instruct";
+
+    async fn engine() -> (tokio::net::TcpListener, String) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        (listener, endpoint)
+    }
+
+    async fn read_request(stream: &mut tokio::net::TcpStream) -> serde_json::Value {
+        let mut bytes = Vec::new();
+        loop {
+            assert_ne!(stream.read_buf(&mut bytes).await.unwrap(), 0);
+            let text = String::from_utf8_lossy(&bytes);
+            if let Some((_, body)) = text.split_once("\r\n\r\n") {
+                if let Ok(json) = serde_json::from_str(body) {
+                    return json;
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn reading_ahead_sends_one_short_request_and_ignores_failure() {
+        crate::legal_consent::enable_test_consent();
+        let (listener, endpoint) = engine().await;
+        let (body, ()) = tokio::join!(
+            async {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let body = read_request(&mut stream).await;
+                stream
+                    .write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+                body
+            },
+            read_prompt_ahead(&endpoint, MODEL, "fixed instructions", || true),
+        );
+        assert_eq!(body["max_tokens"], 1);
+        assert_eq!(body["cache_prompt"], true);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "a failure must not be retried"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_drops_the_request() {
+        crate::legal_consent::enable_test_consent();
+        let (listener, endpoint) = engine().await;
+        let wanted = AtomicBool::new(true);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                async {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    read_request(&mut stream).await;
+                    wanted.store(false, Ordering::SeqCst);
+                    assert_eq!(stream.read(&mut [0; 8]).await.unwrap_or(0), 0);
+                },
+                read_prompt_ahead(&endpoint, MODEL, "fixed instructions", || {
+                    wanted.load(Ordering::SeqCst)
+                }),
+            )
+        })
+        .await
+        .expect("the engine never saw the request close");
+    }
+
+    #[tokio::test]
+    async fn a_dictation_cancelled_during_loading_sends_nothing() {
+        let (listener, endpoint) = engine().await;
+        read_prompt_ahead(&endpoint, MODEL, "fixed instructions", || false).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn read_ahead_message_starts_like_a_real_cleanup() {
+        let message = |text, max_tokens| {
+            cleanup_request_body(MODEL, "fixed instructions", text, None, max_tokens).messages[0]
+                .content
+                .clone()
+        };
+        let ahead = message("", 1);
+        let shared = ahead.split_once("\n\n</raw_dictation>").unwrap().0;
+        assert!(shared.starts_with("fixed instructions"));
+        assert!(message("a synthetic sentence", 64).starts_with(shared));
+    }
 
     fn attempt(content: Option<&str>, finish_reason: Option<&str>) -> ChatAttempt {
         ChatAttempt {

@@ -9,6 +9,42 @@ fn primary_local_model(id: &str) -> Option<String> {
         .and_then(|(provider, model)| (provider == store::LOCAL).then_some(model))
 }
 
+/// The prompt the next on-device cleanup will start with, or `None` when this
+/// dictation will not send one.
+fn local_cleanup_prompt(cfg: &store::PipelineConfig, profile: &str, model: &str) -> Option<String> {
+    should_run_cleanup_llm(cfg.cleanup_enabled, true, true, &cfg.cleanup_intensity, profile, false)
+        .then(|| {
+            prompts::get_cleanup_prompt_with_extras(
+                store::LOCAL,
+                model,
+                profile,
+                &cfg.cleanup_intensity,
+                "",
+                None,
+                "",
+                cfg.cleanup_override(profile).as_deref(),
+            )
+        })
+}
+
+/// Applies the recording's Context to `cfg` as the pipeline will, and returns the tone.
+fn apply_recording_style(
+    app: &AppHandle,
+    state: &SharedState,
+    settings: &store::SettingsSnapshot,
+    cfg: &mut store::PipelineConfig,
+) -> String {
+    let (context_id, target) = lock_state(state)
+        .map(|st| (st.recording_context.as_ref().map(|context| context.id), st.target.clone()))
+        .unwrap_or_default();
+    let process_name = target.process_name().unwrap_or_default().to_lowercase();
+    let mapping = resolve_app_mapping(Some(settings), &process_name);
+    let db_handle = app.state::<DbHandle>().inner().clone();
+    let context = db::query_context(&db_handle, context_id.unwrap_or(db::EVERYWHERE_CONTEXT_ID)).ok();
+    let everywhere = db::query_context(&db_handle, db::EVERYWHERE_CONTEXT_ID).ok();
+    apply_app_style_overrides(cfg, mapping.as_ref(), context.as_ref(), everywhere.as_ref())
+}
+
 fn recording_is_current(
     lifecycle: &DictationLifecycle,
     active: &Arc<std::sync::atomic::AtomicBool>,
@@ -32,7 +68,7 @@ fn spawn_local_preload(
         let Ok(settings) = store::settings_snapshot(&app) else {
             return;
         };
-        let cfg = store::load_pipeline_config(&settings);
+        let mut cfg = store::load_pipeline_config(&settings);
         if let Some(model) = primary_local_model(&cfg.transcription_default_model) {
             if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>() {
                 let manager = manager.inner().clone();
@@ -64,6 +100,12 @@ fn spawn_local_preload(
         if let Some(model) = cfg.cleanup_enabled.then(|| primary_local_model(&cfg.cleanup_default_model)).flatten() {
             if let Some(manager) = app.try_state::<crate::local_llm::LocalLlmManager>() {
                 let manager = manager.inner().clone();
+                let prompt = if cfg!(desktop) {
+                    let profile = apply_recording_style(&app, &state, &settings, &mut cfg);
+                    local_cleanup_prompt(&cfg, &profile, &model)
+                } else {
+                    None
+                };
                 let app = app.clone();
                 let state = state.clone();
                 let active = active.clone();
@@ -72,8 +114,11 @@ fn spawn_local_preload(
                         if !lock_state(&state).is_ok_and(|st| recording_is_current(&st.lifecycle, &active)) {
                             break;
                         }
-                        match manager.preload_if_idle(&app, &model, || {
+                        match manager.preload_if_idle(&app, &model, prompt.as_deref(), || {
                             lock_state(&state).is_ok_and(|st| recording_is_current(&st.lifecycle, &active))
+                        }, || {
+                            // A normal stop keeps the lifecycle busy until the text is delivered.
+                            lock_state(&state).is_ok_and(|st| !st.lifecycle.is_idle())
                         }).await {
                             Ok(true) => break,
                             Ok(false) => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
@@ -101,6 +146,65 @@ mod local_preload_tests {
         );
         assert_eq!(primary_local_model("openai/example"), None);
         assert_eq!(primary_local_model("invalid"), None);
+    }
+
+    fn cleanup_config(settings: serde_json::Value) -> store::PipelineConfig {
+        let settings = settings.as_object().unwrap().clone();
+        store::load_pipeline_config(&store::SettingsSnapshot::from_pairs(settings))
+    }
+
+    #[test]
+    fn prompt_is_read_ahead_only_when_cleanup_will_send_it() {
+        for (enabled, intensity, expected) in [
+            (true, "light", true),
+            (true, "medium", true),
+            (true, "high", true),
+            (true, "none", false),
+            (true, "rules", false),
+            (false, "medium", false),
+        ] {
+            let cfg = cleanup_config(serde_json::json!({
+                "cleanup_enabled": enabled,
+                "cleanup_intensity": intensity,
+            }));
+            assert_eq!(cfg.cleanup_intensity, intensity);
+            assert_eq!(
+                local_cleanup_prompt(&cfg, "casual", "model").is_some(),
+                expected,
+                "enabled={enabled} intensity={intensity}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_ahead_prompt_shares_its_beginning_with_a_real_one() {
+        let shared_chars = |cfg: &store::PipelineConfig| {
+            let ahead = local_cleanup_prompt(cfg, "casual", "model").unwrap();
+            let real = prompts::get_cleanup_prompt_with_alternate_and_evidence(
+                "local",
+                "model",
+                "formal",
+                &cfg.cleanup_intensity,
+                "Always write Verenu with a capital V.",
+                "- preferred: Verenu",
+                None,
+                "a synthetic sentence",
+                cfg.cleanup_override("formal").as_deref(),
+                None,
+            );
+            let shared = ahead.bytes().zip(real.bytes()).take_while(|(a, b)| a == b).count();
+            (shared, ahead)
+        };
+
+        let (shared, ahead) = shared_chars(&cleanup_config(serde_json::json!({})));
+        assert!(shared * 10 > ahead.len() * 8, "shared {shared} of {}", ahead.len());
+
+        let (shared, ahead) = shared_chars(&cleanup_config(serde_json::json!({
+            "advanced_model_ui": true,
+            "cleanup_prompt_override": "My own template. {{ cleanup_preset }}",
+        })));
+        assert!(ahead.contains("My own template."));
+        assert!(shared > ahead.find("My own template.").unwrap());
     }
 
     #[test]
