@@ -393,7 +393,11 @@ async fn session(State(bridge): State<Bridge>) -> ApiResult {
         "id": std::env::var("VERENU_DEV_SESSION_ID").unwrap_or_default(),
         "branch": std::env::var("VERENU_DEV_BRANCH").unwrap_or_default(),
         "commit": std::env::var("VERENU_DEV_COMMIT").unwrap_or_default(),
-        "fingerprint": env!("VERENU_BUILD_FINGERPRINT"),
+        // The launcher fingerprints the whole checkout when it starts this worker.
+        // The compiled value covers only Rust inputs, so frontend edits do not
+        // recompile the crate but a stale binary is still detectable.
+        "fingerprint": std::env::var("VERENU_DEV_SOURCE_FINGERPRINT").unwrap_or_default(),
+        "buildFingerprint": env!("VERENU_BUILD_FINGERPRINT"),
         "worktree": std::env::var("VERENU_DEV_WORKTREE").unwrap_or_default(),
         "transport": "rust-live",
         "platform": std::env::consts::OS,
@@ -456,6 +460,10 @@ fn allowed(command: &str) -> bool {
             | "get_dictation_archive_status"
             | "import_history_to_dictation_archive"
             | "delete_dictation_archive"
+            | "list_benchmark_candidates"
+            | "get_benchmark_candidate"
+            | "save_benchmark_label"
+            | "delete_benchmark_label"
             | "get_history_apps"
             | "get_stats"
             | "get_insights"

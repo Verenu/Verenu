@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { root, sourceFileChanges, sourceSnapshot } from './identity.mjs';
+import { root, rustFingerprint, sourceFileChanges, sourceSnapshot } from './identity.mjs';
 import { assertRunning, stopOwned, trackOwned } from './process.mjs';
 
 export function cargoTargetDirectory(environment = process.env) {
@@ -90,6 +90,7 @@ export function classifyPanicLocation(log, packages = new Set()) {
 export function sessionIdentityMismatch(expected, actual, sourceChanges = undefined) {
   const fields = [];
   if (expected?.fingerprint !== actual?.fingerprint) fields.push('fingerprint');
+  if (expected?.buildFingerprint !== undefined && expected.buildFingerprint !== actual?.buildFingerprint) fields.push('buildFingerprint');
   if (expected?.worktree !== actual?.worktree) fields.push('worktree');
   if (!fields.length) return null;
   return {
@@ -161,7 +162,7 @@ export async function startOwnedSession({ id, fixtures, native = false, director
           const currentSource = sourceSnapshot();
           const identity = currentSource.identity;
           const identityMismatch = sessionIdentityMismatch(
-            identity,
+            { ...identity, buildFingerprint: rustFingerprint(currentSource.files) },
             metadata,
             sourceFileChanges(sourceAtStart.files, currentSource.files),
           );
@@ -175,7 +176,7 @@ export async function startOwnedSession({ id, fixtures, native = false, director
           if (error.identityMismatch) throw error;
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
     throw new Error('Owned session startup timed out');
   } catch (error) {
