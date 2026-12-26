@@ -160,6 +160,7 @@
 {#snippet external()}<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5H3.5v9h9V10M9 3.5h3.5V7M12.5 3.5 7 9"/></svg>{/snippet}
 
 <h2 class="settings-h">About</h2>
+<p class="settings-lede">Your version, updates, and where to get help.</p>
 
 <h3 class="settings-subhead first">This app</h3>
 <div class="setting-row" data-setting-target="about-updates">
@@ -199,7 +200,7 @@
       </button>
       {#if !appStore.updateInstalled}
         <button type="button" class="btn-ghost ui-focus-ring" onclick={checkForUpdateManual} disabled={appStore.updateInstalling || appStore.updateChannelChanging}>
-          Check for Updates
+          Check for updates
         </button>
       {/if}
     {:else}
@@ -209,7 +210,7 @@
         onclick={checkForUpdateManual}
         disabled={updateCheckState === 'checking' || appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging}
       >
-        {updateCheckState === 'checking' ? 'Checking…' : 'Check for Updates'}
+        {updateCheckState === 'checking' ? 'Checking…' : 'Check for updates'}
       </button>
     {/if}
   </div>

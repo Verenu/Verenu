@@ -902,6 +902,7 @@
   });
   const useOf = (id: string): ProviderUse => providerUse(id, usage);
   const problems = $derived(currentProblems());
+  const blocked = $derived(problems.some((problem) => problem.level === 'blocked'));
 
   function badgeFor(service: Pick<Service, 'id' | 'connected' | 'custom'>): Badge | null {
     const use = useOf(service.id);
@@ -1125,20 +1126,23 @@
 <div class="models-body" class:hydrating={!hydrated || !dictationHealth.checked} inert={modelConflict}>
 <div class="status" data-testid="dictation-status" data-setting-target="models-status">
   <DictationProblems onchoose={showChoices} onconnected={() => (notice = 'Key saved. Try a dictation.')} />
-  {#if !problems.some(problem => problem.level === 'blocked')}
+  {#if !blocked}
     <div class="route">
       <span class="ui-dot ui-dot--ok" aria-hidden="true"></span>
       <div>
         <p class="route-title">{route.headline}</p>
         <p class="route-detail">{route.detail}</p>
       </div>
+      {#if undo}<button type="button" class="btn-ghost btn-compact route-undo" onclick={undoSelection}><Icon name="undo" size={14} />Undo</button>{/if}
     </div>
   {/if}
-  {#if undo || notice}
+  <!-- The card above already names the new choice, so the switch is only announced. -->
+  <p class="sr-only" role="status">{undo?.label ?? ''}</p>
+  {#if notice || (undo && blocked)}
     <p class="after" role="status" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
       <Icon name="check" size={14} />
-      <span>{undo ? undo.label : ''} {notice}</span>
-      {#if undo}<button type="button" class="ui-link" onclick={undoSelection}>Undo</button>{/if}
+      <span>{undo && blocked ? undo.label : ''} {notice}</span>
+      {#if undo && blocked}<button type="button" class="ui-link" onclick={undoSelection}>Undo</button>{/if}
     </p>
   {/if}
   {#if pageError}<div class="page-error"><Callout severity="error" compact>{pageError}</Callout></div>{/if}
@@ -1390,6 +1394,7 @@
 
   .route { display: flex; gap: var(--s-3); padding: 14px var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); }
   .route .ui-dot { margin-top: 7px; }
+  .route-undo { align-self: center; margin-left: auto; }
   .route-title { margin: 0; color: var(--ink-strong); font-size: var(--fs-lead); font-weight: 600; line-height: 1.4; text-wrap: balance; }
   .route-detail { margin: 1px 0 0; color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.5; }
   .after { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 2px 0; color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.45; }

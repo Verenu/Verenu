@@ -270,7 +270,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#snippet resetButton()}
-  <button type="button" class="btn-ghost btn-compact" disabled={isDefaultLook} aria-disabled={busy || fontSaving} onclick={reset}>Reset</button>
+  <button type="button" class="btn-ghost btn-compact" disabled={isDefaultLook} aria-disabled={busy || fontSaving} onclick={reset}>Reset look</button>
 {/snippet}
 
 <div class="appearance-head">

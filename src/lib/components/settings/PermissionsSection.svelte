@@ -13,6 +13,7 @@
 </script>
 
 <h2 class="settings-h">Permissions</h2>
+<p class="settings-lede">What Verenu needs from your system, and why.</p>
 {#if isAndroid}
   <p class="panel-note">
     Review what Verenu can do on this device. Reinstalling or updating the app can

@@ -34,7 +34,7 @@
   const TABS: { value: InsightsTab; label: string }[] = [
     { value: 'habits', label: 'Habits' },
     { value: 'places', label: 'Places' },
-    { value: 'words', label: 'Words' },
+    { value: 'words', label: 'Wording' },
     { value: 'speed', label: 'Speed' },
     { value: 'cost', label: 'Cost' },
   ];

@@ -647,7 +647,7 @@
     content: '';
     position: absolute;
     top: 50%;
-    left: -12px;
+    left: 0;
     width: 3px;
     height: min(28px, calc(100% - 12px));
     border-radius: 999px;
@@ -722,7 +722,7 @@
   }
 
   .settings-body :global(.setting-row .label:has(> .info-tip)) { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; }
-  .settings-body :global(.row-links) { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+  .settings-body :global(.row-links) { color: var(--ink-soft); display: flex; flex-wrap: wrap; font-size: var(--fs-small); gap: 4px 16px; margin-top: 6px; }
 
   .settings-body :global(.panel-note) {
     font-size: 13px;

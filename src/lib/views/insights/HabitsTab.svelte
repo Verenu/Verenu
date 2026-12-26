@@ -49,7 +49,7 @@
   </section>
   <section aria-labelledby="weekdays-h">
     <h2 class="ui-group-title" id="weekdays-h">{weekday ? `You talk most on ${WEEKDAY_LONG[weekday.weekday]}s` : 'Across the week'}</h2>
-    <p class="ui-group-desc">Average words.{#if weekend !== null}{' '}Weekends carry {fmtPercent(weekend)}.{/if}</p>
+    <p class="ui-group-desc">Average words a day.{#if weekend !== null}{' '}{fmtPercent(weekend)} of your words fall on weekends.{/if}</p>
     <div class="chart"><WeekdayChart daily={data.daily} /></div>
   </section>
 </div>

@@ -106,12 +106,6 @@
   line-height: 1.5;
 }
 
-.app[data-android='true'] .settings-subhead {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-mute);
-}
-
 .app[data-android='true'] .settings-body .setting-row {
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
@@ -271,6 +265,10 @@
 
 .app[data-compact-nav='true'] .settings-body .settings-h {
   display: none;
+}
+
+.app[data-compact-nav='true'] .settings-body .settings-lede {
+  margin-top: 0;
 }
 
 .app[data-compact-nav='true'] .settings-body .panel {

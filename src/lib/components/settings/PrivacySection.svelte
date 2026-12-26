@@ -350,6 +350,7 @@
 </script>
 
 <h2 class="settings-h">Privacy</h2>
+<p class="settings-lede">What stays on this device, and what Verenu may look up or send.</p>
 
 {#if termsFirst}<PrivacyConsentSettings show="terms" />{/if}
 
@@ -422,7 +423,7 @@
   </div>
   <div class="row-actions">
     <button class="btn-ghost btn-compact" onclick={clearCleanupCache} disabled={clearingCleanupCache || savingCleanupCache}>
-      {clearingCleanupCache ? 'Clearing…' : 'Clear Cache'}
+      {clearingCleanupCache ? 'Clearing…' : 'Clear cache'}
     </button>
     <Toggle checked={cleanupCacheEnabled} onchange={handleCleanupCache} label="Cleanup cache" disabled={savingCleanupCache || clearingCleanupCache} />
   </div>
@@ -450,6 +451,7 @@
   onchange={handleFileSelected}
 />
 
+<h3 class="settings-subhead">Delete everything</h3>
 <PrivacyConsentSettings show="delete" />
 
 <h3 class="settings-subhead">Online features</h3>
