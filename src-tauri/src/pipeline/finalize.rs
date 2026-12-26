@@ -58,6 +58,8 @@ fn dictionary_protects_initial_case(text: &str, entries: &[db::DictionaryEntry])
                 .into_iter()
                 .any(|candidate| {
                     candidate.strip_prefix(&entry.term).is_some_and(|rest| {
+                        // "Verenu's" is still the term, "O'Neil" is not "O".
+                        let rest = rest.strip_prefix(['\'', '’']).map_or(rest, |after| after.strip_prefix('s').unwrap_or(rest));
                         rest.chars()
                             .next()
                             .is_none_or(|ch| !ch.is_alphanumeric() && !matches!(ch, '\'' | '’'))
@@ -599,6 +601,8 @@ mod tests {
             ".NET is a useful platform",
             &[entry(".NET")]
         ));
+        assert!(dictionary_protects_initial_case("Verenu's settings", &entries));
+        assert!(!dictionary_protects_initial_case("O'Neil called", &[entry("O")]));
         assert!(!dictionary_protects_initial_case("Very useful", &entries));
         assert!(!dictionary_protects_initial_case("Use Verenu", &entries));
     }

@@ -4,7 +4,7 @@ use tauri::{AppHandle, Emitter};
 
 #[cfg(windows)]
 use crate::core::context_probe::{
-    describe_selection_state, resolve_context_from_tail, stable_metadata_hash, ContextProbeSource,
+    describe_selection_state, stable_metadata_hash, ContextProbeSource,
     InjectionContextProbe, SelectionState,
 };
 #[cfg(not(windows))]
@@ -12,9 +12,6 @@ use crate::core::context_probe::{ContextProbeSource, InjectionContextProbe};
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-use crate::core::text_context::is_invisible_prefix_char as is_invisible_probe_char;
-#[cfg(any(windows, test))]
-use crate::core::text_context::SentenceContext;
 use crate::data::{db, store};
 use crate::DbHandle;
 
@@ -135,7 +132,6 @@ impl StableTextGate {
 mod tests {
     use super::*;
     use crate::core::context::ResolvedContextIdentity;
-    use crate::core::text_context::SentenceContext;
     use crate::data::db;
 
     fn test_context(id: i64) -> ResolvedContextIdentity {
@@ -570,64 +566,6 @@ mod tests {
         assert_eq!(
             gate.observe_at("use OpenAI".into(), since + STABLE_TEXT_MIN_DURATION),
             Some("use OpenAI")
-        );
-    }
-
-    #[test]
-    fn blank_field_probe_is_a_new_sentence() {
-        let context = resolve_injection_context(true, None);
-        assert_eq!(context, SentenceContext::NewSentence);
-    }
-
-    #[test]
-    fn missing_probe_is_unknown() {
-        let context = resolve_injection_context(false, None);
-        assert_eq!(context, SentenceContext::Unknown);
-    }
-
-    #[test]
-    fn sentence_ending_characters_start_a_new_sentence() {
-        assert_eq!(
-            resolve_injection_context(false, Some('.')),
-            SentenceContext::NewSentence
-        );
-        assert_eq!(
-            resolve_injection_context(false, Some('!')),
-            SentenceContext::NewSentence
-        );
-        assert_eq!(
-            resolve_injection_context(false, Some('?')),
-            SentenceContext::NewSentence
-        );
-    }
-
-    #[test]
-    fn letter_probe_is_mid_sentence() {
-        let context = resolve_injection_context(false, Some('a'));
-        assert_eq!(context, SentenceContext::MidSentence);
-    }
-
-    #[test]
-    fn blank_field_overrides_stale_context() {
-        assert_eq!(
-            resolve_injection_context(true, Some('a')),
-            SentenceContext::NewSentence
-        );
-    }
-
-    #[test]
-    fn invisible_probe_characters_do_not_force_lowercase() {
-        assert_eq!(classify_caret_char('\u{200b}'), None);
-        assert_eq!(classify_caret_char('\u{feff}'), None);
-        assert_eq!(classify_caret_char('"'), None);
-        assert_eq!(classify_caret_char('('), None);
-        assert_eq!(
-            resolve_injection_context(false, Some('\u{200b}')),
-            SentenceContext::Unknown
-        );
-        assert_eq!(
-            resolve_injection_context(false, Some('"')),
-            SentenceContext::Unknown
         );
     }
 

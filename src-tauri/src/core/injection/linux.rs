@@ -7,6 +7,7 @@ use wl_clipboard_rs::{
 };
 
 const CLIPBOARD_SETTLE: Duration = Duration::from_millis(80);
+const REFOCUS_SETTLE: Duration = Duration::from_millis(60);
 const PASTE_SETTLE: Duration = Duration::from_millis(250);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_millis(400);
 const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
@@ -167,6 +168,14 @@ async fn clear_clipboard() -> anyhow::Result<()> {
 mod chunk_native_tests {
     use super::*;
 
+    const OFF: insertion::Options<'static> = insertion::Options {
+        contextual_caps: false,
+        auto_spacing: false,
+        very_casual: false,
+        language: "en",
+        protected_initial_case: false,
+    };
+
     #[tokio::test]
     #[ignore = "Requires an isolated Hyprland/Wayland clipboard"]
     async fn restored_clipboard_survives_an_interrupted_reader() {
@@ -221,7 +230,7 @@ mod chunk_native_tests {
         let sentinel = "Public synthetic clipboard sentinel";
         write_clipboard(sentinel.into(), true).await.unwrap();
         let text = "First public synthetic line about dictation.\nSecond public synthetic line about clipboard insertion.\nThird public synthetic line about preserving formatting.\nFourth public synthetic line about reviewing the prompt.\nFifth public synthetic line completing this fixture. Unicode: 👩🏽‍💻 café 尾.";
-        let result = inject_text(text, &target, false, false, "casual", "en", false, true).await;
+        let result = inject_text(text, &target, &OFF, true).await;
         let preserved = current_clipboard_text().await.as_deref() == Some(sentinel);
         restore_owned_clipboard(Some(original), Some(sentinel)).await;
         assert_eq!(result.unwrap().text, text);
@@ -229,15 +238,10 @@ mod chunk_native_tests {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn inject_text(
     text: &str,
     target: &crate::core::window_geometry::WindowTarget,
-    contextual_caps: bool,
-    auto_spacing: bool,
-    profile: &str,
-    language: &str,
-    protected_initial_case: bool,
+    options: &insertion::Options<'_>,
     paste_in_chunks: bool,
 ) -> anyhow::Result<InjectionOutcome> {
     let _guard = super::injection_lock().lock().await;
@@ -246,23 +250,31 @@ pub(super) async fn inject_text(
     ))?;
     // Refocus first: AT-SPI only reports a FOCUSED control inside the active
     // window, so the caret probe must run after the target is active again.
-    crate::core::hyprland::focus(&linux_target.address).map_err(anyhow::Error::msg)?;
-    tokio::time::sleep(Duration::from_millis(60)).await;
-    let mut probe = if contextual_caps || auto_spacing {
+    let active = crate::core::hyprland::active_window().is_some_and(|window| window.address == linux_target.address);
+    if !active {
+        crate::core::hyprland::focus(&linux_target.address).map_err(anyhow::Error::msg)?;
+        tokio::time::sleep(REFOCUS_SETTLE).await;
+    }
+    let place = Place::new(&linux_target.address, &linux_target.class_name, linux_target.pid as usize);
+    let mut probe = if options.contextual_caps || options.auto_spacing {
         crate::core::context_probe::read_linux_injection_context_probe_async(linux_target.pid).await
-    } else { unavailable_injection_probe() };
-    if probe.target_id != 0 && probe.target_id != linux_target.pid as usize { probe = unavailable_injection_probe(); }
+    } else {
+        unavailable_injection_probe()
+    };
+    if probe.target_id != 0 && probe.target_id != linux_target.pid as usize {
+        probe = unavailable_injection_probe();
+    }
+    let plan = insertion::plan(text, options, &place, &probe);
     log::info!(
-        "injection: Linux cursor formatting enabled={} source={} control={} left_reliable={} right_reliable={}",
-        contextual_caps || auto_spacing,
+        "injection: Linux cursor formatting source={} control={} left_reliable={} right_reliable={} context={} case={}",
         probe.source.as_str(),
         probe.control_type,
         probe.left_reliable,
         probe.right_reliable,
+        plan.context_state,
+        plan.case_decision,
     );
-    let (adjusted, context_kind, case_decision) = apply_probe_adjustments(
-        text, contextual_caps, auto_spacing, profile, language, protected_initial_case, &probe,
-    );
+    let adjusted = plan.text.clone();
     let saved = match tokio::time::timeout(SNAPSHOT_TIMEOUT, snapshot_clipboard()).await {
         Ok(Ok(snapshot)) => Some(snapshot),
         Ok(Err(err)) => {
@@ -278,17 +290,19 @@ pub(super) async fn inject_text(
         let mut backend = ChunkBackend { target: linux_target, expected: None };
         let result = chunks::paste(&mut backend, &adjusted).await;
         restore_owned_clipboard(saved, backend.expected.as_deref()).await;
-        result?;
-        return Ok(InjectionOutcome {
-            text: adjusted, context_state: context_kind.as_str(), case_decision: case_decision.as_str(),
-            probe_source: probe.source.as_str(), selection_state: probe.selection_state.as_str(),
-        });
+        if let Err(error) = result {
+            insertion::paste_uncertain(&place);
+            return Err(error);
+        }
+        insertion::pasted(&adjusted, options, &place, &probe);
+        return Ok(InjectionOutcome::new(plan, &probe));
     }
     write_clipboard(adjusted.clone(), true).await?;
     tokio::time::sleep(CLIPBOARD_SETTLE).await;
     crate::core::hyprland::dispatch_paste_for_target(&linux_target.class_name, &linux_target.tags)
         .map_err(anyhow::Error::msg)?;
     tokio::time::sleep(PASTE_SETTLE).await;
+    insertion::pasted(&adjusted, options, &place, &probe);
     let current = tokio::task::spawn_blocking(|| {
         let mut clipboard = Clipboard::new().ok()?;
         clipboard.get().clipboard(LinuxClipboardKind::Clipboard).text().ok()
@@ -304,5 +318,5 @@ pub(super) async fn inject_text(
             }
         }
     }
-    Ok(InjectionOutcome { text: adjusted, context_state: context_kind.as_str(), case_decision: case_decision.as_str(), probe_source: probe.source.as_str(), selection_state: probe.selection_state.as_str() })
+    Ok(InjectionOutcome::new(plan, &probe))
 }

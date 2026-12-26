@@ -57,33 +57,47 @@ pub fn publish_android_insertion_with(text: &str, format: Option<InsertionFormat
     seq
 }
 
-pub(crate) fn format_pending_insertion(
-    seq: u64,
-    left: &str,
-    right: &str,
-    left_reliable: bool,
-    right_reliable: bool,
-) -> Option<String> {
+/// What the accessibility service read around the caret.
+pub(crate) struct CaretText {
+    pub left: String,
+    pub right: String,
+    pub selected: String,
+    pub left_reliable: bool,
+    pub right_reliable: bool,
+}
+
+pub(crate) fn format_pending_insertion(seq: u64, caret: CaretText) -> Option<String> {
+    use crate::core::context_probe::{ContextProbeSource, InjectionContextProbe, SelectionState};
+    use crate::core::insertion::{self, Options, Place};
+
     let guard = outbox().lock().unwrap_or_else(|e| e.into_inner());
     let entry = guard.current.as_ref().filter(|entry| entry.seq == seq)?;
     let Some(format) = entry.format.as_ref() else {
         return Some(entry.text.clone());
     };
-    if !format.contextual_caps && !format.auto_spacing {
-        return Some(entry.text.clone());
-    }
-    Some(crate::core::injection::format_for_caret_text(
-        &entry.text,
-        left,
-        right,
-        left_reliable,
-        right_reliable,
-        format.contextual_caps,
-        format.auto_spacing,
-        &format.profile,
-        &format.language,
-        format.protected_initial_case,
-    ))
+    let options = Options {
+        contextual_caps: format.contextual_caps,
+        auto_spacing: format.auto_spacing,
+        very_casual: format.profile == "very_casual",
+        language: &format.language,
+        protected_initial_case: format.protected_initial_case,
+    };
+    let probe = InjectionContextProbe {
+        source: ContextProbeSource::CaretLocal,
+        context_tail: caret.left,
+        context_head: caret.right,
+        left_reliable: caret.left_reliable,
+        right_reliable: caret.right_reliable,
+        selection_state: if caret.selected.is_empty() {
+            SelectionState::CollapsedCaret
+        } else {
+            SelectionState::NonCollapsedSelection
+        },
+        selected: Some(caret.selected).filter(|text| !text.is_empty()),
+        ..InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "android_edit_text")
+    };
+    let place = Place::new("android", &dictation_package().unwrap_or_default(), 0);
+    Some(insertion::plan_once(&entry.text, &options, &place, &probe))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -818,10 +832,13 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let seq = body_json.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
             match format_pending_insertion(
                 seq,
-                &str_field("left"),
-                &str_field("right"),
-                bool_field("leftReliable"),
-                bool_field("rightReliable"),
+                CaretText {
+                    left: str_field("left"),
+                    right: str_field("right"),
+                    selected: str_field("selected"),
+                    left_reliable: bool_field("leftReliable"),
+                    right_reliable: bool_field("rightReliable"),
+                },
             ) {
                 Some(text) => ok(json!({ "text": text })),
                 None => err(409, "Conflict", "no pending insertion for that seq"),

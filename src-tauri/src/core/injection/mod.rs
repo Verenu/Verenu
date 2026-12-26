@@ -1,13 +1,12 @@
-use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::sync::OnceLock;
 
 static INJECTION_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 pub(super) fn injection_lock() -> &'static tokio::sync::Mutex<()> {
     INJECTION_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-use crate::core::context_probe::{ContextProbeSource, InjectionContextProbe, SelectionState};
-use crate::core::text_context;
+use crate::core::context_probe::{ContextProbeSource, InjectionContextProbe};
+use crate::core::insertion::{self, Options, Place, Plan};
 #[cfg(any(desktop, test))]
 mod chunks;
 #[cfg(any(desktop, test))]
@@ -19,8 +18,6 @@ mod macos;
 mod windows;
 #[cfg(target_os = "linux")]
 mod linux;
-
-const HISTORY_TAIL: usize = 512;
 
 #[cfg(target_os = "windows")]
 const CLIPBOARD_OPEN_RETRY_MS: u64 = 50;
@@ -51,18 +48,6 @@ const WIN_KEY_RELEASE_SETTLE_MS: u64 = 80;
 
 #[cfg(target_os = "windows")]
 const PASTE_SETTLE_MS: u64 = 250;
-
-#[derive(Clone, Debug)]
-enum CursorContextState {
-    Unknown {
-        _instant: Instant,
-    },
-    Known {
-        hwnd: usize,
-        tail: String,
-        instant: Instant,
-    },
-}
 
 #[cfg_attr(not(windows), allow(dead_code))]
 const PASTE_VERIFY_SUFFIX_CHARS: usize = 20;
@@ -105,188 +90,7 @@ fn full_text_confirms_paste(injected: &str, full_text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn caret_text_formatting_matches_the_desktop_rules() {
-        let fmt = |left: &str, right: &str, text: &str| {
-            format_for_caret_text(text, left, right, true, true, true, true, "casual", "en", false)
-        };
-        assert_eq!(fmt("", "", "hello there"), "Hello there");
-        assert_eq!(fmt("Hello.", "", "next sentence"), " Next sentence");
-        assert_eq!(fmt("Hello", "", "World"), " world");
-        assert_eq!(fmt("Hello ", "", "World"), "world");
-        assert_eq!(
-            format_for_caret_text("World", "Hello", "", true, true, false, false, "casual", "en", false),
-            "World"
-        );
-        assert_eq!(
-            format_for_caret_text("world", "", "", false, false, true, true, "casual", "en", false),
-            "world"
-        );
-    }
-
-    #[test]
-    fn native_cursor_formatting_preserves_terminal_t3_skill_token() {
-        let catalog = crate::system::t3_skills::Catalog {
-            environment_id: "synthetic".into(),
-            id: "catalog".into(),
-            label: "Codex".into(),
-            provider_instance_id: "codex".into(),
-            workspace_id: "synthetic".into(),
-            revision: "1".into(),
-            skills: vec![crate::system::t3_skills::Skill {
-                name: "babysit-pr".into(),
-                display_name: None,
-                description: None,
-            }],
-        };
-        for (spoken, expected) in [
-            ("$BABYSIT-PR?", "$babysit-pr ? "),
-            ("$BABYSIT-PR", "$babysit-pr "),
-        ] {
-            let normalized = catalog.normalize_mentions(spoken);
-            assert_eq!(normalized, expected);
-            assert_eq!(
-                format_for_caret_text(
-                    &normalized,
-                    "Previous sentence. ",
-                    "",
-                    true,
-                    true,
-                    true,
-                    true,
-                    "casual",
-                    "en",
-                    catalog.starts_with_skill_mention(&normalized),
-                ),
-                expected
-            );
-        }
-    }
-
     use super::*;
-
-    #[test]
-    fn contextual_caps_disabled_preserves_caps_lock_uppercased_text() {
-        let probe = InjectionContextProbe {
-            context: crate::core::text_context::SentenceContext::MidSentence,
-            source: ContextProbeSource::CaretLocal,
-            context_tail: "hello ".to_string(),
-            context_head: String::new(),
-            left_reliable: true,
-            right_reliable: true,
-            selection_state: SelectionState::CollapsedCaret,
-            control_identity_hash: "test".to_string(),
-            control_type: "test".to_string(),
-            target_id: 1,
-        };
-        let (adjusted, _, case_decision) = apply_probe_adjustments(
-            "THE REPORT IS READY",
-            false,
-            false,
-            "casual",
-            "en",
-            false,
-            &probe,
-        );
-        assert_eq!(adjusted, "THE REPORT IS READY");
-        assert!(matches!(
-            case_decision,
-            CaseDecision::ContextualCapsDisabled
-        ));
-    }
-
-    #[test]
-    fn confirmed_unfinished_text_lowercases_an_ordinary_leading_capital() {
-        let probe = InjectionContextProbe {
-            context: crate::core::text_context::SentenceContext::MidSentence,
-            source: ContextProbeSource::CaretLocal,
-            context_tail: "unfinished".to_string(),
-            context_head: String::new(),
-            left_reliable: true,
-            right_reliable: true,
-            selection_state: SelectionState::CollapsedCaret,
-            control_identity_hash: "test".to_string(),
-            control_type: "test".to_string(),
-            target_id: 1,
-        };
-        let (adjusted, context, case_decision) =
-            apply_probe_adjustments("Hello again", true, true, "casual", "en", false, &probe);
-        assert_eq!(adjusted, " hello again");
-        assert!(matches!(context, ContextKind::Continuation));
-        assert!(matches!(
-            case_decision,
-            CaseDecision::ContinuationLowercased
-        ));
-    }
-
-    #[test]
-    fn confirmed_comma_continuation_lowercases_even_before_another_titlecase_word() {
-        let probe = InjectionContextProbe {
-            context: crate::core::text_context::SentenceContext::MidSentence,
-            source: ContextProbeSource::CaretLocal,
-            context_tail: "Yabba Dabba Dooba,".to_string(),
-            context_head: String::new(),
-            left_reliable: true,
-            right_reliable: true,
-            selection_state: SelectionState::CollapsedCaret,
-            control_identity_hash: "test".to_string(),
-            control_type: "test".to_string(),
-            target_id: 1,
-        };
-        let (adjusted, context, case_decision) =
-            apply_probe_adjustments("Dabba Doo.", true, true, "casual", "en", false, &probe);
-        assert_eq!(adjusted, " dabba Doo.");
-        assert!(matches!(context, ContextKind::Continuation));
-        assert!(matches!(
-            case_decision,
-            CaseDecision::ContinuationLowercased
-        ));
-    }
-
-    #[test]
-    fn unconfirmed_left_edge_never_capitalizes_or_adds_leading_space() {
-        let probe = InjectionContextProbe {
-            context: crate::core::text_context::SentenceContext::NewSentence,
-            source: ContextProbeSource::CaretLocal,
-            context_tail: String::new(),
-            context_head: "existing".to_string(),
-            left_reliable: false,
-            right_reliable: true,
-            selection_state: SelectionState::CollapsedCaret,
-            control_identity_hash: "test".to_string(),
-            control_type: "test".to_string(),
-            target_id: 1,
-        };
-        let (adjusted, context, case_decision) =
-            apply_probe_adjustments("hello", true, true, "casual", "en", false, &probe);
-        assert_eq!(adjusted, "hello ");
-        assert!(matches!(context, ContextKind::Unknown));
-        assert!(matches!(
-            case_decision,
-            CaseDecision::ConservativeDegradePreserved
-        ));
-    }
-
-    #[test]
-    fn history_tracks_manual_typing_and_backspace_by_window() {
-        reset_injection_history();
-        append_or_reset_injection_history(11, 'h');
-        append_or_reset_injection_history(11, 'i');
-
-        let state = last_injection().lock().expect("lock");
-        match &*state {
-            CursorContextState::Known { hwnd, tail, .. } => {
-                assert_eq!(*hwnd, 11);
-                assert_eq!(tail, "hi");
-            }
-            CursorContextState::Unknown { .. } => panic!("expected known state"),
-        }
-        drop(state);
-
-        backspace_injection_history(22);
-        let state = last_injection().lock().expect("lock");
-        assert!(matches!(&*state, CursorContextState::Unknown { .. }));
-    }
 
     #[test]
     fn paste_tail_matches_matches_our_suffix() {
@@ -321,54 +125,7 @@ mod tests {
         ));
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ContextKind {
-    Unknown,
-    SentenceBoundary,
-    Continuation,
-}
-impl ContextKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Unknown => "unknown",
-            Self::SentenceBoundary => "sentence_boundary",
-            Self::Continuation => "continuation",
-        }
-    }
-}
 
-fn context_kind_from_sentence_context(
-    context: crate::core::text_context::SentenceContext,
-) -> ContextKind {
-    match context {
-        crate::core::text_context::SentenceContext::NewSentence => ContextKind::SentenceBoundary,
-        crate::core::text_context::SentenceContext::MidSentence => ContextKind::Continuation,
-        crate::core::text_context::SentenceContext::Unknown => ContextKind::Unknown,
-    }
-}
-#[derive(Clone, Copy, Debug)]
-enum CaseDecision {
-    ContextualCapsDisabled,
-    ConservativeDegradePreserved,
-    UnknownContextPreserved,
-    SentenceBoundaryCapitalized,
-    SentenceBoundaryPreservedVeryCasual,
-    ContinuationLowercased,
-    ContinuationPreserved,
-}
-impl CaseDecision {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::ContextualCapsDisabled => "contextual_caps_disabled",
-            Self::ConservativeDegradePreserved => "conservative_degrade_preserved",
-            Self::UnknownContextPreserved => "unknown_context_preserved",
-            Self::SentenceBoundaryCapitalized => "sentence_boundary_capitalized",
-            Self::SentenceBoundaryPreservedVeryCasual => "sentence_boundary_preserved_very_casual",
-            Self::ContinuationLowercased => "continuation_lowercased",
-            Self::ContinuationPreserved => "continuation_preserved",
-        }
-    }
-}
 pub struct InjectionOutcome {
     pub text: String,
     pub context_state: &'static str,
@@ -376,233 +133,25 @@ pub struct InjectionOutcome {
     pub probe_source: &'static str,
     pub selection_state: &'static str,
 }
-static LAST_INJECTION: OnceLock<Mutex<CursorContextState>> = OnceLock::new();
-fn unknown_context() -> CursorContextState {
-    CursorContextState::Unknown {
-        _instant: Instant::now(),
-    }
-}
-fn last_injection() -> &'static Mutex<CursorContextState> {
-    LAST_INJECTION.get_or_init(|| Mutex::new(unknown_context()))
-}
-fn trim_tail_to_limit(text: &mut String) {
-    if text.len() > HISTORY_TAIL {
-        let excess = text.len() - HISTORY_TAIL;
-        let mut trim_at = excess;
-        while !text.is_char_boundary(trim_at) {
-            trim_at += 1;
+
+impl InjectionOutcome {
+    #[cfg(desktop)]
+    fn new(plan: Plan, probe: &InjectionContextProbe) -> Self {
+        Self {
+            text: plan.text,
+            context_state: plan.context_state,
+            case_decision: plan.case_decision,
+            probe_source: probe.source.as_str(),
+            selection_state: probe.selection_state.as_str(),
         }
-        *text = text[trim_at..].to_owned();
     }
 }
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
+#[cfg(desktop)]
 fn unavailable_injection_probe() -> InjectionContextProbe {
     InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "unavailable")
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-#[allow(clippy::too_many_arguments)]
-pub fn format_for_caret_text(
-    text: &str,
-    left: &str,
-    right: &str,
-    left_reliable: bool,
-    right_reliable: bool,
-    contextual_caps: bool,
-    auto_spacing: bool,
-    profile: &str,
-    language: &str,
-    protected_initial_case: bool,
-) -> String {
-    let empty = left.is_empty() && right.is_empty() && left_reliable && right_reliable;
-    let probe = InjectionContextProbe {
-        context: text_context::SentenceContext::Unknown,
-        source: if empty {
-            ContextProbeSource::EmptyField
-        } else {
-            ContextProbeSource::CaretLocal
-        },
-        context_tail: left.to_owned(),
-        context_head: right.to_owned(),
-        left_reliable,
-        right_reliable,
-        selection_state: SelectionState::CollapsedCaret,
-        control_identity_hash: String::new(),
-        control_type: "android_edit_text".to_owned(),
-        target_id: 0,
-    };
-    apply_probe_adjustments(
-        text,
-        contextual_caps,
-        auto_spacing,
-        profile,
-        language,
-        protected_initial_case,
-        &probe,
-    )
-    .0
-}
-
-fn apply_probe_adjustments(
-    text: &str,
-    contextual_caps: bool,
-    auto_spacing: bool,
-    profile: &str,
-    language: &str,
-    protected_initial_case: bool,
-    probe: &InjectionContextProbe,
-) -> (String, ContextKind, CaseDecision) {
-    let formatting_enabled = contextual_caps || auto_spacing;
-    let source_reliable = probe.source == ContextProbeSource::EmptyField
-        || (probe.source == ContextProbeSource::CaretLocal
-            && !matches!(probe.selection_state, SelectionState::Unknown));
-    let left_reliable = formatting_enabled && source_reliable && probe.left_reliable;
-    let right_reliable = formatting_enabled && source_reliable && probe.right_reliable;
-    let context_kind = if left_reliable {
-        context_kind_from_sentence_context(probe.context)
-    } else {
-        ContextKind::Unknown
-    };
-    let decision = text_context::decide_insertion(
-        text,
-        text_context::CaretTextContext {
-            left: &probe.context_tail,
-            right: &probe.context_head,
-            left_reliable,
-            right_reliable,
-            language,
-            casing_enabled: contextual_caps,
-            preserve_sentence_case: profile == "very_casual",
-            protected_initial_case,
-        },
-    );
-    let adjusted = decision.text;
-    let case_decision = if !contextual_caps {
-        CaseDecision::ContextualCapsDisabled
-    } else if !left_reliable {
-        CaseDecision::ConservativeDegradePreserved
-    } else {
-        match decision.case_action {
-            text_context::CaseAction::CapitalizeFirstWord => {
-                CaseDecision::SentenceBoundaryCapitalized
-            }
-            text_context::CaseAction::LowercaseFirstWord => CaseDecision::ContinuationLowercased,
-            text_context::CaseAction::Preserve
-                if context_kind == ContextKind::SentenceBoundary && profile == "very_casual" =>
-            {
-                CaseDecision::SentenceBoundaryPreservedVeryCasual
-            }
-            text_context::CaseAction::Preserve if context_kind == ContextKind::Unknown => {
-                CaseDecision::UnknownContextPreserved
-            }
-            text_context::CaseAction::Preserve => CaseDecision::ContinuationPreserved,
-        }
-    };
-
-    log::debug!(
-        "injection: smart-format control_type={} probe_source={} context={} tail_len={} head_len={} left_reliable={} right_reliable={} tail_signal={} head_signal={} case_decision={} leading_space={} trailing_space={} reason={}",
-        probe.control_type,
-        probe.source.as_str(),
-        probe.context.as_str(),
-        probe.context_tail.chars().count(),
-        probe.context_head.chars().count(),
-        left_reliable,
-        right_reliable,
-        context_tail_signal(&probe.context_tail),
-        context_head_signal(&probe.context_head),
-        case_decision.as_str(),
-        decision.leading_space,
-        decision.trailing_space,
-        decision.reason,
-    );
-
-    (adjusted, context_kind, case_decision)
-}
-
-fn context_head_signal(head: &str) -> &'static str {
-    match head.chars().find(|c| !c.is_whitespace()) {
-        None => {
-            if head.contains('\n') || head.contains('\r') {
-                "newline_only"
-            } else {
-                "empty_or_ws"
-            }
-        }
-        Some(ch) if ch.is_alphanumeric() => "alnum",
-        Some(')' | ']' | '}' | '.' | ',' | ';' | ':' | '!' | '?') => "punct",
-        Some(_) => "other",
-    }
-}
-
-fn context_tail_signal(tail: &str) -> &'static str {
-    match tail.chars().rev().find(|c| !c.is_whitespace()) {
-        None => {
-            if tail.contains('\n') || tail.contains('\r') {
-                "newline_only"
-            } else {
-                "empty_or_ws"
-            }
-        }
-        Some('.') | Some('!') | Some('?') => "sentence_end",
-        Some(ch) if ch.is_alphanumeric() => "alnum",
-        Some(',') | Some(';') | Some(':') | Some('-') | Some('–') | Some('—') | Some('/')
-        | Some('\\') => "soft_punct",
-        Some(_) => "other",
-    }
-}
-
-#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
-pub fn reset_injection_history() {
-    if let Ok(mut guard) = last_injection().lock() {
-        *guard = unknown_context();
-    }
-}
-#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
-pub fn backspace_injection_history(hwnd: usize) {
-    if let Ok(mut guard) = last_injection().lock() {
-        match &mut *guard {
-            CursorContextState::Known {
-                hwnd: stored_hwnd,
-                tail,
-                instant,
-            } if *stored_hwnd == hwnd => {
-                tail.pop();
-                *instant = Instant::now();
-                if tail.is_empty() {
-                    *guard = unknown_context();
-                }
-            }
-            _ => {
-                *guard = unknown_context();
-            }
-        }
-    }
-}
-#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
-pub fn append_or_reset_injection_history(hwnd: usize, ch: char) {
-    if let Ok(mut guard) = last_injection().lock() {
-        match &mut *guard {
-            CursorContextState::Known {
-                hwnd: stored_hwnd,
-                tail,
-                instant,
-            } if *stored_hwnd == hwnd => {
-                tail.push(ch);
-                trim_tail_to_limit(tail);
-                *instant = Instant::now();
-            }
-            _ => {
-                let mut tail = ch.to_string();
-                trim_tail_to_limit(&mut tail);
-                *guard = CursorContextState::Known {
-                    hwnd,
-                    tail,
-                    instant: Instant::now(),
-                };
-            }
-        }
-    }
-}
 pub async fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
     let _guard = injection_lock().lock().await;
     #[cfg(windows)]
@@ -666,42 +215,20 @@ pub async fn inject_text(
         });
     }
 
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let options = Options {
+        contextual_caps,
+        auto_spacing,
+        very_casual: profile == "very_casual",
+        language,
+        protected_initial_case,
+    };
     #[cfg(target_os = "windows")]
-    {
-        return windows::inject_text(
-            text,
-            target.id,
-            contextual_caps,
-            auto_spacing,
-            profile,
-            language,
-            protected_initial_case,
-            paste_in_chunks,
-        )
-        .await;
-    }
-
+    return windows::inject_text(text, target, &options, paste_in_chunks).await;
     #[cfg(target_os = "macos")]
-    {
-        return macos::inject_text(
-            text,
-            target.id,
-            contextual_caps,
-            auto_spacing,
-            profile,
-            language,
-            protected_initial_case,
-            paste_in_chunks,
-        )
-        .await;
-    }
-
+    return macos::inject_text(text, target, &options, paste_in_chunks).await;
     #[cfg(target_os = "linux")]
-    {
-        return linux::inject_text(
-            text, target, contextual_caps, auto_spacing, profile, language, protected_initial_case, paste_in_chunks,
-        ).await;
-    }
+    return linux::inject_text(text, target, &options, paste_in_chunks).await;
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
