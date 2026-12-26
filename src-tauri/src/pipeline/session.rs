@@ -361,7 +361,13 @@ pub fn start_recording_session_ex_with_context(
 
     #[cfg(target_os = "macos")]
     {
-        if !crate::system::mac_app::is_accessibility_verified()
+        // Setup tests dictation inside Verenu itself, which types into no other app, and asks for
+        // Accessibility after that test. Pasting still checks it.
+        let in_setup = settings.as_ref().is_ok_and(|settings| {
+            settings.get(store::SETUP_COMPLETE).and_then(|value| value.as_bool()) != Some(true)
+        });
+        if !in_setup
+            && !crate::system::mac_app::is_accessibility_verified()
             && !crate::commands::check_accessibility_permission(false)
         {
             release_starting_reservation_for_claim(state, None, options.app_session);
@@ -549,6 +555,7 @@ pub fn start_recording_session_ex_with_context(
         Ok(mut session) => {
             session.nvidia_reuse = nvidia_reuse;
             session.realtime_reuse = realtime;
+            super::stages_style::announce_cleanup_in_background(app, target.clone(), recording_context.id);
             #[cfg(target_os = "linux")]
             if let Some(settings) = duck_settings {
                 if let Err(error) = session.start_output_duck(settings) {
@@ -795,7 +802,7 @@ impl Drop for CancelledRun<'_> {
     }
 }
 
-/// Drops a recording that nobody may resume. The microphone closes before the pill hides.
+/// Drops a recording that nobody may resume: one an app asked for, or practice during setup. The microphone closes before the pill hides.
 pub(crate) async fn discard_recording(
     app: &AppHandle,
     state: &SharedState,
@@ -803,6 +810,7 @@ pub(crate) async fn discard_recording(
     exclusive_mic_session_id: Option<u64>,
 ) {
     let _run = CancelledRun { app, run_id: super::state::analytics_run_id(state) };
+    let for_app = session.for_app;
     let stopped = tokio::task::spawn_blocking(move || {
         let _ = session.stop();
         if let Some(session_id) = exclusive_mic_session_id {
@@ -816,7 +824,7 @@ pub(crate) async fn discard_recording(
     if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>() {
         manager.set_recording_active(false);
     }
-    if start_stop_sounds_enabled(app) {
+    if for_app && start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Cancel);
     }
     if state_is_idle(state) {

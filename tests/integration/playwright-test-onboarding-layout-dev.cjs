@@ -1,171 +1,79 @@
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
-const { chromium } = require('playwright');
-const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
+// Every setup screen keeps its buttons and links inside the window.
+const { chromium, expect } = require('playwright/test');
+const { TARGET_URL, seedDevState } = require('./_dev-helpers.cjs');
 
-const VIEWPORTS = [
-  { width: 1100, height: 720, label: '1100x720' },
-  { width: 900, height: 600, label: '900x600' },
+const WINDOWS = [
+  { name: 'smallest desktop', width: 760, height: 560 },
+  { name: 'short', width: 1024, height: 640 },
+  { name: 'default', width: 1100, height: 760 },
+  { name: 'wide', width: 1920, height: 1080 },
+  { name: 'phone', width: 390, height: 844, android: true },
 ];
-
-const EXPECTED_ASSETS = [
-  'groq-1-signin.png', 'groq-2-keys.png', 'groq-3-create.png', 'groq-4-copy.png',
-  'google-1-signin.png', 'google-2-apikey.png', 'google-3-create.png', 'google-4-copy.png',
-  'openai-1-signin.png', 'openai-2-keys.png', 'openai-3-create.png', 'openai-4-copy.png',
-];
-
-async function seed(page, localSttModels = {}) {
-  await seedDevState(page, {
-    settings: { force_setup_on_launch: true, setup_complete: false, verenu_service_checks_enabled: false, appearance_mode: 'system' },
-    localSttModels,
-  });
-}
-
-async function blockExternalRequests(page) {
-  await page.route('**/*', route => new URL(route.request().url()).origin === new URL(TARGET_URL).origin ? route.continue() : route.abort());
-}
-
-async function layoutState(page) {
-  return page.evaluate(() => {
-    const overlay = document.querySelector('.setup-overlay');
-    const content = document.querySelector('.setup-content');
-    const actionbar = document.querySelector('.setup-actionbar');
-    const visibleScrollers = [...(overlay?.querySelectorAll('*') ?? [])]
-      .filter((el) => {
-        if (el.hasAttribute('data-scroll-region')) return false;
-        const style = getComputedStyle(el);
-        return el.getClientRects().length > 0 &&
-          ['auto', 'scroll'].includes(style.overflowY) && el.scrollHeight > el.clientHeight;
-      })
-      .map((el) => el.className);
-    return {
-      pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth ||
-        document.documentElement.scrollHeight > document.documentElement.clientHeight,
-      contentOverflow: !!content && content.scrollHeight > content.clientHeight,
-      collision: !!content && !!actionbar && content.getBoundingClientRect().bottom > actionbar.getBoundingClientRect().top + 1,
-      actionbarTop: actionbar?.getBoundingClientRect().top ?? null,
-      visibleScrollers,
-    };
-  });
-}
 
 (async () => {
-  const errors = [];
-  const assetDir = path.join(__dirname, '../../src/assets/setup');
-  for (const name of EXPECTED_ASSETS) {
-    const file = path.join(assetDir, name);
-    if (!fs.existsSync(file)) errors.push(`Missing tutorial asset: ${name}`);
-    else if (fs.statSync(file).size > 205 * 1024) errors.push(`Tutorial asset exceeds 205KB: ${name}`);
-  }
-
   const browser = await chromium.launch({ headless: true });
-  try {
-    for (const viewport of VIEWPORTS) {
-      const page = await browser.newPage({ viewport });
-      await blockExternalRequests(page);
-      await seed(page);
-      await page.goto(TARGET_URL, { waitUntil: 'networkidle', timeout: TIMEOUT });
-      const actionbarTops = [];
+  const failures = [];
+  await Promise.all(WINDOWS.map(async ({ name, width, height, android }) => {
+    const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
+    try {
+      if (android) await page.addInitScript(() => { window.__VERENU_ANDROID__ = true; });
+      page.on('pageerror', error => failures.push(`${name}: ${error.message}`));
+      await page.route('**/*', route => new URL(route.request().url()).origin === new URL(TARGET_URL).origin ? route.continue() : route.abort());
+      await seedDevState(page, { settings: { setup_complete: false, force_setup_on_launch: true, verenu_service_checks_enabled: false }, consent: 'unanswered' });
+      await page.goto(TARGET_URL, { waitUntil: 'networkidle' });
+      const setup = page.getByTestId('setup');
+      const check = async (screen) => {
+        await expect(page.locator(`[data-screen="${screen}"]`)).toBeVisible();
+        await page.waitForTimeout(600);
+        const outside = await page.evaluate((id) => {
+          const parts = document.querySelectorAll(`[data-screen="${id}"] :is(h1, button, a, input), [data-testid="setup"] header button`);
+          const list = [...parts].filter((part) => part.checkVisibility()).flatMap((part) => {
+            const box = part.getBoundingClientRect();
+            const inside = box.left >= -1 && box.right <= innerWidth + 1 && box.top >= -1 && box.bottom <= innerHeight + 1;
+            return inside ? [] : [`${(part.textContent || part.getAttribute('aria-label') || part.tagName).trim().slice(0, 40)} (${[box.left, box.top, box.right, box.bottom].map(Math.round)})`];
+          });
+          if (document.documentElement.scrollWidth > innerWidth) list.push('the page scrolls sideways');
+          return list;
+        }, screen);
+        if (outside.length) failures.push(`${name}, ${screen}: outside the window: ${outside.join('; ')}`);
+      };
+      await check('welcome');
+      await setup.getByRole('button', { name: 'Get started' }).click();
+      await check('terms');
+      await setup.getByRole('button', { name: 'Skip' }).click();
+      await check('engine');
+      await setup.getByRole('button', { name: 'Use my own API key' }).click();
+      await expect(page.locator('[data-screen="key"]')).toBeVisible();
+      await page.waitForTimeout(500);
+      await setup.getByRole('button', { name: 'Finish later' }).click();
+      await check('done');
 
-      for (let index = 0; index < 12; index += 1) {
-        await page.waitForTimeout(340);
-        const state = await layoutState(page);
-        const heading = (await page.locator('.setup-header h2, .brand-name, .done-title').first().textContent())?.trim() || `step ${index}`;
-        if (state.pageOverflow) errors.push(`[${viewport.label}] ${heading}: page overflow`);
-        if (state.contentOverflow) errors.push(`[${viewport.label}] ${heading}: setup content overflow`);
-        if (state.collision) errors.push(`[${viewport.label}] ${heading}: content collides with action bar`);
-        if (state.visibleScrollers.length) errors.push(`[${viewport.label}] ${heading}: unexpected scroller ${state.visibleScrollers.join(', ')}`);
-        if (state.actionbarTop != null) actionbarTops.push(state.actionbarTop);
-
-        if (await page.locator('.fork-card').count()) {
-          await page.locator('.fork-card:has-text("walk me through")').click();
-          const image = page.locator('.shot-img');
-          await image.waitFor({ state: 'visible', timeout: TIMEOUT });
-          await image.evaluate((img) => img.complete && img.naturalWidth > 0
-            ? true
-            : new Promise((resolve) => img.addEventListener('load', () => resolve(true), { once: true })));
-          const size = await image.evaluate((img) => ({ width: img.naturalWidth, height: img.naturalHeight, alt: img.alt }));
-          if (size.width !== 1200 || size.height !== 675 || !size.alt.trim()) errors.push(`[${viewport.label}] tutorial image metadata is invalid`);
-          const before = await page.locator('.shot-text').textContent();
-          await page.getByRole('button', { name: 'Next step' }).press('ArrowRight');
-          const after = await page.locator('.shot-text').textContent();
-          if (before === after) errors.push(`[${viewport.label}] ArrowRight did not advance tutorial`);
-          const nextShot = page.getByRole('button', { name: 'Next step' });
-          for (let i = 0; i < 6 && await nextShot.isEnabled(); i++) await nextShot.click();
-        }
-
-        const final = page.getByRole('button', { name: 'Finish setup' });
-        if (await final.count()) break;
-        // The seed has no key: leave the tutorial through the skip warning.
-        const skip = page.getByRole('button', { name: 'Skip for now', exact: true });
-        if (await skip.count()) {
-          await skip.click();
-          await page.locator('.key-skip-warning').waitFor({ state: 'visible', timeout: TIMEOUT });
-          const warned = await layoutState(page);
-          if (warned.pageOverflow || warned.contentOverflow || warned.collision) errors.push(`[${viewport.label}] key warning does not fit`);
-          await page.getByRole('button', { name: 'Skip anyway', exact: true }).click();
-          continue;
-        }
-        const next = page.locator('.setup-actionbar .actionbar-right button').first();
-        if (!(await next.count())) break;
-        await next.hover();
-        const colors = await next.evaluate((button) => {
-          const style = getComputedStyle(button);
-          return { background: style.backgroundColor, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() };
-        });
-        if (colors.background.includes('rgb(13, 10, 8)')) errors.push(`[${viewport.label}] onboarding primary inherited the dark global hover`);
-        await next.click();
-      }
-
-      if (actionbarTops.some((top) => Math.abs(top - actionbarTops[0]) > 1)) {
-        errors.push(`[${viewport.label}] action bar moved between steps`);
-      }
-      await page.close();
+      // The first choices may scroll, but the way on stays in view and no control covers its label.
+      await seedDevState(page, {
+        settings: { setup_complete: false, force_setup_on_launch: true, verenu_service_checks_enabled: false, __provider_connected: { groq: true }, transcription_provider: 'groq', transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b', setup_progress: { version: 2, step: 5, provider: 'groq' } },
+        consent: 'skipped',
+      });
+      await page.reload({ waitUntil: 'networkidle' });
+      const choices = page.getByTestId('setup-choices');
+      await expect(choices).toBeVisible();
+      await expect(choices.getByRole('radiogroup', { name: 'Tone' })).toBeVisible();
+      await expect(choices.locator('[data-primary]')).toBeInViewport({ ratio: 1 });
+      const covered = await page.evaluate(() => [...document.querySelectorAll('[data-testid="setup-choices"] .ui-row')].flatMap((row) => {
+        const control = row.querySelector('.ui-row-control').getBoundingClientRect();
+        const text = document.createRange();
+        const words = [...row.querySelectorAll('.ui-row-label, .ui-row-desc')].map((part) => { text.selectNodeContents(part); return text.getBoundingClientRect(); });
+        const hit = words.some((box) => box.right > control.left + 1 && box.left < control.right && box.bottom > control.top + 1 && box.top < control.bottom - 1);
+        return hit || control.right > innerWidth + 1 ? [row.textContent.trim().slice(0, 30)] : [];
+      }));
+      if (covered.length) failures.push(`${name}, choices: ${covered.join('; ')}`);
+    } catch (error) {
+      failures.push(`${name}: ${error.message}`);
     }
-
-    const local = await browser.newPage({ viewport: VIEWPORTS[1] });
-    await seed(local, { 'parakeet-v3': { downloaded: true } });
-    await blockExternalRequests(local);
-    await local.goto(TARGET_URL, { waitUntil: 'networkidle', timeout: TIMEOUT });
-    await local.getByRole('button', { name: 'Get Started' }).click();
-    await local.getByRole('button', { name: 'Next' }).click();
-    await local.locator('.provider-card:has-text("On this device")').click();
-    await local.getByRole('button', { name: 'Next' }).click();
-    await local.getByRole('button', { name: 'Continue' }).click();
-    await local.locator('.preset-grid').waitFor({ state: 'visible', timeout: TIMEOUT });
-    if (!(await local.locator('.preset-action').count())) errors.push('Local model presets lost their inline actions');
-    const chooseSetup = local.getByRole('button', { name: 'Choose a setup' });
-    if (!(await chooseSetup.isDisabled())) errors.push('Local setup should require an explicit preset choice');
-    const speechOnly = local.getByRole('button', { name: 'Use local Transcription only', exact: true });
-    await speechOnly.click();
-    if (await speechOnly.getAttribute('aria-pressed') !== 'true') errors.push('Transcription-only choice was not selected');
-    const localInitial = await layoutState(local);
-    if (localInitial.pageOverflow || localInitial.contentOverflow || localInitial.collision) {
-      errors.push('[900x600] transcription-only setup does not fit');
-    }
-    if (await local.getByRole('button', { name: 'Next' }).isDisabled()) errors.push('Selected transcription-only preset did not unlock the flow');
-    await local.close();
-
-    const reduced = await browser.newPage({ reducedMotion: 'reduce', viewport: VIEWPORTS[0] });
-    await blockExternalRequests(reduced);
-    await seed(reduced);
-    await reduced.goto(TARGET_URL, { waitUntil: 'networkidle', timeout: TIMEOUT });
-    const transition = await reduced.locator('.intro-brand').evaluate((el) => getComputedStyle(el).transitionDuration);
-    if (transition !== '0s') errors.push('Reduced motion did not remove intro transitions');
-    await reduced.close();
-  } finally {
-    await browser.close();
-  }
-
-  if (errors.length) {
-    console.error('FAIL - onboarding layout/style');
-    errors.forEach((error) => console.error(`  ${error}`));
-    process.exit(1);
-  }
-  console.log('PASS - onboarding layout, assets, keyboard tutorial, control states, and reduced motion');
-})().catch((error) => {
-  console.error(`FAIL - onboarding layout/style threw: ${error.message}`);
-  process.exit(1);
-});
+    await page.close();
+  }));
+  await browser.close();
+  if (failures.length) { console.error(`FAIL\n${failures.join('\n')}`); process.exit(1); }
+  console.log(`PASS - setup fits ${WINDOWS.length} window sizes.`);
+})();

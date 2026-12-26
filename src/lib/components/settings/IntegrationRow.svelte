@@ -1,85 +1,120 @@
+<script lang="ts" module>
+  export type IntegrationState = { tone: 'ok' | 'warn' | 'bad' | 'busy' | 'off'; text: string; meta?: string[] };
+  /** What is wrong, in a sentence, and the one thing to do about it. */
+  export type IntegrationProblem = { text: string; action?: { label: string; disabled?: boolean; onclick: () => void } };
+</script>
+
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { slide } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import { MOTION_MS, motionMs } from '../../motion';
+  import Disclosure from '../Disclosure.svelte';
 
+  /** One thing Verenu works with: what it is for, whether it works, and the next step. Put it straight into a Group. */
   let {
     name,
     label,
+    purpose,
     target,
     busy = false,
+    status = null,
+    problem = null,
     icon,
-    description,
-    actions,
+    action,
+    menu,
+    details,
     children,
   }: {
     name: string;
     label: string;
+    purpose: string;
     target: string;
     busy?: boolean;
+    status?: IntegrationState | null;
+    problem?: IntegrationProblem | null;
     icon: Snippet;
-    description: Snippet;
-    actions?: Snippet;
+    /** The main action: one button, or a Toggle. */
+    action?: Snippet;
+    menu?: Snippet;
+    /** Facts most people never need. */
+    details?: Snippet;
+    /** A form or a list that belongs to this integration. */
     children?: Snippet;
   } = $props();
+
+  const id = $props.id();
 </script>
 
 <section class="integration" aria-label={label} aria-busy={busy} data-setting-target={target}>
-  <header class="integration-head">
-    <div class="integration-mark" aria-hidden="true">{@render icon()}</div>
-    <div class="integration-title">
+  <div class="head">
+    <div class="mark" aria-hidden="true">{@render icon()}</div>
+    <div class="main">
       <h3>{name}</h3>
-      <p>{@render description()}</p>
+      <p class="purpose">{purpose}</p>
+      {#if status}
+        <div class="status">
+          <span class="now" data-tone={status.tone}><i class="ui-dot" class:ui-dot--ok={status.tone === 'ok'} class:ui-dot--warn={status.tone === 'warn'} class:ui-dot--bad={status.tone === 'bad'} class:ui-dot--voice={status.tone === 'busy'} aria-hidden="true"></i><span>{status.text}</span></span>
+          {#each status.meta ?? [] as fact (fact)}<span>{fact}</span>{/each}
+        </div>
+      {/if}
     </div>
-    {#if actions}<div class="integration-actions">{@render actions()}</div>{/if}
-  </header>
-  <div class="integration-content">{@render children?.()}</div>
+    {#if action}<div class="action">{@render action()}</div>{/if}
+    {#if menu}<div class="menu">{@render menu()}</div>{/if}
+  </div>
+
+  {#if problem}
+    <div class="body problem" role="status" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+      <p>{problem.text}</p>
+      {#if problem.action}<button type="button" class="btn-ghost btn-compact" disabled={problem.action.disabled} onclick={problem.action.onclick}>{problem.action.label}</button>{/if}
+    </div>
+  {/if}
+  {#if children}<div class="body">{@render children()}</div>{/if}
+  {#if details}<div class="body details"><Disclosure label="Details" id="{id}-details">{@render details()}</Disclosure></div>{/if}
 </section>
 
 <style>
-  .integration { background: var(--settings-card-bg, var(--bg-elev)); border: 1px solid var(--line); border-radius: var(--r-lg, 14px); min-width: 0; padding: 16px; }
-  .integration-head { align-items: flex-start; display: flex; gap: 14px; }
-  .integration-mark { align-items: center; background: var(--paper-2); border: 1px solid var(--line); border-radius: 10px; display: flex; flex: 0 0 auto; height: 40px; justify-content: center; width: 40px; }
-  .integration-mark :global(img) { height: 24px; width: 24px; }
-  .integration-title { flex: 1; min-width: 0; }
-  h3 { color: var(--ink-strong); font-size: 14px; font-weight: 600; letter-spacing: -0.005em; line-height: 1.3; margin: 0; }
-  .integration-title p { color: var(--ink-mute); font-size: 12px; line-height: 1.5; margin: 2px 0 0; overflow-wrap: anywhere; }
-  .integration-title p :global(code) { color: var(--ink-soft); font-family: var(--mono); font-size: 11.5px; }
-  .integration-actions { align-items: center; display: flex; flex: 0 0 auto; gap: 2px; margin-right: -4px; }
-  .integration-content { margin: 14px 0 0 54px; min-width: 0; }
-  .integration-content:empty { display: none; }
+  .integration { min-width: 0; padding: 14px var(--s-4); position: relative; }
+  .integration + :global(.integration)::before { background: var(--line-soft); content: ''; height: 1px; left: var(--s-4); position: absolute; right: 0; top: 0; }
+  .head { align-items: start; column-gap: 14px; display: grid; grid-template-areas: 'mark main action menu'; grid-template-columns: 40px minmax(0, 1fr) auto auto; }
+  .head:not(:has(.menu)) { grid-template-areas: 'mark main action'; grid-template-columns: 40px minmax(0, 1fr) auto; }
+  .mark { align-items: center; background: var(--paper-2); border-radius: var(--r-sm); color: var(--ink-soft); display: flex; grid-area: mark; height: 40px; justify-content: center; width: 40px; }
+  .mark :global(img) { height: 24px; width: 24px; }
+  .main { grid-area: main; min-width: 0; }
+  h3 { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
+  .purpose { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; margin: 0; text-wrap: pretty; }
+  .status { color: var(--ink-mute); display: flex; flex-wrap: wrap; font-size: var(--fs-small); gap: 0 12px; line-height: 1.5; margin-top: 4px; }
+  .status > span { min-width: 0; overflow-wrap: anywhere; }
+  .now { align-items: baseline; color: var(--ink-strong); display: inline-flex; gap: 7px; }
+  .now .ui-dot { transform: translateY(-1px); }
+  .now[data-tone='warn'] { color: var(--warning); }
+  .now[data-tone='bad'] { color: var(--danger); }
+  .now[data-tone='off'], .now[data-tone='busy'] { color: var(--ink-soft); }
+  .action { align-items: center; display: flex; gap: 8px; grid-area: action; min-height: 40px; }
+  .menu { align-items: center; display: flex; grid-area: menu; margin: 0 -6px 0 -6px; min-height: 40px; }
+  .body { margin-left: 54px; min-width: 0; }
+  .problem p { color: var(--ink-soft); font-size: 13px; line-height: 1.5; margin: 0; max-width: 60ch; overflow-wrap: anywhere; padding-top: 8px; text-wrap: pretty; }
+  .problem button { margin-top: 10px; }
+  .details { margin-top: 6px; }
 
-  .integration :global(.int-status) { align-items: center; display: flex; flex-wrap: wrap; gap: 6px 14px; min-width: 0; }
-  .integration :global(.int-state) { align-items: center; color: var(--ink-soft); display: inline-flex; font-size: 12.5px; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
-  .integration :global(.int-dot) { background: var(--success); border-radius: 50%; flex: 0 0 auto; height: 7px; width: 7px; }
-  .integration :global(.int-dot.warn) { background: var(--warning); }
-  .integration :global(.int-dot.bad) { background: var(--danger); }
-  .integration :global(.int-spinner) { animation: int-spin 0.9s linear infinite; border: 1.5px solid currentColor; border-radius: 50%; border-right-color: transparent; flex: 0 0 auto; height: 9px; width: 9px; }
-  .integration :global(.int-meta) { color: var(--ink-mute); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
-  .integration :global(.int-link) { align-items: center; background: none; border: 0; border-radius: 4px; color: var(--ink); cursor: pointer; display: inline-flex; font-family: var(--sans); font-size: 12.5px; font-weight: 500; gap: 3px; padding: 0; text-align: left; }
-  .integration :global(.int-link:hover) { color: var(--ink-strong); }
-  .integration :global(.int-link svg) { transition: transform var(--ui-duration-fast) var(--ui-ease-out); }
-  .integration :global(.int-link:hover svg) { transform: translateX(2px); }
-  .integration :global(.int-note) { align-items: flex-start; color: var(--ink-soft); display: flex; font-size: 12px; gap: 8px; line-height: 1.5; margin: 10px 0 0; }
-  .integration :global(.int-note::before) { background: var(--warning); border-radius: 50%; content: ''; flex: 0 0 6px; height: 6px; margin-top: 6px; }
-  .integration :global(.int-fine) { color: var(--ink-faint); font-size: 11.5px; line-height: 1.5; margin: 12px 0 0; }
-  .integration :global(.int-error) { color: var(--danger); font-size: 12px; line-height: 1.5; margin: 10px 0 0; overflow-wrap: anywhere; }
-  .integration :global(.int-form label) { color: var(--ink-soft); display: block; font-size: 12px; margin: 0 0 7px; }
-  .integration :global(.int-row) { align-items: stretch; display: flex; gap: 8px; }
-  .integration :global(.int-row .ui-input) { flex: 1; min-height: 34px; min-width: 0; }
-  .integration :global(.int-row .btn-primary) { flex: 0 0 auto; }
-  .integration :global(.int-help) { color: var(--ink-mute); font-size: 11.5px; line-height: 1.5; margin: 8px 0 0; }
-  .integration :global(.int-form .int-help.first) { margin: 0 0 10px; }
-  .integration :global(.int-enter) { animation: int-enter var(--ui-duration-base) var(--ui-ease-out) both; }
+  .integration :global(.int-form) { padding-top: 14px; }
+  .integration :global(.int-form label) { color: var(--ink-strong); display: block; font-size: 13px; font-weight: 500; margin: 0 0 6px; }
+  .integration :global(.int-row) { align-items: stretch; display: flex; flex-wrap: wrap; gap: 8px; }
+  .integration :global(.int-row .ui-input) { flex: 1 1 200px; min-width: 0; }
+  .integration :global(.int-help) { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; margin: 8px 0 0; max-width: 62ch; text-wrap: pretty; }
+  .integration :global(.int-error) { color: var(--danger); font-size: var(--fs-small); line-height: 1.5; margin: 8px 0 0; overflow-wrap: anywhere; }
+  .integration :global(.int-facts) { display: grid; font-size: var(--fs-small); gap: 4px 16px; grid-template-columns: max-content minmax(0, 1fr); line-height: 1.5; margin: 4px 0 2px; }
+  .integration :global(.int-facts dt) { color: var(--ink-mute); }
+  .integration :global(.int-facts dd) { color: var(--ink-soft); margin: 0; overflow-wrap: anywhere; }
 
-  @keyframes int-spin { to { transform: rotate(360deg); } }
-  @keyframes int-enter { from { opacity: 0; transform: translate3d(0, 5px, 0); } to { opacity: 1; transform: none; } }
-  @media (prefers-reduced-motion: reduce) {
-    .integration :global(.int-spinner) { animation-duration: 2.4s; }
-    .integration :global(.int-enter) { animation: none; }
-    .integration :global(.int-link svg) { transition: none; }
-  }
   @container settings-panel (max-width: 440px) {
-    .integration-content { margin-left: 0; }
-    .integration :global(.int-row) { flex-direction: column; }
-    .integration :global(.int-row .btn-primary) { min-height: 36px; }
+    .head:has(.menu) { grid-template-areas: 'mark main menu' '. action action'; grid-template-columns: 40px minmax(0, 1fr) auto; }
+    .head:has(.menu) .action { min-height: 0; padding-top: 8px; }
+    .menu :global(.icon-btn) { height: 44px; width: 44px; }
+    .menu { margin-right: -10px; }
+    .body:has(:global(.int-form)) { margin-left: 0; }
+    .details :global(.disclosure-trigger) { min-height: 44px; }
+    .integration :global(.int-facts) { gap: 0; grid-template-columns: minmax(0, 1fr); }
+    .integration :global(.int-facts dd) { margin-bottom: 6px; }
   }
 </style>

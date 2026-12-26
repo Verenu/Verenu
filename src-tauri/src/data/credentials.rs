@@ -817,7 +817,9 @@ pub fn has(provider: &str) -> bool {
     match linux_secret_service(async move {
         use secret_service::{EncryptionType, SecretService};
 
-        let service = SecretService::connect(EncryptionType::Dh)
+        // Looking an item up never transfers its secret, so skip the key exchange.
+        // It costs tens of milliseconds, and settings pages check every provider.
+        let service = SecretService::connect(EncryptionType::Plain)
             .await
             .map_err(|err| err.to_string())?;
         let items = service

@@ -429,10 +429,12 @@ impl LocalLlmManager {
         prompt: &str,
         max_tokens: u32,
     ) -> anyhow::Result<String> {
-        self.cleanup_with_prompt_and_alternate(app, model_id, raw_text, prompt, None, max_tokens)
+        self.cleanup_with_prompt_and_alternate(app, model_id, raw_text, prompt, None, max_tokens, || {})
             .await
     }
 
+    /// `on_ready` runs once the model is in memory, before it starts on the text.
+    #[allow(clippy::too_many_arguments)]
     pub async fn cleanup_with_prompt_and_alternate(
         &self,
         app: &AppHandle,
@@ -441,6 +443,7 @@ impl LocalLlmManager {
         prompt: &str,
         alternate_text: Option<&str>,
         max_tokens: u32,
+        on_ready: impl FnOnce(),
     ) -> anyhow::Result<String> {
         let _use_guard = self.preload_gate.read().await;
         let start_gate = self
@@ -452,6 +455,7 @@ impl LocalLlmManager {
         let _busy = ActiveRequestGuard(&self.active_requests);
 
         self.ensure_loaded(app, model_id).await?;
+        on_ready();
         self.touch_activity();
         let endpoint = self
             .server

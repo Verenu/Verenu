@@ -458,7 +458,7 @@ pub(super) async fn finalize_pipeline_completion(
     } else if let Some(message) = clipboard_warning {
         super::show_clipboard_warning_pill(app, message);
     } else {
-        hide_pill(app);
+        super::show_done_pill(app);
     }
 
     if ctx.clipboard_plan.is_none()

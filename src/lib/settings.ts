@@ -2,6 +2,7 @@ import { invoke } from './tauri';
 import { classifyIpcError } from './errors';
 import type { TranscriptionLanguageCode } from './transcriptionLanguages';
 import type { CustomTheme, SavedTheme } from './customTheme';
+import type { PillEdge } from './pill/edge';
 
 export const SETTINGS_SAVE_ERROR_EVENT = 'verenu:setting-save-error';
 
@@ -149,6 +150,7 @@ export type SettingsValueMap = {
   custom_theme: CustomTheme | null;
   custom_themes: SavedTheme[] | null;
   interface_font: InterfaceFont;
+  pill_edge: PillEdge;
   android_pill_position: AndroidPillPosition;
   android_pill_dock_position: AndroidPillScreenPosition;
   android_pill_cover_keyboard_mic: boolean;

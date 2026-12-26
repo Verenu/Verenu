@@ -49,27 +49,8 @@ pub mod windows_titlebar {
 
     #[cfg(target_os = "linux")]
     #[tauri::command]
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_native_titlebar_theme(
-        window: tauri::WebviewWindow,
-        dark: bool,
-        surface: Option<String>,
-        text: Option<String>,
-        border: Option<String>,
-        hover: Option<String>,
-        sidebar_surface: Option<String>,
-        sidebar_width: Option<String>,
-    ) {
-        super::linux_titlebar::apply_theme(
-            &window,
-            dark,
-            surface,
-            text,
-            border,
-            hover,
-            sidebar_surface,
-            sidebar_width,
-        );
+    pub fn set_native_titlebar_theme(window: tauri::WebviewWindow, dark: bool) {
+        super::linux_titlebar::apply_theme(&window, dark);
     }
 
     #[cfg(not(target_os = "linux"))]

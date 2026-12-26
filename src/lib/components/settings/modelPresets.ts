@@ -74,6 +74,8 @@ export type PresetOptions = {
   cache?: ModelCatalogCache;
   performance?: ModelPerformance[];
   customProviders?: CustomProvider[];
+  /** Put this service first wherever it can do the job. The other connected services become backups. */
+  preferProvider?: ProviderId;
 };
 
 export function modelLabel(id: string): string {
@@ -153,7 +155,7 @@ export async function getHardware(): Promise<Hardware> {
 const OS_HEADROOM_MB = 3000;
 const RAM_FACTOR = 1.3;
 
-function ramNeededMb(sizesMb: number[]): number {
+export function ramNeededMb(sizesMb: number[]): number {
   const total = sizesMb.reduce((sum, size) => sum + size, 0);
   return Math.round(total * RAM_FACTOR) + OS_HEADROOM_MB;
 }
@@ -359,7 +361,9 @@ function cloudCandidates(status: KeyStatus, task: TaskType, tier: 'standard' | '
   const custom = (options.customProviders ?? []).filter(provider => !provider.requires_key || status[provider.id])
     .filter(provider => task === 'transcription' ? provider.supports_transcription : provider.supports_cleanup)
     .flatMap(provider => (task === 'transcription' ? provider.transcription_models : provider.cleanup_models).map(id => modelId(provider.id, id)));
-  return [...measuredOrder(ids, task, options), ...custom];
+  const all = [...measuredOrder(ids, task, options), ...custom];
+  const preferred = (id: string) => splitModelId(id)?.provider === options.preferProvider;
+  return options.preferProvider ? [...all.filter(preferred), ...all.filter(id => !preferred(id))] : all;
 }
 
 export function installedLocalFallbacks(task: TaskType, options: PresetOptions): string[] {

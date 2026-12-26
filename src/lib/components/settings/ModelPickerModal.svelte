@@ -111,9 +111,8 @@
     requestAnimationFrame(() => {
       // Android: do not raise the keyboard on open; it resizes the whole page
       // while the dialog is still animating in.
-      if (!isAndroid && modalEl?.isConnected) {
-        modalEl.querySelector<HTMLElement>('.picker-search')?.focus();
-      }
+      // The portal moves the card after it was focused, so focus it again.
+      if (modalEl?.isConnected) (isAndroid ? modalEl : modalEl.querySelector<HTMLElement>('.picker-search'))?.focus({ preventScroll: true });
     });
     return () => window.removeEventListener('resize', updatePanelLeft);
   });
@@ -554,7 +553,6 @@
     inset: 0;
     border: none;
     background: var(--overlay);
-    backdrop-filter: blur(2px);
   }
 
   .picker-card {
@@ -687,7 +685,7 @@
   .row-main:focus-visible,
   .row-tool:focus-visible,
   .list-more:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
     border-radius: 6px;
   }
@@ -857,7 +855,7 @@
   }
 
   .picker-close:hover { background: var(--control-hover); color: var(--ink); }
-  .picker-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .picker-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   .catalog-note {
     flex-shrink: 0;
@@ -903,15 +901,6 @@
   .list-note { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
   .list-empty { padding-top: 56px; text-align: center; font-size: 13px; }
   .list-error { color: var(--danger); }
-
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
 
   @media (max-height: 520px) {
     .picker-card { height: calc(100vh - 16px); }

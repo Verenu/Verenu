@@ -18,19 +18,11 @@
   --page-pad-y: 32px;
 }
 
-.app[data-android='true'] .page-h {
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.08;
-  margin-bottom: 6px;
-}
-
-.app[data-android='true'] .page-sub {
-  font-size: 14.5px;
-  line-height: 1.45;
-  color: var(--ink-mute);
-  margin-bottom: 20px;
+.app[data-android='true'] :is(.page-h, .ui-page-title) {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
 }
 
 .app[data-android='true'][data-width-class='medium'] .content-inner {
@@ -114,14 +106,6 @@
   line-height: 1.5;
 }
 
-.app[data-android='true'] .settings-subhead {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-mute);
-}
-
 .app[data-android='true'] .settings-body .setting-row {
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
@@ -134,14 +118,14 @@
   margin-left: 0;
 }
 
-.app[data-android='true'] .settings-body .setting-row:has(> .toggle:last-child) {
+.app[data-android='true'] .settings-body .setting-row:has(> .toggle) {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 16px;
+  gap: 0 16px;
   padding: 14px 16px;
 }
 
-.app[data-android='true'] .settings-body .setting-row:has(> .toggle:last-child) > .toggle {
+.app[data-android='true'] .settings-body .setting-row:has(> .toggle) > .toggle {
   justify-self: end;
 }
 
@@ -186,7 +170,7 @@
   z-index: 85;
 }
 
-:root:has(.app[data-android='true']) :is(.field-menu-fixed, .modal-app-matches) {
+:root:has(.app[data-android='true']) .field-menu-fixed {
   z-index: 88;
 }
 
@@ -318,7 +302,7 @@
 .m-bar-title {
   margin: 0;
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--ink);
 }
@@ -335,15 +319,16 @@
 
 .m-list-title {
   margin: 0;
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.08;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
   color: var(--ink);
 }
 
 .m-list-group {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   flex-shrink: 0;
   background: var(--bg-elev);
@@ -467,24 +452,6 @@
   flex: 0 1 120px;
 }
 
-.app[data-android='true'] .hero-photo {
-  border-radius: 20px;
-  height: auto;
-}
-
-.app[data-android='true'] .hero-photo-content {
-  padding: 22px 22px 24px;
-}
-
-.app[data-android='true'] .hero-photo-title {
-  font-size: 22px;
-  font-weight: 600;
-}
-
-.app[data-android='true'] .hero-photo-sub {
-  font-size: 14px;
-}
-
 .app[data-android='true'] input[type='range'] {
   height: 32px;
   min-height: 32px;
@@ -597,71 +564,6 @@
   max-width: none;
 }
 
-.app[data-android='true'] .context-header {
-  display: flex;
-  flex-flow: row wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.app[data-android='true'] .context-header > div {
-  display: contents;
-}
-
-.app[data-android='true'] .context-header :is(h2, p) {
-  flex: 0 0 100%;
-}
-
-.app[data-android='true'] .context-header p {
-  margin-bottom: 6px;
-}
-
-.app[data-android='true'] .context-edit-btn {
-  margin-top: 0;
-}
-
-:root:has(.app[data-android='true']) .context-modal .field-row {
-  margin-top: 16px;
-  gap: 12px;
-}
-
-:root:has(.app[data-android='true']) .context-modal .field-col {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-:root:has(.app[data-android='true']) .context-modal .field-col .field-label {
-  display: block;
-  margin: 0 0 6px 2px;
-}
-
-.app[data-android='true'] .context-delete-btn {
-  width: 100%;
-  margin-top: 20px;
-}
-
-:root:has(.app[data-android='true']) .app-picker {
-  position: fixed;
-  z-index: 88;
-  top: auto;
-  right: 12px;
-  bottom: 12px;
-  left: 12px;
-  width: auto;
-  max-height: min(65dvh, 520px);
-  margin: 0;
-  padding: 10px;
-  border-radius: 16px;
-}
-
-:root:has(.app[data-android='true']) .app-picker-list {
-  flex: 1 1 auto;
-  max-height: none;
-  overscroll-behavior: contain;
-}
-
 :root:has(.app[data-android='true']) .modal-card.context-modal {
   inset: 0;
   width: 100%;
@@ -694,7 +596,7 @@
 
 :root:has(.app[data-android='true']) .context-modal .ui-modal-title {
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -801,7 +703,7 @@
 
 :root:has(.app[data-android='true']) .picker-title h3 {
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }
 
@@ -847,6 +749,17 @@
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+:root:has(.app[data-android='true']) .picker-card .picker-tabs {
+  align-items: center;
+  height: auto;
+  padding-left: 0;
+}
+
+/* The pills carry the active state here, so the sliding underline is not needed. */
+:root:has(.app[data-android='true']) .picker-card .rail-ink {
+  display: none;
+}
+
 :root:has(.app[data-android='true']) .picker-rail {
   flex-direction: row;
   align-items: center;
@@ -855,7 +768,7 @@
   overflow-x: auto;
   overflow-y: hidden;
   border-right: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 0;
   scrollbar-width: none;
 }
 
@@ -1052,7 +965,7 @@
 
 :root:has(.app[data-android='true']) .prompt-head-provider {
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }
 
@@ -1082,21 +995,4 @@
 :root:has(.app[data-android='true']) .prompt-textarea {
   font-size: 13px;
   line-height: 1.55;
-}
-
-:root:has(.app[data-android='true'][data-width-class='compact']) .setup-actionbar {
-  gap: 12px;
-  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-}
-
-:root:has(.app[data-android='true'][data-width-class='compact']) .setup-actionbar .actionbar-right {
-  flex: 1 1 auto;
-  justify-content: flex-end;
-}
-
-:root:has(.app[data-android='true'][data-width-class='compact']) .setup-actionbar .actionbar-right .btn-primary {
-  flex: 1 1 auto;
-  min-height: 52px;
-  font-size: 16px;
-  border-radius: 14px;
 }

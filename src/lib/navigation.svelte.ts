@@ -1,5 +1,18 @@
 import { untrack } from 'svelte';
-import type { LazyComponent } from './lazyComponent.svelte';
+import { lazyComponent, type LazyComponent } from './lazyComponent.svelte';
+
+export const pages = {
+  insights: lazyComponent(() => import('./views/Insights.svelte')),
+  contexts: lazyComponent(() => import('./views/Contexts.svelte')),
+  dictionary: lazyComponent(() => import('./views/Dictionary.svelte')),
+  snippets: lazyComponent(() => import('./views/Snippets.svelte')),
+  style: lazyComponent(() => import('./views/Style.svelte')),
+};
+
+/** Load a page's code while the pointer is still on its way to the click. */
+export function preloadPage(page: string): void {
+  if (page in pages) void pages[page as keyof typeof pages].load();
+}
 
 /** Keep the current view until the latest requested module can render. */
 export function navigation<T extends string>(

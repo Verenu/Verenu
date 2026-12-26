@@ -111,6 +111,18 @@ const DEV_LOCAL_STT_STATE_KEY = 'verenu:dev-local-stt-state';
 const DEV_LOCAL_LLM_MODELS_KEY = 'verenu:dev-local-llm-models';
 const DEV_LOCAL_LLM_STATE_KEY = 'verenu:dev-local-llm-state';
 const DEV_LOCAL_LLM_RUNTIME_KEY = 'verenu:dev-local-llm-runtime';
+/** Optional synthetic history for the browser preview. Set this localStorage key to an array of rows, newest first. */
+const DEV_HISTORY_KEY = 'verenu:dev-history';
+type DevHistoryEntry = { id: number; clean_text: string; words: number; created_at: string; app_name?: string | null };
+
+function devHistoryPage(args?: CommandArgs): DevHistoryEntry[] {
+  const search = String(args?.search ?? '').toLowerCase();
+  const appName = args?.appName ? String(args.appName) : null;
+  const beforeId = args?.beforeId === undefined || args?.beforeId === null ? Infinity : Number(args.beforeId);
+  return readDevList<DevHistoryEntry>(DEV_HISTORY_KEY)
+    .filter((row) => row.id < beforeId && (!appName || row.app_name === appName) && row.clean_text.toLowerCase().includes(search))
+    .slice(0, Number(args?.limit ?? 100));
+}
 let devEventId = 0;
 let devSyncPairing: {
   kind: 'incoming' | 'outgoing';
@@ -194,6 +206,7 @@ const defaultSettings: Record<string, unknown> = {
   cleanup_prompt_overrides: {},
   local_model_memory_policy: 'unload_after_5m',
   hotkey: defaultHotkey,
+  pill_edge: 'bottom',
 };
 
 let devStorageFullSimulation = false;
@@ -696,6 +709,11 @@ function devConsentState(next?: DevConsentStatus) {
   };
 }
 
+/** Opt-in state for screenshots and tests: `verenu:dev-<name>` in localStorage replaces a mock response. */
+function devPreview<T>(name: string): T | null {
+  try { return JSON.parse(localStorage.getItem(`verenu:dev-${name}`) ?? 'null') as T | null; } catch { return null; }
+}
+
 /** Set these localStorage keys to preview access requests, granted apps and browsers. */
 const DEV_PAIRING_KEY = 'verenu-dev-pairing';
 const DEV_ACCESS_KEY = 'verenu-dev-access';
@@ -725,6 +743,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return 'dev-00000000-0000-4000-8000-000000000000' as T;
     case 'frontend_ready':
       return undefined as T;
+    case 'pill_placement_support':
+      return true as T;
     case 'get_setting':
       return getDevSetting(String(args?.key ?? '')) as T;
     case 'get_effective_transcription_model': {
@@ -831,7 +851,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     }
     case 'get_t3_skills':
     case 'pull_t3_skills':
-      return { minimumVersion: '0.1.16', connection: null, skills: [] } as T;
+      return (devPreview('t3') ?? { minimumVersion: '0.1.16', connection: null, skills: [] }) as T;
     case 'connect_t3':
       throw new Error('Connect T3 from the installed desktop app.');
     case 'set_context_t3_skill_mentions': {
@@ -887,6 +907,20 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       rows[index] = { ...rows[index], name, updated_at: devNow() };
       writeDevList(DEV_CONTEXTS_KEY, rows);
       return undefined as T;
+    }
+    case 'save_context_if_unchanged': {
+      const original = args?.original as Record<string, unknown>;
+      const updated = args?.updated as Record<string, unknown>;
+      const rows = readDevContexts();
+      const index = rows.findIndex((row) => row.id === original?.id);
+      if (index === -1) throw new Error(`Context ${original?.id} was not found`);
+      const actual = rows[index] as unknown as Record<string, unknown>;
+      if (Object.keys(original).some((key) => (original[key] ?? null) !== (actual[key] ?? null))) {
+        throw new Error('Context changed since it was read; fetch it again before retrying');
+      }
+      rows[index] = { ...rows[index], ...updated, id: rows[index].id, updated_at: devNow() };
+      writeDevList(DEV_CONTEXTS_KEY, rows);
+      return rows[index] as T;
     }
     case 'update_context_settings': {
       const id = Number(args?.contextId ?? args?.context_id);
@@ -1176,8 +1210,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     }
     case 'get_dictionary':
       return readDevList<DevDictionaryEntry>(DEV_DICTIONARY_KEY) as T;
-    case 'get_recent':
-      return [] as T;
     case 'get_cancelled_capture':
       return null as T;
     case 'android_get_platform_info':
@@ -1185,11 +1217,17 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'android_permission_rationale':
       return [] as T;
     case 'android_read_permissions':
-      return { microphone: 'granted', accessibility_service: 'granted', battery_exemption: 'granted', notifications: 'granted' } as T;
+      return {
+        microphone: 'granted', accessibility_service: 'granted', battery_exemption: 'granted', notifications: 'granted',
+        ...(getDevSetting('__android_permissions') as Record<string, string> | null),
+      } as T;
     case 'android_evaluate_permissions':
       return { functional: true } as T;
-    case 'android_request_permission':
+    case 'android_request_permission': {
+      const saved = getDevSetting('__android_permissions') as Record<string, string> | null;
+      if (saved) writeDevSetting('__android_permissions', { ...saved, [String(args?.permission)]: 'granted' });
       return undefined as T;
+    }
     case 'set_diagnostics_monitoring':
       devDiagnosticsMonitoring = Boolean(args?.enabled);
       return undefined as T;
@@ -1226,6 +1264,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
           dropped_traces: 0, dropped_spans: 0, dropped_resource_samples: 0,
           collector_samples: 0, collector_duration_us_total: 0,
         },
+        ...devPreview<object>('diagnostics'),
       } as T;
     }
     case 'get_dictation_archive_status':
@@ -1248,6 +1287,10 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return (args?.format === 'text'
         ? 'browser-dev://verenu-logs.txt'
         : 'browser-dev://verenu-diagnostics.json') as T;
+    case 'get_recent':
+      return devHistoryPage(args) as T;
+    case 'get_history_apps':
+      return [...new Set(readDevList<DevHistoryEntry>(DEV_HISTORY_KEY).flatMap((row) => row.app_name ? [row.app_name] : []))] as T;
     case 'get_echo_cancellation_problem':
       return null as T;
     case 'get_recent_auto_learn_activity':
@@ -1260,8 +1303,12 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         { name: 'Discord', exe: 'discord.exe', developer: 'Discord Inc.' },
         { name: 'Windows Terminal', exe: 'wt.exe', developer: 'Microsoft Corporation' },
       ] as T;
-    case 'get_stats':
-      return { total_words: 0, avg_wpm: 0, day_streak: 0 } as T;
+    case 'get_stats': {
+      const rows = readDevList<DevHistoryEntry>(DEV_HISTORY_KEY);
+      return (rows.length
+        ? { total_words: rows.reduce((sum, row) => sum + row.words, 0), words_today: rows.slice(0, 3).reduce((sum, row) => sum + row.words, 0), avg_wpm: 142, day_streak: 12 }
+        : { total_words: 0, words_today: 0, avg_wpm: 0, day_streak: 0 }) as T;
+    }
     case 'get_insights': {
       const raw = args?.contextId ?? args?.context_id;
       const id = raw === null || raw === undefined ? null : Number(raw);
@@ -1273,8 +1320,9 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'get_insights_pricing':
       return devInsightsPricing() as T;
     case 'get_github_commits':
+      return devPreview<T>('github') as T;
     case 'get_github_username_suggestion':
-      return null as T;
+      return devPreview<T>('github-suggestion') as T;
     case 'get_memory_mb':
       return 0 as T;
     case 'local_models_supported_on_this_platform': {
@@ -1436,6 +1484,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     }
     case 'download_local_llm_model': {
       const modelId = String(args?.modelId ?? '');
+      // The backend installs its engine along with the first cleanup model.
+      if (!readDevLocalLlmRuntimeState().installed) writeDevLocalLlmRuntimeState({ installed: true, is_downloading: false });
       const state = readDevLocalLlmModelsState();
       const loadState = readDevLocalLlmState();
       writeDevLocalLlmState({
@@ -1691,6 +1741,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return Boolean(getDevSetting('dev_logging_enabled') ?? false) as T;
     case 'get_cleanup_cache_status':
       return { entry_count: 0, payload_bytes: 0, session: { hits: 0, misses: 0, provider_calls: 0, provider_ms: 0 } } as T;
+    case 'get_vocabulary_expiration':
+      return { days: null, paused_for_sync: false, deleted: [], reviews: [] } as T;
     case 'get_auto_learn_status_summary':
       return {
         monitors_started: 0,
@@ -1731,6 +1783,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       if (JSON.stringify(getDevSetting('autostart_enabled') ?? null) !== JSON.stringify(args?.expected)) throw new Error('Settings changed while you were editing. Reload them before saving.');
       writeDevSetting('autostart_enabled', args?.enabled);
       return undefined as T;
+    case 'start_setup_try_recording': return 1 as T;
     case 'set_hotkey_capture':
     case 'set_autostart':
     case 'initialize_autostart':
@@ -1739,8 +1792,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'open_notifications_settings':
     case 'restart_app':
     case 'start_input_recording':
-    case 'start_setup_try_recording':
     case 'stop_setup_try_recording':
+    case 'discard_setup_try_recording':
     case 'retry_transcription':
     case 'resume_cancelled_capture':
     case 'dismiss_cancelled_capture':
@@ -2032,7 +2085,9 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return undefined as T;
     case 'download_logs':
       return 'browser-dev://verenu-logs.txt' as T;
-    case 'sync_get_status':
+    case 'sync_get_status': {
+      const preview = devPreview<T>('sync-status');
+      if (preview) return preview;
       return {
         this_device: { uuid: 'dev-device', name: 'This browser' },
         listener_active: false,
@@ -2041,6 +2096,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         peers: [],
         last_error_hint: 'Sync runs in the desktop app only.',
       } as T;
+    }
     case 'sync_set_device_name':
       return undefined as T;
     case 'sync_cancel_pairing':

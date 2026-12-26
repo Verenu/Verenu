@@ -380,7 +380,6 @@
     position: absolute;
     inset: 0;
     background: var(--overlay);
-    backdrop-filter: blur(2px);
   }
 
   .prompt-modal-card {
@@ -413,7 +412,7 @@
     z-index: 2;
   }
   .prompt-modal-close:hover { color: var(--ink-strong); background: var(--control-hover); }
-  .prompt-modal-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .prompt-modal-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
   .prompt-head {
     flex-shrink: 0;
@@ -442,7 +441,7 @@
 
   .prompt-head-model {
     font-family: var(--sans);
-    font-size: 11px;
+    font-size: var(--fs-caption);
     color: var(--ink-mute);
     white-space: nowrap;
     overflow: hidden;
@@ -463,7 +462,7 @@
     padding: 2px 8px;
     border-radius: 999px;
     font-family: var(--sans);
-    font-size: 10.5px;
+    font-size: var(--fs-caption);
     font-weight: 500;
     letter-spacing: 0.02em;
     border: 1px solid var(--line-strong);
@@ -535,7 +534,7 @@
     white-space: nowrap;
   }
   .prompt-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .prompt-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .prompt-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   .prompt-btn-ghost {
     font-size: 12px;
@@ -552,7 +551,7 @@
   }
   .prompt-btn-ghost:hover:not(:disabled) { background: var(--bg-elev); color: var(--ink); }
   .prompt-btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
-  .prompt-btn-ghost:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .prompt-btn-ghost:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
   .prompt-result {
     flex-shrink: 0;
@@ -597,7 +596,7 @@
 
   .prompt-tag {
     font-family: var(--mono);
-    font-size: 10px;
+    font-size: var(--fs-caption);
     padding: 2px 6px;
     border-radius: 4px;
     background: var(--accent-soft);
@@ -622,7 +621,7 @@
   .prompt-textarea {
     flex: 1;
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: var(--fs-caption);
     line-height: 1.6;
     width: 100%;
     resize: none;

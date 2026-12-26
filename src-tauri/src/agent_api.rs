@@ -859,6 +859,7 @@ pub(crate) const WRITABLE_SETTINGS: &[&str] = &[
     store::CUSTOM_THEME,
     store::CUSTOM_THEMES,
     store::INTERFACE_FONT,
+    store::PILL_EDGE,
     store::ANDROID_PILL_POSITION,
     store::ANDROID_PILL_DOCK_POSITION,
     store::ANDROID_PILL_COVER_KEYBOARD_MIC,

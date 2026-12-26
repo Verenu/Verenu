@@ -20,6 +20,8 @@
 </script>
 
 <script lang="ts">
+  import Icon from './Icon.svelte';
+
   let { domain, size = 16 }: { domain: string; size?: number } = $props();
 
   let dataUri = $state<string | null>(null);
@@ -46,13 +48,13 @@
   />
 {:else}
   <span class="site-icon site-icon-fallback" style="width: {size}px; height: {size}px;" aria-hidden="true">
-    <svg width={Math.round(size * 0.7)} height={Math.round(size * 0.7)} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.2 2.5 3.3 5.5 3.3 9s-1.1 6.5-3.3 9c-2.2-2.5-3.3-5.5-3.3-9S9.8 5.5 12 3Z"/></svg>
+    <Icon name="globe" size={Math.round(size * 0.75)} />
   </span>
 {/if}
 
 <style>
   .site-icon {
-    border-radius: 6px;
+    border-radius: 4px;
     flex: 0 0 auto;
     display: block;
     object-fit: contain;
@@ -60,8 +62,7 @@
   .site-icon-fallback {
     display: grid;
     place-items: center;
-    background: var(--bg-elev);
+    background: var(--paper-2);
     color: var(--ink-mute);
-    border: 1px solid var(--line);
   }
 </style>

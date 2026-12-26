@@ -42,5 +42,5 @@
   .shortcut-conflict, .shortcut-note { margin-top: 10px; }
   .shortcut-conflict p { margin: 8px 0 6px; }
   .shortcut-conflict textarea { display: block; box-sizing: border-box; width: 100%; margin: 0 0 8px; padding: 8px 10px; color: var(--ink-soft); background: transparent; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: 11.5px/1.5 var(--mono); resize: vertical; }
-  .shortcut-conflict textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .shortcut-conflict textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 </style>

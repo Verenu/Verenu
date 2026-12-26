@@ -370,7 +370,7 @@ adb shell settings put secure enabled_accessibility_services \
   com.verenu.app/com.verenu.app.VerenuAccessibilityService
 ```
 
-Enter a provider key under Settings → Providers (it goes straight into the
+Enter a provider key under Settings → Models & providers (it goes straight into the
 Android Keystore). To feed speech to the emulated microphone, start the
 emulator with `-grpc 8554` and stream PCM to the emulator controller's
 `injectAudio` RPC (16 kHz mono S16 works); host-audio passthrough is

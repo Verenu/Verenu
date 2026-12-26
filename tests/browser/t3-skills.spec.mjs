@@ -7,6 +7,7 @@ test('T3 integration shows compatibility and protects native pairing in browser 
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.integrations"]').click();
   const panel = page.getByRole('region', { name: 'T3 Code integration', exact: true });
+  await panel.getByRole('button', { name: 'Set up T3 Code', exact: true }).click();
   await expect(panel.getByRole('button', { name: 'Connect T3 Code', exact: true })).toBeDisabled();
   await expect(panel).toContainText('Use a localhost, private LAN, Tailscale, or HTTPS address.');
   await expect(panel).toContainText(`T3 Code ${status.minimumVersion} or newer`);
@@ -47,17 +48,13 @@ test('Context groups preserve saved T3 skill preferences', async ({ page, sessio
     expect(saved.find(context => context.id === everywhere.id).t3_skill_mentions_disabled).toBe(false);
     expect(saved.find(context => context.id === coding.id).t3_skill_mentions_disabled).toBe(true);
     for (const context of [everywhere, coding]) {
-      await page.setViewportSize({ width: 1320, height: 860 });
       await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-      await page.getByRole('button', { name: `More actions for ${context.name}`, exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
-      await page.setViewportSize(viewport);
-      await page.locator('.advanced-trigger').click();
+      const more = page.locator('.context-content:not([inert])').getByRole('button', { name: 'More options', exact: true });
+      if (await more.getAttribute('aria-expanded') === 'false') await more.click();
       const toggle = page.getByRole('switch', { name: 'Format spoken skill names in T3 Code', exact: true });
       await expect(toggle).toHaveAttribute('aria-checked', context.id === everywhere.id ? 'true' : 'false');
       await toggle.click();
-      await page.getByRole('button', { name: 'Save changes', exact: true }).click();
-      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(toggle).toHaveAttribute('aria-checked', context.id === everywhere.id ? 'false' : 'true');
       await page.reload();
       expect((await session.invoke('get_contexts')).find(row => row.id === context.id).t3_skill_mentions_disabled).toBe(context.id === everywhere.id);
     }

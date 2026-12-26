@@ -187,8 +187,6 @@
       })).catch((error) => {
         if (event === 'verenu:error') console.error('Failed to listen for errors in accessibility dump:', error);
       });
-    void watch('pill-state', (payload) => pushDumpEvent('pill-state', String(payload)));
-    void watch('pill-stage', (payload) => pushDumpEvent('pill-stage', String(payload)));
     const receiveSnapshot = createPillSnapshotReceiver({
       state: (state) => pushDumpEvent('pill-state', state),
       stage: (stage) => { if (stage !== null) pushDumpEvent('pill-stage', stage); },

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import SetupShell from '../setup/SetupShell.svelte';
+  import LegalShell from './LegalShell.svelte';
   import Callout from '../components/Callout.svelte';
   import LegalLinks from './LegalLinks.svelte';
   import { acceptConsent, consentStore, skipConsent } from './consentStore.svelte';
@@ -12,17 +12,17 @@
   const versions = $derived(currentVersions());
 </script>
 
-<SetupShell step={0} totalSteps={0} onDotClick={() => {}}>
+<LegalShell>
   {#snippet left()}
-    <button class="btn-skip ui-focus-ring" onclick={skipConsent} disabled={consentStore.busy}>Skip for now</button>
+    <button class="btn-quiet" onclick={skipConsent} disabled={consentStore.busy}>Skip for now</button>
   {/snippet}
   {#snippet right()}
-    <button class="btn-primary btn-lg ui-focus-ring" onclick={acceptConsent} disabled={consentStore.busy}>
+    <button class="btn-primary" onclick={acceptConsent} disabled={consentStore.busy}>
       {consentStore.busy ? 'Saving…' : 'Accept and continue'}
     </button>
   {/snippet}
 
-  <div class="step legal-step" data-testid="legal-consent-screen" data-mode={mode}>
+  <div class="legal-step" data-testid="legal-consent-screen" data-mode={mode}>
     <div class="legal-intro">
       <h2 class="legal-title" tabindex="-1">
         {update ? 'Our terms and privacy policy changed' : 'Before you start'}
@@ -56,7 +56,7 @@
       <Callout severity="error" compact>Could not save your choice. {consentStore.error}</Callout>
     {/if}
   </div>
-</SetupShell>
+</LegalShell>
 
 <style>
   .legal-step { max-width: 620px; display: flex; flex-direction: column; gap: 18px; }

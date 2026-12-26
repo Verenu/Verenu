@@ -1,24 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { virtualWindowUnchanged } from './virtualWindow';
+import { indexAt, offsets, viewFor } from './virtualWindow';
 
-describe('virtualWindowUnchanged', () => {
-  const rows = [{ key: 'row-30' }, { key: 'row-29' }];
+describe('virtual history window', () => {
+  const tops = offsets(1000, (index) => (index % 10 === 0 ? 100 : 40));
 
-  it('reuses the slice when nothing changed', () => {
-    const state = { start: 0, end: 2, items: rows, totalHeight: 148 };
-    expect(virtualWindowUnchanged(state, { ...state })).toBe(true);
+  it('finds the item under a scroll position and clamps outside the list', () => {
+    expect(indexAt(tops, -50)).toBe(0);
+    expect(indexAt(tops, 99)).toBe(0);
+    expect(indexAt(tops, 100)).toBe(1);
+    expect(indexAt(tops, 1e9)).toBe(999);
   });
 
-  it('refreshes when a row is deleted but the index range stays the same', () => {
-    const prev = { start: 0, end: 2, items: rows, totalHeight: 148 };
-    const afterDelete = rows.filter((row) => row.key !== 'row-30');
-    const next = { start: 0, end: 2, items: afterDelete, totalHeight: 74 };
-    expect(virtualWindowUnchanged(prev, next)).toBe(false);
-    expect(afterDelete.slice(next.start, next.end).map((r) => r.key)).toEqual(['row-29']);
+  it('draws only the rows near the viewport and keeps the full height', () => {
+    const view = viewFor(tops, 20_000, 800, 200);
+    expect(tops[view.start]).toBeLessThanOrEqual(19_800);
+    expect(tops[view.end]).toBeGreaterThanOrEqual(21_000);
+    expect(view.end - view.start).toBeLessThan(40);
+    expect(view.above + (tops[view.end] - tops[view.start]) + view.below).toBe(tops[1000]);
   });
 
-  it('refreshes when only the measured height changes', () => {
-    const prev = { start: 0, end: 2, items: rows, totalHeight: 148 };
-    expect(virtualWindowUnchanged(prev, { ...prev, totalHeight: 160 })).toBe(false);
+  it('handles empty lists and scrolling past the end after rows were removed', () => {
+    expect(viewFor(offsets(0, () => 40), 500, 800)).toEqual({ start: 0, end: 0, above: 0, below: 0 });
+    const short = offsets(3, () => 40);
+    expect(viewFor(short, 50_000, 800)).toEqual({ start: 2, end: 3, above: 80, below: 0 });
   });
 });

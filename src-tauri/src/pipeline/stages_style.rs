@@ -14,6 +14,28 @@ pub(super) fn resolve_app_mapping(
     })
 }
 
+/// Shows the cleanup this dictation will get. Runs off the start path because it
+/// reads settings and the context from disk.
+pub(super) fn announce_cleanup_in_background(app: &AppHandle, target: WindowTarget, context_id: i64) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Ok(settings) = store::settings_snapshot(&app) else {
+            return;
+        };
+        let mut cfg = store::load_pipeline_config(&settings);
+        let mapping = resolve_app_mapping(Some(&settings), &target.process_name().unwrap_or_default());
+        let db = app.state::<DbHandle>();
+        let context = db::query_context(db.inner(), context_id).ok();
+        let everywhere = db::query_context(db.inner(), db::EVERYWHERE_CONTEXT_ID).ok();
+        apply_app_style_overrides(&mut cfg, mapping.as_ref(), context.as_ref(), everywhere.as_ref());
+        announce_cleanup(&app, &cfg);
+    });
+}
+
+pub(super) fn announce_cleanup(app: &AppHandle, cfg: &store::PipelineConfig) {
+    super::emit_pill_cleanup(app, if cfg.cleanup_enabled { &cfg.cleanup_intensity } else { "none" });
+}
+
 pub(super) fn apply_app_style_overrides(
     cfg: &mut store::PipelineConfig,
     mapping: Option<&AppMapping>,

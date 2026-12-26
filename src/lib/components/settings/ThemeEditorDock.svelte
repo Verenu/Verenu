@@ -22,7 +22,7 @@
   .theme-dock {
     background: var(--bg-elev);
     border: 1px solid var(--line-strong);
-    border-radius: var(--r-md);
+    border-radius: var(--r-lg);
     bottom: 16px;
     box-shadow: var(--shadow-popover);
     max-height: calc(100dvh - 32px);

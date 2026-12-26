@@ -9,7 +9,12 @@
   import Toggle from '../Toggle.svelte';
   import Callout from '../Callout.svelte';
   import Disclosure from '../Disclosure.svelte';
-  import RollingNumber from '../RollingNumber.svelte';
+  import MicrophonePicker from './MicrophonePicker.svelte';
+  import InfoTip from '../InfoTip.svelte';
+  import Segmented from '../Segmented.svelte';
+  import { otherSoundChoice, otherSoundOptions, otherSoundSettings, type OtherSound } from './otherSound';
+  import SettingSlider from './SettingSlider.svelte';
+  import SettingsFold from './SettingsFold.svelte';
   import LocalDownloadProgress from './LocalDownloadProgress.svelte';
   import { isAndroid, isLinux, isMac, isWindows } from '../../platform';
   import { booleanSettingHandler, loadSettingsSnapshot, saveSetting, saveSettingIfUnchanged } from '../../settings';
@@ -33,6 +38,7 @@
   let reuseCleanupOnly = $state(false);
   let reuseConfirmRemove = $state(false);
   let fadesOpen = $state(false);
+  let moreOpen = $state(false);
   let reuseRemoveError = $state('');
   let realtimeSetupError = $state(false);
 
@@ -100,12 +106,12 @@
   const reuseBusy = $derived(['checking', 'installing', 'removing'].includes(reuseStatus.state));
   const reuseCanRemove = $derived(!!reuseStatus.has_files && !reuseBusy);
   const reuseDesc = $derived(
-    reuseStatus.state === 'ready' ? 'Ready. Enhances audio on your NVIDIA GPU before transcription.'
+    reuseStatus.state === 'ready' ? 'Uses your NVIDIA graphics card for stronger noise removal.'
     : reuseStatus.state === 'installing' ? 'Downloading and setting up the runtime…'
     : reuseStatus.state === 'checking' ? 'Testing the GPU and model…'
     : reuseStatus.state === 'removing' ? 'Deleting runtime files…'
     : reuseStatus.has_files ? 'Setup is incomplete. Turn on to finish, or delete the files.'
-    : 'Experimental GPU enhancement. Turning on downloads several GB and needs 20 GiB of free disk space.'
+    : 'Stronger noise removal on your NVIDIA graphics card. Downloads several GB and needs 20 GiB free.'
   );
   const reuseProgressLabel = $derived(
     reuseStatus.state === 'removing' ? 'Deleting' : reuseStatus.state === 'checking' ? 'Testing' : 'Setting up'
@@ -175,14 +181,15 @@
   let echoProblem = $state<string | null>(null);
   const listeners = createListenerScope();
   let duckTarget = $state(100);
-  let savedDuckTarget = 100;
+  let savedDuckTarget = $state(100);
+  let lastLowered = 25;
   let duckFadeDown = $state(250);
   let duckFadeUp = $state(150);
   let duckUpSmooth = $state(true);
   let muteAudio = $state(false);
   let exclusiveMic = $state(false);
   let pauseMediaDuringDictation = $state(false);
-  let micMuteButtonDictation = $state(false);
+  let microphone = $state('');
   let soundEffectsVolume = $state(100);
   let micGain = $state(defaultMicGain(isAndroid));
   let micGainSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -193,12 +200,19 @@
   let audioSettingsRetrying = $state(false);
   let micGainSaving: Promise<void> | null = null;
   let micGainError = $state(false);
+  let micMuteButton = $state(false);
+  let micMuteButtonError = $state(false);
   const gainAdvice = $derived(micGainAdvice(micGain, noiseReduction));
+
+  // A folded row must not hide something that needs attention.
+  $effect(() => {
+    if ((echoCancellation && echoProblem) || (reuseEnabled && reuseStatus.state === 'error') || realtimeSetupError) moreOpen = true;
+  });
 
   async function loadSettings() {
     try {
-      const { noise_reduction: nr, nvidia_reuse_enabled: reuse, nvidia_reuse_realtime_enabled: realtime, echo_cancellation: echo, mute_audio: mute, exclusive_mic: exclusive,
-        pause_media_during_dictation: pauseMedia, mic_mute_button_dictation: micMute,
+      const { noise_reduction: nr, nvidia_reuse_enabled: reuse, nvidia_reuse_realtime_enabled: realtime, echo_cancellation: echo, mic_mute_button_dictation: muteButton, mute_audio: mute, exclusive_mic: exclusive,
+        pause_media_during_dictation: pauseMedia, microphone_device: device,
         play_start_stop_sounds: legacySounds, sound_effects_volume: savedVolume,
         mic_gain: savedGain, duck_audio: duck, duck_target: target,
         duck_fade_down_ms: fadeDown, duck_fade_up_ms: fadeUp,
@@ -207,15 +221,18 @@
       reuseEnabled = reuse ?? false;
       realtimeEnabled = realtime ?? false;
       echoCancellation = echo ?? false;
+      micMuteButton = muteButton ?? false;
       duckTarget = isLinux && !isAndroid && mute ? 0 : duck ? target ?? 25 : 100;
       savedDuckTarget = duckTarget;
+      if (duckTarget > 0 && duckTarget < 100) lastLowered = duckTarget;
       duckFadeDown = fadeDown ?? 250;
       duckFadeUp = fadeUp ?? 150;
       duckUpSmooth = upCurve !== 'linear';
       muteAudio = mute ?? false;
       exclusiveMic = exclusive ?? false;
       pauseMediaDuringDictation = pauseMedia ?? false;
-      micMuteButtonDictation = micMute ?? false;
+      savedSound = null;
+      microphone = device ?? '';
       soundEffectsVolume = savedVolume !== null && savedVolume !== undefined
         ? Math.max(0, Math.min(100, savedVolume))
         : legacySounds === false ? 0 : 100;
@@ -244,20 +261,18 @@
   let echoCancellationError = $state(false);
   let duckUpCurveError = $state(false);
   let duckSettingError = $state(false);
-  let muteAudioError = $state(false);
   let exclusiveMicError = $state(false);
-  let pauseMediaError = $state(false);
-  let micMuteButtonDictationError = $state(false);
 
   const handleNoiseReduction = booleanSettingHandler('noise_reduction', value => noiseReduction = value, () => noiseReductionError = true);
   const handleEchoCancellation = booleanSettingHandler('echo_cancellation', value => echoCancellation = value, () => echoCancellationError = true);
+  const handleMicMuteButton = booleanSettingHandler('mic_mute_button_dictation', value => micMuteButton = value, () => micMuteButtonError = true);
   async function loadEchoProblem() {
     try { echoProblem = await invoke<string | null>('get_echo_cancellation_problem'); }
     catch (err) { console.error('AudioSection: get_echo_cancellation_problem failed:', err); }
   }
-  async function saveDuckSetting(key: 'duck_target' | 'duck_fade_down_ms' | 'duck_fade_up_ms', value: number) {
-    try { await saveSetting(key, value); if (key === 'duck_target') { muteAudio = false; savedDuckTarget = value; } duckSettingError = false; }
-    catch (err) { if (key === 'duck_target') duckTarget = savedDuckTarget; duckSettingError = true; console.error(`Saving ${key} failed:`, err); }
+  async function saveFade(key: 'duck_fade_down_ms' | 'duck_fade_up_ms', value: number) {
+    try { await saveSetting(key, value); duckSettingError = false; }
+    catch (err) { duckSettingError = true; console.error(`Saving ${key} failed:`, err); }
   }
   async function setDuckCurve(smooth: boolean) {
     try {
@@ -268,10 +283,70 @@
       console.error('Saving fade curve failed:', err);
     }
   }
-  const handleMuteAudio = booleanSettingHandler('mute_audio', value => muteAudio = value, () => muteAudioError = true);
   const handleExclusiveMic = booleanSettingHandler('exclusive_mic', value => exclusiveMic = value, () => exclusiveMicError = true);
-  const handlePauseMedia = booleanSettingHandler('pause_media_during_dictation', value => pauseMediaDuringDictation = value, () => pauseMediaError = true);
-  const handleMicMuteButtonDictation = booleanSettingHandler('mic_mute_button_dictation', value => micMuteButtonDictation = value, () => micMuteButtonDictationError = true);
+
+  async function saveMicrophone(device: string) {
+    const previous = microphone;
+    microphone = device;
+    try {
+      await saveSetting('microphone_device', device || null);
+    } catch (err) {
+      microphone = previous;
+      console.error('save microphone_device failed:', err);
+    }
+  }
+
+  const isLinuxDesktop = isLinux && !isAndroid;
+  const soundSupport = { canLower: isLinuxDesktop, canPause: isWindows || isLinuxDesktop };
+  // Linux stores muting as volume 0. Everywhere else it is its own switch.
+  const soundVolume = $derived(isLinuxDesktop ? savedDuckTarget : muteAudio ? 0 : 100);
+  const soundChoice = $derived(otherSoundChoice({ volume: soundVolume, pauses: pauseMediaDuringDictation }, soundSupport));
+
+  const pauseHelp = `Any app that answers ${isWindows ? 'the Windows media controls' : 'Linux media controls (MPRIS)'}, such as most browsers and music players.`;
+
+  /** What is really saved. Clicks can come faster than saving, so writes take turns and each one saves the newest choice. */
+  let savedSound: { volume: number; pauses: boolean } | null = null;
+  let soundSaves = Promise.resolve();
+  let soundVersion = 0;
+
+  function chooseOtherSound(choice: OtherSound) {
+    const next = otherSoundSettings(choice, { volume: soundVolume, pauses: pauseMediaDuringDictation }, lastLowered);
+    setOtherSound({ volume: next.volume, pauses: soundSupport.canPause ? next.pauses : pauseMediaDuringDictation });
+  }
+
+  function showOtherSound({ volume, pauses }: { volume: number; pauses: boolean }) {
+    muteAudio = volume === 0;
+    if (isLinuxDesktop) savedDuckTarget = duckTarget = volume;
+    if (volume > 0 && volume < 100) lastLowered = volume;
+    pauseMediaDuringDictation = pauses;
+  }
+
+  function setOtherSound(next: { volume: number; pauses: boolean }) {
+    savedSound ??= { volume: soundVolume, pauses: pauseMediaDuringDictation };
+    duckSettingError = false;
+    showOtherSound(next);
+    const version = ++soundVersion;
+    soundSaves = soundSaves.then(async () => {
+      const wanted = { volume: soundVolume, pauses: pauseMediaDuringDictation };
+      try {
+        if (wanted.volume !== savedSound!.volume) {
+          if (isLinuxDesktop) await saveSetting('duck_target', wanted.volume);
+          else await saveSetting('mute_audio', wanted.volume === 0);
+          savedSound!.volume = wanted.volume;
+        }
+        if (wanted.pauses !== savedSound!.pauses) {
+          await saveSetting('pause_media_during_dictation', wanted.pauses);
+          savedSound!.pauses = wanted.pauses;
+        }
+      } catch (err) {
+        console.error('Saving the sound choice failed:', err);
+        // A newer choice is waiting its turn and is what gets saved next.
+        if (version !== soundVersion) return;
+        showOtherSound(savedSound!);
+        duckSettingError = true;
+      }
+    });
+  }
 
   async function saveSoundEffectsVolume() {
     try {
@@ -335,66 +410,92 @@
   void refreshReuseStatus();
 </script>
 
-<h2 class="settings-h">
-  Audio
-  {#if import.meta.env.DEV}
-    <span class="legacy-label" aria-hidden="true">Microphone</span>
-  {/if}
-</h2>
-{#if (!micGainLoaded && !audioSettingsLoadError) || audioSettingsRetrying}<span class="sr-only" role="status">Loading Audio settings…</span>{/if}
-{#if audioSettingsLoadError}<div class="row-callout"><Callout severity="error" compact action={{ label: 'Retry', onclick: retryAudioSettings, disabled: audioSettingsRetrying }}>Could not load Audio settings. Retry to use these controls.</Callout></div>{/if}
+<h2 class="settings-h">Microphone &amp; sound</h2>
+{#if (!micGainLoaded && !audioSettingsLoadError) || audioSettingsRetrying}<span class="sr-only" role="status">Loading sound settings…</span>{/if}
+{#if audioSettingsLoadError}<div class="load-callout"><Callout severity="error" compact action={{ label: 'Retry', onclick: retryAudioSettings, disabled: audioSettingsRetrying }}>Could not load sound settings. Retry to use these controls.</Callout></div>{/if}
 <div class="audio-settings-fields" inert={!micGainLoaded || audioSettingsRetrying} aria-busy={(!micGainLoaded && !audioSettingsLoadError) || audioSettingsRetrying} data-audio-settings>
 
-<h3 class="settings-subhead first">Microphone</h3>
-<div class="setting-row gain-row" data-setting-target="audio-gain">
-  <div class="gain-header">
-    <div>
-      <div class="label">Microphone gain</div>
-      <div class="desc">Speech level adjusts automatically. Raise this only if speech is too quiet or not detected.</div>
-    </div>
-    <span class="gain-value"><RollingNumber value={micGain} decimals={1} suffix="×" /></span>
+<MicrophonePicker value={microphone} target="audio-microphone" onselect={saveMicrophone} />
+<div class="setting-row full-row" data-setting-target="audio-gain">
+  <SettingSlider
+    bind:value={micGain}
+    label="Microphone gain"
+    min={1} max={8} step={0.1} decimals={1} suffix="×"
+    disabled={!micGainLoaded}
+    sliderClass="gain-slider"
+    valueClass="gain-value"
+    oninput={scheduleMicGainSave}
+    onchange={saveMicGainOnRelease}
+  >
+    {#if micGainError}<div class="row-callout"><Callout severity="error" compact>Could not save microphone gain. Reload this page before trying again.</Callout></div>{/if}
+    {#if gainAdvice}
+      <div class="row-callout" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+        <Callout severity="warning" compact role="note">{gainAdvice}</Callout>
+      </div>
+    {/if}
+  </SettingSlider>
+</div>
+<div class="setting-row" data-setting-target="audio-noise">
+  <div class="label">Noise reduction</div>
+  <Toggle checked={noiseReduction} onchange={handleNoiseReduction} label="Noise reduction" bind:error={noiseReductionError} />
+</div>
+<h3 class="settings-subhead">Sound while you dictate</h3>
+<div class="setting-row wraps" data-setting-target="audio-system-mute">
+  <div>
+    <div class="label">Music and other sound</div>
   </div>
-  <div class="gain-slider-wrap">
-    <input
-      type="range"
-      class="gain-slider"
-      min="1" max="8" step="0.1"
-      disabled={!micGainLoaded}
-      bind:value={micGain}
-      oninput={scheduleMicGainSave}
-      onchange={saveMicGainOnRelease}
-      style="--pct: {((micGain - 1) / 7 * 100).toFixed(1)}%"
-      aria-label="Microphone gain"
-    />
-    <div class="gain-ticks">
-      <span>1×</span>
-      <span>4×</span>
-      <span>8×</span>
-    </div>
-  </div>
-  {#if micGainError}<div class="row-callout"><Callout severity="error" compact>Could not save microphone gain. Reload Audio settings before trying again.</Callout></div>{/if}
-  {#if gainAdvice}
-    <div class="row-callout" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
-      <Callout severity="warning" compact role="note">{gainAdvice}</Callout>
+  <Segmented value={soundChoice} options={otherSoundOptions(soundSupport)} label="Other sound while dictating" onchange={chooseOtherSound} />
+  {#if duckSettingError}<div class="span-row"><Callout severity="error" compact>Could not save this. Try again.</Callout></div>{/if}
+  {#if soundChoice === 'lower'}
+    <div class="span-row lowered" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+      <SettingSlider bind:value={duckTarget} label="Turn down to" ariaLabel="Volume of audio while dictating" min={1} max={99} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={() => setOtherSound({ volume: duckTarget, pauses: pauseMediaDuringDictation })} />
+      <Disclosure label="Fade timing" id="volume-fades-details" bind:open={fadesOpen}>
+        <div class="fade-rows">
+          <SettingSlider bind:value={duckFadeDown} label="Fade down duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveFade('duck_fade_down_ms', duckFadeDown)} />
+          <SettingSlider bind:value={duckFadeUp} label="Fade up duration" min={0} max={5000} step={50} suffix=" ms" onchange={() => saveFade('duck_fade_up_ms', duckFadeUp)} />
+          <div class="fade-toggle"><div class="label">Smooth fade up</div><Toggle checked={duckUpSmooth} onchange={setDuckCurve} label="Smooth fade up" bind:error={duckUpCurveError} /></div>
+        </div>
+      </Disclosure>
+      <p class="desc">Turning down needs PipeWire's PulseAudio service and pactl.</p>
     </div>
   {/if}
 </div>
-
-{#if isLinux && !isAndroid}
-  <div class="setting-row echo-row" data-setting-target="audio-echo-cancellation">
-    <div class="echo-header">
-      <div><div class="label">Echo cancellation</div><div class="desc">Removes what your speakers are playing from the microphone. Works with any microphone and needs PipeWire. It covers the default output device only. Leave off if your microphone already cancels echo.</div></div>
-      <Toggle checked={echoCancellation} onchange={handleEchoCancellation} label="Echo cancellation" bind:error={echoCancellationError} />
+{#if soundSupport.canPause && (soundChoice === 'lower' || soundChoice === 'mute')}
+  <div class="setting-row" data-setting-target="audio-pause-media">
+    <div>
+      <div class="label">Also pause music and videos <InfoTip text={pauseHelp} label="About Also pause music and videos" /></div>
     </div>
+    <Toggle checked={pauseMediaDuringDictation} onchange={pauses => setOtherSound({ volume: soundVolume, pauses })} label="Also pause music and videos" />
+  </div>
+{/if}
+
+<div class="setting-row full-row" data-setting-target="audio-sounds">
+  <SettingSlider bind:value={soundEffectsVolume} label="Sound effects volume" min={0} max={100} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={saveSoundEffectsVolume} />
+</div>
+
+{#if !isAndroid}
+<SettingsFold id="audio-more" targets={['audio-echo-cancellation', 'audio-exclusive', 'audio-nvidia-reuse', 'audio-mic-mute-button']} bind:open={moreOpen}>
+{#if isLinux && !isAndroid}
+  <div class="setting-row" data-setting-target="audio-echo-cancellation">
+    <div class="label">Echo cancellation <InfoTip text="Removes what your speakers are playing from the microphone. Needs PipeWire and covers the default output device. Leave this off if your microphone already cancels echo." label="About Echo cancellation" /></div>
+    <Toggle checked={echoCancellation} onchange={handleEchoCancellation} label="Echo cancellation" bind:error={echoCancellationError} />
     {#if echoCancellation && echoProblem}
-      <div class="row-callout" transition:slide={{ duration: motionMs(MOTION_MS.base) }}><Callout severity="warning" compact role="note">{echoProblem}</Callout></div>
+      <div class="span-row" transition:slide={{ duration: motionMs(MOTION_MS.base) }}><Callout severity="warning" compact role="note">{echoProblem}</Callout></div>
     {/if}
   </div>
 {/if}
-<div class="setting-row" data-setting-target="audio-noise">
-  <div><div class="label">Noise reduction</div><div class="desc">{reuseEnabled && reuseStatus.state === 'ready' && (!realtimeEnabled || realtimeReady) ? 'Enhance audio before transcription with NVIDIA RE-USE' : 'Suppress background noise before transcription (RNNoise)'}</div></div>
-  <Toggle checked={noiseReduction} onchange={handleNoiseReduction} label="Noise reduction" bind:error={noiseReductionError} />
-</div>
+{#if isMac}
+  <div class="setting-row" data-setting-target="audio-exclusive">
+    <div><div class="label">Exclusive microphone access</div></div>
+    <Toggle checked={exclusiveMic} onchange={handleExclusiveMic} label="Exclusive microphone access" bind:error={exclusiveMicError} />
+  </div>
+{/if}
+{#if isWindows || (isLinux && !isAndroid)}
+  <div class="setting-row" data-setting-target="audio-mic-mute-button">
+    <div class="label">Dictate with the mic's mute button <InfoTip text="Mute, then unmute the selected microphone within about 3 seconds to start or stop hands-free dictation. This works with the system mixer and with USB or headset mute buttons. Your hotkey keeps working." label="About dictating with the mic's mute button" /></div>
+    <Toggle checked={micMuteButton} onchange={handleMicMuteButton} label="Use microphone mute button for dictation" bind:error={micMuteButtonError} />
+  </div>
+{/if}
 
 {#if reuseResolved && ((reuseEligible && reuseStatus.state !== 'unavailable') || reuseCleanupOnly)}
   <div class="reuse" data-setting-target="audio-nvidia-reuse" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
@@ -403,7 +504,7 @@
         <div><div class="label">Downloaded NVIDIA RE-USE files</div><div class="desc">A compatible NVIDIA GPU is unavailable. You can delete the downloaded files.</div></div>
       {:else}
         <div>
-          <div class="label">NVIDIA RE-USE <span class="reuse-tag">Experimental</span></div>
+          <div class="label">NVIDIA noise removal (RE-USE) <span class="reuse-tag">Experimental</span></div>
           <div class="desc">{reuseDesc}</div>
         </div>
         <Toggle checked={reuseEnabled} onchange={changeReuse} label="Use NVIDIA RE-USE" disabled={reuseBusy} bind:error={reuseError} />
@@ -419,7 +520,7 @@
       <div class="setting-row">
         <div>
           <div class="label">Real-time RE-USE <span class="reuse-tag">Research</span></div>
-          <div class="desc">Process audio during recording. NVIDIA permits this model for noncommercial research and development only. Uses the local model memory policy.</div>
+          <div class="desc">Cleans audio while you record. NVIDIA allows noncommercial research use only.</div>
         </div>
         <Toggle checked={realtimeEnabled} onchange={changeRealtime} label="Use real-time RE-USE for research" disabled={reuseBusy} bind:error={realtimeError} />
       </div>
@@ -450,233 +551,20 @@
     {/if}
   </div>
 {/if}
-
-{#if isWindows || (isLinux && !isAndroid)}
-  <div class="setting-row" data-setting-target="audio-mic-mute-button">
-    <div>
-      <div class="label">Use microphone mute button for dictation</div>
-      <div class="desc">Mute, then unmute the selected microphone within about 3 seconds to toggle hands-free dictation. Works with mixer mute and USB or headset mute buttons. Your hotkey keeps working.</div>
-    </div>
-    <Toggle
-      checked={micMuteButtonDictation}
-      onchange={handleMicMuteButtonDictation}
-      label="Use microphone mute button for dictation"
-      bind:error={micMuteButtonDictationError}
-    />
-  </div>
+</SettingsFold>
 {/if}
-
-<h3 class="settings-subhead">While you dictate</h3>
-{#if !isLinux || isAndroid}
-<div class="setting-row" data-setting-target="audio-system-mute">
-  <div><div class="label">{isMac ? 'Mute system audio' : isAndroid ? 'Mute device audio' : 'Mute PC audio'}</div><div class="desc">{isMac ? 'Mutes system volume while dictating to prevent audio interference' : isAndroid ? 'Mutes device audio while dictating to prevent audio interference' : isWindows ? 'Mutes Windows volume while dictating to prevent audio interference' : 'Mutes the default output while dictating to prevent audio interference'}</div></div>
-  <Toggle checked={muteAudio} onchange={handleMuteAudio} label={isMac ? 'Mute system audio' : isAndroid ? 'Mute device audio' : 'Mute PC audio'} bind:error={muteAudioError} />
-</div>
-{/if}
-{#if isLinux && !isAndroid}
-  <div class="setting-row sound-volume-row" data-setting-target="audio-system-mute">
-    <div class="sound-volume-header"><div><div class="label">Volume of audio while dictating</div><div class="desc">Caps system volume while you dictate. 0% mutes, 100% leaves it unchanged, and levels in between fade down. Partial reduction needs PipeWire's PulseAudio service and pactl.</div></div><span class="sound-volume-value"><RollingNumber value={duckTarget} suffix="%" /></span></div>
-    <div class="sound-volume-slider-wrap">
-      <input type="range" class="sound-volume-slider" min="0" max="100" step="1" bind:value={duckTarget} onchange={() => saveDuckSetting('duck_target', duckTarget)} style="--pct: {duckTarget}%" aria-label="Volume of audio while dictating" />
-      <div class="sound-volume-ticks"><span>0%</span><span>50%</span><span>100%</span></div>
-    </div>
-    {#if duckSettingError}<div class="row-callout"><Callout severity="error" compact>Could not save the volume setting. Try changing it again.</Callout></div>{/if}
-    {#if duckTarget > 0 && duckTarget < 100}
-    <div class="volume-fades" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
-    <Disclosure label="Advanced volume fades" id="volume-fades-details" bind:open={fadesOpen}>
-    <div class="fade-rows">
-    <div class="fade-row sound-volume-row">
-      <div class="sound-volume-header"><div><div class="label">Fade down duration</div><div class="desc">Time to reach the target when dictation starts.</div></div><span class="sound-volume-value"><RollingNumber value={duckFadeDown} suffix=" ms" /></span></div>
-      <div class="sound-volume-slider-wrap"><input type="range" class="sound-volume-slider" min="0" max="5000" step="50" bind:value={duckFadeDown} onchange={() => saveDuckSetting('duck_fade_down_ms', duckFadeDown)} style="--pct: {duckFadeDown / 50}%" aria-label="Fade down duration" /></div>
-    </div>
-    <div class="fade-row sound-volume-row">
-      <div class="sound-volume-header"><div><div class="label">Fade up duration</div><div class="desc">Time to restore the volume when dictation ends.</div></div><span class="sound-volume-value"><RollingNumber value={duckFadeUp} suffix=" ms" /></span></div>
-      <div class="sound-volume-slider-wrap"><input type="range" class="sound-volume-slider" min="0" max="5000" step="50" bind:value={duckFadeUp} onchange={() => saveDuckSetting('duck_fade_up_ms', duckFadeUp)} style="--pct: {duckFadeUp / 50}%" aria-label="Fade up duration" /></div>
-    </div>
-    <div class="fade-row fade-toggle"><div><div class="label">Smooth fade up</div><div class="desc">Ease the start and end of the fade; turn off for a linear curve.</div></div><Toggle checked={duckUpSmooth} onchange={setDuckCurve} label="Smooth fade up" bind:error={duckUpCurveError} /></div>
-    </div>
-    </Disclosure>
-    </div>
-    {/if}
-  </div>
-{/if}
-{#if isMac}
-  <div class="setting-row" data-setting-target="audio-exclusive">
-    <div><div class="label">Exclusive microphone access</div><div class="desc">Reserves the mic for Verenu while dictating, muting it for all other apps</div></div>
-    <Toggle checked={exclusiveMic} onchange={handleExclusiveMic} label="Exclusive microphone access" bind:error={exclusiveMicError} />
-  </div>
-{/if}
-{#if isWindows || (isLinux && !isAndroid)}
-  <div class="setting-row" data-setting-target="audio-pause-media">
-    <div><div class="label">Pause media while dictating</div><div class="desc">{isWindows ? 'Pauses music and videos, then resumes them after transcription. Works with apps that expose Windows media controls.' : 'Pauses music and videos, then resumes them after transcription. Works with apps that expose Linux media controls (MPRIS).'}</div></div>
-    <Toggle checked={pauseMediaDuringDictation} onchange={handlePauseMedia} label="Pause media while dictating" bind:error={pauseMediaError} />
-  </div>
-{/if}
-<div class="setting-row sound-volume-row" data-setting-target="audio-sounds">
-  <div class="sound-volume-header">
-    <div>
-      <div class="label">Sound effects volume</div>
-      <div class="desc">The chimes when dictation starts and stops. 0% silences them.</div>
-    </div>
-    <span class="sound-volume-value"><RollingNumber value={Math.round(soundEffectsVolume)} suffix="%" /></span>
-  </div>
-  <div class="sound-volume-slider-wrap">
-    <input
-      type="range"
-      class="sound-volume-slider"
-      min="0" max="100" step="1"
-      bind:value={soundEffectsVolume}
-      onchange={saveSoundEffectsVolume}
-      style="--pct: {soundEffectsVolume.toFixed(1)}%"
-      aria-label="Sound effects volume"
-    />
-    <div class="sound-volume-ticks">
-      <span>0%</span>
-      <span>50%</span>
-      <span>100%</span>
-    </div>
-  </div>
-</div>
 </div>
 
 <style>
-  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .audio-settings-fields[inert] { opacity: var(--ui-disabled-opacity); }
-  .volume-fades { margin-top: 10px; width: 100%; }
-  .fade-rows {
-    margin-top: 6px;
-    padding: 2px 14px;
-    border-radius: var(--r-md);
-    background: color-mix(in srgb, var(--paper) 55%, var(--bg-elev));
-  }
-  .fade-row { display: flex; flex-direction: column; align-items: stretch; padding: 12px 0; }
-  .fade-row + .fade-row { border-top: 1px solid var(--line); }
-  .fade-row.fade-toggle { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
-  .row-callout { margin-top: 12px; width: 100%; }
-
-  .setting-row.echo-row { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
-  .echo-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; }
-
-  .setting-row.gain-row { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
-  .gain-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; width: 100%; }
-  .gain-value {
-    font-family: var(--mono);
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--accent);
-    min-width: 36px;
-    text-align: right;
-    flex-shrink: 0;
-  }
-  .gain-slider-wrap { margin-top: 14px; width: 100%; }
-  .gain-slider {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 100%;
-    height: 4px;
-    border-radius: 2px;
-    background: linear-gradient(
-      to right,
-      var(--accent) 0%, var(--accent) var(--pct),
-      var(--line-strong) var(--pct), var(--line-strong) 100%
-    );
-    outline: none;
-    cursor: pointer;
-    border: none;
-    display: block;
-    margin: 0;
-  }
-  .gain-slider:disabled { cursor: not-allowed; }
-  .gain-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--bg-elev);
-    border: 2px solid var(--accent);
-    box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 35%, transparent);
-    cursor: pointer;
-    transition: box-shadow 0.15s ease, transform 0.15s ease;
-  }
-  .gain-slider::-webkit-slider-thumb:hover { box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent); transform: scale(1.1); }
-  .gain-slider::-webkit-slider-thumb:active { box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 55%, transparent); transform: scale(1.15); }
-  .gain-slider:disabled::-webkit-slider-thumb { cursor: not-allowed; }
-  .gain-slider::-moz-range-thumb {
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--bg-elev);
-    border: 2px solid var(--accent);
-    box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 35%, transparent);
-    cursor: pointer;
-  }
-  .gain-ticks { display: flex; justify-content: space-between; margin-top: 5px; font-size: 10px; color: var(--ink-mute); font-family: var(--mono); user-select: none; }
-  .setting-row.sound-volume-row { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
-  .sound-volume-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; width: 100%; }
-  .sound-volume-value {
-    font-family: var(--mono);
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--accent);
-    min-width: 44px;
-    text-align: right;
-    flex-shrink: 0;
-  }
-  .sound-volume-slider-wrap { margin-top: 14px; width: 100%; }
-  .sound-volume-slider {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 100%;
-    height: 4px;
-    border-radius: 2px;
-    background: linear-gradient(
-      to right,
-      var(--accent) 0%, var(--accent) var(--pct),
-      var(--line-strong) var(--pct), var(--line-strong) 100%
-    );
-    outline: none;
-    cursor: pointer;
-    border: none;
-    display: block;
-    margin: 0;
-  }
-  .sound-volume-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--bg-elev);
-    border: 2px solid var(--accent);
-    box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 35%, transparent);
-    cursor: pointer;
-    transition: box-shadow 0.15s ease, transform 0.15s ease;
-  }
-  .sound-volume-slider::-webkit-slider-thumb:hover { box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent); transform: scale(1.1); }
-  .sound-volume-slider::-webkit-slider-thumb:active { box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 55%, transparent); transform: scale(1.15); }
-  .sound-volume-slider::-moz-range-thumb {
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--bg-elev);
-    border: 2px solid var(--accent);
-    box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 35%, transparent);
-    cursor: pointer;
-  }
-  .sound-volume-ticks {
-    position: relative;
-    height: 16px;
-    margin-top: 5px;
-    font-size: 10px;
-    color: var(--ink-mute);
-    font-family: var(--mono);
-    user-select: none;
-  }
-  .sound-volume-ticks span { position: absolute; top: 0; white-space: nowrap; }
-  .sound-volume-ticks span:first-child { left: 0; }
-  .sound-volume-ticks span:nth-child(2) { left: 50%; transform: translateX(-50%); }
-  .sound-volume-ticks span:last-child { right: 0; }
+  .load-callout { margin-bottom: 16px; }
+  .row-callout { width: 100%; margin-top: 12px; }
+  .setting-row.full-row { grid-template-columns: minmax(0, 1fr); }
+  .span-row { grid-column: 1 / -1; width: 100%; }
+  .setting-row.wraps { row-gap: 12px; }
+  .lowered { padding-top: 12px; border-top: 1px solid var(--line); }
+  .fade-rows { display: grid; gap: 14px; padding: 8px 0 12px; }
+  .fade-toggle { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 
   .reuse-tag {
     margin-left: 6px;
@@ -684,7 +572,7 @@
     border-radius: 999px;
     background: var(--accent-soft);
     color: var(--accent-ink);
-    font-size: 10.5px;
+    font-size: var(--fs-caption);
     font-weight: 500;
     vertical-align: 1px;
   }
@@ -697,17 +585,4 @@
   .reuse-note { margin-top: 6px; }
   .reuse-extra { margin-top: 8px; }
   .reuse-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-
-  .legacy-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
 </style>

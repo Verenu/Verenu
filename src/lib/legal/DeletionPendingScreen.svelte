@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { formatIpcError } from '../errors';
-  import SetupShell from '../setup/SetupShell.svelte';
+  import LegalShell from './LegalShell.svelte';
   import { getInstallId } from './consent';
   import { consentStore, loadConsent } from './consentStore.svelte';
 
@@ -36,12 +36,12 @@
   });
 </script>
 
-<SetupShell step={0} totalSteps={0} onDotClick={() => {}}>
+<LegalShell>
   {#snippet right()}
-    <button class="btn-ghost ui-focus-ring" onclick={check} disabled={checking}>{checking ? 'Checking…' : 'Check again'}</button>
+    <button class="btn-ghost" onclick={check} disabled={checking}>{checking ? 'Checking…' : 'Check again'}</button>
   {/snippet}
 
-  <div class="step pending-step" data-testid="deletion-pending-screen" role="status" aria-live="polite">
+  <div class="pending-step" data-testid="deletion-pending-screen" role="status" aria-live="polite">
     <span class="pending-chip" data-testid="deletion-pending">Deletion pending</span>
     <h2 class="pending-title" tabindex="-1">Deleting your data</h2>
     <p class="pending-lede">
@@ -58,7 +58,7 @@
       {#if consentStore.error}<p class="pending-error" role="alert">{consentStore.error}</p>{/if}
     </div>
   </div>
-</SetupShell>
+</LegalShell>
 
 <style>
   .pending-step { max-width: 620px; display: flex; flex-direction: column; gap: 14px; }

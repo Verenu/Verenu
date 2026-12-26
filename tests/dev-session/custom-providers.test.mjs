@@ -27,8 +27,8 @@ test('custom provider editor persists, offers task models, renames, and removes 
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(access.localAccessUrl);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Providers', exact: true }).click();
-    await page.getByRole('button', { name: 'Add provider', exact: true }).click();
+    await page.getByRole('button', { name: 'Models & providers', exact: true }).click();
+    await page.getByRole('button', { name: /^Add another service/ }).click();
     const picker = page.getByRole('group', { name: 'Choose a provider' });
     await picker.getByRole('searchbox', { name: 'Search providers' }).fill('ollama');
     await picker.getByRole('button', { name: /^Mistral/ }).waitFor({ state: 'detached' });
@@ -57,11 +57,10 @@ test('custom provider editor persists, offers task models, renames, and removes 
     assert.equal(p.requires_key, false);
     assert.equal('api_key' in p, false);
     await page.setViewportSize({ width: 1320, height: 860 });
-    await page.getByRole('button', { name: 'Models', exact: true }).click();
     await invoke('save_setting', { key: 'advanced_model_ui', value: true });
     await page.reload();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Models', exact: true }).click();
+    await page.getByRole('button', { name: 'Models & providers', exact: true }).click();
     const transcriptionTile = page.locator('[data-setting-target="models-transcription"]');
     await transcriptionTile.getByRole('button', { name: /Change model/ }).click();
     await page.getByText('Fixture endpoint', { exact: true }).first().waitFor();
@@ -73,10 +72,10 @@ test('custom provider editor persists, offers task models, renames, and removes 
     assert.equal(await transcriptionTile.locator('.warn-banner').count(), 0, 'Keyless selections must not request an API key');
     await page.reload();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Models', exact: true }).click();
+    await page.getByRole('button', { name: 'Models & providers', exact: true }).click();
     assert.equal(await transcriptionTile.locator('.warn-banner').count(), 0, 'Keyless selection stays ready after reload');
-    await page.getByRole('button', { name: 'Providers', exact: true }).click();
-    const section = page.getByRole('list', { name: 'Your providers' });
+    const section = page.locator(`[data-setting-target="api-key-${id}"]`);
+    await section.locator('.hit').click();
     await section.getByRole('button', { name: 'Edit Fixture endpoint' }).click();
     await page.getByLabel('Name', { exact: true }).fill('Renamed endpoint');
     await page.getByRole('button', { name: 'Save provider', exact: true }).click();
@@ -85,8 +84,8 @@ test('custom provider editor persists, offers task models, renames, and removes 
     await invoke('save_setting', { key: 'transcription_default_model', value: `${id}/vendor/speech` });
     await invoke('save_setting', { key: 'transcription_fallback_models', value: ['groq/whisper-large-v3', `${id}/vendor/other`] });
     await section.getByRole('button', { name: 'Remove Renamed endpoint', exact: true }).click();
-    await section.getByRole('button', { name: 'Remove provider', exact: true }).click();
-    await page.getByRole('status').filter({ hasText: 'Provider removed' }).waitFor();
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: 'Renamed endpoint was removed' }).waitFor();
     const removed = await invoke('get_all_settings');
     assert.equal(removed.custom_providers.some(p => p.id === id), false);
     assert.equal(removed.transcription_default_model, 'groq/whisper-large-v3');

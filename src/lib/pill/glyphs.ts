@@ -1,0 +1,61 @@
+/**
+ * The twelve strokes that are the pill's only ink. They stand up as voice, gather
+ * into spokes, lie down into a ring, open into a check. Each glyph lists where
+ * every stroke rests, in an order that keeps strokes from crossing on the way.
+ */
+export const STROKES = 12;
+/** Values per stroke: centre x, centre y, angle, half length, thickness, strength. */
+export const FIELDS = 6;
+
+export type GlyphName =
+  | 'row' | 'column' | 'stack' | 'dial' | 'spokes' | 'ring' | 'check' | 'bang' | 'flat' | 'broken' | 'micoff';
+type Stroke = [x: number, y: number, angle: number, half: number, thickness: number, strength?: number];
+
+const glyph = (stroke: (i: number) => Stroke) => {
+  const out = new Float64Array(STROKES * FIELDS);
+  for (let i = 0; i < STROKES; i++) {
+    const [x, y, angle, half, thickness, strength = 1] = stroke(i);
+    out.set([x, y, angle, half, thickness, strength], i * FIELDS);
+  }
+  return out;
+};
+
+const line = (x1: number, y1: number, x2: number, y2: number, thickness: number): Stroke =>
+  [(x1 + x2) / 2, (y1 + y2) / 2, Math.atan2(y2 - y1, x2 - x1), Math.hypot(x2 - x1, y2 - y1) / 2, thickness];
+
+/** The `i`th of `n` equal pieces of a line. */
+const piece = (x1: number, y1: number, x2: number, y2: number, n: number, i: number, thickness: number) =>
+  line(x1 + ((x2 - x1) * i) / n, y1 + ((y2 - y1) * i) / n,
+    x1 + ((x2 - x1) * (i + 1)) / n, y1 + ((y2 - y1) * (i + 1)) / n, thickness);
+
+const clock = (i: number) => Math.PI - ((i + 0.5) * Math.PI * 2) / STROKES;
+/** Where a stroke comes on the clock, counted clockwise from twelve. */
+export const clockwise = (i: number) => (20 - i) % STROKES;
+
+/** `bar` and `pitch` come from the monitor's pixel grid, so bars stay crisp. */
+export function createGlyphs(bar = 3, pitch = 5): Record<GlyphName, Float64Array> {
+  const offset = (i: number) => (i - (STROKES - 1) / 2) * pitch;
+  return {
+    row: glyph((i) => [offset(i), 0, Math.PI / 2, 0, bar]),
+    column: glyph((i) => [0, offset(i), 0, 0, bar]),
+    // The middle six, where there is only room for a short stack.
+    stack: glyph((i) => [0, offset(Math.min(8, Math.max(3, i))), 0, 0, bar, i < 3 || i > 8 ? 0 : 1]),
+    // Twelve dots that join into a ring as a model loads.
+    dial: glyph((i) => [Math.cos(clock(i)) * 6.2, Math.sin(clock(i)) * 6.2, clock(i) - Math.PI / 2, 0, 1.8]),
+    spokes: glyph((i) => [Math.cos(clock(i)) * 5.8, Math.sin(clock(i)) * 5.8, clock(i), 1.2, 1.6]),
+    ring: glyph((i) => [Math.cos(clock(i)) * 6.2, Math.sin(clock(i)) * 6.2, clock(i) - Math.PI / 2, 1.62, 1.8]),
+    check: glyph((i) => i < 4 ? piece(-5, 0.3, -1.6, 3.8, 4, i, 2) : piece(-1.6, 3.8, 5.2, -3.8, 8, i - 4, 2)),
+    bang: glyph((i) => i < 9 ? piece(0, -5.6, 0, 1.1, 9, i, 2.1) : [0, 5.2, Math.PI / 2, 0.05, 2.4]),
+    flat: glyph((i) => piece(-5.5, 0, 5.5, 0, 12, i, 2)),
+    broken: glyph((i) => i < 6 ? piece(-6.5, 0, -2, 0, 6, i, 2) : piece(2, 0, 6.5, 0, 6, i - 6, 2)),
+    micoff: glyph((i) => {
+      if (i < 6) {
+        const at = (j: number) => Math.PI - (j * Math.PI) / 6;
+        return line(Math.cos(at(i)) * 5, Math.sin(at(i)) * 5 - 0.8, Math.cos(at(i + 1)) * 5, Math.sin(at(i + 1)) * 5 - 0.8, 1.5);
+      }
+      if (i === 6) return line(0, 4.2, 0, 6.8, 1.5);
+      if (i === 7) return [0, -2.7, Math.PI / 2, 2, 4.4];
+      return piece(-6.6, -6.6, 6.6, 6.6, 4, i - 8, 1.6);
+    }),
+  };
+}

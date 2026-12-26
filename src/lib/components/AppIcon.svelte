@@ -109,7 +109,7 @@
     position: absolute;
     inset: 1px;
     border-radius: 50%;
-    background: #000;
+    background: var(--ink);
     opacity: 0;
     pointer-events: none;
   }
@@ -118,7 +118,7 @@
   .app-icon {
     position: relative;
     z-index: 1;
-    border-radius: 6px;
+    border-radius: 4px;
     flex: 0 0 auto;
     display: block;
     object-fit: contain;

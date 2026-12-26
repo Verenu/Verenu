@@ -56,23 +56,21 @@
   });
 </script>
 
-<section aria-labelledby="app-access-title" data-setting-target="app-access" bind:this={list} tabindex="-1">
-  <h3 id="app-access-title" class="settings-subhead">Apps that can use dictation</h3>
+<div class="access" bind:this={list} tabindex="-1">
   {#if loadError}
-    <Callout severity="error" action={{ label: 'Try again', onclick: () => void load() }}>{loadError}</Callout>
+    <div class="notice"><Callout severity="error" action={{ label: 'Try again', onclick: () => void load() }}>{loadError}</Callout></div>
   {/if}
-  {#if removeError}<Callout severity="error" onDismiss={() => (removeError = '')}>{removeError}</Callout>{/if}
+  {#if removeError}<div class="notice"><Callout severity="error" onDismiss={() => (removeError = '')}>{removeError}</Callout></div>{/if}
   {#if grants?.length}
     <ul>
       {#each grants as grant (grant.id)}
         <li data-access-id={grant.id}>
           <div class="info">
-            <div class="name">{grant.name}</div>
-            {#if grant.recording}<div class="recording" role="status">Recording now</div>{/if}
+            <h3>{grant.name}{#if grant.recording} <span class="recording" role="status">Recording now</span>{/if}</h3>
             <p>{permissionText(grant.scopes)}</p>
-            <div class="meta">{[KIND_LABELS[grant.kind] ?? grant.kind, lastUsedText(grant.last_used_at, now), expiryText(grant)].filter(Boolean).join(' · ')}</div>
+            <p class="meta">{[KIND_LABELS[grant.kind] ?? grant.kind, lastUsedText(grant.last_used_at, now), expiryText(grant)].filter(Boolean).join(' · ')}</p>
           </div>
-          <button type="button" class="btn-ghost btn-compact" aria-label={`Remove access for ${grant.name}`} onclick={() => (removing = grant)}>Remove access</button>
+          <button type="button" class="btn-ghost btn-compact" aria-label={`Remove access for ${grant.name}`} onclick={() => (removing = grant)}>Remove</button>
         </li>
       {/each}
     </ul>
@@ -81,7 +79,7 @@
   {:else if !loadError}
     <p class="empty" role="status">Loading…</p>
   {/if}
-</section>
+</div>
 
 {#if removing}
   <IntegrationConfirmDialog
@@ -96,12 +94,16 @@
 {/if}
 
 <style>
-  ul { display: grid; gap: 14px; list-style: none; margin: 0; padding: 0; }
-  li { align-items: flex-start; display: flex; gap: 14px; }
-  .info { color: var(--ink-soft); flex: 1; font-size: 12.5px; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
-  .info p { margin: 0; }
-  .name { color: var(--ink-strong); font-size: 14px; font-weight: 600; }
-  .recording { color: var(--danger); font-weight: 600; }
-  .empty { color: var(--ink-mute); font-size: 12.5px; margin: 0; }
+  .access { outline: none; }
+  .notice { padding: 14px var(--s-4); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { align-items: flex-start; display: flex; gap: 14px; justify-content: space-between; padding: 14px var(--s-4); position: relative; }
+  li + li::before, .access + :global(.integration)::before { background: var(--line-soft); content: ''; height: 1px; left: var(--s-4); position: absolute; right: 0; top: 0; }
+  .info { min-width: 0; overflow-wrap: anywhere; }
+  h3 { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; line-height: 1.4; margin: 0; }
+  p { color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.5; margin: 0; text-wrap: pretty; }
+  .meta, .empty { color: var(--ink-mute); }
+  .empty { padding: 14px var(--s-4); }
+  .recording { color: var(--danger); font-size: var(--fs-small); margin-left: 6px; }
   li button { flex: 0 0 auto; }
 </style>

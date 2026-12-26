@@ -1,5 +1,7 @@
 import type { TryItReadiness } from './tryItReadiness';
 
+/** `needs-engine`: nothing has been chosen yet to turn speech into text. */
+export type SetupReadiness = TryItReadiness | { kind: 'needs-engine' };
 export type CorePermission = 'microphone' | 'accessibility';
 
 /** Fixed categories. The backend turns anything else into `unknown`. */
@@ -21,19 +23,18 @@ export type SetupBlockInput = {
   step: string | null;
   saveFailed: boolean;
   keySaveFailed: boolean;
-  /** The user tried to go on without a key. */
-  keySkipWarned: boolean;
   missingPermission: CorePermission | null;
   /** The desktop gave Verenu no dictation shortcut. */
   shortcutUnavailable: boolean;
-  readiness: TryItReadiness;
+  readiness: SetupReadiness;
 };
 
-const readinessReasons: Record<TryItReadiness['kind'], SetupBlockReason | null> = {
+const readinessReasons: Record<SetupReadiness['kind'], SetupBlockReason | null> = {
   ready: null,
   checking: null,
   'needs-key': 'no_key',
   'key-rejected': 'invalid_key',
+  'needs-engine': 'model_not_selected',
   'needs-model': 'model_not_selected',
   'unsupported-language': 'language_not_supported',
   'needs-download': 'model_not_downloaded',
@@ -50,8 +51,7 @@ export function setupBlockReason(input: SetupBlockInput): SetupBlockReason | nul
     case 'api_key':
       if (input.keySaveFailed) return 'key_not_saved';
       if (input.readiness.kind === 'key-rejected') return 'invalid_key';
-      if (input.readiness.kind === 'download-failed') return 'model_download_failed';
-      return input.keySkipWarned && input.readiness.kind === 'needs-key' ? 'no_key' : null;
+      return null;
     case 'try_it':
       return readinessReasons[input.readiness.kind] ?? (input.shortcutUnavailable ? 'shortcut_unavailable' : null);
     default:

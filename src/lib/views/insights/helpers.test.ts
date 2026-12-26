@@ -1,48 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { PACE_TICKS, PACE_TICK_W, paceScale, paceTickOffset } from './helpers';
+import { niceCeiling } from './helpers';
 
-describe('pace meter scale', () => {
-  it('never leaves a lone tick trailing past the best marker', () => {
-    for (let best = 1; best <= 600; best++) {
-      const { bestTick } = paceScale(best);
-      expect(bestTick, `best=${best}`).not.toBe(PACE_TICKS - 2);
-      expect(bestTick).toBeGreaterThanOrEqual(0);
-      expect(bestTick).toBeLessThan(PACE_TICKS);
+describe('niceCeiling', () => {
+  it('rounds up without leaving most of the chart empty', () => {
+    expect([12, 31, 4_460, 5_001, 8_100].map(niceCeiling)).toEqual([20, 40, 5_000, 6_000, 10_000]);
+    for (let max = 1; max < 5_000; max += 7) {
+      expect(niceCeiling(max)).toBeGreaterThanOrEqual(max);
+      expect(max / niceCeiling(max)).toBeGreaterThanOrEqual(0.5);
     }
   });
 
-  it('grows the ceiling past the best instead of pinning it to the last tick', () => {
-    expect(paceScale(120).max).toBe(200);
-    expect(paceScale(245).max).toBe(250);
-    expect(paceScale(251).max).toBe(250);
-    expect(paceScale(254).bestTick).toBe(PACE_TICKS - 1);
-  });
-
-  it('has no marker before a best is measured', () => {
-    expect(paceScale(0)).toEqual({ max: 200, bestTick: -1 });
-  });
-});
-
-describe('pace meter tick placement', () => {
-  it('puts every tick on a device pixel once measured', () => {
-    for (const dpr of [1, 1.25, 1.5, 2, 3]) {
-      for (const width of [159, 186, 237, 268, 348, 428, 486.7]) {
-        for (let i = 0; i < PACE_TICKS; i++) {
-          const px = Number(paceTickOffset(i, width, dpr).replace('px', ''));
-          expect(Number.isInteger(px * dpr), `dpr=${dpr} w=${width} i=${i}`).toBe(true);
-        }
-      }
-    }
-  });
-
-  it('spans the full row without overflowing it', () => {
-    const width = 237;
-    expect(paceTickOffset(0, width, 1)).toBe('0px');
-    expect(paceTickOffset(PACE_TICKS - 1, width, 1)).toBe(`${width - PACE_TICK_W}px`);
-  });
-
-  it('falls back to percentages before the row is measured', () => {
-    expect(paceTickOffset(0, 0, 1)).toBe('0%');
-    expect(paceTickOffset(PACE_TICKS - 1, 0, 1)).toBe('100%');
+  it('keeps a usable axis with nothing to show', () => {
+    expect([0, -4, Number.NaN].map(niceCeiling)).toEqual([1, 1, 1]);
   });
 });

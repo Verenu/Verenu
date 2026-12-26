@@ -87,7 +87,7 @@ describe('dictation configuration readiness', () => {
       keys: { openai: true },
     }).find(issue => issue.task === 'transcription');
     expect(invalidNewWithGroqLegacy).toMatchObject({ section: 'keys' });
-    expect(invalidNewWithGroqLegacy?.message).toContain('groq');
+    expect(invalidNewWithGroqLegacy?.message).toContain('Groq');
   });
 
   it('warns when selected cloud speech and cleanup providers have no saved keys', () => {

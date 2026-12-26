@@ -7,7 +7,7 @@ test('Context app and website removal icons stay centered on hover and focus', a
   try {
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-    const buttons = page.locator('.target-strip .target-chip button');
+    const buttons = page.locator('.target-chip button');
     await expect(buttons).toHaveCount(2);
     for (const button of await buttons.all()) {
       await button.hover();
@@ -16,10 +16,10 @@ test('Context app and website removal icons stay centered on hover and focus', a
         const icon = b.querySelector('svg').getBoundingClientRect();
         return { width: box.width, height: box.height, dx: icon.x + icon.width / 2 - box.x - box.width / 2, dy: icon.y + icon.height / 2 - box.y - box.height / 2 };
       });
-      await expect.poll(measure).toEqual({ width: 16, height: 16, dx: 0, dy: 0 });
+      await expect.poll(measure).toEqual({ width: 20, height: 20, dx: 0, dy: 0 });
       await button.focus();
       await expect(button).toBeFocused();
-      expect(await measure()).toEqual({ width: 16, height: 16, dx: 0, dy: 0 });
+      expect(await measure()).toEqual({ width: 20, height: 20, dx: 0, dy: 0 });
     }
     await buttons.first().hover();
     await page.screenshot({ path: testInfo.outputPath('context-target-hover.png') });

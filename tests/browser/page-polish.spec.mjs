@@ -54,28 +54,81 @@ test('Style marks exactly one cleanup level and one tone as selected', async ({ 
   } finally { await session.invoke('save_setting', { key: 'cleanup_intensity', value: original ?? 'medium' }); }
 });
 
-test('an empty context group keeps search and add on one row above one centered prompt', async ({ page, session }, testInfo) => {
+test('an empty context group offers one way to add a word, and no search until there is something to search', async ({ page, session }, testInfo) => {
   const context = await session.invoke('create_context', { name: 'Synthetic empty group', contextualFormattingDisabled: false });
+  let word;
   try {
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-    const search = page.locator('.library-search');
-    const add = page.getByRole('button', { name: '+ Term', exact: true });
-    const searchBox = await settledBox(search);
-    const addBox = await add.boundingBox();
-    expect(Math.abs(searchBox.y + searchBox.height / 2 - addBox.y - addBox.height / 2), 'search and add share a row').toBeLessThan(2);
-    expect(addBox.x).toBeGreaterThan(searchBox.x + searchBox.width);
-    const empty = page.locator('.section-empty');
-    await expect(empty.getByText('No vocabulary in this context group')).toBeVisible();
-    const prompt = await empty.getByRole('button', { name: 'Add term', exact: true }).boundingBox();
-    const column = await page.locator('.tab-panel').boundingBox();
-    expect(Math.abs(prompt.x + prompt.width / 2 - column.x - column.width / 2), 'empty prompt is centered').toBeLessThan(1);
-    // The apps strip offers its three add actions by name even though the labels are short.
-    for (const name of ['Add app', 'Add website', 'Add sub-app']) {
-      await expect(page.locator('.target-strip').getByRole('button', { name, exact: true })).toBeVisible();
-    }
+    await expect(page.locator('.section-empty')).toHaveText('Names and terms Verenu should spell your way.');
+    await expect(page.locator('.library-search')).toHaveCount(0);
+    const addWord = page.getByRole('button', { name: 'Add word', exact: true });
+    await expect(addWord).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Add app or website', exact: true })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('empty-context.png') });
-    await empty.getByRole('button', { name: 'Add term', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Add term', exact: true })).toBeVisible();
+    await addWord.click();
+    await expect(page.getByRole('dialog', { name: 'Add word', exact: true })).toBeVisible();
+
+    word = await session.invoke('create_dictionary_entry', { term: 'SyntheticRow', mistake: null, contextId: context.id });
+    await page.reload();
+    await page.locator(`[data-debug-id="context.${context.id}"]`).click();
+    await expect(page.locator('.item-row').filter({ hasText: 'SyntheticRow' })).toBeVisible();
+    await expect(page.locator('.section-empty')).toHaveCount(0);
+    const tabsBox = await settledBox(page.getByRole('tablist', { name: 'Vocabulary and snippets' }));
+    const addBox = await addWord.boundingBox();
+    expect(Math.abs(tabsBox.y + tabsBox.height / 2 - addBox.y - addBox.height / 2), 'tabs and add share a row').toBeLessThan(4);
+  } finally {
+    if (word) await session.invoke('remove_dictionary_entry', { id: word.id });
+    await session.invoke('delete_context', { contextId: context.id });
+  }
+});
+
+test('cleanup is one menu that saves at once and can go back to the default', async ({ page, session }, testInfo) => {
+  const context = await session.invoke('create_context', { name: 'Synthetic override', contextualFormattingDisabled: false });
+  const cleanup = async () => (await session.invoke('get_contexts')).find((row) => row.id === context.id).cleanup_intensity ?? null;
+  try {
+    await page.reload();
+    await page.locator(`[data-debug-id="context.${context.id}"]`).click();
+    const menu = page.getByRole('button', { name: 'Cleanup', exact: true });
+    await expect(menu).toContainText('(default)');
+    await menu.press('Enter');
+    const choices = page.getByRole('listbox', { name: 'Cleanup', exact: true });
+    await expect(choices.locator('[aria-selected="true"]')).toHaveText(/^\s*Default/);
+    await choices.getByRole('option', { name: /^Strong/ }).click();
+    await expect.poll(cleanup).toBe('high');
+    await expect(menu).toHaveText('Strong');
+    await page.screenshot({ path: testInfo.outputPath('cleanup-override.png') });
+    await menu.press('Enter');
+    await choices.getByRole('option', { name: /^Default/ }).press('Enter');
+    await expect.poll(cleanup).toBeNull();
+    await expect(menu).toContainText('(default)');
   } finally { await session.invoke('delete_context', { contextId: context.id }); }
+});
+
+test('adding an app that another group uses says so, moves it, and can be undone', async ({ page, session }) => {
+  const owner = await session.invoke('create_context', { name: 'Synthetic owner', contextualFormattingDisabled: false });
+  const taker = await session.invoke('create_context', { name: 'Synthetic taker', contextualFormattingDisabled: false });
+  const owned = async (id) => (await session.invoke('get_context_websites')).filter((row) => row.context_id === id).map((row) => row.domain);
+  try {
+    await session.invoke('assign_context_website', { contextId: owner.id, domain: 'example.com' });
+    await page.reload();
+    await page.locator(`[data-debug-id="context.${taker.id}"]`).click();
+    await page.getByRole('button', { name: 'Add app or website', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('combobox', { name: 'Search apps or type a website' }).fill('example.com');
+    const option = dialog.getByRole('option', { name: /example\.com/ });
+    await expect(option).toContainText('Synthetic owner');
+    await option.click();
+    await expect.poll(() => owned(taker.id)).toEqual(['example.com']);
+    expect(await owned(owner.id)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Moved example.com here from Synthetic owner.' })).toBeVisible();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(() => owned(owner.id)).toEqual(['example.com']);
+    expect(await owned(taker.id)).toEqual([]);
+  } finally {
+    await session.invoke('delete_context', { contextId: owner.id });
+    await session.invoke('delete_context', { contextId: taker.id });
+  }
 });

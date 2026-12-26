@@ -1,16 +1,57 @@
+//! Where the pill window goes. The window is one fixed transparent canvas that
+//! never resizes: the capsule morphs inside it, so no state change waits for the
+//! window manager. The canvas sits flush against the chosen edge of the work
+//! area and the frontend draws the gap.
 use crate::core::window_geometry::DesktopPoint;
 use tauri::{Runtime, WebviewWindow};
 
-const PILL_BOTTOM_GAP_POINTS: f64 = 16.0;
+/// Holds the largest state (a seven line error) with room for motion.
+pub(crate) const PILL_CANVAS_WIDTH: f64 = 400.0;
+pub(crate) const PILL_CANVAS_HEIGHT: f64 = 200.0;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PillEdge {
+    #[default]
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+impl PillEdge {
+    pub(crate) fn from_setting(value: &str) -> Self {
+        match value {
+            "top" => Self::Top,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            _ => Self::Bottom,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Bottom => "bottom",
+            Self::Top => "top",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+}
+
+/// A monitor's usable area in the units its platform positions windows in:
+/// physical pixels on Windows, logical points on macOS and Linux.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(target_os = "linux", allow(dead_code))]
-struct MonitorSnapshot {
-    work_x: i32,
-    work_y: i32,
-    work_width: u32,
-    work_height: u32,
-    scale_factor: f64,
+pub(crate) struct WorkArea {
+    pub monitor_x: f64,
+    pub monitor_y: f64,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// Units per CSS pixel. 1 where the platform positions in points.
+    pub unit: f64,
+    /// Device pixels per unit, for landing on the pixel grid.
+    pub device_scale: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,535 +62,296 @@ pub(crate) struct PillPlacement {
     pub height: i32,
 }
 
-impl From<&tauri::Monitor> for MonitorSnapshot {
-    fn from(monitor: &tauri::Monitor) -> Self {
-        let work_area = monitor.work_area();
-        Self {
-            work_x: work_area.position.x,
-            work_y: work_area.position.y,
-            work_width: work_area.size.width,
-            work_height: work_area.size.height,
-            scale_factor: monitor.scale_factor(),
-        }
+/// Moves `value` to the nearest whole unit that also lands on a whole device
+/// pixel, so the capsule is not resampled on a fractionally scaled monitor.
+fn snap(value: f64, monitor_origin: f64, device_scale: f64) -> i32 {
+    let base = value.round();
+    if (device_scale - device_scale.round()).abs() < 0.001 {
+        return base as i32;
+    }
+    (0..=6)
+        .flat_map(|step| [base + f64::from(step), base - f64::from(step)])
+        .find(|candidate| {
+            let pixels = (candidate - monitor_origin) * device_scale;
+            (pixels - pixels.round()).abs() < 0.01
+        })
+        .unwrap_or(base) as i32
+}
+
+pub(crate) fn placement_on_edge(area: WorkArea, edge: PillEdge) -> PillPlacement {
+    let width = (PILL_CANVAS_WIDTH * area.unit).round();
+    let height = (PILL_CANVAS_HEIGHT * area.unit).round();
+    let center_x = area.x + (area.width - width) / 2.0;
+    let center_y = area.y + (area.height - height) / 2.0;
+    let snap_x = |x| snap(x, area.monitor_x, area.device_scale);
+    let snap_y = |y| snap(y, area.monitor_y, area.device_scale);
+    // The edge side stays exactly flush; only the free axis is snapped.
+    let (x, y) = match edge {
+        PillEdge::Bottom => (snap_x(center_x), (area.y + area.height - height).round() as i32),
+        PillEdge::Top => (snap_x(center_x), area.y.round() as i32),
+        PillEdge::Left => (area.x.round() as i32, snap_y(center_y)),
+        PillEdge::Right => ((area.x + area.width - width).round() as i32, snap_y(center_y)),
+    };
+    PillPlacement { x, y, width: width as i32, height: height as i32 }
+}
+
+/// Tauri reports monitors in physical pixels. macOS and X11 position windows in
+/// points, and converting with the monitor's own scale is what keeps the pill in
+/// place when monitors with different scales sit side by side.
+fn work_area_from_tauri(monitor: &tauri::Monitor) -> WorkArea {
+    let scale = monitor.scale_factor().max(0.1);
+    let divisor = if cfg!(target_os = "windows") { 1.0 } else { scale };
+    let area = monitor.work_area();
+    WorkArea {
+        monitor_x: f64::from(monitor.position().x) / divisor,
+        monitor_y: f64::from(monitor.position().y) / divisor,
+        x: f64::from(area.position.x) / divisor,
+        y: f64::from(area.position.y) / divisor,
+        width: f64::from(area.size.width) / divisor,
+        height: f64::from(area.size.height) / divisor,
+        unit: scale / divisor,
+        device_scale: divisor,
     }
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
-fn round_to_physical(points: f64, scale_factor: f64) -> i32 {
-    (points * scale_factor).round() as i32
+fn tauri_work_area<R: Runtime>(
+    pill: &WebviewWindow<R>,
+    target_point: Option<DesktopPoint>,
+) -> Option<WorkArea> {
+    target_point
+        .and_then(|point| pill.monitor_from_point(point.x, point.y).ok().flatten())
+        .or_else(|| pill.primary_monitor().ok().flatten())
+        .or_else(|| pill.available_monitors().ok()?.into_iter().next())
+        .map(|monitor| work_area_from_tauri(&monitor))
 }
 
-#[cfg_attr(target_os = "linux", allow(dead_code))]
-fn placement_for_monitor(
-    monitor: MonitorSnapshot,
-    width_points: f64,
-    height_points: f64,
-) -> PillPlacement {
-    let width = round_to_physical(width_points, monitor.scale_factor);
-    let height = round_to_physical(height_points, monitor.scale_factor);
-    let gap = round_to_physical(PILL_BOTTOM_GAP_POINTS, monitor.scale_factor);
-    let work_width = monitor.work_width as f64;
-    let target_x = monitor.work_x + ((work_width - width as f64) / 2.0).round() as i32;
-    let target_y = monitor.work_y + monitor.work_height as i32 - height - gap;
-
-    PillPlacement {
-        x: target_x,
-        y: target_y,
-        width,
-        height,
-    }
-}
-
-#[cfg_attr(target_os = "linux", allow(dead_code))]
-fn choose_monitor(
-    target_monitor: Option<MonitorSnapshot>,
-    primary_monitor: Option<MonitorSnapshot>,
-) -> Option<MonitorSnapshot> {
-    target_monitor.or(primary_monitor)
-}
-
-#[cfg(not(target_os = "linux"))]
+/// `None` when the display server gives an app no way to place its own window.
 pub(super) fn resolve_pill_placement<R: Runtime>(
     pill: &WebviewWindow<R>,
     target_point: Option<DesktopPoint>,
-    width_points: f64,
-    height_points: f64,
+    edge: PillEdge,
 ) -> Option<PillPlacement> {
-    let target_monitor = target_point.and_then(|point| {
-        pill.monitor_from_point(point.x, point.y)
-            .ok()
-            .flatten()
-            .map(|monitor| MonitorSnapshot::from(&monitor))
-    });
-    let primary_monitor = pill
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .map(|monitor| MonitorSnapshot::from(&monitor));
-    let monitor = choose_monitor(target_monitor, primary_monitor)?;
-    let placement = placement_for_monitor(monitor, width_points, height_points);
-
+    #[cfg(target_os = "linux")]
+    let area = match placement_backend() {
+        PlacementBackend::Hyprland => {
+            let point = target_point.unwrap_or(DesktopPoint { x: f64::NAN, y: f64::NAN });
+            crate::core::hyprland::logical_monitor_for_point(point.x, point.y).map(|monitor| WorkArea {
+                monitor_x: monitor.x,
+                monitor_y: monitor.y,
+                x: monitor.work_x,
+                y: monitor.work_y,
+                width: monitor.work_width,
+                height: monitor.work_height,
+                unit: 1.0,
+                device_scale: monitor.scale,
+            })
+        }
+        PlacementBackend::Native => tauri_work_area(pill, target_point),
+        PlacementBackend::CompositorDecides => None,
+    }?;
+    #[cfg(not(target_os = "linux"))]
+    let area = tauri_work_area(pill, target_point)?;
+    let placement = placement_on_edge(area, edge);
     if crate::system::logger::is_verbose() {
-        log::debug!(
-            "pill resolve_pill_placement: target_point={target_point:?} used_target_monitor={} monitor={monitor:?} -> placement={placement:?}",
-            target_monitor.is_some()
-        );
+        log::debug!("pill placement: edge={} point={target_point:?} area={area:?} -> {placement:?}", edge.as_str());
     }
-
     Some(placement)
 }
 
+/// Who decides where the pill window lands. Windows and macOS always let the app place its own window.
 #[cfg(target_os = "linux")]
-pub(super) fn resolve_pill_placement<R: Runtime>(
-    _pill: &WebviewWindow<R>,
-    target_point: Option<DesktopPoint>,
-    width_points: f64,
-    height_points: f64,
-) -> Option<PillPlacement> {
-    let point = target_point.unwrap_or(DesktopPoint { x: f64::NAN, y: f64::NAN });
-    let monitor = crate::core::hyprland::logical_monitor_for_point(point.x, point.y)?;
-    Some(placement_for_linux_monitor(
-        monitor,
-        width_points,
-        height_points,
-    ))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlacementBackend {
+    /// X11: the app positions its own window.
+    Native,
+    /// Hyprland places it for us over its IPC socket.
+    Hyprland,
+    /// Other Wayland compositors ignore a client's requested position.
+    CompositorDecides,
 }
 
 #[cfg(target_os = "linux")]
-fn placement_for_linux_monitor(
-    monitor: crate::core::hyprland::LogicalMonitor,
-    width_points: f64,
-    height_points: f64,
-) -> PillPlacement {
-    let width = width_points.max(1.0).round() as i32;
-    let height = height_points.max(1.0).round() as i32;
-    PillPlacement {
-        x: (monitor.work_x + (monitor.work_width - f64::from(width)) / 2.0).round() as i32,
-        y: (monitor.work_y + monitor.work_height - f64::from(height) - PILL_BOTTOM_GAP_POINTS)
-            .round() as i32,
-        width,
-        height,
+pub(crate) fn placement_backend() -> PlacementBackend {
+    linux_backend(
+        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
+        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        std::env::var("GDK_BACKEND").ok().as_deref(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn linux_backend(hyprland: bool, wayland: bool, gdk_backend: Option<&str>) -> PlacementBackend {
+    let x11 = match gdk_backend.and_then(|value| value.split(',').next()) {
+        Some("x11") => true,
+        Some("wayland") => false,
+        _ => !wayland,
+    };
+    if hyprland {
+        PlacementBackend::Hyprland
+    } else if x11 {
+        PlacementBackend::Native
+    } else {
+        PlacementBackend::CompositorDecides
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn placement_for_current_monitor<R: Runtime>(
-    pill: &WebviewWindow<R>,
-    width_points: f64,
-    height_points: f64,
-) -> Option<PillPlacement> {
-    let monitor = pill
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| pill.primary_monitor().ok().flatten())?;
-    Some(placement_for_monitor(
-        MonitorSnapshot::from(&monitor),
-        width_points,
-        height_points,
-    ))
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn placement_for_current_monitor<R: Runtime>(
-    pill: &WebviewWindow<R>,
-    width_points: f64,
-    height_points: f64,
-) -> Option<PillPlacement> {
-    let point = crate::core::hyprland::pill_window().map(|window| DesktopPoint {
-        x: f64::from(window.at[0]) + f64::from(window.size[0]) / 2.0,
-        y: f64::from(window.at[1]) + f64::from(window.size[1]) / 2.0,
-    });
-    resolve_pill_placement(pill, point, width_points, height_points)
-}
-
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(super) fn current_placement<R: Runtime>(pill: &WebviewWindow<R>) -> Option<PillPlacement> {
-    let size = pill.inner_size().ok()?;
-    let pos = pill.outer_position().ok()?;
-    if size.width == 0 || size.height == 0 {
-        return None;
-    }
-    Some(PillPlacement {
-        x: pos.x,
-        y: pos.y,
-        width: size.width as i32,
-        height: size.height as i32,
-    })
-}
-
-pub(super) fn dimension_changed(current: f64, desired: f64) -> bool {
-    (current - desired).abs() > 1.0
-}
-
-pub(super) fn position_changed(current: i32, desired: i32) -> bool {
+fn differs(current: i32, desired: i32) -> bool {
     current.abs_diff(desired) > 1
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(super) fn should_animate_cross_monitor_move(
-    already_placed: bool,
-    current: PillPlacement,
-    target: PillPlacement,
-) -> bool {
-    if !already_placed {
-        return false;
-    }
-    let dx = current.x.abs_diff(target.x);
-    let dy = current.y.abs_diff(target.y);
-    let recenter_budget = current
-        .width
-        .abs_diff(target.width)
-        .saturating_add(current.height.abs_diff(target.height))
-        .saturating_add(8);
-    dx > recenter_budget || dy > recenter_budget
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn snap_linux_placement_to_mapped_size(
-    requested: PillPlacement,
-    mapped_size: [i32; 2],
-) -> PillPlacement {
-    let width = mapped_size[0].max(requested.width).max(1);
-    let height = mapped_size[1].max(requested.height).max(1);
-    if width == requested.width && height == requested.height {
-        return requested;
-    }
-    PillPlacement {
-        x: requested.x - (width - requested.width) / 2,
-        y: requested.y - (height - requested.height),
-        width,
-        height,
-    }
-}
-
-pub(crate) fn apply_pill_placement<R: Runtime>(
-    pill: &WebviewWindow<R>,
-    placement: PillPlacement,
-) -> bool {
-    super::pill_animation::cancel_pending_pill_tween();
-
-    #[cfg(target_os = "linux")]
-    let desired_size = {
-        let scale = pill.scale_factor().unwrap_or(1.0).max(0.1);
-        (
-            placement.width.max(1) as f64 * scale,
-            placement.height.max(1) as f64 * scale,
-        )
-    };
-    #[cfg(not(target_os = "linux"))]
-    let desired_size = (
-        placement.width.max(1) as f64,
-        placement.height.max(1) as f64,
-    );
-
-    let needs_resize = pill
-        .inner_size()
-        .map(|cur| {
-            dimension_changed(cur.width as f64, desired_size.0)
-                || dimension_changed(cur.height as f64, desired_size.1)
-        })
-        .unwrap_or(true);
-
-    #[cfg(not(target_os = "linux"))]
-    let needs_reposition = pill
-        .outer_position()
-        .map(|cur| position_changed(cur.x, placement.x) || position_changed(cur.y, placement.y))
-        .unwrap_or(true);
-
-    #[cfg(target_os = "linux")]
-    let needs_reposition;
-
+/// Puts the window at `placement` if it is not already there.
+pub(crate) fn apply_pill_placement<R: Runtime>(pill: &WebviewWindow<R>, placement: PillPlacement) {
     #[cfg(target_os = "windows")]
     {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        };
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
 
-        if needs_resize || needs_reposition {
-            if let Ok(hwnd) = pill.hwnd() {
-                let mut flags = SWP_NOZORDER | SWP_NOACTIVATE;
-                if !needs_resize {
-                    flags |= SWP_NOSIZE;
-                }
-                if !needs_reposition {
-                    flags |= SWP_NOMOVE;
-                }
-
-                unsafe {
-                    let _ = SetWindowPos(
-                        hwnd,
-                        None,
-                        placement.x,
-                        placement.y,
-                        placement.width,
-                        placement.height,
-                        flags,
-                    );
-                }
-
-                if crate::system::logger::is_verbose() {
-                    let actual = current_placement(pill);
-                    log::debug!(
-                        "pill apply_pill_placement (sync): needs_resize={needs_resize} needs_reposition={needs_reposition} intended={placement:?} actual_after_setwindowpos={actual:?}"
-                    );
-                }
+        // Crossing to a monitor with another scale makes tao resize the window
+        // to keep its logical size, so check the result once.
+        for _ in 0..2 {
+            let settled = pill.inner_size().is_ok_and(|size| {
+                !differs(size.width as i32, placement.width) && !differs(size.height as i32, placement.height)
+            }) && pill.outer_position().is_ok_and(|position| {
+                !differs(position.x, placement.x) && !differs(position.y, placement.y)
+            });
+            if settled {
+                return;
+            }
+            let Ok(hwnd) = pill.hwnd() else { return };
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    placement.x,
+                    placement.y,
+                    placement.width,
+                    placement.height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
             }
         }
     }
 
     #[cfg(target_os = "linux")]
-    {
-        if let Some(window) = crate::core::hyprland::pill_window() {
-            if window.size != [placement.width, placement.height] {
-                if let Err(error) = crate::core::hyprland::resize_window(
-                    &window.address,
-                    placement.width,
-                    placement.height,
-                ) {
-                    log::warn!("Linux pill resize failed: {error}");
-                }
-            }
-            needs_reposition = position_changed(window.at[0], placement.x)
-                || position_changed(window.at[1], placement.y);
-            if needs_reposition {
-                if let Err(error) = crate::core::hyprland::move_window(&window.address, placement.x, placement.y) {
-                    log::warn!("Linux pill positioning failed: {error}");
-                }
-            }
-        } else {
-            if pill.is_visible().unwrap_or(false) && crate::core::hyprland::session_available() {
-                log::warn!("Linux pill placement unavailable: the compositor has not exposed this process's pill window");
-            }
-            needs_reposition = false;
-            if needs_resize {
-                pill.set_size(tauri::LogicalSize::new(
-                    placement.width as f64,
-                    placement.height as f64,
-                ))
-                .ok();
-            }
-        }
+    if placement_backend() == PlacementBackend::Hyprland {
+        // Placed after mapping, once the compositor exposes the window.
+        return;
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "windows"))]
     {
         let scale = pill.scale_factor().unwrap_or(1.0).max(0.1);
-        if needs_resize {
-            pill.set_size(tauri::LogicalSize::new(
-                placement.width as f64 / scale,
-                placement.height as f64 / scale,
-            ))
-            .ok();
+        let size = pill.inner_size().map(|size| size.to_logical::<f64>(scale));
+        if !size.is_ok_and(|size| {
+            !differs(size.width.round() as i32, placement.width)
+                && !differs(size.height.round() as i32, placement.height)
+        }) {
+            pill.set_size(tauri::LogicalSize::new(placement.width, placement.height)).ok();
         }
-        if needs_reposition {
-            pill.set_position(tauri::PhysicalPosition::new(placement.x, placement.y))
-                .ok();
+        pill.set_position(tauri::LogicalPosition::new(placement.x, placement.y)).ok();
+    }
+}
+
+/// Moves the mapped Hyprland window onto `placement`.
+#[cfg(target_os = "linux")]
+pub(super) fn place_hyprland_window(window: &crate::core::hyprland::ActiveWindow, placement: PillPlacement) {
+    use crate::core::hyprland;
+    if window.size != [placement.width, placement.height] {
+        if let Err(error) = hyprland::resize_window(&window.address, placement.width, placement.height) {
+            log::warn!("Linux pill resize failed: {error}");
         }
     }
-
-    needs_resize || needs_reposition
+    // Hyprland resizes around the window's origin, so position always follows size.
+    if window.size != [placement.width, placement.height]
+        || differs(window.at[0], placement.x)
+        || differs(window.at[1], placement.y)
+    {
+        if let Err(error) = hyprland::move_window(&window.address, placement.x, placement.y) {
+            log::warn!("Linux pill positioning failed: {error}");
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_scaled_offset_monitor_keeps_pill_inside_logical_work_area() {
-        let placement = placement_for_linux_monitor(
-            crate::core::hyprland::LogicalMonitor {
-                work_x: 0.0,
-                work_y: 1106.0,
-                work_width: 2048.0,
-                work_height: 1126.0,
-                scale: 1.25,
-            },
-            200.0,
-            200.0,
-        );
-
-        assert_eq!(placement.x, 924);
-        assert_eq!(placement.y, 2016);
-        assert_eq!(placement.width, 200);
-        assert_eq!(placement.height, 200);
+    fn points(x: f64, y: f64, width: f64, height: f64, device_scale: f64) -> WorkArea {
+        WorkArea { monitor_x: x, monitor_y: y, x, y, width, height, unit: 1.0, device_scale }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn linux_mapped_min_size_keeps_content_bottom_in_the_work_area() {
-        let requested = PillPlacement {
-            x: 964,
-            y: 2144,
-            width: 120,
-            height: 72,
-        };
+    fn every_edge_is_flush_and_centered_on_the_other_axis() {
+        let area = WorkArea { y: 26.0, height: 1054.0, ..points(0.0, 0.0, 1920.0, 1080.0, 1.0) };
+        for (edge, x, y) in [
+            (PillEdge::Bottom, 760, 880),
+            (PillEdge::Top, 760, 26),
+            (PillEdge::Left, 0, 453),
+            (PillEdge::Right, 1520, 453),
+        ] {
+            assert_eq!(placement_on_edge(area, edge), PillPlacement { x, y, width: 400, height: 200 }, "{edge:?}");
+        }
+    }
 
-        assert_eq!(
-            snap_linux_placement_to_mapped_size(requested, [200, 200]),
-            PillPlacement {
-                x: 924,
-                y: 2016,
-                width: 200,
-                height: 200,
+    #[test]
+    fn stays_inside_the_work_area_on_offset_and_negative_monitors() {
+        for (x, y) in [(-2560.0, 300.0), (0.0, 1080.0), (1920.0, -1440.0)] {
+            for scale in [1.0, 1.25, 1.5, 1.6, 2.0] {
+                let area = points(x, y, 2560.0 / scale, 1440.0 / scale, scale);
+                for edge in [PillEdge::Bottom, PillEdge::Top, PillEdge::Left, PillEdge::Right] {
+                    let placed = placement_on_edge(area, edge);
+                    assert!(f64::from(placed.x) >= x - 0.5 && f64::from(placed.y) >= y - 0.5, "{edge:?} {scale}");
+                    assert!(f64::from(placed.x + placed.width) <= x + area.width + 0.5, "{edge:?} {scale}");
+                    assert!(f64::from(placed.y + placed.height) <= y + area.height + 0.5, "{edge:?} {scale}");
+                }
             }
-        );
-        assert_eq!(
-            snap_linux_placement_to_mapped_size(requested, [120, 72]),
-            requested
-        );
-    }
-
-    #[test]
-    fn dimension_changed_respects_one_pixel_tolerance() {
-        assert!(!dimension_changed(380.0, 380.9));
-        assert!(dimension_changed(380.0, 475.0));
-    }
-
-    #[test]
-    fn position_changed_respects_one_pixel_tolerance() {
-        assert!(!position_changed(100, 101));
-        assert!(position_changed(100, 250));
-    }
-
-    fn monitor(
-        work_x: i32,
-        work_y: i32,
-        work_width: u32,
-        work_height: u32,
-        scale_factor: f64,
-    ) -> MonitorSnapshot {
-        MonitorSnapshot {
-            work_x,
-            work_y,
-            work_width,
-            work_height,
-            scale_factor,
         }
     }
 
     #[test]
-    fn prefers_target_monitor_then_primary_monitor() {
-        let primary = monitor(0, 0, 1920, 1080, 1.0);
-        let secondary = monitor(1920, 0, 2560, 1440, 1.5);
-
-        assert_eq!(
-            choose_monitor(Some(secondary), Some(primary)),
-            Some(secondary)
-        );
-        assert_eq!(choose_monitor(None, Some(primary)), Some(primary));
-        assert_eq!(choose_monitor(None, None), None);
-    }
-
-    #[test]
-    fn centers_on_secondary_monitor_with_positive_coordinates() {
-        let placement = placement_for_monitor(monitor(1920, 0, 2560, 1400, 1.0), 380.0, 44.0);
-
-        assert_eq!(placement.width, 380);
-        assert_eq!(placement.height, 44);
-        assert_eq!(placement.x, 3010);
-        assert_eq!(placement.y, 1340);
-    }
-
-    #[test]
-    fn centers_on_monitor_with_negative_coordinates() {
-        let placement = placement_for_monitor(monitor(-2560, 0, 2560, 1400, 1.0), 380.0, 44.0);
-
-        assert_eq!(placement.x, -1470);
-        assert_eq!(placement.y, 1340);
-    }
-
-    #[test]
-    fn respects_retina_scaling() {
-        let placement = placement_for_monitor(monitor(0, 0, 2880, 1800, 2.0), 380.0, 44.0);
-
-        assert_eq!(placement.width, 760);
-        assert_eq!(placement.height, 88);
-        assert_eq!(placement.x, 1060);
-        assert_eq!(placement.y, 1680);
-    }
-
-    #[test]
-    fn uses_work_area_bottom_instead_of_full_monitor_height() {
-        let placement = placement_for_monitor(monitor(0, 40, 1920, 1040, 1.0), 380.0, 44.0);
-
-        assert_eq!(placement.y, 1020);
-    }
-
-    #[test]
-    fn content_width_places_narrower_pill_centered() {
-        let placement = placement_for_monitor(monitor(0, 0, 1920, 1040, 1.0), 92.0, 44.0);
-
-        assert_eq!(placement.width, 92);
-        assert_eq!(placement.x, 914);
-        assert_eq!(placement.y, 980);
-    }
-
-    #[test]
-    fn content_width_scales_into_physical_pixels() {
-        let placement = placement_for_monitor(monitor(0, 0, 2880, 1800, 1.5), 92.0, 44.0);
-
-        assert_eq!(placement.width, 138);
-        assert_eq!(placement.x, 1371);
-    }
-
-    #[test]
-    fn taller_pill_window_rises_off_the_work_area_bottom() {
-        let tall = placement_for_monitor(monitor(0, 0, 1920, 1040, 1.0), 92.0, 64.0);
-        let normal = placement_for_monitor(monitor(0, 0, 1920, 1040, 1.0), 92.0, 44.0);
-
-        assert_eq!(tall.height, 64);
-        assert_eq!(tall.y, normal.y - 20);
-        assert_eq!(tall.x, normal.x);
-    }
-
-    fn placement(x: i32, y: i32, width: i32, height: i32) -> PillPlacement {
-        PillPlacement {
-            x,
-            y,
-            width,
-            height,
+    fn fractional_scales_land_on_whole_device_pixels() {
+        // A 2560x1440 panel at 1.25 placed below a 1080p one.
+        let placed = placement_on_edge(points(0.0, 1080.0, 2048.0, 1152.0, 1.25), PillEdge::Bottom);
+        assert_eq!((placed.x, placed.y), (824, 2032));
+        let offset = placement_on_edge(points(64.0, 0.0, 2048.0, 1152.0, 1.25), PillEdge::Top);
+        let pixels = f64::from(offset.x - 64) * 1.25;
+        assert_eq!(pixels, pixels.round());
+        for scale in [1.25, 1.5, 1.6, 1.75] {
+            let placed = placement_on_edge(points(0.0, 0.0, 2560.0 / scale, 1440.0 / scale, scale), PillEdge::Left);
+            let pixels = f64::from(placed.y) * scale;
+            assert!((pixels - pixels.round()).abs() < 0.01, "{scale}: {pixels}");
         }
     }
 
     #[test]
-    fn does_not_animate_before_first_placement_even_if_geometry_differs() {
-        let current = placement(0, 1000, 380, 44);
-        let target = placement(1920, 1340, 570, 66);
-
-        assert!(!should_animate_cross_monitor_move(false, current, target));
+    fn physical_units_scale_the_canvas() {
+        // Windows: a 150% monitor to the right of a 100% one.
+        let area = WorkArea {
+            monitor_x: 1920.0, monitor_y: 0.0, x: 1920.0, y: 0.0, width: 2880.0, height: 1728.0,
+            unit: 1.5, device_scale: 1.0,
+        };
+        assert_eq!(
+            placement_on_edge(area, PillEdge::Bottom),
+            PillPlacement { x: 3060, y: 1428, width: 600, height: 300 }
+        );
     }
 
     #[test]
-    fn animates_once_placed_when_position_differs() {
-        let current = placement(0, 1000, 380, 44);
-        let target = placement(1920, 1340, 570, 66);
-
-        assert!(should_animate_cross_monitor_move(true, current, target));
+    fn edges_round_trip_and_match_the_accepted_settings() {
+        for value in crate::data::store::PILL_EDGE_OPTIONS {
+            assert_eq!(PillEdge::from_setting(value).as_str(), *value);
+        }
+        assert_eq!(PillEdge::from_setting("unknown"), PillEdge::Bottom);
+        assert_eq!(PillEdge::default().as_str(), crate::data::store::PILL_EDGE_OPTIONS[0]);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
-    fn does_not_animate_once_placed_when_geometry_already_matches() {
-        let current = placement(0, 1000, 380, 44);
-        let target = placement(0, 1000, 380, 44);
-
-        assert!(!should_animate_cross_monitor_move(true, current, target));
-    }
-
-    #[test]
-    fn does_not_animate_same_monitor_size_only_changes() {
-        let current = placement(770, 1000, 380, 44);
-        let target = placement(770, 1000, 480, 54);
-
-        assert!(!should_animate_cross_monitor_move(true, current, target));
-    }
-
-    #[test]
-    fn does_not_animate_same_monitor_recenter_when_width_changes() {
-        let current = placement(770, 1000, 380, 44);
-        let target = placement(720, 1000, 480, 44);
-
-        assert!(!should_animate_cross_monitor_move(true, current, target));
+    fn linux_backend_only_claims_positions_it_can_set() {
+        use PlacementBackend::*;
+        assert_eq!(linux_backend(true, true, None), Hyprland);
+        assert_eq!(linux_backend(false, true, None), CompositorDecides);
+        assert_eq!(linux_backend(false, true, Some("x11")), Native);
+        assert_eq!(linux_backend(false, false, None), Native);
+        assert_eq!(linux_backend(false, true, Some("wayland,x11")), CompositorDecides);
     }
 }

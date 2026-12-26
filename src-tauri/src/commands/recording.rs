@@ -109,8 +109,8 @@ pub async fn start_input_recording(
 pub async fn start_setup_try_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
-) -> Result<(), String> {
-    pipeline::reserve_starting(state.inner())?;
+) -> Result<u64, String> {
+    let recording = pipeline::reserve_starting(state.inner())?;
 
     let target = capture_in_app_target(&app);
     {
@@ -158,7 +158,7 @@ pub async fn start_setup_try_recording(
     };
 
     match start_result {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(recording),
         Err(e) => {
             let msg = format!(
                 "Failed to start recording: {}",
@@ -174,7 +174,18 @@ pub async fn start_setup_try_recording(
 pub async fn stop_setup_try_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
+    recording: Option<u64>,
 ) -> Result<(), String> {
+    if let Some(recording) = recording {
+        if pipeline::cancel_reserved_start(state.inner(), recording) {
+            pipeline::hide_pill(&app);
+        } else if let Some(capture) = pipeline::reserved_capture(state.inner(), recording) {
+            crate::core::hotkey::set_handless_active(false);
+            // Matched again when the recording is taken, so a newer one is never stopped instead.
+            tauri::async_runtime::spawn(pipeline::run_pipeline_for_ended_capture(app, state.inner().clone(), true, capture));
+        }
+        return Ok(());
+    }
     if pipeline::cancel_starting_reservation(state.inner()) {
         pipeline::hide_pill(&app);
         return Ok(());
@@ -184,6 +195,31 @@ pub async fn stop_setup_try_recording(
         app,
         state.inner().clone(),
     ));
+    Ok(())
+}
+
+/// Throws away the setup recording that `start_setup_try_recording` named. A late call never
+/// touches a recording that started after it. Without a number, it is one the native shortcut started.
+#[tauri::command]
+pub async fn discard_setup_try_recording(
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+    recording: Option<u64>,
+) -> Result<(), String> {
+    let taken = match recording {
+        Some(recording) => pipeline::take_reserved_recording(state.inner(), recording),
+        None => pipeline::take_recording_for_cancel(state.inner()),
+    };
+    if let Some((session, exclusive_mic_session_id, _, _)) = taken {
+        crate::core::hotkey::set_handless_active(false);
+        pipeline::discard_recording(&app, state.inner(), session, exclusive_mic_session_id).await;
+        // The native shortcut also keeps a copy for recovery after a crash.
+        if recording.is_none() && lock_state(&state)?.lifecycle.is_idle() {
+            pipeline::failover::abandon_live();
+        }
+    } else if recording.is_none() {
+        pipeline::hide_pill(&app);
+    }
     Ok(())
 }
 
@@ -376,79 +412,45 @@ pub fn set_pill_interactive(
 }
 
 #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
-#[tauri::command]
+// Off the main thread, like every real caller: showing a window needs that
+// thread, so waiting there for it to appear would never succeed.
+#[tauri::command(async)]
 pub fn native_test_pill(
     app: AppHandle,
     state: Option<String>,
     message: Option<String>,
     context: Option<String>,
+    point: Option<[f64; 2]>,
 ) -> Result<serde_json::Value, String> {
     crate::pipeline::native_test_pill(
         &app,
         state.as_deref(),
         message.as_deref(),
         context.as_deref(),
+        point,
     )
 }
 
 #[tauri::command]
-pub fn hide_dictation_pill(app: AppHandle) -> Result<(), String> {
+pub fn hide_dictation_pill(app: AppHandle, expected_state: Option<String>) -> Result<(), String> {
     // A finished message can time out while an app records. That pill has to stay.
     if app.state::<SharedState>().lock().is_ok_and(|state| state.current_app().is_some()) {
         return Ok(());
     }
-    crate::pipeline::hide_pill(&app);
+    crate::pipeline::dismiss_pill(&app, expected_state.as_deref());
     Ok(())
 }
 
+/// Whether this desktop lets Verenu choose the pill's screen edge.
 #[tauri::command]
-pub fn set_pill_size(
-    app: AppHandle,
-    state: tauri::State<'_, SharedState>,
-    width: f64,
-    height: f64,
-) -> Result<(), String> {
+pub fn pill_placement_support() -> bool {
+    #[cfg(target_os = "linux")]
     {
-        let Some(pill) = app.get_webview_window("pill") else {
-            return Ok(());
-        };
-
-        let width_points = if width.is_finite() {
-            width.clamp(60.0, 440.0).round()
-        } else {
-            60.0
-        };
-        let height_points = if height.is_finite() {
-            height.clamp(44.0, 420.0).round()
-        } else {
-            44.0
-        };
-
-        let placement =
-            crate::pipeline::placement_for_current_monitor(&pill, width_points, height_points)
-                .unwrap_or_else(|| {
-                    let scale = pill.scale_factor().unwrap_or(1.0).max(0.1);
-                    let cur_pos = pill.outer_position().unwrap_or_default();
-                    let w = (width_points * scale).round() as i32;
-                    let h = (height_points * scale).round() as i32;
-                    let (cur_w, cur_h) = pill
-                        .outer_size()
-                        .map(|size| (size.width as f64, size.height as f64))
-                        .unwrap_or((w as f64, h as f64));
-                    crate::pipeline::PillPlacement {
-                        x: cur_pos.x + ((cur_w - w as f64) / 2.0).round() as i32,
-                        y: cur_pos.y + (cur_h - h as f64).round() as i32,
-                        width: w,
-                        height: h,
-                    }
-                });
-        let mut st = lock_state(&state)?;
-        st.pill_width_points = width_points;
-        st.pill_height_points = height_points;
-        st.pill_placement = Some(placement);
-        drop(st);
-        crate::pipeline::apply_pill_placement(&pill, placement);
-        Ok(())
+        crate::pipeline::placement_backend() != crate::pipeline::PlacementBackend::CompositorDecides
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        cfg!(desktop)
     }
 }
 

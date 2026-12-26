@@ -15,7 +15,8 @@ test('Audio settings say when echo cancellation is not running', async ({ page, 
       await route.fulfill({ response, json: problem });
     });
     await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Audio' }).click();
+    await page.locator('[data-debug-id="settings.advanced"]').click();
+    await page.getByRole('button', { name: 'More options', exact: true }).click();
     const row = page.locator('[data-setting-target="audio-echo-cancellation"]');
     const toggle = row.getByRole('switch', { name: 'Echo cancellation' });
     await expect(toggle).toHaveAttribute('aria-checked', 'false');

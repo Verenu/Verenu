@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { modalFocusTrap } from '../modalFocus';
-  import { portal } from '../portal';
-  import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../motion';
   import { onMount } from 'svelte';
+  import ApprovalDialog from './ApprovalDialog.svelte';
   import Toggle from './Toggle.svelte';
-  import { ACCESS_PERMISSIONS, NEVER_IN_ALLOW_ALL, type AccessClient } from '../appAccess';
+  import { ACCESS_PERMISSIONS, NEVER_IN_ALLOW_ALL, askerText, durationText, type AccessClient } from '../appAccess';
 
+  /** One switch for each permission: for agents, and for apps that ask for more than dictation. */
   let { allowReady, busy, code, persistent = false, client = null, error = '', ondeny, onapprove }: {
     allowReady: boolean;
     busy: boolean;
@@ -16,53 +15,57 @@
     ondeny: () => void;
     onapprove: (scopes: string[]) => void;
   } = $props();
-  let denyButton = $state<HTMLButtonElement | null>(null);
+
+  const NOTES: Record<string, string> = {
+    metadata: 'Also when and where you dictated, not the words.',
+    destructive: 'Only where it can also make changes.',
+    provider_calls: 'Your provider may charge for these.',
+  };
   let selected = $state<string[]>([]);
   // A named app starts with nothing switched on; an agent starts with reading.
   onMount(() => { if (!client) selected = ['metadata']; });
   const permissions = $derived(client ? ACCESS_PERMISSIONS.filter(({ id }) => client.scopes.includes(id)) : ACCESS_PERMISSIONS);
   const allowAll = $derived(permissions.map(({ id }) => id).filter((id) => !NEVER_IN_ALLOW_ALL.includes(id)));
 
-  function onKeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || busy) return;
-    event.preventDefault();
-    ondeny();
+  function choose(id: string, on: boolean) {
+    selected = on ? [...selected, id] : selected.filter((other) => other !== id);
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-<button type="button" class="ui-modal-backdrop agent-pair-backdrop" aria-label="Deny agent access"
-  use:portal disabled={busy} onclick={ondeny} in:modalBackdrop|global={{ duration: 180 }} out:modalBackdrop|global={{ duration: 160 }}></button>
-<div class="ui-modal-card ui-modal-card--portalled agent-pair-dialog" use:portal
-  use:modalFocusTrap={{ active: true, initialFocus: () => denyButton, restoreFocus: () => null }}
-  role="dialog" aria-modal="true" aria-labelledby="agent-pair-title" aria-describedby="agent-pair-body" tabindex="-1"
-  in:modalCard|global={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-  out:modalCard|global={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}>
-  <div class="ui-modal-head"><h2 id="agent-pair-title" class="ui-modal-title agent-name">{client ? `Allow access for ${client.name}?` : 'Allow agent access?'}</h2></div>
-  <div class="ui-modal-body"><p id="agent-pair-body" class="ui-modal-copy">Check that the code matches the one shown by {client?.name ?? 'the agent'}: <strong class="agent-code">{code}</strong>. Choose what this {client ? 'app' : 'agent'} can access. {persistent ? 'It requests long-term access that persists until revoked, including after Verenu restarts.' : 'Access expires after one hour or when Verenu quits.'} Read access includes history metadata.</p>
-    <div class="agent-permissions">
-      {#each permissions as permission (permission.id)}
-        <div class="agent-permission"><span>{permission.label}</span><Toggle checked={selected.includes(permission.id)} label={permission.label} disabled={busy} onchange={(enabled) => { selected = enabled ? [...selected, permission.id] : selected.filter((id) => id !== permission.id); }} /></div>
-      {/each}
-    </div>
-    {#if persistent}<p class="ui-modal-copy">Anyone with its token can use its permissions until access is revoked.</p>{/if}
-    <p class="ui-modal-copy">Deleting also requires permission to change the affected area. Provider tests may incur charges.</p>
-    {#if error}<p class="agent-error" role="alert">{error}</p>{/if}
-  </div>
-  <div class="ui-modal-foot"><div class="ui-modal-actions">
-    <button bind:this={denyButton} type="button" class="btn-ghost" disabled={busy} onclick={ondeny}>Deny</button>
+<ApprovalDialog
+  width={permissions.length > 4 ? 680 : 460}
+  title={client ? `Allow access for ${client.name}?` : 'Allow agent access?'}
+  asker={askerText(client)}
+  {code}
+  duration={`${durationText(persistent)}${persistent ? ' Anyone with its token can use it.' : ''}`}
+  {busy}
+  {error}
+  denyLabel="Deny agent access"
+  {ondeny}
+>
+  <h3 id="agent-can">What it can do</h3>
+  <ul aria-labelledby="agent-can">
+    {#each permissions as permission (permission.id)}
+      <li>
+        <div><span>{permission.label}</span>{#if NOTES[permission.id]}<small>{NOTES[permission.id]}</small>{/if}</div>
+        <Toggle checked={selected.includes(permission.id)} label={permission.label} disabled={busy} onchange={(on) => choose(permission.id, on)} />
+      </li>
+    {/each}
+  </ul>
+  {#snippet allow()}
     {#if allowAll.length}<button type="button" class="btn-ghost" disabled={busy || !allowReady} onclick={() => onapprove(allowAll)}>Allow all except dictation</button>{/if}
-    <button type="button" class="btn-primary" disabled={busy || !allowReady || (!!client && !selected.length)} onclick={() => onapprove(selected)}>Allow selected</button>
-  </div></div>
-</div>
+    <button type="button" class="btn-ghost" disabled={busy || !allowReady || (!!client && !selected.length)} onclick={() => onapprove(selected)}>Allow selected</button>
+  {/snippet}
+</ApprovalDialog>
 
 <style>
-  .agent-pair-backdrop { border: 0; cursor: default; padding: 0; z-index: 160; }
-  .agent-pair-dialog { z-index: 161; }
-  .ui-modal-actions { flex-wrap: wrap; }
-  .agent-name { overflow-wrap: anywhere; }
-  .agent-code { font-family: var(--mono); font-weight: 600; }
-  .agent-error { color: var(--danger); font-size: 12px; margin: 0.6rem 0 0; }
-  .agent-permissions { display: grid; gap: 0.65rem; margin: 1rem 0; }
-  .agent-permission { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  h3 { color: var(--ink-strong); font-size: 13px; font-weight: 600; line-height: 1.4; margin: 12px 0 2px; }
+  ul { column-gap: 28px; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); list-style: none; margin: 0; padding: 0; }
+  li { align-items: center; border-bottom: 1px solid var(--line-soft); display: flex; gap: 12px; justify-content: space-between; min-height: 40px; padding: 6px 0; }
+  li:last-child, li:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
+  li div { display: flex; flex-direction: column; min-width: 0; }
+  li span { color: var(--ink-strong); font-size: 13px; line-height: 1.4; }
+  small { color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.4; }
+  /* In a short window every permission still fits without scrolling. */
+  @media (max-height: 640px) { li { min-height: 34px; padding: 4px 0; } }
 </style>

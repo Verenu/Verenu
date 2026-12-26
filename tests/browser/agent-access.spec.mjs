@@ -16,8 +16,14 @@ for (const [button, scopes] of [['Allow all except dictation', everyScopeButDict
         },
       };
     });
+    // This button only exists in dev sessions, and it floats over everything, so on a phone it covers the dialog's own.
+    await page.addStyleTag({ content: '.dev-session-launcher { display: none !important; }' });
     const dialog = page.getByRole('dialog', { name: 'Allow agent access?' });
-    await expect(dialog).toContainText('long-term access');
+    await expect(dialog).toContainText('until you remove it in Settings, Integrations');
+    await expect(dialog).toContainText('A1B2C3D4E5F6');
+    await expect(dialog).toContainText('not Verenu itself');
+    await expect(dialog.getByRole('button', { name: 'Deny' })).toBeFocused();
+    await expect(dialog.getByRole('switch')).toHaveCount(11);
     for (const action of await dialog.locator('.ui-modal-actions button').all()) await expect(action).toBeInViewport({ ratio: 1 });
     const card = await dialog.boundingBox();
     const deny = await dialog.getByRole('button', { name: 'Deny', exact: true }).boundingBox();

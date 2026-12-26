@@ -10,7 +10,7 @@ those apps or websites.
 
 1. Open **Contexts** and select the context where the snippet belongs.
 2. Open the **Snippets** tab.
-3. Choose **+ Snippet**.
+3. Choose **Add snippet**.
 4. Enter one or more **Trigger** phrases. Separate aliases with commas.
 5. Enter the **Expansion** that Verenu should insert.
 6. Optionally add **Cleanup instructions** for the expansion.
@@ -49,7 +49,7 @@ Instructions are optional. They are added to the cleanup model's prompt only whe
 
 Write instructions as a direct request. For example, `Do not add a period after this phrase.`
 
-Use the context's **Custom instructions** when a rule applies to everything you dictate in that context. Use snippet instructions when the rule belongs only to one expansion.
+Use the context's **Instructions** when a rule applies to everything you dictate in that context. Use snippet instructions when the rule belongs only to one expansion.
 
 ## Reuse and move snippets
 

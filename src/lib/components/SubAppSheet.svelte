@@ -2,13 +2,11 @@
   import { untrack } from 'svelte';
   import { invoke } from '../tauri';
   import { formatIpcError, type ContextSubApp, type TitleMatchMode } from '../stores';
-  import { contextsStore } from '../contextsStore.svelte';
-  import { modalFocusTrap } from '../modalFocus';
-  import { modalBackdrop, modalCard, MOTION_MS, MOTION_PX, motionMs, motionPx } from '../motion';
-  import { scale } from 'svelte/transition';
-  import { backOut } from 'svelte/easing';
+  import { assignSubApp, contextsStore, orderedContexts } from '../contextsStore.svelte';
   import CompactSelect from './CompactSelect.svelte';
   import AppIcon from './AppIcon.svelte';
+  import Dialog from './Dialog.svelte';
+  import Icon from './Icon.svelte';
   import {
     MATCH_MODES,
     SUB_APP_LABEL_LIMIT,
@@ -36,25 +34,29 @@
   let saving = $state(false);
   let error = $state('');
   let labelInput = $state<HTMLInputElement | null>(null);
+  /** Set once the sub-app exists, so a second try only repeats the part that failed. Its name and rule are fixed by then. */
+  let created = $state.raw<ContextSubApp | null>(null);
+  const locked = $derived(saving || created !== null);
 
   const matchesCapture = $derived(titleRuleMatches(pattern, matchMode, capture.window_title));
-  const canSave = $derived(!saving && pattern.trim().length > 0 && label.trim().length > 0);
+  const canSave = $derived(!saving && (created !== null || (pattern.trim().length > 0 && label.trim().length > 0)));
   const modeOptions = MATCH_MODES.map((mode) => ({ value: mode.id, label: mode.label }));
+
+  const LATER = 0;
+  let groupId = $state(LATER);
+  const groupOptions = $derived([{ value: LATER, label: 'Decide later' }, ...orderedContexts(contextsStore.contexts).filter((context) => !context.is_everywhere).map((context) => ({ value: context.id, label: context.name }))]);
 
   async function save() {
     if (!canSave) return;
     saving = true;
     error = '';
     try {
-      const saved = await invoke<ContextSubApp>('create_sub_app', {
-        executable,
-        appName,
-        label: label.trim(),
-        icon: null,
-        titlePattern: pattern.trim(),
-        matchMode,
-      });
-      contextsStore.subApps = [...contextsStore.subApps.filter((s) => s.id !== saved.id), saved];
+      if (!created) {
+        created = await invoke<ContextSubApp>('create_sub_app', { executable, appName, label: label.trim(), icon: null, titlePattern: pattern.trim(), matchMode });
+        const saved = created;
+        contextsStore.subApps = [...contextsStore.subApps.filter((item) => item.id !== saved.id), saved];
+      }
+      if (groupId !== LATER) await assignSubApp(created, groupId);
       onClose();
     } catch (err) {
       error = formatIpcError(err);
@@ -63,178 +65,64 @@
     }
   }
 
-  function handleKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && !document.querySelector('.sub-app-sheet [aria-expanded="true"]')) onClose();
+  function onEnter(event: KeyboardEvent) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    void save();
+  }
+
+  /** Escape closes an open menu first. */
+  function close() {
+    if (!document.querySelector('.sub-app-sheet [aria-expanded="true"]')) onClose();
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<Dialog title="New sub-app" width={460} busy={saving} class="sub-app-sheet" initialFocus={() => labelInput} onclose={close}>
+  <div class="source"><AppIcon exe={executable} label={appName} size={18} /><span>One window of {appName}</span></div>
 
-<button type="button" class="ui-modal-backdrop sub-app-backdrop" aria-label="Close dialog" tabindex="-1" onclick={onClose} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
-<div
-  class="ui-modal-card sub-app-sheet"
-  role="dialog"
-  aria-modal="true"
-  aria-labelledby="sub-app-sheet-title"
-  tabindex="-1"
-  use:modalFocusTrap={{ active: true, initialFocus: () => labelInput }}
-  in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-  out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
->
-  <div class="ui-modal-head">
-    <h2 id="sub-app-sheet-title" class="ui-modal-title">New sub-app</h2>
-    <div class="sub-app-app">
-      <AppIcon exe={executable} label={appName} size={18} />
-      <span>{appName}</span>
+  <div class="part">
+    <label class="part-title" for="sub-app-label">Name</label>
+    <input id="sub-app-label" class="ui-input" type="text" maxlength={SUB_APP_LABEL_LIMIT} placeholder="e.g. Acme Slack" bind:value={label} disabled={locked} bind:this={labelInput} autocomplete="off" onkeydown={onEnter} />
+  </div>
+
+  <div class="part">
+    <span class="part-title">Window title</span>
+    <div class="rule">
+      <div class="mode" class:fixed={locked} inert={locked}><CompactSelect value={matchMode} options={modeOptions} label="Title match" onchange={(mode) => { matchMode = mode; }} /></div>
+      <input class="ui-input" type="text" maxlength={SUB_APP_PATTERN_LIMIT} aria-label="Window title text" aria-describedby="sub-app-match" bind:value={pattern} disabled={locked} autocomplete="off" spellcheck="false" onkeydown={onEnter} />
     </div>
+    <p id="sub-app-match" class="match" class:is-match={matchesCapture} role="status">
+      <Icon name={matchesCapture ? 'check' : 'warning'} size={14} />{matchesCapture ? 'Matches the window you captured' : 'Does not match the window you captured'}
+    </p>
   </div>
 
-  <div class="ui-modal-body">
-    <label class="sub-app-field" for="sub-app-label">Name</label>
-    <input
-      id="sub-app-label"
-      class="ui-input"
-      type="text"
-      maxlength={SUB_APP_LABEL_LIMIT}
-      placeholder="e.g. Acme Slack"
-      bind:value={label}
-      bind:this={labelInput}
-      autocomplete="off"
-      onkeydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void save(); } }}
-    />
-
-    <span class="sub-app-field">Window title</span>
-    <div class="sub-app-rule">
-      <CompactSelect
-        value={matchMode}
-        options={modeOptions}
-        label="Title match"
-        onchange={(mode) => (matchMode = mode)}
-      />
-      <div class="sub-app-pattern">
-        <input
-          class="ui-input ui-input--dense"
-          type="text"
-          maxlength={SUB_APP_PATTERN_LIMIT}
-          aria-label="Window title text"
-          onkeydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void save(); } }}
-          aria-describedby="sub-app-match"
-          bind:value={pattern}
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <span id="sub-app-match" class="sub-app-match" class:is-match={matchesCapture} role="status">
-          {#key matchesCapture}
-            <svg
-              in:scale={{ start: 0.4, duration: motionMs(MOTION_MS.base), easing: backOut }}
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-label={matchesCapture ? 'Matches this window' : "Doesn't match this window"}
-            >
-              {#if matchesCapture}<path d="M20 6 9 17l-5-5"/>{:else}<path d="M18 6 6 18M6 6l12 12"/>{/if}
-            </svg>
-          {/key}
-        </span>
-      </div>
+  {#if groupOptions.length > 1}
+    <div class="part group-part">
+      <span class="part-title">Context group</span>
+      <CompactSelect value={groupId} options={groupOptions} label="Context group" openAbove onchange={(id) => { groupId = id; }} />
     </div>
+  {/if}
 
-    {#if error}<p class="save-error" role="alert">{error}</p>{/if}
-  </div>
+  {#if error}<p class="save-error" role="alert">{error}</p>{/if}
 
-  <div class="ui-modal-foot ui-modal-actions">
-    <button type="button" class="btn-ghost" onclick={onClose}>Cancel</button>
-    <button type="button" class="btn-primary" onclick={save} disabled={!canSave}>
-      Create
-    </button>
-  </div>
-</div>
+  {#snippet footer()}
+    <button type="button" class="btn-ghost" disabled={saving} onclick={onClose}>Cancel</button>
+    <button type="button" class="btn-primary" onclick={() => void save()} disabled={!canSave}>{created ? 'Try again' : 'Create sub-app'}</button>
+  {/snippet}
+</Dialog>
 
 <style>
-  .sub-app-backdrop {
-    appearance: none;
-    border: 0;
-    padding: 0;
-  }
-
-  .sub-app-sheet {
-    --ui-modal-w: 460px;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .sub-app-sheet .ui-modal-body {
-    overflow: visible;
-  }
-
-  .sub-app-app {
-    align-items: center;
-    color: var(--ink-mute);
-    display: flex;
-    font-size: 12.5px;
-    gap: 8px;
-    margin-top: 6px;
-  }
-
-  .sub-app-field {
-    color: var(--ink-soft);
-    display: block;
-    font-size: 12px;
-    font-weight: 500;
-    margin: 14px 0 6px;
-  }
-
-  #sub-app-label {
-    box-sizing: border-box;
-    width: 100%;
-  }
-
-  .sub-app-rule {
-    align-items: center;
-    display: flex;
-    gap: 8px;
-  }
-
-  .sub-app-pattern {
-    flex: 1;
-    min-width: 0;
-    position: relative;
-  }
-
-  .sub-app-pattern input {
-    box-sizing: border-box;
-    padding-right: 30px;
-    width: 100%;
-  }
-
-  .sub-app-match {
-    color: var(--danger);
-    display: grid;
-    pointer-events: none;
-    place-items: center;
-    position: absolute;
-    right: 10px;
-    top: 50%;
-    transition: color var(--ui-duration-fast) var(--ui-ease-out);
-    translate: 0 -50%;
-  }
-
-  .sub-app-match.is-match {
-    color: var(--success);
-  }
-
-  .sub-app-match svg {
-    grid-area: 1 / 1;
-  }
-
-  .save-error {
-    color: var(--danger);
-    font-size: 12px;
-    margin: 12px 0 0;
-  }
+  :global(.sub-app-sheet .dialog-body) { overflow: visible; }
+  .source { display: flex; align-items: center; gap: var(--s-2); margin-top: -8px; color: var(--ink-mute); font-size: var(--fs-small); overflow-wrap: anywhere; }
+  .part { margin-top: var(--s-4); }
+  .part-title { display: block; margin-bottom: 6px; color: var(--ink-strong); font-size: var(--fs-small); font-weight: 500; }
+  .part > .ui-input { width: 100%; }
+  .rule { --ui-dropdown-trigger-height: 36px; display: flex; align-items: center; gap: var(--s-2); }
+  .fixed { opacity: var(--ui-disabled-opacity); }
+  .rule .ui-input { flex: 1 1 0; min-width: 0; }
+  .match { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; color: var(--danger); font-size: var(--fs-small); }
+  .match.is-match { color: var(--success); }
+  .group-part { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); }
+  .group-part .part-title { margin: 0; }
+  .save-error { margin: var(--s-4) 0 0; color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
 </style>

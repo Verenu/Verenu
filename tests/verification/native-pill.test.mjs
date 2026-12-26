@@ -3,7 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { verifyNativePill } from '../../scripts/verification/native-pill.mjs';
 
-const capsule = { x: 10, y: 10, left: 10, top: 10, right: 82, bottom: 44, width: 72, height: 34 };
+const capsule = { x: 137, y: 154, left: 137, top: 154, right: 263, bottom: 186, width: 126, height: 32 };
 
 test('native pill waits for its load before the first page execution', async () => {
   const stop = new Error('stop after load ordering check');
@@ -49,7 +49,7 @@ for (const failure of ['window', 'idle']) {
 
 for (const [missing, message] of [
   ['pill', 'Visible native pill is missing'],
-  ['cluster', 'Native pill cluster is missing'],
+  ['visible-pill', 'Native pill is not visible: state=handsfree, opacity=0'],
   ['interactive-pill', 'Interactive native pill is missing'],
 ]) {
   test(`native pill verification reports a missing ${missing} as an assertion`, async () => {
@@ -61,12 +61,12 @@ for (const [missing, message] of [
         measurements++;
         const pillMissing = missing === 'pill' || (missing === 'interactive-pill' && measurements > 1);
         return vm.runInNewContext(`(() => { ${script} })()`, {
-          innerWidth: 96,
-          innerHeight: 54,
+          innerWidth: 400,
+          innerHeight: 200,
           document: {
             querySelector: selector => selector === '.pill'
               ? pillMissing ? null : { getBoundingClientRect: () => ({ toJSON: () => capsule }) }
-              : missing === 'cluster' ? null : { offsetWidth: 72, offsetHeight: 34 },
+              : { dataset: { state: 'handsfree' }, style: { opacity: missing === 'visible-pill' ? '0' : '1' } },
             querySelectorAll: () => [],
           },
         });
@@ -74,7 +74,7 @@ for (const [missing, message] of [
     };
     await assert.rejects(verifyNativePill({
       browser,
-      invoke: async () => ({ state: 'handsfree', interactive: true, rect: [10, 10, 72, 34],
+      invoke: async () => ({ state: 'handsfree', interactive: true, rect: [137, 154, 126, 32],
         appIcon: { windowClass: 'Verenu', matchesMain: true } }),
       directory: '.',
       screenshot: async () => { throw new Error('Missing DOM must fail before capturing screenshots'); },

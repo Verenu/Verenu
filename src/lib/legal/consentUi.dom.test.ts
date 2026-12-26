@@ -112,11 +112,11 @@ describe('Settings > Privacy consent controls', () => {
     expect(screen.queryByRole('button', { name: 'Accept terms' })).toBeNull();
   });
 
-  it('writes the accepted date with a space after the status', async () => {
+  it('keeps the accepted date in the tooltip', async () => {
     backend(state('accepted'));
-    const { container } = render(PrivacyConsentSettings);
+    render(PrivacyConsentSettings);
     await waitFor(() => expect(screen.getByTestId('consent-status').textContent).toBe('Accepted'));
-    expect(container.textContent).toMatch(/Accepted on \w+ \d+, 2026|Accepted on \d+ \w+ 2026/);
+    expect(screen.getByTestId('consent-status').title).toMatch(/Accepted on \w+ \d+, 2026|Accepted on \d+ \w+ 2026/);
   });
 
   it('cancelling the delete confirm does not call delete_my_data', async () => {

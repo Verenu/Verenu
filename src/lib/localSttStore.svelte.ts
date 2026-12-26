@@ -50,11 +50,12 @@ export async function refreshLocalState() {
   }
 }
 
-export async function downloadLocalModel(modelIdValue: string): Promise<boolean> {
+/** `quiet` is for downloads the app starts and shows itself, as setup does: no notification prompt, no error toast. */
+export async function downloadLocalModel(modelIdValue: string, { quiet = false } = {}): Promise<boolean> {
   try {
     cancelledDownloads.delete(modelIdValue);
     setDownloadError(modelIdValue, undefined);
-    ensureNotificationPermission().catch(() => {});
+    if (!quiet) ensureNotificationPermission().catch(() => {});
     await invoke('download_local_stt_model', { modelId: modelIdValue });
     await refreshLocalModels();
     await refreshLocalState();
@@ -63,7 +64,7 @@ export async function downloadLocalModel(modelIdValue: string): Promise<boolean>
     console.error('download local model failed', err);
     const message = formatIpcError(err, 'Could not start the transcription model download');
     setDownloadError(modelIdValue, message);
-    emit('verenu:error', message);
+    if (!quiet) emit('verenu:error', message);
     return false;
   }
 }

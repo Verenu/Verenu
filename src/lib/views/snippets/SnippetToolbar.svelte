@@ -8,4 +8,4 @@
 </script>
 
 <SharedListToolbar bind:search bind:sort {sortLabels} onAdd={onNew}
-  placeholder="Search snippets…" searchLabel="Search snippets" actionLabel="New snippet" />
+  placeholder="Search snippets" searchLabel="Search snippets" actionLabel="New snippet" />

@@ -1,231 +1,75 @@
 <script lang="ts">
-  import { formatSyncError as formatIpcError } from '../../errors';
-  import { invoke } from '../../tauri';
+  import { formatSyncError } from '../../errors';
   import { refreshSyncStatus, syncStore } from '../../syncStore.svelte';
-  import { modalFocusTrap } from '../../modalFocus';
-  import { modalBackdrop, modalCard, MOTION_MS, motionMs } from '../../motion';
-  import { fade } from 'svelte/transition';
-  import { icons } from '../../icons';
+  import { invoke } from '../../tauri';
+  import Dialog from '../Dialog.svelte';
+  import PairCode from './sync/PairCode.svelte';
 
   let code = $state('');
   let busy = $state(false);
   let error = $state('');
   let activePeerUuid = $state('');
-
-  let codeInput = $state<HTMLInputElement | null>(null);
-  let rejectButton = $state<HTMLButtonElement | null>(null);
+  let input = $state<HTMLInputElement | null>(null);
 
   const incoming = $derived(
     syncStore.status?.pairing?.kind === 'incoming' && syncStore.status.pairing.phase !== 'failed'
       ? syncStore.status.pairing
       : null,
   );
+  const shownError = $derived(error || (incoming?.error ? formatSyncError(incoming.error, 'Could not complete pairing') : ''));
 
   $effect(() => {
     const peerUuid = incoming?.peer_uuid ?? '';
-    if (peerUuid !== activePeerUuid) {
-      activePeerUuid = peerUuid;
-      code = '';
-      error = '';
-    }
+    if (peerUuid === activePeerUuid) return;
+    activePeerUuid = peerUuid;
+    code = '';
+    error = '';
   });
 
-  async function respond(approve: boolean): Promise<void> {
-    if (!incoming || busy) return;
-    if (!approve && incoming.phase === 'failed') {
-      await dismiss();
-      return;
-    }
+  async function pair() {
+    if (!incoming || busy || code.length !== 6) return;
     busy = true;
     error = '';
     try {
-      await invoke('sync_respond_to_pairing', { code: code.replace(/\s/g, ''), approve });
+      await invoke('sync_respond_to_pairing', { code, approve: true });
       await refreshSyncStatus();
     } catch (err) {
-      error = formatIpcError(err, 'Could not complete pairing');
-    } finally {
-      busy = false;
-    }
+      error = formatSyncError(err, 'Could not complete pairing');
+    } finally { busy = false; }
+    if (error) requestAnimationFrame(() => input?.focus());
   }
 
-  async function dismiss(): Promise<void> {
+  async function reject() {
     if (busy) return;
     busy = true;
-    try {
-      await invoke('sync_respond_to_pairing', { code: '', approve: false });
-    } catch {
-    } finally {
-      await refreshSyncStatus();
-      busy = false;
-    }
-  }
-
-  function handleKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || !incoming) return;
-    event.preventDefault();
-    void dismiss();
+    await invoke('sync_respond_to_pairing', { code: '', approve: false }).catch(() => {});
+    await refreshSyncStatus();
+    busy = false;
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
 {#if incoming}
-  <button
-    class="modal-backdrop pair-backdrop"
-    aria-label="Dismiss pairing request"
-    onclick={dismiss}
-    in:modalBackdrop={{ duration: 180 }}
-    out:modalBackdrop={{ duration: 160 }}
-  ></button>
-  <div
-    class="modal-card pair-card"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Pairing request from {incoming.peer_name}"
-    use:modalFocusTrap={{
-      active: !!incoming,
-      initialFocus: () => codeInput ?? rejectButton,
-    }}
-    in:modalCard={{ duration: motionMs(MOTION_MS.panel) }}
-    out:modalCard={{ duration: motionMs(MOTION_MS.fast) }}
+  <Dialog
+    title="Pair with {incoming.peer_name}?"
+    description="Type the code shown on {incoming.peer_name}."
+    class="pair-card"
+    {busy}
+    closable={false}
+    initialFocus={() => input}
+    onclose={() => void reject()}
   >
-    <div class="pair-head">
-      <div class="pair-icon">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          {@html icons.devices}
-        </svg>
-      </div>
-      <div>
-        <div class="pair-title">Pair with {incoming.peer_name}?</div>
-        <div class="pair-sub">
-          {incoming.peer_name} wants to sync with this device.
-        </div>
-      </div>
-    </div>
-    <label class="pair-label" for="pair-code-input">Code shown on {incoming.peer_name}</label>
-    <input
-      id="pair-code-input"
-      bind:this={codeInput}
-      value={code}
-      class="ui-input pair-code"
-      class:ready={code.length === 6}
-      inputmode="numeric"
-      autocomplete="off"
-      placeholder="000000"
-      maxlength={6}
-      spellcheck="false"
-      disabled={busy}
-      oninput={(event) => {
-        const input = event.currentTarget as HTMLInputElement;
-        const digits = input.value.replace(/\D/g, '').slice(0, 6);
-        code = digits;
-        input.value = digits;
-        error = '';
-      }}
-      onkeydown={(e) => {
-        if (e.key === 'Enter' && !busy && code.replace(/\s/g, '').length === 6) void respond(true);
-      }}
-    />
-    {#if error || incoming.error}
-      <div class="pair-error" role="alert" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>
-        {error || formatIpcError(incoming.error, 'Could not complete pairing')}
-      </div>
-    {/if}
-    <div class="pair-actions">
-      <button
-        bind:this={rejectButton}
-        class="btn-ghost btn-compact"
-        onclick={() => void respond(false)}
-        disabled={busy}
-      >
-        {incoming.phase === 'failed' ? 'Dismiss' : 'Reject'}
-      </button>
-      <button
-        class="btn-primary btn-compact"
-        onclick={() => void respond(true)}
-        disabled={busy || incoming.phase === 'failed' || code.replace(/\s/g, '').length !== 6}
-      >
-        {busy ? 'Pairing…' : 'Pair'}
-      </button>
-    </div>
-  </div>
-{:else}
-  <div hidden></div>
+    <PairCode id="pair-code-input" label="Code shown on {incoming.peer_name}" {code} disabled={busy} invalid={!!shownError} describedby="pair-code-note" bind:input oncode={(next) => { code = next; error = ''; }} onsubmit={() => void pair()} />
+    <p class="note" class:error={!!shownError} id="pair-code-note" role={shownError ? 'alert' : undefined}>
+      {shownError || 'Only pair devices you own. Both will share your words, Contexts, and history.'}
+    </p>
+    {#snippet footer()}
+      <button type="button" class="btn-ghost" onclick={() => void reject()} disabled={busy}>Reject</button>
+      <button type="button" class="btn-primary" onclick={() => void pair()} disabled={busy || code.length !== 6}>{busy ? 'Pairing…' : 'Pair'}</button>
+    {/snippet}
+  </Dialog>
 {/if}
 
 <style>
-  .pair-backdrop {
-    z-index: 70;
-  }
-  .pair-card {
-    z-index: 71;
-    width: min(400px, calc(100vw - 48px));
-    padding: 20px;
-    display: grid;
-    gap: 14px;
-  }
-  .pair-head {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-  }
-  .pair-icon {
-    width: 38px;
-    height: 38px;
-    border-radius: var(--r-md, 10px);
-    background: var(--accent-soft, rgba(125, 125, 125, 0.14));
-    color: var(--accent);
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-  }
-  .pair-icon svg {
-    width: 19px;
-    height: 19px;
-  }
-  .pair-title {
-    font-size: 14.5px;
-    font-weight: 600;
-    color: var(--ink-strong);
-  }
-  .pair-sub {
-    font-size: 12.5px;
-    color: var(--ink-mute);
-    margin-top: 2px;
-    line-height: 1.45;
-  }
-  .pair-label {
-    font-size: 12px;
-    color: var(--ink-mute);
-  }
-  .pair-code {
-    font-family: var(--mono);
-    font-size: 20px;
-    letter-spacing: 0.35em;
-    text-align: center;
-    padding: 10px 8px;
-    transition:
-      border-color var(--ui-duration-base) var(--ui-ease-out),
-      background-color var(--ui-duration-base) var(--ui-ease-out);
-  }
-  .pair-code.ready {
-    border-color: var(--accent);
-  }
-  .pair-error {
-    font-size: 12px;
-    color: var(--danger);
-  }
-  .pair-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 2px;
-  }
+  .note { color: var(--ink-mute); font-size: 13px; line-height: 1.5; margin: 14px 0 0; overflow-wrap: anywhere; }
+  .note.error { color: var(--danger); }
 </style>

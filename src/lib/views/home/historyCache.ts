@@ -1,6 +1,7 @@
 import { HISTORY_PAGE_SIZE, type Entry } from './helpers';
 
-export const HISTORY_MAX_RETAINED = HISTORY_PAGE_SIZE * 5;
+/** Only text is kept, and the list is virtualized, so this can cover weeks of heavy use. */
+export const HISTORY_MAX_RETAINED = HISTORY_PAGE_SIZE * 50;
 
 export type HistoryPageResult = {
   entries: Entry[];

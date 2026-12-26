@@ -92,7 +92,7 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    font-size: 11px;
+    font-size: var(--fs-caption);
     color: var(--ink-mute);
     white-space: nowrap;
   }
@@ -112,7 +112,7 @@
   }
 
   .dl-pct {
-    font-size: 11px;
+    font-size: var(--fs-caption);
     font-variant-numeric: tabular-nums;
     color: var(--ink-mute);
     flex-shrink: 0;

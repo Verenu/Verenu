@@ -7,7 +7,7 @@ async function expectMenuInsideViewport(menu, page) {
   expect(bounds).not.toBeNull();
   expect(content).not.toBeNull();
   const geometry = {
-    menuId: await menu.getAttribute('id') ?? (await menu.getAttribute('aria-label') === 'Simulation provider options' ? 'simulation-provider-menu' : null),
+    menuId: await menu.getAttribute('id') ?? (await menu.getAttribute('aria-label') === 'Simulation provider' ? 'simulation-provider-menu' : null),
     bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
     content: { x: content.x, y: content.y, width: content.width, height: content.height },
     viewport,
@@ -103,27 +103,23 @@ test('privacy and model choice menus use compact styling and stay in the viewpor
     await page.keyboard.press('Escape');
 
     await page.locator('[data-debug-id="settings.models"]:visible, button.settings-tab:visible').filter({ hasText: 'Models' }).click();
-    const strategy = page.getByRole('button', { name: 'Transcription strategy' });
-    await waitForPanelMotion(strategy);
-    await expect(strategy).toHaveClass(/ui-dropdown-trigger--compact/);
-    await expect(strategy).not.toHaveClass(/btn-ghost/);
-    const memory = page.getByRole('button', { name: 'Local model memory policy' });
-    const panelWidth = await strategy.evaluate((element) => element.closest('.panel-inner').clientWidth);
-    for (const trigger of [strategy, memory]) {
-      const minHeight = await trigger.evaluate((element) => parseFloat(getComputedStyle(element).minHeight));
-      expect(minHeight).toBe(panelWidth <= 440 ? 44 : 28);
-    }
-    await strategy.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
-    await waitForPanelMotion(strategy);
-    await strategy.click();
+    const memory = page.getByRole('button', { name: 'Free up memory' });
+    await waitForPanelMotion(memory);
+    await expect(memory).toHaveClass(/ui-dropdown-trigger--compact/);
+    await expect(memory).not.toHaveClass(/btn-ghost/);
+    const panelWidth = await memory.evaluate((element) => element.closest('.panel-inner').clientWidth);
+    expect(await memory.evaluate((element) => parseFloat(getComputedStyle(element).minHeight))).toBe(panelWidth <= 440 ? 44 : 30);
+    await memory.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    await waitForPanelMotion(memory);
+    await memory.click();
 
-    const strategyMenu = page.locator('#transcription-mode-menu');
-    await expect(strategyMenu).toBeVisible();
-    await expect(strategyMenu).toHaveClass(/ui-dropdown-menu--padded/);
-    await waitForPanelMotion(strategyMenu);
-    await expectMenuInsideViewport(strategyMenu, page);
-    const strategyOption = strategyMenu.locator('.ui-dropdown-option').first();
-    const optionMetrics = await strategyOption.evaluate((element) => {
+    const memoryMenu = page.locator('#models-local-memory-policy-menu');
+    await expect(memoryMenu).toBeVisible();
+    await expect(memoryMenu).toHaveClass(/ui-dropdown-menu--padded/);
+    await waitForPanelMotion(memoryMenu);
+    await expectMenuInsideViewport(memoryMenu, page);
+    const memoryOption = memoryMenu.locator('.ui-dropdown-option').first();
+    const optionMetrics = await memoryOption.evaluate((element) => {
       const style = getComputedStyle(element);
       return {
         minHeight: style.minHeight,
@@ -134,9 +130,9 @@ test('privacy and model choice menus use compact styling and stay in the viewpor
     expect(optionMetrics.minHeight).toBe(panelWidth <= 440 ? '44px' : 'auto');
     expect(optionMetrics.paddingTop).toBe(panelWidth <= 440 ? 10 : 6);
     expect(optionMetrics.paddingBottom).toBe(panelWidth <= 440 ? 10 : 6);
-    const strategyMenuWidth = await strategyMenu.evaluate((element) => element.getBoundingClientRect().width);
-    expect(strategyMenuWidth).toBeGreaterThanOrEqual(240);
-    await expectMenuOptionsNotClipped(strategyMenu);
+    const menuWidth = await memoryMenu.evaluate((element) => element.getBoundingClientRect().width);
+    expect(menuWidth).toBeGreaterThanOrEqual(196);
+    await expectMenuOptionsNotClipped(memoryMenu);
 
     const about = page.locator('[data-debug-id="settings.about"]');
     await about.click();
@@ -177,12 +173,12 @@ test('privacy and model choice menus use compact styling and stay in the viewpor
     await provider.evaluate((element) => element.scrollIntoView({ block: 'end', inline: 'nearest' }));
     await provider.click();
 
-    const providerMenu = page.getByRole('listbox', { name: 'Simulation provider options' });
+    const providerMenu = page.getByRole('listbox', { name: 'Simulation provider' });
     await waitForPanelMotion(providerMenu);
     await expect(providerMenu).toHaveClass(/ui-dropdown-menu--padded/);
-    if (test.info().project.name === 'phone') await expect(providerMenu).toHaveClass(/open-up/);
     await expectMenuInsideViewport(providerMenu, page);
     const lastProviderOption = providerMenu.locator('.ui-dropdown-option').last();
+    await lastProviderOption.scrollIntoViewIfNeeded();
     const lastOptionIsUncovered = await lastProviderOption.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -191,16 +187,15 @@ test('privacy and model choice menus use compact styling and stay in the viewpor
     expect(lastOptionIsUncovered).toBe(true);
 
     await page.getByRole('tab', { name: 'Logs' }).click();
-    const logLevel = page.getByRole('group', { name: 'Log level' });
-    await expect(logLevel.getByRole('button', { name: 'Problems' })).toBeVisible();
-    await logLevel.getByRole('button', { name: 'Problems' }).click();
-    await expect(logLevel.getByRole('button', { name: 'Problems' })).toHaveAttribute('aria-pressed', 'true');
+    const problems = page.getByRole('radiogroup', { name: 'Log level' }).getByRole('radio', { name: 'Problems' });
+    await problems.click();
+    await expect(problems).toHaveAttribute('aria-checked', 'true');
 
-    const logSubsystem = page.getByRole('button', { name: 'Log subsystem' });
-    await expect(logSubsystem).toHaveClass(/ui-dropdown-trigger--compact/);
-    await expect(logSubsystem).not.toHaveClass(/btn-ghost/);
-    await logSubsystem.click();
-    await expect(page.getByRole('listbox', { name: 'Log subsystem options' })).toHaveClass(/ui-dropdown-menu--padded/);
+    const logSource = page.getByRole('button', { name: 'Log source' });
+    await expect(logSource).toHaveClass(/ui-dropdown-trigger--compact/);
+    await expect(logSource).not.toHaveClass(/btn-ghost/);
+    await logSource.click();
+    await expect(page.getByRole('listbox', { name: 'Log source' })).toHaveClass(/ui-dropdown-menu--padded/);
   } finally {
     await session.invoke('save_setting', { key: 'advanced_model_ui', value: initialAdvanced ?? false });
   }

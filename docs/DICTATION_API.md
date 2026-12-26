@@ -180,7 +180,7 @@ The user first adds your app's ID under **Settings > Integrations > Browser apps
 Show the ID (`chrome.runtime.id`) in your app so they can copy it, and keep it the
 same in every build. Adding the ID only lets your app ask. The user still allows it
 like any other app.
-Removing the ID stops new connections. **Remove access** ends access at once.
+Removing the ID stops new connections. Removing the app from **Apps that can use dictation** ends access at once.
 
 Ask for the `nativeMessaging` permission and connect to `com.verenu.dictation`:
 

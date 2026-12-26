@@ -59,7 +59,13 @@ mod pill {
         crate::android::bridge::note_pill_stage(stage);
     }
 
+    pub(crate) fn pill_model_loading(_app: &AppHandle) {}
+    pub(crate) fn pill_model_ready(_app: &AppHandle) {}
     pub(crate) fn emit_pill_context(_app: &AppHandle, _context: &str) {}
+    pub(crate) fn emit_pill_cleanup(_app: &AppHandle, _cleanup: &str) {}
+    pub(crate) fn dismiss_pill(_app: &AppHandle, _expected_state: Option<&str>) {}
+    pub(crate) fn preview_pill_edge(_app: &AppHandle) {}
+    pub(crate) fn show_done_pill(_app: &AppHandle) {}
 
     pub(crate) async fn show_error_pill(app: &AppHandle, msg: &str) {
         if !super::is_for_app(app) {
@@ -86,7 +92,9 @@ mod pill {
     pub(crate) fn show_paste_failed_pill(_app: &AppHandle) {}
     pub(crate) fn show_partial_paste_pill(_app: &AppHandle) {}
 }
-mod pill_animation;
+#[cfg(not(target_os = "android"))]
+mod pill_pointer;
+#[cfg(not(target_os = "android"))]
 mod pill_position;
 mod session;
 mod stages_cleanup;
@@ -118,17 +126,17 @@ pub(crate) use pill::initialize_pill;
 #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
 pub(crate) use pill::native_test_pill;
 pub(crate) use pill::{
-    current_pill_state, emit_pill_context, emit_pill_stage, hide_pill, keep_app_pill, replay_pill_state,
+    current_pill_state, dismiss_pill, emit_pill_cleanup, emit_pill_context, emit_pill_stage,
+    hide_pill, keep_app_pill, pill_model_loading, pill_model_ready, preview_pill_edge, replay_pill_state,
     set_pill_hit_rect, set_pill_interactive, show_clipboard_warning_pill, show_copied_pill,
     show_pill, update_pill_state,
 };
 use pill::{
     reject_with_pill, show_cancelled_pill, show_error_pill, show_hint_pill, show_interrupted_pill,
-    show_partial_paste_pill, show_paste_failed_pill,
+    show_done_pill, show_partial_paste_pill, show_paste_failed_pill,
 };
-pub(crate) use pill_position::{
-    apply_pill_placement, placement_for_current_monitor, PillPlacement,
-};
+#[cfg(target_os = "linux")]
+pub(crate) use pill_position::{placement_backend, PlacementBackend};
 pub(crate) use session::*;
 use stages_cleanup::*;
 #[cfg(test)]
@@ -561,7 +569,8 @@ async fn run_pipeline_with_delivery(
     let process_name = provided
         .as_ref()
         .map(|input| input.process_name.clone())
-        .or_else(|| target.process_name())
+        // Setup's test is spoken into Verenu itself, not into another app.
+        .or_else(|| if event_only { Some("verenu".into()) } else { target.process_name() })
         .unwrap_or_else(|| "unknown".into())
         .to_lowercase();
     let db_handle = app.state::<DbHandle>().inner().clone();
@@ -841,6 +850,7 @@ async fn run_pipeline_with_delivery(
     archive_audio(&telemetry, &captured_audio);
     record_config(&telemetry, &cfg, &profile, &process_name, &resolved_context_identity);
     emit_pill_context(&app, &resolved_context_identity.label);
+    stages_style::announce_cleanup(&app, &cfg);
     log::debug!(
         "pipeline: config t_provider={} c_provider={} t_model={} c_model={} cleanup_enabled={} intensity={} profile={}",
         cfg.transcription_provider,
@@ -1462,6 +1472,7 @@ pub async fn retry_transcription_impl(
     cfg.paste_in_chunks = cfg!(desktop) && capture.paste_in_chunks;
     record_config(&telemetry, &cfg, &capture.profile, &capture.process_name, &capture.context);
     emit_pill_context(app, &capture.context.label);
+    stages_style::announce_cleanup(app, &cfg);
 
     emit_pill_stage(app, "transcribing");
     telemetry.start_stage(Stage::Transcription);

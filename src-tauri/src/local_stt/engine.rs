@@ -48,6 +48,31 @@ mod tests {
         assert!(validate_audio(&[0.0], 16_000, &cancel).is_err());
     }
     #[test]
+    #[ignore = "requires a downloaded Moonshine streaming model and public synthetic 16 kHz WAV"]
+    fn moonshine_streaming_accepts_any_recording_length() {
+        let model = std::env::var("VERENU_MOONSHINE_TEST_MODEL").expect("downloaded model path");
+        let fixture = std::env::var("VERENU_MOONSHINE_TEST_AUDIO").expect("public synthetic WAV");
+        let samples = hound::WavReader::open(fixture)
+            .unwrap()
+            .samples::<i16>()
+            .map(|s| s.unwrap() as f32 / 32768.0)
+            .collect::<Vec<_>>();
+        let manifest = super::super::model::manifest_by_id("moonshine-small").unwrap();
+        let mut engine = load_engine(&manifest, Path::new(&model)).unwrap();
+        let vocabulary = super::super::vocabulary::Vocabulary::from_terms([]);
+        let cancellation = std::sync::atomic::AtomicBool::new(false);
+        let whole = samples.len() - samples.len() % 1280;
+        for tail in [0, 1, 40, 79, 80, 500, 1279] {
+            let mut audio = samples[..whole].to_vec();
+            audio.resize(whole + tail, 0.0);
+            let text = engine
+                .transcribe(&audio, 16_000, "en", &vocabulary, &cancellation)
+                .unwrap_or_else(|error| panic!("{tail} trailing samples: {error}"));
+            assert!(text.to_lowercase().contains("kitchen table"), "{tail} trailing samples: {text}");
+        }
+    }
+
+    #[test]
     #[ignore = "requires explicitly downloaded GGML model and public synthetic 16 kHz WAV"]
     fn whisper_native_logs_do_not_expose_public_fixture() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())

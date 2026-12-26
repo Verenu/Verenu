@@ -6,7 +6,10 @@
   import { contextsStore, loadContexts } from '../../contextsStore.svelte';
   import { saveSetting } from '../../settings';
   import { motionMs, MOTION_MS } from '../../motion';
+  import EmptyState from '../EmptyState.svelte';
   import SubAppIcon from '../SubAppIcon.svelte';
+  import Keycaps from '../Keycaps.svelte';
+  import Row from '../Row.svelte';
   import { isMac } from '../../platform';
   import { desktopShortcut, loadDesktopShortcuts } from '../../shortcutStatus.svelte';
   import DesktopShortcutStatus from './DesktopShortcutStatus.svelte';
@@ -23,6 +26,8 @@
 
   const chord = $derived(appStore.subAppCaptureHotkey || DEFAULT_SUB_APP_CAPTURE_HOTKEY);
   const activeChord = $derived(desktopShortcut('capture')?.active ?? chord);
+  const unavailable = $derived(desktopShortcut('capture')?.active === null);
+  const keys = $derived(subAppCaptureKeys(activeChord));
   const isDefault = $derived(chord === DEFAULT_SUB_APP_CAPTURE_HOTKEY);
   const subApps = $derived(
     [...contextsStore.subApps].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })),
@@ -82,209 +87,70 @@
 <svelte:window onkeydown={handleRecordKeydown} />
 
 <h2 class="settings-h">Sub-apps</h2>
-<p class="settings-lede">A sub-app is one window inside an app, such as a Discord server or a VS Code project, that gets its own Context.</p>
 
-<h3 class="settings-subhead first">Shortcut</h3>
-
-<div class="setting-row" data-setting-target="sub-apps-shortcut">
-  <div>
-    <div class="label">Capture shortcut</div>
-    <div class="desc">Focus a window and press this to save it as a sub-app.</div>
-  </div>
-  <div class="shortcut-actions">
-    {#if !isDefault && !recording}
-      <button type="button" class="btn-ghost btn-compact" onclick={() => void saveChord(DEFAULT_SUB_APP_CAPTURE_HOTKEY)}>Reset</button>
-    {/if}
+<div class="ui-card">
+  <Row label="Capture shortcut" target="sub-apps-shortcut" class="capture-row">
+    {#if !isDefault && !recording}<button type="button" class="btn-quiet btn-compact" onclick={() => void saveChord(DEFAULT_SUB_APP_CAPTURE_HOTKEY)}>Reset</button>{/if}
     <button
       type="button"
-      class="badge key-badge shortcut-btn"
+      class="btn-ghost btn-compact shortcut-btn"
       class:recording
-      aria-label={recording ? 'Press the new shortcut, or Escape to cancel' : `Change capture shortcut, currently ${desktopShortcut('capture')?.active === null ? 'unavailable' : subAppCaptureKeys(activeChord).join(' + ')}`}
+      aria-label={recording ? 'Press the new shortcut, or Escape to cancel' : `Change capture shortcut, currently ${unavailable ? 'unavailable' : keys.join(' + ')}`}
       onclick={() => { recording = !recording; shortcutError = ''; }}
     >
-      {#key recording}
-        <span in:fade={{ duration: motionMs(MOTION_MS.fast) }}>
-          {recording ? 'Press keys…' : desktopShortcut('capture')?.active === null ? 'Unavailable' : subAppCaptureKeys(activeChord).join(' + ')}
-        </span>
-      {/key}
+      {#key recording}<span in:fade={{ duration: motionMs(MOTION_MS.fast) }}>{#if recording}Press keys…{:else if unavailable}Unavailable{:else}<Keycaps {keys} />{/if}</span>{/key}
     </button>
-  </div>
+  </Row>
 </div>
 {#if shortcutError}<p class="section-error" role="alert">{shortcutError}</p>{/if}
 <DesktopShortcutStatus id="capture" />
-{#if recording}
-  <p class="shortcut-hint">Hold {isMac ? '⌘, ⌥, or ⌃' : 'Ctrl, Alt, or Super'} with a letter, number, or F1–F12. Escape cancels.</p>
-{/if}
+{#if recording}<p class="shortcut-hint">Hold {isMac ? '⌘, ⌥, or ⌃' : 'Ctrl, Alt, or Super'} with a letter, number, or F1 to F12. Escape cancels.</p>{/if}
 
 <h3 class="settings-subhead">Your sub-apps</h3>
-{#if subApps.length === 0}
-  <div class="empty">
-    <span class="empty-icon" aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2.5"/><path d="M3 9h18M8 21h8"/></svg>
-    </span>
-    <p class="empty-title">No sub-apps yet</p>
-    <p class="empty-text">
-      {#if desktopShortcut('capture')?.active === null}
-        Choose an available capture shortcut above.
-      {:else}
-        Focus a window and press
-        {#each subAppCaptureKeys(activeChord) as key, index}{#if index > 0}<span class="plus">+</span>{/if}<kbd>{key}</kbd>{/each}
-      {/if}
-    </p>
-  </div>
-{:else}
-  <ul class="sub-app-list">
-    {#each subApps as subApp (subApp.id)}
-      {@const context = contextName(subApp)}
-      <li class="sub-app-row">
-        <span class="sub-app-icon"><SubAppIcon {subApp} label={subApp.app_name ?? subApp.executable} size={18} /></span>
-        <div class="sub-app-text">
-          <div class="sub-app-name">{subApp.label}</div>
-          <div class="sub-app-meta">
-            {subApp.app_name ?? subApp.executable} · title {PHRASE[subApp.match_mode]} “{subApp.title_pattern}”
+<div class="ui-card">
+  {#if subApps.length === 0}
+    <EmptyState icon="browser" title="No sub-apps yet">
+      {#if unavailable}Choose a shortcut that works above.{:else}Open one window inside an app, like a Discord server, and press the shortcut above.{/if}
+    </EmptyState>
+  {:else}
+    <ul class="sub-app-list">
+      {#each subApps as subApp (subApp.id)}
+        {@const group = contextName(subApp)}
+        {@const app = subApp.app_name ?? subApp.executable}
+        <li class="sub-app-row">
+          <SubAppIcon {subApp} label={app} size={18} />
+          <div class="sub-app-text">
+            <div class="sub-app-name" dir="auto">{subApp.label}</div>
+            <div class="sub-app-meta">{app} windows whose title {PHRASE[subApp.match_mode]} "{subApp.title_pattern}"</div>
           </div>
-          <div class="sub-app-context" class:is-unassigned={!context}>{context ? `In ${context}` : 'Not in a context group'}</div>
-        </div>
-        <button
-          type="button"
-          class="btn-ghost btn-compact"
-          onclick={() => void remove(subApp)}
-          disabled={removingId === subApp.id}
-          aria-label={`Remove ${subApp.label}`}
-        >Remove</button>
-      </li>
-    {/each}
-  </ul>
-{/if}
+          <span class="sub-app-context">{group ? `In ${group}` : 'No group yet'}</span>
+          <button type="button" class="btn-quiet btn-compact" onclick={() => void remove(subApp)} disabled={removingId === subApp.id} aria-label={`Remove ${subApp.label}`}>Remove</button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</div>
 {#if listError}<p class="section-error" role="alert">{listError}</p>{/if}
 
 <style>
-  .shortcut-actions {
-    align-items: center;
-    display: flex;
-    gap: 8px;
-  }
-
-  .shortcut-btn {
-    cursor: pointer;
-    transition: background var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out);
-    white-space: nowrap;
-  }
-
-  .shortcut-btn:hover {
-    background: var(--control-hover);
-  }
-
-  .shortcut-btn.recording {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--on-accent);
-  }
-
-  .shortcut-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
-  .shortcut-hint,
-  .section-error {
-    font-size: 12px;
-    line-height: 1.5;
-    margin: 8px 2px 0;
-  }
-
+  .shortcut-btn { font-variant-numeric: tabular-nums; }
+  .shortcut-btn.recording { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  .shortcut-hint, .section-error { margin: var(--s-2) 2px 0; font-size: var(--fs-small); line-height: 1.5; }
   .shortcut-hint { color: var(--ink-mute); }
+  .section-error { color: var(--danger); }
 
-  .empty {
-    border: 1px dashed var(--line);
-    border-radius: var(--r-lg, 14px);
-    display: grid;
-    gap: 6px;
-    justify-items: center;
-    padding: 32px 16px;
-    text-align: center;
+  .sub-app-list { margin: 0; padding: 0; list-style: none; container: sub-app-list / inline-size; }
+  .sub-app-row { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 2px var(--s-3); min-height: 56px; padding: 10px var(--s-2) 10px var(--s-4); }
+  .sub-app-row + .sub-app-row::before { position: absolute; inset: 0 0 auto var(--s-4); height: 1px; background: var(--line-soft); content: ''; }
+  .sub-app-text { min-width: 0; }
+  .sub-app-name { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+  .sub-app-meta { overflow: hidden; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+  .sub-app-context { max-width: 180px; overflow: hidden; color: var(--ink-mute); font-size: var(--fs-small); text-overflow: ellipsis; white-space: nowrap; }
+  @container settings-panel (max-width: 440px) {
+    :global(.ui-row.capture-row) { align-items: flex-start; display: flex; flex-direction: column; gap: var(--s-2); }
   }
-
-  .empty-icon {
-    background: var(--paper-2);
-    border-radius: 12px;
-    color: var(--ink-mute);
-    display: grid;
-    height: 40px;
-    margin-bottom: 4px;
-    place-items: center;
-    width: 40px;
-  }
-
-  .empty-title { color: var(--ink); font-size: 13.5px; font-weight: 600; margin: 0; }
-  .empty-text { color: var(--ink-mute); font-size: 12px; line-height: 1.8; margin: 0; }
-  .empty .plus { margin: 0 3px; }
-
-  .section-error {
-    color: var(--danger);
-  }
-
-  .empty kbd {
-    background: var(--paper-2);
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    color: var(--ink-mute);
-    font-family: var(--mono);
-    font-size: 10.5px;
-    padding: 2px 5px;
-  }
-
-  .sub-app-list {
-    background: var(--settings-card-bg, var(--bg-elev));
-    border: 1px solid var(--line);
-    border-radius: var(--r-lg, 14px);
-    display: flex;
-    flex-direction: column;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-
-  .sub-app-row {
-    align-items: center;
-    border-bottom: 1px solid var(--line);
-    display: grid;
-    gap: 12px;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    padding: 12px 16px;
-  }
-
-  .sub-app-row:last-child {
-    border-bottom: 0;
-  }
-
-  .sub-app-icon {
-    display: grid;
-    place-items: center;
-    width: 22px;
-  }
-
-  .sub-app-name {
-    color: var(--ink);
-    font-size: 13px;
-    font-weight: 500;
-  }
-
-  .sub-app-meta {
-    color: var(--ink-mute);
-    font-size: 11.5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .sub-app-context {
-    color: var(--ink-soft);
-    font-size: 11.5px;
-    margin-top: 1px;
-  }
-
-  .sub-app-context.is-unassigned {
-    color: var(--ink-faint);
+  @container sub-app-list (max-width: 480px) {
+    .sub-app-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .sub-app-context { grid-row: 2; grid-column: 2; }
   }
 </style>

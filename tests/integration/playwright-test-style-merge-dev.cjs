@@ -34,8 +34,8 @@ const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
       if (await page.locator('[role="tablist"]').count()) {
         errors.push('Merged Style page still rendered a tablist');
       }
-      await page.locator('h2.style-section-h:has-text("Cleanup")').waitFor({ state: 'visible', timeout: TIMEOUT });
-      await page.locator('h2.style-section-h:has-text("Personal Tone")').waitFor({ state: 'visible', timeout: TIMEOUT });
+      await page.locator('h2:text-is("Cleanup")').waitFor({ state: 'visible', timeout: TIMEOUT });
+      await page.locator('h2:text-is("Tone")').waitFor({ state: 'visible', timeout: TIMEOUT });
 
       await page.locator('.style-card:has-text("Strong")').click();
       await page.locator('.style-card:has-text("Formal")').click();
@@ -56,19 +56,15 @@ const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
         legacy_features_enabled: true,
       });
 
-      await page.locator('[role="tablist"]').waitFor({ state: 'visible', timeout: TIMEOUT });
-      if (await page.locator('h2.style-section-h').count()) {
-        errors.push('Legacy Style page unexpectedly rendered the merged section headings');
-      }
-
-      await page.locator('.tab:has-text("Cleanup")').waitFor({ state: 'visible', timeout: TIMEOUT });
+      // Legacy pages keep the same Style page, without the parts that point to context groups.
+      if (await page.locator('[role="tablist"]').count()) errors.push('Legacy Style page rendered a tablist');
+      if (await page.locator('.changed-by').count()) errors.push('Legacy Style page listed context groups');
       await page.locator('.style-card:has-text("Strong")').click();
-      await page.locator('.tab:has-text("Personal Tone")').click();
       await page.locator('.style-card:has-text("Formal")').click();
 
       const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('verenu:dev-settings') || '{}'));
-      if (persisted.cleanup_intensity !== 'high') errors.push('Legacy Style tabs did not persist cleanup intensity');
-      if (persisted.default_tone !== 'formal') errors.push('Legacy Style tabs did not persist tone');
+      if (persisted.cleanup_intensity !== 'high') errors.push('Legacy Style page did not persist cleanup intensity');
+      if (persisted.default_tone !== 'formal') errors.push('Legacy Style page did not persist tone');
 
       await page.close();
     }
@@ -88,7 +84,7 @@ const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
       process.exit(1);
     }
 
-    console.log('PASS - Style page merges Cleanup/Personal Tone by default and reverts to tabs under Legacy features.');
+    console.log('PASS - Style shows cleanup and tone on one page, with and without Legacy pages.');
   } catch (err) {
     console.error(`FAIL - style merge test threw: ${err.message}`);
     process.exit(1);

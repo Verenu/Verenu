@@ -18,19 +18,19 @@ export async function verifyNativePill({ browser, invoke, directory, screenshot,
     await pause(1000);
   };
   const layout = () => browser.execute(`
+    const stage = document.querySelector('.stage');
     const pill = document.querySelector('.pill');
-    const cluster = document.querySelector('.pill-cluster');
-    return { state: pill?.className, viewport: [innerWidth, innerHeight], capsule: pill ? pill.getBoundingClientRect().toJSON() : null,
-      cluster: cluster ? [cluster.offsetWidth, cluster.offsetHeight] : null, controls: [...document.querySelectorAll('.pill button')].map(b => b.getAttribute('aria-label')) };
+    return { state: stage?.dataset.state, shown: Number(stage?.style.opacity ?? 0), viewport: [innerWidth, innerHeight],
+      capsule: pill ? pill.getBoundingClientRect().toJSON() : null,
+      controls: [...document.querySelectorAll('.pill button:enabled')].map(b => b.getAttribute('aria-label')) };
   `);
+  // The window is one fixed size; only the capsule inside it changes.
   const assertFit = box => {
     assert.ok(box.capsule, 'Visible native pill is missing');
-    assert.ok(box.cluster, 'Native pill cluster is missing');
+    assert.ok(box.shown > 0.95, `Native pill is not visible: state=${box.state}, opacity=${box.shown}`);
     const { left, top, right, bottom } = box.capsule;
+    assert.equal(box.viewport.join('x'), '400x200', 'Native pill window has the wrong size');
     assert.ok(left >= 0 && top >= 0 && right <= box.viewport[0] && bottom <= box.viewport[1], 'Native capsule is clipped');
-    assert.ok(box.viewport[0] >= box.cluster[0] && box.viewport[0] <= box.cluster[0] + 28,
-      `Native window keeps excessive horizontal margin: state=${box.state}, viewport=${box.viewport[0]}, cluster=${box.cluster[0]}`);
-    assert.ok(Math.abs(box.viewport[1] - box.cluster[1] - 20) <= 1, 'Native window keeps excessive vertical margin');
   };
   const assertInput = async (state, enabled) => {
     const policy = await invoke('native_test_pill');
@@ -66,7 +66,7 @@ export async function verifyNativePill({ browser, invoke, directory, screenshot,
 
     await show('error', 'Synthetic connection error. Check your connection and try again. '.repeat(5));
     const error = await layout(); assertFit(error); await assertInput('error', true);
-    assert.ok(error.viewport[0] > handsfree.viewport[0] && error.viewport[1] > handsfree.viewport[1], 'Error window did not grow to fit wrapped text');
+    assert.ok(error.capsule.width > handsfree.capsule.width && error.capsule.height > handsfree.capsule.height, 'Error capsule did not grow to fit wrapped text');
     await screenshot(`${directory}/pill-error.png`);
 
     for (const state of ['cancelled', 'interrupted', 'paste_failed', 'copied', 'clipboard_warning']) {
@@ -78,7 +78,7 @@ export async function verifyNativePill({ browser, invoke, directory, screenshot,
       await invoke('set_pill_interactive', { interactive: true, expectedState: 'handsfree' });
       await assertInput('recording', false);
       const recording = await layout(); assertFit(recording);
-      assert.ok(recording.viewport[0] < handsfree.viewport[0], 'Recording did not return to compact bounds');
+      assert.ok(recording.capsule.width < handsfree.capsule.width, 'Recording did not return to compact bounds');
     }
     await screenshot(`${directory}/pill-recording.png`);
     return ['pill-handsfree.png', 'pill-passive-loading.png', 'pill-error.png', 'pill-recording.png'].map(name => `${directory}/${name}`);

@@ -119,3 +119,27 @@ export function modalFocusTrap(node: HTMLElement, options: ModalFocusOptions) {
     },
   };
 }
+
+/** Where a dialog sits in the page's own stacking: its outermost ancestor with a z-index decides. */
+function layerOf(node: Element): number {
+  let layer = 0;
+  for (let current: Element | null = node; current; current = current.parentElement) {
+    const zIndex = Number.parseInt(getComputedStyle(current).zIndex, 10);
+    if (Number.isFinite(zIndex)) layer = zIndex;
+  }
+  return layer;
+}
+
+/**
+ * Whether no other dialog is above this one. Every open dialog hears Escape on the window, and only the top
+ * one may act on it. A dialog that is closing is inert and no longer counts.
+ */
+export function isTopModal(node: HTMLElement | null): boolean {
+  let top: Element | null = null;
+  let topLayer = -Infinity;
+  for (const dialog of document.querySelectorAll('[aria-modal="true"]:not([inert])')) {
+    const layer = layerOf(dialog);
+    if (layer >= topLayer) { top = dialog; topLayer = layer; }
+  }
+  return top === node;
+}

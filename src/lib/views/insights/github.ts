@@ -1,5 +1,4 @@
 import type { InsightsDay } from './types';
-import { buildSegments, segmentsToPath } from './chartCurve';
 
 export interface GithubSnapshot {
   source: 'contributions' | 'public_commits';
@@ -52,28 +51,4 @@ export function alignActivity(daily: InsightsDay[], snapshot: GithubSnapshot | n
     if (!snapshot || day < snapshot.start_day || day > snapshot.end_day) return null;
     return counts.get(day) ?? null;
   });
-}
-
-export function activityPath(
-  counts: Array<number | null>,
-  x: (index: number) => number,
-  y: (count: number) => number,
-  bounds: { top: number; bottom: number },
-  area = false,
-): string {
-  const paths: string[] = [];
-  let run: Array<{ x: number; y: number }> = [];
-  const flush = () => {
-    if (run.length > 1) {
-      const line = segmentsToPath(buildSegments(run, bounds.top, bounds.bottom));
-      paths.push(area ? `${line} L ${run[run.length - 1].x} ${bounds.bottom} L ${run[0].x} ${bounds.bottom} Z` : line);
-    }
-    run = [];
-  };
-  counts.forEach((count, i) => {
-    if (count === null) flush();
-    else run.push({ x: x(i), y: y(count) });
-  });
-  flush();
-  return paths.filter(Boolean).join(' ');
 }
