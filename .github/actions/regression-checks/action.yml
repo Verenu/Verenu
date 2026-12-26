@@ -19,6 +19,9 @@ inputs:
   fast-suites:
     description: Comma-separated OnePyFone suites; empty runs the full fast profile
     default: ''
+  rust-cache:
+    description: Shared Rust cache name; empty skips the cache for suites that compile no Rust
+    default: ''
   session-backend:
     description: Artifact with a prebuilt dev-session backend; empty compiles it here
     default: ''
@@ -34,14 +37,27 @@ runs:
     - uses: actions/setup-node@v6
       with:
         node-version: 24
-        cache: npm
     - uses: dtolnay/rust-toolchain@stable
       if: inputs.session-backend == ''
     - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-      if: inputs.session-backend == ''
+      if: inputs.rust-cache != ''
       with:
         workspaces: src-tauri
-        save-if: ${{ github.event_name != 'pull_request' }}
+        shared-key: ${{ inputs.rust-cache }}
+        save-if: ${{ github.event_name == 'push' }}
+    - name: Keep apt packages in a cacheable directory
+      id: apt
+      shell: bash
+      run: |
+        archives="$RUNNER_TEMP/apt-archives"
+        mkdir -p "$archives/partial"
+        printf 'Dir::Cache::Archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' "$archives" | sudo tee /etc/apt/apt.conf.d/99verenu-archives >/dev/null
+        echo "image=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v4
+      id: apt-cache
+      with:
+        path: ${{ runner.temp }}/apt-archives/*.deb
+        key: apt-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt.outputs.image }}-${{ inputs.session-backend != '' && 'runtime' || 'build' }}-${{ hashFiles('.github/actions/regression-checks/action.yml') }}
     - name: Install Linux build and fixture tools
       shell: bash
       env:
@@ -62,6 +78,12 @@ runs:
           /etc/apt/sources.list.d/ubuntu.sources
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends "${packages[@]}"
+    - name: Save apt packages
+      if: github.event_name == 'push' && steps.apt-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/apt-archives/*.deb
+        key: ${{ steps.apt-cache.outputs.cache-primary-key }}
     - name: Install dependencies
       shell: bash
       run: npm ci

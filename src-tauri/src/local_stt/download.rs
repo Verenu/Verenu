@@ -332,7 +332,7 @@ pub async fn download_model(
             .get(url)
             .header(reqwest::header::RANGE, format!("bytes={partial_size}-"))
             .send();
-        let probe = crate::legal_consent::while_consented(request).await??;
+        let probe = crate::legal_consent::while_network_allowed(request).await??;
         match probe.status() {
             reqwest::StatusCode::PARTIAL_CONTENT => {
                 resumed = true;
@@ -362,7 +362,7 @@ pub async fn download_model(
         }
     } else {
         let request = download_client().get(url).send();
-        response = Some(crate::legal_consent::while_consented(request).await??.error_for_status()?);
+        response = Some(crate::legal_consent::while_network_allowed(request).await??.error_for_status()?);
     }
 
     let total_bytes = if already_complete {
