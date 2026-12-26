@@ -235,7 +235,10 @@ export function searchSettings(
   const rank = (tokens: string[], partial: boolean, sentence = true, atLeast = 0) => candidates
     .map((entry) => ({ entry, score: scoreEntry(entry, tokens.join(' '), tokens, partial, sentence) }))
     .filter((result) => result.score >= atLeast)
-    .sort((a, b) => b.score - a.score || a.entry.label.localeCompare(b.entry.label))
+    .sort((a, b) => b.score - a.score
+      // "Gemini" means the service before any one of its models.
+      || Number(a.entry.id.startsWith('model-')) - Number(b.entry.id.startsWith('model-'))
+      || a.entry.label.localeCompare(b.entry.label))
     .slice(0, limit)
     .map((result) => result.entry);
 

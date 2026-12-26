@@ -101,6 +101,7 @@ describe('settings search', () => {
     expect(targets('turn off cleanup')[0]).toBe('text-cleanup');
     expect(targets('why does it not work')[0]).toBe('models-status');
     expect(targets('delete history')[0]).toBe('privacy-history');
+    expect(targets('gemini')[0]).toBe('api-key-google');
     expect(targets('stop it muting my music')).toContain('audio-system-mute');
     expect(targets('how do i change my shortcut')).toContain('general-hotkey');
     expect(searchSettings('zzzz qqqq', visibleSections)).toEqual([]);
