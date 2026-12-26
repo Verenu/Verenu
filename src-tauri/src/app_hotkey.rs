@@ -183,6 +183,9 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                 pipeline::forget_tap();
             }
             let now = Instant::now();
+            if !matches!(event, HotkeyEvent::EscapeCancel) {
+                crate::core::input_activity::own_shortcut();
+            }
             if handsfree_conversion_guard.expired(now) {
                 pipeline::clear_handless_hold_marker(&state_hk);
             }

@@ -77,21 +77,17 @@ impl Drop for ClipboardRestoreGuard {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn inject_text(
     text: &str,
-    target_hwnd: usize,
-    contextual_caps: bool,
-    auto_spacing: bool,
-    profile: &str,
-    language: &str,
-    protected_initial_case: bool,
+    target: &crate::core::window_geometry::WindowTarget,
+    options: &Options<'_>,
     paste_in_chunks: bool,
 ) -> anyhow::Result<InjectionOutcome> {
     use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGKeyCode};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
     const VK_ANSI_V: CGKeyCode = 9;
+    let target_hwnd = target.id;
 
     let _injection_guard = super::injection_lock().lock().await;
 
@@ -104,7 +100,7 @@ pub(super) async fn inject_text(
     let saved = crate::system::mac_app::pasteboard_snapshot();
     let mut restore_guard = ClipboardRestoreGuard::new(saved);
 
-    let mut injection_probe = if contextual_caps || auto_spacing {
+    let mut injection_probe = if options.contextual_caps || options.auto_spacing {
         crate::core::context_probe::read_injection_context_probe().await
     } else {
         unavailable_injection_probe()
@@ -118,30 +114,20 @@ pub(super) async fn inject_text(
         );
         injection_probe = unavailable_injection_probe();
     }
-    let (adjusted, context_kind, case_decision) = apply_probe_adjustments(
-        text,
-        contextual_caps,
-        auto_spacing,
-        profile,
-        language,
-        protected_initial_case,
-        &injection_probe,
-    );
+    let place = Place::new(target_hwnd, &target.process_name().unwrap_or_default(), target_pid);
+    let plan = insertion::plan(text, options, &place, &injection_probe);
+    let adjusted = plan.text.clone();
 
     if paste_in_chunks {
         let mut backend = ChunkBackend { target_pid: target_pid as i32, restore: &mut restore_guard };
         let result = chunks::paste(&mut backend, &adjusted).await;
         restore_guard.restore_now();
-        result?;
-        if let Ok(mut history) = last_injection().lock() {
-            let mut tail = adjusted.clone();
-            trim_tail_to_limit(&mut tail);
-            *history = CursorContextState::Known { hwnd: target_hwnd, tail, instant: Instant::now() };
+        if let Err(error) = result {
+            insertion::paste_uncertain(&place);
+            return Err(error);
         }
-        return Ok(InjectionOutcome {
-            text: adjusted, context_state: context_kind.as_str(), case_decision: case_decision.as_str(),
-            probe_source: injection_probe.source.as_str(), selection_state: injection_probe.selection_state.as_str(),
-        });
+        insertion::pasted(&adjusted, options, &place, &injection_probe);
+        return Ok(InjectionOutcome::new(plan, &injection_probe));
     }
     let change_count = match crate::system::mac_app::pasteboard_write_string(&adjusted) {
         Ok(change_count) => change_count,
@@ -212,23 +198,10 @@ pub(super) async fn inject_text(
         ));
     }
 
-    if target_hwnd != 0 && !adjusted.is_empty() {
-        if let Ok(mut guard) = last_injection().lock() {
-            let mut tail = adjusted.clone();
-            trim_tail_to_limit(&mut tail);
-            *guard = CursorContextState::Known {
-                hwnd: target_hwnd,
-                tail,
-                instant: Instant::now(),
-            };
-        }
+    if crate::system::mac_app::is_accessibility_verified() {
+        insertion::pasted(&adjusted, options, &place, &injection_probe);
+    } else {
+        insertion::paste_uncertain(&place);
     }
-
-    Ok(InjectionOutcome {
-        text: adjusted,
-        context_state: context_kind.as_str(),
-        case_decision: case_decision.as_str(),
-        probe_source: injection_probe.source.as_str(),
-        selection_state: injection_probe.selection_state.as_str(),
-    })
+    Ok(InjectionOutcome::new(plan, &injection_probe))
 }

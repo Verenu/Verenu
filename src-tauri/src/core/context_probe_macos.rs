@@ -3,11 +3,12 @@
 use std::ffi::c_char;
 
 use crate::core::context_probe::{
-    resolve_context_from_tail, stable_metadata_hash, ContextProbeSource, InjectionContextProbe,
+    stable_metadata_hash, ContextProbeSource, InjectionContextProbe,
     SelectionState,
 };
 
-const LOOKBEHIND_CHARS: i32 = 64;
+/// At most 480 bytes of UTF-8, which fits the 512-byte buffers.
+const LOOKBEHIND_CHARS: i32 = 160;
 
 const SOURCE_CARET_LOCAL: i32 = 0;
 const SOURCE_EMPTY_FIELD: i32 = 1;
@@ -15,6 +16,7 @@ const SOURCE_AMBIGUOUS_SELECTION: i32 = 2;
 const SOURCE_PERMISSION_MISSING: i32 = 3;
 const SOURCE_UNSUPPORTED_CONTROL: i32 = 4;
 const SOURCE_UNAVAILABLE: i32 = 5;
+const SOURCE_PASSWORD_FIELD: i32 = 6;
 
 const SELECTION_COLLAPSED: i32 = 0;
 const SELECTION_NON_COLLAPSED: i32 = 1;
@@ -42,6 +44,18 @@ unsafe extern "C" {
         lookbehind_chars: i32,
         out_result: *mut MacosContextProbeResult,
     ) -> i32;
+    fn verenu_macos_wake_accessibility(pid: i32);
+}
+
+/// Ask the app to build its accessibility tree before the text is ready to be
+/// inserted. Returns at once.
+pub fn prewarm(pid: i32) {
+    if pid > 0 {
+        std::thread::spawn(move || {
+            // SAFETY: the function accepts any process id and keeps nothing.
+            unsafe { verenu_macos_wake_accessibility(pid) }
+        });
+    }
 }
 
 fn c_buf_to_string(buf: &[c_char], preserve_whitespace: bool) -> String {
@@ -63,6 +77,7 @@ fn map_source(source: i32) -> ContextProbeSource {
         SOURCE_PERMISSION_MISSING => ContextProbeSource::PermissionMissing,
         SOURCE_UNSUPPORTED_CONTROL => ContextProbeSource::UnsupportedControl,
         SOURCE_UNAVAILABLE => ContextProbeSource::Unavailable,
+        SOURCE_PASSWORD_FIELD => ContextProbeSource::PasswordField,
         _ => ContextProbeSource::Unavailable,
     }
 }
@@ -119,11 +134,6 @@ pub fn read_injection_context_probe_sync() -> InjectionContextProbe {
     let tail = c_buf_to_string(&raw.tail, true);
     let head = c_buf_to_string(&raw.head, true);
     let pid = raw.pid.to_string();
-    let context = resolve_context_from_tail(
-        source == ContextProbeSource::EmptyField,
-        (source == ContextProbeSource::CaretLocal && raw.left_reliable != 0)
-            .then_some(tail.as_str()),
-    );
     let control_identity_hash = stable_metadata_hash(&[
         pid.as_str(),
         role.as_str(),
@@ -133,12 +143,12 @@ pub fn read_injection_context_probe_sync() -> InjectionContextProbe {
     ]);
 
     InjectionContextProbe {
-        context,
         source,
         context_tail: tail,
         context_head: head,
         left_reliable: raw.left_reliable != 0,
         right_reliable: raw.right_reliable != 0,
+        selected: None,
         selection_state,
         control_identity_hash,
         control_type: if control_type.is_empty() {

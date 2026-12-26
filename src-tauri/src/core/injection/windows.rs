@@ -318,15 +318,10 @@ const PASTE_VERIFY_MAX_RETRY_MS: u64 = 260;
 const PASTE_VERIFY_FULLTEXT_ATTEMPTS: u32 = 2;
 
 #[allow(unused_variables)]
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn inject_text(
     text: &str,
-    target_hwnd: usize,
-    contextual_caps: bool,
-    auto_spacing: bool,
-    profile: &str,
-    language: &str,
-    protected_initial_case: bool,
+    target: &crate::core::window_geometry::WindowTarget,
+    options: &Options<'_>,
     paste_in_chunks: bool,
 ) -> anyhow::Result<InjectionOutcome> {
     use ::windows::Win32::Foundation::HWND;
@@ -339,6 +334,7 @@ pub(super) async fn inject_text(
         SetForegroundWindow, GUITHREADINFO,
     };
 
+    let target_hwnd = target.id;
     let shell_hwnd = unsafe { GetShellWindow() }.0 as usize;
     let current_foreground_hwnd = unsafe { GetForegroundWindow() }.0 as usize;
     let is_desktop_shell = target_hwnd != 0 && shell_hwnd == target_hwnd;
@@ -399,13 +395,13 @@ pub(super) async fn inject_text(
         },
     };
 
-    let mut injection_probe = if contextual_caps || auto_spacing {
+    let mut injection_probe = if options.contextual_caps || options.auto_spacing {
         crate::core::context_probe::read_injection_context_probe().await
     } else {
         unavailable_injection_probe()
     };
 
-    if (contextual_caps || auto_spacing)
+    if (options.contextual_caps || options.auto_spacing)
         && crate::core::window_context::get_foreground_hwnd() != target_hwnd
     {
         log::debug!(
@@ -415,15 +411,13 @@ pub(super) async fn inject_text(
         );
         injection_probe = unavailable_injection_probe();
     }
-    let (adjusted, context_kind, case_decision) = apply_probe_adjustments(
-        text,
-        contextual_caps,
-        auto_spacing,
-        profile,
-        language,
-        protected_initial_case,
-        &injection_probe,
+    let place = Place::new(
+        target_hwnd,
+        &target.process_name().unwrap_or_default(),
+        target_hwnd,
     );
+    let plan = insertion::plan(text, options, &place, &injection_probe);
+    let adjusted = plan.text.clone();
 
     if paste_in_chunks {
         for _ in 0..WIN_KEY_GRACE_POLL_ATTEMPTS {
@@ -433,16 +427,12 @@ pub(super) async fn inject_text(
         let mut backend = ChunkBackend { target_hwnd, restore: &mut restore_guard };
         let result = chunks::paste(&mut backend, &adjusted).await;
         restore_guard.restore_now();
-        result?;
-        if let Ok(mut history) = last_injection().lock() {
-            let mut tail = adjusted.clone();
-            trim_tail_to_limit(&mut tail);
-            *history = CursorContextState::Known { hwnd: target_hwnd, tail, instant: Instant::now() };
+        if let Err(error) = result {
+            insertion::paste_uncertain(&place);
+            return Err(error);
         }
-        return Ok(InjectionOutcome {
-            text: adjusted, context_state: context_kind.as_str(), case_decision: case_decision.as_str(),
-            probe_source: injection_probe.source.as_str(), selection_state: injection_probe.selection_state.as_str(),
-        });
+        insertion::pasted(&adjusted, options, &place, &injection_probe);
+        return Ok(InjectionOutcome::new(plan, &injection_probe));
     }
     let text_to_inject = adjusted.as_str();
     let wide: Vec<u16> = text_to_inject
@@ -535,6 +525,8 @@ pub(super) async fn inject_text(
     ];
     unsafe { SendInput(&paste, std::mem::size_of::<INPUT>() as i32) };
     tokio::time::sleep(tokio::time::Duration::from_millis(PASTE_SETTLE_MS)).await;
+    // Before the check below, which can take long enough for the user to type.
+    insertion::pasted(&adjusted, options, &place, &injection_probe);
 
     restore_guard.restore_now();
 
@@ -596,6 +588,7 @@ pub(super) async fn inject_text(
         if !verified {
             if saw_fresh_mismatch {
                 log::warn!("inject: aborting — post-paste verification tail mismatch");
+                insertion::paste_uncertain(&place);
                 return Err(anyhow::anyhow!(
                     "Paste could not be verified — target text does not match"
                 ));
@@ -607,23 +600,5 @@ pub(super) async fn inject_text(
         }
     }
 
-    if target_hwnd != 0 && !adjusted.is_empty() {
-        if let Ok(mut guard) = last_injection().lock() {
-            let mut tail = adjusted.clone();
-            trim_tail_to_limit(&mut tail);
-            *guard = CursorContextState::Known {
-                hwnd: target_hwnd,
-                tail,
-                instant: Instant::now(),
-            };
-        }
-    }
-
-    Ok(InjectionOutcome {
-        text: adjusted,
-        context_state: context_kind.as_str(),
-        case_decision: case_decision.as_str(),
-        probe_source: injection_probe.source.as_str(),
-        selection_state: injection_probe.selection_state.as_str(),
-    })
+    Ok(InjectionOutcome::new(plan, &injection_probe))
 }

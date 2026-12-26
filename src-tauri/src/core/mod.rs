@@ -7,7 +7,8 @@ pub mod hotkey;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod hyprland;
 pub mod injection;
-pub mod text_context;
+pub mod input_activity;
+pub mod insertion;
 pub mod window_context;
 pub mod window_geometry;
 
