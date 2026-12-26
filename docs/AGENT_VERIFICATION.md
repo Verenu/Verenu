@@ -161,8 +161,10 @@ eviction or changed dependencies can still cause misses. Task-branch pushes do
 not start a duplicate workflow.
 
 PR Rust dev/test builds omit debugger symbols to reduce build, link, and cache
-work. Debug assertions, overflow checks, and the test suite remain enabled;
-release artifacts and local developer profiles keep their existing settings.
+work. Debug assertions, overflow checks, and the test suite remain enabled, and
+release artifacts keep their settings. Local dev builds keep line tables for this
+crate, so panics and backtraces still name files and lines. Set
+`CARGO_PROFILE_DEV_DEBUG=full` to inspect variables in a debugger.
 
 `tauri dev` recompiles the app for each session because it embeds the session's
 config. To avoid that, build once and point sessions at the binary. Rebuild it
