@@ -1,7 +1,5 @@
 <script lang="ts">
-  import { modalFocusTrap } from '../modalFocus';
-  import { portal } from '../portal';
-  import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../motion';
+  import ApprovalDialog from './ApprovalDialog.svelte';
   import Toggle from './Toggle.svelte';
 
   let { busy, code, persistent = false, ondeny, onapprove }: {
@@ -11,56 +9,61 @@
     ondeny: () => void;
     onapprove: (scopes: string[]) => void;
   } = $props();
-  let denyButton = $state<HTMLButtonElement | null>(null);
+
   let selected = $state<string[]>(['metadata']);
-  const permissions = [
-    { id: 'metadata', label: 'Read settings, Contexts, and library' },
+  const permissions: { id: string; label: string; note?: string }[] = [
+    { id: 'metadata', label: 'Read settings, Contexts, and library', note: 'Also when and where you dictated, not the words.' },
     { id: 'history_text', label: 'Read dictation text' },
     { id: 'settings_write', label: 'Change settings' },
     { id: 'context_write', label: 'Change Contexts' },
     { id: 'library_write', label: 'Change vocabulary and snippets' },
-    { id: 'destructive', label: 'Delete entries and other data' },
+    { id: 'destructive', label: 'Delete entries and other data', note: 'Only where it can also make changes.' },
     { id: 'diagnostics', label: 'Read diagnostics' },
-    { id: 'provider_calls', label: 'Test prompts with providers' },
+    { id: 'provider_calls', label: 'Test prompts with providers', note: 'Your provider may charge for these.' },
     { id: 'credentials', label: 'Replace or delete credentials' },
     { id: 'integrations', label: 'Manage sync and integrations' },
   ];
 
-  function onKeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || busy) return;
-    event.preventDefault();
-    ondeny();
+  function choose(id: string, on: boolean) {
+    selected = on ? [...selected, id] : selected.filter((other) => other !== id);
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-<button type="button" class="ui-modal-backdrop agent-pair-backdrop" aria-label="Deny agent access"
-  use:portal disabled={busy} onclick={ondeny} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
-<div class="ui-modal-card ui-modal-card--portalled agent-pair-dialog" use:portal
-  use:modalFocusTrap={{ active: true, initialFocus: () => denyButton, restoreFocus: () => null }}
-  role="dialog" aria-modal="true" aria-labelledby="agent-pair-title" aria-describedby="agent-pair-body" tabindex="-1"
-  in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-  out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}>
-  <div class="ui-modal-head"><h2 id="agent-pair-title" class="ui-modal-title">Allow agent access?</h2></div>
-  <div class="ui-modal-body"><p id="agent-pair-body" class="ui-modal-copy">Check that the agent's code matches: {code}. Choose what this agent can access. {persistent ? 'This agent requests long-term access that persists until revoked, including after Verenu restarts.' : 'Access expires after one hour or when Verenu quits.'} Read access includes history metadata.</p>
-    <div class="agent-permissions">
-      {#each permissions as permission (permission.id)}
-        <div class="agent-permission"><span>{permission.label}</span><Toggle checked={selected.includes(permission.id)} label={permission.label} disabled={busy} onchange={(enabled) => { selected = enabled ? [...selected, permission.id] : selected.filter((id) => id !== permission.id); }} /></div>
-      {/each}
-    </div>
-    {#if persistent}<p class="ui-modal-copy">Anyone with this agent's token can use its permissions until access is revoked.</p>{/if}
-    <p class="ui-modal-copy">Deleting also requires permission to change the affected area. Provider tests may incur charges.</p>
-  </div>
-  <div class="ui-modal-foot"><div class="ui-modal-actions">
-    <button bind:this={denyButton} type="button" class="btn-ghost" disabled={busy} onclick={ondeny}>Deny</button>
+<ApprovalDialog
+  width={680}
+  title="Allow agent access?"
+  asker="An agent on this computer is asking, not Verenu itself."
+  {code}
+  duration={persistent
+    ? 'This is long-term access. It lasts until you revoke it in Settings, Privacy. Anyone with the agent\'s token can use it.'
+    : 'Access ends after one hour or when Verenu quits.'}
+  {busy}
+  denyLabel="Deny agent access"
+  {ondeny}
+>
+  <h3 id="agent-can">What it can do</h3>
+  <ul aria-labelledby="agent-can">
+    {#each permissions as permission (permission.id)}
+      <li>
+        <div><span>{permission.label}</span>{#if permission.note}<small>{permission.note}</small>{/if}</div>
+        <Toggle checked={selected.includes(permission.id)} label={permission.label} disabled={busy} onchange={(on) => choose(permission.id, on)} />
+      </li>
+    {/each}
+  </ul>
+  {#snippet allow()}
     <button type="button" class="btn-ghost" disabled={busy} onclick={() => onapprove(permissions.map(({ id }) => id))}>Allow all</button>
-    <button type="button" class="btn-primary" disabled={busy} onclick={() => onapprove(selected)}>Allow selected</button>
-  </div></div>
-</div>
+    <button type="button" class="btn-ghost" disabled={busy} onclick={() => onapprove(selected)}>Allow selected</button>
+  {/snippet}
+</ApprovalDialog>
 
 <style>
-  .agent-pair-backdrop { border: 0; cursor: default; padding: 0; z-index: 160; }
-  .agent-pair-dialog { z-index: 161; }
-  .agent-permissions { display: grid; gap: 0.65rem; margin: 1rem 0; }
-  .agent-permission { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  h3 { color: var(--ink-strong); font-size: 13px; font-weight: 600; line-height: 1.4; margin: 12px 0 2px; }
+  ul { column-gap: 28px; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); list-style: none; margin: 0; padding: 0; }
+  li { align-items: center; border-bottom: 1px solid var(--line-soft); display: flex; gap: 12px; justify-content: space-between; min-height: 40px; padding: 6px 0; }
+  li:last-child, li:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
+  li div { display: flex; flex-direction: column; min-width: 0; }
+  li span { color: var(--ink-strong); font-size: 13px; line-height: 1.4; }
+  small { color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.4; }
+  /* In a short window every permission still fits without scrolling. */
+  @media (max-height: 640px) { li { min-height: 34px; padding: 4px 0; } }
 </style>

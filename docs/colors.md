@@ -35,13 +35,14 @@ Ink is the default accent: black in light mode, white in dark mode. Users can re
 
 | Token | Usage |
 |---|---|
-| `--accent`, `--accent-ink`, `--accent-soft`, `--on-accent` | Toggles, selection, focus rings |
+| `--accent`, `--accent-ink`, `--accent-soft`, `--on-accent` | Toggles, selection |
+| `--focus` | Focus outlines. The accent, moved toward the text color when it is too pale or too dark to see |
 | `--accent-theme-default` | Stable Default swatch (not overridden by custom accents) |
 | `--hero-accent` | Accent on an always-dark surface |
 
 ## Voice
 
-`--voice` (`#3a62d8` light, `#8fa9ff` dark) and `--voice-soft` mark things that are live or measured: recording, progress, and the emphasized series in a chart. They are not for buttons, links, or selection. When someone picks an accent or a theme with one, `--voice` follows it, so a page never shows two competing hues.
+`--voice` (`#3a62d8` light, `#8fa9ff` dark) and `--voice-soft` mark things that are live or measured: recording, progress, and the emphasized series in a chart. They are not for buttons, links, or selection. When someone picks an accent or a theme with one, `--voice` follows it, so a page never shows two competing hues. It is adjusted per theme until it reads clearly on that theme's cards, and a theme without an accent keeps the standard blue.
 
 ## Status
 

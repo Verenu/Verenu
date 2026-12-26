@@ -51,7 +51,7 @@ test('cleanup caching can be disabled, reloaded, enabled, and cleared', async ({
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await seedCache();
     expect((await session.invoke('get_cleanup_cache_status')).entry_count).toBeGreaterThan(0);
-    await page.getByRole('button', { name: 'Clear Cache', exact: true }).click();
+    await page.getByRole('button', { name: 'Clear cache', exact: true }).click();
     await expect(storage).toContainText('Cache cleared.');
     await expect(storage).toContainText('0 cached results');
     expect((await session.invoke('get_cleanup_cache_status')).entry_count).toBe(0);

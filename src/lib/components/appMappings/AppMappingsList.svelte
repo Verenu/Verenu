@@ -341,7 +341,7 @@
   .mapping-badge-btn:focus-visible,
   .mapping-delete-btn:focus-visible,
   .row-drop-item:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
 

@@ -65,7 +65,7 @@ npm run verify:task -- --inspect-only --task test-results/task.json
 ```
 
 `--inspect-only` evaluates evidence without launching checks. `--base REF` changes
-the comparison branch. Explicit requirements extend automatic selection. A
+the comparison branch, and falls back to `origin/REF` when there is no local branch. Explicit requirements extend automatic selection. A
 private task file contains acceptance criteria:
 
 ```json
@@ -91,7 +91,17 @@ session restart but no Rust recompile. Verification checks both. Add any new
 path that Rust embeds from outside `src-tauri/` to `rustInputs` in
 `scripts/verification/identity.mjs`.
 
-Observed outcomes supplied through `--evidence` use this shape:
+Record that a criterion passed from the command line. `--observed` always records
+a pass, so supply a failure through `--evidence` with `"status": "failed"`. The
+gate fills in the fingerprint, worktree, and hash:
+
+```bash
+npm run verify:task -- --inspect-only --task test-results/task.json --evidence test-results/outcomes.json \
+  --observed "persist=The edited name remained after restarting Rust" --artifact test-results/restart.png
+```
+
+The report it writes contains every record, so later runs can pass that report to
+`--evidence`. Outcomes supplied through `--evidence` use this shape:
 
 ```json
 {

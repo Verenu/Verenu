@@ -47,9 +47,9 @@ export const cleanupCards: CleanupCard[] = [
 type ToneCard = { id: ToneId; name: string; desc: string };
 
 export const toneCards: ToneCard[] = [
+  { id: 'very_casual', name: 'Very casual', desc: 'Mostly lowercase, minimal readable punctuation, and preserved emphasis' },
   { id: 'casual', name: 'Casual', desc: 'Contractions, normal casing, and the speaker’s casual voice' },
   { id: 'formal', name: 'Formal', desc: 'Professional wording without added greetings or politeness' },
-  { id: 'very_casual', name: 'Very Casual', desc: 'Mostly lowercase, minimal readable punctuation, and preserved emphasis' },
 ];
 
 const SAMPLE_RAW = 'um so like i think we should um ship it tomorrow maybe';

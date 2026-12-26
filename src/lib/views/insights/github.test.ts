@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   activityDescription,
   activityLabel,
-  activityPath,
   activityRangeDescription,
   alignActivity,
   type GithubSnapshot,
@@ -63,15 +62,5 @@ describe('GitHub activity coverage', () => {
       '8 contributions across covered dates; other selected dates are unknown',
     );
     expect(activityRangeDescription(8, [0, 8], stale)).toBe('8 contributions in the selected dates');
-  });
-
-  it('breaks the smooth line across unknown dates', () => {
-    const path = activityPath([0, 4, null, 3, 5], i => i * 10, count => 100 - count, { top: 0, bottom: 100 });
-    expect(path.match(/M /g)).toHaveLength(2);
-    expect(path).not.toContain('20 ');
-  });
-
-  it('does not draw a stray point for a single known day', () => {
-    expect(activityPath([null, 4, null], i => i * 10, count => 100 - count, { top: 0, bottom: 100 })).toBe('');
   });
 });

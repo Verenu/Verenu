@@ -55,8 +55,9 @@ function taskUse(target: string, task: 'transcription' | 'cleanup', settings: Us
     : mainProvider(settings.cleanup_default_model, settings.cleanup_model, settings.cleanup_provider);
   const fallbacks = (task === 'transcription' ? settings.transcription_fallback_models : settings.cleanup_fallback_models) ?? [];
   const chain = [main, ...fallbacks.map(provider).filter((id): id is string => id !== null)];
-  // A selected Apple Intelligence clean-up model stays first in every mode, so nothing after it is reordered ahead.
-  const savedOrder = (settings.model_selection_mode ?? 'manual') === 'manual' || (task === 'cleanup' && main === 'apple-intelligence');
+  // A selected Apple Intelligence cleanup model stays first in every mode, so nothing after it is reordered ahead.
+  // With nothing in the cloud there is nothing to reorder either.
+  const savedOrder = (settings.model_selection_mode ?? 'manual') === 'manual' || (task === 'cleanup' && main === 'apple-intelligence') || chain.every(onDevice);
   // Automatic modes try cloud models before on-device ones; otherwise the chain runs in the saved order.
   const ordered = savedOrder ? chain : chain.filter((id) => !onDevice(id));
   const position = ordered.indexOf(target);
@@ -64,24 +65,12 @@ function taskUse(target: string, task: 'transcription' | 'cleanup', settings: Us
   return position < running(task, settings, savedOrder, ordered.length) ? 'main' : 'backup';
 }
 
-/** Clean-up that is turned off uses no provider, whatever model is still selected for it. */
+/** Cleanup that is turned off uses no provider, whatever model is still selected for it. */
 export function providerUse(target: string, settings: UsageSettings): ProviderUse {
   return {
     transcription: taskUse(target, 'transcription', settings),
     cleanup: settings.cleanup_enabled === false ? null : taskUse(target, 'cleanup', settings),
   };
-}
-
-const TASK_NAMES = { transcription: 'transcription', cleanup: 'clean-up' } as const;
-
-export function usageLabel(use: ProviderUse): string {
-  const tasks = ['transcription', 'cleanup'] as const;
-  const main = tasks.filter((task) => use[task] === 'main').map((task) => TASK_NAMES[task]);
-  const backup = tasks.filter((task) => use[task] === 'backup').map((task) => TASK_NAMES[task]);
-  if (main.length && backup.length) return `Runs ${main.join(' and ')}, backup for ${backup.join(' and ')}`;
-  if (main.length) return `Runs ${main.join(' and ')}`;
-  if (backup.length) return `Backup for ${backup.join(' and ')}`;
-  return 'Not in use';
 }
 
 export function usageLevel(use: ProviderUse): 'main' | 'backup' | 'idle' {

@@ -1,0 +1,63 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import type { Context } from '../../stores';
+  import { deleteContext, saveContextChanges } from '../../contextsStore.svelte';
+  import { classifyIpcError } from '../../errors';
+  import Dialog from '../../components/Dialog.svelte';
+  import IconEditor from './IconEditor.svelte';
+
+  let { context, onclose }: { context: Context; onclose: () => void } = $props();
+
+  const NAME_LIMIT = 30;
+  let name = $state(untrack(() => context.name));
+  let icon = $state(untrack(() => context.icon));
+  let color = $state(untrack(() => context.color));
+  let input = $state<HTMLInputElement | null>(null);
+  let error = $state('');
+  let busy = $state(false);
+  let armed = $state(false);
+
+  async function run(work: () => Promise<void>) {
+    busy = true;
+    error = '';
+    try { await work(); onclose(); } catch (reason) { error = classifyIpcError(reason).message; armed = false; } finally { busy = false; }
+  }
+  function save() {
+    if (!name.trim()) { error = 'Give this group a name.'; return; }
+    void run(() => saveContextChanges(context.id, { name: name.trim(), icon, color }));
+  }
+  function remove() {
+    if (!armed) { armed = true; return; }
+    void run(() => deleteContext(context.id));
+  }
+</script>
+
+<Dialog title="Edit context group" width={440} {busy} class="modal-card context-modal" initialFocus={() => input} {onclose}>
+  <div class="field">
+    <label for="context-name">Name</label>
+    <span class="count ui-num" class:is-limit={name.length >= NAME_LIMIT}>{name.length}/{NAME_LIMIT}</span>
+    <input id="context-name" class="ui-input" bind:this={input} bind:value={name} aria-label="Context group name" maxlength={NAME_LIMIT} autocomplete="off" onkeydown={(event) => { if (event.key === 'Enter') save(); }} />
+  </div>
+  <div class="field-title">Icon</div>
+  <IconEditor bind:icon bind:color />
+  {#if armed}<p class="confirm">Deleting {context.name} moves its words and snippets to Everywhere. Its apps and websites go back to using Everywhere too.</p>{/if}
+  {#if error}<p class="save-error" role="alert">{error}</p>{/if}
+  {#snippet footer()}
+    {#if !context.is_everywhere}<button type="button" class={armed ? 'btn-danger delete' : 'btn-quiet delete'} disabled={busy} onclick={remove}>{armed ? 'Delete group' : 'Delete…'}</button>{/if}
+    <button type="button" class="btn-ghost" disabled={busy} onclick={onclose}>Cancel</button>
+    <button type="button" class="btn-primary" disabled={busy} onclick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
+  {/snippet}
+</Dialog>
+
+<style>
+  .field { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+  .field label, .field-title { color: var(--ink-strong); font-size: var(--fs-small); font-weight: 500; }
+  .field-title { margin: var(--s-5) 0 var(--s-2); }
+  .field input { grid-column: 1 / -1; }
+  .count { color: var(--ink-mute); font-size: var(--fs-caption); }
+  .count.is-limit { color: var(--danger); }
+  .confirm, .save-error { margin: var(--s-4) 0 0; font-size: var(--fs-small); line-height: 1.5; overflow-wrap: anywhere; }
+  .confirm { color: var(--ink-soft); }
+  .save-error { color: var(--danger); }
+  .delete { margin-right: auto; }
+</style>

@@ -296,7 +296,7 @@
     background: var(--ink);
     color: var(--bg-elev);
     font-family: var(--sans);
-    font-size: 11px;
+    font-size: var(--fs-caption);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 1;
@@ -343,7 +343,7 @@
     background: var(--paper-2);
     color: var(--ink-mute);
     font-family: var(--sans);
-    font-size: 11px;
+    font-size: var(--fs-caption);
     font-weight: 500;
   }
 
@@ -434,13 +434,13 @@
     overflow: hidden;
     white-space: nowrap;
     font-family: var(--sans);
-    font-size: 11.5px;
+    font-size: var(--fs-caption);
     color: var(--ink-mute);
   }
 
   .summary-item {
     font-family: var(--sans);
-    font-size: 11.5px;
+    font-size: var(--fs-caption);
     color: var(--ink-mute);
     white-space: nowrap;
   }
@@ -461,7 +461,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: var(--fs-caption);
   }
 
   .fallback-chip {
@@ -477,7 +477,7 @@
     display: block;
     margin: 0 0 4px 2px;
     font-family: var(--sans);
-    font-size: 11.5px;
+    font-size: var(--fs-caption);
     font-weight: 500;
     color: var(--ink-mute);
   }
@@ -513,7 +513,7 @@
     width: 12px;
     flex-shrink: 0;
     font-variant-numeric: tabular-nums;
-    font-size: 11px;
+    font-size: var(--fs-caption);
     color: var(--ink-faint);
   }
 
@@ -545,7 +545,7 @@
   }
 
   .chip-btn:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 1px;
   }
 
@@ -613,7 +613,7 @@
   }
 
   .tile-btn:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
     box-shadow: var(--ui-focus-ring);
   }

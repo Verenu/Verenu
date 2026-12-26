@@ -18,6 +18,10 @@ for (const [button, scopes] of [['Allow all', everyScope], ['Allow selected', ['
     });
     const dialog = page.getByRole('dialog', { name: 'Allow agent access?' });
     await expect(dialog).toContainText('long-term access');
+    await expect(dialog).toContainText('A1B2C3D4E5F6');
+    await expect(dialog).toContainText('not Verenu itself');
+    await expect(dialog.getByRole('button', { name: 'Deny' })).toBeFocused();
+    await expect(dialog.getByRole('switch')).toHaveCount(10);
     for (const action of await dialog.locator('.ui-modal-actions button').all()) await expect(action).toBeInViewport({ ratio: 1 });
     await dialog.getByRole('button', { name: button, exact: true }).click();
     await expect(dialog).toBeHidden();

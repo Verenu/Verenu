@@ -81,19 +81,19 @@
 {:else if view === 'listening' || view === 'practicing'}
   <h1 tabindex="-1">{view === 'practicing' ? 'Just like that.' : 'Listening.'}</h1>
   <div aria-live="polite">
-    <p>{isAndroid ? 'Tap Stop' : 'Let go'} when you've said it.{view === 'practicing' ? ' This one is practice, so nothing is written yet.' : ''}</p>
+    <p class="say">{isAndroid ? 'Tap Stop' : 'Let go'} when you've said it.{view === 'practicing' ? ' This one is practice, so nothing is written yet.' : ''}</p>
     {@render speak()}
   </div>
 {:else if view === 'working'}
   <h1 tabindex="-1">Writing it down.</h1>
   <div aria-live="polite">
-    <p>{recorder.slow ? 'Still working. The first time takes longer.' : ' '}</p>
+    <p class="say">{recorder.slow ? 'Still working. The first time takes longer.' : ' '}</p>
     {@render speak()}
   </div>
 {:else if recorder.tooQuick && (view === 'ready' || view === 'waiting')}
   <h1 tabindex="-1">Hold it a little longer.</h1>
   <div aria-live="polite">
-    <p>{isAndroid ? 'Tap once, talk, then tap Stop.' : `Keep ${noShortcut ? 'the button' : labels.length > 1 ? 'both keys' : 'the key'} down the whole time you talk. Then let go.`}</p>
+    <p class="say">{isAndroid ? 'Tap once, talk, then tap Stop.' : `Keep ${noShortcut ? 'the button' : labels.length > 1 ? 'both keys' : 'the key'} down the whole time you talk. Then let go.`}</p>
     {@render speak()}
   </div>
 {:else if missingKey && (view === 'ready' || view === 'waiting')}
@@ -116,19 +116,19 @@
 {:else if view === 'waiting'}
   <h1 tabindex="-1">{!appStore.isOnline ? "You're offline." : recorder.practiced > 0 ? 'You have got it.' : 'Practice while it downloads.'}</h1>
   <div>
-    <p aria-live="polite">
+    <p class="say" aria-live="polite">
       {#if !appStore.isOnline}The download carries on by itself when you're back online. You can practice until then.
       {:else if recorder.silent}Nothing reached the microphone that time. Check that it's on and not muted.
       {:else if recorder.practiced > 0}Your words will appear as soon as the download is done.
       {:else if isAndroid}Tap Practice, say anything, and tap Stop.
       {:else}Hold <Chord />, say anything, and let go.{/if}
     </p>
+    {@render speak()}
     {#if appStore.isOnline}
       <p class="note progress" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(pace.progress * 100)}>
         {Math.round(pace.progress * 100)}% <span>{pace.label}</span>
       </p>
     {/if}
-    {@render speak()}
     <p class="note"><button class="ui-link" onclick={onkey}>Use an API key instead</button></p>
   </div>
 {:else if view === 'failed-download'}
@@ -158,11 +158,11 @@
   </div>
 {:else if view === 'checking'}
   <h1 tabindex="-1">One moment.</h1>
-  <div aria-live="polite"><p>Getting your speech model ready.</p>{@render speak()}</div>
+  <div aria-live="polite"><p class="say">Getting your speech model ready.</p>{@render speak()}</div>
 {:else}
   <h1 tabindex="-1">{#if isAndroid}Tap Speak and answer.{:else}Hold <Chord /> and answer.{/if}</h1>
   <div aria-live="polite">
-    <p>Say "Ten minutes away, order without me", or anything you like. Then {isAndroid ? 'tap Stop' : 'let go'}.</p>
+    <p class="say">Say "Ten minutes away, order without me", or anything you like. Then {isAndroid ? 'tap Stop' : 'let go'}.</p>
     {@render speak()}
     {#if isMac && hotkeyCodes()[0] === 'F5'}
       <p class="note">Nothing happening? F5 may be opening macOS Dictation. Turn it off in System Settings, Keyboard, Dictation, or hold Fn with F5.</p>
@@ -176,6 +176,8 @@
 
 <style>
   .speak { min-width: 140px; }
+  /* Two lines of room in every state, so the button stays under the thumb. */
+  :global(.app[data-android='true']) .say { min-height: 3.2em; }
   .progress { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
   .progress span { margin-left: 8px; color: var(--ink-mute); font-weight: 400; }
 </style>

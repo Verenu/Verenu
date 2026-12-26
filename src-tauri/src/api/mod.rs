@@ -14,6 +14,7 @@ pub mod prompts;
 pub mod service_status;
 pub mod transcription;
 pub mod updater;
+pub(crate) mod verenu;
 
 #[cfg(test)]
 mod live_regression_tests;
@@ -516,13 +517,13 @@ pub fn classify_unauthorized_body(body: &str) -> AuthErrorCategory {
 fn auth_401_user_message(provider: &str, category: AuthErrorCategory) -> String {
     match category {
         AuthErrorCategory::InvalidOrRevokedKey => {
-            format!("{provider} API key looks invalid or revoked. Replace it in Settings > API Keys.")
+            format!("{provider} API key looks invalid or revoked. Replace it in Settings > Models & providers.")
         }
         AuthErrorCategory::ScopeOrAccountRestriction => format!(
             "{provider} rejected this key for account or model access. Check the key's permissions and your provider account's access to the selected model."
         ),
         AuthErrorCategory::UnknownUnauthorized => {
-            format!("{provider} rejected authentication. Replace the key in Settings > API Keys and check your provider account's access.")
+            format!("{provider} rejected authentication. Replace the key in Settings > Models & providers and check your provider account's access.")
         }
     }
 }
@@ -638,7 +639,7 @@ pub fn user_facing_error(e: &anyhow::Error) -> String {
                 return "Verenu could not connect to the provider. Check your internet connection and any VPN or firewall, then try again.".to_string();
             }
             if error.is_decode() {
-                return "The provider returned a response Verenu could not read. Try again or choose another model in Settings > Models.".to_string();
+                return "The provider returned a response Verenu could not read. Try again or choose another model in Settings > Models & providers.".to_string();
             }
         }
     }
@@ -647,13 +648,13 @@ pub fn user_facing_error(e: &anyhow::Error) -> String {
 
 fn provider_status_message(status: u16) -> String {
     match status {
-        401 | 403 => "The provider rejected access. Check your API key and account access in Settings > API Keys.".to_string(),
-        404 => "The requested model or download was not found. Refresh the model list in Settings > Models and choose an available model.".to_string(),
+        401 | 403 => "The provider rejected access. Check your API key and account access in Settings > Models & providers.".to_string(),
+        404 => "The requested model or download was not found. Refresh the model list in Settings > Models & providers and choose an available model.".to_string(),
         408 | 504 => "The provider took too long to respond. Check your connection, then try again or choose another provider.".to_string(),
         413 => "The provider could not accept a recording this large. Try a shorter dictation or choose another transcription provider.".to_string(),
         429 => "The provider's request limit was reached. Wait for it to reset, check your provider plan, or choose another provider.".to_string(),
         500..=599 => "The provider is temporarily unavailable. Wait a moment, then try again or choose another provider.".to_string(),
-        _ => format!("The provider rejected the request (HTTP {status}). Check the selected model and language in Settings > Models, then try again."),
+        _ => format!("The provider rejected the request (HTTP {status}). Check the selected model and language in Settings > Models & providers, then try again."),
     }
 }
 
@@ -679,7 +680,7 @@ pub fn user_facing_message(msg: &str) -> String {
         return provider_status_message(status);
     }
     if msg.contains("body_preview=") || msg.contains("request_id=") {
-        return "The provider did not return a usable result. Try again or choose another model in Settings > Models.".to_string();
+        return "The provider did not return a usable result. Try again or choose another model in Settings > Models & providers.".to_string();
     }
     truncate_display(msg)
 }
@@ -845,7 +846,7 @@ mod tests {
     #[test]
     fn user_errors_explain_http_failures_without_response_data() {
         for (status, guidance) in [
-            (401, "API Keys"),
+            (401, "Models & providers"),
             (403, "account access"),
             (404, "not found"),
             (408, "too long"),

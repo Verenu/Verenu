@@ -1,10 +1,10 @@
 <script lang="ts">
   import { appStore } from '../stores';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { listen } from '../tauri';
   import { fade } from 'svelte/transition';
   import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, modalBackdrop, motionMs, motionPx, pageSwap, reducedMotionEnabled } from '../motion';
-  import { isSettingsSectionId, visibleSettingsSections } from '../settingsSections';
+  import { isSettingsSectionId, settingsPage, visibleSettingsSections, type SettingsSectionId } from '../settingsSections';
   import { icons } from '../icons';
   import { scrollEdges, type ScrollEdgeCallback } from '../scrollFade';
   import { clearSettingsSearchNavigation, requestSettingsSearchNavigation, searchSettings, settingsSearchNavigation, type SettingsSearchEntry } from '../settingsSearch.svelte';
@@ -12,6 +12,7 @@
   import Callout from '../components/Callout.svelte';
   import DeferredView from '../components/DeferredView.svelte';
   import { lazyComponent } from '../lazyComponent.svelte';
+  import { currentProblems, watchDictationHealth } from '../dictationHealthStore.svelte';
   import { navigation } from '../navigation.svelte';
   import AboutSection from '../components/settings/AboutSection.svelte';
   import { isAndroid, isMac } from '../platform';
@@ -21,7 +22,6 @@
     appearance: lazyComponent(() => import('../components/settings/AppearanceSection.svelte')),
     text: lazyComponent(() => import('../components/settings/TextSection.svelte')),
     apps: lazyComponent(() => import('../components/settings/AppMappingsSection.svelte')),
-    keys: lazyComponent(() => import('../components/settings/ApiKeysSection.svelte')),
     models: lazyComponent(() => import('../components/settings/ModelsSection.svelte')),
     privacy: lazyComponent(() => import('../components/settings/PrivacySection.svelte')),
     integrations: lazyComponent(() => import('../components/settings/IntegrationsSection.svelte')),
@@ -39,8 +39,9 @@
   let externalSettingsChange = $state(false);
   let settingsReload = $state(0);
 
+  type Page = Exclude<SettingsSectionId, 'keys'>;
   const sectionNavigation = navigation(
-    () => appStore.settingsSection,
+    () => settingsPage(appStore.settingsSection) as Page,
     (next) => !appStore.settingsOpen || next === 'about' ? null : sections[next],
   );
   const section = $derived(sectionNavigation.current);
@@ -123,6 +124,12 @@
       void unlistenPromise.then((unlisten) => unlisten());
     };
   });
+
+  $effect(() => {
+    if (appStore.settingsOpen) return untrack(watchDictationHealth);
+  });
+  /** The page that explains a problem carries a dot, so it is findable from any other page. */
+  const dictationProblem = $derived(currentProblems()[0]?.level ?? null);
 
   function close() { externalSettingsChange = false; appStore.settingsOpen = false; }
 
@@ -382,6 +389,9 @@
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
                   </span>
                   <span class="m-list-label">{entry.label}</span>
+                  {#if entry.id === 'models' && dictationProblem}
+                    <span class="ui-dot" class:ui-dot--bad={dictationProblem === 'blocked'} class:ui-dot--warn={dictationProblem === 'warning'} role="img" aria-label={dictationProblem === 'blocked' ? 'Dictation is not working' : 'Needs a look'}></span>
+                  {/if}
                   <svg class="m-list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
                 </button>
               {/each}
@@ -492,7 +502,7 @@
   }
 
   .setup-return:hover { background: var(--control-hover); color: var(--ink-strong); }
-  .setup-return:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .setup-return:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
   .settings-page {
     position: absolute;
@@ -516,9 +526,8 @@
   .settings-foot {
     text-align: center;
     font-family: var(--sans);
-    font-size: 11px;
-    letter-spacing: 0.01em;
-    color: var(--ink-faint);
+    font-size: var(--fs-caption);
+    color: var(--ink-mute);
   }
 
   .settings-tabs { display: none; }
@@ -637,7 +646,7 @@
     content: '';
     position: absolute;
     top: 50%;
-    left: -12px;
+    left: 0;
     width: 3px;
     height: min(28px, calc(100% - 12px));
     border-radius: 999px;
@@ -682,14 +691,14 @@
       margin-left: 0;
     }
 
-    .settings-body :global(.setting-row:has(> .toggle:last-child)) {
+    .settings-body :global(.setting-row:has(> .toggle)) {
       grid-template-columns: minmax(0, 1fr) auto;
       align-items: center;
-      gap: 16px;
+      gap: 0 16px;
       padding: 14px 16px;
     }
 
-    .settings-body :global(.setting-row:has(> .toggle:last-child)) > :global(.toggle) {
+    .settings-body :global(.setting-row:has(> .toggle)) > :global(.toggle) {
       justify-self: end;
     }
 
@@ -709,6 +718,19 @@
       right: auto;
       max-width: 100cqw;
     }
+  }
+
+  .settings-body :global(.setting-row .label:has(> .info-tip)) { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; }
+  .settings-body :global(.row-links) { color: var(--ink-soft); display: flex; flex-wrap: wrap; font-size: var(--fs-small); gap: 4px 16px; margin-top: 6px; }
+  .settings-body :global(.problem + .settings-subhead.first) { margin-top: 20px; }
+
+  /* Small text controls keep their size on touch screens and get a finger-sized hit area. */
+  @media (pointer: coarse) {
+    .settings-body :global(.row-links) { gap: 0 16px; margin: 0 0 -8px; }
+    .settings-body :global(.row-links .ui-link) { min-height: 40px; }
+    .settings-body :global(.disclosure-trigger) { min-height: 40px; }
+    .settings-body :global(:is(.info-tip, .desc .ui-link)) { position: relative; }
+    .settings-body :global(:is(.info-tip, .desc .ui-link)::after) { content: ''; position: absolute; inset: -11px -8px; }
   }
 
   .settings-body :global(.panel-note) {
@@ -745,7 +767,7 @@
 
   .settings-body :global(.key-badge) {
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: var(--fs-caption);
     letter-spacing: 0.04em;
   }
 

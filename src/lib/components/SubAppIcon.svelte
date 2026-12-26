@@ -1,21 +1,23 @@
 <script lang="ts">
   import AppIcon from './AppIcon.svelte';
+  import Icon from './Icon.svelte';
   import { icons } from '../icons';
   import type { ContextSubApp } from '../stores';
 
   let { subApp, label, size = 16 }: { subApp: Pick<ContextSubApp, 'icon' | 'executable'>; label: string; size?: number } = $props();
-  const glyph = $derived(subApp.icon ? icons[subApp.icon as keyof typeof icons] : undefined);
+  const name = $derived(subApp.icon && subApp.icon in icons ? (subApp.icon as keyof typeof icons) : null);
 </script>
 
-{#if glyph}
-  <svg class="sub-app-glyph" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html glyph}</svg>
+{#if name}
+  <span class="sub-app-glyph"><Icon {name} {size} /></span>
 {:else}
   <AppIcon exe={subApp.executable} {label} {size} />
 {/if}
 
 <style>
   .sub-app-glyph {
+    display: inline-flex;
+    flex: 0 0 auto;
     color: var(--ink-soft);
-    flex-shrink: 0;
   }
 </style>

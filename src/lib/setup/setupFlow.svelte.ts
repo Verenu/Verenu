@@ -431,6 +431,8 @@ export class SetupFlow {
   }
 
   saveChoices() {
+    // Nothing can be saved until setup reloads, so keep the message that says so.
+    if (this.conflict) return;
     const save = ++this.saves;
     this.save = 'saving';
     this.saveError = '';

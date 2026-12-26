@@ -1,18 +1,21 @@
 import { test, expect } from './fixtures.mjs';
 import path from 'node:path';
 
-test('Context hints locate the independent voice commands control in Settings Text', async ({ page }) => {
-  await page.getByRole('button', { name: 'New context group', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'New context group', exact: true });
-  await expect(dialog.locator('.field-hint').filter({ hasText: 'Voice commands' })).toContainText('Settings > Text');
-  const cleanup = dialog.locator('.field-col').filter({ hasText: 'Cleanup' }).getByRole('button');
-  await cleanup.click();
-  await expect(page.getByRole('option', { name: 'Basic', exact: true })).toHaveCount(0);
-  await page.getByRole('option', { name: 'Light', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.text"]').click();
-  await expect(page.getByRole('switch', { name: 'Voice commands', exact: true })).toBeVisible();
+test('Context instructions point to the independent voice commands control in Settings Text', async ({ page, session }) => {
+  const context = await session.invoke('create_context', { name: `Voice hint ${Date.now()}`, contextualFormattingDisabled: false });
+  try {
+    await page.reload();
+    await page.locator(`[data-debug-id="context.${context.id}"]`).click();
+    await page.getByRole('button', { name: 'About instructions', exact: true }).focus();
+    await expect(page.getByText(/Voice commands are separate, in Settings > Text/).first()).toBeVisible();
+    await page.locator('[data-part="cleanup"] .value-button').click();
+    const choices = page.getByRole('group', { name: 'Cleanup', exact: true });
+    await expect(choices.getByRole('button', { name: /^Light/ })).toBeVisible();
+    await expect(choices.getByRole('button', { name: /^Basic/ })).toHaveCount(0);
+    await page.locator('[data-debug-id="nav.settings"]').click();
+    await page.locator('[data-debug-id="settings.text"]').click();
+    await expect(page.getByRole('switch', { name: 'Voice commands', exact: true })).toBeVisible();
+  } finally { await session.invoke('delete_context', { contextId: context.id }); }
 });
 
 test('Previous Basic remains active until a replacement is selected; voice commands persist independently', async ({ page, session }, testInfo) => {
@@ -62,58 +65,38 @@ test('Previous Basic remains active until a replacement is selected; voice comma
   }
 });
 
-test('Context cleanup hint follows the effective cleanup when inheritance is selected', async ({ page, session }) => {
+test('Context cleanup note follows the effective cleanup when a group inherits it', async ({ page, session }) => {
   const previousIntensity = await session.invoke('get_setting', { key: 'cleanup_intensity' });
-  const name = `Inherited hint ${Date.now()}`;
-  let created;
-  const basicNote = 'Basic cleanup runs on this device and ignores the tone and custom instructions above.';
-  const aiHint = 'Everywhere instructions run first. Add group-specific instructions here, or leave blank to inherit only.';
-  const openNew = async () => {
-    await page.getByRole('button', { name: 'New context group', exact: true }).click();
-    return page.getByRole('dialog', { name: 'New context group', exact: true });
-  };
-  const choose = async (dialog, option) => {
-    await dialog.locator('.field-col').filter({ hasText: 'Cleanup' }).getByRole('button').click();
-    await page.getByRole('option', { name: option, exact: true }).click();
-  };
-  const expectBasic = async (dialog, inherited) => {
-    const note = dialog.getByRole('note');
-    await expect(note).toContainText(basicNote);
-    if (inherited) await expect(note).toContainText('Your default cleanup is Basic.');
-    else await expect(note).not.toContainText('Your default cleanup is Basic.');
-    await expect(dialog.getByText(aiHint)).toHaveCount(0);
-  };
-  const expectAi = async (dialog) => {
-    await expect(dialog.getByText(aiHint)).toBeVisible();
-    await expect(dialog.getByRole('note')).toHaveCount(0);
+  const context = await session.invoke('create_context', { name: `Inherited hint ${Date.now()}`, contextualFormattingDisabled: false });
+  const row = page.locator('[data-part="cleanup"]');
+  const choices = page.getByRole('group', { name: 'Cleanup', exact: true });
+  const note = page.getByRole('note');
+  const saved = async () => (await session.invoke('get_contexts')).find((item) => item.id === context.id).cleanup_intensity ?? null;
+  const open = async () => {
+    await page.reload();
+    await page.locator(`[data-debug-id="context.${context.id}"]`).click();
+    await expect(row.getByRole('button', { name: 'Cleanup: Same as Everywhere', exact: true })).toBeVisible();
   };
   try {
     await session.invoke('save_setting', { key: 'cleanup_intensity', value: 'rules' });
-    await page.reload();
-    let dialog = await openNew();
-    await expectBasic(dialog, true);
-    await choose(dialog, 'Light');
-    await expectAi(dialog);
-    await choose(dialog, 'Use inherited setting');
-    await expectBasic(dialog, true);
-    await dialog.getByLabel('Context group name').fill(name);
-    await dialog.getByRole('button', { name: 'Create context group', exact: true }).click();
-    await expect(dialog).toBeHidden();
-    created = (await session.invoke('get_contexts')).find((row) => row.name === name);
-    expect(created).toBeTruthy();
-    expect(created.cleanup_intensity ?? null).toBeNull();
+    await open();
+    await expect(note).toContainText('Everywhere uses Basic.');
+    await expect(note).toContainText('Basic cleanup runs on this device and ignores tone and instructions.');
+    await row.locator('.value-button').click();
+    await choices.getByRole('button', { name: /^Light/ }).click();
+    await expect.poll(saved).toBe('light');
+    await expect(note).toHaveCount(0);
+    await choices.getByRole('button', { name: /^Same as Everywhere/ }).click();
+    await expect.poll(saved).toBeNull();
+    await expect(note).toContainText('Everywhere uses Basic.');
 
     await session.invoke('save_setting', { key: 'cleanup_intensity', value: 'medium' });
-    await page.reload();
-    dialog = await openNew();
-    await expectAi(dialog);
-    await dialog.locator('.field-col').filter({ hasText: 'Cleanup' }).getByRole('button').click();
-    await expect(page.getByRole('option', { name: 'Basic', exact: true })).toHaveCount(0);
-    await page.getByRole('option', { name: 'Light', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(dialog).toBeHidden();
+    await open();
+    await expect(note).toHaveCount(0);
+    await row.locator('.value-button').click();
+    await expect(choices.getByRole('button', { name: /^Basic/ })).toHaveCount(0);
   } finally {
-    if (created) await session.invoke('delete_context', { contextId: created.id });
+    await session.invoke('delete_context', { contextId: context.id });
     await session.invoke('save_setting', { key: 'cleanup_intensity', value: previousIntensity ?? 'medium' });
     await page.reload();
   }
@@ -144,7 +127,7 @@ for (const reducedMotion of ['no-preference', 'reduce']) {
       await more.click();
       await expect(more).toHaveAttribute('aria-expanded', 'true');
       await expect(more).toHaveAttribute('aria-controls', 'voice-commands-details');
-      await expect.poll(durations).toContain(reducedMotion === 'reduce' ? 132 : 220);
+      await expect.poll(durations).toContain(reducedMotion === 'reduce' ? 120 : 200);
       await expect(details).toBeVisible();
       await expect(details).toContainText('scratch that');
       await expect(details).toContainText('never edit text already in another app');

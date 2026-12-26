@@ -50,7 +50,9 @@ test('dictionary confidence reaches cleanup and controls final substitution', { 
     const fixture = await request('/fixtures/plain.wav');
     assert.equal(fixture.status, 200);
     const audio = await fixture.arrayBuffer();
-    async function run(expected) {
+    const fixes = async () => (await invoke('get_insights', { days: 0, contextId: null })).cleanup.dictionary_fixes;
+    async function run(expected, expectedFixes) {
+      const fixesBefore = await fixes();
       const before = new Set((await invoke('get_recent')).map(row => row.id));
       const cursor = (await (await request('/events?after=0')).json()).cursor;
       const response = await request(`/audio?context=${context.id}&process=synthetic-confidence`, { method: 'POST', body: audio });
@@ -63,10 +65,11 @@ test('dictionary confidence reaches cleanup and controls final substitution', { 
       assert.equal(rows[0].clean_text, expected);
       const events = (await (await request(`/events?after=${cursor}`)).json()).events;
       assert.ok(events.some(event => event.event === 'verenu:transcribed' && event.payload === expected));
+      assert.equal(await fixes() - fixesBefore, expectedFixes, 'dictionary fixes are counted once per substitution');
     }
-    await run('Please PostgreSQL clippings.');
+    await run('Please PostgreSQL clippings.', 1);
     await invoke('edit_dictionary_entry', { id: entry.id, contextId: context.id, term: 'PostgreSQL', mistake: 'post-grass', replacementConfidence: 'high', expected: { term: 'PostgreSQL', mistake: 'post-grass', replacement_confidence: 'default' } });
-    await run('Please post-grass clippings.');
+    await run('Please post-grass clippings.', 0);
     const system = requests.at(-1).messages.filter(message => message.role === 'system').map(message => message.content).join('\n');
     assert.ok(system.includes('- preferred: "PostgreSQL"; possible STT variants: "post-grass"; cautious'));
     assert.ok(system.includes("preserve a variant used as a person's name or an ordinary word"));

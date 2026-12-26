@@ -8,6 +8,7 @@ pub mod hotkey;
 pub mod hyprland;
 pub mod injection;
 pub mod text_context;
+pub mod undo_paste;
 pub mod window_context;
 pub mod window_geometry;
 
