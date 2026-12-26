@@ -1596,8 +1596,14 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         live_warnings: [],
       } as T;
     }
-    case 'validate_api_key':
+    case 'validate_api_key': {
+      const simulated = getDevSetting('__key_validation') as { status: string; delayMs?: number } | null | undefined;
+      if (simulated) {
+        await new Promise(resolve => setTimeout(resolve, simulated.delayMs ?? 0));
+        return { ok: simulated.status === 'valid', status: simulated.status, message: 'Simulated key check.' } as T;
+      }
       return { ok: true, status: 'valid', message: 'Key verified (dev mode).' } as T;
+    }
     case 'get_macos_permission_snapshot':
       return devPermissionSnapshot(args?.provider) as T;
     case 'request_accessibility_permission':

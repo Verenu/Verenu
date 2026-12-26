@@ -675,7 +675,12 @@
       <DeferredView view={setup} />
     </div>
   {/if}
-  <div class="body" inert={appStore.setupComplete === false || consentPrompt || deletionPending}>
+  <!-- Home stays hidden until the setup chunk arrives, so a new user never sees it flash past. -->
+  <div
+    class="body"
+    inert={appStore.setupComplete === false || consentPrompt || deletionPending}
+    style:visibility={appStore.setupComplete === false && !setup.component && !appStore.settingsOpen ? 'hidden' : null}
+  >
     <div class="rail">
       <Sidebar />
     </div>

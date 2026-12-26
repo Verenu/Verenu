@@ -98,7 +98,17 @@ async function layoutState(page) {
 
         const final = page.getByRole('button', { name: 'Finish setup' });
         if (await final.count()) break;
-        const next = page.locator('.setup-actionbar .btn-primary').first();
+        // The seed has no key: leave the tutorial through the skip warning.
+        const skip = page.getByRole('button', { name: 'Skip for now', exact: true });
+        if (await skip.count()) {
+          await skip.click();
+          await page.locator('.key-skip-warning').waitFor({ state: 'visible', timeout: TIMEOUT });
+          const warned = await layoutState(page);
+          if (warned.pageOverflow || warned.contentOverflow || warned.collision) errors.push(`[${viewport.label}] key warning does not fit`);
+          await page.getByRole('button', { name: 'Skip anyway', exact: true }).click();
+          continue;
+        }
+        const next = page.locator('.setup-actionbar .actionbar-right button').first();
         if (!(await next.count())) break;
         await next.hover();
         const colors = await next.evaluate((button) => {

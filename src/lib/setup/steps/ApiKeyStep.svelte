@@ -6,13 +6,8 @@
   import { onMount } from 'svelte';
   import { motionMs } from '../../motion';
   import Callout from '../../components/Callout.svelte';
-  import {
-    localSttStore,
-    refreshLocalModels,
-    refreshLocalState,
-    downloadLocalModel,
-    cancelLocalModelDownload,
-  } from '../../localSttStore.svelte';
+  import SpeechModelCard from '../SpeechModelCard.svelte';
+  import { refreshLocalModels, refreshLocalState } from '../../localSttStore.svelte';
 
   type KeyValidation = { status: 'idle' | 'checking' | 'valid' | 'invalid' | 'unknown'; message: string };
 
@@ -26,6 +21,9 @@
     keySaving,
     keyError,
     keyValidation,
+    skipWarning = false,
+    onDeviceSizeMb = null,
+    localModelId = 'parakeet-v3',
   }: {
     provider: ProviderId;
     providerName: string;
@@ -36,6 +34,11 @@
     keySaving: boolean;
     keyError: string;
     keyValidation: KeyValidation;
+    /** The user tried to leave without a key. */
+    skipWarning?: boolean;
+    /** Download size of the on-device alternative, or null when this device cannot run it. */
+    onDeviceSizeMb?: number | null;
+    localModelId?: string;
   } = $props();
 
   let guide = $derived(providerGuides[provider as WizardProviderId] ?? {
@@ -61,25 +64,11 @@
   const safeSlide = $derived(Math.min(slide, Math.max(0, slideCount - 1)));
   const onPasteSlide = $derived(safeSlide === guide.steps.length);
   const currentShot = $derived(shotsByKey.get(`${provider}-${safeSlide + 1}`));
-  const localModel = $derived(localSttStore.models.find((model) => model.id === 'parakeet-v3'));
-  const localDownloading = $derived(
-    localSttStore.state.downloading_model_id === 'parakeet-v3' || localModel?.is_downloading === true,
-  );
-  const localProgress = $derived(localSttStore.downloadProgress['parakeet-v3']?.progress ?? 0);
-  const localStage = $derived(localSttStore.downloadStage['parakeet-v3'] ?? 'downloading');
 
   onMount(() => {
     if (provider !== 'local') return;
     void Promise.all([refreshLocalModels(), refreshLocalState()]);
   });
-
-  function startLocalDownload() {
-    void downloadLocalModel('parakeet-v3');
-  }
-
-  function stopLocalDownload() {
-    void cancelLocalModelDownload('parakeet-v3');
-  }
 
   $effect(() => {
     void provider;
@@ -135,7 +124,7 @@
 
   {#if keySaved && !apiKeyDraft}
     {#if keyValidation.status === 'invalid'}
-      <Callout severity="error" compact title={`${providerName} rejected this key`}>{keyValidation.message || 'Re-enter the key or continue anyway.'}</Callout>
+      <Callout severity="error" compact title={`${providerName} rejected this key`}>{keyValidation.message || 'Paste a new key to replace it.'}</Callout>
     {:else if keyValidation.status === 'unknown'}
       <Callout severity="warning" compact title="Key saved, but not verified">{keyValidation.message || 'Verenu could not verify the key right now, but it was saved.'}</Callout>
     {:else}
@@ -156,50 +145,17 @@
 {/snippet}
 
 <div class="step apikey-step">
+  {#if skipWarning && provider !== 'local' && !keySaved}
+    <Callout class="key-skip-warning" severity="warning" role="alert" title="Dictation will not work without a key">
+      {onDeviceSizeMb
+        ? `No key? Use an on-device model instead. It is free and private, and needs one download of about ${onDeviceSizeMb} MB.`
+        : `${providerName} turns your speech into text, and it needs a key to do that.`}
+    </Callout>
+  {/if}
   {#if provider === 'local'}
     <div class="local-setup">
-      <div class="local-intro">
-        <span class="local-kicker">Private by design</span>
-        <h3>No account, subscription, or API key</h3>
-        <p>Your audio and transcript stay on this device. Download speech recognition now or later. On the next page, choose transcription only or add optional cleanup.</p>
-      </div>
-
-      <div class="local-model-card" class:is-ready={localModel?.is_downloaded}>
-        <div class="local-model-copy">
-          <div class="local-model-head">
-            <strong>Parakeet V3</strong>
-            <span>Recommended</span>
-          </div>
-          <p>Fast local transcription in 25 languages</p>
-          <span class="local-model-meta">About {localModel?.size_mb ?? 456} MB · runs offline after download</span>
-        </div>
-        {#if localModel?.is_downloaded}
-          <div class="local-ready" role="status">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
-            Ready
-          </div>
-        {:else if localDownloading}
-          <button class="local-download cancel" type="button" onclick={stopLocalDownload}>Cancel</button>
-        {:else}
-          <button class="local-download" type="button" onclick={startLocalDownload}>Download model</button>
-        {/if}
-      </div>
-
-      {#if localDownloading}
-        <div class="local-progress" role="status" aria-live="polite">
-          <div class="local-progress-row">
-            <span>{localStage === 'verifying' ? 'Verifying' : localStage === 'extracting' ? 'Installing' : 'Downloading'}</span>
-            <span>{Math.round(localProgress * 100)}%</span>
-          </div>
-          <div class="local-progress-track"><span style={`width: ${Math.max(4, localProgress * 100)}%`}></span></div>
-        </div>
-      {/if}
-
-      <div class="local-path" aria-label="Local setup steps">
-        <div><span>1</span><strong>Download</strong><small>Get the speech model</small></div>
-        <div><span>2</span><strong>Choose</strong><small>Pick cleanup on the next page</small></div>
-        <div><span>3</span><strong>Dictate</strong><small>Work privately and offline</small></div>
-      </div>
+      <SpeechModelCard modelId={localModelId} />
+      <p class="local-note">No account or API key. Once the model is here, dictation works offline.</p>
     </div>
 
   {:else if mode === 'fork'}
@@ -218,10 +174,10 @@
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           </span>
           <span class="fork-title">No, walk me through it</span>
-          <span class="fork-sub">Takes about a minute, and it's free</span>
+          <span class="fork-sub">{provider === 'openai' ? 'Takes about a minute. OpenAI bills you for use' : "Takes about a minute, and it's free"}</span>
         </button>
       </div>
-      <p class="fork-note">Keys are stored in your OS credential manager — never in a file, a log, or our servers.</p>
+      <p class="fork-note">Your key goes in your system's password store. We never see it.</p>
     </div>
 
   {:else if mode === 'tutorial'}
@@ -235,7 +191,7 @@
                 <div class="paste-slide-field">
                   {@render keyField()}
                 </div>
-                <p class="paste-slide-note">Stored in your OS credential manager. It never leaves this machine.</p>
+                <p class="paste-slide-note">Stored in your system's password store, and only sent to {providerName}.</p>
               </div>
             {:else if currentShot}
               <img class="shot-img" src={currentShot} alt={guide.steps[safeSlide]?.alt ?? ''} />
@@ -283,10 +239,6 @@
   {:else}
     <div class="key-input-wrap" in:fade={{ duration: motionMs(180) }}>
       {@render keyField()}
-
-      {#if !keySaved}
-        <Callout severity="warning" compact title="No API key set">Dictation will not work until you add a key. You can also add one later in Settings > Providers.</Callout>
-      {/if}
 
       <div class="paste-help">
         <button class="help-btn" onclick={() => { mode = 'tutorial'; }}>
@@ -460,67 +412,7 @@
   .paste-slide-note { margin: 0; font-size: 11.5px; color: var(--ink-faint); text-align: center; }
 
   .local-setup { display: flex; flex-direction: column; gap: 12px; }
-  .local-intro { display: flex; flex-direction: column; gap: 5px; }
-  .local-kicker {
-    width: fit-content;
-    padding: 3px 7px;
-    border-radius: 999px;
-    background: var(--success-bg);
-    color: var(--success);
-    font-size: 10.5px;
-    font-weight: 500;
-    letter-spacing: 0;
-    text-transform: none;
-  }
-  .local-intro h3 { margin: 0; font-family: var(--sans); font-size: 17px; font-weight: 600; color: var(--ink-strong); }
-  .local-intro p { margin: 0; color: var(--ink-mute); font-size: 12.5px; line-height: 1.5; max-width: 590px; }
-  .local-model-card {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 14px 15px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--setup-card-radius);
-    background: var(--bg-elev);
-  }
-  .local-model-card.is-ready { border-color: var(--success-line); background: var(--success-bg); }
-  .local-model-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
-  .local-model-head { display: flex; align-items: center; gap: 8px; }
-  .local-model-head strong { color: var(--ink-strong); font-family: var(--serif); font-size: 15px; font-weight: 500; }
-  .local-model-head span { color: var(--accent-ink); font-size: 10.5px; font-weight: 600; }
-  .local-model-copy p { margin: 0; color: var(--ink-soft); font-size: 12px; }
-  .local-model-meta { color: var(--ink-faint); font-size: 10.5px; }
-  .local-download {
-    flex-shrink: 0;
-    min-width: 126px;
-    padding: 8px 11px;
-    border: 1px solid var(--accent);
-    border-radius: var(--r-sm);
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-    font: 600 11.5px var(--sans);
-    cursor: pointer;
-  }
-  .local-download:hover { background: color-mix(in srgb, var(--accent) 18%, var(--paper-2)); }
-  .local-download:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .local-download.cancel { border-color: var(--line-strong); background: transparent; color: var(--ink-mute); }
-  .local-ready { display: inline-flex; align-items: center; gap: 5px; color: var(--success); font-size: 12px; font-weight: 650; }
-  .local-progress { display: flex; flex-direction: column; gap: 6px; }
-  .local-progress-row { display: flex; justify-content: space-between; color: var(--ink-mute); font-size: 10.5px; }
-  .local-progress-track { height: 5px; overflow: hidden; border-radius: 999px; background: var(--line); }
-  .local-progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 180ms ease; }
-  .local-path { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); border-radius: var(--setup-card-radius); background: var(--paper-2); }
-  .local-path > div { display: grid; grid-template-columns: 22px 1fr; column-gap: 7px; row-gap: 1px; padding: 11px 12px; text-align: left; }
-  .local-path > div + div { border-left: 1px solid var(--line); }
-  .local-path span { grid-row: 1 / 3; align-self: center; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); font-size: 10px; font-weight: 700; }
-  .local-path strong { color: var(--ink-strong); font-size: 11.5px; font-weight: 600; }
-  .local-path small { color: var(--ink-faint); font-size: 9.5px; line-height: 1.3; }
-
-  @media (max-height: 660px) {
-    .local-setup { gap: 9px; }
-    .local-model-card { padding: 11px 13px; }
-    .local-path > div { padding: 8px 10px; }
-  }
+  .local-note { margin: 0; color: var(--ink-mute); font-size: 12.5px; line-height: 1.5; }
 
   .key-input-wrap { display: flex; flex-direction: column; gap: 9px; }
 
