@@ -217,8 +217,7 @@
             onkey={useKey} onengine={() => flow.go('engine', 'jumped')} onnext={afterTry} onwriting={() => (writing = true)} />
           {#if flow.saveError && flow.firstWords}<p class="note bad" role="alert">{flow.saveError}</p>{/if}
         {:else if screen === 'typing'}
-          <Permission {permissions} kind="typing" onlater={() => flow.go('done', 'skipped')} />
-          {#if isAndroid && permissions.granted}<div></div><div class="acts"><button class="btn-primary main" data-primary onclick={() => flow.go('done')}>Continue</button></div>{/if}
+          <Permission {permissions} kind="typing" onlater={() => flow.go('done', 'skipped')} onnext={() => flow.go('done')} />
         {:else}<Done {flow} {permissions} {pace} {noMicrophone} onwriting={() => (writing = true)} />
         {/if}
       </section>
@@ -292,5 +291,6 @@
     section > :global(:not(h1)) { font-size: 16px; }
     section :global(.acts) { margin-top: 18px; }
     section :global(.acts:not(.even) .main) { flex: 1 1 100%; }
+    section :global(.acts .btn-quiet.main) { flex: 1 1 auto; }
   }
 </style>
