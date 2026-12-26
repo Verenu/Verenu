@@ -23,7 +23,7 @@ export type Tone = 'ink' | 'voice' | 'danger' | 'warning';
 export type LayoutInput = {
   edge: PillEdge;
   state: PillState;
-  /** Shown beside the voice: the context, or what is wrong with the microphone. */
+  /** Shown beside the voice, one part per line: the context, or what is wrong with the microphone. */
   note: string;
   /** Shown beside the working glyph. */
   label: string;
@@ -117,7 +117,8 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
     const long = hands ? HANDS : VOICE;
     if (input.muted) out.rim = 'danger';
     if (input.note) {
-      const rows = input.note.split('\n').map((row) => ellipsis(row, 150, metrics.text));
+      const parts = input.note.split('\n').map((part) => ellipsis(part, 150, metrics.text));
+      const rows = side ? parts : [parts.join(' · ')];
       out.text = rows.join('\n');
       out.lines = rows.length;
       out.tw = Math.max(...rows.map(metrics.text));
@@ -222,9 +223,9 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
 }
 
 /** The capsule's top left corner in the window, held to its screen edge. */
-export function originX(edge: PillEdge, w: number) {
-  return edge === 'left' ? EDGE_GAP : edge === 'right' ? CANVAS_W - EDGE_GAP - w : (CANVAS_W - w) / 2;
+export function originX(edge: PillEdge, w: number, gap = EDGE_GAP) {
+  return edge === 'left' ? gap : edge === 'right' ? CANVAS_W - gap - w : (CANVAS_W - w) / 2;
 }
-export function originY(edge: PillEdge, h: number) {
-  return edge === 'top' ? EDGE_GAP : edge === 'bottom' ? CANVAS_H - EDGE_GAP - h : (CANVAS_H - h) / 2;
+export function originY(edge: PillEdge, h: number, gap = EDGE_GAP) {
+  return edge === 'top' ? gap : edge === 'bottom' ? CANVAS_H - gap - h : (CANVAS_H - h) / 2;
 }

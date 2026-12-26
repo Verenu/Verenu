@@ -9,7 +9,7 @@ import { isListening, isWorking, type PillView } from './controller';
 import type { PillEdge } from './edge';
 import { createGlyphs, FIELDS, STROKES, type GlyphName } from './glyphs';
 import {
-  BUTTONS, CANVAS_H, CANVAS_W, LINE, RADIUS, describe, originX, originY,
+  BUTTONS, CANVAS_H, CANVAS_W, EDGE_GAP, LINE, RADIUS, describe, originX, originY,
   type ButtonName, type Layout, type Tone,
 } from './layout';
 import { createSprings } from './springs';
@@ -37,10 +37,10 @@ const CLEAR = 0.1;
 const SLOW_MS = 1500;
 const NOTE_MS = 1700;
 
-// Indices into the spring field.
+// Indices into the spring field. Strokes sit around the glyph centre, CX and CY.
 const X = 0, Y = STROKES, ANGLE = STROKES * 2, HALF = STROKES * 3, THICK = STROKES * 4, GLOW = STROKES * 5;
 const W = STROKES * 6, H = W + 1, SHIFT = W + 2, SHOWN = W + 3, INK = W + 4, RIM = W + 7;
-const WORDS = 4, WORD = W + 10, BUTTON = WORD + WORDS * 3, COUNT = BUTTON + BUTTONS.length * 3;
+const WORDS = 4, WORD = W + 10, BUTTON = WORD + WORDS * 3, CX = BUTTON + BUTTONS.length * 3, CY = CX + 1, COUNT = CX + 2;
 
 const FEELS = {
   grow: [18.5, 0.82], shrink: [23, 0.9], fold: [33, 0.92], open: [15.5, 0.84],
@@ -163,6 +163,10 @@ export function createPillEngine(
   /* ---------- pixel grid ---------- */
   let nudgeX = 0;
   let nudgeY = 0;
+  let gap = EDGE_GAP;
+  const grid = (at: number) => Math.round(at * scale) / scale;
+  /** An even number of device pixels, so a centred edge lands on one. */
+  const even = (size: number) => (Math.round((size * scale) / 2) * 2) / scale;
   function resize() {
     ratio = window.devicePixelRatio || 1;
     scale = view?.monitorScale ?? ratio;
@@ -172,7 +176,8 @@ export function createPillEngine(
     glyphs = createGlyphs(bar, pitch);
     // Lands the first bar's left side on a device pixel; whole-pixel pitch does the rest.
     const lead = (STROKES - 1) / 2 * pitch + bar / 2;
-    const nudge = (center: number) => Math.round((center - lead) * scale) / scale - (center - lead);
+    const nudge = (center: number) => grid(center - lead) - (center - lead);
+    gap = grid(EDGE_GAP);
     nudgeX = nudge(CANVAS_W / 2);
     nudgeY = nudge(CANVAS_H / 2);
     const width = Math.round(CANVAS_W * ratio);
@@ -195,13 +200,17 @@ export function createPillEngine(
     const bars = l.glyph === 'row' || l.glyph === 'column' || l.glyph === 'stack';
     voicing = isListening(state) && bars;
     chasing = l.glyph === 'spokes' ? 0.95 : l.glyph === 'ring' ? 0.8 : 0;
-    const dx = ox + l.gx + (l.glyph === 'row' ? nudgeX : 0);
-    const dy = oy + l.gy + (l.glyph === 'column' || l.glyph === 'stack' ? nudgeY : 0);
+    const row = l.glyph === 'row';
+    const dx = row ? CANVAS_W / 2 + nudgeX : bars ? grid(ox + l.gx) : ox + l.gx;
+    const dy = row ? grid(oy + l.gy) : bars ? CANVAS_H / 2 + nudgeY : oy + l.gy;
+    aim(CX, dx, 'grow');
+    aim(CY, dy, 'grow');
+    if (jump) { snap(CX, dx); snap(CY, dy); }
     for (let i = 0; i < STROKES; i++) {
       const o = i * FIELDS;
       const feel = (['ink0', 'ink1', 'ink2', 'ink3'] as const)[i >> 2];
-      aim(X + i, dx + g[o], feel);
-      aim(Y + i, dy + g[o + 1], feel);
+      aim(X + i, g[o], feel);
+      aim(Y + i, g[o + 1], feel);
       // The nearest equivalent angle, so a stroke never spins to get there.
       aim(ANGLE + i, g[o + 2] + Math.PI * Math.round((p[ANGLE + i] - g[o + 2]) / Math.PI), feel);
       aim(THICK + i, g[o + 4], feel);
@@ -242,6 +251,7 @@ export function createPillEngine(
           const node = el.words[word];
           node.textContent = l.text;
           node.classList.toggle('scroll', l.scroll);
+          node.classList.toggle('more', l.scroll);
           node.scrollTop = 0;
           wordWaits = true;
           snap(WORD + word * 3, 0);
@@ -308,16 +318,15 @@ export function createPillEngine(
     let leaving = false;
     for (let i = 0; i < WORDS; i++) if (i !== word && p[WORD + i * 3] > CLEAR) leaving = true;
     for (let i = 0; i < BUTTONS.length; i++) if (!buttonOn[i] && p[BUTTON + i * 3] > CLEAR) leaving = true;
+    const left = originX(edge, p[W], gap);
+    const top = originY(edge, p[H], gap);
     if (wordWaits) {
-      let inkFar = false;
-      for (let i = 0; i < STROKES; i++) {
-        if (Math.abs(p[X + i] - t[X + i]) > 18 || Math.abs(p[Y + i] - t[Y + i]) > 18) inkFar = true;
-      }
-      if (leaving || inkFar) waiting = true;
+      const at = t[WORD + word * 3 + 1];
+      const fits = at > left - 20 && at + layout.tw < left + p[W] + 20 && p[H] > layout.h - 14;
+      const far = Math.abs(p[CX] - t[CX]) > 18 || Math.abs(p[CY] - t[CY]) > 18;
+      if (leaving || far || !fits) waiting = true;
       else { wordWaits = false; aim(WORD + word * 3, 1, 'fadeIn'); }
     }
-    const left = originX(edge, p[W]);
-    const top = originY(edge, p[H]);
     for (let i = 0; i < BUTTONS.length; i++) {
       if (!buttonWaits[i]) continue;
       const o = BUTTON + i * 3;
@@ -339,8 +348,7 @@ export function createPillEngine(
     if (view.trouble && (view.audio === 'unheard' || view.audio === 'weak')) return TROUBLE[view.audio];
     if (details && state === 'handsfree') {
       const cleanup = cleanupLabel(view.cleanup);
-      const parts = [view.context, cleanup].filter(Boolean);
-      return edge === 'left' || edge === 'right' ? parts.join('\n') : parts.join(' · ');
+      return [view.context, cleanup].filter(Boolean).join('\n');
     }
     return noteFor ?? '';
   }
@@ -359,9 +367,11 @@ export function createPillEngine(
   const LABELS = { loading_model: 'Loading model', transcribing: 'Transcribing', cleaning: 'Cleaning up', pasting: 'Pasting' } as const;
 
   let wasWorking = false;
+  let interactive = false;
 
   function update() {
     if (!view) return;
+    if (state === 'idle') return leave();
     if (swapping) return wake();
     if (nextEdge !== edge) {
       if (p[SHOWN] > HIDDEN) {
@@ -372,7 +382,6 @@ export function createPillEngine(
       edge = nextEdge;
       layout = null;
     }
-    if (state === 'idle') return leave();
 
     const label = isWorking(state) && (state === 'loading_model' || slow || explain())
       ? LABELS[state as keyof typeof LABELS] : '';
@@ -380,8 +389,12 @@ export function createPillEngine(
       edge, state, note: note(), label, message: view.message, muted: isListening(state) && view.audio === 'muted',
       copied: view.copied, open: view.canUndo && (pointed || state !== 'done'), tone: tone(),
     }, metrics);
+    next.w = even(next.w);
+    next.h = even(next.h);
     const entering = p[SHOWN] < HIDDEN;
-    const same = layout && JSON.stringify(layout) === JSON.stringify(next);
+    // Done looks the same with or without an undo, but only one can be pointed at.
+    const live = Object.keys(next.buttons).length > 0 || (state === 'done' && view.canUndo);
+    const same = layout && live === interactive && JSON.stringify(layout) === JSON.stringify(next);
     if (same && t[SHOWN] === 1) return wake();
     const moved = !layout || layout.w !== next.w || layout.h !== next.h || layout.glyph !== next.glyph || layout.text !== next.text;
     if (reduced && !entering && moved) {
@@ -390,8 +403,8 @@ export function createPillEngine(
       return wake();
     }
     layout = next;
-    const ox = originX(edge, next.w);
-    const oy = originY(edge, next.h);
+    const ox = originX(edge, next.w, gap);
+    const oy = originY(edge, next.h, gap);
     const jump = entering || reduced;
     const roll = !entering && !reduced && wasWorking && isWorking(state);
     wasWorking = isWorking(state);
@@ -408,7 +421,7 @@ export function createPillEngine(
       snap(H, next.h);
       snap(SHIFT, 0);
     } else {
-      if (entering) seed(ox, oy, next);
+      if (entering) seed(next);
       const dw = next.w - p[W];
       const dh = next.h - p[H];
       // When one side opens while the other closes, the closing one goes first.
@@ -418,7 +431,7 @@ export function createPillEngine(
       aim(SHIFT, 0, 'grow');
     }
     aim(SHOWN, 1, 'enter');
-    const interactive = Object.keys(next.buttons).length > 0 || (state === 'done' && view.canUndo);
+    interactive = live;
     el.pill.classList.toggle('live', interactive);
     el.stage.dataset.state = state;
     onRest({ rect: { x: ox, y: oy, width: next.w, height: next.h }, interactive, text: next.text.replace(/\n/g, ' ') });
@@ -426,16 +439,14 @@ export function createPillEngine(
   }
 
   /** Starts as a small drop on the edge side that opens inward. */
-  function seed(ox: number, oy: number, l: Layout) {
+  function seed(l: Layout) {
     const side = edge === 'left' || edge === 'right';
     snap(W, side ? 16 : Math.min(48, l.w));
     snap(H, side ? Math.min(48, l.h) : 16);
     snap(SHIFT, SLIDE);
-    const gx = ox + l.gx;
-    const gy = oy + l.gy;
     for (let i = 0; i < STROKES; i++) {
-      p[X + i] = gx + (t[X + i] - gx) * 0.45;
-      p[Y + i] = gy + (t[Y + i] - gy) * 0.45;
+      p[X + i] = t[X + i] * 0.45;
+      p[Y + i] = t[Y + i] * 0.45;
       p[GLOW + i] = 0;
       if (!voicing) p[HALF + i] = 0;
     }
@@ -447,9 +458,11 @@ export function createPillEngine(
   }
 
   function leave() {
-    if (t[SHOWN] !== 0 || layout) {
-      const rect = { x: originX(edge, 0), y: originY(edge, 0), width: 0, height: 0 };
+    swapping = false;
+    if (interactive || t[SHOWN] !== 0 || layout) {
+      const rect = { x: originX(edge, 0, gap), y: originY(edge, 0, gap), width: 0, height: 0 };
       layout = null;
+      interactive = false;
       aim(SHOWN, 0, 'leave');
       if (!reduced) {
         aim(SHIFT, SLIDE, 'leave');
@@ -507,8 +520,8 @@ export function createPillEngine(
     const w = Math.max(4, p[W]);
     const h = Math.max(4, p[H]);
     const [sx, sy] = shift();
-    const x = originX(edge, w) + sx;
-    const y = originY(edge, h) + sy;
+    const x = originX(edge, w, gap) + sx;
+    const y = originY(edge, h, gap) + sy;
     const r = Math.min(RADIUS, w / 2, h / 2);
     paint.lineWidth = 1.5;
     paint.strokeStyle = '#000';
@@ -525,6 +538,8 @@ export function createPillEngine(
     paint.save();
     paint.clip();
     paint.lineCap = 'round';
+    const cx = within(p[CX], x - sx, w) + sx;
+    const cy = within(p[CY], y - sy, h) + sy;
     for (let i = 0; i < STROKES; i++) {
       const glow = p[GLOW + i] < 0 ? 0 : p[GLOW + i] > 1 ? 1 : p[GLOW + i];
       if (glow < 0.02) continue;
@@ -535,8 +550,8 @@ export function createPillEngine(
       paint.strokeStyle = `rgb(${mixed(0, glow)},${mixed(1, glow)},${mixed(2, glow)})`;
       paint.lineWidth = Math.max(0.5, p[THICK + i]);
       paint.beginPath();
-      paint.moveTo(p[X + i] + sx - dx, p[Y + i] + sy - dy);
-      paint.lineTo(p[X + i] + sx + dx, p[Y + i] + sy + dy);
+      paint.moveTo(cx + p[X + i] - dx, cy + p[Y + i] - dy);
+      paint.lineTo(cx + p[X + i] + dx, cy + p[Y + i] + dy);
       paint.stroke();
     }
     paint.restore();
@@ -545,6 +560,11 @@ export function createPillEngine(
     paint.lineWidth = hair;
     capsule(x + hair / 2, y + hair / 2, w - hair, h - hair, r - hair / 2);
     paint.stroke();
+  }
+  /** Keeps the glyph's centre inside the body while the body catches up with it. */
+  function within(center: number, start: number, size: number) {
+    const inset = Math.min(16, size / 2);
+    return Math.max(start + inset, Math.min(start + size - inset, center));
   }
   const mixed = (c: number, glow: number) => Math.round(body[c] + (p[INK + c] - body[c]) * glow);
 
@@ -562,8 +582,8 @@ export function createPillEngine(
     const w = Math.max(4, p[W]);
     const h = Math.max(4, p[H]);
     const [sx, sy] = shift();
-    const x = originX(edge, w) + sx;
-    const y = originY(edge, h) + sy;
+    const x = originX(edge, w, gap) + sx;
+    const y = originY(edge, h, gap) + sy;
     const box = `translate(${x.toFixed(2)}px,${y.toFixed(2)}px)`;
     if (box !== lastBox) {
       lastBox = box;
@@ -598,14 +618,14 @@ export function createPillEngine(
     frame = requestAnimationFrame(tick);
   }
   function tick(now: number) {
-    const gap = before < 0 ? 0 : now - before;
+    const passed = before < 0 ? 0 : now - before;
     before = now;
-    if (gap) {
+    if (passed) {
       stats.frames++;
-      if (gap > stats.longest) stats.longest = gap;
-      if (gap > 25) stats.late++;
+      if (passed > stats.longest) stats.longest = passed;
+      if (passed > 25) stats.late++;
     }
-    const dt = gap ? Math.min(gap, 50) / 1000 : 0.008;
+    const dt = passed ? Math.min(passed, 50) / 1000 : 0.008;
     if (voicing) sampleVoice(now, dt);
     else if (chasing) sampleWork(dt);
     const waiting = state !== 'idle' && !swapping && openGates();
@@ -614,7 +634,6 @@ export function createPillEngine(
       swapping = false;
       snap(SHOWN, 0);
       layout = null;
-      if (state === 'idle') t[SHOWN] = 0;
       update();
     }
     place();

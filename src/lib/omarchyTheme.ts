@@ -24,9 +24,7 @@ const OMARCHY_PROPERTIES = [
   '--success', '--success-bg', '--success-line',
   '--warning', '--warning-bg', '--warning-line',
   '--overlay', '--shadow-elev', '--shadow-popover',
-  '--pill-bg', '--pill-fg', '--pill-bar', '--pill-muted', '--pill-muted-strong',
-  '--pill-line', '--pill-hover', '--pill-spinner-track', '--pill-shine-clear',
-  '--pill-shine-mid', '--pill-shine-strong',
+  '--pill-bg', '--pill-fg', '--pill-bar', '--pill-muted-strong', '--pill-line', '--pill-hover',
 ] as const;
 
 const STATUS_SOURCES = {
@@ -144,14 +142,9 @@ export function applyOmarchyPalette(root: HTMLElement, theme: OmarchyTheme | nul
     '--pill-bg': sidebar,
     '--pill-fg': ink,
     '--pill-bar': ink,
-    '--pill-muted': alpha(45),
     '--pill-muted-strong': alpha(85),
     '--pill-line': alpha(10),
     '--pill-hover': alpha(14),
-    '--pill-spinner-track': alpha(16),
-    '--pill-shine-clear': alpha(0),
-    '--pill-shine-mid': alpha(50),
-    '--pill-shine-strong': ink,
   };
   for (const property of OMARCHY_PROPERTIES) {
     const value = palette[property];

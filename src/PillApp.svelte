@@ -29,6 +29,10 @@
   const invoke = async (command: string, args?: Record<string, unknown>) =>
     (await (api ??= import('@tauri-apps/api/core'))).invoke(command, args);
 
+  function markMore(node: HTMLElement) {
+    node.classList.toggle('more', node.scrollTop + node.clientHeight < node.scrollHeight - 2);
+  }
+
   let runs = readRuns();
   function readRuns() {
     try { return Number(localStorage.getItem(RUNS_KEY)) || 0; } catch { return EXPLAINED_RUNS; }
@@ -163,7 +167,7 @@
   <div class="pill" role="group" aria-label="Dictation" {title} bind:this={pill}>
     <div class="inner" bind:this={inner}>
       {#each { length: 4 } as _, i (i)}
-        <div class="word" bind:this={words[i]} aria-hidden="true"></div>
+        <div class="word" bind:this={words[i]} aria-hidden="true" onscroll={() => markMore(words[i])}></div>
       {/each}
       {#each BUTTONS as name (name)}
         <button
@@ -203,7 +207,9 @@
   .pill:global(.live) { pointer-events: auto; }
   .inner { position: absolute; left: 0; top: 0; width: 0; height: 0; font: 500 var(--fs-small, 12.5px)/16px var(--sans); will-change: transform; }
   .word { position: absolute; left: 0; top: 0; opacity: 0; white-space: pre; overflow: hidden; pointer-events: none; will-change: transform, opacity; }
-  .word:global(.scroll) { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; pointer-events: auto; }
+  .word:global(.scroll) { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: auto; }
+  /* The last line fades while there is more below it. */
+  .word:global(.scroll.more) { -webkit-mask-image: linear-gradient(#000 calc(100% - 20px), transparent); mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
   .control {
     position: absolute; left: 0; top: 0; min-width: 24px; height: 24px; margin: 0; padding: 0; border: 0;
     background: none; color: inherit; font: inherit; font-weight: 600; opacity: 0; outline: none; cursor: default;
