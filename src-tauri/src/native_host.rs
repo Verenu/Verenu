@@ -1,8 +1,10 @@
 //! Chrome native messaging host: a fixed relay from the Verenu extension to the
 //! loopback API of the running app. Only frames may reach stdout, and tokens
 //! must never appear in replies, errors, stderr or argv.
+use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     ffi::OsStr,
@@ -268,6 +270,7 @@ struct Descriptor {
     version: u32,
     port: u16,
     instance: String,
+    secret: String,
 }
 
 #[cfg(unix)]
@@ -325,14 +328,39 @@ struct Connection {
     port: u16,
 }
 
-/// Connects to the running app and proves it is the one that wrote the
-/// descriptor. The token follows on this same connection, never on a new one.
+/// Lowercase hex HMAC-SHA256 of the nonce. The key is the secret as written in
+/// `agent-session.json`, which only this user's processes can read.
+pub fn server_proof(secret: &str, nonce: &str) -> String {
+    const BLOCK: usize = 64;
+    let mut key = [0; BLOCK];
+    if secret.len() > BLOCK {
+        key[..32].copy_from_slice(&Sha256::digest(secret));
+    } else {
+        key[..secret.len()].copy_from_slice(secret.as_bytes());
+    }
+    let inner = Sha256::new().chain_update(key.map(|byte| byte ^ 0x36)).chain_update(nonce).finalize();
+    hex(&Sha256::new().chain_update(key.map(|byte| byte ^ 0x5c)).chain_update(inner).finalize())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Takes the same time wherever the first difference is.
+fn same_proof(expected: &str, given: &str) -> bool {
+    expected.len() == given.len()
+        && std::hint::black_box(expected.bytes().zip(given.bytes()).fold(0, |all, (a, b)| all | (a ^ b))) == 0
+}
+
+/// Connects to the app and checks its proof. The port and instance are public,
+/// so another process can copy them after Verenu exits. Send tokens only on the
+/// returned connection, because a new one could reach a different process.
 fn connect(data: &Path) -> io::Result<Connection> {
     let unusable = || io::Error::from(io::ErrorKind::InvalidData);
     let mut contents = Vec::new();
     open_descriptor(data)?.take(4096).read_to_end(&mut contents)?;
     let descriptor: Descriptor = serde_json::from_slice(&contents).map_err(|_| unusable())?;
-    if descriptor.version != 1 || descriptor.port == 0 || !valid_session(&descriptor.instance) {
+    if descriptor.version != 1 || descriptor.port == 0 || !valid_session(&descriptor.instance) || !valid_token(&descriptor.secret) {
         return Err(unusable());
     }
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, descriptor.port));
@@ -340,9 +368,14 @@ fn connect(data: &Path) -> io::Result<Connection> {
     stream.set_nodelay(true)?;
     stream.set_write_timeout(Some(ANSWER_TIMEOUT))?;
     let mut connection = Connection { stream: BufReader::new(stream), port: descriptor.port };
-    let (status, body) = connection.exchange("GET /v1/status", None, b"", Duration::from_secs(2))?;
+    let mut nonce = [0; 16];
+    rand::rngs::OsRng.try_fill_bytes(&mut nonce).map_err(|_| unusable())?;
+    let nonce = hex(&nonce);
+    let request = format!("GET /v1/status?nonce={nonce}");
+    let (status, body) = connection.exchange(&request, None, b"", Duration::from_secs(2))?;
     let reply: Value = serde_json::from_slice(&body).map_err(|_| unusable())?;
-    if status != 200 || reply["instance"] != descriptor.instance.as_str() {
+    let proven = reply["proof"].as_str().is_some_and(|proof| same_proof(&server_proof(&descriptor.secret, &nonce), proof));
+    if status != 200 || reply["instance"] != descriptor.instance.as_str() || !proven {
         return Err(unusable());
     }
     Ok(connection)
