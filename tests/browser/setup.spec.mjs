@@ -21,7 +21,12 @@ async function openSetup(page, session, save) {
   await page.reload();
   const setup = page.getByTestId('setup');
   // Setup ignores a click right after a screen change.
-  const press = async name => { await page.waitForTimeout(500); await setup.getByRole('button', { name, exact: true }).click(); };
+  const press = async name => {
+    const button = setup.getByRole('button', { name, exact: true });
+    await expect(button).toBeVisible();
+    await page.waitForTimeout(500);
+    await button.click();
+  };
   await press('Get started');
   return { setup, press, restore: async () => {
     await page.unrouteAll({ behavior: 'wait' });

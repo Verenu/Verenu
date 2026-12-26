@@ -1,12 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { test, expect } from './fixtures.mjs';
-
-// Dictating adds to a lifetime counter, which these direct inserts skip. Home hides its stats while it is zero.
-function countWords(db, words) {
-  db.prepare('INSERT INTO lifetime_stats(id,total_words) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET total_words=total_words+excluded.total_words').run(words);
-}
+import { test, expect, countWords } from './fixtures.mjs';
 
 test('history renders while its independent stats request is still pending', async ({ page, session }) => {
   const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);

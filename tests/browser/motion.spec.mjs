@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { test, expect } from './fixtures.mjs';
+import { test, expect, countWords } from './fixtures.mjs';
 
 for (const preference of ['no-preference', 'reduce']) {
   test(`Context dialog motion settles and remains operable with ${preference}`, async ({ page }) => {
@@ -102,6 +102,7 @@ test('returning to Home repaints the previous rows without a loading state or a 
   db.exec('PRAGMA busy_timeout=5000');
   const text = 'Synthetic row that stays painted across navigation';
   const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used) VALUES(?,?,8,8,3000,?) RETURNING id').get(text, text, 'fixture');
+  countWords(db, 8);
   try {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByText(text, { exact: true })).toBeVisible();
@@ -126,6 +127,7 @@ test('returning to Home repaints the previous rows without a loading state or a 
     await expect(page.locator('.home-head .hint')).toBeVisible();
   } finally {
     db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    countWords(db, -8);
     db.close();
   }
 });

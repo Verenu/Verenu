@@ -54,7 +54,7 @@ test('Style marks exactly one cleanup level and one tone as selected', async ({ 
   } finally { await session.invoke('save_setting', { key: 'cleanup_intensity', value: original ?? 'medium' }); }
 });
 
-test('an empty context group shows one centered prompt, then a search and add row once it has a word', async ({ page, session }, testInfo) => {
+test('an empty context group says so beside one search and add row, which stays once it has a word', async ({ page, session }, testInfo) => {
   const context = await session.invoke('create_context', { name: 'Synthetic empty group', contextualFormattingDisabled: false });
   let word;
   try {
@@ -62,13 +62,10 @@ test('an empty context group shows one centered prompt, then a search and add ro
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
     const empty = page.locator('.section-empty');
     await expect(empty.getByText('No vocabulary in this context group')).toBeVisible();
-    // Nothing to search yet, so the card holds the only way to add a word.
-    await expect(page.locator('.library-search')).toHaveCount(0);
+    // Everywhere always has a word to search, so the row is there and the card adds no second button.
+    await expect(page.locator('.library-search')).toHaveCount(1);
     const addWord = page.getByRole('button', { name: 'Add word', exact: true });
     await expect(addWord).toHaveCount(1);
-    const promptBox = await settledBox(addWord);
-    const column = await page.locator('.tab-panel').boundingBox();
-    expect(Math.abs(promptBox.x + promptBox.width / 2 - column.x - column.width / 2), 'empty prompt is centered').toBeLessThan(1);
     await expect(page.locator('.context-header')).toContainText('Not used anywhere yet.');
     await expect(page.getByRole('button', { name: 'Add app or website', exact: true })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('empty-context.png') });
