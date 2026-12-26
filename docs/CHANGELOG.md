@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Settings > Integrations now lists the apps and agents that can use Verenu, with what each one may do and when it last used it. You can remove one at a time. Browser extension support, off by default, connects the Verenu extension in Chrome, Chromium, Brave, Edge, and Vivaldi. Flatpak and Snap browsers are not supported.
 - Added a cleanup prompt benchmark for developers. Label archived dictations as good or bad, write what they should have said, and compare prompts and models on meaning, invented words, formatting, latency, and cost. A third of cases are held back from tuning. See [Cleanup prompt benchmark](PROMPT_BENCHMARK.md).
 - Added a dictation archive under Settings > Developer, off by default. It keeps a full local record of every dictation, including the exact cleanup prompt and messages, and ignores History retention until you delete it. Audio is a separate switch. You can import existing history, see disk use, export, and delete. See [Data and privacy](DATA_AND_PRIVACY.md#dictation-archive).
 - Restored downloads for Parakeet, Canary, Cohere, and Moonshine Tiny, Small, and Medium speech models, which the local presets on desktop and Android need.
