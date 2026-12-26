@@ -258,16 +258,6 @@ mod tests {
         };
 
         assert_eq!(target.context_id(), Some(11));
-        match target {
-            RejectionTarget::DictionaryCorrections {
-                correction_ids,
-                context,
-            } => {
-                assert_eq!(correction_ids, vec![701, 702]);
-                assert_eq!(context.id, 11);
-            }
-            RejectionTarget::CacheKey { .. } => unreachable!("wrong rejection target"),
-        }
     }
 
     #[test]

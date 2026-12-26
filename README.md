@@ -20,19 +20,22 @@ Verenu is a free, open source desktop AI dictation app for Windows, macOS, and L
 
 It records locally, sends audio and text only to the AI providers you choose, keeps your app data on your machine, and avoids the usual Electron bloat. The goal is simple: fast dictation, predictable formatting, and privacy that is easy to understand.
 
+This README describes `master`. The latest release is [0.21.0 beta](https://github.com/Verenu/Verenu/releases/tag/v0.21.0), which does not yet include everything here: agent control, triage, the terms prompt, the Appearance settings page, and the newest cleanup models are still unreleased.
+
 ## What It Does
 
 - Hold-to-record dictation with global hotkeys, plus a handsfree toggle mode
 - Contexts: group apps and websites with the tone, cleanup rules, custom instructions, vocabulary, and snippets that belong there
-- Provider choice for transcription and cleanup, including fully local Parakeet V3 transcription and local LLM cleanup
+- Provider choice for transcription and cleanup, including custom endpoints and fully local transcription and cleanup
 - Local history, insights, local settings, and local data export/import
 - Optional auto-learn from repeated manual corrections
+- [Sync between paired devices](docs/lan-sync.md) over your local network or Tailscale
 
 Contexts are the main place to configure app-specific behavior. They connect apps and websites to cleanup, tone, custom instructions, vocabulary, and snippets. The old standalone pages remain available only as legacy compatibility pages.
 
-For more details: [Contexts](docs/CONTEXTS.md), [Vocabulary](docs/VOCABULARY.md), [Snippets](docs/SNIPPETS.md), [Cleanup Levels](docs/CLEANUP_LEVELS.md), and [Local Transcription](docs/LOCAL_TRANSCRIPTION.md).
+For more details: [Contexts](docs/CONTEXTS.md), [Vocabulary](docs/VOCABULARY.md), [Snippets](docs/SNIPPETS.md), [Cleanup Levels](docs/CLEANUP_LEVELS.md), [Custom Providers](docs/CUSTOM_PROVIDERS.md), and [Local Transcription](docs/LOCAL_TRANSCRIPTION.md).
 
-Appearance can follow the operating system or stay in light or dark mode. Page surfaces use neutral near-white and charcoal colors, and the accent can be changed independently to any six-digit hex color. See [Appearance and settings](docs/APPEARANCE.md).
+Appearance can follow the operating system, stay in light or dark mode, or use a built-in or custom theme. The default surfaces are neutral near-white and charcoal, and the accent can be changed independently to any six-digit hex color. See [Appearance and settings](docs/APPEARANCE.md).
 
 Agents and scripts can opt into validated native settings/Context control and
 private historical diagnostics. See [Agent control](docs/AGENT_CONTROL.md) for
@@ -40,7 +43,7 @@ access, retention limits and the optional harness skill installer.
 
 ## Platform Support
 
-Verenu supports Windows, macOS, and Linux (with Omarchy Quattro/Hyprland as the primary Linux environment).
+Verenu supports Windows, macOS, and Linux (with Omarchy Quattro/Hyprland as the primary Linux environment). An [Android version](docs/ANDROID.md) is in the source tree, but no APK is published yet.
 
 ### Windows
 
@@ -52,6 +55,7 @@ Verenu supports Windows, macOS, and Linux (with Omarchy Quattro/Hyprland as the 
 ### macOS
 
 - Apple Silicon and Intel builds are supported
+- On Intel Macs, local options are limited to Apple Speech and Whisper transcription; local cleanup models are not available
 - Default hold-to-record hotkey: <kbd>Option</kbd> + <kbd>Space</kbd>
 - API keys are stored in Keychain
 - Verenu needs macOS permissions for real-world use:
@@ -82,9 +86,9 @@ For more details: [Your First Dictation](docs/FIRST_DICTATION.md) and [Architect
 
 ## Data And Privacy
 
-For experimental agent-assisted troubleshooting, run `verenu triage` as described in [Verenu triage](packages/verenu-cli/README.md).
+For experimental agent-assisted troubleshooting, run `node packages/verenu-cli/bin/verenu.js triage` from a source checkout. See [Verenu triage](packages/verenu-cli/README.md).
 
-Verenu's own server (`api.verenu.com`) serves only public app metadata — release info, download links, and provider status. Your dictated audio and text either stay on your device or go directly to the third-party providers you choose; they never touch a Verenu server.
+Verenu's own server (`api.verenu.com`) serves public app metadata such as provider status and notices, and records your acceptance of the terms. Your dictated audio and text either stay on your device or go directly to the providers you choose; they never touch a Verenu server.
 
 ### Stays on your device
 
@@ -103,13 +107,14 @@ Verenu's own server (`api.verenu.com`) serves only public app metadata — relea
 - Cloud transcription sends recorded audio to your chosen transcription provider
 - Context instructions, cleanup settings, and selected model metadata go with cleanup requests
 - Update checks hit GitHub release metadata
+- Accepting the terms sends a random install ID, the accepted versions, and the time to `api.verenu.com`
 - Optional GitHub Insights sends a username and date range to GitHub's public contribution calendar. If the profile owner enables **Show private contributions**, GitHub may include anonymized private counts. Verenu does not send dictated text or sign in to GitHub for this feature; public commit search is used only when the calendar cannot be read.
 - Provider status and health checks hit `api.verenu.com` (public status only, no dictated content, keys, or history). You can disable these background checks in Settings → Privacy.
 - The feedback buttons open a PostHog form in your browser with your app version and operating system in the link. Nothing else is added.
 
 ### Optional product analytics
 
-Supported builds may use PostHog for privacy-preserving product analytics. Analytics turns on when you accept the terms so we can understand coarse feature usage, settings adoption, and reliability, but you can turn it off during onboarding or at any time in **Settings → Privacy**.
+Supported builds may use PostHog for privacy-preserving product analytics. Analytics turns on when you accept the terms so we can understand coarse feature usage, settings adoption, and reliability, but you can turn it off during onboarding or at any time in **Settings → Privacy**. In 0.21.0 beta, which has no terms prompt, analytics is on by default.
 
 Analytics uses random installation, session, and dictation identifiers. The
 installation ID persists across launches until opt-out; it is not derived from
@@ -124,26 +129,26 @@ Read the full breakdown in [docs/DATA_AND_PRIVACY.md](docs/DATA_AND_PRIVACY.md).
 
 You choose the providers. Verenu does not lock you into one stack.
 
-| Provider | Transcription | Cleanup |
+| Provider | Default transcription model | Default cleanup model |
 | --- | --- | --- |
-| Local | On-device models | On-device models or none |
-| Groq | `whisper-large-v3-turbo` | `qwen/qwen3.6-27b` |
-| OpenAI | `gpt-4o-transcribe` | `gpt-4o-mini` |
+| Local | `parakeet-v3` | `qwen2.5-3b-instruct` |
+| Apple Intelligence | not available | On-device, eligible Macs on macOS 26 or newer |
+| Groq | `whisper-large-v3-turbo` | `qwen/qwen3.8-27b` |
+| OpenAI | `gpt-4o-transcribe` | `gpt-6-luna` |
 | Google | `gemini-3.5-transcribe` | `gemini-3.5-flash-lite` |
-| AssemblyAI | `universal-3-5-pro` or `universal-2` | not available |
-| OpenRouter | Configurable model ID | Configurable model ID |
-| xAI | `grok-voice-transcribe-2.0` | `grok-4-fast-non-reasoning` |
+| AssemblyAI | `universal-3-5-pro` | not available |
+| OpenRouter | `openai/whisper-large-v3` | `openai/gpt-6-luna` |
+| xAI | `grok-voice-transcribe-2.0` | `grok-4.3` |
 
-These are examples from the app's model catalog. OpenRouter and xAI are available
-in Settings -> API Keys and Advanced Models, rather than the setup wizard or
-one-click presets. Their catalogs are not live-synced; Advanced Models accepts
-custom model IDs. See [API keys](docs/API_KEYS.md).
+In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI.
+
+Setup offers Groq (recommended), Google Gemini, OpenAI, and On this device. Add AssemblyAI, OpenRouter, xAI, or a [custom endpoint](docs/CUSTOM_PROVIDERS.md) later in **Settings → Providers**. **Settings → Models** offers Fastest, Balanced, and Quality setups built from the keys you have added and from local models. Turn on **Advanced models** there to pick individual models and fallbacks. [Model lists refresh](docs/MODEL_DISCOVERY.md) from most providers, and you can enter other model IDs yourself. See [API keys](docs/API_KEYS.md).
 
 If you care about privacy, speed, retention, or cost, judge the provider on its own policy. Once data leaves Verenu and hits a provider API, that provider's rules apply. Local transcription with cloud cleanup is still not fully local because the transcript text leaves the device.
 
 ### Enhanced transcription
 
-Advanced Models includes an optional Dual model transcription strategy. It runs the primary model and the first configured transcription fallback together, then sends two successful candidates to the cleanup model for reconciliation. If a candidate fails, later fallbacks are tried until two models work or the chain is exhausted. This can improve word choices when providers disagree, but it uses another transcription request and may add latency.
+**Advanced models** includes an optional Dual model transcription strategy, which the Quality setups turn on. It runs the primary model and the first configured transcription fallback (together for cloud models, one at a time for local ones), then sends two successful candidates to the cleanup model for reconciliation. If a candidate fails, later fallbacks are tried until two models work or the chain is exhausted. This can improve word choices when providers disagree, but it uses another transcription request and may add latency.
 
 For more details: [Add Your API Key](docs/API_KEYS.md) and [Privacy & Data](docs/PRIVACY_SUMMARY.md).
 
@@ -153,9 +158,13 @@ For more details: [Add Your API Key](docs/API_KEYS.md) and [Privacy & Data](docs
 
 - Node.js 24 LTS, matching CI
 - Rust and Cargo
+- CMake and libclang, to build the bundled whisper.cpp
 - Python 3.8+ (required by `npm test`; the OnePyFone test runner is a Python script)
 - Windows: WebView2
 - macOS: Xcode Command Line Tools are recommended for local builds
+- Linux: development packages for WebKitGTK 4.1, Ayatana AppIndicator, librsvg, ALSA, libxdo, and OpenSSL
+
+To install a release build instead, see [Install Verenu](docs/INSTALL.md).
 
 ### Run in development
 

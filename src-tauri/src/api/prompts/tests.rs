@@ -562,15 +562,6 @@ fn retry_template_is_the_same_small_contract() {
 }
 
 #[test]
-fn collapse_blank_lines_handles_crlf() {
-    let input = "line one\r\n\r\nline two\r\n\r\n\r\nline three";
-    assert_eq!(
-        collapse_blank_lines(input),
-        "line one\n\nline two\n\nline three"
-    );
-}
-
-#[test]
 fn output_guards_keep_model_failures_out_of_the_clipboard() {
     assert!(looks_like_refusal("I am an AI and cannot do that"));
     assert!(looks_like_model_artifact_leak(

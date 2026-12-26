@@ -162,7 +162,7 @@ pub(super) async fn guard_cleanup_refusal(
         telemetry.retry(2, "output_rejected");
     }
     let retried = if provider_id == store::LOCAL {
-        run_local_cleanup_request(
+        crate::api::cleanup_capture::attempt(provider_id, model, "retry_after_rejection", run_local_cleanup_request(
             app,
             model,
             expanded,
@@ -173,13 +173,13 @@ pub(super) async fn guard_cleanup_refusal(
             app_context,
             Some(prompts::hardened_retry_template()),
             alternate_transcript,
-        )
+        ))
         .await
     } else {
         let Some(cp) = crate::api::Target::resolve(provider_id, customs) else {
             return Some(cleaned);
         };
-        crate::api::usage::scope(telemetry.map(|t| t.usage_collector()), "cleanup", provider_id, model, cleanup::cleanup_with_alternate_and_evidence(
+        crate::api::usage::scope(telemetry.map(|t| t.usage_collector()), "cleanup", provider_id, model, crate::api::cleanup_capture::attempt(provider_id, model, "retry_after_rejection", cleanup::cleanup_with_alternate_and_evidence(
             expanded,
             cp,
             key,
@@ -192,7 +192,7 @@ pub(super) async fn guard_cleanup_refusal(
             Some(prompts::hardened_retry_template()),
             alternate_transcript,
             gen,
-        ))
+        )))
         .await
     };
 
@@ -284,6 +284,9 @@ async fn run_cleanup_provider_chain(
             continue;
         }
         let key = cfg.key_for_request(&provider_id);
+        if let Some(telemetry) = telemetry {
+            telemetry.archive(|draft| draft.secret(&key));
+        }
         let attempts = if is_local || is_apple {
             1
         } else {
@@ -298,7 +301,7 @@ async fn run_cleanup_provider_chain(
             let custom_template = cfg.cleanup_override(profile);
             let started = std::time::Instant::now();
             let outcome = if is_local {
-                run_local_cleanup_request(
+                crate::api::cleanup_capture::attempt(&provider_id, &model, "cleanup", run_local_cleanup_request(
                     app,
                     &model,
                     expanded,
@@ -309,7 +312,7 @@ async fn run_cleanup_provider_chain(
                     app_context,
                     custom_template.as_deref(),
                     alternate_transcript,
-                )
+                ))
                 .await
             } else {
                 let Some(cp) = crate::api::Target::resolve(&provider_id, &cfg.custom_providers)
@@ -322,7 +325,7 @@ async fn run_cleanup_provider_chain(
                     } else {
                         CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS
                     }),
-                    crate::api::usage::scope(telemetry.map(|t| t.usage_collector()), "cleanup", &provider_id, &model, cleanup::cleanup_with_alternate_and_evidence(
+                    crate::api::usage::scope(telemetry.map(|t| t.usage_collector()), "cleanup", &provider_id, &model, crate::api::cleanup_capture::attempt(&provider_id, &model, "cleanup", cleanup::cleanup_with_alternate_and_evidence(
                         expanded,
                         cp,
                         &key,
@@ -335,7 +338,7 @@ async fn run_cleanup_provider_chain(
                         custom_template.as_deref(),
                         alternate_transcript,
                         gen,
-                    )),
+                    ))),
                 )
                 .await
                 {
@@ -447,7 +450,7 @@ pub(super) async fn run_cleanup_and_snippets(
     telemetry: &PipelineTelemetry,
 ) -> Option<(String, Vec<db::DictionaryEntry>, String, String, String, i64)> {
     let db_handle = app.state::<DbHandle>();
-    match run_cleanup_and_snippets_for_db(
+    match crate::api::cleanup_capture::scope(telemetry.cleanup_calls(), run_cleanup_and_snippets_for_db(
         db_handle.inner(),
         raw,
         alternate,
@@ -459,7 +462,7 @@ pub(super) async fn run_cleanup_and_snippets(
         Some(app),
         gen,
         Some(telemetry),
-    )
+    ))
     .await
     {
         Ok(result) => Some(result),
@@ -644,6 +647,19 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
         user_overrides.lines().filter(|l| !l.trim().is_empty()).count(),
         dictionary_evidence.lines().filter(|l| !l.trim().is_empty()).count()
     );
+
+    if let Some(telemetry) = telemetry {
+        // Everything needed to rebuild this prompt with a different template.
+        telemetry.archive(|draft| draft.set("prompt_inputs", serde_json::json!({
+            "text": expanded,
+            "alternate": alternate.map(|candidate| candidate.text.as_str()),
+            "profile": profile,
+            "intensity": cfg.cleanup_intensity,
+            "instructions": user_overrides,
+            "evidence": dictionary_evidence,
+            "custom_template": cfg.cleanup_override(profile),
+        })));
+    }
 
     let mut used_cache_key = String::new();
     let mut used_cache_result_hash = String::new();

@@ -22,6 +22,7 @@ rules.
 - **Raw transcription text** goes to your chosen cleanup provider if cleanup is enabled
 - **Cleanup context** goes along with cleanup requests, including context instructions, cleanup settings, and model metadata
 - **Context website checks** send the domain you typed (nothing else) to DNS when you attach a website to a context group, to confirm it actually exists before saving it
+- **Terms acceptance** sends a random install ID, the accepted versions, and the time to `api.verenu.com`
 - **Update checks** request GitHub release metadata without sending dictated text, history, or keys
 - **Verenu service checks** optionally request public provider status and health data from `api.verenu.com`; disable them in Settings → Privacy
 - **Feedback** opens a PostHog form in your browser, with your app version and operating system in the link. Your answers are sent only when you submit the form. Verenu never adds dictated text, keys, file paths, or logs
