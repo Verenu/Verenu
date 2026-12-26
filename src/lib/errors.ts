@@ -97,7 +97,7 @@ const KIND_HINTS: ReadonlyArray<readonly [ErrorKind, readonly string[]]> = [
   ['model-unavailable', ['unknown local model', 'unknown local cleanup model', 'invalid model identifier']],
   ['database', ['database is locked', 'database lock', 'database disk image is malformed', 'no such table', 'sqlite']],
   ['credential-store', ['keychain', 'secret service', 'credential store', 'credential manager', 'secure credential backend', 'keystore']],
-  ['clipboard', ['wayland clipboard unavailable', 'could not write wayland clipboard', 'could not read wayland clipboard', 'clipboard access denied']],
+  ['clipboard', ['wayland clipboard unavailable', 'could not write wayland clipboard', 'could not read wayland clipboard', 'clipboard access denied', "on 'clipboard'"]],
   ['hotkey', ['unrecognized key code', 'hotkey may already be in use', 'failed to save hotkey']],
   ['file-permission', ['permission denied', 'access is denied', 'os error 5', 'os error 13']],
   ['file-missing', ['no such file or directory', 'os error 2', 'system cannot find the file', 'downloaded update installer is missing']],

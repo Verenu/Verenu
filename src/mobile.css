@@ -170,7 +170,7 @@
   z-index: 85;
 }
 
-:root:has(.app[data-android='true']) :is(.field-menu-fixed, .modal-app-matches) {
+:root:has(.app[data-android='true']) .field-menu-fixed {
   z-index: 88;
 }
 
@@ -565,71 +565,6 @@
 .app[data-android='true'][data-width-class='compact'] .head-filters > * {
   flex: 1 1 0;
   max-width: none;
-}
-
-.app[data-android='true'] .context-header {
-  display: flex;
-  flex-flow: row wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.app[data-android='true'] .context-header > div {
-  display: contents;
-}
-
-.app[data-android='true'] .context-header :is(h2, p) {
-  flex: 0 0 100%;
-}
-
-.app[data-android='true'] .context-header p {
-  margin-bottom: 6px;
-}
-
-.app[data-android='true'] .context-edit-btn {
-  margin-top: 0;
-}
-
-:root:has(.app[data-android='true']) .context-modal .field-row {
-  margin-top: 16px;
-  gap: 12px;
-}
-
-:root:has(.app[data-android='true']) .context-modal .field-col {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-:root:has(.app[data-android='true']) .context-modal .field-col .field-label {
-  display: block;
-  margin: 0 0 6px 2px;
-}
-
-.app[data-android='true'] .context-delete-btn {
-  width: 100%;
-  margin-top: 20px;
-}
-
-:root:has(.app[data-android='true']) .app-picker {
-  position: fixed;
-  z-index: 88;
-  top: auto;
-  right: 12px;
-  bottom: 12px;
-  left: 12px;
-  width: auto;
-  max-height: min(65dvh, 520px);
-  margin: 0;
-  padding: 10px;
-  border-radius: 16px;
-}
-
-:root:has(.app[data-android='true']) .app-picker-list {
-  flex: 1 1 auto;
-  max-height: none;
-  overscroll-behavior: contain;
 }
 
 :root:has(.app[data-android='true']) .modal-card.context-modal {

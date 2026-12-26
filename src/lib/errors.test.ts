@@ -55,6 +55,7 @@ describe('actionable errors', () => {
     ['AssemblyAI transcription timed out waiting for a result', 'timeout', 'try again'],
     ['Gemini returned no candidates', 'provider-response', 'another model'],
     ['Could not write Wayland clipboard: unavailable', 'clipboard', 'clipboard'],
+    ["Failed to execute 'writeText' on 'Clipboard': Write permission denied.", 'clipboard', 'clipboard'],
     ['Failed to write backup file: Permission denied', 'file-permission', 'permissions'],
   ])('explains %s', (raw, kind, guidance) => {
     const result = classifyIpcError(raw);
