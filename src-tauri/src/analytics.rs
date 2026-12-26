@@ -151,6 +151,8 @@ struct ProviderFailure {
 type ModelLabel = (&'static str, &'static str);
 
 struct DictationRunState {
+    /// Setup was already done when it started, so it is not practice.
+    after_setup: bool,
     started_at: Instant,
     processing_started_at: Option<Instant>,
     recording_duration_ms: Option<u64>,
@@ -171,8 +173,9 @@ struct DictationRunState {
 }
 
 impl DictationRunState {
-    fn new(handsfree: bool) -> Self {
+    fn new(handsfree: bool, after_setup: bool) -> Self {
         Self {
+            after_setup,
             started_at: Instant::now(),
             processing_started_at: None,
             recording_duration_ms: None,
@@ -941,8 +944,9 @@ impl Analytics {
     }
 
     pub fn dictation_started(&self, run_id: &str, handsfree: bool, noise_reduction: bool) {
+        let after_setup = self.awaits_first_dictation();
         if let Ok(mut runs) = self.dictation_runs.lock() {
-            runs.insert(run_id.to_owned(), DictationRunState::new(handsfree));
+            runs.insert(run_id.to_owned(), DictationRunState::new(handsfree, after_setup));
         }
         self.capture(
             "dictation_started",
@@ -1319,7 +1323,9 @@ impl Analytics {
         ] {
             add_model_properties(&mut properties, provider, model, label);
         }
-        self.report_first_dictation(&properties);
+        if run.after_setup {
+            self.report_first_dictation(&properties);
+        }
         self.capture("dictation_outcome", properties);
     }
 
@@ -1593,10 +1599,10 @@ fn safe_properties(event: &str, properties: Value) -> Value {
         "setup_closed" => &["setup_step", "close_kind"],
         "model_download_started" => &["download_kind", "during_setup"],
         "model_download_finished" | "model_download_cancelled" => {
-            &["download_kind", "during_setup", "download_duration_bucket"]
+            &["download_kind", "during_setup"]
         }
         "model_download_failed" => {
-            &["download_kind", "during_setup", "download_duration_bucket", "download_failure"]
+            &["download_kind", "during_setup", "download_failure"]
         }
         "first_dictation" => &["run_id", "status", "reason", "failure_stage", "transcription_provider"],
         "settings_snapshot" => &[
@@ -1718,7 +1724,6 @@ fn safe_value(key: &str, value: &Value) -> Value {
         "close_kind" => normalize_close_kind(text),
         "download_kind" => normalize_download_kind(text),
         "download_failure" => normalize_download_failure(text),
-        "download_duration_bucket" => normalize_download_duration(text),
         "snapshot_reason" => normalize_snapshot_reason(text),
         "cleanup_intensity" | "history_retention" | "local_model_memory_policy" => normalize_category(text),
         "setting" => normalize_setting(text),
@@ -2126,9 +2131,6 @@ category_allowlist! { normalize_download_kind, "unknown";
 category_allowlist! { normalize_download_failure, "unknown";
     "network" | "timeout" | "source_unavailable" | "disk_full" | "integrity_failed" |
     "downloads_off" | "storage_failed" | "internal"
-}
-category_allowlist! { normalize_download_duration, "unknown";
-    "<1m" | "1-5m" | "5-15m" | "15m+"
 }
 category_allowlist! { normalize_snapshot_reason, "unknown";
     "app_launched" | "setup_completed"

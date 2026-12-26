@@ -22,13 +22,15 @@ impl DownloadKind {
 pub(crate) struct ModelDownload {
     kind: DownloadKind,
     in_setup: bool,
-    started: Instant,
+    /// The analytics session that recorded the start, if any did.
+    session: Option<String>,
 }
 
 impl ModelDownload {
     pub(crate) fn start(app: &tauri::AppHandle, kind: DownloadKind) -> Self {
-        let download = Self { kind, in_setup: during_setup(app), started: Instant::now() };
-        with(app, |analytics| analytics.capture("model_download_started", download.properties()));
+        let in_setup = during_setup(app);
+        let mut download = Self { kind, in_setup, session: None };
+        with(app, |analytics| download.begin(analytics));
         download
     }
 
@@ -39,13 +41,21 @@ impl ModelDownload {
         with(app, |analytics| self.report(analytics, result.as_ref().err(), cancelled, downloads_off));
     }
 
+    fn begin(&mut self, analytics: &Analytics) {
+        self.session = active_session(analytics);
+        analytics.capture("model_download_started", self.properties());
+    }
+
     fn properties(&self) -> Value {
         json!({ "download_kind": self.kind.as_str(), "during_setup": self.in_setup })
     }
 
     fn report(&self, analytics: &Analytics, error: Option<&anyhow::Error>, cancelled: bool, downloads_off: bool) {
+        // An end is only sent with its start, so not after analytics was switched on or off in between.
+        if self.session.is_none() || self.session != active_session(analytics) {
+            return;
+        }
         let mut properties = self.properties();
-        properties["download_duration_bucket"] = json!(duration(self.started.elapsed()));
         let event = match error {
             None => "model_download_finished",
             Some(_) if cancelled => "model_download_cancelled",
@@ -58,13 +68,9 @@ impl ModelDownload {
     }
 }
 
-fn duration(elapsed: Duration) -> &'static str {
-    match elapsed.as_secs() / 60 {
-        0 => "<1m",
-        1..=4 => "1-5m",
-        5..=14 => "5-15m",
-        _ => "15m+",
-    }
+/// Changes whenever analytics is switched on or off.
+fn active_session(analytics: &Analytics) -> Option<String> {
+    analytics.enabled().then(|| analytics.session_id.lock().ok().map(|id| id.clone())).flatten()
 }
 
 /// Classifies a download error without keeping any of its text.
@@ -158,26 +164,36 @@ mod tests {
             (Some(&error), false, true, "model_download_failed", Some("downloads_off")),
             (Some(&error), false, false, "model_download_failed", Some("internal")),
         ] {
-            let analytics = Analytics::new(false, test_dir("download"));
-            let download = ModelDownload { kind: DownloadKind::SpeechModel, in_setup: true, started: Instant::now() };
+            let analytics = Analytics::new(true, test_dir("download"));
+            let mut download = ModelDownload { kind: DownloadKind::SpeechModel, in_setup: true, session: None };
+            download.begin(&analytics);
             download.report(&analytics, error, cancelled, off);
             let mut expected = json!({
                 "download_kind": "speech_model",
                 "during_setup": true,
-                "download_duration_bucket": "<1m",
             });
             if let Some(reason) = reason {
                 expected["download_failure"] = json!(reason);
             }
-            assert_eq!(analytics.captured_events().len(), 1);
+            assert_eq!(analytics.captured_events().len(), 2);
             assert_eq!(events_named(&analytics, event), [expected]);
         }
     }
 
     #[test]
-    fn download_times_are_buckets() {
-        for (seconds, expected) in [(0, "<1m"), (59, "<1m"), (60, "1-5m"), (299, "1-5m"), (300, "5-15m"), (900, "15m+")] {
-            assert_eq!(duration(Duration::from_secs(seconds)), expected);
-        }
+    fn a_download_that_spans_an_analytics_change_has_no_end() {
+        let analytics = Analytics::new(true, test_dir("download-span"));
+        analytics.set_state(AnalyticsState::Paused);
+        let mut download = ModelDownload { kind: DownloadKind::SpeechModel, in_setup: true, session: None };
+        download.begin(&analytics);
+        analytics.set_state(AnalyticsState::Enabled);
+        download.report(&analytics, None, false, false);
+        assert!(events_named(&analytics, "model_download_finished").is_empty());
+
+        download.begin(&analytics);
+        analytics.set_state(AnalyticsState::OptedOut);
+        analytics.set_state(AnalyticsState::Enabled);
+        download.report(&analytics, None, false, false);
+        assert!(events_named(&analytics, "model_download_finished").is_empty());
     }
 }

@@ -114,6 +114,10 @@ impl Analytics {
         }
     }
 
+    pub(super) fn awaits_first_dictation(&self) -> bool {
+        self.first_dictation.lock().is_ok_and(|state| *state == FirstDictation::Waiting)
+    }
+
     /// Reports the first outcome after setup that the user did not cancel.
     pub(super) fn report_first_dictation(&self, outcome: &Value) {
         if !matches!(outcome["status"].as_str(), Some("success" | "rejected" | "failure")) {
@@ -187,7 +191,11 @@ mod tests {
         let (analytics, path) = new_install("first-dictation");
         finish(&analytics, "success_clean");
         assert!(events_named(&analytics, "first_dictation").is_empty(), "practice in setup is not real");
+        // Setup is finished while the last practice is still being transcribed.
+        let practice = analytics.new_run_id();
+        analytics.dictation_started(&practice, false, false);
         analytics.setup_event("setup_completed", None, None);
+        analytics.delivery_outcome(&practice, "success_clean");
         finish(&analytics, "cancelled_user");
         finish(&analytics, "interrupted");
         assert!(events_named(&analytics, "first_dictation").is_empty());

@@ -108,7 +108,8 @@ permissions. A missing key counts once the user tries to continue without one, o
 reaches the test step. Someone who fixes the cause can still finish setup, so
 compare it with `setup_completed` and `setup_closed`.
 
-A download that is still running when the app quits has a start and no end. If
+A download that is still running when the app quits, or when analytics is
+switched on or off, has no end event. If
 the app is killed, or swiped away on Android, `setup_closed` is not sent. The step
 on screen is held in memory only. There is no event for turning analytics off.
 
@@ -135,9 +136,9 @@ Custom provider names and model IDs are never sent; they become `custom` and
 | `setup_blocked` | `setup_step`, `block_reason` |
 | `setup_closed` | `setup_step`, `close_kind` |
 | `model_download_started` | `download_kind`, `during_setup` |
-| `model_download_finished` | `download_kind`, `during_setup`, `download_duration_bucket` |
-| `model_download_cancelled` | `download_kind`, `during_setup`, `download_duration_bucket` |
-| `model_download_failed` | `download_kind`, `during_setup`, `download_duration_bucket`, `download_failure` |
+| `model_download_finished` | `download_kind`, `during_setup` |
+| `model_download_cancelled` | `download_kind`, `during_setup` |
+| `model_download_failed` | `download_kind`, `during_setup`, `download_failure` |
 | `first_dictation` | `run_id`, `status`, `reason`, `failure_stage`, `transcription_provider` |
 | `settings_snapshot` | `snapshot_reason`, `cleanup_enabled`, `voice_commands_enabled`, `dual_transcription_enabled`, `noise_reduction`, `auto_learn_enabled`, `contextual_formatting`, `pause_media`, `transcription_provider`, `cleanup_provider`, `cleanup_intensity`, `history_retention`, `local_model_memory_policy`, `context_group_count`, `feature_breadth`, `mic_mute_button_dictation` |
 | `setting_changed` | `setting`, `value` |
@@ -184,7 +185,6 @@ Every event also carries `analytics_schema_version`, `identity_schema_version`,
 | `close_kind` | `window_closed`, `app_quit`, `unknown` |
 | `download_kind` | `speech_model`, `cleanup_model`, `cleanup_engine`, `unknown` |
 | `download_failure` | `network`, `timeout`, `source_unavailable`, `disk_full`, `integrity_failed`, `downloads_off`, `storage_failed`, `internal`, `unknown` |
-| `download_duration_bucket` | `<1m`, `1-5m`, `5-15m`, `15m+`, `unknown` |
 | `snapshot_reason` | `app_launched`, `setup_completed`, `unknown` |
 | `cleanup_intensity`, `history_retention`, `local_model_memory_policy` | `none`, `rules`, `light`, `medium`, `high`, `7_days`, `30_days`, `90_days`, `forever`, `keep_loaded`, `unload_after_5m`, `unload_after_15m`, `unload_immediately`, `unknown` |
 | `setting` | `cleanup_enabled`, `voice_commands_enabled`, `dual_transcription_enabled`, `noise_reduction`, `auto_learn_enabled`, `contextual_formatting`, `pause_media`, `transcription_provider`, `cleanup_provider`, `cleanup_intensity`, `history_retention`, `local_model_memory_policy`, `mic_mute_button_dictation`, `unknown` |
