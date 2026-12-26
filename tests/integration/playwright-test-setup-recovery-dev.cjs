@@ -192,7 +192,7 @@ if (screenshotDir) fs.mkdirSync(screenshotDir, { recursive: true });
     await expect(missing.getByRole('heading', { name: 'Finish dictation setup' })).toBeVisible();
     await screenshot(missing, 'missing-setup-home');
     await missing.getByRole('button', { name: 'Add API key', exact: true }).click();
-    await expect(missing.locator('.settings-page').getByRole('heading', { name: 'Providers', exact: true })).toBeVisible();
+    await expect(missing.locator('.settings-page').getByRole('heading', { name: 'Models & providers', exact: true })).toBeVisible();
     await expect(missing.getByRole('button', { name: 'Back to setup', exact: true })).toHaveCount(0);
     await closeSettings(missing);
     await missing.close();

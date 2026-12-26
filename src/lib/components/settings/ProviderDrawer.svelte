@@ -226,7 +226,7 @@
       key = '';
       await onchange();
       closeDrawer();
-      onnotice('Provider saved. Choose its models in Models.');
+      onnotice('Provider saved. Choose Use in the list to dictate with it.');
     } catch (e) {
       error = formatIpcError(e, 'Could not save this provider');
     } finally { busy = false; }

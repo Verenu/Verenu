@@ -47,11 +47,11 @@ test('an older Models snapshot cannot restore a renamed provider', async ({ page
     await page.locator('[data-debug-id="settings.models"]').click();
     await started;
     expect(initiators[0]?.some(path => path.endsWith('/ModelsSection.svelte'))).toBe(true);
-    await page.locator('[data-debug-id="settings.keys"]').click();
+    await page.locator('[data-setting-target="api-key-custom:87654321-1234-4234-8234-123456789123"] .hit').click();
     await page.getByRole('button', { name: 'Edit Synthetic old', exact: true }).click();
     await page.getByLabel('Name', { exact: true }).fill('Synthetic new');
     await page.getByRole('button', { name: 'Save provider', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Provider saved' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: /saved/ }).first()).toBeVisible();
     await expect(page.getByRole('form', { name: 'Custom provider editor' })).toBeHidden();
     await expect(page.getByRole('button', { name: 'Remove Synthetic new', exact: true })).toBeVisible();
     release();

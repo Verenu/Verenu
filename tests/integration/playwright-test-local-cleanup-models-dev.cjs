@@ -42,10 +42,10 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
     await page.locator('.settings-nav-item:has-text("Models")').click();
     await page.locator('h2.settings-h:has-text("Models")').waitFor({ state: 'visible', timeout: TIMEOUT });
 
-    const expectedOrder = ['Model selection', 'Model settings'];
+    const expectedOrder = ['What runs your dictation', 'If it stops working'];
     const subheads = await page.locator('.settings-page .panel h3.settings-subhead:visible').evaluateAll((els) => els
       .map((el) => el.textContent?.trim())
-      .filter((text) => ['Model selection', 'Model settings'].includes(text)));
+      .filter(Boolean));
     if (subheads.join('|') !== expectedOrder.join('|')) {
       errors.push(`Models subsection order mismatch: ${subheads.join(' | ')}`);
     }
