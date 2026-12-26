@@ -10,6 +10,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Fixed Linux dictation switching USB headsets and audio interfaces to an input-only profile, which stopped their playback. Echo cancellation that cannot start no longer blocks recording. Volume recovery for an unplugged output now retries less often.
 - Long dictations with dual transcription and cleanup set to Off now merge in one cleanup call. Verenu cut the reply short after about 100 words, or a few sentences of Chinese or Japanese, then paid for and discarded the same short reply from each backup model.
 - The terms prompt now says what stops working if you skip it, and skipping no longer shows "No internet connection".
+- Insights counts words about twice as fast, which shortens loading for long histories. The figures are unchanged.
 
 - Refreshed cloud cleanup recommendations with GPT-6 Luna, Gemini Helium, Grok 4.3, and low-cost OpenRouter options. Insights now uses OpenRouter rates only for OpenRouter calls. Transcription choices are unchanged.
 
