@@ -27,7 +27,7 @@ test('context group add icon stays centered and opens creation', async ({ page }
   await expect(page.getByRole('dialog', { name: 'New context group', exact: true })).toBeVisible();
 });
 
-test('pinned context rows stay one line with their app icons beside the name', async ({ page, session }, testInfo) => {
+test('pinned context rows stay one line, and the menu button takes the place of the pin', async ({ page, session }, testInfo) => {
   const pinned = await session.invoke('create_context', { name: 'Synthetic pinned row', contextualFormattingDisabled: false });
   const plain = await session.invoke('create_context', { name: 'Synthetic plain row', contextualFormattingDisabled: false });
   try {
@@ -41,22 +41,53 @@ test('pinned context rows stay one line with their app icons beside the name', a
       await expect(pinnedRow).toBeAttached();
       return;
     }
-    await expect(pinnedRow.locator('.ctx-stack-item')).toHaveCount(2);
+    await expect(pinnedRow).toHaveAttribute('title', /Chat GPT, example\.com/);
     const pinnedBox = await pinnedRow.boundingBox();
     const plainBox = await plainRow.boundingBox();
     expect(pinnedBox.height).toBeCloseTo(plainBox.height, 0);
     const name = await pinnedRow.locator('.ctx-name').boundingBox();
-    const stack = await pinnedRow.locator('.ctx-stack').boundingBox();
-    expect(stack.x).toBeGreaterThanOrEqual(name.x + name.width);
-    expect(Math.abs(stack.y + stack.height / 2 - (name.y + name.height / 2))).toBeLessThan(1);
+    const pin = await pinnedRow.locator('.ctx-pin').boundingBox();
+    expect(pin.x).toBeGreaterThanOrEqual(name.x + name.width);
+    expect(Math.abs(pin.y + pin.height / 2 - (name.y + name.height / 2))).toBeLessThan(1);
     await pinnedRow.hover();
     const kebab = page.getByRole('button', { name: 'More actions for Synthetic pinned row', exact: true });
     await expect(kebab).toBeVisible();
     const kebabBox = await kebab.boundingBox();
-    expect(kebabBox.x).toBeGreaterThanOrEqual(stack.x + stack.width - 0.5);
+    expect(Math.abs(kebabBox.x + kebabBox.width / 2 - pin.x - pin.width / 2)).toBeLessThan(1);
+    await expect(pinnedRow.locator('.ctx-pin')).toBeHidden();
     await page.screenshot({ path: testInfo.outputPath('context-rows.png'), clip: { x: 0, y: 0, width: 420, height: 520 } });
   } finally {
     await session.invoke('delete_context', { contextId: pinned.id });
     await session.invoke('delete_context', { contextId: plain.id });
   }
+});
+
+test('the keyboard reaches content in a few stops and moves through groups with arrow keys', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'A phone has no rail');
+  const rows = page.locator('.ctx-row');
+  await expect(rows.first()).toBeVisible();
+  // The test session puts its own button before the app. Start from it, where the app's first stop comes next.
+  await page.getByRole('button', { name: /^Dev tests/ }).focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Skip to content', exact: true })).toBeFocused();
+  expect(await rows.evaluateAll(nodes => nodes.filter(node => node.tabIndex === 0).length)).toBe(1);
+
+  await rows.first().focus();
+  await page.keyboard.press('End');
+  await expect(rows.last()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-debug-id="nav.settings"]')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(rows.last()).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(rows.first()).toBeFocused();
+
+  await page.keyboard.press('Shift+F10');
+  await expect(page.getByRole('menuitem', { name: 'Edit', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(rows.first()).toBeFocused();
+
+  await page.getByRole('button', { name: 'Skip to content', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.content')).toBeFocused();
 });

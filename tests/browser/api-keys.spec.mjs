@@ -2,55 +2,50 @@ import { test, expect } from './fixtures.mjs';
 
 const BUILTIN = { groq: 'Groq', openai: 'OpenAI', google: 'Gemini', assemblyai: 'AssemblyAI', openrouter: 'OpenRouter', xai: 'xAI' };
 
-test('Providers lists only added providers and adds new ones from one flyout', async ({ page, session, cachedCatalogs }, testInfo) => {
+test('Models & providers lists every service with its price, privacy and one next step', async ({ page, session, cachedCatalogs }, testInfo) => {
   const status = await session.invoke('get_api_key_status');
-  const settings = await session.invoke('get_all_settings');
-  const saved = Object.keys(BUILTIN).filter(id => status[id] === true);
   const unsaved = Object.keys(BUILTIN).filter(id => status[id] !== true);
-  const custom = (settings.custom_providers ?? []).length;
 
   await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.keys"]').click();
-  await expect(page.locator('[data-setting-target^="api-key-"]')).toHaveCount(saved.length + custom);
-  for (const id of unsaved) await expect(page.locator(`[data-setting-target="api-key-${id}"]`)).toHaveCount(0);
-  // Each connected row says what the provider does and whether a task uses it.
-  for (const row of await page.locator('[data-setting-target^="api-key-"]').all()) {
-    await expect(row).toContainText(/Runs |Backup for |Not in use|Needs key/);
-    await expect(row).toContainText(/Transcription|Clean-up/);
+  await page.locator('[data-debug-id="settings.models"]').click();
+  await expect(page.getByRole('heading', { name: 'Models & providers', exact: true })).toBeVisible();
+  const more = page.getByRole('button', { name: /^Show \d+ more$/ });
+  if (await more.count()) await more.click();
+  for (const id of Object.keys(BUILTIN)) {
+    const row = page.locator(`[data-setting-target="api-key-${id}"]`);
+    await expect(row).toContainText(/an hour|daily limit|per model/);
+    await expect(row).toContainText(/Goes to /);
   }
-  // Providers without a key are offered on the page, each under its own name.
-  const available = page.getByRole('group', { name: 'Available providers' });
-  for (const id of unsaved) await expect(available.getByRole('button', { name: `Add ${BUILTIN[id]}`, exact: true })).toBeVisible();
-  for (const id of saved) await expect(available.getByRole('button', { name: `Add ${BUILTIN[id]}`, exact: true })).toHaveCount(0);
-  if (unsaved.length) {
-    await available.getByRole('button', { name: `Add ${BUILTIN[unsaved[0]]}`, exact: true }).click();
-    await expect(page.getByRole('form', { name: 'Provider key form' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Back to providers' })).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-  }
-  await page.screenshot({ path: testInfo.outputPath('providers-list.png') });
 
-  await page.getByRole('button', { name: 'Add provider', exact: true }).first().click();
+  if (unsaved.length) {
+    const id = unsaved[unsaved.length - 1];
+    const row = page.locator(`[data-setting-target="api-key-${id}"]`);
+    await row.locator('.hit').click();
+    const form = row.getByRole('form', { name: 'Provider key form' });
+    await expect(form.getByRole('button', { name: /^Open / })).toBeVisible();
+    await expect(form).toContainText('An API key is');
+    const connect = form.getByRole('button', { name: new RegExp(`^Connect (and use )?${BUILTIN[id]}$`) });
+    await expect(connect).toBeDisabled();
+    await form.getByLabel(`${BUILTIN[id]} API key`, { exact: true }).fill('synthetic-draft');
+    await expect(connect).toBeEnabled();
+    await expect(form.locator('.key-input')).toHaveAttribute('type', 'password');
+    await form.getByRole('button', { name: 'Show the key' }).click();
+    await expect(form.locator('.key-input')).toHaveAttribute('type', 'text');
+    await form.getByRole('button', { name: 'Hide the key' }).click();
+    await page.screenshot({ path: testInfo.outputPath('service-connect.png') });
+    await row.locator('.hit').click();
+    await expect(form).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+});
+
+test('Add another service offers presets and your own address', async ({ page }) => {
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.locator('[data-debug-id="settings.models"]').click();
+  await page.getByRole('button', { name: /^Add another service/ }).click();
   const picker = page.getByRole('group', { name: 'Choose a provider' });
   await expect(picker).toBeVisible();
-  for (const id of saved) await expect(picker.getByRole('button', { name: new RegExp(`^${BUILTIN[id]}`) })).toHaveCount(0);
-  for (const id of unsaved) await expect(picker.getByRole('button', { name: new RegExp(`^${BUILTIN[id]}`) })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('providers-picker.png') });
-
-  if (unsaved.length) {
-    await picker.getByRole('button', { name: new RegExp(`^${BUILTIN[unsaved[0]]}`) }).click();
-    const form = page.getByRole('form', { name: 'Provider key form' });
-    const add = form.getByRole('button', { name: 'Add provider', exact: true });
-    await expect(add).toBeDisabled();
-    await form.getByLabel(`${BUILTIN[unsaved[0]]} API key`).fill('synthetic-draft');
-    await expect(add).toBeEnabled();
-    await page.screenshot({ path: testInfo.outputPath('providers-key-form.png') });
-    await page.getByRole('button', { name: 'Back to providers' }).click();
-    await expect(picker).toBeVisible();
-  }
-
+  await expect(picker.getByRole('button', { name: /Ollama/ })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 });

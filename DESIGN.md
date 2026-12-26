@@ -41,15 +41,32 @@ Do not define `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.ui-dropdown-*`, or 
 </Group>
 ```
 
+## Speed limits
+
+Measured in WebKitGTK, where these caused the click lag people noticed.
+
+- Do not put a `box-shadow`, a `filter`, or a rounded `border` on anything that repeats more than about 30 times on a page. Use a background, or `outline` with `outline-offset: -1px`. Draw a grid of hundreds of squares as one SVG path per shade.
+- Cards get a 1px border or `--shadow-card`. The large shadows are for the one open popover or dialog.
+- One page is mounted at a time. A leaving page does not animate, and at most about 12 elements animate at once.
+- An open window that nobody is using repaints zero times a second: no looping animations and no ticking counters.
+- A page paints before its data arrives, and no command it waits for takes more than about 50 ms.
+
+## Charts
+
+Insights sets the pattern. The title of a chart says what it shows ("You talk most around 2 PM"). The series that matters uses `--voice` and the rest use neutrals. Every chart has a readable axis or labels, a tooltip that also works from the keyboard, and a sensible picture with one day of data. A figure that is an estimate says so in one short line.
+
 ## Page layout
 
 Home, Insights, Style, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title and one line of description on the left and, where it has usage figures, a number-over-label readout on the right. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
 
-### Providers and Models
+### Models & providers
 
-Providers is two groups: a single card of connected rows, then a grid of tiles for built-in providers that have no key yet. A row states capability in words with `ProviderCaps` (pass `iconOnly` only beside a visible label) and usage with `providerUse` and `usageLabel` from `providerUsage.ts`. Do not add another button named "Add provider" to the page; a tile is named for its provider.
+One page, id `models`. The old Providers id, `keys`, still opens it, so keep that alias for saved links and setup. The order answers four questions: does it work, what can run dictation, what happens when that stops, and how do I choose exact models.
 
-Models leads with the dictation flow: the Transcription and Clean-up `ModelTaskTile`s in step order with a connector between them, and "Advanced models" directly below because it unlocks their buttons. Setups follow as `ModelPresetPicker layout="cards"`; setup onboarding keeps the default `rows` layout. In `cards`, a preset's details panel spans the row under its group.
+- **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. With no blocking problem, one sentence from `dictationRoute` says where the voice and the text go and what that costs. It reads both steps, so never write "stays on this computer" by hand.
+- **Rows, not cards.** Every choice is a `ServiceRow` with the same three facts: price, where the voice goes, and state. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
+- **Plain words.** Say service, backup, speech, and cleanup. "API key" appears once, in `ServiceConnect`, beside its explanation. Model names appear only when a size is in use and inside More options.
+- **More options.** Exact models, backup order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`.
 
 ### Dictation pill
 
@@ -214,7 +231,7 @@ Audit performed 2026-08-05. The app contains 172 `<button>` elements, two visual
 ## Adoption rules
 
 1. Start with `btn-primary`, `btn-ghost`, or `btn-danger` for a new action. Add `btn-compact` only when density requires it.
-2. Start a new dropdown with the five `ui-dropdown` classes and the headless `Dropdown` controller. Give a feature its own behavior only when the selection logic needs it.
+2. Use `CompactSelect` for a new plain single-choice dropdown. Only when the options or the selection behavior need more than it supports, start with the five `ui-dropdown` classes and the headless `Dropdown` controller. Give a feature its own behavior only when the selection logic needs it.
 3. Before extracting another control, confirm the same semantic intent appears at least three times. Similar pixels are not enough.
 4. Keep colors, radii, focus states, and core motion in `src/theme.css`, `src/ui.css`, or `src/lib/motion.ts`, never in a copied component rule.
 5. Preserve selectors named in `AGENTS.md`'s smoke-test contract, even when their visual treatment moves into a shared primitive.

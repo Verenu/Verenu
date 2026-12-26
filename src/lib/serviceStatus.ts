@@ -1,9 +1,11 @@
 import type { GlobalMessage, ProviderStatusAlert } from './stores';
 import { appStore } from './stores';
-import { invoke, listen } from './tauri';
+import { invoke, isTauriRuntime, listen } from './tauri';
 import { ensureNotificationPermission, isNotificationPermissionGranted } from './notifications';
 
-const PROVIDER_STATUS_INTERVAL_MS = 5 * 60 * 1000;
+const CHECK_INTERVAL_MS = 30 * 60 * 1000;
+// Spreads installs out so they do not all call the server at the same moment.
+const CHECK_JITTER_MS = 5 * 60 * 1000;
 const SERVICE_CHECKS_SETTING = 'verenu_service_checks_enabled';
 
 let serviceChecksEnabled = true;
@@ -151,25 +153,60 @@ export async function checkStatus(): Promise<void> {
   }
 }
 
-export function startProviderStatusChecks(): () => void {
-  void checkStatus();
-  const timer = window.setInterval(() => void checkStatus(), PROVIDER_STATUS_INTERVAL_MS);
+async function isMainWindowVisible(): Promise<boolean> {
+  if (!isTauriRuntime()) return !document.hidden;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    return await getCurrentWindow().isVisible();
+  } catch {
+    return true;
+  }
+}
 
+export function startProviderStatusChecks(): () => void {
   let disposed = false;
-  let unlistenRecheck: (() => void) | undefined;
-  listen('verenu:recheck-provider-status', () => void checkStatus())
-    .then((unlisten) => {
-      if (disposed) {
-        unlisten();
-        return;
-      }
-      unlistenRecheck = unlisten;
-    })
-    .catch(() => {});
+  let timer: number | undefined;
+  let lastCheck = 0;
+  let dictatedSinceCheck = false;
+  const unlisteners: Array<() => void> = [];
+
+  const check = () => {
+    lastCheck = Date.now();
+    dictatedSinceCheck = false;
+    void checkStatus();
+  };
+  const schedule = () => {
+    timer = window.setTimeout(async () => {
+      // Idle in the tray: nobody is looking and nobody has dictated.
+      const wanted = dictatedSinceCheck || await isMainWindowVisible();
+      if (disposed) return;
+      if (wanted) check();
+      schedule();
+    }, CHECK_INTERVAL_MS + Math.random() * CHECK_JITTER_MS);
+  };
+  // Catch up when someone opens the window after skipped checks.
+  const checkIfStale = () => {
+    if (Date.now() - lastCheck >= CHECK_INTERVAL_MS) check();
+  };
+  const on = (event: string, handler: () => void) => {
+    listen(event, handler)
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else unlisteners.push(unlisten);
+      })
+      .catch(() => {});
+  };
+
+  check();
+  schedule();
+  window.addEventListener('focus', checkIfStale);
+  on('verenu:recheck-provider-status', check);
+  on('verenu:transcribed', () => { dictatedSinceCheck = true; });
 
   return () => {
     disposed = true;
-    window.clearInterval(timer);
-    unlistenRecheck?.();
+    window.clearTimeout(timer);
+    window.removeEventListener('focus', checkIfStale);
+    unlisteners.forEach((unlisten) => unlisten());
   };
 }

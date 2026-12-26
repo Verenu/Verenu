@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from '../../tauri';
   import MacPermissions from '../MacPermissions.svelte';
-  import AndroidPermissionsStep from '../../setup/steps/AndroidPermissionsStep.svelte';
+  import AndroidPermissions from '../AndroidPermissions.svelte';
   import { isAndroid } from '../../platform';
   import type { ProviderId } from '../../settings';
 
@@ -13,6 +13,7 @@
 </script>
 
 <h2 class="settings-h">Permissions</h2>
+<p class="settings-lede">What Verenu needs from your system, and why.</p>
 {#if isAndroid}
   <p class="panel-note">
     Review what Verenu can do on this device. Reinstalling or updating the app can
@@ -20,7 +21,7 @@
   </p>
 
   <div data-setting-target="permissions">
-    <AndroidPermissionsStep />
+    <AndroidPermissions />
   </div>
 {:else}
   <p class="panel-note">

@@ -10,16 +10,14 @@ local entry to multiple contexts to reuse it.
 
 1. Open **Contexts** and select the context where the term belongs.
 2. Open the **Vocabulary** tab.
-3. Choose **+ Term**.
-4. Enter the exact **Term** you want Verenu to use.
-5. Optionally enter one or more values in **Often mistranscribed as**. Separate multiple mistakes with commas.
+3. Choose **Add word**.
+4. Under **Word or name**, enter it exactly as Verenu should write it.
+5. Optionally enter one or more values in **Often heard as**. Separate multiple mistakes with commas.
 6. Save the term.
 
 Terms and mistranscriptions can each be up to 120 characters.
 
-The term field is the right choice when you want the cleanup model to recognize a word. The mistranscription field is useful when the transcription model repeatedly produces a specific wrong spelling. Leave it empty when there is no consistent mistake to replace.
-
-You can dictate into either field with the small microphone button beside it.
+The **Word or name** field is the right choice when you want the cleanup model to recognize a word. The **Often heard as** field is useful when the transcription model repeatedly produces a specific wrong spelling. Leave it empty when there is no consistent mistake to replace.
 
 ## How vocabulary is used
 

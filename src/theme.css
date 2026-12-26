@@ -49,6 +49,8 @@
   --accent-soft: var(--jap-100);
   --on-accent: #ffffff;
   --accent-theme-default: #000000;
+  /* Focus outlines. The accent, moved toward the text color when it is too pale or too dark to see on the page. */
+  --focus: var(--accent);
 
   /* Live and measured things: recording, charts, progress. Follows the accent once one is chosen. */
   --voice: #3a62d8;
@@ -139,17 +141,6 @@
 
 :root[data-font="mono"] {
   --sans: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
-}
-
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 220ms;
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(root),
-  ::view-transition-new(root) { animation-duration: 1ms; }
 }
 
 :root[data-theme="dark"] {

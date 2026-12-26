@@ -1,54 +1,11 @@
-import type { AppearanceMode, CleanupIntensity, ProviderId, ToneId } from '../settings';
+import type { AppearanceMode, CleanupIntensity, ToneId } from '../settings';
 
-export type WizardProviderId = Exclude<ProviderId, 'openrouter' | 'xai' | 'apple-intelligence'>;
-
-type SetupProvider = {
-  id: WizardProviderId;
-  name: string;
-  badge: string;
-  desc: string;
-};
-
-export const providers: SetupProvider[] = [
-  {
-    id: 'groq',
-    name: 'Groq',
-    badge: 'Recommended',
-    desc: 'Free key, and the fastest option here.',
-  },
-  {
-    id: 'google',
-    name: 'Google Gemini',
-    badge: '',
-    desc: 'Free key with a daily limit.',
-  },
-  {
-    id: 'openai',
-    name: 'OpenAI',
-    badge: '',
-    desc: 'Paid. OpenAI bills you for what you use.',
-  },
-  {
-    id: 'local',
-    name: 'On this device',
-    badge: 'Beta',
-    desc: 'Free, private, and works offline. No key, just one download.',
-  },
-];
+export type GuideProviderId = 'groq' | 'openai' | 'google';
 
 export type ProviderGuideStep = { caption: string; alt: string };
 export type ProviderGuide = { url: string; steps: ProviderGuideStep[] };
 
-export const providerGuides: Record<WizardProviderId, ProviderGuide> = {
-  local: {
-    url: 'No API key needed',
-    steps: [
-      { caption: 'Choose "On this device" for transcription', alt: 'On this device provider option' },
-      { caption: 'Download Parakeet V3 from Settings → Models', alt: 'Local transcription model download' },
-      { caption: 'Set Cleanup to Off to keep the transcript local too', alt: 'Cleanup Off setting' },
-      { caption: 'You can add a cloud cleanup provider later', alt: 'Cloud cleanup provider setting' },
-    ],
-  },
+export const providerGuides: Record<GuideProviderId, ProviderGuide> = {
   groq: {
     url: 'console.groq.com/keys',
     steps: [
@@ -76,15 +33,6 @@ export const providerGuides: Record<WizardProviderId, ProviderGuide> = {
       { caption: 'Open the key and choose "Copy key"', alt: 'Google AI Studio key details with Copy key highlighted and sensitive fields redacted' },
     ],
   },
-  assemblyai: {
-    url: 'app.assemblyai.com',
-    steps: [
-      { caption: 'Go to app.assemblyai.com', alt: 'AssemblyAI home page' },
-      { caption: 'Sign in or create a free account', alt: 'AssemblyAI sign-in page' },
-      { caption: 'Copy your API key from the dashboard', alt: 'AssemblyAI dashboard API key area' },
-      { caption: 'Paste the key into Verenu', alt: 'Verenu API key field' },
-    ],
-  },
 };
 
 type CleanupCard = { id: CleanupIntensity; name: string; desc: string };
@@ -99,9 +47,9 @@ export const cleanupCards: CleanupCard[] = [
 type ToneCard = { id: ToneId; name: string; desc: string };
 
 export const toneCards: ToneCard[] = [
+  { id: 'very_casual', name: 'Very casual', desc: 'Mostly lowercase, minimal readable punctuation, and preserved emphasis' },
   { id: 'casual', name: 'Casual', desc: 'Contractions, normal casing, and the speaker’s casual voice' },
   { id: 'formal', name: 'Formal', desc: 'Professional wording without added greetings or politeness' },
-  { id: 'very_casual', name: 'Very Casual', desc: 'Mostly lowercase, minimal readable punctuation, and preserved emphasis' },
 ];
 
 const SAMPLE_RAW = 'um so like i think we should um ship it tomorrow maybe';
@@ -128,3 +76,14 @@ export function writingStylePreview(intensity: CleanupCard['id'], tone: ToneCard
 }
 
 export const SETUP_APPEARANCE_MODE: AppearanceMode = 'system';
+
+/** The speech and cleanup models someone gets with their own key, or for cleanup, on this device. */
+export function setupDefaultModels(provider: string) {
+  return provider === 'local'
+    ? { transcriptionDefaultModel: 'local/parakeet-v3', cleanupDefaultModel: 'local/qwen2.5-3b-instruct' }
+    : provider === 'openai'
+      ? { transcriptionDefaultModel: 'openai/gpt-4o-transcribe', cleanupDefaultModel: 'openai/gpt-6-luna' }
+      : provider === 'google'
+        ? { transcriptionDefaultModel: 'google/gemini-3.5-transcribe', cleanupDefaultModel: 'google/gemini-3.5-flash-lite' }
+        : { transcriptionDefaultModel: 'groq/whisper-large-v3-turbo', cleanupDefaultModel: 'groq/qwen/qwen3.8-27b' };
+}

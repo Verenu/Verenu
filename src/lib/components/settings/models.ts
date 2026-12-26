@@ -228,7 +228,7 @@ export function mergeProviderModelMap(raw: unknown): ProviderModelMap {
 }
 
 export function taskLabel(type: TaskType): string {
-  return type === 'transcription' ? 'Transcription' : 'Clean-up';
+  return type === 'transcription' ? 'Transcription' : 'Cleanup';
 }
 
 export function providerDisplayLabel(provider: ProviderId): string {

@@ -7,12 +7,13 @@
   import Toggle from '../Toggle.svelte';
   import PrivacyConsentSettings from '../../legal/PrivacyConsentSettings.svelte';
   import ConsentHint from '../../legal/ConsentHint.svelte';
-  import { consentBlocked, requireConsent } from '../../legal/consentStore.svelte';
+  import { consentBlocked, consentStore, requireConsent } from '../../legal/consentStore.svelte';
   import Dropdown from '../Dropdown.svelte';
   import { loadSettingsSnapshot, saveSetting, type HistoryRetention } from '../../settings';
   import { setServiceChecksEnabled } from '../../serviceStatus';
-  import { modalFocusTrap } from '../../modalFocus';
-  import { animateWidth, modalBackdrop, modalCard, MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
+  import ConfirmDialog from './ConfirmDialog.svelte';
+  import InfoTip from '../InfoTip.svelte';
+  import { animateWidth, MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
 
   const historyOptions = ['7 days', '30 days', '90 days', 'Forever'];
   const HISTORY_MENU_ID = 'history-retention-menu';
@@ -42,6 +43,8 @@
   let modelDetailsError = $state(false);
   let localModelDownloadsError = $state(false);
   const consentOff = $derived(consentBlocked());
+  /** Terms that still need an answer lead the page. Once accepted they are reference material at the end. */
+  const termsFirst = $derived(['skipped', 'unanswered', 'update_required', 'deletion_pending'].includes(consentStore.state?.status ?? ''));
   let cleanupCacheEntries = $state(0);
   let cleanupCacheStatus = $state<CleanupCacheStatus>(null);
   let cleanupCacheEnabled = $state(true);
@@ -94,10 +97,6 @@
     const { value } = confirmRetention;
     confirmRetention = null;
     await saveHistoryRetention(value);
-  }
-
-  function handleRetentionModalKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && confirmRetention) confirmRetention = null;
   }
 
   let serviceChecksError = $state(false);
@@ -273,7 +272,6 @@
     });
     return () => cancelAnimationFrame(frame);
   });
-  let retentionCancelButton: HTMLButtonElement | null = $state(null);
 
   async function handleExport() {
     exporting = true;
@@ -351,61 +349,14 @@
   }
 </script>
 
-<svelte:window onkeydown={handleRetentionModalKeydown} />
-
 <h2 class="settings-h">Privacy</h2>
+<p class="settings-lede">What stays on this device, and what Verenu may look up or send.</p>
 
-<PrivacyConsentSettings />
+{#if termsFirst}<PrivacyConsentSettings show="terms" />{/if}
 
-{#if !isAndroid && isTauriRuntime()}
-  <h3 class="settings-subhead">Agent access</h3>
-  <div class="setting-row" data-setting-target="privacy-agent-access">
-    <div>
-      <div class="label">Connected agents</div>
-      <div class="desc">Temporary access lasts up to one hour. Long-term access persists until revoked. Revoke all agent access at any time. {agentAccessMessage}</div>
-    </div>
-    <button class="btn-ghost" onclick={revokeAgentAccess}>Revoke access</button>
-  </div>
-{/if}
-
-<h3 class="settings-subhead">Network</h3>
-<div class="setting-row" data-setting-target="privacy-service-checks">
-  <div>
-    <div class="label">Allow Verenu service checks</div>
-    <div class="desc">Checks provider status, health, messages, and new terms in the background. Turn this off to stop background requests to api.verenu.com. Dictation requests to your selected AI provider are unaffected.</div>
-    <ConsentHint feature="Service checks" thenEnable={() => handleServiceChecks(true)} />
-  </div>
-  <Toggle checked={serviceChecksEnabled && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleServiceChecks(true)) : handleServiceChecks(false))} label="Allow Verenu service checks" bind:error={serviceChecksError} />
-</div>
-
-<div class="setting-row" data-setting-target="privacy-analytics">
-  <div>
-        <div class="label">Share pseudonymous product analytics</div>
-    <div class="desc">Helps improve Verenu by measuring feature usage, settings adoption, pipeline reliability, retries, and fallbacks. Dictated content, prompts, clipboard contents, app names, and raw errors are never included.</div>
-    <ConsentHint feature="Product analytics" thenEnable={() => handleAnalytics(true)} />
-  </div>
-        <Toggle checked={analyticsEnabled && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleAnalytics(true)) : handleAnalytics(false))} label="Share pseudonymous product analytics" bind:error={analyticsError} />
-</div>
-
-<div class="setting-row" data-setting-target="privacy-model-details">
-  <div>
-    <div class="label">Model details from models.dev</div>
-    <div class="desc">When you open a cloud provider's model list, Verenu downloads a public model catalog from models.dev to label each model for transcription or cleanup. The request sends your IP address and no dictation or typed text. Turn this off to skip the request. Model labels will be missing.</div>
-  </div>
-  <Toggle checked={modelDetailsOnline} onchange={handleModelDetails} label="Model details from models.dev" bind:error={modelDetailsError} />
-</div>
-
-<div class="setting-row" data-setting-target="privacy-local-downloads">
-  <div>
-    <div class="label">Local model downloads</div>
-    <div class="desc">Downloads speech and cleanup models from Hugging Face or blob.handy.computer, and the local runtime from GitHub, when you choose a local model. Turn this off to block those downloads. Models already on this device keep working.</div>
-  </div>
-  <Toggle checked={localModelDownloads} onchange={handleLocalModelDownloads} label="Local model downloads" bind:error={localModelDownloadsError} />
-</div>
-
-<h3 class="settings-subhead">Stored on this device</h3>
+<h3 class="settings-subhead" class:first={!termsFirst}>Kept on this device</h3>
 <div class="setting-row" data-setting-target="privacy-history">
-  <div><div class="label">Transcription history</div><div class="desc">How long to keep past dictations</div></div>
+  <div><div class="label">Transcription history</div><div class="desc">How long Verenu keeps your past dictations.</div></div>
   <Dropdown bind:open={historyDropdownOpen} closeSelector=".history-dropdown">
     <div class="ui-dropdown history-dropdown">
       <button
@@ -455,16 +406,13 @@
 </div>
 <div class="setting-row" data-setting-target="privacy-cache">
   <div>
-    <div class="label">Cleanup cache</div>
-    <div class="desc">
-      Save cleaned text on this device to speed up repeated dictation.
-      Results expire after 2 idle days or 7 days total. Turning this off clears stored results.
-    </div>
+    <div class="label">Cleanup cache <InfoTip text="Results expire after 2 idle days or 7 days total. Turning this off clears them." label="About Cleanup cache" /></div>
+    <div class="desc">Remembers cleaned text for a few days so repeats are faster.</div>
     <div class="desc cache-status" data-setting-target="privacy-cache-storage">
       {#if cleanupCacheStatus}
         {cleanupCacheEntries} cached result{cleanupCacheEntries === 1 ? '' : 's'} · {cacheSize(cleanupCacheStatus.payload_bytes)} of text.
         {#if cleanupCacheStatus.session.hits + cleanupCacheStatus.session.misses > 0}
-          Reused {cleanupCacheStatus.session.hits} of {cleanupCacheStatus.session.hits + cleanupCacheStatus.session.misses} eligible requests this session.
+          Reused {cleanupCacheStatus.session.hits} of {cleanupCacheStatus.session.hits + cleanupCacheStatus.session.misses} this session.
         {/if}
       {:else}
         Cache status unavailable.
@@ -474,39 +422,25 @@
     </div>
   </div>
   <div class="row-actions">
-    <button
-      class="btn-ghost btn-compact"
-      onclick={clearCleanupCache}
-      disabled={clearingCleanupCache || savingCleanupCache}
-    >
-      {clearingCleanupCache ? 'Clearing…' : 'Clear Cache'}
+    <button class="btn-ghost" onclick={clearCleanupCache} disabled={clearingCleanupCache || savingCleanupCache}>
+      {clearingCleanupCache ? 'Clearing…' : 'Clear cache'}
     </button>
     <Toggle checked={cleanupCacheEnabled} onchange={handleCleanupCache} label="Cleanup cache" disabled={savingCleanupCache || clearingCleanupCache} />
   </div>
 </div>
-
-<h3 class="settings-subhead">Backup</h3>
 <div class="setting-row" data-setting-target="privacy-backup">
   <div>
-    <div class="label">Back up and restore</div>
-    <div class="desc">Export saves settings, Contexts, Insights and transcription history to a file. The file contains private text; API keys are excluded. Import merges a backup into this device, and History retention can remove old imported entries.</div>
+    <div class="label">Back up and restore <InfoTip text="Settings, Contexts, Insights, and transcription history. API keys are left out. Import adds the backup to what is already here. Your history limit can remove old imported entries." label="About Back up and restore" /></div>
+    <div class="desc">Save everything to a file, or bring a saved file back. The file contains your private text.</div>
     {#each [{ msg: exportMsg, kind: exportMsgKind }, { msg: importMsg, kind: importMsgKind }] as status}
       {#if status.msg}
-        <div
-          class="desc data-status"
-          class:data-ok={status.kind === 'ok'}
-          class:data-err={status.kind === 'err'}
-        >{status.msg}</div>
+        <div class="desc data-status" class:data-ok={status.kind === 'ok'} class:data-err={status.kind === 'err'}>{status.msg}</div>
       {/if}
     {/each}
   </div>
   <div class="row-actions">
-    <button class="btn-ghost" onclick={() => fileInput?.click()} disabled={importing || exporting}>
-      {importing ? 'Importing…' : 'Import'}
-    </button>
-    <button class="btn-ghost" onclick={handleExport} disabled={exporting || importing}>
-      {exporting ? 'Exporting…' : 'Export'}
-    </button>
+    <button class="btn-ghost" onclick={() => fileInput?.click()} disabled={importing || exporting}>{importing ? 'Importing…' : 'Import'}</button>
+    <button class="btn-ghost" onclick={handleExport} disabled={exporting || importing}>{exporting ? 'Exporting…' : 'Export'}</button>
   </div>
 </div>
 <input
@@ -517,44 +451,72 @@
   onchange={handleFileSelected}
 />
 
-{#if confirmRetention}
-  <button class="modal-backdrop" aria-label="Close dialog" onclick={() => (confirmRetention = null)} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
-  <div
-    class="modal-card"
-    use:modalFocusTrap={{
-      active: !!confirmRetention,
-      initialFocus: () => retentionCancelButton,
-      restoreFocus: () => historyRetentionButton,
-    }}
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="retention-confirm-title"
-    tabindex="-1"
-    in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-    out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
-  >
-    <div class="modal-header">
-      <h2 id="retention-confirm-title" class="modal-title">Delete older history?</h2>
-    </div>
-    <div class="modal-body">
-      <p class="confirm-copy">
-        Looks like you have {confirmRetention.count} transcription{confirmRetention.count === 1 ? '' : 's'} before this point. Changing this will delete that data. Are you sure?
-      </p>
-    </div>
-    <div class="modal-footer">
-      <div class="footer-actions">
-        <button bind:this={retentionCancelButton} class="btn-ghost" onclick={() => (confirmRetention = null)}>Cancel</button>
-        <button class="btn-danger btn-compact" onclick={confirmHistoryRetention}>Delete history</button>
-      </div>
-    </div>
+<h3 class="settings-subhead">Delete everything</h3>
+<PrivacyConsentSettings show="delete" />
+
+<h3 class="settings-subhead">Online features</h3>
+<div class="setting-row" data-setting-target="privacy-analytics">
+  <div>
+    <div class="label">Share usage analytics <InfoTip text="Feature usage, which settings are on, how reliable dictation is, retries, and use of backup models. Dictated content, prompts, clipboard contents, app names, and raw errors are never included." label="About Share usage analytics" /></div>
+    <div class="desc">Shows which features are used and what fails, under a random ID. Never what you say.</div>
+    <ConsentHint feature="Product analytics" thenEnable={() => handleAnalytics(true)} />
   </div>
+  <Toggle checked={analyticsEnabled && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleAnalytics(true)) : handleAnalytics(false))} label="Share usage analytics" bind:error={analyticsError} />
+</div>
+<div class="setting-row" data-setting-target="privacy-service-checks">
+  <div>
+    <div class="label">Outage and service checks <InfoTip text="Verenu asks api.verenu.com for provider status, service health, messages, and new terms in the background. Turn this off to stop those requests. Dictation requests to your AI provider are not affected." label="About Outage and service checks" /></div>
+    <div class="desc">Tells you when your AI provider is down.</div>
+    <ConsentHint feature="Service checks" thenEnable={() => handleServiceChecks(true)} />
+  </div>
+  <Toggle checked={serviceChecksEnabled && !consentOff} gated={consentOff} onchange={(v) => (v ? requireConsent(() => handleServiceChecks(true)) : handleServiceChecks(false))} label="Outage and service checks" bind:error={serviceChecksError} />
+</div>
+<div class="setting-row" data-setting-target="privacy-local-downloads">
+  <div>
+    <div class="label">Local model downloads <InfoTip text="Models come from Hugging Face or blob.handy.computer, and the engine that runs them comes from GitHub. Nothing is downloaded until you choose a local model." label="About Local model downloads" /></div>
+    <div class="desc">Lets Verenu download models that run on this device. Ones you already have keep working.</div>
+  </div>
+  <Toggle checked={localModelDownloads} onchange={handleLocalModelDownloads} label="Local model downloads" bind:error={localModelDownloadsError} />
+</div>
+<div class="setting-row" data-setting-target="privacy-model-details">
+  <div>
+    <div class="label">Model details from models.dev <InfoTip text={`When you open a provider's model list, Verenu downloads a public catalog from models.dev. The request shows your IP address. It contains no dictation or typed text.`} label="About Model details from models.dev" /></div>
+    <div class="desc">Labels each model in the model list. Without it, labels are missing.</div>
+  </div>
+  <Toggle checked={modelDetailsOnline} onchange={handleModelDetails} label="Model details from models.dev" bind:error={modelDetailsError} />
+</div>
+
+{#if !isAndroid && isTauriRuntime()}
+  <h3 class="settings-subhead">Agent access</h3>
+  <div class="setting-row" data-setting-target="privacy-agent-access">
+    <div>
+      <div class="label">Connected agents <InfoTip text="Temporary access lasts up to one hour. Long-term access lasts until you revoke it." label="About Connected agents" /></div>
+      <div class="desc">AI agents you allowed to control Verenu. {agentAccessMessage}</div>
+    </div>
+    <button class="btn-ghost" onclick={revokeAgentAccess}>Revoke access</button>
+  </div>
+{/if}
+
+{#if !termsFirst}<PrivacyConsentSettings show="terms" heading="Terms" first={false} />{/if}
+
+{#if confirmRetention}
+  <ConfirmDialog
+    id="retention-confirm"
+    danger
+    title="Delete older history?"
+    body={`${confirmRetention.count} dictation${confirmRetention.count === 1 ? ' is' : 's are'} older than this limit and will be deleted. This cannot be undone.`}
+    confirmLabel="Delete history"
+    oncancel={() => (confirmRetention = null)}
+    onconfirm={confirmHistoryRetention}
+    restoreFocus={() => historyRetentionButton}
+  />
 {/if}
 
 <style>
   /* Descriptions on this page use the darker text token to meet WCAG AA contrast. */
   .setting-row .desc { color: var(--ink-soft); }
   .data-ok { color: var(--success); }
-  .data-err { color: var(--accent); }
+  .data-err { color: var(--danger); }
   .data-status {
     animation: data-drop 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
@@ -574,54 +536,4 @@
   .row-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
   .cache-status { font-variant-numeric: tabular-nums; }
   .cache-note { display: block; margin-top: 2px; }
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    border: 0;
-    padding: 0;
-    appearance: none;
-    background: var(--overlay);
-    z-index: 50;
-    outline: none;
-  }
-  .modal-card {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    translate: -50% -50%;
-    z-index: 51;
-    isolation: isolate;
-    background: var(--bg-elev);
-    border: 1px solid var(--line);
-    border-radius: var(--r-lg);
-    width: min(420px, calc(100vw - 40px));
-    box-shadow: var(--shadow-elev);
-    overflow: hidden;
-  }
-  .modal-header {
-    padding: 20px 20px 0;
-  }
-  .modal-title {
-    font-family: var(--sans);
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-    margin: 0;
-  }
-  .modal-body { padding: 10px 20px 18px; }
-  .confirm-copy {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--ink-soft);
-  }
-  .modal-footer {
-    padding: 0 20px 20px;
-  }
-  .footer-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-  }
 </style>

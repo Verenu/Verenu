@@ -1,56 +1,30 @@
 <script lang="ts">
   import type { Stats } from './helpers';
 
-  export let stats: Stats;
+  /** `today` is null when no loaded row can tell, for example when history is not kept. */
+  let { stats, today }: { stats: Stats; today: { words: number; partial: boolean } | null } = $props();
+
+  const total = $derived(`${stats.total_words.toLocaleString()} words in total`);
 </script>
 
-<div class="stat-card">
-  <div class="stat-line">
-    <span class="stat-num">
-      {#if stats.total_words >= 1000}
-        {(stats.total_words / 1000).toFixed(1)}<small>k</small>
-      {:else}
-        {stats.total_words}
-      {/if}
-    </span>
-    <span class="stat-label">total words</span>
+<dl class="stat-card">
+  <div class="stat-line" title={total}>
+    <dt class="stat-label">{today ? 'words today' : 'total words'}</dt>
+    <dd class="stat-num ui-num">{(today ? today.words : stats.total_words).toLocaleString()}{today?.partial ? '+' : ''}</dd>
   </div>
-  <div class="stat-line">
-    <span class="stat-num">{Math.round(stats.avg_wpm) || '—'}</span>
-    <span class="stat-label">wpm</span>
+  <div class="stat-line" title="Your average speed, in words per minute">
+    <dt class="stat-label">wpm</dt>
+    <dd class="stat-num ui-num">{Math.round(stats.avg_wpm) || '0'}</dd>
   </div>
-  <div class="stat-line">
-    <span class="stat-num">{stats.day_streak}</span>
-    <span class="stat-label">day streak</span>
+  <div class="stat-line" title="Days in a row with at least one dictation">
+    <dt class="stat-label">day streak</dt>
+    <dd class="stat-num ui-num">{stats.day_streak}</dd>
   </div>
-</div>
+</dl>
 
 <style>
-  .stat-card { display: flex; align-items: flex-end; gap: 28px; }
-
-  .stat-line {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 5px;
-    min-width: 0;
-  }
-
-  .stat-num {
-    font-family: var(--sans);
-    font-size: 20px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    line-height: 1;
-    color: var(--ink);
-  }
-  .stat-num :global(small) {
-    font-family: inherit;
-    font-size: 13px;
-    color: var(--ink-mute);
-    margin-left: 1px;
-    font-weight: 500;
-  }
-
-  .stat-label { font-size: 11.5px; line-height: 1.2; color: var(--ink-mute); white-space: nowrap; }
+  .stat-card { display: flex; gap: 28px; margin: 0; }
+  .stat-line { display: flex; flex-direction: column-reverse; gap: 5px; min-width: 0; }
+  .stat-num { margin: 0; color: var(--ink); font-size: 20px; font-weight: 600; letter-spacing: -0.02em; line-height: 1; }
+  .stat-label { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.2; white-space: nowrap; }
 </style>

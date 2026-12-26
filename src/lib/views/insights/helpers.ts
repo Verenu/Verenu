@@ -1,5 +1,3 @@
-const WORDS_PER_BOOK = 80_000;
-
 const subCentUsd = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
@@ -48,24 +46,11 @@ export function pctDelta(current: number, previous: number): number | null {
   return ((current - previous) / previous) * 100;
 }
 
-export function bookEquivalent(words: number): number {
-  return words / WORDS_PER_BOOK;
-}
-
+/** The next round axis top. Every step halves to a round middle tick. */
 export function niceCeiling(max: number): number {
   if (!Number.isFinite(max) || max <= 0) return 1;
   const magnitude = 10 ** Math.floor(Math.log10(max));
-  const normalized = max / magnitude;
-  let step: number;
-  if (normalized <= 1 + 1e-9) {
-    step = 1;
-  } else if (normalized <= 2 + 1e-9) {
-    step = 2;
-  } else if (normalized <= 5 + 1e-9) {
-    step = 5;
-  } else {
-    step = 10;
-  }
+  const step = [1, 2, 3, 4, 5, 6, 8].find((size) => max / magnitude <= size + 1e-9) ?? 10;
   return step * magnitude;
 }
 
@@ -108,27 +93,4 @@ export function fmtHour(hour: number): string {
   const suffix = hour < 12 ? 'AM' : 'PM';
   const h = hour % 12 === 0 ? 12 : hour % 12;
   return `${h} ${suffix}`;
-}
-
-export const PACE_TICKS = 30;
-
-export function paceScale(bestWpm: number, ticks = PACE_TICKS): { max: number; bestTick: number } {
-  const max = Math.min(250, Math.max(200, Math.ceil(bestWpm / 50) * 50));
-  if (bestWpm <= 0) return { max, bestTick: -1 };
-  const tick = Math.max(0, Math.round((bestWpm / max) * ticks) - 1);
-  return { max, bestTick: tick >= ticks - 2 ? ticks - 1 : tick };
-}
-
-export const PACE_TICK_W = 2;
-
-export function paceTickOffset(
-  i: number,
-  rulerWidth: number,
-  dpr: number = (typeof window === 'undefined' ? 1 : window.devicePixelRatio) || 1,
-  ticks = PACE_TICKS
-): string {
-  const span = ticks - 1;
-  if (rulerWidth <= PACE_TICK_W) return `${(i * 100) / span}%`;
-  const raw = (i * (rulerWidth - PACE_TICK_W)) / span;
-  return `${Math.round(raw * dpr) / dpr}px`;
 }

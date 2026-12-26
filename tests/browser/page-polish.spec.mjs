@@ -54,28 +54,81 @@ test('Style marks exactly one cleanup level and one tone as selected', async ({ 
   } finally { await session.invoke('save_setting', { key: 'cleanup_intensity', value: original ?? 'medium' }); }
 });
 
-test('an empty context group keeps search and add on one row above one centered prompt', async ({ page, session }, testInfo) => {
+test('an empty context group says so beside one search and add row, which stays once it has a word', async ({ page, session }, testInfo) => {
   const context = await session.invoke('create_context', { name: 'Synthetic empty group', contextualFormattingDisabled: false });
+  let word;
   try {
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-    const search = page.locator('.library-search');
-    const add = page.getByRole('button', { name: '+ Term', exact: true });
-    const searchBox = await settledBox(search);
-    const addBox = await add.boundingBox();
-    expect(Math.abs(searchBox.y + searchBox.height / 2 - addBox.y - addBox.height / 2), 'search and add share a row').toBeLessThan(2);
-    expect(addBox.x).toBeGreaterThan(searchBox.x + searchBox.width);
     const empty = page.locator('.section-empty');
     await expect(empty.getByText('No vocabulary in this context group')).toBeVisible();
-    const prompt = await empty.getByRole('button', { name: 'Add term', exact: true }).boundingBox();
-    const column = await page.locator('.tab-panel').boundingBox();
-    expect(Math.abs(prompt.x + prompt.width / 2 - column.x - column.width / 2), 'empty prompt is centered').toBeLessThan(1);
-    // The apps strip offers its three add actions by name even though the labels are short.
-    for (const name of ['Add app', 'Add website', 'Add sub-app']) {
-      await expect(page.locator('.target-strip').getByRole('button', { name, exact: true })).toBeVisible();
-    }
+    // Everywhere always has a word to search, so the row is there and the card adds no second button.
+    await expect(page.locator('.library-search')).toHaveCount(1);
+    const addWord = page.getByRole('button', { name: 'Add word', exact: true });
+    await expect(addWord).toHaveCount(1);
+    await expect(page.locator('.context-header')).toContainText('Not used anywhere yet.');
+    await expect(page.getByRole('button', { name: 'Add app or website', exact: true })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('empty-context.png') });
-    await empty.getByRole('button', { name: 'Add term', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Add term', exact: true })).toBeVisible();
+    await addWord.click();
+    await expect(page.getByRole('dialog', { name: 'Add word', exact: true })).toBeVisible();
+
+    word = await session.invoke('create_dictionary_entry', { term: 'SyntheticRow', mistake: null, contextId: context.id });
+    await page.reload();
+    await page.locator(`[data-debug-id="context.${context.id}"]`).click();
+    const searchBox = await settledBox(page.locator('.library-search'));
+    const addBox = await addWord.boundingBox();
+    expect(Math.abs(searchBox.y + searchBox.height / 2 - addBox.y - addBox.height / 2), 'search and add share a row').toBeLessThan(2);
+    expect(addBox.x).toBeGreaterThan(searchBox.x + searchBox.width);
+  } finally {
+    if (word) await session.invoke('remove_dictionary_entry', { id: word.id });
+    await session.invoke('delete_context', { contextId: context.id });
+  }
+});
+
+test('cleanup opens in place, saves at once, and one click returns it to Everywhere', async ({ page, session }, testInfo) => {
+  const context = await session.invoke('create_context', { name: 'Synthetic override', contextualFormattingDisabled: false });
+  const cleanup = async () => (await session.invoke('get_contexts')).find((row) => row.id === context.id).cleanup_intensity ?? null;
+  try {
+    await page.reload();
+    await page.locator(`[data-debug-id="context.${context.id}"]`).click();
+    const row = page.locator('[data-part="cleanup"]');
+    await expect(row.getByRole('button', { name: 'Use Everywhere', exact: true })).toHaveCount(0);
+    await row.getByRole('button', { name: 'Cleanup: Same as Everywhere', exact: true }).press('Enter');
+    const choices = page.getByRole('group', { name: 'Cleanup', exact: true });
+    await expect(choices.locator('.style-card[aria-pressed="true"]')).toHaveCount(1);
+    await choices.getByRole('button', { name: /^Strong/ }).click();
+    await expect.poll(cleanup).toBe('high');
+    await page.screenshot({ path: testInfo.outputPath('cleanup-override.png') });
+    await row.getByRole('button', { name: 'Use Everywhere', exact: true }).press('Enter');
+    await expect.poll(cleanup).toBeNull();
+    await expect(row.getByRole('button', { name: 'Cleanup: Same as Everywhere', exact: true })).toBeFocused();
   } finally { await session.invoke('delete_context', { contextId: context.id }); }
+});
+
+test('adding an app that another group uses says so, moves it, and can be undone', async ({ page, session }) => {
+  const owner = await session.invoke('create_context', { name: 'Synthetic owner', contextualFormattingDisabled: false });
+  const taker = await session.invoke('create_context', { name: 'Synthetic taker', contextualFormattingDisabled: false });
+  const owned = async (id) => (await session.invoke('get_context_websites')).filter((row) => row.context_id === id).map((row) => row.domain);
+  try {
+    await session.invoke('assign_context_website', { contextId: owner.id, domain: 'example.com' });
+    await page.reload();
+    await page.locator(`[data-debug-id="context.${taker.id}"]`).click();
+    await page.getByRole('button', { name: 'Add app or website', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('combobox', { name: 'Search apps or type a website' }).fill('example.com');
+    const option = dialog.getByRole('option', { name: /example\.com/ });
+    await expect(option).toContainText('Synthetic owner');
+    await option.click();
+    await expect.poll(() => owned(taker.id)).toEqual(['example.com']);
+    expect(await owned(owner.id)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Moved example.com here from Synthetic owner.' })).toBeVisible();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(() => owned(owner.id)).toEqual(['example.com']);
+    expect(await owned(taker.id)).toEqual([]);
+  } finally {
+    await session.invoke('delete_context', { contextId: owner.id });
+    await session.invoke('delete_context', { contextId: taker.id });
+  }
 });

@@ -14,6 +14,7 @@
     width,
     menuMinWidth,
     openAbove = false,
+    align = 'end',
   }: {
     value: T;
     options: { value: T; label: string; description?: string }[];
@@ -25,6 +26,8 @@
     width?: number;
     menuMinWidth?: number;
     openAbove?: boolean;
+    /** The trigger edge the menu lines up with. Use 'start' for a trigger near the left side of the page. */
+    align?: 'start' | 'end';
   } = $props();
 
   let open = $state(false);
@@ -57,6 +60,7 @@
         id={menuId}
         class="ui-dropdown-menu ui-dropdown-menu--padded compact-select-menu scroll-styled scroll-thumb-elev"
         class:open-above={openAbove}
+        class:align-start={align === 'start'}
         style:min-width={menuMinWidth !== undefined ? `${menuMinWidth}px` : undefined}
         role="listbox"
         tabindex="-1"
@@ -111,6 +115,11 @@
   .compact-select-menu.open-above {
     top: auto;
     bottom: calc(100% + 4px);
+  }
+
+  .compact-select-menu.align-start {
+    right: auto;
+    left: 0;
   }
 
   .compact-select-menu :global(.ui-dropdown-option) {

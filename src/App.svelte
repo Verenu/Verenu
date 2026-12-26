@@ -7,7 +7,7 @@
   import Home from './lib/views/Home.svelte';
   import DeferredView from './lib/components/DeferredView.svelte';
   import { lazyComponent } from './lib/lazyComponent.svelte';
-  import { navigation } from './lib/navigation.svelte';
+  import { navigation, pages } from './lib/navigation.svelte';
   import { isBrowserDevSession } from './lib/devSession';
   import AgentAccessibilityDump from './lib/components/AgentAccessibilityDump.svelte';
   import AgentApproval from './lib/components/AgentApproval.svelte';
@@ -27,18 +27,23 @@
   import { startPolling } from './lib/polling';
   import { startGithubRefresh } from './lib/githubStore.svelte';
   import { startT3Refresh } from './lib/t3Store.svelte';
-  import { startLocalSttListeners } from './lib/localSttStore.svelte';
+  import { localSttStore, startLocalSttListeners } from './lib/localSttStore.svelte';
+  import { resumeSpeechUpgrade } from './lib/setup/speechUpgrade.svelte';
+  import { setupTest } from './lib/setup/tryRecorder.svelte';
   import { startLocalLlmListeners } from './lib/localLlmStore.svelte';
   import { startDownloadManagerListeners } from './lib/downloadManager.svelte';
   import { refreshTranscriptionModel } from './lib/transcriptionModelStore.svelte';
+  import { startDictationFailureTracking } from './lib/dictationHealthStore.svelte';
   import { startProviderStatusChecks } from './lib/serviceStatus';
+  import { crashFrames } from './lib/crashFrames';
   import { classifyIpcError, errorClass, fixLabelForKind, settingsSectionForKind, severityForKind, type ErrorKind } from './lib/errors';
   import { SETTINGS_SAVE_ERROR_EVENT } from './lib/settings';
   import type { SettingsSectionId } from './lib/settingsSections';
   import { scrollEdges } from './lib/scrollFade';
   import { fly } from 'svelte/transition';
   import { expoOut } from 'svelte/easing';
-  import { MOTION_MS, MOTION_PX, NAV_ORDER, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx, pageSwap } from './lib/motion';
+  import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx } from './lib/motion';
+  import { icons } from './lib/icons';
   import { applyAccentTheme, normalizeAccentColor } from './lib/accentTheme';
   import { OMARCHY_THEME_EVENT, applyOmarchyPalette, effectiveAccent, isOmarchyTheme, resolvePalette, type OmarchyTheme } from './lib/omarchyTheme';
   import { normalizeCustomTheme, normalizeSavedThemes } from './lib/customTheme';
@@ -48,6 +53,7 @@
   import ThemeEditorDock from './lib/components/settings/ThemeEditorDock.svelte';
   import { isAndroid } from './lib/platform';
   import MobileNav from './lib/components/layout/MobileNav.svelte';
+  import WindowControls from './lib/components/layout/WindowControls.svelte';
   import {
     snapshotForSize,
     trackViewport,
@@ -55,13 +61,6 @@
   } from './lib/android/viewport';
 
   type EffectiveTheme = 'light' | 'dark';
-  const pages = {
-    insights: lazyComponent(() => import('./lib/views/Insights.svelte')),
-    contexts: lazyComponent(() => import('./lib/views/Contexts.svelte')),
-    dictionary: lazyComponent(() => import('./lib/views/Dictionary.svelte')),
-    snippets: lazyComponent(() => import('./lib/views/Snippets.svelte')),
-    style: lazyComponent(() => import('./lib/views/Style.svelte')),
-  };
   const setup = lazyComponent(() => import('./lib/views/Setup.svelte'));
   const devPanel = lazyComponent(() => import('./lib/components/DevSessionPanel.svelte'));
   const cleanupModal = lazyComponent(() => import('./lib/components/settings/CleanupPromptModal.svelte'));
@@ -71,10 +70,22 @@
     (page) => page === 'home' ? null : pages[page],
   );
   import type { AppearanceMode } from './lib/settings';
-  type NativeTitleBarMetrics = { height: number; leftInset: number; rightInset: number; scaleFactor: number };
+  type NativeTitleBarMetrics = {
+    height: number;
+    leftInset: number;
+    rightInset: number;
+    scaleFactor: number;
+    canMinimize?: boolean;
+    canMaximize?: boolean;
+  };
+
+  let titleBarMetrics = $state.raw<NativeTitleBarMetrics | null>(null);
+  const showWindowControls = isLinuxDesktop && (isTauriRuntime() ||
+    (import.meta.env.DEV && localStorage.getItem('verenu-dev-window-controls') === '1'));
 
   function applyNativeTitleBarMetrics(metrics: NativeTitleBarMetrics | null) {
     if (!metrics) return;
+    titleBarMetrics = metrics;
     const root = document.documentElement;
     root.style.setProperty('--native-titlebar-height', `${metrics.height}px`);
     root.style.setProperty('--native-caption-left-inset', `${metrics.leftInset}px`);
@@ -174,41 +185,45 @@
   let toastTimer: ReturnType<typeof setTimeout>;
   let modelNotice = $state('');
   let modelNoticeTimer: ReturnType<typeof setTimeout>;
-  let pageDir = $state<1 | -1>(1);
-  let prevPage = $state<string>('home');
+  let offlineDismissed = $state(false);
   let contentEl = $state<HTMLDivElement | null>(null);
+  const noticeMotion = { y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.base), easing: expoOut };
+  const offlineIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${icons.wifiOff}</svg>`;
   let fadeTop = $state(false);
   let fadeBottom = $state(false);
 
   $effect(() => {
-    const next = pageNavigation.current;
-    pageDir = directionFromOrder(prevPage, next, NAV_ORDER);
-    prevPage = next;
+    if (appStore.isOnline) offlineDismissed = false;
   });
+
+  /** The first Tab stop. The target is focusable only while it is needed, so clicks never move focus to it. */
+  function skipToContent() {
+    const target = appStore.settingsOpen ? document.querySelector<HTMLElement>('.settings-body') : contentEl;
+    if (!target) return;
+    target.tabIndex = -1;
+    target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true });
+    target.focus({ preventScroll: true });
+  }
+
+  const PAGE_TEARDOWN_MS = 260;
+
+  /** Holds the hidden page back so taking it apart never lands in the first frames of the next one. */
+  function deferTeardown(_node: Element) {
+    return { duration: PAGE_TEARDOWN_MS };
+  }
 
   $effect(() => {
     const active = pageNavigation.current;
     if (!contentEl) return;
-    // Reset scroll without moving the leaving page: it keeps its place on screen
-    // while it fades, and the entering page starts at the top.
-    const offset = contentEl.scrollTop;
     for (const wrapper of contentEl.querySelectorAll<HTMLElement>('.page-wrapper')) {
+      // Going back before teardown revives the same wrapper, so derive its state here.
       const leaving = wrapper.dataset.page !== active;
-      // A reversed swap can leave a wrapper in the wrong state, so derive it here.
       wrapper.inert = leaving;
-      wrapper.style.pointerEvents = leaving ? 'none' : '';
+      wrapper.hidden = leaving;
       if (leaving) wrapper.setAttribute('aria-hidden', 'true');
       else wrapper.removeAttribute('aria-hidden');
-      if (!leaving) {
-        // A page navigated back to mid-outro becomes active again; drop its hold.
-        wrapper.style.position = '';
-        wrapper.style.top = '';
-      } else if (offset > 0) {
-        wrapper.style.position = 'relative';
-        wrapper.style.top = `${-offset}px`;
-      }
     }
-    if (offset > 0) contentEl.scrollTo({ top: 0, behavior: 'auto' });
+    contentEl.scrollTop = 0;
   });
 
   $effect(() => {
@@ -233,6 +248,11 @@
       });
     }
     prevSetupComplete = complete;
+  });
+
+  $effect(() => {
+    // Setup may end on a small speech model. Fetch the better one it chose.
+    if (appStore.setupComplete && appStore.isOnline && !localSttStore.state.is_downloading) void resumeSpeechUpgrade();
   });
 
   let connectivityInFlight = false;
@@ -291,6 +311,7 @@
   onMount(() => {
     const stopGithubRefresh = startGithubRefresh();
     const stopT3Refresh = startT3Refresh();
+    const stopFailureTracking = startDictationFailureTracking();
     let mounted = true;
     let cleanupFn: (() => void) | undefined;
     let stopNotificationClickListener: (() => void) | undefined;
@@ -369,16 +390,17 @@
       const message = (event as CustomEvent<unknown>).detail;
       showErrorToast(typeof message === 'string' ? message : '');
     };
-    const reportFrontendException = (cause: unknown) => {
+    const reportFrontendException = (cause: unknown, event?: ErrorEvent) => {
       if (isTauriRuntime()) {
         void invoke('analytics_frontend_exception', {
           kind: 'frontend_unhandled',
           handled: false,
           class: errorClass(cause),
+          frames: crashFrames(cause, event),
         }).catch(() => {});
       }
     };
-    const onWindowError = (event: ErrorEvent) => reportFrontendException(event.error);
+    const onWindowError = (event: ErrorEvent) => reportFrontendException(event.error, event);
     const onUnhandledRejection = (event: PromiseRejectionEvent) => reportFrontendException(event.reason);
     window.addEventListener(SETTINGS_SAVE_ERROR_EVENT, onSettingsSaveError);
     window.addEventListener('error', onWindowError);
@@ -455,7 +477,8 @@
       catch (error) { console.error('Failed to start sync listeners:', error); }
 
       const unlisten = await listen<string>('verenu:error', (ev) => {
-        showErrorToast(ev.payload ?? '');
+        // Setup shows what went wrong with its test right where it happened.
+        if (!setupTest.active) showErrorToast(ev.payload ?? '');
       });
       cleanupFn = unlisten;
     })();
@@ -614,6 +637,7 @@
     return () => {
       stopGithubRefresh();
       stopT3Refresh();
+      stopFailureTracking();
       mounted = false;
       window.removeEventListener('verenu:refresh-agent-appearance', refreshAgentAppearance);
       stopInsets();
@@ -660,12 +684,15 @@
   data-compact-nav={compactNav ? 'true' : 'false'}
   data-keyboard={keyboardOpen ? 'open' : 'closed'}
 >
+  {#if !compactNav && appStore.setupComplete !== false && !consentPrompt && !deletionPending}
+    <button type="button" class="skip-link" onclick={skipToContent}>Skip to content</button>
+  {/if}
   {#if isLinuxDesktop}
     <div class="native-drag-region" data-tauri-drag-region aria-hidden="true"></div>
   {/if}
   {#if deletionPending}
     <DeletionPendingScreen />
-  {:else if consentPrompt}
+  {:else if consentPrompt && appStore.setupComplete}
     <LegalConsentScreen mode={consentStore.state?.status === 'update_required' ? 'update' : 'first'} />
   {:else if appStore.setupComplete === false && consentStore.loaded}
     <div inert={appStore.settingsOpen} style:visibility={appStore.settingsOpen ? 'hidden' : 'visible'}>
@@ -676,7 +703,7 @@
   <div
     class="body"
     inert={appStore.setupComplete === false || consentPrompt || deletionPending}
-    style:visibility={appStore.setupComplete === false && !setup.component && !appStore.settingsOpen ? 'hidden' : null}
+    style:visibility={(appStore.setupComplete === false || (consentPrompt && appStore.setupComplete === null)) && !setup.component && !appStore.settingsOpen ? 'hidden' : null}
   >
     <div class="rail">
       <Sidebar />
@@ -695,8 +722,7 @@
         <div
           class="page-wrapper"
           data-page={pageNavigation.current}
-          in:pageSwap={{ axis: 'y', distance: pageDir * motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.panel) }}
-          out:pageSwap={{ axis: 'y', distance: -pageDir * motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.base + 40) }}
+          out:deferTeardown
         >
           {#if pageNavigation.current === 'home'}
             <Home />
@@ -724,49 +750,42 @@
     {/key}
   {/if}
 
-  {#if errorToast}
-    <div
-      class="error-toast"
-      style:bottom={!appStore.isOnline ? '66px' : '18px'}
-      transition:fly={{ y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.base), easing: expoOut }}
-    >
-      <Callout
-        severity={errorToastKind ? severityForKind(errorToastKind) : 'error'}
-        role="alert"
-        action={errorToastKind && settingsSectionForKind(errorToastKind)
-          ? { label: fixLabelForKind(errorToastKind) ?? 'Fix in Settings', onclick: () => errorToastKind === 'consent-required' ? handleConsentError('consent_required') : openSettingsSection(settingsSectionForKind(errorToastKind!)!) }
-          : undefined}
-        onDismiss={() => { errorToast = ''; errorToastKind = null; clearTimeout(toastTimer); }}
-      >{errorToast}</Callout>
+  {#if showWindowControls}
+    <div class="window-controls-layer">
+      <WindowControls minimize={titleBarMetrics?.canMinimize} maximize={titleBarMetrics?.canMaximize} />
     </div>
   {/if}
-  {#if !appStore.isOnline}
-    <div class="offline-toast" role="status" transition:fly={{ y: 6, duration: motionMs(180), easing: expoOut }}>
-      <span class="offline-dot" class:offline-dot--static={isLinuxDesktop}></span>
-      No internet connection
-    </div>
-  {/if}
-  {#if modelNotice}
-    <div class="model-notice" style:bottom={!appStore.isOnline ? '66px' : '18px'}>
-      <Callout severity="info" onDismiss={() => { modelNotice = ''; clearTimeout(modelNoticeTimer); }} dismissLabel="Dismiss model notice">{modelNotice}</Callout>
-    </div>
-  {/if}
+
+  <div class="notices" class:notices-full={appStore.setupComplete === false || consentPrompt || deletionPending}>
+    {#if modelNotice}
+      <div class="notice model-notice" transition:fly={noticeMotion}>
+        <Callout severity="info" onDismiss={() => { modelNotice = ''; clearTimeout(modelNoticeTimer); }} dismissLabel="Dismiss model notice">{modelNotice}</Callout>
+      </div>
+    {/if}
+    {#if errorToast}
+      <div class="notice error-toast" transition:fly={noticeMotion}>
+        <Callout
+          severity={errorToastKind ? severityForKind(errorToastKind) : 'error'}
+          role="alert"
+          action={errorToastKind && settingsSectionForKind(errorToastKind)
+            ? { label: fixLabelForKind(errorToastKind) ?? 'Fix in Settings', onclick: () => errorToastKind === 'consent-required' ? handleConsentError('consent_required') : openSettingsSection(settingsSectionForKind(errorToastKind!)!) }
+            : undefined}
+          onDismiss={() => { errorToast = ''; errorToastKind = null; clearTimeout(toastTimer); }}
+        >{errorToast}</Callout>
+      </div>
+    {/if}
+    {#if !appStore.isOnline && !offlineDismissed && !appStore.settingsOpen && appStore.setupComplete !== false}
+      <div class="notice offline-toast" transition:fly={noticeMotion}>
+        <Callout severity="info" iconHtml={offlineIcon} dismissLabel="Dismiss offline notice" onDismiss={() => { offlineDismissed = true; }}>No internet connection</Callout>
+      </div>
+    {/if}
+  </div>
   {#if compactNav && !keyboardOpen}
     <MobileNav />
   {/if}
 </div>
 
 <style>
-  .model-notice {
-    position: fixed;
-    right: 18px;
-    z-index: 150;
-    width: max-content;
-    max-width: min(520px, calc(100vw - 36px));
-    background: var(--bg-elev);
-    box-shadow: var(--shadow-popover);
-    border-radius: var(--r-md);
-  }
   :global(*) {
     box-sizing: border-box;
   }
@@ -813,8 +832,8 @@
 
   .app.app-linux {
     --page-pad-y: clamp(20px, 2vw, 24px);
-    --native-chrome-inline-clearance: max(0px, calc(var(--native-caption-right-inset, 54px) - var(--page-pad-x) + 8px));
-    --native-chrome-below-clearance: max(0px, calc(var(--native-titlebar-height, 32px) - var(--page-pad-y) + 8px));
+    --native-chrome-inline-clearance: max(0px, calc(var(--native-caption-right-inset, 44px) - var(--page-pad-x) + 8px));
+    --native-chrome-below-clearance: max(0px, calc(var(--native-titlebar-height, 36px) - var(--page-pad-y) + 8px));
   }
 
   :global(.app.app-linux .native-chrome-corner--inline) {
@@ -830,8 +849,17 @@
     z-index: 59;
     top: 0;
     left: var(--sidebar-w);
-    right: var(--native-caption-right-inset, 126px);
-    height: var(--native-titlebar-height, 32px);
+    right: var(--native-caption-right-inset, 44px);
+    /* No taller than the page's top margin, so it never covers a control in the page head. */
+    height: min(var(--native-titlebar-height, 36px), var(--page-pad-y));
+  }
+
+  /* Above Settings, setup and consent, so the window can always be closed. */
+  .window-controls-layer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 130;
   }
 
   .body {
@@ -950,25 +978,18 @@
     font-size: 12px;
   }
 
+  /* Settings covers the page. Hide it at once and let it settle back when Settings closes. */
   .content {
     transition:
-      opacity var(--content-swap-ms) cubic-bezier(0.33, 1, 0.68, 1),
-      transform var(--content-swap-ms) cubic-bezier(0.33, 1, 0.68, 1);
-    --content-swap-ms: 320ms;
-    --content-swap-y: 26px;
+      opacity var(--ui-duration-base) var(--ui-ease-out),
+      transform var(--ui-duration-base) var(--ui-ease-out);
   }
 
   .content.content-behind {
     opacity: 0;
-    transform: translate3d(0, calc(var(--content-swap-y) * -1), 0);
-    pointer-events: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .content {
-      --content-swap-ms: 190ms;
-      --content-swap-y: 10px;
-    }
+    transform: translate3d(0, 6px, 0);
+    visibility: hidden;
+    transition: none;
   }
 
   .page-wrapper {
@@ -978,60 +999,66 @@
     min-width: 0;
     min-height: calc(100% + 1px);
     padding-right: 14px;
+    animation: page-settle var(--ui-duration-base) var(--ui-ease-out);
   }
 
-  .error-toast {
+  .skip-link {
     position: absolute;
-    bottom: 18px;
-    left: 50%;
-    transform: translateX(-50%);
-    background: var(--bg-elev);
-    box-shadow: var(--shadow-popover);
-    border-radius: var(--r-md);
-    z-index: 80;
-    width: max-content;
-    max-width: min(560px, calc(100% - 36px));
-    transition: bottom 0.15s ease;
-  }
-
-  .offline-toast {
-    position: absolute;
-    bottom: 18px;
-    left: 0;
-    right: 0;
-    margin-inline: auto;
-    width: fit-content;
-    background: var(--danger-bg);
-    border: 1px solid var(--danger-line);
+    z-index: 135;
+    top: 10px;
+    left: 10px;
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--line-strong);
     border-radius: var(--r-sm);
-    padding: 9px 14px;
+    background: var(--paper);
+    color: var(--ink);
+    font: 500 13px/30px var(--sans);
+  }
+  .skip-link:not(:focus) { opacity: 0; pointer-events: none; }
+  .content:focus { outline: 0; }
+
+  /* The leaving page is gone from the first frame. */
+  /* !important: the phone layout sets a display of its own, and two pages must never show at once. */
+  .page-wrapper:global(:is([hidden], [inert])) { display: none !important; }
+
+  @keyframes page-settle {
+    from { opacity: 0.001; transform: translate3d(0, 5px, 0); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .content { transition-property: opacity; }
+    .content.content-behind { transform: none; }
+    @keyframes page-settle { from { opacity: 0.001; } }
+  }
+
+  /* One place for everything the app says on its own: bottom center of the page. */
+  .notices {
+    position: absolute;
+    z-index: 140;
+    bottom: calc(var(--mobile-nav-h) + 16px);
+    left: var(--sidebar-w);
+    right: 0;
     display: flex;
+    flex-direction: column;
     align-items: center;
     gap: 8px;
-    font-size: 12.5px;
-    color: var(--danger);
+    padding: 0 16px;
+    pointer-events: none;
+  }
+  .notices.notices-full { left: 0; }
+  .app[data-keyboard='open'] .notices { bottom: 12px; }
+
+  .notice {
+    width: max-content;
+    max-width: min(560px, 100%);
+    background: var(--bg-elev);
+    border-radius: var(--r-md);
     box-shadow: var(--shadow-popover);
-    z-index: 20;
-    max-width: 480px;
+    pointer-events: auto;
   }
-
-  .offline-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: currentColor;
-    flex-shrink: 0;
-    animation: dot-pulse 2s ease-in-out infinite;
-  }
-
-  .offline-dot--static {
-    animation: none;
-  }
-
-  @keyframes dot-pulse {
-    0%, 100% { opacity: 1; }
-    50%       { opacity: 0.35; }
-  }
+  .notice :global(.callout-main) { flex-basis: auto; }
+  .notice :global(.callout:not(:has(.callout-action))) { flex-wrap: nowrap; }
 
   @media (max-width: 720px) {
     .app { --sidebar-w: 58px; }

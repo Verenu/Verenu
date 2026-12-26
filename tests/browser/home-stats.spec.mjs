@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { test, expect } from './fixtures.mjs';
+import { test, expect, countWords } from './fixtures.mjs';
 
 test('history renders while its independent stats request is still pending', async ({ page, session }) => {
   const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
@@ -15,10 +15,8 @@ test('history renders while its independent stats request is still pending', asy
     db.exec('PRAGMA busy_timeout=5000');
     const text = 'Synthetic history loads before statistics';
     row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,1,1000,?) RETURNING id').get(text, text, 'fixture');
+    countWords(db, 1);
     const expectedStats = await session.invoke('get_stats');
-    const expectedWords = expectedStats.total_words >= 1000
-      ? `${(expectedStats.total_words / 1000).toFixed(1)}k`
-      : String(expectedStats.total_words);
     await page.route('**/__verenu_dev/invoke', async route => {
       if (route.request().postDataJSON()?.command !== 'get_stats') return route.continue();
       const response = await route.fetch();
@@ -30,14 +28,18 @@ test('history renders while its independent stats request is still pending', asy
     await requested;
     await expect(page.getByText(text, { exact: true })).toBeVisible();
     releaseStats();
-    await expect(page.locator('.stat-card .stat-num').first()).toHaveText(expectedWords);
+    // The first figure is today's words, the total is one hover away.
+    await expect(page.locator('.stat-line').first()).toHaveAttribute('title', `${expectedStats.total_words.toLocaleString('en-US')} words in total`);
   } finally {
     releaseStats();
     try {
       await page.unroute('**/__verenu_dev/invoke');
     } finally {
       try {
-        if (row) db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+        if (row) {
+          db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+          countWords(db, -1);
+        }
       } finally {
         db.close();
       }
@@ -45,7 +47,7 @@ test('history renders while its independent stats request is still pending', asy
   }
 });
 
-test('Home stats sit in the page header on desktop and stay hidden on phone widths', async ({ page }, testInfo) => {
+test('Home stats sit in the page header on desktop and follow the title on phone widths', async ({ page }, testInfo) => {
   const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
   const manifest = JSON.parse(await fs.readFile(path.join(directory, 'session.json'), 'utf8'));
   expect(manifest.syntheticSeed, 'Use disposable public fixture data').toBe(true);
@@ -58,6 +60,7 @@ test('Home stats sit in the page header on desktop and stay hidden on phone widt
       const text = `Synthetic scrolling history ${i}. This public sample checks the Home layout.`;
       ids.push(insert.get(text, text, 'fixture-model', 'Synthetic app').id);
     }
+    countWords(db, 600);
     await page.reload();
     await expect(page.locator('.day-row').first()).toBeVisible();
     const stats = page.locator('.stat-stack');
@@ -82,51 +85,53 @@ test('Home stats sit in the page header on desktop and stay hidden on phone widt
       await expectInHeader();
       await page.screenshot({ path: testInfo.outputPath('home-narrow.png') });
     } else {
-      await expect(stats).toBeHidden();
+      await expect(stats).toBeVisible();
+      const title = await page.locator('h1.page-h').boundingBox();
+      const bounds = await stats.boundingBox();
+      const firstRow = await page.locator('.day-row').first().boundingBox();
+      expect(bounds.y).toBeGreaterThan(title.y + title.height);
+      expect(bounds.y + bounds.height).toBeLessThan(firstRow.y);
       await page.screenshot({ path: testInfo.outputPath('home-phone.png') });
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally {
     const remove = db.prepare('DELETE FROM transcriptions WHERE id=?');
     for (const id of ids) remove.run(id);
+    if (ids.length === 60) countWords(db, -600);
     db.close();
   }
 });
 
-test('Home hero is a slim reminder once someone has dictated and a full card until then', async ({ page, readySpeech }) => {
+test('Home teaches the shortcut until the first dictation, then keeps it to one line', async ({ page, readySpeech }) => {
   const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
   const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000');
-  const hero = page.locator('.hero-photo');
+  const lesson = page.locator('.first-dictation');
+  const hint = page.locator('.home-head .hint');
   let row;
   try {
     await expect(page.locator('.empty-state')).toContainText('No dictations yet');
-    await expect(hero.locator('.hero-photo-sub')).toContainText('Verenu works in any app');
-    await expect(hero).not.toHaveClass(/compact/);
-    const full = (await hero.boundingBox()).height;
+    await expect(lesson).toContainText('to dictate');
+    await expect(hint).toHaveCount(0);
 
     const text = 'Synthetic returning user sample';
     row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,4,1000,?) RETURNING id').get(text, text, 'fixture');
     await page.reload();
     await expect(page.getByText(text, { exact: true })).toBeVisible();
-    await expect(hero).toHaveClass(/compact/);
-    await expect(hero.locator('.hero-photo-title')).toContainText('to dictate');
-    await expect(hero.locator('.hero-photo-sub')).toHaveCount(0);
-    const slim = (await hero.boundingBox()).height;
-    expect(slim).toBeLessThan(full);
-    expect(slim).toBeLessThan(60);
+    await expect(hint).toContainText('to dictate');
+    await expect(lesson).toHaveCount(0);
 
-    // The slim state is remembered, so the next load starts slim instead of collapsing after history arrives.
+    // Remembered, so the next load never flashes the lesson before history arrives.
     await page.reload();
-    await expect(hero).toBeVisible();
-    await expect(hero).toHaveClass(/compact/);
+    await expect(hint).toBeVisible();
+    await expect(lesson).toHaveCount(0);
   } finally {
     if (row) db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
     db.close();
   }
 });
 
-test('Home hero keeps the full setup card while dictation setup is incomplete', async ({ page, incompleteSpeech }) => {
+test('Home shows one next step while dictation setup is incomplete', async ({ page, incompleteSpeech }) => {
   const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
   const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000');
@@ -136,10 +141,9 @@ test('Home hero keeps the full setup card while dictation setup is incomplete', 
     row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,4,1000,?) RETURNING id').get(text, text, 'fixture');
     await page.reload();
     await expect(page.getByText(text, { exact: true })).toBeVisible();
-    const hero = page.locator('.hero-photo');
-    await expect(hero.locator('.hero-photo-title')).toHaveText('Finish dictation setup');
-    await expect(hero.locator('.hero-photo-sub')).toBeVisible();
-    await expect(hero).not.toHaveClass(/compact/);
+    await expect(page.locator('.readiness-notice')).toHaveCount(1);
+    await expect(page.locator('.readiness-notice')).toContainText('Finish dictation setup');
+    await expect(page.locator('.first-dictation, .home-head .hint')).toHaveCount(0);
   } finally {
     if (row) db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
     db.close();

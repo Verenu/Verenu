@@ -34,8 +34,8 @@ describe('actionable errors', () => {
     ['No speech detected', 'no-speech', 'unmuted'],
     ['Audio too quiet - check your mic', 'too-quiet', 'unmuted'],
     ['Nothing transcribed - please try speaking more clearly', 'nothing-transcribed', 'selected language'],
-    ['No API key saved for groq', 'missing-key', 'Settings > Providers'],
-    ['No configured transcription backend is available', 'no-backend', 'Settings > Models'],
+    ['No API key saved for groq', 'missing-key', 'Settings > Models & providers'],
+    ['No configured transcription backend is available', 'no-backend', 'Settings > Models & providers'],
     ['Download the selected local cleanup model.', 'local-model-missing', 'Download'],
     ['download checksum mismatch', 'model-download', 'integrity check'],
     ['Downloaded model failed checksum verification', 'model-download', 'integrity check'],
@@ -55,6 +55,7 @@ describe('actionable errors', () => {
     ['AssemblyAI transcription timed out waiting for a result', 'timeout', 'try again'],
     ['Gemini returned no candidates', 'provider-response', 'another model'],
     ['Could not write Wayland clipboard: unavailable', 'clipboard', 'clipboard'],
+    ["Failed to execute 'writeText' on 'Clipboard': Write permission denied.", 'clipboard', 'clipboard'],
     ['Failed to write backup file: Permission denied', 'file-permission', 'permissions'],
   ])('explains %s', (raw, kind, guidance) => {
     const result = classifyIpcError(raw);
@@ -77,7 +78,7 @@ describe('actionable errors', () => {
   it('does not display malformed authentication metadata', () => {
     const result = classifyIpcError('AUTH_401|provider=Groq|category=invalid_or_revoked_key|request_id=private-id');
     expect(result.kind).toBe('auth-401');
-    expect(result.message).toContain('Settings > Providers');
+    expect(result.message).toContain('Settings > Models & providers');
     expect(result.message).not.toMatch(/AUTH_401|request_id|private-id/);
   });
 

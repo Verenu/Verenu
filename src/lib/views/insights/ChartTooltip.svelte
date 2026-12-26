@@ -12,43 +12,47 @@
     : x);
 </script>
 
-<div class="chart-tooltip" class:visible class:bounded={boundsWidth > 0} bind:offsetWidth={width} style:left="{left}px" style:top="{y}px" style:max-width={boundsWidth > 0 ? `${boundsWidth}px` : undefined} aria-hidden="true">
+<!-- One element that moves, so hovering across a chart never adds or removes nodes. -->
+<div
+  class="chart-tooltip"
+  class:visible
+  bind:offsetWidth={width}
+  style:transform="translate(calc({left}px - 50%), calc({Math.max(0, y)}px - 100% - 8px))"
+  style:max-width={boundsWidth > 0 ? `${boundsWidth}px` : undefined}
+  aria-hidden="true"
+>
   {@render children?.()}
 </div>
 
 <style>
   .chart-tooltip {
     position: absolute;
-    transform: translate(-50%, calc(-100% - 9px)) scale(0.94);
-    background: var(--bg-elev);
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    width: max-content;
+    padding: 6px 10px 7px;
     border: 1px solid var(--line-strong);
-    border-radius: 6px;
+    border-radius: var(--r-sm);
+    background: var(--bg-elev);
     box-shadow: var(--shadow-popover);
-    padding: 5px 9px;
-    font-size: 11px;
-    line-height: 1.35;
-    color: var(--ink);
-    white-space: nowrap;
+    color: var(--ink-mute);
+    font-size: var(--fs-caption);
+    line-height: 1.4;
     pointer-events: none;
     opacity: 0;
     z-index: 5;
-    transition: opacity 80ms var(--ui-ease-out), transform 80ms var(--ui-ease-out);
+    transition: opacity 80ms var(--ui-ease-out);
   }
 
-  .chart-tooltip.visible {
-    opacity: 1;
-    transform: translate(-50%, calc(-100% - 9px)) scale(1);
-  }
-
-  .chart-tooltip.bounded { box-sizing: border-box; white-space: normal; width: max-content; }
+  .chart-tooltip.visible { opacity: 1; }
 
   .chart-tooltip :global(strong) {
-    color: var(--ink);
-    font-weight: 500;
-  }
-
-  .chart-tooltip :global(.tooltip-dim) {
-    color: var(--ink-mute);
+    display: block;
+    color: var(--ink-strong);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
 
   @media (prefers-reduced-motion: reduce) {
