@@ -1,9 +1,18 @@
+import { SvelteSet } from 'svelte/reactivity';
 import { invoke, listen } from '../tauri';
 import { isAndroid, isMac } from '../platform';
 import { classifyIpcError, formatIpcError, type ErrorKind } from '../errors';
 import { hotkeyWatchCodes, matchesHotkey } from '../hotkey.svelte';
 
+/** Shorter than this is a tap, not a sentence. */
+const TAP_MS = 450;
+/** Quieter than this for a whole recording means the microphone picked up nothing. */
+const SILENCE = 0.03;
+
 export type TryPhase = 'idle' | 'listening' | 'working' | 'done' | 'failed';
+
+/** True while a test is running or its error is on screen, so the app does not repeat the same error in a toast. */
+export const setupTest = { active: false };
 
 /** How long to wait for text after the keys are released before saying it is taking long. */
 const SLOW_MS = 12_000;
@@ -22,8 +31,19 @@ export class TryRecorder {
   /** Microphone level while listening, 0 to 1. */
   level = $state(0);
   slow = $state(false);
+  /** The shortcut's keys that are down right now, to light them up on screen. */
+  readonly held = new SvelteSet<string>();
+  /** The last try ended before anything could be said. */
+  tooQuick = $state(false);
+  /** This recording is only a rehearsal: no speech model is ready, so its audio is thrown away. */
+  practicing = $state(false);
+  /** Rehearsals that lasted long enough to say something, and whether the last one was silent. */
+  practiced = $state(0);
+  silent = $state(false);
 
-  private pressed = new Set<string>();
+  private startedAt = 0;
+  private peak = 0;
+  private levels = 0;
   private recording = false;
   private starting = false;
   private stopWhenStarted = false;
@@ -31,12 +51,15 @@ export class TryRecorder {
   private slowTimer: ReturnType<typeof setTimeout> | undefined;
   private stops: Array<() => void> = [];
 
-  /** `ready` says whether a recording made now can become text. */
-  constructor(private ready: () => boolean, private onText: (text: string) => void) {
+  /**
+   * `ready` says whether a recording made now can become text. `practice` allows a rehearsal
+   * while that is still false, which never asks for a transcription.
+   */
+  constructor(private ready: () => boolean, private onText: (text: string) => void, private practice: () => boolean = () => false) {
     $effect(() => {
       const keydown = (event: KeyboardEvent) => this.keydown(event);
       const keyup = (event: KeyboardEvent) => this.keyup(event);
-      const blur = () => { this.pressed.clear(); void this.stop(); };
+      const blur = () => { this.held.clear(); void this.stop(); };
       window.addEventListener('keydown', keydown, { capture: true });
       window.addEventListener('keyup', keyup, { capture: true });
       window.addEventListener('blur', blur);
@@ -45,11 +68,12 @@ export class TryRecorder {
       // The pill reports the same states when the shortcut was caught outside this window.
       this.on<string>('pill-state', (state) => this.pillState(state));
       this.on<{ state?: string }>('pill-snapshot', (snapshot) => this.pillState(snapshot?.state ?? ''));
-      this.on<number>('audio-level', (level) => { this.level = this.phase === 'listening' ? Math.min(1, Math.max(0, level ?? 0)) : 0; });
+      this.on<number>('audio-level', (level) => this.heard(level));
       return () => {
         this.destroyed = true;
+        setupTest.active = false;
         clearTimeout(this.slowTimer);
-        if (this.recording || this.starting) void invoke('stop_setup_try_recording').catch(() => {});
+        if (this.recording || this.starting) void invoke(this.practicing ? 'discard_setup_try_recording' : 'stop_setup_try_recording').catch(() => {});
         for (const stop of this.stops) stop();
         window.removeEventListener('keydown', keydown, { capture: true });
         window.removeEventListener('keyup', keyup, { capture: true });
@@ -64,8 +88,15 @@ export class TryRecorder {
       .catch(() => {});
   }
 
+  private heard(level: number) {
+    this.level = this.phase === 'listening' ? Math.min(1, Math.max(0, level ?? 0)) : 0;
+    this.levels++;
+    this.peak = Math.max(this.peak, this.level);
+  }
+
   private setPhase(phase: TryPhase) {
     this.phase = phase;
+    setupTest.active = phase !== 'idle' && phase !== 'done';
     this.slow = false;
     clearTimeout(this.slowTimer);
     if (phase !== 'listening') this.level = 0;
@@ -74,11 +105,12 @@ export class TryRecorder {
 
   private pillState(state: string) {
     if (state === 'recording' || state === 'handsfree') {
-      if (this.phase !== 'listening') { this.error = null; this.setPhase('listening'); }
+      if (this.phase !== 'listening') { this.error = null; this.tooQuick = false; this.setPhase('listening'); }
     } else if ((state === 'processing' || state === 'loading_local_model') && this.phase !== 'working') {
       this.setPhase('working');
     } else if ((state === 'idle' || state === '') && this.phase === 'listening' && !this.recording && !this.starting) {
       // A tap too short to hold any speech ends without text or an error.
+      this.tooQuick = true;
       this.setPhase('idle');
     }
   }
@@ -96,28 +128,29 @@ export class TryRecorder {
 
   private fail(error: unknown) {
     this.recording = false;
+    this.practicing = false;
     this.error = { kind: classifyIpcError(error).kind, message: formatIpcError(error, 'Could not complete this recording') };
     this.setPhase('failed');
   }
 
-  /** True when the keys should start a test: the engine works and nobody is typing in a field that needs them. */
+  /** On macOS the native hook handles the shortcut, except for a rehearsal it knows nothing about. */
   private listens() {
-    return !isMac && !isAndroid && this.ready();
+    return !isMac && !isAndroid && (this.ready() || this.practice());
   }
 
   private keydown(event: KeyboardEvent) {
     if (!this.listens() || !hotkeyWatchCodes().has(event.code)) return;
-    this.pressed.add(event.code);
-    if (!matchesHotkey(this.pressed)) return;
+    this.held.add(event.code);
+    if (!matchesHotkey(this.held)) return;
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat) void this.start();
   }
 
   private keyup(event: KeyboardEvent) {
-    if (!this.pressed.has(event.code)) return;
-    const chord = matchesHotkey(this.pressed);
-    this.pressed.delete(event.code);
+    if (!this.held.has(event.code)) return;
+    const chord = matchesHotkey(this.held);
+    this.held.delete(event.code);
     if (!chord) return;
     event.preventDefault();
     event.stopPropagation();
@@ -125,7 +158,14 @@ export class TryRecorder {
   }
 
   async start() {
-    if (!this.ready() || this.recording || this.starting || this.destroyed) return;
+    const practicing = !this.ready();
+    if ((practicing && !this.practice()) || this.recording || this.starting || this.destroyed) return;
+    this.practicing = practicing;
+    this.tooQuick = false;
+    this.silent = false;
+    this.startedAt = performance.now();
+    this.peak = 0;
+    this.levels = 0;
     this.starting = true;
     this.stopWhenStarted = false;
     this.error = null;
@@ -133,7 +173,7 @@ export class TryRecorder {
     try {
       await invoke('start_setup_try_recording');
       if (this.destroyed) {
-        void invoke('stop_setup_try_recording').catch(() => {});
+        void invoke(practicing ? 'discard_setup_try_recording' : 'stop_setup_try_recording').catch(() => {});
         return;
       }
       this.recording = true;
@@ -151,6 +191,24 @@ export class TryRecorder {
     if (this.starting) { this.stopWhenStarted = true; return; }
     if (!this.recording) return;
     this.recording = false;
+    const quick = performance.now() - this.startedAt < TAP_MS;
+    // A model that became ready during a rehearsal turns it into the real thing.
+    if (this.practicing && (quick || !this.ready())) {
+      this.tooQuick = quick;
+      this.silent = !quick && this.levels > 5 && this.peak < SILENCE;
+      if (!quick && !this.silent) this.practiced++;
+      this.practicing = false;
+      this.setPhase('idle');
+      await invoke('discard_setup_try_recording').catch(() => {});
+      return;
+    }
+    this.practicing = false;
+    if (quick) {
+      this.tooQuick = true;
+      this.setPhase('idle');
+      await invoke('discard_setup_try_recording').catch(() => {});
+      return;
+    }
     this.setPhase('working');
     try {
       await invoke('stop_setup_try_recording');
@@ -165,9 +223,10 @@ export class TryRecorder {
   }
 
   reset() {
-    this.pressed.clear();
+    this.held.clear();
     this.error = null;
     this.text = '';
+    this.tooQuick = false;
     this.setPhase('idle');
   }
 }

@@ -1,7 +1,7 @@
 import type { ProviderId } from '../settings';
 
 /** The screens of setup in order. Their position is what `setup_progress.step` stores. */
-export const SCENES = ['welcome', 'engine', 'key', 'permissions', 'try', 'done'] as const;
+export const SCENES = ['welcome', 'engine', 'key', 'microphone', 'try', 'typing', 'done'] as const;
 export type Scene = (typeof SCENES)[number];
 
 export interface SetupProgress {
@@ -23,19 +23,12 @@ export function parseSetupProgress(raw: unknown, providers: readonly string[]): 
  */
 export function resumeScene(
   savedStep: number,
-  { hasPermissionScene, engineReady, downloading }: { hasPermissionScene: boolean; engineReady: boolean; downloading: boolean },
+  { asksPermission, engineReady, downloading }: { asksPermission: boolean; engineReady: boolean; downloading: boolean },
 ): Scene {
   const saved = SCENES[Math.min(Math.max(savedStep, 0), SCENES.length - 1)];
   if (saved === 'welcome' || saved === 'engine') return saved;
   if (!engineReady && !downloading) return saved === 'key' ? 'key' : 'engine';
-  if (saved === 'permissions' || saved === 'key') return hasPermissionScene ? 'permissions' : 'try';
-  return saved === 'done' && !engineReady ? 'try' : saved;
-}
-
-export function resumeStep(
-  saved: number,
-  { apiKeyStep, doneStep, keyReady }: { apiKeyStep: number; doneStep: number; keyReady: boolean },
-): number {
-  const bounded = Math.min(Math.max(saved, 0), doneStep);
-  return !keyReady && bounded > apiKeyStep ? apiKeyStep : bounded;
+  if (saved === 'microphone' || saved === 'key') return asksPermission ? 'microphone' : 'try';
+  if (saved === 'try' || !engineReady) return 'try';
+  return saved === 'typing' && !asksPermission ? 'done' : saved;
 }

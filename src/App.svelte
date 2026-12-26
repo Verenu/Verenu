@@ -28,7 +28,9 @@
   import { startPolling } from './lib/polling';
   import { startGithubRefresh } from './lib/githubStore.svelte';
   import { startT3Refresh } from './lib/t3Store.svelte';
-  import { startLocalSttListeners } from './lib/localSttStore.svelte';
+  import { localSttStore, startLocalSttListeners } from './lib/localSttStore.svelte';
+  import { resumeSpeechUpgrade } from './lib/setup/speechUpgrade.svelte';
+  import { setupTest } from './lib/setup/tryRecorder.svelte';
   import { startLocalLlmListeners } from './lib/localLlmStore.svelte';
   import { startDownloadManagerListeners } from './lib/downloadManager.svelte';
   import { refreshTranscriptionModel } from './lib/transcriptionModelStore.svelte';
@@ -235,6 +237,11 @@
       });
     }
     prevSetupComplete = complete;
+  });
+
+  $effect(() => {
+    // Setup may end on a small speech model. Fetch the better one it chose.
+    if (appStore.setupComplete && appStore.isOnline && !localSttStore.state.is_downloading) void resumeSpeechUpgrade();
   });
 
   let connectivityInFlight = false;
@@ -458,7 +465,8 @@
       catch (error) { console.error('Failed to start sync listeners:', error); }
 
       const unlisten = await listen<string>('verenu:error', (ev) => {
-        showErrorToast(ev.payload ?? '');
+        // Setup shows what went wrong with its test right where it happened.
+        if (!setupTest.active) showErrorToast(ev.payload ?? '');
       });
       cleanupFn = unlisten;
     })();
@@ -668,7 +676,7 @@
   {/if}
   {#if deletionPending}
     <DeletionPendingScreen />
-  {:else if consentPrompt}
+  {:else if consentPrompt && appStore.setupComplete}
     <LegalConsentScreen mode={consentStore.state?.status === 'update_required' ? 'update' : 'first'} />
   {:else if appStore.setupComplete === false && consentStore.loaded}
     <div inert={appStore.settingsOpen} style:visibility={appStore.settingsOpen ? 'hidden' : 'visible'}>
@@ -679,7 +687,7 @@
   <div
     class="body"
     inert={appStore.setupComplete === false || consentPrompt || deletionPending}
-    style:visibility={appStore.setupComplete === false && !setup.component && !appStore.settingsOpen ? 'hidden' : null}
+    style:visibility={(appStore.setupComplete === false || (consentPrompt && appStore.setupComplete === null)) && !setup.component && !appStore.settingsOpen ? 'hidden' : null}
   >
     <div class="rail">
       <Sidebar />
@@ -744,7 +752,7 @@
       >{errorToast}</Callout>
     </div>
   {/if}
-  {#if !appStore.isOnline}
+  {#if !appStore.isOnline && appStore.setupComplete !== false}
     <div class="offline-toast" role="status" transition:fly={{ y: 6, duration: motionMs(180), easing: expoOut }}>
       <span class="offline-dot" class:offline-dot--static={isLinuxDesktop}></span>
       No internet connection

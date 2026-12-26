@@ -50,12 +50,12 @@ export async function refreshLocalState() {
   }
 }
 
-/** Setup passes `askToNotify: false` so its first download does not raise a system permission prompt nobody asked for. */
-export async function downloadLocalModel(modelIdValue: string, { askToNotify = true } = {}): Promise<boolean> {
+/** `quiet` is for downloads the app starts and shows itself, as setup does: no notification prompt, no error toast. */
+export async function downloadLocalModel(modelIdValue: string, { quiet = false } = {}): Promise<boolean> {
   try {
     cancelledDownloads.delete(modelIdValue);
     setDownloadError(modelIdValue, undefined);
-    if (askToNotify) ensureNotificationPermission().catch(() => {});
+    if (!quiet) ensureNotificationPermission().catch(() => {});
     await invoke('download_local_stt_model', { modelId: modelIdValue });
     await refreshLocalModels();
     await refreshLocalState();
@@ -64,7 +64,7 @@ export async function downloadLocalModel(modelIdValue: string, { askToNotify = t
     console.error('download local model failed', err);
     const message = formatIpcError(err, 'Could not start the transcription model download');
     setDownloadError(modelIdValue, message);
-    emit('verenu:error', message);
+    if (!quiet) emit('verenu:error', message);
     return false;
   }
 }

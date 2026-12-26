@@ -18,13 +18,13 @@ describe('parseSetupProgress', () => {
 });
 
 describe('resumeScene', () => {
-  const nothing = { hasPermissionScene: false, engineReady: false, downloading: false };
+  const nothing = { asksPermission: false, engineReady: false, downloading: false };
 
   it('resumes where the user left off', () => {
     expect(resumeScene(0, nothing)).toBe('welcome');
     expect(resumeScene(1, nothing)).toBe('engine');
     expect(resumeScene(4, { ...nothing, engineReady: true })).toBe('try');
-    expect(resumeScene(5, { ...nothing, engineReady: true })).toBe('done');
+    expect(resumeScene(6, { ...nothing, engineReady: true })).toBe('done');
   });
 
   it('never lands on the test without a key or a model on the way', () => {
@@ -34,13 +34,18 @@ describe('resumeScene', () => {
   });
 
   it('waits for a download at the test, not at the end', () => {
-    expect(resumeScene(5, { ...nothing, downloading: true })).toBe('try');
+    expect(resumeScene(6, { ...nothing, downloading: true })).toBe('try');
   });
 
   it('moves past the key once there is one, by way of permissions where they exist', () => {
     expect(resumeScene(2, { ...nothing, engineReady: true })).toBe('try');
-    expect(resumeScene(2, { ...nothing, engineReady: true, hasPermissionScene: true })).toBe('permissions');
+    expect(resumeScene(2, { ...nothing, engineReady: true, asksPermission: true })).toBe('microphone');
     expect(resumeScene(3, { ...nothing, engineReady: true })).toBe('try');
+  });
+
+  it('asks for the typing permission only where there is one', () => {
+    expect(resumeScene(5, { ...nothing, engineReady: true, asksPermission: true })).toBe('typing');
+    expect(resumeScene(5, { ...nothing, engineReady: true })).toBe('done');
   });
 
   it('accepts steps saved by the longer setup it replaced', () => {

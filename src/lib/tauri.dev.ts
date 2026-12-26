@@ -1726,6 +1726,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'start_input_recording':
     case 'start_setup_try_recording':
     case 'stop_setup_try_recording':
+    case 'discard_setup_try_recording':
     case 'retry_transcription':
     case 'resume_cancelled_capture':
     case 'dismiss_cancelled_capture':

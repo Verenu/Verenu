@@ -1,3 +1,4 @@
+import { invoke } from '../tauri';
 import { downloadLocalModel, localSttStore, refreshLocalModels, refreshLocalState } from '../localSttStore.svelte';
 
 /**
@@ -29,10 +30,13 @@ export async function resumeSpeechUpgrade(): Promise<void> {
   await Promise.all([refreshLocalModels(), refreshLocalState()]);
   const model = localSttStore.models.find((candidate) => candidate.id === id);
   if (!model || model.is_downloaded) return cancelSpeechUpgrade();
+  // Someone who has since picked another speech model does not need this one.
+  const chosen = await invoke<string | null>('get_setting', { key: 'transcription_default_model' }).catch(() => null);
+  if (chosen !== `local/${id}`) return cancelSpeechUpgrade();
   if (localSttStore.state.is_downloading) {
     // The starter is still arriving. Try again when it is done.
     attempted = localSttStore.state.downloading_model_id === id;
     return;
   }
-  await downloadLocalModel(id, { askToNotify: false });
+  await downloadLocalModel(id, { quiet: true });
 }

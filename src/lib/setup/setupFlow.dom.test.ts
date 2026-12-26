@@ -86,6 +86,9 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+/** Holding on longer than a tap. */
+const sentence = () => new Promise((done) => setTimeout(done, 480));
+
 describe('on-device speech', () => {
   it('downloads nothing until it is chosen', async () => {
     const { downloads } = backend();
@@ -223,6 +226,28 @@ describe('finishing', () => {
   });
 });
 
+describe('after a restart', () => {
+  it('still knows which model to fetch once the starter works', async () => {
+    const { downloads } = backend();
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.go('try');
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    downloads[0].finish();
+    await waitFor(() => expect(flow.canDictate).toBe(true));
+    expect(localStorage.getItem('verenu-speech-upgrade')).toBe('parakeet-v3');
+  });
+
+  it('does not ask for the same test twice', async () => {
+    const { settings } = backend({ keys: { groq: true } });
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('try');
+    flow.firstWords = 'Hello there.';
+    await waitFor(() => expect(settings.setup_progress).toEqual({ step: 6, provider: 'groq' }));
+  });
+});
+
 describe('test dictation', () => {
   async function ready() {
     backend({ keys: { groq: true } });
@@ -240,11 +265,41 @@ describe('test dictation', () => {
     expect(calls('start_setup_try_recording')).toHaveLength(0);
   });
 
+  it('allows practice while the model downloads, and throws that audio away', async () => {
+    const { downloads } = backend();
+    const { flow, recorder } = await start();
+    flow.chooseDevice();
+    flow.go('try');
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    await recorder.start();
+    expect(recorder.practicing).toBe(true);
+    await sentence();
+    await recorder.stop();
+    expect(recorder.practiced).toBe(1);
+    expect(calls('discard_setup_try_recording')).toHaveLength(1);
+    expect(calls('stop_setup_try_recording')).toHaveLength(0);
+  });
+
+  it('writes what was said when the model arrives during practice', async () => {
+    const { downloads } = backend();
+    const { flow, recorder } = await start();
+    flow.chooseDevice();
+    flow.go('try');
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    await recorder.start();
+    downloads[0].finish();
+    await waitFor(() => expect(flow.canDictate).toBe(true));
+    await sentence();
+    await recorder.stop();
+    expect(calls('stop_setup_try_recording')).toHaveLength(1);
+  });
+
   it('records while the shortcut is held and shows the text', async () => {
     const { flow, recorder } = await ready();
     const { hotkeyCodes } = await import('../hotkey.svelte');
     for (const code of hotkeyCodes()) await fireEvent.keyDown(window, { code });
     await waitFor(() => expect(recorder.phase).toBe('listening'));
+    await sentence();
     await fireEvent.keyUp(window, { code: hotkeyCodes()[0] });
     await waitFor(() => expect(calls('stop_setup_try_recording')).toHaveLength(1));
     expect(recorder.phase).toBe('working');
@@ -253,9 +308,20 @@ describe('test dictation', () => {
     expect(flow.firstWords).toBe('Hello there.');
   });
 
+  it('throws a quick tap away instead of transcribing it', async () => {
+    const { recorder } = await ready();
+    await recorder.start();
+    await recorder.stop();
+    expect(recorder.tooQuick).toBe(true);
+    expect(recorder.phase).toBe('idle');
+    expect(calls('discard_setup_try_recording')).toHaveLength(1);
+    expect(calls('stop_setup_try_recording')).toHaveLength(0);
+  });
+
   it('explains a failure and can start over', async () => {
     const { recorder } = await ready();
     await recorder.start();
+    await sentence();
     await recorder.stop();
     say('verenu:error', 'No speech detected');
     expect(recorder.phase).toBe('failed');

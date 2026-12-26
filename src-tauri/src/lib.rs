@@ -894,6 +894,7 @@ pub fn run() {
             commands::start_setup_try_recording,
             commands::stop_and_transcribe_input,
             commands::stop_setup_try_recording,
+            commands::discard_setup_try_recording,
             commands::stop_recording,
             commands::stop_handless_mode,
             commands::resume_cancelled_capture,

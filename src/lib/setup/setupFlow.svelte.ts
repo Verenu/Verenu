@@ -4,6 +4,8 @@ import { invoke } from '../tauri';
 import { appStore } from '../stores';
 import { loadSettingsSnapshot, saveSetting, type CleanupIntensity, type ProviderId, type ProviderModelMap, type ToneId } from '../settings';
 import { refreshTranscriptionModel } from '../transcriptionModelStore.svelte';
+import { needsConsentPrompt } from '../legal/consent';
+import { acceptConsent, consentStore, skipConsent } from '../legal/consentStore.svelte';
 import { transcriptionLanguages, type TranscriptionLanguageCode } from '../transcriptionLanguages';
 import { isAndroid, isMac } from '../platform';
 import { loadHotkey } from '../hotkey.svelte';
@@ -15,8 +17,7 @@ import { appleIntelligence, refreshAppleIntelligence } from '../appleIntelligenc
 import { APPLE_CLEANUP_MODEL, appleCleanupReadiness } from './appleCleanup';
 import { credentialStatusWithin } from './credentialStatus';
 import { parseSetupProgress, resumeScene, SCENES, type Scene } from './setupProgress';
-import { setupDefaultModels } from './setupModelReadiness';
-import { SETUP_APPEARANCE_MODE } from './setupData';
+import { SETUP_APPEARANCE_MODE, setupDefaultModels } from './setupData';
 import { nextDownload, speechPlan, systemLanguage, type SpeechPlan } from './speechPlan';
 import { planSpeechUpgrade } from './speechUpgrade.svelte';
 import { tryItReadiness } from './tryItReadiness';
@@ -202,7 +203,10 @@ export class SetupFlow {
     });
 
     $effect(() => {
-      const progress = { step: SCENES.indexOf(this.scene), provider: (this.engine === 'key' ? this.keyProvider : 'local') as ProviderId };
+      // Once their words have appeared, coming back should not ask for the same test again.
+      const tested = this.scene === 'try' && this.firstWords !== '';
+      const reached: Scene = tested ? (this.asksPermission ? 'typing' : 'done') : this.scene;
+      const progress = { step: SCENES.indexOf(reached), provider: (this.engine === 'key' ? this.keyProvider : 'local') as ProviderId };
       if (this.loaded) void saveSetting('setup_progress', this.engine ? progress : { step: progress.step }).catch(() => {});
     });
 
@@ -243,7 +247,7 @@ export class SetupFlow {
         if (this.engine === 'key') this.keyProvider = saved.provider as KeyProvider;
       }
       this.downloading = this.engine === 'device' && !!saved && saved.step > SCENES.indexOf('engine');
-      this.scene = resumeScene(saved?.step ?? 0, { hasPermissionScene: this.hasPermissionScene, engineReady: this.engineReady, downloading: this.downloading });
+      this.scene = resumeScene(saved?.step ?? 0, { asksPermission: this.asksPermission, engineReady: this.engineReady, downloading: this.downloading });
     } catch (err) {
       console.error('Failed to load setup:', err);
       this.saveError = 'Could not load your settings. Reload setup and try again.';
@@ -254,7 +258,7 @@ export class SetupFlow {
   }
 
   /** macOS and Android ask for permissions that have to be granted before a test can work. */
-  readonly hasPermissionScene = isMac || isAndroid;
+  readonly asksPermission = isMac || isAndroid;
 
   private applySnapshot(snapshot: Record<string, unknown>) {
     this.baseline = Object.fromEntries(SETUP_KEYS.map((key) => [key, snapshot[key] ?? null]));
@@ -331,7 +335,7 @@ export class SetupFlow {
     if (this.fetching) return;
     this.fetching = true;
     try {
-      await downloadLocalModel(id, { askToNotify: false });
+      await downloadLocalModel(id, { quiet: true });
     } finally {
       this.fetching = false;
     }
@@ -409,6 +413,8 @@ export class SetupFlow {
     ++appStore.cleanupChangeVersion;
     await invoke('save_model_settings_if_unchanged', { expected: baseline, values });
     this.baseline = values;
+    // Kept from here on: after a restart these models count as already chosen, and nothing else would fetch the main one.
+    if (this.engine === 'device' && this.plan) planSpeechUpgrade(this.plan.main.id);
     window.dispatchEvent(new Event('verenu:setting-saved'));
     void refreshTranscriptionModel().catch((error) => console.error('Failed to refresh transcription model:', error));
     const version = ++appStore.cleanupChangeVersion;
@@ -442,22 +448,56 @@ export class SetupFlow {
     });
   }
 
-  private readonly analyticsName: Record<Scene, string> = {
-    welcome: 'intro', engine: 'provider', key: 'api_key', permissions: 'permissions', try: 'try_it', done: 'done',
+  /** The terms wait for an answer. They come right after the first screen, or first thing after a restart. */
+  readonly needsTerms = $derived(consentStore.loaded && needsConsentPrompt(consentStore.state));
+  /** Applies only when accepting. Skipping keeps analytics off whatever this says. */
+  shareAnalytics = $state(true);
+  termsError = $state('');
+
+  async answerTerms(accept: boolean): Promise<boolean> {
+    if (consentStore.busy) return false;
+    this.termsError = '';
+    if (accept) {
+      try {
+        // Saved first, so nothing can be sent between accepting and opting out.
+        const saved = await invoke<boolean | null>('get_setting', { key: 'analytics_enabled' });
+        if ((saved ?? true) !== this.shareAnalytics) await saveSetting('analytics_enabled', this.shareAnalytics);
+      } catch (err) {
+        this.termsError = formatIpcError(err, 'Could not save your analytics choice');
+        return false;
+      }
+    }
+    if (!await (accept ? acceptConsent() : skipConsent())) return false;
+    // Events are dropped until the terms are accepted, so the screens before this one report now.
+    for (const step of ['intro', 'analytics']) {
+      sendSetupEvent('setup_step_viewed', step);
+      sendSetupEvent('setup_step_completed', step, undefined, step === 'intro' || accept ? 'completed' : 'skipped');
+    }
+    this.enter();
+    return true;
+  }
+
+  /** The step names analytics already knows. Typing is the second half of `permissions`, so it sends none of its own. */
+  private readonly analyticsName: Record<Scene, string | null> = {
+    welcome: 'intro', engine: 'provider', key: 'api_key', microphone: 'permissions', try: 'try_it', typing: null, done: 'done',
   };
 
-  /** Analytics may start only once the terms are answered, so the first screen reports itself then. */
   enter() {
     this.sceneEnteredAt = performance.now();
-    sendSetupEvent('setup_step_viewed', this.analyticsName[this.scene]);
+    const name = this.analyticsName[this.scene];
+    if (!this.needsTerms && name) sendSetupEvent('setup_step_viewed', name);
   }
 
   go(target: Scene, result: 'completed' | 'skipped' | 'jumped' = 'completed') {
     if (target === this.scene || this.finishing) return;
+    if (this.needsTerms) {
+      this.scene = target;
+      return;
+    }
     const from = this.analyticsName[this.scene];
-    sendSetupEvent('setup_step_duration', from, Math.max(0, Math.round(performance.now() - this.sceneEnteredAt)));
+    if (from) sendSetupEvent('setup_step_duration', from, Math.max(0, Math.round(performance.now() - this.sceneEnteredAt)));
     if (SCENES.indexOf(target) > SCENES.indexOf(this.scene)) {
-      sendSetupEvent('setup_step_completed', from, undefined, result);
+      if (from) sendSetupEvent('setup_step_completed', from, undefined, result);
       if (this.scene === 'engine' || this.scene === 'key') {
         const provider = this.speechProvider;
         if (provider) void invoke('analytics_setup_event', { event: 'setup_provider_selected', provider }).catch(() => {});
@@ -490,7 +530,6 @@ export class SetupFlow {
         this.saveError = this.explain(err);
         return false;
       }
-      if (this.engine === 'device' && this.downloading && this.plan) planSpeechUpgrade(this.plan.main.id);
       try {
         await saveSetting('setup_complete', true);
       } catch (err) {
