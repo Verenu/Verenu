@@ -801,9 +801,17 @@ pub(crate) fn native_test_pill(
     state: Option<&str>,
     message: Option<&str>,
     context: Option<&str>,
+    point: Option<[f64; 2]>,
 ) -> Result<serde_json::Value, String> {
     if !crate::is_dev_session() {
         return Err("Native pill tests require an isolated dev session".into());
+    }
+    // Stands in for the window being dictated into, to pick the monitor.
+    if let (Some([x, y]), Some(shared)) = (point, app.try_state::<SharedState>()) {
+        if let Ok(mut guard) = shared.lock() {
+            guard.target.display_point = Some(crate::core::window_geometry::DesktopPoint { x, y });
+            guard.pill_placement_stale = true;
+        }
     }
     if let Some(state) = state {
         if !matches!(

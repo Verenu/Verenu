@@ -370,12 +370,14 @@ pub fn native_test_pill(
     state: Option<String>,
     message: Option<String>,
     context: Option<String>,
+    point: Option<[f64; 2]>,
 ) -> Result<serde_json::Value, String> {
     crate::pipeline::native_test_pill(
         &app,
         state.as_deref(),
         message.as_deref(),
         context.as_deref(),
+        point,
     )
 }
 

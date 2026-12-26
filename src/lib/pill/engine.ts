@@ -37,10 +37,11 @@ const CLEAR = 0.1;
 const SLOW_MS = 1500;
 const NOTE_MS = 1700;
 
-// Indices into the spring field. Strokes sit around the glyph centre, CX and CY.
+// Indices into the spring field. Strokes sit around the glyph centre, CX and CY, and
+// VEIL fades them on their own.
 const X = 0, Y = STROKES, ANGLE = STROKES * 2, HALF = STROKES * 3, THICK = STROKES * 4, GLOW = STROKES * 5;
 const W = STROKES * 6, H = W + 1, SHIFT = W + 2, SHOWN = W + 3, INK = W + 4, RIM = W + 7;
-const WORDS = 4, WORD = W + 10, BUTTON = WORD + WORDS * 3, CX = BUTTON + BUTTONS.length * 3, CY = CX + 1, COUNT = CX + 2;
+const WORDS = 4, WORD = W + 10, BUTTON = WORD + WORDS * 3, CX = BUTTON + BUTTONS.length * 3, CY = CX + 1, VEIL = CX + 2, COUNT = CX + 3;
 
 const FEELS = {
   grow: [18.5, 0.82], shrink: [23, 0.9], fold: [33, 0.92], open: [15.5, 0.84],
@@ -82,7 +83,7 @@ export function createPillEngine(
   const { position: p, target: t, near, ambient, aim, snap } = springs;
   near.fill(0.012, ANGLE, HALF);
   near.fill(0.01, GLOW, W);
-  near[SHOWN] = 0.006;
+  near[SHOWN] = near[VEIL] = 0.006;
   near.fill(0.5, INK, WORD);
   for (let i = 0; i < WORDS; i++) near[WORD + i * 3] = 0.006;
   for (let i = 0; i < BUTTONS.length; i++) near[BUTTON + i * 3] = 0.006;
@@ -93,8 +94,8 @@ export function createPillEngine(
   let nextEdge: PillEdge = 'bottom';
   let layout: Layout | null = null;
   let reduced = false;
-  /** Reduced motion and edge changes swap everything while nothing is visible. */
-  let swapping = false;
+  /** Reduced motion and edge changes swap what they must while it is not visible. */
+  let swapping = 0;
   let pointed = false;
   let details = false;
   let slow = false;
@@ -369,13 +370,14 @@ export function createPillEngine(
   let wasWorking = false;
   let interactive = false;
 
-  function update() {
+  /** `swapped` means the old mark has just faded out inside a capsule that stays. */
+  function update(swapped = false) {
     if (!view) return;
     if (state === 'idle') return leave();
     if (swapping) return wake();
     if (nextEdge !== edge) {
       if (p[SHOWN] > HIDDEN) {
-        swapping = true;
+        swapping = SHOWN;
         aim(SHOWN, 0, 'leave');
         return wake();
       }
@@ -397,15 +399,19 @@ export function createPillEngine(
     const same = layout && live === interactive && JSON.stringify(layout) === JSON.stringify(next);
     if (same && t[SHOWN] === 1) return wake();
     const moved = !layout || layout.w !== next.w || layout.h !== next.h || layout.glyph !== next.glyph || layout.text !== next.text;
-    if (reduced && !entering && moved) {
-      swapping = true;
-      aim(SHOWN, 0, 'fadeOut');
+    // The capsule stays if only the mark inside it changes.
+    const markOnly = layout && layout.w === next.w && layout.h === next.h && !layout.text && !next.text;
+    if (reduced && !entering && moved && !(swapped && markOnly)) {
+      swapping = markOnly ? VEIL : SHOWN;
+      aim(swapping, 0, 'fadeOut');
       return wake();
     }
     layout = next;
     const ox = originX(edge, next.w, gap);
     const oy = originY(edge, next.h, gap);
     const jump = entering || reduced;
+    if (entering) snap(VEIL, 1);
+    else aim(VEIL, 1, 'enter');
     const roll = !entering && !reduced && wasWorking && isWorking(state);
     wasWorking = isWorking(state);
     aimInk(next, ox, oy, jump);
@@ -458,7 +464,7 @@ export function createPillEngine(
   }
 
   function leave() {
-    swapping = false;
+    swapping = 0;
     if (interactive || t[SHOWN] !== 0 || layout) {
       const rect = { x: originX(edge, 0, gap), y: originY(edge, 0, gap), width: 0, height: 0 };
       layout = null;
@@ -541,7 +547,7 @@ export function createPillEngine(
     const cx = within(p[CX], x - sx, w) + sx;
     const cy = within(p[CY], y - sy, h) + sy;
     for (let i = 0; i < STROKES; i++) {
-      const glow = p[GLOW + i] < 0 ? 0 : p[GLOW + i] > 1 ? 1 : p[GLOW + i];
+      const glow = Math.max(0, Math.min(1, p[GLOW + i])) * p[VEIL];
       if (glow < 0.02) continue;
       const half = Math.max(0.02, p[HALF + i]);
       const dx = Math.cos(p[ANGLE + i]) * half;
@@ -630,11 +636,12 @@ export function createPillEngine(
     else if (chasing) sampleWork(dt);
     const waiting = state !== 'idle' && !swapping && openGates();
     const still = springs.advance(dt);
-    if (swapping && p[SHOWN] < HIDDEN) {
-      swapping = false;
-      snap(SHOWN, 0);
-      layout = null;
-      update();
+    if (swapping && p[swapping] < HIDDEN) {
+      const markFaded = swapping === VEIL;
+      snap(swapping, 0);
+      swapping = 0;
+      if (!markFaded) layout = null;
+      update(markFaded);
     }
     place();
     if (still && !waiting && state === 'idle' && !swapping) {

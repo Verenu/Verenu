@@ -217,4 +217,24 @@ test.describe('with reduced motion', () => {
     await pill.send({ state: 'error', message: 'Connection failed' });
     expect(await seen).toHaveLength(2);
   });
+
+  test('keeps the capsule on screen when only the mark inside changes', async ({ page, session }) => {
+    const pill = await openPill(page, session);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await pill.send({ state: 'processing', stage: 'transcribing' });
+    await expect(pill.stage).toHaveAttribute('data-state', 'transcribing');
+    await page.waitForTimeout(500);
+    const faintest = page.evaluate(async () => {
+      let least = 1;
+      const end = performance.now() + 700;
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame);
+        least = Math.min(least, Number(document.querySelector('.stage').style.opacity));
+      }
+      return least;
+    });
+    await pill.send({ stage: 'cleaning' });
+    expect(await faintest).toBeGreaterThan(0.95);
+    await expect(pill.stage).toHaveAttribute('data-state', 'cleaning');
+  });
 });
