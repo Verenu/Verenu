@@ -1,0 +1,38 @@
+name: Shared dev-session backend
+description: Build the Rust dev-session backend once and upload it for the session runners
+inputs:
+  artifact:
+    description: Artifact name for the built backend
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      with:
+        workspaces: src-tauri
+        shared-key: session-backend
+        save-if: ${{ github.event_name == 'push' }}
+    - name: Install Linux build tools
+      shell: bash
+      run: |
+        # A slow Azure archive route can dominate the entire gate.
+        sudo sed -i \
+          -e 's|mirror+file:/etc/apt/apt-mirrors\.txt|https://archive.ubuntu.com/ubuntu|g' \
+          -e 's|http://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' \
+          /etc/apt/sources.list.d/ubuntu.sources
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf \
+          libxdo-dev libssl-dev libayatana-appindicator3-dev libasound2-dev
+    - name: Build the session backend
+      shell: bash
+      run: node scripts/build-dev-session.mjs --out "$RUNNER_TEMP/session-backend"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/session-backend/verenu
+        if-no-files-found: error
+        compression-level: 1

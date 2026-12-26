@@ -142,7 +142,8 @@ restart checks always use a separate public synthetic session, including in
 `--live` mode. The installed-configuration snapshot and all artifacts remain private.
 
 Every `tests/dev-session/*.test.mjs` file runs sequentially within its runner,
-with a fresh default-30 backend for each file. PR CI uses six disjoint Node
+with a fresh default-30 backend for each file. PR CI compiles the dev-session
+backend once and shares it with every session runner. It uses two disjoint Node
 shards on separate GitHub-hosted runners, alongside four Playwright shards per
 desktop and phone project and the deterministic Linux checks. Each browser job also checks
 restart persistence. `CI required` requires every partition to succeed; no
@@ -163,10 +164,19 @@ PR Rust dev/test builds omit debugger symbols to reduce build, link, and cache
 work. Debug assertions, overflow checks, and the test suite remain enabled;
 release artifacts and local developer profiles keep their existing settings.
 
+`tauri dev` recompiles the app for each session because it embeds the session's
+config. To avoid that, build once and point sessions at the binary. Rebuild it
+after any source edit; a stale binary fails the source identity check.
+
+```bash
+node scripts/build-dev-session.mjs --out /tmp/session-backend
+VERENU_DEV_PREBUILT_BINARY=/tmp/session-backend/verenu npm run test:session:owned
+```
+
 To reproduce one CI partition:
 
 ```bash
-npm run test:session:owned -- --suite node --shard 1/6
+npm run test:session:owned -- --suite node --shard 1/2
 npm run test:session:owned -- --suite browser --project desktop --shard 1/4
 npm run test:session:owned -- --suite browser --project phone --shard 1/4
 ```

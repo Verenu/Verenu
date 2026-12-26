@@ -57,7 +57,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -203,7 +202,6 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
 
       - name: Test native WebView and IPC
         if: ${{ !cancelled() && matrix.check == 'all' }}
@@ -324,7 +322,18 @@ jobs:
         run: |
           node -e 'const jobs=JSON.parse(process.env.RESULTS); const failed=Object.entries(jobs).filter(([,job])=>job.result!=="success"); if(failed.length) { console.error(failed.map(([name,job])=>`${name}: ${job.result}`).join("\n")); process.exit(1); }'
 
+  session-backend:
+    name: Build shared session backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/session-backend
+        with:
+          artifact: pr-session-backend
+
   owned-sessions:
+    needs: session-backend
     name: ${{ matrix.suite == 'node' && 'Rust-backed Node integration tests' || format('Rust-backed {0} browser tests', matrix.project) }} (shard ${{ matrix.shard }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -332,12 +341,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { label: node-1, suite: node, shard: '1/6', project: all }
-          - { label: node-2, suite: node, shard: '2/6', project: all }
-          - { label: node-3, suite: node, shard: '3/6', project: all }
-          - { label: node-4, suite: node, shard: '4/6', project: all }
-          - { label: node-5, suite: node, shard: '5/6', project: all }
-          - { label: node-6, suite: node, shard: '6/6', project: all }
+          - { label: node-1, suite: node, shard: '1/2', project: all }
+          - { label: node-2, suite: node, shard: '2/2', project: all }
           - { label: desktop-1, suite: browser, shard: '1/4', project: desktop }
           - { label: desktop-2, suite: browser, shard: '2/4', project: desktop }
           - { label: desktop-3, suite: browser, shard: '3/4', project: desktop }
@@ -356,7 +361,7 @@ jobs:
           suite: ${{ matrix.suite }}
           shard: ${{ matrix.shard }}
           project: ${{ matrix.project }}
-          rust-cache: session
+          session-backend: pr-session-backend
 
   workflow-tests:
     name: Workflow and test infrastructure
@@ -367,7 +372,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - run: npm ci
       - name: Test and lint CI workflows
         run: npm run test:ci
@@ -383,7 +387,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -418,7 +421,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
@@ -459,7 +461,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         if: runner.os != 'Windows'
       # ort-sys rc.12 assumes Cargo's pre-1.100 build layout when copying DLLs.
