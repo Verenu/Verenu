@@ -151,8 +151,10 @@ with a fresh default-30 backend for each file. PR CI compiles the dev-session
 backend once and shares it with every session runner. It uses two disjoint Node
 shards on separate GitHub-hosted runners, alongside four Playwright shards per
 desktop and phone project and the deterministic Linux checks. Each browser job also checks
-restart persistence. `CI required` requires every partition to succeed; no
-test files are filtered by changed paths. Release checks use the same partitions;
+restart persistence. Pull requests run only the jobs their changed files affect.
+`scripts/ci/pr-plan.mjs` holds the rules, and a file it does not recognize runs
+everything. `CI required` accepts a skipped job only when that plan skipped it.
+Pushes to `master` run every job. Release checks use the same partitions;
 the default local command still runs the complete suite.
 `verify:task` runs eight Node and eight browser partitions sequentially.
 Each retains the usual per-check timeout; all partitions must pass for the

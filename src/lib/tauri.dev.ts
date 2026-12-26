@@ -205,6 +205,7 @@ const defaultSettings: Record<string, unknown> = {
   cleanup_prompt_overrides: {},
   local_model_memory_policy: 'unload_after_5m',
   hotkey: defaultHotkey,
+  pill_edge: 'bottom',
 };
 
 let devStorageFullSimulation = false;
@@ -729,6 +730,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return 'dev-00000000-0000-4000-8000-000000000000' as T;
     case 'frontend_ready':
       return undefined as T;
+    case 'pill_placement_support':
+      return true as T;
     case 'get_setting':
       return getDevSetting(String(args?.key ?? '')) as T;
     case 'get_effective_transcription_model': {
@@ -1163,11 +1166,17 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'android_permission_rationale':
       return [] as T;
     case 'android_read_permissions':
-      return { microphone: 'granted', accessibility_service: 'granted', battery_exemption: 'granted', notifications: 'granted' } as T;
+      return {
+        microphone: 'granted', accessibility_service: 'granted', battery_exemption: 'granted', notifications: 'granted',
+        ...(getDevSetting('__android_permissions') as Record<string, string> | null),
+      } as T;
     case 'android_evaluate_permissions':
       return { functional: true } as T;
-    case 'android_request_permission':
+    case 'android_request_permission': {
+      const saved = getDevSetting('__android_permissions') as Record<string, string> | null;
+      if (saved) writeDevSetting('__android_permissions', { ...saved, [String(args?.permission)]: 'granted' });
       return undefined as T;
+    }
     case 'set_diagnostics_monitoring':
       devDiagnosticsMonitoring = Boolean(args?.enabled);
       return undefined as T;
@@ -1675,6 +1684,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return Boolean(getDevSetting('dev_logging_enabled') ?? false) as T;
     case 'get_cleanup_cache_status':
       return { entry_count: 0, payload_bytes: 0, session: { hits: 0, misses: 0, provider_calls: 0, provider_ms: 0 } } as T;
+    case 'get_vocabulary_expiration':
+      return { days: null, paused_for_sync: false, deleted: [], reviews: [] } as T;
     case 'get_auto_learn_status_summary':
       return {
         monitors_started: 0,
@@ -1725,6 +1736,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'start_input_recording':
     case 'start_setup_try_recording':
     case 'stop_setup_try_recording':
+    case 'discard_setup_try_recording':
     case 'retry_transcription':
     case 'resume_cancelled_capture':
     case 'dismiss_cancelled_capture':

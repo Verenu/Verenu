@@ -14,6 +14,15 @@ Every choice on the page applies at once. A bar at the bottom names the last cha
 
 Backgrounds, dividers, and text stay neutral so the accent color remains distinct.
 
+## Pill position
+
+Under Appearance, **Pill position** puts the dictation pill at the bottom, top, left, or right of the screen. Click an edge in the diagram, or use the arrow keys. The pill shows itself there for a moment.
+
+- The pill appears on the monitor you dictate into and keeps clear of docks, bars, and taskbars.
+- On the left and right it stands upright. Messages open toward the middle of the screen.
+- Linux on Hyprland and X11 supports all four edges. Other Wayland desktops, such as GNOME and KDE, decide where windows go, so the setting is turned off there.
+- On Android, the pill follows the keyboard instead. Its position is under **Settings -> General**.
+
 ## Themes
 
 A theme colors the whole app. Your saved themes come first, under **Yours**, followed by the built-in ones, sorted into **Dark** and **Light**: Catppuccin Mocha and Latte, Tokyo Night, Nord, Gruvbox Dark and Light, Solarized Light, Dracula, Rosé Pine and Rosé Pine Dawn, Everforest, Kanagawa, One Dark, GitHub Light, and Paper. Click a card to use it. Themes are available on Windows, macOS, and Linux.

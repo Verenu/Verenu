@@ -16,8 +16,9 @@
     type SettingsValueMap,
     type WritableSettingKey,
   } from '../../settings';
-  import { modalFocusTrap } from '../../modalFocus';
-  import { MOTION_PX, modalBackdrop, modalCard, motionPx } from '../../motion';
+  import ConfirmDialog from './ConfirmDialog.svelte';
+  import InfoTip from '../InfoTip.svelte';
+  import { directionFromOrder, SETTINGS_SECTION_ORDER } from '../../motion';
 
   let settingsBaseline: SettingsSnapshot | null = null;
   type ReviewCandidate = { kind: 'dictionary' | 'correction'; row_uuid: string; origin: string; origin_seq: number; value: { term?: string; mistake?: string; replacement_confidence?: string; correction_count?: number; confidence_tier?: string } };
@@ -232,7 +233,6 @@
   }
 
   let confirmCleanupOff = $state(false);
-  let cleanupCancelButton: HTMLButtonElement | null = $state(null);
 
   function handleCleanup(value: boolean) {
     if (!value) {
@@ -247,8 +247,19 @@
     await applyCleanup(false);
   }
 
-  function handleModalKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && confirmCleanupOff) confirmCleanupOff = false;
+  function openStyle() {
+    appStore.settingsOpen = false;
+    appStore.currentPage = 'style';
+  }
+
+  function openContexts() {
+    appStore.settingsOpen = false;
+    appStore.currentPage = 'contexts';
+  }
+
+  function openModels() {
+    appStore.settingsAnimDir = directionFromOrder(appStore.settingsSection, 'models', SETTINGS_SECTION_ORDER);
+    appStore.settingsSection = 'models';
   }
 
   async function handleContextualFormatting(value: boolean) {
@@ -324,33 +335,31 @@
 
   loadSettings();
 </script>
-<svelte:window onkeydown={handleModalKeydown} />
 
 <h2 class="settings-h">Text</h2>
-<p class="settings-lede">How Verenu turns what you say into the text it types.</p>
 
-<h3 class="settings-subhead first">Cleanup and formatting</h3>
+<h3 class="settings-subhead first">What gets typed</h3>
 <div class="setting-row" data-setting-target="text-cleanup">
-  <div><div class="label">Cleanup</div><div class="desc">Cleans up dictation after transcription. Set the level in Style and the model in Models.</div></div>
+  <div><div class="label">Cleanup</div><div class="desc">Removes filler words and fixes punctuation before your text is typed.</div>
+    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Choose how much in Style</button><button type="button" class="ui-link" onclick={openModels}>Choose the model</button></div></div>
   <Toggle checked={appStore.cleanupEnabled} onchange={handleCleanup} label="Cleanup" bind:error={cleanupError} />
 </div>
 
 <div class="setting-row" data-setting-target="text-spacing">
-  <div><div class="label">Smart spacing &amp; capitalization</div><div class="desc">Adjusts capitalization and spacing around inserted text when the cursor context is clear.</div></div>
+  <div><div class="label">Smart spacing &amp; capitalization</div><div class="desc">Matches spaces and capital letters to the text around your cursor.</div></div>
   <Toggle checked={contextualFormatting} onchange={handleContextualFormatting} label="Smart spacing and capitalization" bind:error={contextualFormattingError} />
 </div>
 {#if !isAndroid}
   <div class="setting-row" data-setting-target="text-caps-lock">
-    <div><div class="label">Automatic caps lock detection</div><div class="desc">Types your dictation in ALL CAPS while Caps Lock is on.</div></div>
+    <div><div class="label">Automatic caps lock detection</div><div class="desc">Types in ALL CAPS while Caps Lock is on.</div></div>
     <Toggle checked={capsLockUppercase} onchange={handleCapsLockUppercase} label="Automatic caps lock detection" bind:error={capsLockUppercaseError} />
   </div>
 {/if}
 
-<h3 class="settings-subhead">Voice and learning</h3>
 <div class="setting-row voice-commands-row" data-setting-target="text-voice-commands">
   <div>
     <div class="label">Voice commands</div>
-    <div class="desc">Say punctuation, line breaks, or “scratch that” while dictating and Verenu applies them instead of typing the words.</div>
+    <div class="desc">Say “new line”, “question mark”, or “scratch that” and Verenu does it instead of typing it.</div>
   </div>
   <Toggle checked={voiceCommands} onchange={handleVoiceCommands} disabled={voiceCommandsSaving} label="Voice commands" bind:error={voiceCommandsError} />
   <div class="voice-commands-disclosure">
@@ -375,25 +384,32 @@
   <p class="settings-error" role="alert">{voiceCommandsMessage}</p>
 {/if}
 
+{#if !appStore.legacyFeaturesEnabled}
+  <div class="setting-row" data-setting-target="text-contexts">
+    <div>
+      <div class="label">Rules for one app or website</div>
+      <div class="desc">Tone, words, and snippets for a single app live in Contexts.</div>
+    </div>
+    <button type="button" class="btn-ghost" onclick={openContexts}>Open Contexts</button>
+  </div>
+{/if}
+
+<h3 class="settings-subhead">Words Verenu knows</h3>
 <div class="setting-row" data-setting-target="text-learning">
   <div>
     <div class="label">Auto-learn corrections</div>
-    <div class="desc">Adds corrections you confirm to your dictionary. Nothing leaves this device.</div>
-    <div class="desc learn-status" data-setting-target="text-learning-activity">
-      {#if autoLearnTotal === 0}
-        No corrections learned yet.
-      {:else}
-        {autoLearnSummary.promotions} learned · {autoLearnSummary.low_confidence_rejections} blocked · {autoLearnSummary.anchor_misses} missed{#if latestAutoLearnLabel} · Latest: {latestAutoLearnLabel}{/if}
-      {/if}
-    </div>
+    <div class="desc">Remembers a word after you correct it. Nothing leaves this device.</div>
+    {#if autoLearnTotal > 0}
+      <div class="desc" data-setting-target="text-learning-activity">{autoLearnSummary.promotions} learned · {autoLearnSummary.low_confidence_rejections} blocked · {autoLearnSummary.anchor_misses} missed{#if latestAutoLearnLabel} · Latest: {latestAutoLearnLabel}{/if}</div>
+    {/if}
   </div>
   <Toggle checked={autoLearn} onchange={handleAutoLearn} label="Auto-learn corrections" bind:error={autoLearnError} />
 </div>
 
 <div class="setting-row" data-setting-target="text-vocabulary-expiration">
   <div>
-    <div class="label">Delete unused vocabulary</div>
-    <div class="desc">Move vocabulary to the recovery list if its spelling or correction does not appear in dictation for this long. The waiting period starts when you turn this on. Snippets are not deleted. This setting and deletions sync to paired devices. Activity recorded while enabled is retained when you turn it off.</div>
+    <div class="label">Delete unused vocabulary <InfoTip text="The wait starts when you turn this on. A word stays if its spelling or a correction of it appears in a dictation. Snippets are never deleted. This setting and the deletions sync to paired devices. Recorded activity is kept if you turn this off." label="About Delete unused vocabulary" /></div>
+    <div class="desc">Removes words you have not said for a while. You can restore them here.</div>
     {#if expirationLoadState === 'ready' && expiration.days !== null && expiration.paused_for_sync}
       <div class="desc">Paused until all paired devices support vocabulary activity tracking and complete a sync.</div>
     {/if}
@@ -408,10 +424,12 @@
   <div class="setting-row">
     <div>
       <div class="label">Deleted vocabulary</div>
-      <div class="desc">Restore an item with its Context assignments and corrections.</div>
+      <div class="desc">Restoring a word brings back its Contexts and corrections.</div>
+      <div class="expiration-list scroll-styled scroll-thumb-elev">
       {#each expiration.deleted as item (item.request_id)}
         <div class="expiration-item"><span>{item.term} <span class="desc">· {item.deleted_at.slice(0, 10)}</span></span><button class="btn-ghost btn-compact" disabled={expirationSaving} onclick={() => restoreVocabulary(item.request_id)}>Restore</button></div>
       {/each}
+      </div>
     </div>
   </div>
 {/if}
@@ -419,7 +437,7 @@
   <div class="setting-row">
     <div>
       <div class="label">Vocabulary to review</div>
-      <div class="desc">These items have changes from another device that need review. Restoring keeps the saved copy until you choose to discard it.</div>
+      <div class="desc">Another device changed these words. Restoring keeps the saved copy until you discard it.</div>
       {#if expirationNotice}<p role="status">{expirationNotice}</p>{/if}
       {#each expiration.reviews as item (`${item.context_uuid}:${item.dictionary_uuid}`)}
         <div class="expiration-item"><span>{item.term} <span class="desc">· {item.context_name ?? 'Context unavailable'} · {item.reason === 'offline_deletion' ? 'Changed after deletion' : item.reason === 'correction_conflict' ? 'Conflicting correction' : 'Changes from before the update'}</span></span><button class="btn-ghost btn-compact" disabled={expirationSaving || item.candidates.length > 0} onclick={() => acknowledgeReview(item.context_uuid, item.dictionary_uuid)}>Mark reviewed</button></div>
@@ -433,41 +451,18 @@
 {#if expirationError}<p class="settings-error" role="alert">{expirationError}</p>{/if}
 
 {#if confirmCleanupOff}
-  <button class="modal-backdrop" aria-label="Close dialog" onclick={() => (confirmCleanupOff = false)} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
-  <div
-    class="modal-card"
-    use:modalFocusTrap={{
-      active: confirmCleanupOff,
-      initialFocus: () => cleanupCancelButton,
-    }}
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="cleanup-off-confirm-title"
-    tabindex="-1"
-    in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-    out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
-  >
-    <div class="modal-header">
-      <h2 id="cleanup-off-confirm-title" class="modal-title">Turn Cleanup off?</h2>
-    </div>
-    <div class="modal-body">
-      <p class="confirm-copy">
-        Dictation will keep the raw transcript as-is — faster, but tone, formatting, and the
-        Style and App Mappings pages stop having any effect. You can turn this back on anytime.
-      </p>
-    </div>
-    <div class="modal-footer">
-      <div class="footer-actions">
-        <button bind:this={cleanupCancelButton} class="btn-ghost" onclick={() => (confirmCleanupOff = false)}>Cancel</button>
-        <button class="btn-primary" onclick={confirmCleanupOffAction}>Turn off</button>
-      </div>
-    </div>
-  </div>
+  <ConfirmDialog
+    title="Turn Cleanup off?"
+    body="Verenu will type exactly what it hears. That is faster, but tone, formatting, and the Style page stop having any effect. You can turn this back on anytime."
+    confirmLabel="Turn off"
+    oncancel={() => (confirmCleanupOff = false)}
+    onconfirm={confirmCleanupOffAction}
+  />
 {/if}
 
 <style>
   .expiration-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 8px; }
-  .learn-status { font-variant-numeric: tabular-nums; }
+  .expiration-list { max-height: 240px; margin-top: 4px; padding-right: 4px; overflow-y: auto; }
   .setting-row.voice-commands-row { row-gap: 0; }
   .voice-commands-disclosure { grid-column: 1 / -1; margin-top: 6px; }
   .voice-commands-details {
@@ -488,51 +483,5 @@
   @container settings-panel (max-width: 520px) {
     .voice-commands-details { grid-template-columns: 1fr; gap: 0; }
     .voice-commands-details dd { margin-bottom: 8px; }
-  }
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    border: 0;
-    padding: 0;
-    appearance: none;
-    background: var(--overlay);
-    z-index: 50;
-    outline: none;
-  }
-  .modal-card {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    translate: -50% -50%;
-    z-index: 51;
-    isolation: isolate;
-    background: var(--bg-elev);
-    border: 1px solid var(--line);
-    border-radius: var(--r-lg);
-    width: min(420px, calc(100vw - 40px));
-    box-shadow: var(--shadow-elev);
-    overflow: hidden;
-  }
-  .modal-header { padding: 20px 20px 0; }
-  .modal-title {
-    font-family: var(--sans);
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-    margin: 0;
-  }
-  .modal-body { padding: 10px 20px 18px; }
-  .confirm-copy {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--ink-soft);
-  }
-  .modal-footer { padding: 0 20px 20px; }
-  .footer-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
   }
 </style>

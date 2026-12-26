@@ -7,7 +7,7 @@ const { finish, message } = require('./_regression-result.cjs');
 
 const expected = 'Warm browser startup and common settings interactions stay within the checked-in regression budgets.';
 const round = (value) => Math.round(value * 100) / 100;
-const sections = ['Models', 'Privacy', 'Audio', 'About', 'General'];
+const sections = ['Models', 'Privacy', 'Microphone & sound', 'About', 'General'];
 
 (async () => {
   const browser = await chromium.launch({ headless: true });

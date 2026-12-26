@@ -66,14 +66,14 @@ const CASES: GatedCase[] = [
   {
     feature: 'product analytics toggle',
     mount: () => render(PrivacySection),
-    control: () => screen.getByRole('switch', { name: 'Share pseudonymous product analytics' }),
+    control: () => screen.getByRole('switch', { name: 'Share usage analytics' }),
     hint: /Product analytics is off/,
     enabled: () => saved('analytics_enabled', true),
   },
   {
     feature: 'Verenu service checks toggle',
     mount: () => render(PrivacySection),
-    control: () => screen.getByRole('switch', { name: 'Allow Verenu service checks' }),
+    control: () => screen.getByRole('switch', { name: 'Outage and service checks' }),
     hint: /Service checks is off/,
     enabled: () => saved('verenu_service_checks_enabled', true),
   },

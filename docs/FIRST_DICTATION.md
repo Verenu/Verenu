@@ -17,13 +17,15 @@ Click into any text field, then hold the hotkey and start talking.
 
 ## While you hold it
 
-A small floating pill appears with animated bars that respond to your voice. It shows that Verenu is listening without taking focus from the app you are typing in.
+A small floating pill appears with animated bars that respond to your voice. It shows that Verenu is listening without taking focus from the app you are typing in. To move it to another side of the screen, see [Pill position](APPEARANCE.md#pill-position).
 
 ## When you release it
 
 1. Verenu checks the recording, transcribes it with the selected transcription model, and runs the optional cleanup step.
 2. It pastes the final text into the field that had focus when you started recording.
 3. It saves the dictation to local history.
+
+The pill turns into a busy mark, then a check. Point at the check to undo the paste.
 
 ## If no text appears
 

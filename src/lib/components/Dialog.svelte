@@ -13,6 +13,7 @@
     closable = true,
     layer = 70,
     class: className = '',
+    id: givenId,
     initialFocus,
     restoreFocus,
     onclose,
@@ -29,6 +30,8 @@
     /** Stacking order, for a dialog opened from another dialog. */
     layer?: number;
     class?: string;
+    /** A fixed id, when something outside needs to find the dialog. The title gets `{id}-title`. */
+    id?: string;
     initialFocus?: () => HTMLElement | null;
     restoreFocus?: () => HTMLElement | null;
     onclose: () => void;
@@ -37,7 +40,8 @@
     footer?: Snippet;
   } = $props();
 
-  const id = $props.id();
+  const uid = $props.id();
+  const id = $derived(givenId ?? uid);
   const close = () => { if (!busy) onclose(); };
 
   function onkeydown(event: KeyboardEvent) {
@@ -67,13 +71,13 @@
 >
   <div class="ui-modal-head dialog-head">
     <div>
-      <h2 id="{id}-title" class="ui-modal-title">{title}</h2>
+      <h2 id="{id}-title" class="ui-modal-title modal-title">{title}</h2>
       {#if description}<p id="{id}-desc" class="ui-modal-copy dialog-desc">{description}</p>{/if}
     </div>
     {#if closable}<button type="button" class="icon-btn" aria-label="Close" disabled={busy} onclick={close}><Icon name="close" size={16} /></button>{/if}
   </div>
   {#if children}<div class="ui-modal-body dialog-body">{@render children()}</div>{/if}
-  {#if footer}<div class="ui-modal-foot"><div class="ui-modal-actions">{@render footer()}</div></div>{/if}
+  {#if footer}<div class="ui-modal-foot modal-footer"><div class="ui-modal-actions">{@render footer()}</div></div>{/if}
 </div>
 
 <style>

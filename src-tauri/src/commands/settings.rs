@@ -88,6 +88,7 @@ enum SettingKind {
     AccentColor,
     CustomTheme,
     CustomThemes,
+    PillEdge,
     AndroidPillPosition,
     AndroidPillDockPosition,
     SetupProgress,
@@ -175,6 +176,7 @@ setting_specs! {
     CUSTOM_THEME: CustomTheme = true,
     CUSTOM_THEMES: CustomThemes = true,
     INTERFACE_FONT: InterfaceFont = true,
+    PILL_EDGE: PillEdge = true,
     ANDROID_PILL_POSITION: AndroidPillPosition = true,
     ANDROID_PILL_DOCK_POSITION: AndroidPillDockPosition = true,
     ANDROID_PILL_COVER_KEYBOARD_MIC: Bool = true,
@@ -228,6 +230,7 @@ pub(crate) fn agent_setting_schema(key: &str) -> Option<serde_json::Value> {
         SettingKind::DuckCurve => json!({"enum":["linear", "smooth"]}),
         SettingKind::ModelSelectionMode => json!({"enum":["manual", "fastest", "balanced", "quality"]}),
         SettingKind::InterfaceFont => json!({"type":"string", "enum": store::INTERFACE_FONT_OPTIONS, "description": "The typeface used across the main window."}),
+        SettingKind::PillEdge => json!({"type":"string", "enum": store::PILL_EDGE_OPTIONS, "description": "The screen edge the desktop dictation pill sits on."}),
         SettingKind::StringArray => json!({"type":"array", "items":{"type":"string", "minLength":1}}),
         SettingKind::ModelMap | SettingKind::StylePromptInstructions => json!({"type":"object", "description":"Validated by the native settings handler."}),
         _ => json!({"description":"Validated by the native settings handler; inspect the current value before editing."}),
@@ -418,6 +421,7 @@ pub fn validate_setting(key: &str, value: &serde_json::Value) -> Result<(), Stri
         SettingKind::AppearanceMode => value
             .as_str()
             .is_some_and(|v| matches!(v, "system" | "light" | "dark" | "omarchy" | "custom")),
+        SettingKind::PillEdge => value.as_str().is_some_and(store::is_supported_pill_edge),
         SettingKind::AndroidPillPosition => value
             .as_str()
             .is_some_and(|v| crate::android::ANDROID_PILL_POSITIONS.contains(&v)),
@@ -647,6 +651,17 @@ mod setting_key_tests {
             validate_setting(store::ANDROID_PILL_POSITION, &serde_json::json!("floating")).is_err()
         );
         assert!(validate_setting(store::ANDROID_PILL_POSITION, &serde_json::Value::Null).is_err());
+    }
+
+    #[test]
+    fn pill_edge_accepts_only_screen_edges() {
+        for edge in store::PILL_EDGE_OPTIONS {
+            assert!(validate_setting(store::PILL_EDGE, &serde_json::json!(edge)).is_ok(), "{edge}");
+        }
+        for invalid in [serde_json::json!("center"), serde_json::Value::Null] {
+            assert!(validate_setting(store::PILL_EDGE, &invalid).is_err());
+        }
+        assert!(is_exportable_setting_key(store::PILL_EDGE));
     }
 
     #[test]
@@ -1222,6 +1237,14 @@ async fn save_setting_inner(
         crate::analytics::refresh(&app);
     }
     crate::analytics::settings_changed(&app, settings_before);
+    if key == store::PILL_EDGE {
+        let app = app.clone();
+        run_blocking("preview_pill_edge", move || {
+            crate::pipeline::preview_pill_edge(&app);
+            Ok(())
+        })
+        .await?;
+    }
     if disable_cleanup_cache || enable_cleanup_cache {
         let db = db_state(&app);
         run_blocking("set_cleanup_cache_enabled", move || {
@@ -1434,6 +1457,7 @@ pub struct AllSettings {
     pub custom_theme: Option<serde_json::Value>,
     pub custom_themes: Option<serde_json::Value>,
     pub interface_font: Option<String>,
+    pub pill_edge: Option<String>,
     pub android_pill_position: Option<String>,
     pub android_pill_dock_position: Option<String>,
     pub android_pill_cover_keyboard_mic: Option<bool>,
@@ -1543,6 +1567,7 @@ all_settings! {
     custom_theme = json_val(store::CUSTOM_THEME),
     custom_themes = json_val(store::CUSTOM_THEMES),
     interface_font = str_val(store::INTERFACE_FONT),
+    pill_edge = str_val(store::PILL_EDGE),
     android_pill_position = str_val(store::ANDROID_PILL_POSITION),
     android_pill_dock_position = str_val(store::ANDROID_PILL_DOCK_POSITION),
     android_pill_cover_keyboard_mic = bool_val(store::ANDROID_PILL_COVER_KEYBOARD_MIC),

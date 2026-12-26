@@ -59,7 +59,7 @@ test('Audio values roll their digits and advanced fades disclose smoothly', asyn
     await expect(value.locator('.rolling-sr')).toHaveText('73%');
     await expect(value.locator('.rolling-strip').first()).toHaveCSS('transition-property', 'transform');
 
-    const fades = page.getByRole('button', { name: 'Advanced volume fades' });
+    const fades = page.getByRole('button', { name: 'Fade timing' });
     await expect(fades).toHaveAttribute('aria-expanded', 'false');
     await fades.click();
     await expect(fades).toHaveAttribute('aria-expanded', 'true');

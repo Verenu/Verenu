@@ -267,3 +267,20 @@ pub fn set_input_region(window: &tauri::WebviewWindow, rect: Option<[i32; 4]>) -
     surface.input_shape_combine_region(&region, 0, 0);
     true
 }
+
+/// Tells an X11 window manager that the pill is a notification that never takes
+/// the keyboard. Wayland compositors get the same from their window rules.
+///
+/// Must run on the GTK main thread, before the window is first shown.
+pub fn configure_overlay(window: &tauri::WebviewWindow) {
+    use gtk::prelude::GtkWindowExt;
+
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return;
+    }
+    if let Ok(gtk_window) = window.gtk_window() {
+        gtk_window.set_accept_focus(false);
+        gtk_window.set_focus_on_map(false);
+        gtk_window.set_type_hint(gtk::gdk::WindowTypeHint::Notification);
+    }
+}

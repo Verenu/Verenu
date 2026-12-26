@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from '../../tauri';
   import MacPermissions from '../MacPermissions.svelte';
-  import AndroidPermissionsStep from '../../setup/steps/AndroidPermissionsStep.svelte';
+  import AndroidPermissions from '../AndroidPermissions.svelte';
   import { isAndroid } from '../../platform';
   import type { ProviderId } from '../../settings';
 
@@ -20,7 +20,7 @@
   </p>
 
   <div data-setting-target="permissions">
-    <AndroidPermissionsStep />
+    <AndroidPermissions />
   </div>
 {:else}
   <p class="panel-note">
