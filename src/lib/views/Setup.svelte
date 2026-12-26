@@ -2,11 +2,13 @@
   import { onMount, tick, untrack } from 'svelte';
   import { invoke } from '../tauri';
   import { appStore } from '../stores';
-  import { isAndroid } from '../platform';
+  import { isAndroid, isMac, isWindows } from '../platform';
   import { startPolling } from '../polling';
+  import { desktopShortcut } from '../shortcutStatus.svelte';
   import { pageSwap } from '../motion';
   import { localSttStore } from '../localSttStore.svelte';
-  import { SetupFlow } from '../setup/setupFlow.svelte';
+  import { sendSetupBlocked, SetupFlow } from '../setup/setupFlow.svelte';
+  import { setupBlockDelayMs, setupBlockReason } from '../setup/setupBlock';
   import { SetupPermissions } from '../setup/setupPermissions.svelte';
   import { TryRecorder } from '../setup/tryRecorder.svelte';
   import { DownloadPace } from '../setup/downloadPace.svelte';
@@ -22,7 +24,8 @@
   import Permission from '../setup/scenes/Permission.svelte';
   import Try from '../setup/scenes/Try.svelte';
   import Done from '../setup/scenes/Done.svelte';
-  import WritingDialog from '../setup/scenes/WritingDialog.svelte';
+  import Choices from '../setup/scenes/Choices.svelte';
+  import Sample from '../setup/stage/Sample.svelte';
 
   type Screen = Scene | 'terms';
 
@@ -31,11 +34,10 @@
   const mark = new LivingMark();
   /** The terms wait right behind the first screen, or come first after a restart. */
   const screen = $derived<Screen>(flow.scene !== 'welcome' && flow.needsTerms ? 'terms' : flow.scene);
-  let writing = $state(false);
   let microphones = $state<number | null>(null);
   const noMicrophone = $derived(microphones === 0);
 
-  const listening = () => screen === 'try' && !writing && !appStore.settingsOpen;
+  const listening = () => screen === 'try' && !appStore.settingsOpen;
   const recorder = new TryRecorder(
     () => listening() && flow.canDictate,
     (text) => { flow.firstWords = text; },
@@ -53,14 +55,15 @@
   const narrow = $derived(vw < 760);
   const FLOOR: Record<Screen, [wide: number, short: number, narrow: number]> = {
     welcome: [0.6, 0.58, 0.6], terms: [0.27, 0.21, 0.15], engine: [0.52, 0.42, 0.4], key: [0.27, 0.21, 0.14], microphone: [0.54, 0.5, 0.46],
-    try: [0.5, 0.47, 0.46], typing: [0.5, 0.42, 0.34], done: [0.5, 0.46, 0.38],
+    try: [0.5, 0.47, 0.46], choices: [0.31, 0.3, 0.26], typing: [0.5, 0.42, 0.34], done: [0.5, 0.46, 0.38],
   };
-  const REACHED: Record<Screen, number> = { welcome: 0, terms: 0.12, engine: 0.28, key: 0.4, microphone: 0.5, try: 0.62, typing: 0.86, done: 1 };
-  const floor = $derived(Math.round(vh * FLOOR[screen][narrow ? 2 : vh < 700 ? 1 : 0]));
+  const REACHED: Record<Screen, number> = { welcome: 0, terms: 0.12, engine: 0.28, key: 0.4, microphone: 0.5, try: 0.62, choices: 0.8, typing: 0.9, done: 1 };
+  const floorOf = (which: Screen) => Math.round(vh * FLOOR[which][narrow ? 2 : vh < 700 ? 1 : 0]);
+  const floor = $derived(floorOf(screen));
   const room = $derived(floor - 72);
   const size = $derived(Math.min(room * 0.8, 230, vw * 0.46));
   const beside = $derived(Math.max(44, Math.min(room - 170, 120)));
-  const reached = $derived(screen === 'try' && flow.firstWords ? 0.86 : screen === 'done' && !(flow.engineReady && permissions.granted) ? REACHED.try : REACHED[screen]);
+  const reached = $derived(screen === 'try' && flow.firstWords ? 0.72 : screen === 'done' && !(flow.engineReady && permissions.granted) ? REACHED.try : REACHED[screen]);
   let barsEl: HTMLElement;
   let floorEl: HTMLElement;
   let wordsWritten = $state(false);
@@ -69,6 +72,29 @@
   $effect(() => { mark.level = recorder.level; });
   $effect(() => { if (recorder.tooQuick) for (let i = 0; i < 5; i++) mark.kick(i, -900); }); // a small dip, not an alarm
   $effect(() => { if (recorder.phase === 'working') wordsWritten = false; });
+  // The logo is full and dictation works: say so with a ripple, not with more words.
+  let wasWaiting = false;
+  $effect(() => {
+    if (wasWaiting && !awaited && flow.engineReady) mark.wave();
+    wasWaiting = !!awaited;
+  });
+  function written() {
+    wordsWritten = true;
+    setTimeout(() => { if (wordsWritten) mark.wave(); }, 420); // once the bars are back from writing
+  }
+  // A choice that does not rewrite the sample still gets a nod.
+  let answers = '';
+  $effect(() => {
+    const now = [flow.usesHeadphones, flow.language, appStore.appearanceMode].join();
+    if (answers && answers !== now && screen === 'choices' && untrack(() => wordsWritten)) mark.wave(0.6);
+    answers = now;
+  });
+  // Settings can open over setup. What changed there is the person's choice too.
+  let settingsWereOpen = false;
+  $effect(() => {
+    if (settingsWereOpen && !appStore.settingsOpen) untrack(() => void flow.adoptSettings());
+    settingsWereOpen = appStore.settingsOpen;
+  });
   $effect(() => {
     void [screen, size, beside, recorder.phase, flow.keyCheck.status, vw, vh, wordsWritten, flow.firstWords];
     mark.progress = awaited ? pace.progress : flow.engineReady ? 1 : 0;
@@ -83,6 +109,7 @@
       if (flow.firstWords) return wordsWritten ? mark.set({ kind: 'mark', h: beside }) : undefined; // the bars are writing
       return mark.set({ kind: awaited ? 'fill' : 'ready', h: beside });
     }
+    if (screen === 'choices') return wordsWritten ? mark.set({ kind: 'mark', h: Math.min(room * 0.42, 84) }) : undefined; // the bars are writing the sample
     if (screen === 'key' && flow.keyCheck.status === 'checking') return mark.set({ kind: 'think', h: Math.min(room * 0.72, 120) });
     if (screen === 'terms' || screen === 'key') return mark.set({ kind: 'mark', h: Math.min(room * 0.72, 120) });
     mark.set({ kind: 'fill', h: size });
@@ -90,22 +117,27 @@
 
   // Each screen takes the focus with it, so the keyboard and a screen reader follow along.
   let shownAt = 0;
+  /** The last screen needs a moment to clear before this one is set down. Later changes on it do not. */
+  let arriving = $state(true);
   let first = true;
   $effect(() => {
     void screen;
     shownAt = performance.now();
-    recorderReset();
-    if (first) { first = false; return; }
+    arriving = true;
+    const settled = setTimeout(() => (arriving = false), 1000);
+    untrack(() => { recorder.visit(screen === 'try'); recorderReset(); });
+    if (first) { first = false; return () => clearTimeout(settled); }
     void tick().then(() => {
       const section = document.querySelector<HTMLElement>(`[data-screen="${screen}"]`);
       (section?.querySelector<HTMLElement>('[data-first]') ?? section?.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
     });
+    return () => clearTimeout(settled);
   });
-  function recorderReset() { if (untrack(() => recorder.phase === 'failed' || recorder.phase === 'done')) recorder.reset(); }
+  function recorderReset() { if (recorder.phase === 'failed' || recorder.phase === 'done') recorder.reset(); }
 
   /** The second click of a double-click must not answer the screen that just appeared. */
   function guardClick(event: MouseEvent) {
-    if (performance.now() - shownAt > 350) return;
+    if (performance.now() - shownAt > (event.detail > 1 ? 600 : 350)) return; // slow double-clicks take up to half a second
     event.preventDefault();
     event.stopPropagation();
   }
@@ -114,7 +146,7 @@
   function onkeydown(event: KeyboardEvent) {
     // The shortcut itself must never press a focused button, and people do try it early.
     if (event.code === 'Space' && (event.altKey || event.ctrlKey || event.metaKey)) { event.preventDefault(); return; }
-    if (event.key !== 'Enter' || event.repeat || event.defaultPrevented || event.isComposing || writing || appStore.settingsOpen) return;
+    if (event.key !== 'Enter' || event.repeat || event.defaultPrevented || event.isComposing || appStore.settingsOpen) return;
     const focused = document.activeElement;
     if (focused && focused !== document.body && !focused.matches('h1')) return;
     if (performance.now() - shownAt < 350) return;
@@ -123,9 +155,12 @@
 
   const needsMicrophone = $derived(flow.asksPermission && !permissions.microphoneGranted);
   const needsTyping = $derived(flow.asksPermission && !permissions.granted);
+  const noShortcut = $derived(!isAndroid && desktopShortcut('dictation')?.active === null);
   const afterEngine = () => flow.go(needsMicrophone ? 'microphone' : 'try');
-  function afterTry() {
+  const afterTry = () => flow.go('choices');
+  function afterChoices() {
     if (needsTyping) flow.go('typing');
+    else if (noShortcut) flow.go('done'); // it says how to turn the shortcut on
     else void flow.finish();
   }
   function useKey() {
@@ -136,7 +171,7 @@
     flow.chooseDevice();
     afterEngine();
   }
-  const back = $derived(({ terms: 'welcome', engine: 'welcome', key: 'engine', microphone: 'engine', try: flow.firstWords ? undefined : 'engine' } as Partial<Record<Screen, Scene>>)[screen]);
+  const back = $derived(({ terms: 'welcome', engine: 'welcome', key: 'engine', microphone: 'engine', try: flow.firstWords ? undefined : 'engine', choices: 'try' } as Partial<Record<Screen, Scene>>)[screen]);
 
   $effect(() => {
     // Permission screens move on by themselves, whether the answer came from a prompt or from settings.
@@ -145,13 +180,31 @@
     if (screen === 'typing' && permissions.granted && !isAndroid) untrack(() => flow.go('done'));
   });
 
+  /** What stops this person right now, reported once it has lasted a moment. Typing is the second half of `permissions`. */
+  const stepName = $derived(screen === 'terms' ? null : screen === 'typing' ? 'permissions' : flow.analyticsName[screen]);
+  const blockReason = $derived(setupBlockReason({
+    step: stepName,
+    saveFailed: flow.save === 'failed' || flow.finishFailed,
+    keySaveFailed: !!flow.keyError,
+    missingPermission: screen === 'microphone' && needsMicrophone ? 'microphone' : screen === 'typing' && needsTyping ? 'accessibility' : null,
+    shortcutUnavailable: !isAndroid && desktopShortcut('dictation')?.active === null,
+    readiness: flow.readiness,
+  }));
+  $effect(() => {
+    const [step, reason] = [stepName, blockReason];
+    if (!step || !reason) return;
+    const timer = setTimeout(() => sendSetupBlocked(step, reason), setupBlockDelayMs(step));
+    return () => clearTimeout(timer);
+  });
+
   async function countMicrophones() {
     const names = await invoke<unknown[] | null>('get_microphones').catch(() => null);
     microphones = Array.isArray(names) ? names.length : null;
   }
   $effect(() => {
-    // Listing devices does not open the microphone. Phones always have one and list none.
-    if (isAndroid || (screen !== 'try' && screen !== 'done') || needsMicrophone) return;
+    // Only Windows and macOS list real devices. Phones list none, and Linux lists what the sound server
+    // offers, with or without a microphone behind it. There, the recording itself says what is wrong.
+    if (!(isWindows || isMac) || (screen !== 'try' && screen !== 'done') || needsMicrophone) return;
     const poll = startPolling(countMicrophones, 2500, { immediate: true });
     return () => poll.stop();
   });
@@ -162,17 +215,31 @@
     const detach = mark.attach(barsEl, floorEl);
     const resize = () => { vw = innerWidth; vh = innerHeight; };
     addEventListener('resize', resize);
-    return () => { stopWatching(); detach(); removeEventListener('resize', resize); };
+    return () => { if (hiddenLogo) hiddenLogo.style.opacity = ''; stopWatching(); detach(); removeEventListener('resize', resize); };
   });
 
   const swapIn = (node: HTMLElement) => pageSwap(node, { duration: 250, delay: 90, distance: 10 }, { direction: 'in' });
+  let hiddenLogo: SVGElement | undefined;
+  /** The logo flies to the one in the sidebar. Without a sidebar the page just clears. */
+  function leave(node: HTMLElement) {
+    const logo = [...document.querySelectorAll<SVGElement>('.rail .brand svg')].find((el) => el.getBoundingClientRect().width > 0);
+    node.classList.add('leaving');
+    if (!logo || mark.reduced) return { duration: 260, css: (t: number) => `opacity: ${t}` };
+    hiddenLogo = logo;
+    logo.style.opacity = '0';
+    // The name appears once the logo has passed over its place.
+    logo.closest('.brand')?.querySelector('.brand-name')?.animate({ opacity: [0, 1] }, { duration: 260, delay: 600, fill: 'backwards' });
+    const { width, height } = logo.getBoundingClientRect();
+    mark.set({ kind: 'mark', h: Math.min(height, width * 208 / 254), el: logo, whole: true });
+    return { duration: 820 };
+  }
   const swapOut = (node: HTMLElement) => pageSwap(node, { duration: 110, distance: 0 }, { direction: 'out' });
 </script>
 
 <svelte:window {onkeydown} />
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-<main class="setup" class:narrow class:phone={isAndroid} data-testid="setup" aria-label="Set up Verenu" onclickcapture={guardClick}>
+<main class="setup" class:narrow class:phone={isAndroid} data-testid="setup" aria-label="Set up Verenu" onclickcapture={guardClick} out:leave|global>
   <div class="drag" data-tauri-drag-region aria-hidden="true"></div>
   {#if flow.loaded}
     <header>
@@ -183,24 +250,32 @@
     </header>
   {/if}
 
-  <div class="stage" style:height="{floor}px">
+  <!-- Each scene is measured by its own floor, so it holds still while it clears and the floor already moves on. -->
+  <div class="stage">
     {#if flow.loaded && screen === 'welcome'}
-      <div class="fill" out:swapOut><Intro {mark} {size} small={Math.min(room * 0.32, 120)} /></div>
+      {@const own = floorOf('welcome')}
+      <div class="fill" style:height="{own}px" out:swapOut><Intro {mark} size={Math.min((own - 72) * 0.8, 230, vw * 0.46)} small={Math.min((own - 72) * 0.32, 120)} /></div>
     {:else if screen === 'try'}
-      <div class="fill chat" style:padding-bottom="{beside * 1.2 + 22}px" in:swapIn out:swapOut>
-        <Chat {mark} text={flow.firstWords} onwritten={() => (wordsWritten = true)} />
+      {@const own = floorOf('try')}
+      <div class="fill chat" style:height="{own}px" style:padding-bottom="{Math.max(44, Math.min(own - 242, 120)) * 1.2 + 22}px" in:swapIn out:swapOut>
+        <Chat {mark} text={flow.firstWords} onwritten={written} />
+      </div>
+    {:else if screen === 'choices'}
+      {@const own = floorOf('choices')}
+      <div class="fill chat" style:height="{own}px" style:padding-bottom="{Math.min((own - 72) * 0.42, 84) + 18}px" in:swapIn out:swapOut>
+        <Sample {mark} {flow} onwriting={() => (wordsWritten = false)} onwritten={() => (wordsWritten = true)} />
       </div>
     {/if}
   </div>
 
-  <div class="floor" bind:this={floorEl} aria-hidden="true"><div style:transform="scaleX({flow.loaded ? reached : 0})"></div></div>
+  <div class="floor" bind:this={floorEl} aria-hidden="true"><div style:transform="scaleX({flow.loaded ? reached : 0})"></div><div class="hum" class:on={recorder.phase === 'listening'}></div></div>
   <div class="bars" bind:this={barsEl} aria-hidden="true">
     {#each { length: 5 } as _, i (i)}<div><div class="hollow"></div><div class="ink"><b></b></div></div>{/each}
   </div>
 
   {#if flow.loaded}
     {#key screen}
-      <section class="scroll-styled" class:with-keys={screen === 'try' && !isAndroid} data-screen={screen} style:top="{floor + 2}px" in:swapIn out:swapOut>
+      <section class="scroll-styled" class:arriving class:with-keys={screen === 'try' && !isAndroid} data-screen={screen} style:top="{floor + 2}px" out:swapOut>
         {#if screen === 'welcome'}
           <h1 tabindex="-1">You talk.<br />Verenu types.</h1>
           <div>
@@ -213,27 +288,26 @@
         {:else if screen === 'key'}<Key {flow} onnext={afterEngine} ondevice={useDevice} />
         {:else if screen === 'microphone'}<Permission {permissions} kind="microphone" />
         {:else if screen === 'try'}
-          <Try {flow} {recorder} {pace} {upgrading} {noMicrophone} next={needsTyping ? 'Continue' : 'Open Verenu'}
-            onkey={useKey} onengine={() => flow.go('engine', 'jumped')} onnext={afterTry} onwriting={() => (writing = true)} />
+          <Try {flow} {recorder} {pace} {upgrading} {noMicrophone}
+            onkey={useKey} onengine={() => flow.go('engine', 'jumped')} onnext={afterTry} />
           {#if flow.saveError && flow.firstWords}<p class="note bad" role="alert">{flow.saveError}</p>{/if}
+        {:else if screen === 'choices'}
+          <Choices {flow} next={needsTyping || noShortcut ? 'Continue' : 'Open Verenu'} onnext={afterChoices} />
         {:else if screen === 'typing'}
-          <Permission {permissions} kind="typing" onlater={() => flow.go('done', 'skipped')} />
-          {#if isAndroid && permissions.granted}<div></div><div class="acts"><button class="btn-primary main" data-primary onclick={() => flow.go('done')}>Continue</button></div>{/if}
-        {:else}<Done {flow} {permissions} {pace} {noMicrophone} onwriting={() => (writing = true)} />
+          <Permission {permissions} kind="typing" onlater={() => flow.go('done', 'skipped')} onnext={() => flow.go('done')} />
+        {:else}<Done {flow} {permissions} {pace} {noMicrophone} />
         {/if}
       </section>
     {/key}
   {/if}
 
   {#if screen === 'try' && !isAndroid}
-    <div class="keyboard" in:swapIn out:swapOut>
+    <div class="keyboard" out:swapOut>
       <Keys held={recorder.held} down={recorder.phase === 'listening'} disabled={recorder.phase === 'working' || !(flow.canDictate || awaited)}
         nudge={recorder.tooQuick ? 1 : 0} onpress={() => recorder.start()} onrelease={() => recorder.stop()} />
     </div>
   {/if}
 </main>
-
-{#if writing}<WritingDialog {flow} onclose={() => (writing = false)} />{/if}
 
 <style>
   .setup {
@@ -245,13 +319,17 @@
   .drag { position: absolute; z-index: 3; inset: 0 0 auto; height: 32px; }
   header { position: absolute; z-index: 3; inset: calc(34px + var(--safe-top)) calc(var(--side) - 10px) auto; display: flex; justify-content: space-between; }
   header .btn-quiet { min-height: 40px; font-size: 14px; }
+  header button { animation: setup-appear 320ms ease 120ms backwards; }
   .later { margin-left: auto; }
 
   .stage { position: absolute; inset: 0 0 auto; }
-  .fill { position: absolute; inset: 0; }
+  .fill { position: absolute; inset: 0 0 auto; }
   .chat { display: flex; flex-direction: column; justify-content: center; padding: 72px var(--side) 0; box-sizing: border-box; }
   .floor { position: absolute; inset: 0 0 auto; height: 1px; background: var(--line-strong); will-change: transform; }
-  .floor div { height: 2px; background: var(--ink); transform-origin: 0 0; transition: transform 600ms var(--ui-ease-out); }
+  .floor div { height: 2px; background: var(--ink); transform-origin: 0 0; transition: transform 700ms var(--ui-ease-out); }
+  /* While a voice is heard, the line hums outwards from the bars. */
+  .floor .hum { position: absolute; inset: 0 0 auto; background: var(--voice); transform: scaleX(0); transform-origin: 50% 0; transition: transform 380ms var(--ui-ease-in-out); }
+  .floor .hum.on { transform: scaleX(1); transition: transform 760ms var(--ui-ease-out); }
   .bars { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
   .bars > div { position: absolute; top: 0; left: 0; width: 40px; height: 900px; border-radius: 20px; overflow: hidden; transform-origin: 0 0; will-change: transform; }
   .bars > div > div { position: absolute; inset: 0; border-radius: 20px; background: var(--ink); will-change: transform; }
@@ -261,9 +339,28 @@
   .bars .hollow { opacity: 0.13; }
 
   section {
-    position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); align-content: start; gap: 20px clamp(32px, 6vw, 88px);
+    position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); grid-template-rows: auto 1fr; align-content: start; gap: 20px clamp(32px, 6vw, 88px);
     padding: clamp(24px, 4.6vh, 48px) var(--side) calc(24px + var(--safe-bottom)); overflow-y: auto; box-sizing: border-box;
   }
+  /* Every screen, and every change of state on it, is set down in reading order. */
+  section > :global(h1), section > :global(p), section > :global(div > *) { animation: setup-rise 480ms var(--ui-ease-out) backwards; }
+  section.arriving { --wait: 100ms; }
+  section > :global(h1) { animation-delay: var(--wait, 0ms); }
+  section > :global(p) { animation-delay: calc(var(--wait, 0ms) + 40ms); }
+  section > :global(div > :nth-child(1)) { animation-delay: calc(var(--wait, 0ms) + 55ms); }
+  section > :global(div > :nth-child(2)) { animation-delay: calc(var(--wait, 0ms) + 100ms); }
+  section > :global(div > :nth-child(3)) { animation-delay: calc(var(--wait, 0ms) + 145ms); }
+  section > :global(div > :nth-child(4)) { animation-delay: calc(var(--wait, 0ms) + 185ms); }
+  section > :global(div > :nth-child(5)) { animation-delay: calc(var(--wait, 0ms) + 220ms); }
+  section > :global(div > :nth-child(6)) { animation-delay: calc(var(--wait, 0ms) + 250ms); }
+  section > :global(div > :nth-child(n + 7)) { animation-delay: calc(var(--wait, 0ms) + 275ms); }
+  @keyframes -global-setup-rise { from { opacity: 0; transform: translate3d(0, 16px, 0); } }
+  @keyframes -global-setup-appear { from { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { section > :global(h1), section > :global(p), section > :global(div > *) { animation-name: setup-appear; animation-delay: 0ms; } }
+  /* Leaving: the page clears and only the logo travels on, into its place in the app. */
+  .setup:global(.leaving) { background: transparent; pointer-events: none; transition: background-color 320ms ease 150ms; }
+  .setup:global(.leaving) .ink b { background: var(--accent); opacity: 1; transition: opacity 500ms ease 200ms; }
+  .setup:global(.leaving) > :not(.bars) { opacity: 0; transition: opacity 180ms ease; }
   section.with-keys { padding-bottom: calc(var(--keyboard) + 44px); }
   .keyboard { position: absolute; z-index: 1; inset: auto var(--side) calc(24px + var(--safe-bottom)); height: var(--keyboard); }
 
@@ -288,9 +385,11 @@
     .setup { --side: 24px; }
     header { top: calc(8px + var(--safe-top)); }
     .chat { padding-top: 56px; }
-    section { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 22px; }
+    section { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 12px; padding-top: 22px; }
     section > :global(:not(h1)) { font-size: 16px; }
     section :global(.acts) { margin-top: 18px; }
     section :global(.acts:not(.even) .main) { flex: 1 1 100%; }
+    section :global(.acts .btn-quiet.main) { flex: 1 1 auto; }
+    section.with-keys :global(.acts:not(.even) .main) { flex: 0 1 auto; } /* one row, so the keys below stay clear */
   }
 </style>

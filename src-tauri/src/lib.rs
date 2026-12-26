@@ -9,13 +9,23 @@ mod analytics;
 #[cfg(desktop)]
 mod agent_api;
 #[cfg(desktop)]
+mod agent_diagnostics;
+#[cfg(desktop)]
 mod agent_discovery;
 mod android;
 mod api;
+mod app_access;
+mod app_dictation;
 mod app_hotkey;
 mod app_setup;
 #[cfg(desktop)]
 mod app_tray;
+#[cfg(desktop)]
+mod browser_apps;
+#[cfg(desktop)]
+mod native_host;
+#[cfg(desktop)]
+pub use native_host::{client_proof, run_native_host, server_proof};
 #[cfg(not(desktop))]
 mod app_tray {
     use tauri::AppHandle;
@@ -212,6 +222,7 @@ pub fn run() {
         lifecycle: pipeline::DictationLifecycle::Idle,
         analytics_run_id: None,
         target: WindowTarget::default(),
+        #[cfg(not(target_os = "android"))]
         pill_placement: None,
         pill_placement_stale: false,
         recording_context: None,
@@ -224,6 +235,8 @@ pub fn run() {
         failover_session_id: None,
         failover_reuse_id: false,
         failover_started_at_unix: 0,
+        reservation: 0,
+        app_session: None,
     }));
 
     crate::system::logger::init_early();
@@ -412,6 +425,10 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 crate::system::linux_webview::configure_window(&window);
             }
+            if let Err(error) = app_access::manage(app.handle()) {
+                log::warn!("App access is unavailable: {error}");
+            }
+            app_dictation::manage(app.handle());
             #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
             if is_dev_session() {
                 app.manage(settings.clone());
@@ -510,6 +527,12 @@ pub fn run() {
                     }
                     Err(error) => log::warn!("Could not locate home for agent discovery: {error}"),
                 }
+            }
+
+            #[cfg(desktop)]
+            {
+                let settings = settings.clone();
+                tauri::async_runtime::spawn_blocking(move || browser_apps::refresh_at_startup(&settings));
             }
 
             #[cfg(desktop)]
@@ -726,6 +749,7 @@ pub fn run() {
                             return;
                         }
                         api.prevent_close();
+                        crate::analytics::setup_closed(window.app_handle(), "window_closed");
                         #[cfg(target_os = "macos")]
                         {
                             hide_main_window(window.app_handle());
@@ -787,6 +811,10 @@ pub fn run() {
             #[cfg(desktop)] agent_api::agent_pending_request,
             #[cfg(desktop)] agent_api::agent_respond,
             #[cfg(desktop)] agent_api::agent_revoke_all,
+            #[cfg(desktop)] browser_apps::browser_apps_status,
+            #[cfg(desktop)] browser_apps::browser_apps_set,
+            app_access::access_list,
+            app_access::access_revoke,
             system::windows_titlebar::get_native_titlebar_metrics,
             system::windows_titlebar::set_native_titlebar_theme,
             system::omarchy_theme::get_omarchy_theme,
@@ -880,6 +908,7 @@ pub fn run() {
             commands::lint_cleanup_prompt,
             commands::test_cleanup_prompt,
             commands::get_microphones,
+            commands::get_echo_cancellation_problem,
             commands::get_memory_mb,
             commands::get_hardware_capabilities,
             commands::set_diagnostics_monitoring,
@@ -900,7 +929,6 @@ pub fn run() {
             commands::get_cancelled_capture,
             commands::copy_paste_failure_to_clipboard,
             commands::pill_placement_support,
-            commands::undo_last_paste,
             commands::set_pill_hit_rect,
             commands::set_pill_interactive,
             #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
@@ -1034,10 +1062,13 @@ pub fn run() {
                 log::info!("app exit requested");
             }
             if let tauri::RunEvent::Exit = _event {
+                #[cfg(desktop)]
+                agent_api::withdraw_discovery(_app);
                 crate::media::sound::release_all_mutes_on_exit();
                 log::info!("app exiting; unloading local models");
                 crate::media::realtime_reuse::evict_if_idle("unload_immediately", true);
                 crate::pipeline::failover::flush_on_exit(_app);
+                crate::analytics::setup_closed(_app, "app_quit");
                 crate::analytics::with(_app, |analytics| analytics.finish_on_exit());
                 crate::system::shutdown_local_models(_app);
                 #[cfg(target_os = "windows")]

@@ -171,7 +171,6 @@
 <svelte:window ononline={() => (online = true)} onoffline={() => (online = false)} />
 
 <h2 class="settings-h">Sync</h2>
-<p class="settings-lede">Keep your words, Contexts, and history the same on every device.</p>
 
 <div class="top">
   <SyncStatusCard {summary} count={peers.length} thisIcon={isAndroid ? 'phone' : 'monitor'} otherIcon={peers.length ? deviceIcon(peers[0].name) : 'plus'} />
@@ -235,7 +234,7 @@
 {/if}
 
 <Group title="This device">
-  <Row label="Name" description="How your other devices see this one." target="sync-this-device" class="name-row">
+  <Row label="Name" target="sync-this-device" class="name-row">
     <input
       class="ui-input name"
       bind:value={deviceName}
@@ -249,7 +248,7 @@
       onblur={() => void saveName()}
     />
   </Row>
-  <Row label="Synchronous muting" description="Mute paired devices while you dictate here, and mute this one while you dictate there." target="sync-muting">
+  <Row label="Mute my other devices while I dictate" target="sync-muting">
     <Toggle checked={muting.enabled} onchange={(value) => muting.setEnabled(value)} disabled={muting.disabled} label="Synchronous muting" bind:error={muting.flashError} />
     {#snippet below()}
       {#if muting.loadFailed}

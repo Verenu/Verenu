@@ -27,6 +27,7 @@ tauri-build = { version = "2", features = [] }
 url = "2"
 
 [dependencies]
+verenu-log-templates = { path = "log-templates" }
 axum = { version = "0.8" }
 fs2 = "0.4"
 tauri-plugin-wdio = { version = "=1.4.0", optional = true }
@@ -62,12 +63,15 @@ nnnoiseless = "0.4"
 base64      = "0.22"
 anyhow      = "1"
 unicode-segmentation = "1.12"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 log         = "0.4"
 chrono      = { version = "0.4", features = ["serde"] }
 iana-time-zone = "0.1"
 crossbeam-queue = "0.3"
 flate2      = "1"
 sha2        = "0.10"
+hmac        = "0.12"
+regex       = "1"
 tar         = "0.4"
 zip         = { version = "9", default-features = false, features = ["deflate"] }
 transcribe-rs = { version = "0.3.11", features = ["onnx", "vad-silero"] }
@@ -141,12 +145,17 @@ ashpd = { version = "0.13", default-features = false, features = ["tokio", "glob
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
 secret-service = { version = "5.2", default-features = false, features = ["rt-tokio-crypto-rust"] }
 wl-clipboard-rs = "0.9.4"
+# Same versions wl-clipboard-rs already resolves. "staging" adds idle-notify,
+# which tells whether the user touched anything since the last paste.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 zbus = "5.19"
 # Matches the version tao/wry already resolve (see Cargo.lock) so the
 # gtk::ApplicationWindow returned by WebviewWindow::gtk_window() and the
 # gtk::Settings used to theme it are the same type, not a version mismatch.
 gtk = "0.18"
 webkit2gtk = "2.0.2"
+verenu-echo-canceller = { path = "echo-canceller" }
 
 [dev-dependencies]
 url = "2"
@@ -159,6 +168,13 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Unoptimized, echo cancellation is slower than real time.
+[profile.dev.package.verenu-echo-canceller]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3
 
 [profile.release]
 opt-level  = "s"

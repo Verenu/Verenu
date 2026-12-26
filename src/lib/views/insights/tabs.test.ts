@@ -4,10 +4,10 @@ import type { Context } from '../../stores';
 import ActivityChart from './ActivityChart.svelte';
 import type { GithubSnapshot } from './github';
 import HabitsTab from './HabitsTab.svelte';
-import KeyFigures from './KeyFigures.svelte';
+import Overview from './Overview.svelte';
+import { modelRows, money, overviewRows } from './overview';
 import PlacesTab from './PlacesTab.svelte';
-import Recap from './Recap.svelte';
-import { cachedInsights, rememberInsights, resetInsightsSessionForTests } from './session.svelte';
+import { cachedInsights, forgetInsights, historyChanges, rememberInsights, resetInsightsSessionForTests } from './session.svelte';
 import { EMPTY_INSIGHTS, type InsightsPayload } from './types';
 import WordsTab from './WordsTab.svelte';
 
@@ -36,25 +36,38 @@ describe('HabitsTab', () => {
   });
 });
 
-describe('Recap', () => {
-  const recap = (patch: Partial<InsightsPayload>) => text(render(Recap, { props: { data: payload(patch) } }).body);
-
-  it('compares with the period before, but never for all time', () => {
-    const both = totals({ words_in_range: 4_000, words_prev_range: 100 });
-    expect(recap({ totals: both })).toContain('40×');
-    expect(recap({ totals: both, range_days: 0 })).not.toContain('40×');
+describe('Overview', () => {
+  it('opens with three figures and one line per detail screen', () => {
+    const data = payload({ totals: totals({ words_in_range: 1_284, total_words: 1_284, total_transcriptions: 7, total_speaking_ms: 9 * 60_000 }), daily: week.map((d) => day(d, 180)) });
+    const rows = overviewRows(data, null, (name) => name);
+    const body = text(render(Overview, { props: { data, metric: 'words', rows, rangeText: 'the last 7 days', onmetric: () => {}, onopen: () => {} } }).body);
+    for (const part of ['Words 1,284', 'Time saved', 'Pace', 'Your habits', 'Apps and sites', 'Your words', 'Speed and cost']) expect(body).toContain(part);
   });
 
-  it('leaves out time saved when there is none to speak of', () => {
-    const small = recap({ totals: totals({ words_in_range: 12, total_speaking_ms: 6_000 }) });
-    expect(small).toContain('12 words');
-    expect(small).not.toContain('typing');
+  it('answers each line only when there is something to say', () => {
+    const rows = (patch: Partial<InsightsPayload>) => Object.fromEntries(overviewRows(payload(patch), null, (name) => name).map((row) => [row.tab, row.value]));
+    expect(Object.values(rows({}))).toEqual(['', '', '', '']);
+    const place = { name: 'code', kind: 'app' as const, words: 900, transcriptions: 9, speaking_ms: 1, prev_words: 300 };
+    expect(rows({ places: { top: [place], count: 1, dictations: 9, unknown: 0, prev_comparable: true }, speed: { ...EMPTY_INSIGHTS.speed, measured: 9, median_ms: 1_400 } }))
+      .toMatchObject({ places: 'Mostly code', speed: '1.4 s', habits: '' });
   });
-});
 
-describe('KeyFigures', () => {
-  it('says so when pace was never measured', () => {
-    expect(text(render(KeyFigures, { props: { data: payload({ daily: week.map((d) => day(d, 2)) }) } }).body)).toContain('Not measured yet');
+  it('calls it free only when no price is missing', () => {
+    const usage = (provider: string, model: string) => ({ provider, model, task: 'transcription', audio_ms: 60_000, input_chars: 0, output_chars: 0, calls: 1 }) as never;
+    const speed = (providers: never[]) => overviewRows(payload({ providers }), null, (name) => name).find((row) => row.tab === 'speed')?.value;
+    expect(speed([usage('local', 'parakeet')])).toBe('free');
+    expect(speed([usage('local', 'parakeet'), usage('custom', 'unlisted')])).toBe('');
+    expect(speed([usage('groq', 'whisper-large-v3'), usage('custom', 'unlisted')])).toMatch(/^about/);
+  });
+
+  it('puts the time and cost of one model on one line', () => {
+    const speed = { provider: 'groq', model: 'whisper', task: 'transcription', median_ms: 400, runs: 3 } as never;
+    const usage = (model: string) => ({ provider: 'groq', model, task: 'transcription', cost: 0.01 }) as never;
+    expect(modelRows([speed], [usage('whisper'), usage('older')]).map((row) => [row.model, row.median_ms, row.usage?.cost])).toEqual([['whisper', 400, 0.01], ['older', null, 0.01]]);
+  });
+
+  it('shows small amounts in cents', () => {
+    expect([0.771, 0.0011, 0.00001].map(money)).toEqual(['77¢', '0.11¢', 'Under 0.01¢']);
   });
 });
 
@@ -75,17 +88,17 @@ describe('PlacesTab', () => {
   it('says which dictations the ranking cannot see', () => {
     const data = payload({
       totals: totals({ words_in_range: 100, total_transcriptions: 50 }),
-      places: { top: [{ name: 'code', kind: 'app', words: 80, transcriptions: 40, speaking_ms: 1_000, prev_words: 0 }], count: 1, dictations: 40, prev_comparable: false },
+      places: { top: [{ name: 'code', kind: 'app', words: 80, transcriptions: 40, speaking_ms: 1_000, prev_words: 0 }], count: 1, dictations: 38, unknown: 2, prev_comparable: false },
     });
     const body = text(render(PlacesTab, { props: { data, contexts, placeName: (name: string) => name, oncontext: () => {} } }).body);
-    expect(body).toContain('Covers the 40 dictations still in your history');
+    expect(body).toContain('Not counted: 10 deleted and 2 without a known app.');
     expect(body).not.toContain('Change');
   });
 });
 
 describe('WordsTab', () => {
   const words = (cleanup: Partial<InsightsPayload['cleanup']>, dictations = 5) => text(render(WordsTab, {
-    props: { data: payload({ totals: totals({ total_transcriptions: dictations }), cleanup: { ...EMPTY_INSIGHTS.cleanup, ...cleanup } }), contextName: () => null, onadded: () => {} },
+    props: { data: payload({ totals: totals({ total_transcriptions: dictations }), cleanup: { ...EMPTY_INSIGHTS.cleanup, ...cleanup } }), contextName: () => null, onadded: () => {}, details: true },
   }).body);
 
   it('marks partial counts as minimums', () => {
@@ -108,13 +121,13 @@ describe('ActivityChart with GitHub', () => {
   });
 
   it.each(['contributions', 'public_commits'] as const)('names %s and says it has its own scale', (source) => {
-    const { body } = render(ActivityChart, { props: { daily: week.map((d) => day(d, 200)), metric: 'words', onmetric: () => {}, github: github(source), rangeText: 'the last 7 days' } });
+    const { body } = render(ActivityChart, { props: { daily: week.map((d) => day(d, 200)), metric: 'words', github: github(source), rangeText: 'the last 7 days' } });
     expect(text(body)).toContain(source === 'contributions' ? 'Contributions, own scale' : 'Public commits, own scale');
     expect(body).toContain('on a separate scale');
   });
 
   it('draws no legend without GitHub', () => {
-    const { body } = render(ActivityChart, { props: { daily: week.map((d) => day(d, 200)), metric: 'words', onmetric: () => {}, rangeText: 'the last 7 days' } });
+    const { body } = render(ActivityChart, { props: { daily: week.map((d) => day(d, 200)), metric: 'words', rangeText: 'the last 7 days' } });
     expect(body).not.toContain('chart-legend');
   });
 });
@@ -130,5 +143,13 @@ describe('results kept between visits', () => {
     expect(cachedInsights(7, null)).toBeNull();
     for (let id = 10; id < 16; id++) rememberInsights(7, id, payload({ context_id: id }));
     expect(cachedInsights(30, null)).toBeNull();
+  });
+
+  it('forgets every result once history was deleted, and tells an open page', () => {
+    const before = { ...historyChanges };
+    rememberInsights(30, null, payload({ range_days: 30 }));
+    forgetInsights();
+    expect(cachedInsights(30, null)).toBeNull();
+    expect(historyChanges).toEqual({ count: before.count + 1, deletions: before.deletions + 1 });
   });
 });

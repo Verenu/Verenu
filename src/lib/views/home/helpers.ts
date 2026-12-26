@@ -11,7 +11,7 @@ export interface Entry {
   website_domain?: string | null;
   duration_ms?: number | null;
 }
-export interface Stats { total_words: number; avg_wpm: number; day_streak: number; }
+export interface Stats { total_words: number; words_today?: number; avg_wpm: number; day_streak: number; }
 
 /** `label` is the day an item belongs to, so the sticky heading can name the day in view. */
 export type RenderItem =
@@ -89,19 +89,4 @@ export function historyItems(entries: readonly Entry[]): RenderItem[] {
     items.push({ type: 'row', key: `row-${entry.id}`, label, entry });
   }
   return items;
-}
-
-/**
- * Words dictated today, from the loaded rows. `partial` means more of today may not be loaded yet.
- * Rows synced from another device can sit between newer ones, so every loaded row counts.
- */
-export function wordsToday(entries: readonly Entry[], hasMore: boolean, now = new Date()): { words: number; partial: boolean } {
-  const today = localDayKey(now.toISOString());
-  let words = 0;
-  let lastIsToday = false;
-  for (const entry of entries) {
-    lastIsToday = localDayKey(entry.created_at) === today;
-    if (lastIsToday) words += entry.words;
-  }
-  return { words, partial: hasMore && lastIsToday };
 }

@@ -1,42 +1,38 @@
 <script lang="ts">
-  import Segmented from '../../components/Segmented.svelte';
   import ChartFrame from './ChartFrame.svelte';
   import { activityDescription, activityLabel, activityRangeDescription, alignActivity, type GithubSnapshot } from './github';
   import { fmtCompact, fmtDay, fmtDayLong, fmtNumber, niceCeiling, parseLocalDay } from './helpers';
+  import { typing } from './session.svelte';
   import { barPath, bucketDays, chartUnit, fmtSpokenDuration, labelIndexes, metricValue, niceBand, type ActivityBucket, type ChartMetric } from './story';
   import type { InsightsDay } from './types';
 
   let {
     daily,
     metric,
-    onmetric,
+    kept = 1,
     github = null,
     rangeText,
   }: {
     daily: InsightsDay[];
     metric: ChartMetric;
-    onmetric: (metric: ChartMetric) => void;
+    /** Share of the spoken words that made it into the text, for time saved. */
+    kept?: number;
     github?: GithubSnapshot | null;
     /** "the last 30 days" */
     rangeText: string;
   } = $props();
 
-  const HEIGHT = 190;
+  const HEIGHT = 200;
   const TOP = 8;
   const STRIP = 34;
-  const METRICS: { value: ChartMetric; label: string }[] = [
-    { value: 'words', label: 'Words' },
-    { value: 'time', label: 'Time' },
-    { value: 'pace', label: 'Pace' },
-  ];
-  const TITLES: Record<ChartMetric, string> = { words: 'Words per', time: 'Speaking time per', pace: 'Pace per' };
+  const TITLES: Record<ChartMetric, string> = { words: 'Words per', saved: 'Time saved per', pace: 'Pace per' };
 
   let active = $state<number | null>(null);
 
   const unit = $derived(chartUnit(daily.length));
   const activity = $derived(alignActivity(daily, github));
   const buckets = $derived(bucketDays(daily, unit, activity));
-  const values = $derived(buckets.map((bucket) => metricValue(bucket, metric)));
+  const values = $derived(buckets.map((bucket) => metricValue(bucket, metric, typing.wpm, kept)));
   const known = $derived(values.filter((value): value is number => value !== null));
   const scale = $derived(metric === 'pace' ? niceBand(known) : { min: 0, max: niceCeiling(Math.max(0, ...known)) });
   const y = (value: number) => TOP + (HEIGHT - TOP) * (1 - (value - scale.min) / (scale.max - scale.min));
@@ -52,7 +48,7 @@
   const showMean = $derived(known.filter((value) => value > 0).length >= 3 && mean > 0);
 
   function axisText(value: number): string {
-    if (metric === 'time') {
+    if (metric === 'saved') {
       if (scale.max >= 120) return `${Number((value / 60).toFixed(1))} h`;
       return `${Number(value.toFixed(1))} min`;
     }
@@ -64,7 +60,7 @@
 
   function valueLabel(value: number | null): string {
     if (metric === 'pace') return value === null ? 'No speech measured' : `${fmtNumber(value)} words a minute`;
-    if (metric === 'time') return value !== null && value > 0 && value < 1 ? 'Under a minute' : fmtSpokenDuration((value ?? 0) * 60_000);
+    if (metric === 'saved') return value !== null && value > 0 && value < 1 ? 'Under a minute' : fmtSpokenDuration((value ?? 0) * 60_000);
     return `${fmtNumber(value ?? 0)} ${Math.round(value ?? 0) === 1 ? 'word' : 'words'}`;
   }
 
@@ -106,15 +102,7 @@
 </script>
 
 <section class="activity" aria-labelledby="activity-h">
-  <header>
-    <div>
-      <h2 class="ui-group-title" id="activity-h">{TITLES[metric]} {unit}</h2>
-      {#if showMean}
-        <p class="mean"><span class="mean-key" aria-hidden="true"></span>Average {valueLabel(mean)}</p>
-      {/if}
-    </div>
-    <Segmented value={metric} options={METRICS} label="Show in chart" onchange={onmetric} />
-  </header>
+  <h2 class="sr" id="activity-h">{TITLES[metric]} {unit}</h2>
 
   <ChartFrame
     count={buckets.length}
@@ -147,7 +135,6 @@
         </g>
       {/if}
       <line class="base" x1={gutter} x2={width} y1={HEIGHT} y2={HEIGHT} />
-      {#if showMean}<line class="mean-line" x1={gutter} x2={width} y1={y(mean)} y2={y(mean)} />{/if}
       {#if github}
         {@const floor = HEIGHT + 14 + STRIP}
         {#each buckets as bucket, i}
@@ -173,20 +160,17 @@
 
   {#if github}
     <p class="chart-legend">
-      <span><i class="key-words" aria-hidden="true"></i>{METRICS.find((option) => option.value === metric)?.label}</span>
+      <span><i class="key-words" aria-hidden="true"></i>{{ words: 'Words', saved: 'Time saved', pace: 'Pace' }[metric]}</span>
       <span><i class="key-github" aria-hidden="true"></i>{activityLabel(github)}, own scale</span>
     </p>
   {/if}
 </section>
 
 <style>
-  .activity { min-width: 0; padding: var(--s-4) var(--s-5) var(--s-3); }
-  header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s-2) var(--s-4); margin-bottom: var(--s-5); }
-  .mean { display: flex; align-items: center; gap: 7px; margin: 1px 0 0; color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
-  .mean-key { width: 16px; border-top: 1.5px dashed var(--ink-faint); }
+  .activity { min-width: 0; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .grid { stroke: var(--line-soft); shape-rendering: crispEdges; }
   .base { stroke: var(--line-strong); shape-rendering: crispEdges; }
-  .mean-line { stroke: var(--ink-faint); stroke-dasharray: 3 4; shape-rendering: crispEdges; }
   .tick { fill: var(--ink-mute); font-size: 11.5px; font-variant-numeric: tabular-nums; text-anchor: end; }
   .word-bar { fill: var(--voice); }
   .dim .word-bar:not(.on) { opacity: 0.4; }
@@ -199,5 +183,4 @@
   .chart-legend i { width: 8px; height: 8px; border-radius: 2px; }
   .key-words { background: var(--voice); }
   .key-github { background: var(--ink-faint); opacity: 0.55; }
-  @container insights (max-width: 520px) { .activity { padding: var(--s-4) var(--s-4) var(--s-3); } }
 </style>

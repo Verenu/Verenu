@@ -1,37 +1,110 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { invoke, isTauriRuntime } from '../tauri';
+  import { invoke } from '../tauri';
+  import { isBrowserDevSession } from '../devSession';
+  import { startPolling } from '../polling';
+  import { isDictationOnly, type AccessRequest } from '../appAccess';
   import AgentPairDialog from './AgentPairDialog.svelte';
+  import AppPairDialog from './AppPairDialog.svelte';
 
-  let request = $state<{ code: string; id: string; persistent: boolean } | null>(null);
+  const ALLOW_DELAY_MS = 1000;
+  type ShownRequest = AccessRequest & { opened: number };
+
+  // Never edited while shown. Each opening gets its own number, so a dialog
+  // that is still closing cannot answer the request that replaced it.
+  let shown = $state.raw<ShownRequest | null>(null);
+  let opened = 0;
+  let allowReady = $state(false);
+  let allowTimer: ReturnType<typeof setTimeout> | undefined;
   let busy = $state(false);
+  let polling: ReturnType<typeof startPolling> | undefined;
+  let error = $state('');
 
   async function refresh() {
-    if (!isTauriRuntime() || busy) return;
-    try { request = await invoke<{ code: string; id: string; persistent: boolean } | null>('agent_pending_request'); }
-    catch { request = null; }
+    if (isBrowserDevSession() || busy) return;
+    let next: AccessRequest | null = null;
+    try { next = await invoke<AccessRequest | null>('agent_pending_request'); }
+    catch { /* No desktop backend, so nothing can be waiting. */ }
+    if (busy) return;
+    if (shown) {
+      // Any difference closes the dialog. The next check opens a new one.
+      if (!next || !sameRequest(shown, next)) close();
+    } else if (next) {
+      shown = { ...next, opened: ++opened };
+      delayAllow();
+    }
   }
 
-  async function respond(approve: boolean, scopes: string[] = []) {
-    if (!request || busy) return;
+  function sameRequest({ opened: _, ...current }: ShownRequest, next: AccessRequest) {
+    return JSON.stringify(current) === JSON.stringify(next);
+  }
+
+  function close() {
+    shown = null;
+    error = '';
+    allowReady = false;
+    clearTimeout(allowTimer);
+  }
+
+  /** A click or key press meant for something else must not approve. */
+  function delayAllow() {
+    allowReady = false;
+    clearTimeout(allowTimer);
+    allowTimer = setTimeout(() => { allowReady = true; }, ALLOW_DELAY_MS);
+  }
+
+  function onWindowFocus() {
+    if (shown) delayAllow();
+    polling?.request();
+  }
+
+  async function respond(answered: ShownRequest, approve: boolean, scopes: string[] = []) {
+    if (busy || answered.opened !== shown?.opened || (approve && !allowReady)) return;
     busy = true;
-    try { await invoke('agent_respond', { id: request.id, approve, scopes }); }
-    finally { request = null; busy = false; }
+    error = '';
+    try {
+      await invoke('agent_respond', { id: answered.id, approve, scopes });
+      close();
+    } catch {
+      error = 'Your choice was not saved. Try again, or start over from the app that asked.';
+    } finally { busy = false; }
   }
 
   onMount(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), 1000);
-    return () => clearInterval(timer);
+    // Verenu shows its window when a request arrives. Becoming visible checks
+    // at once, because browsers slow down timers in a hidden window.
+    polling = startPolling(refresh, 1000, { hiddenIntervalMs: 1000 });
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      window.removeEventListener('focus', onWindowFocus);
+      polling?.stop();
+      clearTimeout(allowTimer);
+    };
   });
 </script>
 
-{#if request}
-  <AgentPairDialog
-    code={request.code}
-    persistent={request.persistent}
-    {busy}
-    ondeny={() => void respond(false)}
-    onapprove={(scopes) => void respond(true, scopes)}
-  />
-{/if}
+{#each shown ? [shown] : [] as request (request.opened)}
+  {#if request.client && isDictationOnly(request.client.scopes)}
+    <AppPairDialog
+      client={request.client}
+      code={request.code}
+      persistent={request.persistent}
+      {allowReady}
+      {busy}
+      {error}
+      ondeny={() => void respond(request, false)}
+      onapprove={() => void respond(request, true, ['dictation'])}
+    />
+  {:else}
+    <AgentPairDialog
+      client={request.client}
+      code={request.code}
+      persistent={request.persistent}
+      {allowReady}
+      {busy}
+      {error}
+      ondeny={() => void respond(request, false)}
+      onapprove={(scopes) => void respond(request, true, scopes)}
+    />
+  {/if}
+{/each}

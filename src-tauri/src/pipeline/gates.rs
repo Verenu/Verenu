@@ -371,19 +371,6 @@ fn last_sentence(text: &str) -> &str {
     trimmed[start..].trim()
 }
 
-pub(super) fn preview_text(s: &str, limit: usize) -> String {
-    if !crate::system::logger::is_verbose() {
-        return format!("<{} chars redacted>", s.chars().count());
-    }
-    let compact = s.replace(['\n', '\r'], " ");
-    let compact = compact.trim();
-    if compact.chars().count() > limit {
-        format!("{}...", compact.chars().take(limit).collect::<String>())
-    } else {
-        compact.to_string()
-    }
-}
-
 pub(super) fn normalize_transcription_math_artifacts(raw: &str) -> String {
     let chars: Vec<char> = raw.chars().collect();
     let mut out = String::with_capacity(chars.len());

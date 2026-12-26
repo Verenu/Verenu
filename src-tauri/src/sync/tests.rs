@@ -11,6 +11,9 @@ use crate::DbHandle;
 #[path = "regression_tests.rs"]
 mod regression_tests;
 
+#[path = "sync_work_tests.rs"]
+mod sync_work_tests;
+
 #[path = "device_tests.rs"]
 mod device_tests;
 

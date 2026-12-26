@@ -25,7 +25,7 @@ mod gates;
 mod pill;
 #[cfg(target_os = "android")]
 mod pill {
-    use tauri::{AppHandle, Emitter};
+    use tauri::AppHandle;
 
     pub(crate) fn queue_pill_context(_context: &str) {}
 
@@ -40,6 +40,9 @@ mod pill {
     pub(crate) fn update_pill_state(_app: &AppHandle, _state: &str) {}
 
     pub(crate) fn hide_pill(_app: &AppHandle) {}
+
+    /// The sheet in `VerenuDictateActivity` names the app on Android.
+    pub(crate) fn keep_app_pill(_app: &AppHandle) {}
 
     pub(crate) fn set_pill_interactive(
         _app: &AppHandle,
@@ -62,18 +65,24 @@ mod pill {
     pub(crate) fn emit_pill_cleanup(_app: &AppHandle, _cleanup: &str) {}
     pub(crate) fn dismiss_pill(_app: &AppHandle, _expected_state: Option<&str>) {}
     pub(crate) fn preview_pill_edge(_app: &AppHandle) {}
-    pub(crate) fn show_done_pill(_app: &AppHandle, _can_undo: bool) {}
+    pub(crate) fn show_done_pill(_app: &AppHandle) {}
 
     pub(crate) async fn show_error_pill(app: &AppHandle, msg: &str) {
-        crate::android::bridge::note_bridge_error(msg);
-        app.emit("verenu:error", msg).ok();
+        if !super::is_for_app(app) {
+            crate::android::bridge::note_bridge_error(msg);
+        }
+        super::emit_error(app, msg);
     }
 
     pub(crate) fn show_clipboard_warning_pill(_app: &AppHandle, _msg: &str) {}
 
+    pub(crate) fn show_hint_pill(_app: &AppHandle, _msg: &str) {}
+
     pub(crate) fn reject_with_pill(app: &AppHandle, msg: &str) {
-        crate::android::bridge::note_bridge_error(msg);
-        app.emit("verenu:error", msg).ok();
+        if !super::is_for_app(app) {
+            crate::android::bridge::note_bridge_error(msg);
+        }
+        super::emit_error(app, msg);
     }
 
     pub(crate) fn show_cancelled_pill(_app: &AppHandle) {}
@@ -85,15 +94,18 @@ mod pill {
 }
 #[cfg(not(target_os = "android"))]
 mod pill_pointer;
+#[cfg(not(target_os = "android"))]
 mod pill_position;
 mod session;
 mod stages_cleanup;
 mod stages_style;
 mod stages_transcription;
 mod state;
+mod tap_hint;
 mod telemetry;
 use crate::analytics::{FailureCategory, Stage};
 use cache::*;
+pub(crate) use chains::transcription_readiness;
 use chains::*;
 use finalize::{finalize_pipeline_completion, PipelineCompletionContext};
 #[cfg(any(test, debug_assertions))]
@@ -105,7 +117,7 @@ pub use fixture::{
 pub(crate) use gates::diagnostic_recording_gate_rms;
 use gates::{
     effective_recording_rms, has_deliverable_cleanup, has_spoken_content, is_transcription_hallucination,
-    normalize_transcription_math_artifacts, preview_text, recording_gate_rms,
+    normalize_transcription_math_artifacts, recording_gate_rms,
     recording_gate_rms_for_sensitivity, silence_floor_gate_rms_for_sensitivity,
     strip_hallucinated_suffix, strip_trailing_hallucination, MIN_RECORDING_MS, MIN_RECORDING_RMS,
 };
@@ -115,14 +127,15 @@ pub(crate) use pill::initialize_pill;
 pub(crate) use pill::native_test_pill;
 pub(crate) use pill::{
     current_pill_state, dismiss_pill, emit_pill_cleanup, emit_pill_context, emit_pill_stage,
-    hide_pill, pill_model_loading, pill_model_ready, preview_pill_edge, replay_pill_state,
+    hide_pill, keep_app_pill, pill_model_loading, pill_model_ready, preview_pill_edge, replay_pill_state,
     set_pill_hit_rect, set_pill_interactive, show_clipboard_warning_pill, show_copied_pill,
     show_pill, update_pill_state,
 };
 use pill::{
-    reject_with_pill, show_cancelled_pill, show_error_pill, show_interrupted_pill,
+    reject_with_pill, show_cancelled_pill, show_error_pill, show_hint_pill, show_interrupted_pill,
     show_done_pill, show_partial_paste_pill, show_paste_failed_pill,
 };
+#[cfg(target_os = "linux")]
 pub(crate) use pill_position::{placement_backend, PlacementBackend};
 pub(crate) use session::*;
 use stages_cleanup::*;
@@ -131,6 +144,7 @@ pub(crate) use stages_cleanup::cleanup_output_is_unusable_against_candidates;
 use stages_style::*;
 use stages_transcription::*;
 pub use state::*;
+pub(crate) use tap_hint::{expect_tap, forget_tap, note_quick_tap};
 use telemetry::PipelineTelemetry;
 
 pub(crate) const MAX_ADAPTIVE_SENSITIVITY: u8 = 4;
@@ -256,7 +270,7 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
             show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
             return Err(anyhow::anyhow!(AUDIO_STREAM_ERROR_MESSAGE));
         }
-        app.emit("verenu:error", AUDIO_STREAM_PARTIAL_MESSAGE).ok();
+        emit_error(&app, AUDIO_STREAM_PARTIAL_MESSAGE);
     }
     telemetry.recording_finished(captured_audio.duration_ms);
     if captured_audio.duration_ms < MIN_RECORDING_MS || gate_rms < min_rms {
@@ -295,8 +309,8 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
 
     let cfg = store::load_pipeline_config(&settings_store);
 
-    if let Err(message) = validate_transcription_chain(&cfg, None) {
-        telemetry.failed_at(Stage::Preprocessing, FailureCategory::NotConfigured);
+    if let Err(ChainProblem { category, message }) = validate_transcription_chain(&cfg, None) {
+        telemetry.failed_at(Stage::Preprocessing, category);
         hide_pill(&app);
         anyhow::bail!(message);
     }
@@ -390,7 +404,7 @@ pub async fn run_pipeline_event_only(app: AppHandle, state: SharedState) {
 }
 
 /// Finishes the recording that owns `ended_early`, if it is still the current one.
-async fn run_pipeline_for_ended_capture(
+pub(crate) async fn run_pipeline_for_ended_capture(
     app: AppHandle,
     state: SharedState,
     event_only: bool,
@@ -530,7 +544,9 @@ async fn run_pipeline_with_delivery(
         }
         return;
     };
-    if ended_early.is_some() {
+    let app_session = lock_state(&state).ok().and_then(|st| st.current_app().cloned());
+    let for_app = app_session.is_some();
+    if ended_early.is_some() || for_app {
         crate::core::hotkey::set_handless_active(false);
     }
     let trace = diagnostics::start_trace("dictation", None);
@@ -540,7 +556,8 @@ async fn run_pipeline_with_delivery(
             .map(|a| a.inner().clone()),
         state::analytics_run_id(&state),
     )
-    .with_archive(crate::data::archive::Draft::start(&app));
+    .with_archive(crate::data::archive::Draft::start(&app))
+    .for_app(app_session);
     telemetry.context(
         resolved_context_identity.id != db::EVERYWHERE_CONTEXT_ID,
         false,
@@ -552,7 +569,8 @@ async fn run_pipeline_with_delivery(
     let process_name = provided
         .as_ref()
         .map(|input| input.process_name.clone())
-        .or_else(|| target.process_name())
+        // Setup's test is spoken into Verenu itself, not into another app.
+        .or_else(|| if event_only { Some("verenu".into()) } else { target.process_name() })
         .unwrap_or_else(|| "unknown".into())
         .to_lowercase();
     let db_handle = app.state::<DbHandle>().inner().clone();
@@ -644,7 +662,7 @@ async fn run_pipeline_with_delivery(
                     log::error!("pipeline: {err}");
                     telemetry.failed_at(Stage::Capture, FailureCategory::AudioTooLong);
                     reject_with_pill(&app, "Failed to prepare recording audio");
-                    failover::abandon_live();
+                    abandon_live_recovery(&telemetry);
                     state::leave_stopping_if_owned(&state, generation);
                     return;
                 }
@@ -659,12 +677,12 @@ async fn run_pipeline_with_delivery(
         let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
         if !capture_is_usable(captured_audio.duration_ms, gate_rms, silence_floor) {
             telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
-            failover::abandon_live();
+            abandon_live_recovery(&telemetry);
             show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
             state::leave_stopping_if_owned(&state, generation);
             return;
         }
-        app.emit("verenu:error", AUDIO_STREAM_PARTIAL_MESSAGE).ok();
+        emit_error(&app, AUDIO_STREAM_PARTIAL_MESSAGE);
     }
     telemetry.recording_finished(captured_audio.duration_ms);
     archive_audio(&telemetry, &captured_audio);
@@ -678,7 +696,7 @@ async fn run_pipeline_with_delivery(
     ) {
         telemetry.discarded(gate_rejection(captured_audio.duration_ms, rms));
         state::note_sensitivity_rejection(&state);
-        failover::abandon_live();
+        abandon_live_recovery(&telemetry);
         state::leave_stopping_if_owned(&state, generation);
         return;
     }
@@ -702,6 +720,7 @@ async fn run_pipeline_with_delivery(
         captured_audio: captured_audio.clone(),
         context: resolved_context_identity.clone(),
         target: target.clone(),
+        for_app,
     };
     {
         let (id, started) = lock_state(&state)
@@ -728,6 +747,14 @@ async fn run_pipeline_with_delivery(
     }
     if !state::install_processing(&state, generation, active) {
         telemetry.cancelled();
+        return;
+    }
+    // The app can cancel while the microphone closes, when there is nothing to take yet.
+    if telemetry.app().is_some_and(|app| app.is_finished()) {
+        telemetry.cancelled();
+        if state::leave_processing_if_owned(&state, generation) {
+            hide_pill(&app);
+        }
         return;
     }
 
@@ -814,9 +841,14 @@ async fn run_pipeline_with_delivery(
             }
         };
     cfg.t3_skill_catalog = resolved_context_identity.t3_skills.clone();
+    if for_app {
+        // The phrase would hand the clipboard to the app.
+        cfg.clipboard_phrase_enabled = false;
+        cfg.auto_learn_enabled = false;
+    }
     // Noise removal may have replaced the samples, and this is what gets transcribed.
     archive_audio(&telemetry, &captured_audio);
-    archive_config(&telemetry, &cfg, &profile, &process_name, &resolved_context_identity);
+    record_config(&telemetry, &cfg, &profile, &process_name, &resolved_context_identity);
     emit_pill_context(&app, &resolved_context_identity.label);
     stages_style::announce_cleanup(&app, &cfg);
     log::debug!(
@@ -844,7 +876,8 @@ async fn run_pipeline_with_delivery(
     }
 
     let retry_captured_at = std::time::Instant::now();
-    if let Ok(mut st) = lock_state(&state) {
+    // Retry would insert the app's text into a window.
+    if let Some(mut st) = lock_state(&state).ok().filter(|_| !for_app) {
         st.retry_capture = Some(RetryCapture {
             speech_vocabulary: cfg.speech_vocabulary.clone(),
             audio: captured_audio.clone(),
@@ -975,10 +1008,9 @@ async fn run_pipeline_with_delivery(
         );
     }
     log::debug!(
-        "pipeline: transcription ok provider={} raw_chars={} raw_preview=\"{}\"",
+        "pipeline: transcription ok provider={} raw_chars={}",
         api_used,
-        raw.chars().count(),
-        preview_text(&raw, 140)
+        raw.chars().count()
     );
     let raw_words = raw.split_whitespace().count();
     telemetry.words(raw_words);
@@ -1013,8 +1045,8 @@ async fn run_pipeline_with_delivery(
     if !has_spoken_content(&raw) || is_transcription_hallucination(&raw) {
         telemetry.discarded(FailureCategory::EmptyResponse);
         log::warn!(
-            "pipeline: transcription had no spoken content or matched a hallucination pattern, dropping silently raw=\"{}\"",
-            preview_text(&raw, 60)
+            "pipeline: transcription had no spoken content or matched a hallucination pattern, dropping silently raw_chars={}",
+            raw.chars().count()
         );
         if state::leave_processing_if_owned(&state, generation) {
             hide_pill(&app);
@@ -1082,9 +1114,8 @@ async fn run_pipeline_with_delivery(
     }
     let api_used = append_cleanup_api_used(api_used, &cleanup_api_used);
     log::debug!(
-        "pipeline: cleanup/snippets ok final_chars={} final_preview=\"{}\" dict_entries={}",
+        "pipeline: cleanup/snippets ok final_chars={} dict_entries={}",
         final_text.chars().count(),
-        preview_text(&final_text, 140),
         dict_entries.len()
     );
     if let Some(span) = cleanup_span {
@@ -1199,13 +1230,39 @@ fn archive_transcript(
 }
 
 /// Records where a dictation went and every setting that can change its cleanup prompt.
-fn archive_config(
+fn record_config(
     telemetry: &PipelineTelemetry,
     cfg: &store::PipelineConfig,
     profile: &str,
     process_name: &str,
     context: &crate::core::context::ResolvedContextIdentity,
 ) {
+    telemetry.record(|record| {
+        use crate::system::dictation_records::{app, id, AppliedSettings};
+        record.app = app(process_name);
+        record.context_id = Some(context.id);
+        record.matched_website = context.website_domain.is_some();
+        record.settings = Some(AppliedSettings {
+            transcription_model: id(&cfg.transcription_default_model),
+            transcription_fallbacks: cfg.transcription_fallback_models.len(),
+            transcription_language: id(&cfg.transcription_language),
+            dual_transcription: cfg.dual_transcription_enabled,
+            cleanup_enabled: cfg.cleanup_enabled,
+            cleanup_model: id(&cfg.cleanup_default_model),
+            cleanup_fallbacks: cfg.cleanup_fallback_models.len(),
+            cleanup_intensity: id(&cfg.cleanup_intensity),
+            cleanup_cache: cfg.cleanup_cache_enabled,
+            custom_cleanup_prompt: !cfg.cleanup_prompt_override.trim().is_empty(),
+            tone: id(profile),
+            contextual_formatting: cfg.contextual_formatting_enabled,
+            caps_lock_uppercase: cfg.caps_lock_uppercase_enabled,
+            voice_commands: cfg.voice_commands_enabled,
+            clipboard_phrase: cfg.clipboard_phrase_enabled,
+            paste_in_chunks: cfg.paste_in_chunks,
+            auto_learn: cfg.auto_learn_enabled,
+            t3_skills: cfg.t3_skill_catalog.is_some(),
+        });
+    });
     telemetry.archive(|draft| {
         for key in [&cfg.key_groq, &cfg.key_openai, &cfg.key_google, &cfg.key_assemblyai, &cfg.key_openrouter, &cfg.key_xai]
             .into_iter()
@@ -1307,6 +1364,26 @@ async fn prepare_clipboard_phrase(
 #[cfg(test)]
 mod tests;
 
+fn is_for_app(app: &AppHandle) -> bool {
+    app.try_state::<SharedState>()
+        .is_some_and(|state| lock_state(&state).is_ok_and(|st| st.current_app().is_some()))
+}
+
+/// Tells Verenu's windows about a failed dictation of the user. Another app's failure goes to
+/// that app and the pill, so setup does not take it for the user's own try.
+fn emit_error(app: &AppHandle, message: &str) {
+    if !is_for_app(app) {
+        app.emit("verenu:error", message).ok();
+    }
+}
+
+/// An app recording has no recovery file. The one on disk is an earlier recording of the user's.
+fn abandon_live_recovery(telemetry: &PipelineTelemetry) {
+    if telemetry.app().is_none() {
+        failover::abandon_live();
+    }
+}
+
 fn append_cleanup_api_used(api_used: String, cleanup_api_used: &str) -> String {
     if cleanup_api_used.is_empty() {
         api_used
@@ -1319,8 +1396,7 @@ pub async fn retry_transcription_impl(
     app: &AppHandle,
     state: &SharedState,
 ) -> anyhow::Result<db::RecentEntry> {
-    state::reserve_starting(state).map_err(anyhow::Error::msg)?;
-    let _retry_reservation = RetryReservation { state };
+    let _retry_reservation = state::RetryReservation::new(state).map_err(anyhow::Error::msg)?;
     let mut retry_expired = false;
     let capture = {
         let mut st = lock_state(state)?;
@@ -1380,8 +1456,8 @@ pub async fn retry_transcription_impl(
     };
     let mut cfg = store::load_pipeline_config(&settings_store);
 
-    if let Err(message) = validate_transcription_chain(&cfg, None) {
-        telemetry.failed_at(Stage::Preprocessing, FailureCategory::NotConfigured);
+    if let Err(ChainProblem { category, message }) = validate_transcription_chain(&cfg, None) {
+        telemetry.failed_at(Stage::Preprocessing, category);
         show_error_pill(app, &message).await;
         anyhow::bail!(message);
     }
@@ -1394,7 +1470,7 @@ pub async fn retry_transcription_impl(
     let everywhere_context = db::query_context(&db_handle, db::EVERYWHERE_CONTEXT_ID).ok();
     capture.profile = apply_app_style_overrides(&mut cfg, mapping.as_ref(), context.as_ref(), everywhere_context.as_ref());
     cfg.paste_in_chunks = cfg!(desktop) && capture.paste_in_chunks;
-    archive_config(&telemetry, &cfg, &capture.profile, &capture.process_name, &capture.context);
+    record_config(&telemetry, &cfg, &capture.profile, &capture.process_name, &capture.context);
     emit_pill_context(app, &capture.context.label);
     stages_style::announce_cleanup(app, &cfg);
 
@@ -1423,8 +1499,8 @@ pub async fn retry_transcription_impl(
     if !has_spoken_content(&raw) || is_transcription_hallucination(&raw) {
         telemetry.discarded(FailureCategory::EmptyResponse);
         log::warn!(
-            "pipeline: retry transcription had no spoken content or matched a hallucination pattern, dropping raw=\"{}\"",
-            preview_text(&raw, 60)
+            "pipeline: retry transcription had no spoken content or matched a hallucination pattern, dropping raw_chars={}",
+            raw.chars().count()
         );
         hide_pill(app);
         anyhow::bail!("Recording was too quiet — nothing was transcribed");
@@ -1505,14 +1581,4 @@ pub async fn retry_transcription_impl(
     let result = result?;
     state::note_sensitivity_success(state);
     Ok(result)
-}
-
-struct RetryReservation<'a> {
-    state: &'a SharedState,
-}
-
-impl Drop for RetryReservation<'_> {
-    fn drop(&mut self) {
-        state::cancel_starting_reservation(self.state);
-    }
 }

@@ -4,8 +4,9 @@
   import { createListenerScope } from './lib/listenerScope';
   import AgentAccessibilityDump from './lib/components/AgentAccessibilityDump.svelte';
   import { describeAudioStatus } from './lib/pill/audioStatus';
+  import { createClickAreaReporter } from './lib/pill/clickArea';
   import { createPillController, isListening, type PillView } from './lib/pill/controller';
-  import { createPillEngine, type PillRest } from './lib/pill/engine';
+  import { createPillEngine } from './lib/pill/engine';
   import { BUTTONS, type ButtonName } from './lib/pill/layout';
 
   /** The working glyphs are named for this many dictations, then they speak for themselves. */
@@ -52,7 +53,6 @@
     retry: act,
     resume: act,
     copy: act,
-    unpaste: act,
   };
 
   onMount(() => {
@@ -60,22 +60,7 @@
     let mounted = true;
     let shown: PillView['state'] = 'idle';
 
-    // The native side takes clicks only inside this rectangle. Replies carry the
-    // state they belong to, so a late one cannot open the next dictation's pill.
-    let inputs = Promise.resolve();
-    let newest = 0;
-    let sent = '';
-    function report(rest: PillRest) {
-      const ticket = ++newest;
-      const expectedState = controller.backendState;
-      const key = JSON.stringify([rest.rect, rest.interactive, expectedState]);
-      if (key === sent) return;
-      sent = key;
-      inputs = inputs.then(async () => {
-        if (rest.interactive) await invoke('set_pill_hit_rect', rest.rect);
-        if (ticket === newest) await invoke('set_pill_interactive', { interactive: rest.interactive, expectedState });
-      }).catch(() => { sent = ''; });
-    }
+    const report = createClickAreaReporter(invoke, () => controller.backendState);
 
     const engine = createPillEngine(
       { stage, pill, ink, inner, words, buttons, tones },
@@ -97,7 +82,7 @@
         engine.show({ ...view, message: view.message && classifyIpcError(view.message).message });
         dumpExtras = {
           pillState: view.state, backendState: controller.backendState, edge: view.edge, errorMsg: view.message,
-          contextLabel: view.context, cleanup: view.cleanup, audioStatus: view.audio, canUndo: view.canUndo,
+          contextLabel: view.context, contextIsApp: view.app, cleanup: view.cleanup, audioStatus: view.audio,
         };
       },
     });
@@ -167,9 +152,9 @@
 
   const LABELS: Record<ButtonName, string> = {
     dismiss: 'Dismiss', cancel: 'Cancel', confirm: 'Confirm', retry: 'Retry',
-    resume: 'Undo — keep recording', copy: 'Copy to clipboard', unpaste: 'Undo paste',
+    resume: 'Undo — keep recording', copy: 'Copy to clipboard',
   };
-  const TEXT: Partial<Record<ButtonName, string>> = { retry: 'Retry', resume: 'Undo', copy: 'Copy', unpaste: 'Undo' };
+  const TEXT: Partial<Record<ButtonName, string>> = { retry: 'Retry', resume: 'Undo', copy: 'Copy' };
 </script>
 
 <div class="stage" data-state="idle" bind:this={stage}>
@@ -218,6 +203,8 @@
   .inner { position: absolute; left: 0; top: 0; width: 0; height: 0; font: 500 var(--fs-small, 12.5px)/16px var(--sans); will-change: transform; }
   .word { position: absolute; left: 0; top: 0; opacity: 0; white-space: pre; overflow: hidden; pointer-events: none; will-change: transform, opacity; }
   .word:global(.scroll) { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: auto; }
+  /* Another app is recording. Inverted, so it never looks like the name of a context. */
+  .word:global(.app) { overflow: visible; background: var(--pill-fg); color: var(--pill-bg); box-shadow: 0 0 0 3px var(--pill-fg), -4px 0 0 3px var(--pill-fg), 4px 0 0 3px var(--pill-fg); border-radius: 2px; }
   /* The last line fades while there is more below it. */
   .word:global(.scroll.more) { -webkit-mask-image: linear-gradient(#000 calc(100% - 20px), transparent); mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
   .control {

@@ -1,14 +1,15 @@
 <script lang="ts">
-  import { fade } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import { fly } from 'svelte/transition';
   import type { Context, ContextSubApp, ContextTarget, ContextWebsiteTarget } from '../../stores';
   import { appLabel, assignApp, assignSubApp, assignWebsite, contextsStore, removeApp, removeWebsite } from '../../contextsStore.svelte';
   import { overlapNotes } from '../../contextTargets';
   import { classifyIpcError } from '../../errors';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
+  import { portal } from '../../portal';
   import { isAndroid } from '../../platform';
   import AppIcon from '../../components/AppIcon.svelte';
   import Icon from '../../components/Icon.svelte';
-  import InfoTip from '../../components/InfoTip.svelte';
   import SiteIcon from '../../components/SiteIcon.svelte';
   import SubAppIcon from '../../components/SubAppIcon.svelte';
   import AddTargetsDialog from './AddTargetsDialog.svelte';
@@ -37,6 +38,15 @@
 
   let adding = $state(false);
   let notice = $state<{ text: string; undo: () => Promise<unknown> } | null>(null);
+
+  // Long enough to read and reach Undo. It waits while the Add dialog is open, which shows the same text.
+  const NOTICE_MS = 8_000;
+  $effect(() => {
+    if (!notice || adding) return;
+    const timer = setTimeout(() => { notice = null; }, NOTICE_MS);
+    return () => clearTimeout(timer);
+  });
+  function openAdd() { notice = null; adding = true; }
 
   const nameOf = (id: number) => contextsStore.contexts.find((item) => item.id === id)?.name ?? 'another group';
 
@@ -76,18 +86,12 @@
   }
 </script>
 
-<section class="ui-group" aria-labelledby="context-where-title">
-  <div class="ui-group-head">
-    <h3 id="context-where-title" class="ui-group-title title-tip">Where it applies <InfoTip label="Which group wins" text="Every app and website belongs to one group at most. If more than one still fits, the most specific wins. A sub-app comes before a website, and a website before its browser." /></h3>
-  </div>
-  <div class="ui-card target-strip">
+<section class="where" aria-label="Where it applies">
     {#if total === 0}
-      <div class="empty">
-        <p>Add an app or website, and Verenu switches to this group whenever you dictate there.</p>
-        <button type="button" class="btn-primary btn-compact" onclick={() => { adding = true; }}><Icon name="plus" size={14} />Add app or website</button>
-      </div>
+      <button type="button" class="btn-primary btn-compact" onclick={openAdd}><Icon name="plus" size={14} />Add app or website</button>
     {:else}
       <div class="chips">
+        <span class="lead">Used in</span>
         {#each shownApps as target (target.id)}
           {@const name = appLabel(target.executable, target.app_name)}
           <TargetChip label={name} onremove={() => dropApp(target)}><AppIcon exe={target.executable} label={name} size={16} /></TargetChip>
@@ -101,15 +105,15 @@
         {/each}
         {#if cut < total}<button type="button" class="btn-quiet btn-compact chip-action" onclick={() => { showAll = true; }}>Show {total - cut} more</button>
         {:else if total > CHIP_LIMIT + 2}<button type="button" class="btn-quiet btn-compact chip-action" onclick={() => { showAll = false; }}>Show fewer</button>{/if}
-        <button type="button" class="btn-ghost btn-compact chip-action" aria-label="Add app or website" onclick={() => { adding = true; }}><Icon name="plus" size={14} />Add</button>
+        <button type="button" class="btn-ghost btn-compact chip-action" aria-label="Add app or website" onclick={openAdd}><Icon name="plus" size={14} />Add</button>
       </div>
     {/if}
     {#if notice && !adding}
-      <div class="notice" role="status" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>
-        <span>{notice.text}</span><button type="button" class="ui-link" onclick={undo}>Undo</button>
+      <!-- Over the page, so removing one app never moves the next one from under the pointer. -->
+      <div class="notice" use:portal={document.querySelector<HTMLElement>('.notices')} transition:fly={{ y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+        <span role="status">{notice.text}</span><button type="button" class="btn-quiet btn-compact" onclick={undo}><Icon name="undo" size={14} />Undo</button>
       </div>
     {/if}
-  </div>
   {#each notes.slice(0, 3) as text (text)}<p class="note"><Icon name="info" size={14} />{text}</p>{/each}
 </section>
 
@@ -118,13 +122,12 @@
 {/if}
 
 <style>
-  .title-tip { display: inline-flex; align-items: center; gap: 6px; }
-  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-4); }
+  .where { margin-bottom: var(--s-6); }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+  .lead { margin-right: var(--s-1); color: var(--ink-mute); font-size: var(--fs-body); }
   .chip-action { min-height: 30px; }
-  .empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3) var(--s-6); padding: var(--s-4); }
-  .empty p { flex: 1 1 280px; max-width: 58ch; margin: 0; color: var(--ink-soft); font-size: var(--fs-body); line-height: 1.5; text-wrap: pretty; }
-  .notice { display: flex; align-items: baseline; gap: var(--s-3); padding: 9px var(--s-4); border-top: 1px solid var(--line-soft); color: var(--ink-soft); font-size: var(--fs-small); overflow-wrap: anywhere; }
-  .notice .ui-link { flex: 0 0 auto; color: var(--ink-strong); }
+  .notice { display: flex; align-items: center; gap: var(--s-2); width: fit-content; max-width: 100%; min-height: 40px; padding: 4px 6px 4px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--bg-elev); box-shadow: var(--shadow-popover); color: var(--ink); font-size: var(--fs-small); font-weight: 500; overflow-wrap: anywhere; pointer-events: auto; }
+  .notice .btn-quiet { flex: 0 0 auto; }
   .note { display: flex; align-items: flex-start; gap: 7px; margin: var(--s-2) 2px 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; overflow-wrap: anywhere; }
   .note :global(svg) { flex: 0 0 auto; margin-top: 2px; }
 </style>

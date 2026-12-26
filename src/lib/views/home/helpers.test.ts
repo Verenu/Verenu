@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAppLabel, historyItems, wordsToday } from './helpers';
+import { formatAppLabel, historyItems } from './helpers';
 
 describe('history app labels', () => {
   const apps = [
@@ -48,15 +48,5 @@ describe('history rows', () => {
     expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
     expect(items[3].label).toBe(items[2].label);
     expect(historyItems([])).toEqual([]);
-  });
-
-  it("adds up today's words and says when some of today is not loaded", () => {
-    const now = new Date(2026, 5, 15, 12);
-    const rows = [row(3, at(0, 11), 7), row(2, at(0, 9), 5), row(1, at(1, 9), 100)];
-    expect(wordsToday(rows, true, now)).toEqual({ words: 12, partial: false });
-    expect(wordsToday(rows.slice(0, 2), true, now)).toEqual({ words: 12, partial: true });
-    expect(wordsToday(rows.slice(2), false, now)).toEqual({ words: 0, partial: false });
-    expect(wordsToday([row(9, at(0, 11), 7), row(8, at(3, 9), 50), row(7, at(0, 9), 5), rows[2]], true, now)).toEqual({ words: 12, partial: false });
-    expect(wordsToday([], false, now)).toEqual({ words: 0, partial: false });
   });
 });

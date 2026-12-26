@@ -1,12 +1,12 @@
 <script lang="ts">
   import { appStore } from '../../stores';
+  import { contextsStore } from '../../contextsStore.svelte';
   import { currentProblems } from '../../dictationHealthStore.svelte';
   import { icons } from '../../icons';
   import { isMac, isWindows } from '../../platform';
   import { MOTION_MS, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx } from '../../motion';
   import { settingsPage, visibleSettingsSections, type SettingsSectionId } from '../../settingsSections';
   import {
-    formerNameFor,
     requestSettingsSearchNavigation,
     searchSettings,
     type SettingsSearchEntry,
@@ -26,10 +26,13 @@
     | { kind: 'label'; key: string; label: string }
     | { kind: 'section'; key: string; id: SettingsSectionId; label: string; icon: keyof typeof icons };
 
+  /** Few people make sub-apps, so the page joins the list with the first one. Search and links always reach it. */
+  const listed = (id: SettingsSectionId) => id !== 'subapps' || page === id || contextsStore.subApps.length > 0;
+
   const settingsEntries = $derived<RailEntry[]>(
     settingsGroups.flatMap((group) => [
       { kind: 'label' as const, key: `label:${group.group}`, label: group.group },
-      ...group.items.map((item) => ({
+      ...group.items.filter((item) => listed(item.id)).map((item) => ({
         kind: 'section' as const,
         key: `section:${item.id}`,
         id: item.id,
@@ -176,6 +179,7 @@
               <button
                 type="button"
                 class="settings-search-result"
+                title={result.description}
                 onclick={() => openSettingsSearchResult(result)}
                 onkeydown={onSearchResultKeydown}
                 animate:searchResultReorder
@@ -183,7 +187,6 @@
                 out:fade={{ duration: motionMs(120) }}
               >
                 <span class="settings-search-result-title">{result.label}</span>
-                <span class="settings-search-result-hint">{formerNameFor(result, settingsQuery) ? `Was “${formerNameFor(result, settingsQuery)}”` : result.description}</span>
               </button>
             {/each}
           </div>
@@ -377,12 +380,6 @@
   .settings-search-result-title {
     font-size: 12px;
     font-weight: 500;
-    line-height: 1.3;
-  }
-
-  .settings-search-result-hint {
-    color: var(--ink-mute);
-    font-size: var(--fs-caption);
     line-height: 1.3;
   }
 

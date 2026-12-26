@@ -344,6 +344,7 @@ class SettingsContractCheck(PythonTest):
                 "credentials_migrated_v1",
                 "auto_learn_event_mode",
                 "cleanup_prompt_overrides",
+                "tap_hints_shown",
             }
             and match.group(2) not in {
                 "groq", "openai", "google", "assemblyai", "llama-3.1-8b-instant",

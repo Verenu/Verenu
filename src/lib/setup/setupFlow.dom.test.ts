@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { tick } from 'svelte';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +21,7 @@ import type { SetupFlow } from './setupFlow.svelte';
 import type { TryRecorder } from './tryRecorder.svelte';
 import { appStore } from '../stores';
 import { localSttStore } from '../localSttStore.svelte';
+import { SETUP_PROGRESS_VERSION } from './setupProgress';
 
 const model = (id: string, size_mb: number) => ({ id, name: id, size_mb, is_downloaded: false, is_downloading: false, install_kind: 'managed' });
 
@@ -87,7 +89,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** Holding on longer than a tap. */
-const sentence = () => new Promise((done) => setTimeout(done, 480));
+const sentence = () => new Promise((done) => setTimeout(done, 740));
 
 describe('on-device speech', () => {
   it('downloads nothing until it is chosen', async () => {
@@ -132,7 +134,7 @@ describe('on-device speech', () => {
   });
 
   it('continues the download for someone who quit halfway', async () => {
-    const { downloads } = backend({ settings: { setup_progress: { step: 4, provider: 'local' } } });
+    const { downloads } = backend({ settings: { setup_progress: { version: 2, step: 4, provider: 'local', downloading: true } } });
     const { flow } = await start();
     expect(flow.scene).toBe('try');
     expect(flow.engine).toBe('device');
@@ -143,6 +145,77 @@ describe('on-device speech', () => {
     backend({ local: false });
     const { flow } = await start();
     expect(flow.plan).toEqual({ main: { id: 'whisper-small', sizeMb: 465 }, starter: null });
+  });
+});
+
+describe('saved progress', () => {
+  const progress = (step: number, provider: string) => ({ settings: { setup_progress: { version: SETUP_PROGRESS_VERSION, step, provider, downloading: provider === 'local' } } });
+  /** Holds back the first answer about saved keys. */
+  function slowKeys() {
+    const answer = invoke.getMockImplementation()!;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let first = true;
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command !== 'get_api_key_status' || !first) return answer(command, args);
+      first = false;
+      const before = await answer(command, args);
+      await held;
+      return before;
+    });
+    return release;
+  }
+
+  it('resumes a local setup without waiting for the credential store', async () => {
+    backend(progress(4, 'local'));
+    slowKeys();
+    const { flow } = await start();
+    expect(flow.scene).toBe('try');
+  });
+
+  it('keeps the further step while the saved key cannot be read, until they move on', async () => {
+    const { settings } = backend({ ...progress(4, 'groq'), keys: { groq: true } });
+    const release = slowKeys();
+    const { flow } = await start();
+    expect(flow.scene).toBe('engine');
+    await tick();
+    expect(settings.setup_progress).toMatchObject({ step: 4, provider: 'groq' });
+    release();
+    await waitFor(() => expect(flow.engineReady).toBe(true));
+    expect(settings.setup_progress).toMatchObject({ step: 4, provider: 'groq' });
+    flow.go('key');
+    await waitFor(() => expect(settings.setup_progress).toMatchObject({ step: 2, provider: 'groq' }));
+  });
+
+  it('ignores an old answer about keys once a newer one arrived', async () => {
+    backend(progress(2, 'groq'));
+    const release = slowKeys();
+    const { flow } = await start();
+    expect(await flow.saveKey('gsk_test')).toBe(true);
+    release();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(flow.hasKey).toBe(true);
+  });
+
+  it.each([{ step: 5, provider: 'local' }, { version: 2, step: 6, provider: 'local' }])('starts no download that was not agreed to: %j', async (saved) => {
+    const { downloads } = backend({ settings: { setup_progress: saved } });
+    const { flow } = await start();
+    expect(flow.scene).toBe('engine');
+    await new Promise((done) => setTimeout(done, 20));
+    expect(downloads).toHaveLength(0);
+  });
+});
+
+describe('terms', () => {
+  it('takes only the first answer', async () => {
+    backend();
+    const { flow } = await start();
+    const accepted = flow.answerTerms(true);
+    expect(flow.answering).toBe(true);
+    expect(await flow.answerTerms(false)).toBe(false);
+    await accepted;
+    expect(calls('skip_consent')).toHaveLength(0);
+    expect(flow.answering).toBe(false);
   });
 });
 
@@ -241,13 +314,13 @@ describe('after a restart', () => {
     expect(localStorage.getItem('verenu-speech-upgrade')).toBe('parakeet-v3');
   });
 
-  it('does not ask for the same test twice', async () => {
+  it('does not ask for the same test twice, but still asks for the first choices', async () => {
     const { settings } = backend({ keys: { groq: true } });
     const { flow } = await start();
     flow.chooseKey('groq');
     flow.go('try');
     flow.firstWords = 'Hello there.';
-    await waitFor(() => expect(settings.setup_progress).toEqual({ step: 6, provider: 'groq' }));
+    await waitFor(() => expect(settings.setup_progress).toEqual({ version: 2, step: 5, provider: 'groq' }));
   });
 });
 
@@ -315,10 +388,81 @@ describe('test dictation', () => {
     const { recorder } = await ready();
     await recorder.start();
     await recorder.stop();
-    expect(recorder.tooQuick).toBe(true);
     expect(recorder.phase).toBe('idle');
     expect(calls('discard_setup_try_recording')).toHaveLength(1);
     expect(calls('stop_setup_try_recording')).toHaveLength(0);
+    await waitFor(() => expect(recorder.tooQuick).toBe(true));
+    await recorder.start();
+    expect(recorder.tooQuick).toBe(false);
+  });
+
+  it('does not call a double-tap or a lost window too quick', async () => {
+    const { recorder } = await ready();
+    const settled = () => new Promise((done) => setTimeout(done, 600));
+    await recorder.start(); await recorder.stop();
+    await recorder.start(); await recorder.stop();
+    await settled();
+    expect(recorder.tooQuick).toBe(false);
+    await recorder.start();
+    await fireEvent.blur(window);
+    await settled();
+    expect(recorder.tooQuick).toBe(false);
+    await recorder.start(); await recorder.stop();
+    await waitFor(() => expect(recorder.tooQuick).toBe(true));
+  });
+
+  it('explains a tap that only the system-wide shortcut saw', async () => {
+    const { recorder } = await ready();
+    say('verenu:tap-hint', null);
+    expect(recorder.tooQuick).toBe(true);
+  });
+
+  it('calls a recording the pipeline found too short a quick tap, not a failure', async () => {
+    const { recorder } = await ready();
+    await recorder.start();
+    await sentence();
+    await recorder.stop();
+    say('verenu:error', 'Recording too short');
+    expect(recorder.phase).toBe('idle');
+    await waitFor(() => expect(recorder.tooQuick).toBe(true));
+  });
+
+  it('throws away a recording that was still starting when they left', async () => {
+    const { recorder } = await ready();
+    const answer = invoke.getMockImplementation()!;
+    let opened!: (id: number) => void;
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => command === 'start_setup_try_recording'
+      ? new Promise<number>((resolve) => { opened = resolve; }) : answer(command, args));
+    recorder.visit(true);
+    const starting = recorder.start();
+    recorder.visit(false);
+    opened(7);
+    await starting;
+    expect(calls('discard_setup_try_recording')).toEqual([{ recording: 7 }]);
+    expect(recorder.phase).toBe('idle');
+  });
+
+  it('ends a recording that the native shortcut started when they leave', async () => {
+    const { recorder } = await ready();
+    say('pill-state', 'handsfree');
+    expect(recorder.phase).toBe('listening');
+    recorder.visit(false);
+    expect(calls('discard_setup_try_recording')).toEqual([{ recording: null }]);
+    recorder.visit(true);
+    recorder.visit(false);
+    expect(calls('discard_setup_try_recording')).toHaveLength(1);
+  });
+
+  it('does not show text from a try they left behind', async () => {
+    const { flow, recorder } = await ready();
+    await recorder.start();
+    await sentence();
+    await recorder.stop();
+    recorder.visit(false);
+    recorder.visit(true);
+    say('verenu:transcribed', 'Too late.');
+    expect(flow.firstWords).toBe('');
+    expect(recorder.phase).toBe('idle');
   });
 
   it('explains a failure and can start over', async () => {

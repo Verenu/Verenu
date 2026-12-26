@@ -7,8 +7,7 @@
   import Toggle from '../Toggle.svelte';
   import Disclosure from '../Disclosure.svelte';
   import CompactSelect from '../CompactSelect.svelte';
-  import { appStore, openCleanupPromptEditor } from '../../stores.svelte';
-  import { splitModelId } from './models';
+  import { appStore } from '../../stores.svelte';
   import {
     loadSettingsSnapshot,
     saveSetting,
@@ -19,7 +18,6 @@
   } from '../../settings';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import InfoTip from '../InfoTip.svelte';
-  import { directionFromOrder, SETTINGS_SECTION_ORDER } from '../../motion';
 
   let settingsBaseline: SettingsSnapshot | null = null;
   type ReviewCandidate = { kind: 'dictionary' | 'correction'; row_uuid: string; origin: string; origin_seq: number; value: { term?: string; mistake?: string; replacement_confidence?: string; correction_count?: number; confidence_tier?: string } };
@@ -164,22 +162,8 @@
   let capsLockUppercase = $state(false);
   let voiceCommands = $state(false);
   let autoLearn = $state(false);
-  let autoLearnSummary = $state({
-    promotions: 0,
-    low_confidence_rejections: 0,
-    anchor_misses: 0,
-  });
-  let latestAutoLearn = $state<{ event_type: string; reason_code: string } | null>(null);
-  const autoLearnTotal = $derived(
-    autoLearnSummary.promotions + autoLearnSummary.low_confidence_rejections + autoLearnSummary.anchor_misses,
-  );
-  /** Backend codes such as `low_confidence` read as plain words; a missing code is left out. */
-  const latestAutoLearnLabel = $derived.by(() => {
-    const words = (code: string | undefined) => (code ?? '').replace(/[_-]+/g, ' ').trim();
-    const event = words(latestAutoLearn?.event_type);
-    const reason = words(latestAutoLearn?.reason_code);
-    return event && reason ? `${event} (${reason})` : event || reason;
-  });
+  let learned = $state({ promotions: 0, low_confidence_rejections: 0, anchor_misses: 0 });
+  const skipped = $derived(learned.low_confidence_rejections + learned.anchor_misses);
 
   let cleanupError = $state(false);
   let contextualFormattingError = $state(false);
@@ -189,6 +173,7 @@
   let voiceCommandsSaving = $state(false);
   let voiceCommandsMessage = $state('');
   let voiceCommandsDetailsOpen = $state(false);
+  let deletedOpen = $state(false);
 
   async function loadSettings() {
     const cleanupVersion = appStore.cleanupChangeVersion;
@@ -204,12 +189,7 @@
       console.error('TextSection load failed:', err);
     }
     try {
-      const [summary, recent] = await Promise.all([
-        invoke<typeof autoLearnSummary>('get_auto_learn_status_summary'),
-        invoke<Array<{ event_type: string; reason_code: string }>>('get_recent_auto_learn_activity', { limit: 1 }),
-      ]);
-      autoLearnSummary = summary ?? autoLearnSummary;
-      latestAutoLearn = recent?.[0] ?? null;
+      learned = (await invoke<typeof learned | null>('get_auto_learn_status_summary')) ?? learned;
     } catch (err) {
       console.error('TextSection auto-learn status failed:', err);
     }
@@ -251,27 +231,6 @@
   function openStyle() {
     appStore.settingsOpen = false;
     appStore.currentPage = 'style';
-  }
-
-  function openContexts() {
-    appStore.settingsOpen = false;
-    appStore.currentPage = 'contexts';
-  }
-
-  function openModels() {
-    appStore.settingsAnimDir = directionFromOrder(appStore.settingsSection, 'models', SETTINGS_SECTION_ORDER);
-    appStore.settingsSection = 'models';
-  }
-
-  let promptError = $state('');
-  async function editInstructions(event: MouseEvent) {
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    promptError = '';
-    try {
-      const target = splitModelId(await invoke<string | null>('get_setting', { key: 'cleanup_default_model' }) ?? 'groq/openai/gpt-oss-20b');
-      if (!target) throw new Error('Choose a cleanup model first.');
-      openCleanupPromptEditor(target.provider, target.model, rect);
-    } catch (error) { promptError = formatIpcError(error, 'Could not open the instructions'); }
   }
 
   async function handleContextualFormatting(value: boolean) {
@@ -349,31 +308,27 @@
 </script>
 
 <h2 class="settings-h">Text</h2>
-<p class="settings-lede">What happens to your words before they are typed.</p>
 
-<h3 class="settings-subhead first">What gets typed</h3>
 <div class="setting-row" data-setting-target="text-cleanup">
-  <div><div class="label">Cleanup</div><div class="desc">Removes filler words and fixes punctuation before your text is typed.</div>
-    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Choose how much</button><button type="button" class="ui-link" onclick={openModels}>Choose the model</button><button type="button" class="ui-link" onclick={editInstructions}>Edit its instructions</button></div>
-    {#if promptError}<div class="desc" role="alert">{promptError}</div>{/if}</div>
+  <div><div class="label">Cleanup</div>
+    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Choose a style</button></div></div>
   <Toggle checked={appStore.cleanupEnabled} onchange={handleCleanup} label="Cleanup" bind:error={cleanupError} />
 </div>
 
 <div class="setting-row" data-setting-target="text-spacing">
-  <div><div class="label">Smart spacing &amp; capitalization</div><div class="desc">Matches spaces and capital letters to the text around your cursor.</div></div>
+  <div><div class="label">Smart spacing and capitalization</div></div>
   <Toggle checked={contextualFormatting} onchange={handleContextualFormatting} label="Smart spacing and capitalization" bind:error={contextualFormattingError} />
 </div>
 {#if !isAndroid}
   <div class="setting-row" data-setting-target="text-caps-lock">
-    <div><div class="label">Automatic caps lock detection</div><div class="desc">Types in ALL CAPS while Caps Lock is on.</div></div>
-    <Toggle checked={capsLockUppercase} onchange={handleCapsLockUppercase} label="Automatic caps lock detection" bind:error={capsLockUppercaseError} />
+    <div><div class="label">Capitals while Caps Lock is on</div></div>
+    <Toggle checked={capsLockUppercase} onchange={handleCapsLockUppercase} label="Capitals while Caps Lock is on" bind:error={capsLockUppercaseError} />
   </div>
 {/if}
 
 <div class="setting-row voice-commands-row" data-setting-target="text-voice-commands">
   <div>
     <div class="label">Voice commands</div>
-    <div class="desc">Say “new line”, “question mark”, or “scratch that” and Verenu does it instead of typing it.</div>
   </div>
   <Toggle checked={voiceCommands} onchange={handleVoiceCommands} disabled={voiceCommandsSaving} label="Voice commands" bind:error={voiceCommandsError} />
   <div class="voice-commands-disclosure">
@@ -398,23 +353,12 @@
   <p class="settings-error" role="alert">{voiceCommandsMessage}</p>
 {/if}
 
-{#if !appStore.legacyFeaturesEnabled}
-  <div class="setting-row" data-setting-target="text-contexts">
-    <div>
-      <div class="label">Rules for one app or website</div>
-      <div class="desc">Tone, words, and snippets for a single app live in Contexts.</div>
-    </div>
-    <button type="button" class="btn-ghost" onclick={openContexts}>Open Contexts</button>
-  </div>
-{/if}
-
-<h3 class="settings-subhead">Words Verenu knows</h3>
+<h3 class="settings-subhead">Vocabulary</h3>
 <div class="setting-row" data-setting-target="text-learning">
   <div>
     <div class="label">Auto-learn corrections</div>
-    <div class="desc">Remembers a word after you correct it. Nothing leaves this device.</div>
-    {#if autoLearnTotal > 0}
-      <div class="desc" data-setting-target="text-learning-activity">{autoLearnSummary.promotions} learned · {autoLearnSummary.low_confidence_rejections} blocked · {autoLearnSummary.anchor_misses} missed{#if latestAutoLearnLabel} · Latest: {latestAutoLearnLabel}{/if}</div>
+    {#if learned.promotions + skipped > 0}
+      <div class="desc" data-setting-target="text-learning-activity">{learned.promotions.toLocaleString()} {learned.promotions === 1 ? 'word' : 'words'} learned{#if skipped}, {skipped.toLocaleString()} skipped <InfoTip text={`${learned.low_confidence_rejections.toLocaleString()} because Verenu was not sure it was a correction. ${learned.anchor_misses.toLocaleString()} because the corrected text could not be found again.`} label="About skipped corrections" />{/if}</div>
     {/if}
   </div>
   <Toggle checked={autoLearn} onchange={handleAutoLearn} label="Auto-learn corrections" bind:error={autoLearnError} />
@@ -422,8 +366,7 @@
 
 <div class="setting-row" data-setting-target="text-vocabulary-expiration">
   <div>
-    <div class="label">Delete unused vocabulary <InfoTip text="The wait starts when you turn this on. A word stays if its spelling or a correction of it appears in a dictation. Snippets are never deleted. This setting and the deletions sync to paired devices. Recorded activity is kept if you turn this off." label="About Delete unused vocabulary" /></div>
-    <div class="desc">Removes words you have not said for a while. You can restore them here.</div>
+    <div class="label">Delete unused words <InfoTip text="The wait starts when you turn this on. A word stays if its spelling or a correction of it appears in a dictation. Snippets are never deleted. This setting and the deletions sync to paired devices. Recorded activity is kept if you turn this off." label="About Delete unused vocabulary" /></div>
     {#if expirationLoadState === 'ready' && expiration.days !== null && expiration.paused_for_sync}
       <div class="desc">Paused until all paired devices support vocabulary activity tracking and complete a sync.</div>
     {/if}
@@ -433,20 +376,18 @@
   {:else}
     <span class="desc" role="status">{expirationLoadState === 'loading' ? 'Loading…' : 'Unavailable'}</span>
   {/if}
-</div>
-{#if expirationLoadState === 'ready' && expiration.deleted.length}
-  <div class="setting-row">
-    <div>
-      <div class="label">Deleted vocabulary</div>
-      <div class="desc">Restoring a word brings back its Contexts and corrections.</div>
-      <div class="expiration-list scroll-styled scroll-thumb-elev">
-      {#each expiration.deleted as item (item.request_id)}
-        <div class="expiration-item"><span>{item.term} <span class="desc">· {item.deleted_at.slice(0, 10)}</span></span><button class="btn-ghost btn-compact" disabled={expirationSaving} onclick={() => restoreVocabulary(item.request_id)}>Restore</button></div>
-      {/each}
-      </div>
+  {#if expirationLoadState === 'ready' && expiration.deleted.length}
+    <div class="deleted-words">
+      <Disclosure label={`${expiration.deleted.length} deleted`} id="deleted-vocabulary" bind:open={deletedOpen}>
+        <div class="expiration-list scroll-styled scroll-thumb-elev">
+          {#each expiration.deleted as item (item.request_id)}
+            <div class="expiration-item"><span>{item.term} <span class="desc">· {item.deleted_at.slice(0, 10)}</span></span><button class="btn-ghost btn-compact" disabled={expirationSaving} onclick={() => restoreVocabulary(item.request_id)}>Restore</button></div>
+          {/each}
+        </div>
+      </Disclosure>
     </div>
-  </div>
-{/if}
+  {/if}
+</div>
 {#if expirationLoadState === 'ready' && expiration.reviews.length}
   <div class="setting-row">
     <div>
@@ -478,6 +419,7 @@
   .expiration-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 8px; }
   .expiration-list { max-height: 240px; margin-top: 4px; padding-right: 4px; overflow-y: auto; }
   .setting-row.voice-commands-row { row-gap: 0; }
+  .deleted-words { grid-column: 1 / -1; }
   .voice-commands-disclosure { grid-column: 1 / -1; margin-top: 6px; }
   .voice-commands-details {
     margin: 6px 0 0; padding: 12px 14px; border-radius: var(--r-md);

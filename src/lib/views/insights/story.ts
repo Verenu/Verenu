@@ -1,10 +1,10 @@
-import { pctDelta, fmtDay, fmtNumber, parseLocalDay } from './helpers';
-import { peakWeekday, timeSavedMs, weekdayStats, WEEKDAY_LONG } from './analytics';
+import { pctDelta, fmtNumber, parseLocalDay } from './helpers';
+import { timeSavedMs } from './analytics';
 import type { InsightsDay, InsightsPayload } from './types';
 
-export type InsightsTab = 'habits' | 'places' | 'words' | 'speed' | 'cost';
+export type InsightsTab = 'habits' | 'places' | 'words' | 'speed';
 export type ChartUnit = 'day' | 'week' | 'month';
-export type ChartMetric = 'words' | 'time' | 'pace';
+export type ChartMetric = 'words' | 'saved' | 'pace';
 
 /** One bar of the main chart: a day, or a week or month once days get too thin to read. */
 export interface ActivityBucket {
@@ -65,9 +65,10 @@ export function paceOf(words: number, speakingMs: number): number | null {
   return words / (speakingMs / 60_000);
 }
 
-export function metricValue(bucket: ActivityBucket, metric: ChartMetric): number | null {
+/** Words, minutes saved against typing, or words a minute. */
+export function metricValue(bucket: ActivityBucket, metric: ChartMetric, typingWpm: number, kept = 1): number | null {
   if (metric === 'words') return Math.max(0, bucket.words);
-  if (metric === 'time') return Math.max(0, bucket.speaking_ms) / 60_000;
+  if (metric === 'saved') return timeSavedMs(bucket.words * kept, bucket.speaking_ms, typingWpm) / 60_000;
   return paceOf(bucket.words, bucket.speaking_ms);
 }
 
@@ -99,14 +100,15 @@ export function barPath(x: number, y: number, width: number, height: number, rad
   return `M${x} ${y + height}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + width - r}Q${x + width} ${y} ${x + width} ${y + r}V${y + height}Z`;
 }
 
-/**
- * Time saved against typing the finished text. Clean-up shortens what was said, and nobody
- * would have typed the part it removed, so only the words that were kept count.
- */
-export function savedAgainstTyping(data: InsightsPayload, typingWpm: number): number {
+/** The share of what was said that is in the finished text. Nobody would have typed the rest. */
+export function keptShare(data: InsightsPayload): number {
   const { raw_words, clean_words } = data.cleanup;
-  const kept = raw_words > 0 && clean_words > 0 ? Math.min(1, clean_words / raw_words) : 1;
-  return timeSavedMs(data.totals.words_in_range * kept, data.totals.total_speaking_ms, typingWpm);
+  return raw_words > 0 && clean_words > 0 ? Math.min(1, clean_words / raw_words) : 1;
+}
+
+/** Time saved against typing the finished text. */
+export function savedAgainstTyping(data: InsightsPayload, typingWpm: number): number {
+  return timeSavedMs(data.totals.words_in_range * keptShare(data), data.totals.total_speaking_ms, typingWpm);
 }
 
 /** Duration in words: "45 minutes", "1.5 hours", "128 hours". */
@@ -140,7 +142,6 @@ export function fmtChange(current: number, previous: number): { text: string; di
 const MILESTONES = [100, 500, 1_000, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000];
 
 export interface Milestone {
-  previous: number;
   next: number;
   progress: number;
   /** Whole days until `next` at the pace of the last 30 days, or null when idle or far off. */
@@ -148,12 +149,7 @@ export interface Milestone {
 }
 
 export function nextMilestone(totalWords: number, recentDaily: InsightsDay[]): Milestone {
-  let next = MILESTONES.find((mark) => mark > totalWords);
-  let previous = [...MILESTONES].reverse().find((mark) => mark <= totalWords) ?? 0;
-  if (next === undefined) {
-    previous = Math.floor(totalWords / 500_000) * 500_000;
-    next = previous + 500_000;
-  }
+  const next = MILESTONES.find((mark) => mark > totalWords) ?? (Math.floor(totalWords / 500_000) + 1) * 500_000;
   const recent = recentDaily.slice(-30);
   const active = recent.findIndex((day) => day.words > 0);
   const span = active < 0 ? [] : recent.slice(active);
@@ -161,9 +157,8 @@ export function nextMilestone(totalWords: number, recentDaily: InsightsDay[]): M
   const perDay = span.filter((day) => day.words > 0).length >= 3 ? span.reduce((sum, day) => sum + day.words, 0) / span.length : 0;
   const daysAway = perDay > 0 ? Math.ceil((next - totalWords) / perDay) : null;
   return {
-    previous,
     next,
-    progress: Math.max(0, Math.min(1, (totalWords - previous) / (next - previous))),
+    progress: Math.max(0, Math.min(1, totalWords / next)),
     daysAway: daysAway !== null && daysAway <= 730 ? daysAway : null,
   };
 }
@@ -194,105 +189,4 @@ export function peakHour(hourly: number[]): { hour: number; share: number } | nu
   let hour = 0;
   hourly.forEach((n, i) => { if (n > hourly[hour] || !(hourly[hour] > 0)) hour = i; });
   return { hour, share: hourly[hour] / total };
-}
-
-export interface Fact {
-  id: string;
-  icon: 'trophy' | 'target' | 'trend' | 'sparkle' | 'calendar' | 'zap' | 'book' | 'quote';
-  title: string;
-  text: string;
-  tab: InsightsTab;
-}
-
-interface FactLabels {
-  placeName: (name: string, kind: 'app' | 'site') => string;
-  /** "the 30 days before". Null for all time, where there is nothing before. */
-  before: string | null;
-}
-
-/**
- * A few things worth noticing, best first, at most one per tab. Each has to clear a bar that
- * keeps it from being noise: a comparison needs a fair past, a habit needs enough days.
- */
-export function pickFacts(data: InsightsPayload, labels: FactLabels, limit = 3): Fact[] {
-  const facts: Fact[] = [];
-  const { totals, records, places, fillers, vocabulary, speed } = data;
-  const activeDays = data.daily.filter((day) => day.words > 0).length;
-
-  const best = records.best_day;
-  if (best && activeDays >= 5 && data.daily.length <= 90 && data.daily.some((day) => day.day === best.day)) {
-    facts.push({ id: 'best-day', icon: 'trophy', tab: 'habits', title: 'Your biggest day yet', text: `${fmtNumber(best.words)} words on ${fmtDay(best.day)}.` });
-  }
-
-  if (data.context_id === null && totals.total_words > 0) {
-    const milestone = nextMilestone(totals.total_words, data.streak_daily);
-    const lastWeek = data.streak_daily.slice(-7).reduce((sum, day) => sum + day.words, 0);
-    if (milestone.previous >= 1_000 && totals.total_words - milestone.previous < lastWeek) {
-      facts.push({
-        id: 'passed', icon: 'trophy', tab: 'habits',
-        title: `You passed ${fmtNumber(milestone.previous)} words`,
-        text: `The next mark is ${fmtNumber(milestone.next)}.`,
-      });
-    } else if (milestone.daysAway !== null && milestone.daysAway <= 60) {
-      facts.push({
-        id: 'milestone', icon: 'target', tab: 'habits',
-        title: `${fmtNumber(milestone.next)} words is close`,
-        text: `Around ${fmtFutureDay(milestone.daysAway)} at this pace.`,
-      });
-    }
-  }
-
-  if (labels.before && places.prev_comparable && totals.words_in_range > 0) {
-    const mover = places.top
-      .filter((place) => place.prev_words >= 100 && place.words >= totals.words_in_range * 0.05)
-      .map((place) => ({ place, pct: pctDelta(place.words, place.prev_words) ?? 0 }))
-      .filter(({ pct }) => pct >= 20)
-      .sort((a, b) => b.pct - a.pct)[0];
-    if (mover) {
-      facts.push({
-        id: 'mover', icon: 'trend', tab: 'places',
-        title: `More in ${labels.placeName(mover.place.name, mover.place.kind)}`,
-        text: `Up ${fmtChange(mover.place.words, mover.place.prev_words)?.text} on ${labels.before}.`,
-      });
-    }
-  }
-
-  if (vocabulary.suggestions.length > 0) {
-    const first = vocabulary.suggestions[0];
-    facts.push({
-      id: 'suggestion', icon: 'book', tab: 'words',
-      title: `Teach it "${first.correct}"`,
-      text: `You corrected this ${fmtNumber(first.seen)} times.`,
-    });
-  } else if (fillers.removed >= 10) {
-    facts.push({
-      id: 'fillers', icon: 'sparkle', tab: 'words',
-      title: `${fmtNumber(fillers.removed)} filler words gone`,
-      text: fillers.top[0] ? `Mostly "${fillers.top[0].word}".` : 'Removed by clean-up.',
-    });
-  }
-
-  if (activeDays >= 5) {
-    const stats = weekdayStats(data.daily);
-    const top = peakWeekday(stats);
-    const mean = stats.reduce((sum, slot) => sum + slot.average, 0) / 7;
-    if (top && data.daily.length >= 14 && top.average >= mean * 1.25) {
-      facts.push({
-        id: 'weekday', icon: 'calendar', tab: 'habits',
-        title: `Most words on ${WEEKDAY_LONG[top.weekday]}s`,
-        text: `${fmtNumber(top.average)} on average.`,
-      });
-    }
-  }
-
-  if (speed.measured >= 20) {
-    facts.push({
-      id: 'speed', icon: 'zap', tab: 'speed',
-      title: `${fmtWait(speed.median_ms)} to your text`,
-      text: 'Half of your dictations arrive faster.',
-    });
-  }
-
-  const seen = new Set<InsightsTab>();
-  return facts.filter((fact) => !seen.has(fact.tab) && seen.add(fact.tab)).slice(0, limit);
 }

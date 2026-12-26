@@ -39,7 +39,6 @@
 <div class="setting-row" data-setting-target={target}>
   <div>
     <div class="label">Input device</div>
-    <div class="desc">The microphone Verenu listens to.</div>
   </div>
   <Dropdown bind:open closeSelector=".mic-dropdown">
     <div class="ui-dropdown mic-dropdown">

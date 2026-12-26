@@ -80,6 +80,8 @@ export interface InsightsPlaces {
   count: number;
   /** Saved dictations these figures cover. Deleted history leaves no app or site behind. */
   dictations: number;
+  /** Saved dictations where Verenu could not tell the app or site. */
+  unknown: number;
   /** Whether the previous period is still fully saved, so `prev_words` is a fair comparison. */
   prev_comparable: boolean;
 }
@@ -203,7 +205,7 @@ export const EMPTY_INSIGHTS: InsightsPayload = {
   },
   words: { top: [], unique_words: 0, longest_word: null, avg_word_length: 0 },
   contexts: [],
-  places: { top: [], count: 0, dictations: 0, prev_comparable: false },
+  places: { top: [], count: 0, dictations: 0, unknown: 0, prev_comparable: false },
   records: { best_day: null, longest: null, fastest: null },
   fillers: { top: [], said: 0, removed: 0 },
   vocabulary: { terms: 0, added_in_range: 0, used: [], suggestions: [] },

@@ -14,14 +14,15 @@
     replacing = false,
     submitLabel = 'Save key',
     autofocus = false,
-    onsaved,
+    onconnect,
     oncancel,
   }: {
     provider: BuiltinProvider;
     replacing?: boolean;
     submitLabel?: string;
     autofocus?: boolean;
-    onsaved: (notice: string) => void;
+    /** Called when a key is submitted. What it returns runs once the key is saved, because saving changes the page. */
+    onconnect: () => (notice: string) => void;
     oncancel?: () => void;
   } = $props();
 
@@ -46,11 +47,12 @@
     if (busy || !key.trim()) return;
     busy = true;
     error = '';
+    const saved = onconnect();
     const result = await saveProviderKey(provider.id, key);
     busy = false;
     if (result.error) { error = result.error; input?.focus({ preventScroll: true }); return; }
     key = '';
-    onsaved(result.notice ?? '');
+    saved(result.notice ?? '');
   }
 
   function focusWhenAsked(node: HTMLInputElement) {

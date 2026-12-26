@@ -18,7 +18,7 @@ use super::stages_transcription::{capture_is_usable, gate_rejection, speech_gate
 use super::{
     append_cleanup_api_used, apply_app_style_overrides, effective_recording_rms,
     ensure_terminal_punctuation, has_spoken_content, is_transcription_hallucination,
-    normalize_transcription_math_artifacts, preview_text, recording_gate_rms,
+    normalize_transcription_math_artifacts, recording_gate_rms,
     recording_gate_rms_for_sensitivity, resolve_app_mapping, run_pipeline_fixture,
     should_hide_orphaned_pill, should_run_cleanup_llm, should_use_cleanup_cache,
     strip_hallucinated_suffix, PipelineTestDictionaryEntry, PipelineTestRequest,
@@ -41,14 +41,6 @@ fn cleanup_api_metadata_is_kept_for_normal_transcriptions() {
         append_cleanup_api_used("groq/whisper-large-v3-turbo/transcription".to_string(), ""),
         "groq/whisper-large-v3-turbo/transcription"
     );
-}
-
-#[test]
-fn preview_text_redacts_dictation_content_when_not_verbose() {
-    let out = preview_text("my secret dictated password is hunter2", 140);
-    assert!(!out.contains("secret"));
-    assert!(!out.contains("hunter2"));
-    assert!(out.contains("chars redacted"));
 }
 
 #[test]
@@ -1872,6 +1864,15 @@ async fn pipeline_fixture_reports_missing_selected_local_model() {
     config.key_openai.clear();
     config.key_google.clear();
 
+    // Analytics separates a missing download from a missing key.
+    let problem = super::chains::validate_transcription_chain(&config, None).unwrap_err();
+    assert_eq!(problem.category, crate::analytics::FailureCategory::ModelNotDownloaded);
+    let mut keyless = config.clone();
+    keyless.transcription_provider = "groq".into();
+    keyless.transcription_default_model = "groq/whisper-large-v3".into();
+    let problem = super::chains::validate_transcription_chain(&keyless, None).unwrap_err();
+    assert_eq!(problem.category, crate::analytics::FailureCategory::NotConfigured);
+
     let err = run_pipeline_fixture(base_request(config))
         .await
         .expect_err("missing local model should fail with a download message");
@@ -2417,4 +2418,34 @@ fn a_microphone_failure_keeps_speech_that_passes_the_recording_gate() {
     assert!(capture_is_usable(300_000, 0.05, 0.0015));
     assert!(!capture_is_usable(MIN_RECORDING_MS - 1, 0.05, 0.0015));
     assert!(!capture_is_usable(300_000, 0.0, 0.0015));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn pipeline_fixture_keeps_dictated_text_out_of_diagnostics() {
+    use crate::agent_diagnostics::tests::{assert_no_canary, every_answer, CANARY};
+    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _diagnostics = crate::system::diagnostics::TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _logs = crate::system::diagnostics::reset_for_test();
+    crate::system::logger::register_for_test();
+    let was_verbose = crate::system::logger::is_verbose();
+    crate::system::logger::set_verbose(true);
+    reset();
+    set_enabled(true);
+    let mut config = base_config();
+    config.cleanup_default_model = "groq/llama-3.3-70b-versatile".into();
+    config.cleanup_fallback_models = vec!["openai/gpt-4o-mini".into()];
+    let provider_error = format!("provider rejected: {CANARY}");
+    fixture("transcription", "groq", "whisper-large-v3-turbo", Some(CANARY), None, None);
+    fixture("cleanup", "groq", "llama-3.3-70b-versatile", None, Some("timeout"), Some(&provider_error));
+    fixture("cleanup", "openai", "gpt-4o-mini", Some(CANARY), None, None);
+    let database = db::open(":memory:").unwrap();
+    let mut request = base_request(config);
+    request.db = Some(database.clone());
+    let result = run_pipeline_fixture(request).await.expect("fixture dictation");
+    crate::system::logger::set_verbose(was_verbose);
+    reset();
+    assert!(result.raw_text.contains("otter"));
+    let answer = every_answer(&database);
+    assert!(answer.contains(&format!("\"history_id\":{}", result.history_entry.id)));
+    assert_no_canary(&answer);
 }

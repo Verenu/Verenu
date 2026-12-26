@@ -2,7 +2,7 @@
 
 Open **Settings -> Appearance** to change how Verenu looks. Appearance preferences are stored locally and apply to the main window and dictation pill. **Settings -> General** also has the System, Light, and Dark switch. In 0.21.0 beta, all appearance controls are under General.
 
-The page starts with a small picture of the app. It is drawn from the app's own components and colors, so it shows what a look really does. Switch it between **Home**, **Insights**, and **Settings**. The text in it is sample text, never your dictations.
+The page starts with a small picture of the app. It is drawn from the app's own components and colors, so it shows what a look really does. The text in it is sample text, never your dictations.
 
 Every choice on the page applies at once. A bar at the bottom names the last change and offers **Undo**; **Ctrl+Z** (**Cmd+Z** on macOS) does the same. Undo goes back up to 20 changes and starts fresh when you leave the page or open the theme editor. **Reset** returns to System, the standard accent, and Inter, and can be undone too.
 

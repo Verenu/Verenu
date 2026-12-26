@@ -34,16 +34,17 @@
   let saving = $state(false);
   let error = $state('');
   let labelInput = $state<HTMLInputElement | null>(null);
+  /** Set once the sub-app exists, so a second try only repeats the part that failed. Its name and rule are fixed by then. */
+  let created = $state.raw<ContextSubApp | null>(null);
+  const locked = $derived(saving || created !== null);
 
   const matchesCapture = $derived(titleRuleMatches(pattern, matchMode, capture.window_title));
-  const canSave = $derived(!saving && pattern.trim().length > 0 && label.trim().length > 0);
+  const canSave = $derived(!saving && (created !== null || (pattern.trim().length > 0 && label.trim().length > 0)));
   const modeOptions = MATCH_MODES.map((mode) => ({ value: mode.id, label: mode.label }));
 
   const LATER = 0;
   let groupId = $state(LATER);
   const groupOptions = $derived([{ value: LATER, label: 'Decide later' }, ...orderedContexts(contextsStore.contexts).filter((context) => !context.is_everywhere).map((context) => ({ value: context.id, label: context.name }))]);
-  /** Set once the sub-app exists, so a second try only repeats the part that failed. */
-  let created: ContextSubApp | null = null;
 
   async function save() {
     if (!canSave) return;
@@ -81,14 +82,14 @@
 
   <div class="part">
     <label class="part-title" for="sub-app-label">Name</label>
-    <input id="sub-app-label" class="ui-input" type="text" maxlength={SUB_APP_LABEL_LIMIT} placeholder="e.g. Acme Slack" bind:value={label} bind:this={labelInput} autocomplete="off" onkeydown={onEnter} />
+    <input id="sub-app-label" class="ui-input" type="text" maxlength={SUB_APP_LABEL_LIMIT} placeholder="e.g. Acme Slack" bind:value={label} disabled={locked} bind:this={labelInput} autocomplete="off" onkeydown={onEnter} />
   </div>
 
   <div class="part">
     <span class="part-title">Window title</span>
     <div class="rule">
-      <CompactSelect value={matchMode} options={modeOptions} label="Title match" onchange={(mode) => { matchMode = mode; }} />
-      <input class="ui-input" type="text" maxlength={SUB_APP_PATTERN_LIMIT} aria-label="Window title text" aria-describedby="sub-app-match" bind:value={pattern} autocomplete="off" spellcheck="false" onkeydown={onEnter} />
+      <div class="mode" class:fixed={locked} inert={locked}><CompactSelect value={matchMode} options={modeOptions} label="Title match" onchange={(mode) => { matchMode = mode; }} /></div>
+      <input class="ui-input" type="text" maxlength={SUB_APP_PATTERN_LIMIT} aria-label="Window title text" aria-describedby="sub-app-match" bind:value={pattern} disabled={locked} autocomplete="off" spellcheck="false" onkeydown={onEnter} />
     </div>
     <p id="sub-app-match" class="match" class:is-match={matchesCapture} role="status">
       <Icon name={matchesCapture ? 'check' : 'warning'} size={14} />{matchesCapture ? 'Matches the window you captured' : 'Does not match the window you captured'}
@@ -106,7 +107,7 @@
 
   {#snippet footer()}
     <button type="button" class="btn-ghost" disabled={saving} onclick={onClose}>Cancel</button>
-    <button type="button" class="btn-primary" onclick={() => void save()} disabled={!canSave}>Create sub-app</button>
+    <button type="button" class="btn-primary" onclick={() => void save()} disabled={!canSave}>{created ? 'Try again' : 'Create sub-app'}</button>
   {/snippet}
 </Dialog>
 
@@ -117,6 +118,7 @@
   .part-title { display: block; margin-bottom: 6px; color: var(--ink-strong); font-size: var(--fs-small); font-weight: 500; }
   .part > .ui-input { width: 100%; }
   .rule { --ui-dropdown-trigger-height: 36px; display: flex; align-items: center; gap: var(--s-2); }
+  .fixed { opacity: var(--ui-disabled-opacity); }
   .rule .ui-input { flex: 1 1 0; min-width: 0; }
   .match { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; color: var(--danger); font-size: var(--fs-small); }
   .match.is-match { color: var(--success); }

@@ -1,12 +1,13 @@
 export type PillSnapshot = {
   state: string;
   context: string | null;
+  /** The context names an app that is recording, not a Context. */
+  context_is_app?: boolean;
   message: string | null;
   stage: string | null;
   cleanup?: string | null;
   monitor_scale?: number | null;
   edge?: string;
-  can_undo?: boolean;
   revision: number;
   state_revision: number;
   context_revision: number;
@@ -16,7 +17,7 @@ export type PillSnapshot = {
 
 export function createPillSnapshotReceiver(handlers: {
   state: (state: string) => void;
-  context: (context: string | null, state: string) => void;
+  context: (context: string | null, state: string, isApp: boolean) => void;
   message: (message: string | null) => void;
   stage: (stage: string | null) => void;
   /** Runs first on every accepted snapshot, before a new state is shown. */
@@ -44,7 +45,7 @@ export function createPillSnapshotReceiver(handlers: {
     }
     if (value.context_revision > contextRevision) {
       contextRevision = value.context_revision;
-      handlers.context(value.context, value.state || 'idle');
+      handlers.context(value.context, value.state || 'idle', value.context_is_app === true);
     }
     if (value.stage_revision > stageRevision) {
       stageRevision = value.stage_revision;

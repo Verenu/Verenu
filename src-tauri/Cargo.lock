@@ -6991,8 +6991,10 @@ dependencies = [
  "global-hotkey",
  "gtk",
  "hkdf 0.12.4",
+ "hmac 0.12.1",
  "hound",
  "iana-time-zone",
+ "icu_normalizer",
  "if-addrs",
  "image",
  "jni",
@@ -7009,6 +7011,7 @@ dependencies = [
  "ort",
  "rand 0.8.8",
  "rcgen",
+ "regex",
  "reqwest 0.12.28",
  "rodio",
  "rusqlite",
@@ -7035,6 +7038,10 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+ "verenu-echo-canceller",
+ "verenu-log-templates",
+ "wayland-client",
+ "wayland-protocols",
  "webkit2gtk",
  "whisper-rs",
  "windows 0.61.3",
@@ -7043,6 +7050,18 @@ dependencies = [
  "zbus",
  "zip",
 ]
+
+[[package]]
+name = "verenu-echo-canceller"
+version = "0.0.0"
+dependencies = [
+ "log",
+ "rustfft",
+]
+
+[[package]]
+name = "verenu-log-templates"
+version = "0.0.0"
 
 [[package]]
 name = "version-compare"

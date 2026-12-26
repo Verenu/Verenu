@@ -178,7 +178,14 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
         let mut handsfree_stop_guard = HandsfreeStopGuard::default();
         let mut handsfree_conversion_guard = HandsfreeConversionGuard::default();
         while let Some(event) = hotkey_rx.recv().await {
+            // Anything but the release of a lone tap means the shortcut did more.
+            if !matches!(event, HotkeyEvent::Cancel) {
+                pipeline::forget_tap();
+            }
             let now = Instant::now();
+            if !matches!(event, HotkeyEvent::EscapeCancel) {
+                crate::core::input_activity::own_shortcut();
+            }
             if handsfree_conversion_guard.expired(now) {
                 pipeline::clear_handless_hold_marker(&state_hk);
             }
@@ -221,6 +228,7 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                         PressAction::None => {}
                         PressAction::Fresh => {
                             if pipeline::reserve_starting(&state_hk).is_ok() {
+                                pipeline::expect_tap();
                                 let target = WindowTarget::capture_foreground();
                                 if let Some(mut st) = lock_app_state(&state_hk) {
                                     st.target = target;
@@ -368,6 +376,11 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                             state_hk.clone(),
                         ));
                     } else {
+                        if !crate::core::hotkey::CHORD_USED_OTHER_KEY
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            pipeline::note_quick_tap(&app_hk, &state_hk);
+                        }
                         let taken = pipeline::take_recording_for_cancel(&state_hk);
                         if let Some((
                             session,
@@ -399,8 +412,19 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                     crate::core::hotkey::set_handless_active(false);
                     crate::media::sound::cancel_pending_start();
 
+                    // This Escape is for the app, not for a dictation the user cancelled before.
+                    let app_session = lock_app_state(&state_hk).and_then(|st| st.current_app().cloned());
+                    if let Some(session) = app_session {
+                        crate::app_dictation::cancel(&app_hk, &session, crate::app_dictation::CancelReason::ByUser);
+                        continue;
+                    }
+
                     if let Some(active) = pipeline::take_active_pipeline_for_escape(&state_hk) {
                         let _ = active.cancel_tx.send(true);
+                        if active.for_app {
+                            hide_pill(&app_hk);
+                            continue;
+                        }
                         pipeline::stash_cancelled_capture(
                             &app_hk,
                             &state_hk,

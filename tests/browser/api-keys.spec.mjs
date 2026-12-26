@@ -13,8 +13,8 @@ test('Models & providers lists every service with its price, privacy and one nex
   if (await more.count()) await more.click();
   for (const id of Object.keys(BUILTIN)) {
     const row = page.locator(`[data-setting-target="api-key-${id}"]`);
-    await expect(row).toContainText(/an hour|daily limit|per model/);
-    await expect(row).toContainText(/Goes to /);
+    await expect(row).toContainText(/Free to start|free credit|an hour|per model/);
+    await expect(row.getByRole('button', { name: /Goes to / })).toBeVisible();
   }
 
   if (unsaved.length) {

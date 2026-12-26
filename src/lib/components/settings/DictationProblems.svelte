@@ -32,7 +32,9 @@
       const parsed = splitModelId(id);
       if (parsed?.provider !== 'local' || (task === 'cleanup' && !input.cleanupEnabled)) return [];
       const model = store.models.find(entry => entry.id === parsed.model);
-      return model && !model.is_downloaded ? [{ task, id: parsed.model, model, progress: store.downloadProgress[parsed.model]?.progress ?? null }] : [];
+      // Getting a cleanup model also gets the engine that runs it, so a missing engine has the same fix.
+      const engineMissing = task === 'cleanup' && !input.cleanupEngineInstalled;
+      return model && (!model.is_downloaded || engineMissing) ? [{ task, id: parsed.model, model, progress: store.downloadProgress[parsed.model]?.progress ?? null }] : [];
     });
   });
   const downloading = $derived(missing.some(entry => entry.model.is_downloading));
@@ -83,7 +85,7 @@
             replacing={dictationHealth.input?.keys[provider.id] === true}
             submitLabel="Check and save"
             oncancel={() => (connecting = null)}
-            onsaved={() => { connecting = null; onconnected?.(provider.id); document.querySelector<HTMLElement>('.settings-page .settings-h')?.focus({ preventScroll: true }); }}
+            onconnect={() => () => { connecting = null; onconnected?.(provider.id); document.querySelector<HTMLElement>('.settings-page .settings-h')?.focus({ preventScroll: true }); }}
           />
         </div>
       {/if}

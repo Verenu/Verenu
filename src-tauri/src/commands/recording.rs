@@ -30,6 +30,15 @@ pub async fn get_microphones() -> Vec<String> {
     }
 }
 
+/// Why echo cancellation is not working, for the Audio settings page.
+#[tauri::command]
+pub fn get_echo_cancellation_problem() -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    return crate::media::pipewire_echo::current_problem().map(|problem| problem.message());
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 #[tauri::command]
 pub async fn start_input_recording(
     app: AppHandle,
@@ -69,6 +78,7 @@ pub async fn start_input_recording(
                 } else {
                     pipeline::CaptureEnd::LeaveToCaller
                 },
+                app_session: None,
             },
         )
     })
@@ -99,8 +109,8 @@ pub async fn start_input_recording(
 pub async fn start_setup_try_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
-) -> Result<(), String> {
-    pipeline::reserve_starting(state.inner())?;
+) -> Result<u64, String> {
+    let recording = pipeline::reserve_starting(state.inner())?;
 
     let target = capture_in_app_target(&app);
     {
@@ -133,6 +143,7 @@ pub async fn start_setup_try_recording(
                 },
                 durable: false,
                 on_capture_end: pipeline::CaptureEnd::EventOnly,
+                app_session: None,
             },
         )
     })
@@ -147,7 +158,7 @@ pub async fn start_setup_try_recording(
     };
 
     match start_result {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(recording),
         Err(e) => {
             let msg = format!(
                 "Failed to start recording: {}",
@@ -163,7 +174,18 @@ pub async fn start_setup_try_recording(
 pub async fn stop_setup_try_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
+    recording: Option<u64>,
 ) -> Result<(), String> {
+    if let Some(recording) = recording {
+        if pipeline::cancel_reserved_start(state.inner(), recording) {
+            pipeline::hide_pill(&app);
+        } else if let Some(capture) = pipeline::reserved_capture(state.inner(), recording) {
+            crate::core::hotkey::set_handless_active(false);
+            // Matched again when the recording is taken, so a newer one is never stopped instead.
+            tauri::async_runtime::spawn(pipeline::run_pipeline_for_ended_capture(app, state.inner().clone(), true, capture));
+        }
+        return Ok(());
+    }
     if pipeline::cancel_starting_reservation(state.inner()) {
         pipeline::hide_pill(&app);
         return Ok(());
@@ -176,24 +198,26 @@ pub async fn stop_setup_try_recording(
     Ok(())
 }
 
-/// Ends a practice recording during setup, before any speech model can use it.
+/// Throws away the setup recording that `start_setup_try_recording` named. A late call never
+/// touches a recording that started after it. Without a number, it is one the native shortcut started.
 #[tauri::command]
 pub async fn discard_setup_try_recording(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
+    recording: Option<u64>,
 ) -> Result<(), String> {
-    if pipeline::cancel_starting_reservation(state.inner()) {
-        pipeline::hide_pill(&app);
-        return Ok(());
-    }
-    crate::core::hotkey::set_handless_active(false);
-    let taken = pipeline::take_recording_for_cancel(state.inner());
-    if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>() {
-        manager.set_recording_active(false);
-    }
+    let taken = match recording {
+        Some(recording) => pipeline::take_reserved_recording(state.inner(), recording),
+        None => pipeline::take_recording_for_cancel(state.inner()),
+    };
     if let Some((session, exclusive_mic_session_id, _, _)) = taken {
+        crate::core::hotkey::set_handless_active(false);
         pipeline::discard_recording(&app, state.inner(), session, exclusive_mic_session_id).await;
-    } else {
+        // The native shortcut also keeps a copy for recovery after a crash.
+        if recording.is_none() && lock_state(&state)?.lifecycle.is_idle() {
+            pipeline::failover::abandon_live();
+        }
+    } else if recording.is_none() {
         pipeline::hide_pill(&app);
     }
     Ok(())
@@ -306,6 +330,7 @@ pub async fn resume_cancelled_capture(
             },
             durable: true,
             on_capture_end: pipeline::CaptureEnd::Insert,
+            app_session: None,
         },
         Some(capture.context.clone()),
     );
@@ -408,6 +433,10 @@ pub fn native_test_pill(
 
 #[tauri::command]
 pub fn hide_dictation_pill(app: AppHandle, expected_state: Option<String>) -> Result<(), String> {
+    // A finished message can time out while an app records. That pill has to stay.
+    if app.state::<SharedState>().lock().is_ok_and(|state| state.current_app().is_some()) {
+        return Ok(());
+    }
     crate::pipeline::dismiss_pill(&app, expected_state.as_deref());
     Ok(())
 }
@@ -423,12 +452,6 @@ pub fn pill_placement_support() -> bool {
     {
         cfg!(desktop)
     }
-}
-
-/// Sends the target app its undo shortcut, once, for the dictation just pasted.
-#[tauri::command]
-pub async fn undo_last_paste() -> Result<(), String> {
-    super::run_blocking("undo_last_paste", crate::core::undo_paste::undo_last).await
 }
 
 #[tauri::command]

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { modalFocusTrap } from '../../modalFocus';
+  import { isTopModal, modalFocusTrap } from '../../modalFocus';
   import { portal } from '../../portal';
   import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../../motion';
   import Callout from '../../components/Callout.svelte';
@@ -28,11 +28,12 @@
     onflag?: (entry: Entry) => void;
   } = $props();
 
+  let card = $state<HTMLDivElement | null>(null);
   let closeButton = $state<HTMLButtonElement | null>(null);
   const summary = $derived(summarizeLog(entry, log));
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || !isTopModal(card)) return;
     event.preventDefault();
     onclose();
   }
@@ -41,7 +42,7 @@
 <svelte:window onkeydown={onKeydown} />
 <button type="button" class="ui-modal-backdrop dlog-backdrop" aria-label="Close dictation log" use:portal
   onclick={onclose} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
-<div class="ui-modal-card ui-modal-card--portalled dlog-dialog" use:portal
+<div bind:this={card} class="ui-modal-card ui-modal-card--portalled dlog-dialog" use:portal
   use:modalFocusTrap={{ active: true, initialFocus: () => closeButton, restoreFocus: () => null }}
   role="dialog" aria-modal="true" aria-labelledby="dlog-title" aria-describedby="dlog-summary" tabindex="-1"
   in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}

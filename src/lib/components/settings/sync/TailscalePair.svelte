@@ -11,13 +11,15 @@
   } = $props();
 
   let typedIp = $state('');
+  /** Someone with several addresses can use another one than Verenu found. */
+  let ownAddress = $state(false);
   let other = $state('');
   let busy = $state(false);
   let error = $state('');
   let copied = $state(false);
   let manual = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const ip = $derived(detectedIp || typedIp.trim());
+  const ip = $derived((ownAddress || !detectedIp ? typedIp.trim() : '') || detectedIp);
   const details = $derived(ip && port ? `verenu-sync://${uuid}@${ip}:${port}` : '');
 
   $effect(() => () => clearTimeout(timer));
@@ -48,10 +50,10 @@
 
 <div class="tailscale">
   <p class="lead">For devices on different networks. Both need Tailscale, signed in to the same account. Do this on one of them.</p>
-  {#if !detectedIp}
+  {#if !detectedIp || ownAddress}
     <label for="sync-own-ip">Tailscale IPv4 address of this device</label>
-    <input id="sync-own-ip" class="ui-input" bind:value={typedIp} placeholder="100.x.x.x" spellcheck="false" autocomplete="off" inputmode="decimal" />
-    <p class="hint">Not detected. Copy it from the Tailscale app.</p>
+    <input id="sync-own-ip" class="ui-input" bind:value={typedIp} placeholder={detectedIp || '100.x.x.x'} spellcheck="false" autocomplete="off" inputmode="decimal" />
+    <p class="hint">{detectedIp ? 'Copy it from the Tailscale app.' : 'Not detected. Copy it from the Tailscale app.'}</p>
   {/if}
 
   <form onsubmit={pair}>
@@ -68,6 +70,7 @@
     <div>
       <span class="own-label">This device's details</span>
       <span class="own-address">{ip ? `${ip}${port ? `:${port}` : ''}` : 'Needs an address first'}</span>
+      {#if detectedIp}<button type="button" class="ui-link" onclick={() => { ownAddress = !ownAddress; typedIp = ''; }}>{ownAddress ? 'Use detected' : 'Change'}</button>{/if}
     </div>
     <button type="button" class="btn-ghost" onclick={() => void copy()} disabled={!details}>{copied ? 'Copied' : 'Copy details'}</button>
   </div>

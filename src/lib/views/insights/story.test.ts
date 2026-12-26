@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   barPath, bucketDays, chartUnit, fmtChange, fmtFutureDay, fmtSpokenDuration, fmtWait, labelIndexes, metricValue,
-  nextMilestone, niceBand, novelsOf, paceOf, peakHour, pickFacts, savedAgainstTyping,
+  keptShare, nextMilestone, niceBand, novelsOf, paceOf, peakHour, savedAgainstTyping,
 } from './story';
 import { EMPTY_INSIGHTS, type InsightsDay, type InsightsPayload } from './types';
 
@@ -40,8 +40,8 @@ describe('main chart buckets', () => {
 
   it('has no pace where nothing was measured', () => {
     const [bucket] = bucketDays([entry('2026-11-02', 0)], 'day');
-    expect(metricValue(bucket, 'pace')).toBeNull();
-    expect(metricValue(bucket, 'words')).toBe(0);
+    expect(metricValue(bucket, 'pace', 40)).toBeNull();
+    expect(metricValue(bucket, 'words', 40)).toBe(0);
     expect(paceOf(300, 120_000)).toBe(150);
   });
 
@@ -76,6 +76,9 @@ describe('words for numbers', () => {
     expect(savedAgainstTyping(data, 40)).toBe(15 * 60_000);
     // A fast typist saves nothing, and never "loses" time.
     expect(savedAgainstTyping(data, 400)).toBe(0);
+    // The bars use the same share, so they add up to the figure above them.
+    const [bucket] = bucketDays([{ day: '2026-11-02', words: 1_000, transcriptions: 1, speaking_ms: 5 * 60_000 }], 'day');
+    expect(metricValue(bucket, 'saved', 40, keptShare(data))).toBeCloseTo(15);
   });
 
   it('formats spans, waits, and sizes', () => {
@@ -105,45 +108,12 @@ describe('words for numbers', () => {
 
 describe('nextMilestone', () => {
   it('estimates a date only from a real pace', () => {
-    expect(nextMilestone(900, series(30, () => 10))).toMatchObject({ previous: 500, next: 1_000, progress: 0.8, daysAway: 10 });
+    expect(nextMilestone(900, series(30, () => 10))).toMatchObject({ next: 1_000, progress: 0.9, daysAway: 10 });
     expect(nextMilestone(12, series(30, (i) => (i === 29 ? 12 : 0))).daysAway).toBeNull();
     expect(nextMilestone(0, []).daysAway).toBeNull();
   });
 
   it('keeps going past the last fixed mark', () => {
-    expect(nextMilestone(1_200_000, [])).toMatchObject({ previous: 1_000_000, next: 1_500_000 });
-  });
-});
-
-describe('pickFacts', () => {
-  const labels = { placeName: (name: string) => name, before: 'the 30 days before' };
-
-  it('says nothing after a single dictation', () => {
-    const daily = series(30, (i) => (i === 29 ? 12 : 0));
-    const data: InsightsPayload = {
-      ...EMPTY_INSIGHTS, daily, streak_daily: daily,
-      totals: { ...EMPTY_INSIGHTS.totals, total_words: 12, words_in_range: 12 },
-      records: { best_day: { day: '2026-11-29', words: 12, duration_ms: 1 }, longest: null, fastest: null },
-      speed: { ...EMPTY_INSIGHTS.speed, measured: 1, median_ms: 900 },
-    };
-    expect(pickFacts(data, labels)).toEqual([]);
-  });
-
-  it('shows at most three, one per section, and only fair comparisons', () => {
-    const daily = series(30, (i) => 100 + i);
-    const place = { name: 'code', kind: 'app' as const, words: 900, transcriptions: 9, speaking_ms: 1, prev_words: 300 };
-    const data: InsightsPayload = {
-      ...EMPTY_INSIGHTS, daily, streak_daily: daily,
-      totals: { ...EMPTY_INSIGHTS.totals, total_words: 3_435, words_in_range: 3_435 },
-      records: { best_day: { day: '2026-11-29', words: 129, duration_ms: 1 }, longest: null, fastest: null },
-      places: { top: [place], count: 1, dictations: 30, prev_comparable: true },
-      vocabulary: { ...EMPTY_INSIGHTS.vocabulary, suggestions: [{ context_id: 1, wrong: 'cube control', correct: 'kubectl', seen: 4 }] },
-      speed: { ...EMPTY_INSIGHTS.speed, measured: 30, median_ms: 900 },
-    };
-    const facts = pickFacts(data, labels);
-    expect(facts.map((fact) => fact.tab)).toEqual(['habits', 'places', 'words']);
-    const unfair = pickFacts({ ...data, places: { ...data.places, prev_comparable: false } }, labels);
-    expect(unfair.some((fact) => fact.tab === 'places')).toBe(false);
-    expect(pickFacts(data, { ...labels, before: null }).some((fact) => fact.tab === 'places')).toBe(false);
+    expect(nextMilestone(1_200_000, [])).toMatchObject({ next: 1_500_000, progress: 0.8 });
   });
 });

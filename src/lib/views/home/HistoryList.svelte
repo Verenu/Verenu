@@ -243,7 +243,7 @@
   });
 
   function measured(node: HTMLElement, item: RenderItem) {
-    const id = item.type === 'row' && item.entry.clean_text.length > MAYBE_LONG ? item.entry.id : null;
+    const id = item.type === 'row' && (item.entry.clean_text.length > MAYBE_LONG || item.entry.clean_text.includes('\n')) ? item.entry.id : null;
     keyOf.set(node, { key: item.key, id });
     rowObserver.observe(node);
     return { destroy: () => rowObserver.unobserve(node) };

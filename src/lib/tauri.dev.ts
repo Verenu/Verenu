@@ -1,6 +1,7 @@
 import { DEV_LOCAL_STT_MANIFESTS, DEV_LOCAL_LLM_MANIFESTS } from './tauri.dev.models';
 import { devInsights, devInsightsPricing } from './tauri.dev.insights';
 import { defaultHotkey } from './platform';
+import type { BrowserApps } from './appAccess';
 import type {
   CommandArgs,
   EventHandler,
@@ -713,6 +714,18 @@ function devPreview<T>(name: string): T | null {
   try { return JSON.parse(localStorage.getItem(`verenu:dev-${name}`) ?? 'null') as T | null; } catch { return null; }
 }
 
+/** Set these localStorage keys to preview access requests, granted apps and browsers. */
+const DEV_PAIRING_KEY = 'verenu-dev-pairing';
+const DEV_ACCESS_KEY = 'verenu-dev-access';
+const DEV_BROWSER_APPS_KEY = 'verenu-dev-browser-apps';
+const DEV_BROWSER_APPS: BrowserApps = {
+  apps: [],
+  browsers: [
+    { id: 'chrome', name: 'Google Chrome', detected: true, registered: false, supported: true },
+    { id: 'chromium', name: 'Chromium', detected: false, registered: false, supported: true },
+  ],
+};
+
 export async function devInvoke<T>(command: string, args?: CommandArgs): Promise<T> {
   switch (command) {
     case 'get_consent_state':
@@ -812,9 +825,33 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     }
     case 'get_app_mappings':
       return getDevSetting('app_mappings') as T;
+    case 'agent_pending_request':
+      return readDevJson(DEV_PAIRING_KEY, null) as T;
+    case 'agent_respond':
+      localStorage.removeItem(DEV_PAIRING_KEY);
+      return undefined as T;
+    case 'agent_revoke_all':
+      writeDevList(DEV_ACCESS_KEY, []);
+      emitDevTauriEvent('verenu:access-changed', null);
+      return undefined as T;
+    case 'access_list':
+      return readDevJson(DEV_ACCESS_KEY, []) as T;
+    case 'access_revoke':
+      writeDevList(DEV_ACCESS_KEY, readDevJson(DEV_ACCESS_KEY, []).filter((grant: { id: string }) => grant.id !== args?.id));
+      emitDevTauriEvent('verenu:access-changed', null);
+      return undefined as T;
+    case 'browser_apps_status':
+      return readDevJson(DEV_BROWSER_APPS_KEY, DEV_BROWSER_APPS) as T;
+    case 'browser_apps_set': {
+      const current = readDevJson(DEV_BROWSER_APPS_KEY, DEV_BROWSER_APPS) as BrowserApps;
+      const apps = args?.apps as string[];
+      const next = { apps, browsers: current.browsers.map((browser) => ({ ...browser, registered: apps.length > 0 && browser.detected && browser.supported !== false })) };
+      writeDevList(DEV_BROWSER_APPS_KEY, next);
+      return next as T;
+    }
     case 'get_t3_skills':
     case 'pull_t3_skills':
-      return (devPreview('t3') ?? { minimumVersion: '0.46', connection: null, skills: [] }) as T;
+      return (devPreview('t3') ?? { minimumVersion: '0.1.16', connection: null, skills: [] }) as T;
     case 'connect_t3':
       throw new Error('Connect T3 from the installed desktop app.');
     case 'set_context_t3_skill_mentions': {
@@ -870,6 +907,20 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       rows[index] = { ...rows[index], name, updated_at: devNow() };
       writeDevList(DEV_CONTEXTS_KEY, rows);
       return undefined as T;
+    }
+    case 'save_context_if_unchanged': {
+      const original = args?.original as Record<string, unknown>;
+      const updated = args?.updated as Record<string, unknown>;
+      const rows = readDevContexts();
+      const index = rows.findIndex((row) => row.id === original?.id);
+      if (index === -1) throw new Error(`Context ${original?.id} was not found`);
+      const actual = rows[index] as unknown as Record<string, unknown>;
+      if (Object.keys(original).some((key) => (original[key] ?? null) !== (actual[key] ?? null))) {
+        throw new Error('Context changed since it was read; fetch it again before retrying');
+      }
+      rows[index] = { ...rows[index], ...updated, id: rows[index].id, updated_at: devNow() };
+      writeDevList(DEV_CONTEXTS_KEY, rows);
+      return rows[index] as T;
     }
     case 'update_context_settings': {
       const id = Number(args?.contextId ?? args?.context_id);
@@ -1240,6 +1291,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return devHistoryPage(args) as T;
     case 'get_history_apps':
       return [...new Set(readDevList<DevHistoryEntry>(DEV_HISTORY_KEY).flatMap((row) => row.app_name ? [row.app_name] : []))] as T;
+    case 'get_echo_cancellation_problem':
+      return null as T;
     case 'get_recent_auto_learn_activity':
     case 'get_microphones':
     case 'get_recent_logs':
@@ -1253,8 +1306,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'get_stats': {
       const rows = readDevList<DevHistoryEntry>(DEV_HISTORY_KEY);
       return (rows.length
-        ? { total_words: rows.reduce((sum, row) => sum + row.words, 0), avg_wpm: 142, day_streak: 12 }
-        : { total_words: 0, avg_wpm: 0, day_streak: 0 }) as T;
+        ? { total_words: rows.reduce((sum, row) => sum + row.words, 0), words_today: rows.slice(0, 3).reduce((sum, row) => sum + row.words, 0), avg_wpm: 142, day_streak: 12 }
+        : { total_words: 0, words_today: 0, avg_wpm: 0, day_streak: 0 }) as T;
     }
     case 'get_insights': {
       const raw = args?.contextId ?? args?.context_id;
@@ -1730,6 +1783,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       if (JSON.stringify(getDevSetting('autostart_enabled') ?? null) !== JSON.stringify(args?.expected)) throw new Error('Settings changed while you were editing. Reload them before saving.');
       writeDevSetting('autostart_enabled', args?.enabled);
       return undefined as T;
+    case 'start_setup_try_recording': return 1 as T;
     case 'set_hotkey_capture':
     case 'set_autostart':
     case 'initialize_autostart':
@@ -1738,7 +1792,6 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'open_notifications_settings':
     case 'restart_app':
     case 'start_input_recording':
-    case 'start_setup_try_recording':
     case 'stop_setup_try_recording':
     case 'discard_setup_try_recording':
     case 'retry_transcription':

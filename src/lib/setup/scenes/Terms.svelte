@@ -7,6 +7,7 @@
 
   let { flow }: { flow: SetupFlow } = $props();
   const update = $derived(consentStore.state?.status === 'update_required');
+  const busy = $derived(consentStore.busy || flow.answering);
   const error = $derived(flow.termsError || (consentStore.error ? `Could not save your choice. ${consentStore.error}` : ''));
 </script>
 
@@ -16,14 +17,14 @@
   <p>If you accept, both turn on, and Verenu records your acceptance with a random install ID. If you skip, both stay off and dictation works the same. You can change this in Settings under Privacy.</p>
   <p>Never collected: audio, transcripts, cleaned text, prompts, clipboard contents, or credentials.</p>
   <div class="switch">
-    <Toggle checked={flow.shareAnalytics} label="Share product analytics if I accept" onchange={(value) => (flow.shareAnalytics = value)} />
+    <Toggle checked={flow.shareAnalytics} label="Share product analytics if I accept" disabled={busy} onchange={(value) => (flow.shareAnalytics = value)} />
     <span aria-hidden="true">Share product analytics if I accept</span>
   </div>
   <div class="links"><LegalLinks /></div>
   <!-- Neither answer is the better one, so neither looks like it. -->
   <div class="acts even">
-    <button class="btn-ghost main" disabled={consentStore.busy} onclick={() => flow.answerTerms(true)}>Accept</button>
-    <button class="btn-ghost main" disabled={consentStore.busy} onclick={() => flow.answerTerms(false)}>Skip</button>
+    <button class="btn-ghost main" disabled={busy} onclick={() => flow.answerTerms(true)}>Accept</button>
+    <button class="btn-ghost main" disabled={busy} onclick={() => flow.answerTerms(false)}>Skip</button>
   </div>
   {#if consentStore.deletionConfirmed}<Callout severity="info" compact data-testid="deletion-confirmed">Deletion confirmed. The server confirmed it deleted the record it held for this install.</Callout>{/if}
   {#if consentStore.notice}<Callout severity="warning" compact data-testid="consent-notice">{consentStore.notice}</Callout>{/if}

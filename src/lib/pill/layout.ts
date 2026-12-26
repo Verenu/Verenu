@@ -14,9 +14,11 @@ export const LINE = 16;
 const VOICE = 86;
 const HANDS = 126;
 const MAX_LINES = 6;
+/** An app's name is never cut, so it can take several lines of this width. */
+const APP_W = 300;
 const BUTTON = 24;
 
-export const BUTTONS = ['dismiss', 'cancel', 'confirm', 'retry', 'resume', 'copy', 'unpaste'] as const;
+export const BUTTONS = ['dismiss', 'cancel', 'confirm', 'retry', 'resume', 'copy'] as const;
 export type ButtonName = (typeof BUTTONS)[number];
 export type Tone = 'ink' | 'voice' | 'danger' | 'warning';
 
@@ -25,13 +27,13 @@ export type LayoutInput = {
   state: PillState;
   /** Shown beside the voice, one part per line: the context, or what is wrong with the microphone. */
   note: string;
+  /** The note names an app that is recording, so it is shown in full. */
+  app?: boolean;
   /** Shown beside the working glyph. */
   label: string;
   message: string;
   muted: boolean;
   copied: boolean;
-  /** Pointed at after a paste that can be taken back. */
-  open: boolean;
   tone: Tone;
 };
 
@@ -49,6 +51,7 @@ export type Layout = {
   gx: number;
   gy: number;
   text: string;
+  app?: boolean;
   lines: number;
   scroll: boolean;
   tx: number;
@@ -117,8 +120,11 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
     const long = hands ? HANDS : VOICE;
     if (input.muted) out.rim = 'danger';
     if (input.note) {
-      const parts = input.note.split('\n').map((part) => ellipsis(part, 150, metrics.text));
-      const rows = side ? parts : [parts.join(' · ')];
+      const parts = input.note.split('\n');
+      const cut = () => parts.map((part) => ellipsis(part, 150, metrics.text));
+      const rows = input.app ? parts.flatMap((part) => wrap(part, APP_W, metrics.text)).slice(0, MAX_LINES)
+        : side ? cut() : [cut().join(' · ')];
+      out.app = input.app;
       out.text = rows.join('\n');
       out.lines = rows.length;
       out.tw = Math.max(...rows.map(metrics.text));
@@ -139,14 +145,14 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
       }
     } else {
       // Words get their own row on the inner side; the voice row stays put.
-      const row = out.text ? out.lines * LINE + 2 : 0;
+      const row = out.text ? out.lines * LINE + (out.app ? 12 : 2) : 0;
       out.w = Math.max(long, even(out.tw + 32));
       out.h = SHORT + row;
       out.glyph = input.muted ? 'micoff' : 'row';
       out.gx = out.w / 2;
       out.gy = edge === 'top' ? 16 : out.h - 16;
       out.tx = (out.w - out.tw) / 2;
-      out.ty = edge === 'top' ? SHORT - 5 : 7;
+      out.ty = edge === 'top' ? SHORT + (out.app ? 3 : -5) : out.app ? 9 : 7;
       if (hands) {
         const y = out.gy - 12;
         out.buttons = { cancel: [out.w / 2 - HANDS / 2 + 4, y], confirm: [out.w / 2 + HANDS / 2 - 28, y] };
@@ -162,8 +168,7 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
     case 'loading_model': out.glyph = 'dial'; words = input.label; break;
     case 'transcribing': out.glyph = 'spokes'; words = input.label; break;
     case 'cleaning': case 'pasting': out.glyph = 'ring'; words = input.label; break;
-    case 'done': words = input.open ? 'Pasted' : ''; if (input.open) action = 'unpaste'; break;
-    case 'undone': words = 'Paste undone'; break;
+    case 'done': words = ''; break;
     case 'error': out.glyph = 'bang'; action = 'retry'; dismiss = true; out.rim = 'danger'; break;
     case 'cancelled': out.glyph = 'flat'; words = 'Cancelled'; action = 'resume'; dismiss = true; break;
     case 'interrupted': out.glyph = 'broken'; words = 'Interrupted'; action = 'resume'; dismiss = true; break;

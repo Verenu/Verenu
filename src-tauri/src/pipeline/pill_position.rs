@@ -158,30 +158,25 @@ pub(super) fn resolve_pill_placement<R: Runtime>(
     Some(placement)
 }
 
-/// Who decides where the pill window lands.
+/// Who decides where the pill window lands. Windows and macOS always let the app place its own window.
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlacementBackend {
-    /// Windows, macOS, and X11: the app positions its own window.
+    /// X11: the app positions its own window.
     Native,
     /// Hyprland places it for us over its IPC socket.
-    #[cfg(target_os = "linux")]
     Hyprland,
     /// Other Wayland compositors ignore a client's requested position.
-    #[cfg(target_os = "linux")]
     CompositorDecides,
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn placement_backend() -> PlacementBackend {
-    #[cfg(target_os = "linux")]
-    {
-        linux_backend(
-            std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
-            std::env::var_os("WAYLAND_DISPLAY").is_some(),
-            std::env::var("GDK_BACKEND").ok().as_deref(),
-        )
-    }
-    #[cfg(not(target_os = "linux"))]
-    PlacementBackend::Native
+    linux_backend(
+        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
+        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        std::env::var("GDK_BACKEND").ok().as_deref(),
+    )
 }
 
 #[cfg(target_os = "linux")]

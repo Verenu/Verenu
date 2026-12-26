@@ -1,63 +1,45 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { invoke, listen } from '../tauri';
   import { startPolling } from '../polling';
-  import { listenForSyncCompletion } from '../syncStore.svelte';
   import { formatIpcError } from '../stores';
   import { normalizeExe } from '../appMappings';
-  import { reducedMotionEnabled } from '../motion';
+  import { MOTION_MS, MOTION_PX, motionMs, motionPx } from '../motion';
+  import { fly } from 'svelte/transition';
+  import { expoOut } from 'svelte/easing';
   import { isAndroid } from '../platform';
   import { contextsStore, loadContexts, orderedContexts } from '../contextsStore.svelte';
   import { githubState, refreshGithub } from '../githubStore.svelte';
   import Callout from '../components/Callout.svelte';
   import CompactSelect from '../components/CompactSelect.svelte';
   import EmptyState from '../components/EmptyState.svelte';
-  import PageHeader from '../components/PageHeader.svelte';
-  import Segmented from '../components/Segmented.svelte';
-  import Tabs from '../components/Tabs.svelte';
+  import Icon from '../components/Icon.svelte';
   import { formatAppLabel } from './home/helpers';
-  import ActivityChart from './insights/ActivityChart.svelte';
-  import CostTab from './insights/CostTab.svelte';
   import HabitsTab from './insights/HabitsTab.svelte';
-  import KeyFigures from './insights/KeyFigures.svelte';
-  import Noticed from './insights/Noticed.svelte';
+  import Overview from './insights/Overview.svelte';
   import PlacesTab from './insights/PlacesTab.svelte';
-  import Recap from './insights/Recap.svelte';
   import SpeedTab from './insights/SpeedTab.svelte';
   import WordsTab from './insights/WordsTab.svelte';
-  import YearCalendar from './insights/YearCalendar.svelte';
   import type { PricingSnapshot } from './insights/pricing';
-  import { cachedInsights, cachedPricing, insightsSession as session, rememberInsights, rememberPricing } from './insights/session.svelte';
-  import { pickFacts, type Fact, type InsightsTab } from './insights/story';
+  import { cachedInsights, cachedPricing, historyChanges, insightsSession as session, rememberInsights, rememberPricing, watchHistoryChanges } from './insights/session.svelte';
+  import { overviewRows, TAB_TITLES } from './insights/overview';
+  import type { InsightsTab } from './insights/story';
   import { EMPTY_INSIGHTS, RANGE_OPTIONS, type InsightsPayload, type InsightsPlace, type InsightsRange } from './insights/types';
-
-  const TABS: { value: InsightsTab; label: string }[] = [
-    { value: 'habits', label: 'Habits' },
-    { value: 'places', label: 'Places' },
-    { value: 'words', label: 'Wording' },
-    { value: 'speed', label: 'Speed' },
-    { value: 'cost', label: 'Cost' },
-  ];
 
   // Whatever was here last time is on screen in the first frame, then refreshed behind it.
   let data = $state.raw<InsightsPayload | null>(untrack(() => cachedInsights(session.range, session.contextId)));
   let pricing = $state.raw<PricingSnapshot | null>(cachedPricing());
   let status = $state<'loading' | 'loaded' | 'error'>('loading');
   let error = $state('');
-  let explore = $state<HTMLElement | null>(null);
+  let page = $state<HTMLElement | null>(null);
 
   let fetchToken = 0;
   let mounted = false;
 
   const contexts = $derived(orderedContexts(contextsStore.contexts));
   const activeContext = $derived(contexts.find((context) => context.id === session.contextId) ?? null);
-  const contextOptions = $derived([
-    { value: 0, label: 'All context groups' },
-    ...contexts.map((context) => ({ value: context.id, label: context.name })),
-  ]);
   const rangeText = $derived(data && data.range_days > 0 ? `the last ${data.range_days} days` : 'all your history');
   const never = $derived(data !== null && data.totals.total_words === 0 && data.totals.total_transcriptions === 0);
-  const quiet = $derived(data !== null && data.totals.total_transcriptions === 0);
   const github = $derived(githubState.snapshot);
 
   const appNames = $derived(new Map(contextsStore.targets.map((target) => [normalizeExe(target.executable).replace(/\.exe$/, ''), target.app_name])));
@@ -66,32 +48,36 @@
     return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || formatAppLabel(name);
   }
 
-  const facts = $derived(data && !quiet
-    ? pickFacts(data, { placeName, before: data.range_days > 0 ? `the ${data.range_days} days before` : null })
-    : []);
+  /** Zero stands for every group, since no group has that id. */
+  const groupOptions = $derived([{ value: 0, label: 'All groups' }, ...contexts.map((context) => ({ value: context.id, label: context.name }))]);
+
+  const rows = $derived(data ? overviewRows(data, pricing, placeName) : []);
 
   // A context group can be deleted while it is selected here.
   $effect(() => {
     if (session.contextId === null || contexts.length === 0) return;
-    if (!contexts.some((context) => context.id === session.contextId)) untrack(() => pickContext(0));
+    if (!contexts.some((context) => context.id === session.contextId)) untrack(() => pickContext(null));
   });
 
   async function load(opts?: { silent?: boolean }) {
     const token = ++fetchToken;
     const { range, contextId } = session;
+    const history = historyChanges.count;
+    // A read from before history changed may still hold deleted words. The change starts a new one.
+    const outdated = () => !mounted || token !== fetchToken || history !== historyChanges.count;
     if (!opts?.silent) {
       status = 'loading';
       error = '';
     }
     try {
       const payload = await invoke<InsightsPayload>('get_insights', { days: range, contextId });
-      if (!mounted || token !== fetchToken) return;
+      if (outdated()) return;
       data = { ...EMPTY_INSIGHTS, ...payload };
       rememberInsights(range, contextId, data);
       status = 'loaded';
       error = '';
     } catch (err) {
-      if (!mounted || token !== fetchToken) return;
+      if (outdated()) return;
       console.error('IPC get_insights failed:', err);
       if (opts?.silent && data) {
         status = 'loaded';
@@ -113,22 +99,40 @@
     show();
   }
 
-  function pickContext(next: number) {
-    session.contextId = next === 0 ? null : next;
+  function pickContext(next: number | null) {
+    session.contextId = next;
     show();
   }
 
-  const behavior = (): ScrollBehavior => (reducedMotionEnabled() ? 'auto' : 'smooth');
-
-  function openContext(id: number) {
-    pickContext(id);
-    document.getElementById('insights-top')?.scrollIntoView({ block: 'end', behavior: behavior() });
+  /** The button that cleared the group is gone, so the keyboard goes to the one next to it. */
+  async function clearContext() {
+    pickContext(null);
+    await tick();
+    page?.querySelector<HTMLElement>('.back, .head button')?.focus({ preventScroll: true });
   }
 
-  function openFact(fact: Fact) {
-    session.tab = fact.tab;
-    explore?.scrollIntoView({ block: 'start', behavior: behavior() });
+  /** The nearest scrolling parent, so each screen starts at its top. */
+  function scrollTop() {
+    for (let node = page?.parentElement; node; node = node.parentElement) if (node.scrollTop > 0) node.scrollTop = 0;
   }
+
+  async function open(tab: InsightsTab) {
+    session.tab = tab;
+    await tick();
+    page?.querySelector<HTMLElement>('.back')?.focus({ preventScroll: true });
+  }
+
+  async function back() {
+    const from = session.tab;
+    session.tab = null;
+    await tick();
+    page?.querySelector<HTMLElement>(`[data-insight="${from}"]`)?.focus();
+  }
+
+  $effect(() => {
+    void session.tab;
+    void tick().then(scrollTop);
+  });
 
   const contextName = (id: number) => {
     const context = contexts.find((entry) => entry.id === id);
@@ -145,6 +149,16 @@
     }
   }
 
+  watchHistoryChanges();
+  let seen = { ...historyChanges };
+  $effect(() => {
+    const now = { ...historyChanges };
+    if (now.count === seen.count) return;
+    if (now.deletions !== seen.deletions) data = null;
+    seen = now;
+    untrack(() => void load({ silent: data !== null }));
+  });
+
   onMount(() => {
     mounted = true;
     void refreshGithub();
@@ -153,13 +167,6 @@
     void loadPricing();
     const poll = startPolling(() => load({ silent: true }), 60_000, { immediate: false });
     let unlisten: (() => void) | undefined;
-    let unlistenSync: (() => void) | undefined;
-    listenForSyncCompletion(() => poll.request())
-      .then((cleanup) => {
-        if (!mounted) cleanup();
-        else unlistenSync = cleanup;
-      })
-      .catch(() => {});
     listen('verenu:transcribed', () => { if (!document.hidden) poll.request(); })
       .then((cleanup) => {
         if (!mounted) cleanup();
@@ -168,23 +175,29 @@
       .catch(() => {});
     return () => {
       mounted = false;
+      session.tab = null;
       unlisten?.();
-      unlistenSync?.();
       poll.stop();
     };
   });
 </script>
 
-<div class="insights">
-  <span id="insights-top"></span>
-  <PageHeader title="Insights" titleClass="page-h" description="Worked out on this device, from your own dictations.">
-    {#snippet actions()}
-      {#if contexts.length > 1}
-        <CompactSelect value={session.contextId ?? 0} options={contextOptions} label="Context group" align="start" onchange={pickContext} />
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && session.tab && !event.defaultPrevented && !document.querySelector('[aria-modal="true"]')) void back(); }} />
+
+<div class="insights" bind:this={page}>
+  <header class="head">
+    <div class="head-title">
+      {#if session.tab}
+        <button type="button" class="back" aria-label="Back to Insights" onclick={back}><Icon name="chevronLeft" size={18} /></button>
       {/if}
-      <Segmented value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange} />
-    {/snippet}
-  </PageHeader>
+      <h1 class="ui-page-title page-h">{session.tab ? TAB_TITLES[session.tab] : 'Insights'}</h1>
+      {#if activeContext}
+        <button type="button" class="filter" aria-label="Show every context group, not only {activeContext.name}" onclick={clearContext}><span>{activeContext.name}</span><Icon name="close" size={12} /></button>
+      {/if}
+    </div>
+    <CompactSelect value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange}
+      second={contexts.length > 1 ? { label: 'Context group', value: session.contextId ?? 0, options: groupOptions, onchange: (id) => pickContext(id || null) } : undefined} />
+  </header>
 
   {#if githubState.username && (github?.warning || githubState.error)}
     <p class="github-warning" role="status">{github?.warning || githubState.error}</p>
@@ -201,59 +214,48 @@
   {#if !data}
     {#if status === 'loading'}
       <div class="placeholder" aria-busy="true" aria-label="Loading insights">
-        <span class="line"></span><span class="line short"></span><span class="block"></span>
+        <span class="line"></span><span class="block"></span>
       </div>
     {/if}
   {:else if never && !github}
-    <div class="ui-card">
+    <div>
       {#if activeContext}
-        <EmptyState icon="trend" title="Nothing dictated in {activeContext.name} yet" description="Words show up here once you dictate in an app or site that belongs to this group.">
-          {#snippet actions()}<button type="button" class="btn-ghost" onclick={() => pickContext(0)}>Show all context groups</button>{/snippet}
+        <EmptyState icon="trend" title="Nothing dictated in {activeContext.name} yet">
+          {#snippet actions()}<button type="button" class="btn-ghost" onclick={clearContext}>Show all context groups</button>{/snippet}
         </EmptyState>
       {:else}
-        <EmptyState icon="trend" title="Your first dictation starts this page" description={isAndroid ? 'Tap the Verenu pill above your keyboard and say something. Your pace, habits, and records build up here.' : 'Hold your shortcut and say something. Your pace, habits, and records build up here.'} />
+        <EmptyState icon="trend" title="Your first dictation starts this page" description={isAndroid ? 'Tap the Verenu pill above your keyboard and say something.' : 'Hold your shortcut and say something.'} />
       {/if}
     </div>
   {:else}
     <div class="results" class:refreshing={status === 'loading'} aria-busy={status === 'loading'}>
-      <Recap {data} contextName={data.context_id === null ? null : contextName(data.context_id) ?? 'apps without a group'} />
-
-      {#if quiet}
-        {#if github}
-          <div class="ui-card"><ActivityChart daily={data.daily} metric={session.metric} onmetric={(metric) => (session.metric = metric)} {github} {rangeText} /></div>
-        {/if}
-        {#if !never}
-          <section class="ui-card pad" aria-labelledby="quiet-calendar-h">
-            <h2 class="ui-group-title quiet-title" id="quiet-calendar-h">Your year, day by day</h2>
-            <YearCalendar daily={data.streak_daily} historyStartedOn={data.history_started_on} />
-          </section>
-        {/if}
-      {:else}
-        <div class="ui-card">
-          <ActivityChart daily={data.daily} metric={session.metric} onmetric={(metric) => (session.metric = metric)} {github} {rangeText} />
-          <KeyFigures {data} />
+      {#key session.tab}
+        <div class="screen" in:fly={{ y: motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.base), easing: expoOut }}>
+          {#if session.tab === 'habits'}<HabitsTab {data} />
+          {:else if session.tab === 'places'}<PlacesTab {data} {contexts} {placeName} oncontext={pickContext} />
+          {:else if session.tab === 'words'}<WordsTab {data} {contextName} onadded={() => void load({ silent: true })} />
+          {:else if session.tab === 'speed'}<SpeedTab {data} {pricing} />
+          {:else}<Overview {data} {rows} metric={session.metric} {github} {rangeText} onmetric={(metric) => (session.metric = metric)} onopen={open} />{/if}
         </div>
-
-        {#if facts.length > 0}<Noticed {facts} onpick={openFact} />{/if}
-
-        <section class="explore" bind:this={explore} aria-label="Explore">
-          <Tabs value={session.tab} tabs={TABS} label="Explore" controls="insights-panel" onchange={(tab) => (session.tab = tab)} />
-          <div class="panel" id="insights-panel" role="tabpanel" aria-label={TABS.find((tab) => tab.value === session.tab)?.label}>
-            {#if session.tab === 'habits'}<HabitsTab {data} />
-            {:else if session.tab === 'places'}<PlacesTab {data} {contexts} {placeName} oncontext={openContext} />
-            {:else if session.tab === 'words'}<WordsTab {data} {contextName} onadded={() => void load({ silent: true })} />
-            {:else if session.tab === 'speed'}<SpeedTab {data} />
-            {:else}<CostTab {data} {pricing} />{/if}
-          </div>
-        </section>
-      {/if}
+      {/key}
     </div>
   {/if}
 </div>
 
 <style>
   .insights { position: relative; width: min(100%, var(--page-column)); min-width: 0; margin-inline: auto; padding: var(--page-pad-y) var(--page-pad-x) 48px; container: insights / inline-size; }
-  #insights-top { position: absolute; top: 0; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); margin: var(--native-chrome-below-clearance, 0px) 0 var(--s-8); }
+  /* The menu is taller than the title, and must not push it lower than on the other pages. */
+  .head > :global(.compact-select) { margin-block: -8px; }
+  .head-title { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
+  .back { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 -4px 0 -8px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-mute); cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
+  @media (hover: hover) { .back:hover { background: var(--control-hover); color: var(--ink-strong); } .filter:hover { background: var(--control-active); } }
+  .back:focus-visible, .filter:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+  .filter { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-xs); background: var(--control-hover); color: var(--ink-soft); font: inherit; font-size: var(--fs-small); cursor: pointer; }
+  .filter span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .filter :global(svg) { flex: 0 0 auto; }
+  .head h1 { flex: 0 0 auto; }
+
   .github-warning { margin: calc(var(--s-3) * -1) 0 var(--s-5); color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; }
   .failed { margin-bottom: var(--s-5); }
 
@@ -261,31 +263,32 @@
   /* Another range is on its way. The old figures stay readable until it lands. */
   .results.refreshing { opacity: 0.55; transition-delay: 120ms; }
 
-  .explore { margin-top: var(--s-8); scroll-margin-top: var(--s-4); }
-  /* Keeps the page from jumping up when a short tab follows a long one. */
-  .panel { min-height: 70vh; padding-top: var(--s-5); }
-  .panel > :global(* + *) { margin-top: var(--s-4); }
-
-  .insights :global(.pad) { padding: var(--s-4) var(--s-5); }
-  .quiet-title { margin-bottom: var(--s-4); }
+  /* Detail screens are plain sections with space between them, not boxes. */
+  .insights :global(.block + .block), .insights :global(.pair + .block), .insights :global(.block + .pair) { margin-top: 44px; }
+  .insights :global(.block > h2) { margin: 0 0 var(--s-5); color: var(--ink-strong); font-size: var(--fs-lead); font-weight: 600; }
+  .insights :global(.block > h2.sr) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+  .insights :global(.pair) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 44px 56px; }
+  .insights :global(.pair > .block) { min-width: 0; margin: 0; }
+  .insights :global(.note) { margin: var(--s-3) 0 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; }
+  .insights :global(.block > h2 + .note) { margin: calc(-1 * var(--s-4)) 0 0; }
 
   /* Ranked bars, shared by every tab. */
   .insights :global(.rank-track) { position: relative; display: block; height: 6px; overflow: hidden; border-radius: 0 3px 3px 0; }
   .insights :global(.rank-track > span) { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 0 3px 3px 0; background: var(--line-strong); }
   .insights :global(.rank-track > .strong) { background: var(--voice); }
 
-  .insights :global(.rank-table) { width: 100%; margin-top: var(--s-3); border-collapse: collapse; table-layout: auto; font-size: var(--fs-body); }
-  .insights :global(.rank-table th), .insights :global(.rank-table td) { padding: 9px 0 9px var(--s-5); border-top: 1px solid var(--line-soft); font-weight: 400; vertical-align: middle; }
+  .insights :global(.rank-table) { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--fs-body); }
+  .insights :global(.rank-table th), .insights :global(.rank-table td) { padding: 11px 0 11px var(--s-5); border-top: 1px solid var(--line-soft); font-weight: 400; vertical-align: middle; }
   .insights :global(.rank-table th:first-child) { width: 100%; max-width: 0; padding-left: 0; text-align: left; }
   .insights :global(.rank-table tbody th) { color: var(--ink-strong); }
-  .insights :global(.rank-table thead th) { padding-block: 0 6px; border-top: 0; color: var(--ink-mute); font-size: var(--fs-small); white-space: nowrap; }
+  .insights :global(.rank-table tr:first-child > *) { border-top: 0; }
   .insights :global(.rank-table .rank-track) { margin-top: 7px; }
   .insights :global(.rank-table td.num) { color: var(--ink-soft); }
   .insights :global(.rank-table .num) { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   .insights :global(.rank-table .strong) { font-weight: 600; }
   .insights :global(.rank-table td.strong) { color: var(--ink-strong); }
 
-  .insights :global(.figure-row) { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s-4) var(--s-6); margin: var(--s-4) 0 0; }
+  .insights :global(.figure-row) { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s-4) var(--s-6); margin: var(--s-5) 0 0; }
   .insights :global(.figure-row > div) { min-width: 0; }
   .insights :global(.figure-row dt) { color: var(--ink-mute); font-size: var(--fs-small); }
   .insights :global(.figure-row dd) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin: 1px 0 0; color: var(--ink-strong); font-size: var(--fs-heading); font-weight: 600; line-height: 1.4; }
@@ -294,13 +297,19 @@
 
   .placeholder { display: grid; gap: var(--s-3); animation: placeholder-in 240ms 150ms var(--ui-ease-out) both; }
   .placeholder span { border-radius: var(--r-sm); background: var(--paper-3); }
-  .placeholder .line { width: min(100%, 560px); height: 28px; }
-  .placeholder .line.short { width: min(70%, 340px); }
+  .placeholder .line { width: min(100%, 360px); height: 40px; }
   .placeholder .block { height: 320px; margin-top: var(--s-3); border-radius: var(--r-md); }
   @keyframes placeholder-in { from { opacity: 0; } to { opacity: 0.6; } }
 
+  @container insights (max-width: 620px) { .insights :global(.pair) { grid-template-columns: minmax(0, 1fr); } }
   @container insights (max-width: 520px) {
-    .insights :global(.pad) { padding: var(--s-4); }
+    /* The chosen group gets its own line, so the title keeps to one. */
+    .head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0; margin-bottom: var(--s-6); }
+    .head-title { display: contents; }
+    .head h1 { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .head > :global(.compact-select) { grid-column: 3; grid-row: 1; margin-left: var(--s-3); }
+    .back { margin-right: var(--s-2); }
+    .filter { grid-row: 2; grid-column: 1 / -1; justify-self: start; max-width: 100%; height: 32px; margin-top: var(--s-3); }
     .insights :global(.wide-only) { display: none; }
     .insights :global(.rank-table th), .insights :global(.rank-table td) { padding-left: var(--s-3); }
   }

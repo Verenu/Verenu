@@ -6,23 +6,23 @@ import {
   type ButtonName, type LayoutInput,
 } from './layout';
 
-const WORDED = { retry: 50, resume: 48, copy: 50, unpaste: 48 } as Partial<Record<ButtonName, number>>;
+const WORDED = { retry: 50, resume: 48, copy: 50 } as Partial<Record<ButtonName, number>>;
 const metrics = { text: (text: string) => text.length * 7, button: (name: ButtonName) => WORDED[name] ?? 24 };
 const STATES: PillState[] = [
-  'recording', 'handsfree', 'loading_model', 'transcribing', 'cleaning', 'pasting', 'done', 'undone',
+  'recording', 'handsfree', 'loading_model', 'transcribing', 'cleaning', 'pasting', 'done',
   'error', 'cancelled', 'interrupted', 'paste_failed', 'copied', 'clipboard_warning',
 ];
 const TEXTS = ['', 'Short', 'A sentence that runs on for long enough to need a second line', 'word '.repeat(120).trim(), 'x'.repeat(400)];
 
 const input = (over: Partial<LayoutInput>): LayoutInput => ({
-  edge: 'bottom', state: 'recording', note: '', label: '', message: '', muted: false, copied: false, open: false, tone: 'ink', ...over,
+  edge: 'bottom', state: 'recording', note: '', label: '', message: '', muted: false, copied: false, tone: 'ink', ...over,
 });
 
 group.each(PILL_EDGES.map(({ id }) => id))('on the %s edge', (edge) => {
   for (const state of STATES) {
     test(`${state} keeps everything inside the capsule and the window`, () => {
-      for (const text of TEXTS) for (const open of [false, true]) for (const muted of [false, true]) {
-        const l = describe(input({ edge, state, note: text, label: text, message: text, open, muted }), metrics);
+      for (const text of TEXTS) for (const muted of [false, true]) {
+        const l = describe(input({ edge, state, note: text, label: text, message: text, muted }), metrics);
         const x = originX(edge, l.w);
         const y = originY(edge, l.h);
         expect(x).toBeGreaterThanOrEqual(EDGE_GAP);
@@ -56,6 +56,16 @@ group.each(PILL_EDGES.map(({ id }) => id))('on the %s edge', (edge) => {
       }
     });
   }
+
+  test('an app that is recording is named in full', () => {
+    for (const note of ['App: Notes', `App: ${'W'.repeat(40)}`, `Browser: …${'x'.repeat(34)}\nCan’t hear you`]) {
+      const l = describe(input({ edge, state: 'handsfree', note, app: true }), metrics);
+      expect(l.text.replace(/\s/g, '')).toBe(note.replace(/\s/g, ''));
+      expect(originX(edge, l.w)).toBeGreaterThanOrEqual(EDGE_GAP);
+      expect(originX(edge, l.w) + l.w).toBeLessThanOrEqual(CANVAS_W - EDGE_GAP);
+      if (edge === 'top' || edge === 'bottom') expect(l.h).toBeGreaterThanOrEqual(32 + l.lines * LINE + 6);
+    }
+  });
 
   test('hands-free buttons stay put when words open', () => {
     const plain = describe(input({ edge, state: 'handsfree' }), metrics);

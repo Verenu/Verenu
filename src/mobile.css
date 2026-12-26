@@ -267,10 +267,6 @@
   display: none;
 }
 
-.app[data-compact-nav='true'] .settings-body .settings-lede {
-  margin-top: 0;
-}
-
 .app[data-compact-nav='true'] .settings-body .panel {
   padding-top: 8px;
 }
@@ -334,6 +330,7 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
+  flex-shrink: 0;
   background: var(--bg-elev);
   border: 1px solid var(--line);
   border-radius: var(--m-radius);

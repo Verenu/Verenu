@@ -20,48 +20,22 @@
   import NewContextDialog from './contexts/NewContextDialog.svelte';
   import WhatItChanges from './contexts/WhatItChanges.svelte';
   import WhereItApplies from './contexts/WhereItApplies.svelte';
-  import { fmtDate } from './sharedListHelpers';
 
   const MAX_USER_CONTEXTS = 200;
-
-  type Stats = { dictations: number; words: number; last_used_at: string | null };
 
   const context = $derived(selectedContext());
   const atLimit = $derived(contextsStore.contexts.filter((item) => !item.is_everywhere).length >= MAX_USER_CONTEXTS);
 
+  /** Why the page could not load. */
   let error = $state('');
   let mappings = $state<AppMapping[]>([]);
   let dialog = $state<{ mode: 'create' } | { mode: 'edit'; context: Context } | null>(null);
-  let stats = $state<{ id: number; value: Stats } | null>(null);
   let library = $state<ContextLibrary | null>(null);
-  const shownStats = $derived(stats && stats.id === context?.id && stats.value.dictations > 0 ? stats.value : null);
 
+  /** A change that failed says so in a message over the page, so nothing on it moves. */
   function showError(message: string) {
     library?.dismissMenu();
-    error = message;
-  }
-
-  async function loadStats(id: number) {
-    try {
-      const value = await invoke<Stats | null>('get_context_stats', { contextId: id });
-      const next = value ? { id, value } : null;
-      // Only numbers that appear, change, or leave can move the row an open menu belongs to.
-      const before = JSON.stringify(shownStats);
-      stats = next;
-      if (JSON.stringify(shownStats) !== before) library?.dismissMenu();
-    } catch {
-      stats = null;
-    }
-  }
-
-  function where(item: Context): string {
-    if (item.is_everywhere) return 'Used for every dictation. A group can change it for the apps and websites you pick.';
-    const names = [
-      ...contextsStore.targets.filter((target) => target.context_id === item.id).map((target) => appLabel(target.executable, target.app_name)),
-      ...contextsStore.websites.filter((site) => site.context_id === item.id).map((site) => site.domain),
-      ...(isAndroid ? [] : contextsStore.subApps.filter((subApp) => subApp.context_id === item.id).map((subApp) => subApp.label)),
-    ];
-    return names.length ? `Used when you dictate in ${joinNames(names)}.` : 'Not used anywhere yet.';
+    void emit('verenu:error', message);
   }
 
   onMount(() => {
@@ -84,7 +58,7 @@
     if (!request) return;
     contextsStore.modalRequest = null;
     if (request.mode === 'create') {
-      if (atLimit) error = 'You have 200 context groups, which is the most Verenu keeps. Delete one to make room.';
+      if (atLimit) showError('You have 200 context groups, which is the most Verenu keeps. Delete one to make room.');
       else dialog = { mode: 'create' };
       return;
     }
@@ -118,22 +92,17 @@
                 <h2 class="ui-page-title" dir="auto">{context.name}</h2>
                 <button class="icon-btn" type="button" aria-label="Edit context group" title={context.is_everywhere ? 'Change name and icon' : 'Change name and icon, or delete'} onclick={() => { dialog = { mode: 'edit', context }; }}><Icon name="pencil" size={15} /></button>
               </div>
-              <p class="ui-page-desc">{where(context)}</p>
+              {#if context.is_everywhere}<p class="ui-page-desc">Used for every dictation, unless a group says otherwise.</p>{/if}
             </div>
-            {#if shownStats}
-              <p class="context-stats" in:fade={{ duration: motionMs(MOTION_MS.base) }}>
-                <strong>{shownStats.words.toLocaleString()}</strong> {shownStats.words === 1 ? 'word' : 'words'} in <strong>{shownStats.dictations.toLocaleString()}</strong> {shownStats.dictations === 1 ? 'dictation' : 'dictations'}{#if shownStats.last_used_at}<br><span class="last-used">Last used {fmtDate(shownStats.last_used_at).toLowerCase()}</span>{/if}
-              </p>
-            {/if}
           </header>
 
           {#if !appStore.cleanupEnabled}
-            <div class="load-warning"><Callout severity="info" title="Cleanup is turned off" action={{ label: 'Turn cleanup on', onclick: () => emit('open-flow:open-settings-section', 'text') }}>Cleanup, tone, and instructions have no effect until it is on. Your choices are kept.</Callout></div>
+            <div class="load-warning"><Callout severity="info" title="Cleanup is turned off" action={{ label: 'Turn cleanup on', onclick: () => emit('open-flow:open-settings-section', 'text') }}>Your choices here are kept.</Callout></div>
           {/if}
 
           {#if !context.is_everywhere}<WhereItApplies {context} onerror={showError} />{/if}
           <WhatItChanges {context} {mappings} onerror={showError} />
-          <ContextLibrary bind:this={library} {context} onerror={showError} onitems={() => void loadStats(context.id)} />
+          <ContextLibrary bind:this={library} {context} onerror={showError} />
         </div>
       {/if}
     {/key}
@@ -152,16 +121,12 @@
   .context-main { display: grid; }
   .context-content { grid-area: 1 / 1; min-width: 0; container: context-page / inline-size; }
 
-  .context-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s-2) var(--s-6); margin: var(--native-chrome-below-clearance, 0px) 0 var(--s-6); }
+  .context-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s-2) var(--s-6); margin: var(--native-chrome-below-clearance, 0px) 0 var(--s-4); }
   .context-heading { min-width: 0; }
   .title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .title-line h2 { min-width: 0; overflow-wrap: anywhere; }
   .title-line .icon-btn { flex: 0 0 auto; margin-block: -4px; }
-  .context-stats { flex: 0 0 auto; margin: 0; color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; line-height: 1.5; text-align: right; }
-  .context-stats strong { color: var(--ink-soft); font-weight: 600; }
 
-  /* With no room beside the title, the numbers read as one line under it. */
-  @container context-page (max-width: 560px) { .context-stats { text-align: left; } .context-stats br { display: none; } .last-used { margin-left: var(--s-3); } }
 
   .ctx-chips { display: none; }
   :global(.app[data-compact-nav='true']) .ctx-chips { display: flex; gap: var(--s-2); margin: 0 calc(-1 * var(--page-pad-x)) var(--s-4); padding: 2px var(--page-pad-x); overflow-x: auto; scrollbar-width: none; }
@@ -173,5 +138,4 @@
   /* Android styles written for the older header split it into loose items. */
   :global(.app[data-android='true']) .context-header > .context-heading { display: block; width: 100%; }
   :global(.app[data-android='true']) .context-header .title-line h2 { flex: 0 1 auto; }
-  :global(.app[data-android='true']) .context-stats { text-align: left; }
 </style>

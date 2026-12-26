@@ -1,17 +1,16 @@
 import { test, expect } from './fixtures.mjs';
 import path from 'node:path';
 
-test('Context instructions point to the independent voice commands control in Settings Text', async ({ page, session }) => {
+test('a context group offers no Basic cleanup, and voice commands stay in Settings Text', async ({ page, session }) => {
   const context = await session.invoke('create_context', { name: `Voice hint ${Date.now()}`, contextualFormattingDisabled: false });
   try {
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-    await page.getByRole('button', { name: 'About instructions', exact: true }).focus();
-    await expect(page.getByText(/Voice commands are separate, in Settings > Text/).first()).toBeVisible();
-    await page.locator('[data-part="cleanup"] .value-button').click();
-    const choices = page.getByRole('group', { name: 'Cleanup', exact: true });
-    await expect(choices.getByRole('button', { name: /^Light/ })).toBeVisible();
-    await expect(choices.getByRole('button', { name: /^Basic/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Cleanup', exact: true }).click();
+    const choices = page.getByRole('listbox', { name: 'Cleanup', exact: true });
+    await expect(choices.getByRole('option', { name: /^Light/ })).toBeVisible();
+    await expect(choices.getByRole('option', { name: /^Basic/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.text"]').click();
     await expect(page.getByRole('switch', { name: 'Voice commands', exact: true })).toBeVisible();
@@ -68,33 +67,34 @@ test('Previous Basic remains active until a replacement is selected; voice comma
 test('Context cleanup note follows the effective cleanup when a group inherits it', async ({ page, session }) => {
   const previousIntensity = await session.invoke('get_setting', { key: 'cleanup_intensity' });
   const context = await session.invoke('create_context', { name: `Inherited hint ${Date.now()}`, contextualFormattingDisabled: false });
-  const row = page.locator('[data-part="cleanup"]');
-  const choices = page.getByRole('group', { name: 'Cleanup', exact: true });
+  const cleanup = page.getByRole('button', { name: 'Cleanup', exact: true });
+  const choices = page.getByRole('listbox', { name: 'Cleanup', exact: true });
   const note = page.getByRole('note');
   const saved = async () => (await session.invoke('get_contexts')).find((item) => item.id === context.id).cleanup_intensity ?? null;
-  const open = async () => {
+  const open = async (inherited) => {
     await page.reload();
     await page.locator(`[data-debug-id="context.${context.id}"]`).click();
-    await expect(row.getByRole('button', { name: 'Cleanup: Same as Everywhere', exact: true })).toBeVisible();
+    await expect(cleanup).toContainText(`${inherited} (default)`);
   };
   try {
     await session.invoke('save_setting', { key: 'cleanup_intensity', value: 'rules' });
-    await open();
-    await expect(note).toContainText('Everywhere uses Basic.');
-    await expect(note).toContainText('Basic cleanup runs on this device and ignores tone and instructions.');
-    await row.locator('.value-button').click();
-    await choices.getByRole('button', { name: /^Light/ }).click();
+    await open('Basic');
+    await expect(note).toContainText('Basic is an older level that ignores tone and instructions.');
+    await cleanup.click();
+    await choices.getByRole('option', { name: /^Light/ }).click();
     await expect.poll(saved).toBe('light');
     await expect(note).toHaveCount(0);
-    await choices.getByRole('button', { name: /^Same as Everywhere/ }).click();
+    await cleanup.click();
+    await choices.getByRole('option', { name: /^Default/ }).click();
     await expect.poll(saved).toBeNull();
-    await expect(note).toContainText('Everywhere uses Basic.');
+    await expect(note).toContainText('Basic is an older level');
 
     await session.invoke('save_setting', { key: 'cleanup_intensity', value: 'medium' });
-    await open();
+    await open('Medium');
     await expect(note).toHaveCount(0);
-    await row.locator('.value-button').click();
-    await expect(choices.getByRole('button', { name: /^Basic/ })).toHaveCount(0);
+    await cleanup.click();
+    await expect(choices.getByRole('option', { name: /^Light/ })).toBeVisible();
+    await expect(choices.getByRole('option', { name: /^Basic/ })).toHaveCount(0);
   } finally {
     await session.invoke('delete_context', { contextId: context.id });
     await session.invoke('save_setting', { key: 'cleanup_intensity', value: previousIntensity ?? 'medium' });

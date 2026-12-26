@@ -45,7 +45,7 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
     // The page being left stays in the document until its fade ends.
     await page.waitForFunction(() => document.querySelectorAll('.settings-page .panel h2.settings-h').length === 1, null, { timeout: TIMEOUT });
 
-    const expectedOrder = ['What runs your dictation', 'If it stops working'];
+    const expectedOrder = ['Services', 'If Groq is down'];
     const subheads = await page.locator('.settings-page .panel h3.settings-subhead:visible').evaluateAll((els) => els
       .map((el) => el.textContent?.trim())
       .filter(Boolean));
@@ -55,7 +55,7 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
 
     const tiles = page.locator('.task-tile');
     if (await tiles.count() !== 2) errors.push(`Expected transcription and cleanup model tiles, found ${await tiles.count()}`);
-    const cleanupTile = tiles.filter({ has: page.locator('.head-title', { hasText: 'Cleanup' }) }).first();
+    const cleanupTile = tiles.filter({ hasText: 'Cleanup model' }).first();
 
     await cleanupTile.locator('.tile-btn-primary').click();
     const picker = page.locator('.picker-card');

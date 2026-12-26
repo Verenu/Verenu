@@ -2,14 +2,14 @@ import { test, expect } from './fixtures.mjs';
 
 test('T3 integration shows compatibility and protects native pairing in browser sessions', async ({ page, session }) => {
   const status = await session.invoke('get_t3_skills');
-  expect(status.minimumVersion).toBe('0.46');
+  expect(status.minimumVersion).toBe('0.1.16');
   expect(status.connection).toBeNull();
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.integrations"]').click();
   const panel = page.getByRole('region', { name: 'T3 Code integration', exact: true });
   await panel.getByRole('button', { name: 'Set up T3 Code', exact: true }).click();
   await expect(panel.getByRole('button', { name: 'Connect T3 Code', exact: true })).toBeDisabled();
-  await expect(panel).toContainText('Use localhost, a private LAN address, or an HTTPS address.');
+  await expect(panel).toContainText('Use a localhost, private LAN, Tailscale, or HTTPS address.');
   await expect(panel).toContainText(`T3 Code ${status.minimumVersion} or newer`);
   const input = panel.locator('#t3-pairing-link');
   await input.fill('https://synthetic.invalid/pair#token=synthetic');

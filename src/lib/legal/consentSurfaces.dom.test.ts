@@ -113,7 +113,10 @@ const SURFACES: Surface[] = [
   },
   {
     name: 'NVIDIA RE-USE toggle',
-    mount: () => { render(AudioSection); },
+    mount: async () => {
+      render(AudioSection);
+      (await screen.findByRole('button', { name: 'More options' })).click();
+    },
     control: () => screen.getByRole('switch', { name: 'Use NVIDIA RE-USE' }),
     enabled: () => called('nvidia_reuse_install'),
   },

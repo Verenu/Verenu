@@ -1,4 +1,5 @@
-use crate::core::text_context::SentenceContext;
+#[cfg(target_os = "macos")]
+pub use super::context_probe_macos::prewarm;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionState {
@@ -25,6 +26,8 @@ pub enum ContextProbeSource {
     AmbiguousSelection,
     PermissionMissing,
     UnsupportedControl,
+    /// A password field. The text is pasted exactly as it is.
+    PasswordField,
     Unavailable,
 }
 
@@ -36,6 +39,7 @@ impl ContextProbeSource {
             ContextProbeSource::AmbiguousSelection => "ambiguous_selection",
             ContextProbeSource::PermissionMissing => "permission_missing",
             ContextProbeSource::UnsupportedControl => "unsupported_control",
+            ContextProbeSource::PasswordField => "password_field",
             ContextProbeSource::Unavailable => "unavailable",
         }
     }
@@ -43,12 +47,13 @@ impl ContextProbeSource {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InjectionContextProbe {
-    pub context: SentenceContext,
     pub source: ContextProbeSource,
     pub context_tail: String,
     pub context_head: String,
     pub left_reliable: bool,
     pub right_reliable: bool,
+    /// The text a paste will replace, when the app shows it.
+    pub selected: Option<String>,
     pub selection_state: SelectionState,
     pub control_identity_hash: String,
     pub control_type: String,
@@ -58,12 +63,12 @@ pub struct InjectionContextProbe {
 impl InjectionContextProbe {
     pub fn unavailable(source: ContextProbeSource, control_type: impl Into<String>) -> Self {
         Self {
-            context: SentenceContext::Unknown,
             source,
             context_tail: String::new(),
             context_head: String::new(),
             left_reliable: false,
             right_reliable: false,
+            selected: None,
             selection_state: SelectionState::Unknown,
             control_identity_hash: source.as_str().to_string(),
             control_type: control_type.into(),
@@ -87,19 +92,6 @@ pub(crate) fn stable_metadata_hash(parts: &[&str]) -> String {
     }
 
     format!("{hash:016x}")
-}
-
-pub(crate) fn resolve_context_from_tail(
-    field_empty: bool,
-    caret_context: Option<&str>,
-) -> SentenceContext {
-    if field_empty {
-        SentenceContext::NewSentence
-    } else if let Some(text) = caret_context {
-        crate::core::text_context::classify_context_tail(text)
-    } else {
-        SentenceContext::Unknown
-    }
 }
 
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
@@ -180,7 +172,7 @@ impl Drop for MacosProbeGuard {
 pub async fn read_injection_context_probe() -> InjectionContextProbe {
     #[cfg(windows)]
     {
-        crate::api::auto_learn::read_injection_context_probe()
+        windows_worker::read().await
     }
 
     #[cfg(target_os = "macos")]
@@ -224,6 +216,61 @@ pub async fn read_injection_context_probe() -> InjectionContextProbe {
     }
 }
 
+/// UI Automation has no time limit of its own, so a frozen app could hold the
+/// paste forever. One thread keeps the UI Automation client and answers requests.
+#[cfg(windows)]
+mod windows_worker {
+    use super::*;
+    use std::sync::{mpsc, Mutex};
+    use tokio::sync::oneshot;
+
+    const TIMEOUT_MS: u64 = 500;
+    type Reply = oneshot::Sender<InjectionContextProbe>;
+    static WORKER: Mutex<Option<mpsc::Sender<Reply>>> = Mutex::new(None);
+
+    fn send(reply: Reply) -> bool {
+        let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut reply = reply;
+        if let Some(sender) = worker.as_ref() {
+            match sender.send(reply) {
+                Ok(()) => return true,
+                Err(mpsc::SendError(unsent)) => reply = unsent,
+            }
+        }
+        start(&mut worker).is_some_and(|sender| sender.send(reply).is_ok())
+    }
+
+    fn start(worker: &mut Option<mpsc::Sender<Reply>>) -> Option<mpsc::Sender<Reply>> {
+        let (sender, requests) = mpsc::channel::<Reply>();
+        std::thread::Builder::new()
+            .name("verenu-caret-probe".into())
+            .spawn(move || {
+                for reply in requests {
+                    // The caller gave up while an earlier read was stuck.
+                    if reply.is_closed() {
+                        continue;
+                    }
+                    let _ = reply.send(crate::api::auto_learn::read_injection_context_probe());
+                }
+            })
+            .ok()?;
+        *worker = Some(sender.clone());
+        Some(sender)
+    }
+
+    pub(super) async fn read() -> InjectionContextProbe {
+        let (reply, answer) = oneshot::channel();
+        if !send(reply) {
+            return InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "probe_worker_failed");
+        }
+        match tokio::time::timeout(std::time::Duration::from_millis(TIMEOUT_MS), answer).await {
+            Ok(Ok(probe)) => probe,
+            Ok(Err(_)) => InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "probe_worker_failed"),
+            Err(_) => InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "probe_timeout"),
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub async fn read_linux_injection_context_probe_async(pid: u32) -> InjectionContextProbe {
     const LINUX_PROBE_TIMEOUT_MS: u64 = 400;
@@ -237,48 +284,36 @@ pub async fn read_linux_injection_context_probe_async(pid: u32) -> InjectionCont
 
 #[cfg(target_os = "linux")]
 pub(crate) fn read_linux_injection_context_probe(pid: u32) -> InjectionContextProbe {
-    use crate::core::atspi::{read_focused, FocusProbe, LOCAL_TEXT_CHARS};
+    use crate::core::atspi::caret::{read_caret, CaretProbe};
 
-    let focused = match read_focused(pid, LOCAL_TEXT_CHARS) {
-        FocusProbe::Text(focused) => focused,
-        FocusProbe::NonTextFocus => {
-            return InjectionContextProbe::unavailable(ContextProbeSource::UnsupportedControl, "non_text")
+    /// Enough for the current paragraph and the start of a code block or quote.
+    const CARET_CHARS: usize = 1000;
+
+    let caret = match read_caret(pid, CARET_CHARS) {
+        CaretProbe::Text(caret) => caret,
+        CaretProbe::Password => {
+            return InjectionContextProbe::unavailable(ContextProbeSource::PasswordField, "password")
         }
-        FocusProbe::Unavailable => {
-            return InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "unavailable")
+        CaretProbe::Hidden(why) => {
+            return InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, why)
         }
     };
-    let tail = focused.left_of_caret();
-    let head = focused.right_of_caret();
-    let selection_state = describe_selection_state(true, focused.selection.is_none());
-    let source = if focused.field_empty {
-        ContextProbeSource::EmptyField
-    } else {
-        ContextProbeSource::CaretLocal
-    };
+    let (left, right) = (caret.left, caret.right);
+    let field_empty = left.text.is_empty()
+        && right.text.is_empty()
+        && left.complete
+        && right.complete
+        && caret.selected.is_none();
     InjectionContextProbe {
-        context: resolve_context_from_tail(focused.field_empty, Some(&tail)),
-        source,
-        left_reliable: focused.field_empty || !tail.is_empty() || focused.starts_at_field_start,
-        right_reliable: focused.field_empty || !head.is_empty() || focused.ends_at_field_end,
-        context_tail: tail,
-        context_head: head,
-        selection_state,
-        control_identity_hash: focused.identity,
-        control_type: focused.control_type,
-        target_id: focused.pid as usize,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn empty_field_resolves_to_new_sentence() {
-        assert_eq!(
-            resolve_context_from_tail(true, None),
-            SentenceContext::NewSentence
-        );
+        source: if field_empty { ContextProbeSource::EmptyField } else { ContextProbeSource::CaretLocal },
+        left_reliable: left.complete || !left.text.is_empty(),
+        right_reliable: right.complete || !right.text.is_empty(),
+        selection_state: describe_selection_state(true, caret.selected.is_none()),
+        selected: caret.selected,
+        context_tail: left.text,
+        context_head: right.text,
+        control_identity_hash: caret.identity,
+        control_type: caret.control_type,
+        target_id: pid as usize,
     }
 }

@@ -1,28 +1,31 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import ApprovalDialog from './ApprovalDialog.svelte';
   import Toggle from './Toggle.svelte';
+  import { ACCESS_PERMISSIONS, NEVER_IN_ALLOW_ALL, askerText, durationText, type AccessClient } from '../appAccess';
 
-  let { busy, code, persistent = false, ondeny, onapprove }: {
+  /** One switch for each permission: for agents, and for apps that ask for more than dictation. */
+  let { allowReady, busy, code, persistent = false, client = null, error = '', ondeny, onapprove }: {
+    allowReady: boolean;
     busy: boolean;
     code: string;
     persistent?: boolean;
+    client?: AccessClient | null;
+    error?: string;
     ondeny: () => void;
     onapprove: (scopes: string[]) => void;
   } = $props();
 
-  let selected = $state<string[]>(['metadata']);
-  const permissions: { id: string; label: string; note?: string }[] = [
-    { id: 'metadata', label: 'Read settings, Contexts, and library', note: 'Also when and where you dictated, not the words.' },
-    { id: 'history_text', label: 'Read dictation text' },
-    { id: 'settings_write', label: 'Change settings' },
-    { id: 'context_write', label: 'Change Contexts' },
-    { id: 'library_write', label: 'Change vocabulary and snippets' },
-    { id: 'destructive', label: 'Delete entries and other data', note: 'Only where it can also make changes.' },
-    { id: 'diagnostics', label: 'Read diagnostics' },
-    { id: 'provider_calls', label: 'Test prompts with providers', note: 'Your provider may charge for these.' },
-    { id: 'credentials', label: 'Replace or delete credentials' },
-    { id: 'integrations', label: 'Manage sync and integrations' },
-  ];
+  const NOTES: Record<string, string> = {
+    metadata: 'Also when and where you dictated, not the words.',
+    destructive: 'Only where it can also make changes.',
+    provider_calls: 'Your provider may charge for these.',
+  };
+  let selected = $state<string[]>([]);
+  // A named app starts with nothing switched on; an agent starts with reading.
+  onMount(() => { if (!client) selected = ['metadata']; });
+  const permissions = $derived(client ? ACCESS_PERMISSIONS.filter(({ id }) => client.scopes.includes(id)) : ACCESS_PERMISSIONS);
+  const allowAll = $derived(permissions.map(({ id }) => id).filter((id) => !NEVER_IN_ALLOW_ALL.includes(id)));
 
   function choose(id: string, on: boolean) {
     selected = on ? [...selected, id] : selected.filter((other) => other !== id);
@@ -30,14 +33,13 @@
 </script>
 
 <ApprovalDialog
-  width={680}
-  title="Allow agent access?"
-  asker="An agent on this computer is asking, not Verenu itself."
+  width={permissions.length > 4 ? 680 : 460}
+  title={client ? `Allow access for ${client.name}?` : 'Allow agent access?'}
+  asker={askerText(client)}
   {code}
-  duration={persistent
-    ? 'This is long-term access. It lasts until you revoke it in Settings, Privacy. Anyone with the agent\'s token can use it.'
-    : 'Access ends after one hour or when Verenu quits.'}
+  duration={`${durationText(persistent)}${persistent ? ' Anyone with its token can use it.' : ''}`}
   {busy}
+  {error}
   denyLabel="Deny agent access"
   {ondeny}
 >
@@ -45,14 +47,14 @@
   <ul aria-labelledby="agent-can">
     {#each permissions as permission (permission.id)}
       <li>
-        <div><span>{permission.label}</span>{#if permission.note}<small>{permission.note}</small>{/if}</div>
+        <div><span>{permission.label}</span>{#if NOTES[permission.id]}<small>{NOTES[permission.id]}</small>{/if}</div>
         <Toggle checked={selected.includes(permission.id)} label={permission.label} disabled={busy} onchange={(on) => choose(permission.id, on)} />
       </li>
     {/each}
   </ul>
   {#snippet allow()}
-    <button type="button" class="btn-ghost" disabled={busy} onclick={() => onapprove(permissions.map(({ id }) => id))}>Allow all</button>
-    <button type="button" class="btn-ghost" disabled={busy} onclick={() => onapprove(selected)}>Allow selected</button>
+    {#if allowAll.length}<button type="button" class="btn-ghost" disabled={busy || !allowReady} onclick={() => onapprove(allowAll)}>Allow all except dictation</button>{/if}
+    <button type="button" class="btn-ghost" disabled={busy || !allowReady || (!!client && !selected.length)} onclick={() => onapprove(selected)}>Allow selected</button>
   {/snippet}
 </ApprovalDialog>
 

@@ -22,7 +22,6 @@ test('Context vocabulary accepts normal paste and saves', async ({ page, session
     const dialog = page.getByRole('dialog', { name: 'Add word', exact: true });
     await pasteSynthetic(page, dialog.locator('#dict-term'), term);
     await pasteSynthetic(page, dialog.locator('#dict-mistake'), 'synthetic mistake');
-    await expect(dialog.locator('.char-count').first()).toHaveText(`${term.length}/120`);
     await dialog.getByRole('button', { name: 'Add word', exact: true }).click();
     await expect(dialog).toBeHidden();
     created = (await session.invoke('get_dictionary')).find((entry) => entry.term === term);

@@ -41,7 +41,7 @@
   {/if}
 
   {#if earlier.length}
-    <Group title="Fixed itself" description="These failed before, and the same thing has worked since.">
+    <Group title="Earlier problems">
       <ProblemList problems={earlier} {now} {onaction} />
     </Group>
   {/if}

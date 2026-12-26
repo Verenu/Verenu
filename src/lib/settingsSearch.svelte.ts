@@ -47,38 +47,39 @@ export function clearSettingsSearchNavigation(nonce: number): void {
 const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'integrations-github', section: 'integrations', label: 'GitHub contributions', description: 'Connect a GitHub username to compare contributions in Insights', target: 'github-integration', keywords: ['github', 'contributions', 'commits', 'coding', 'account', 'integration'] },
   { id: 'integrations-t3', section: 'integrations', label: 'T3 Code skills', description: 'Pair T3 Code, view shared skills, and refresh spoken skill mentions', target: 't3-integration', keywords: ['t3', 'pairing', 'skills', 'dollar', 'integration', 'refresh'] },
+  { id: 'integrations-app-access', section: 'integrations', label: 'Apps that can use dictation', description: 'See which apps have access to Verenu and remove it', target: 'app-access', keywords: ['app access', 'permissions', 'revoke', 'remove access', 'extension', 'agent', 'recording', 'microphone access'] },
+  { id: 'integrations-browser-apps', section: 'integrations', label: 'Browser apps', description: 'Choose which apps in your browser may ask to use dictation', target: 'browser-apps', keywords: ['chrome', 'chromium', 'brave', 'edge', 'vivaldi', 'browser', 'extension', 'add-on', 'app id'], desktopOnly: true },
   { id: 'general-hide-pill-offline', section: 'general', label: 'Hide pill when offline', description: 'Keep the Android pill available for local or LAN models', target: 'general-hide-pill-offline', keywords: ['android', 'internet', 'network', 'offline', 'local'], androidOnly: true },
-  { id: 'custom-providers', section: 'models', label: 'Add another service', description: 'Ollama, LM Studio, Anthropic, or any compatible address', target: 'custom-providers', keywords: ['endpoint', 'anthropic', 'mistral', 'deepseek', 'openai compatible', 'xai compatible', 'base url', 'self hosted', 'provider'], formerly: ['Add provider', 'Custom provider'] },
+  { id: 'custom-providers', section: 'models', label: 'Add another service', description: 'Ollama, LM Studio, Anthropic, or any compatible address', target: 'custom-providers', keywords: ['endpoint', 'anthropic', 'mistral', 'deepseek', 'openai compatible', 'xai compatible', 'base url', 'self hosted', 'provider'], formerly: ['Add provider', 'Custom provider'], desktopOnly: true },
   { id: 'general-hotkey', section: 'general', label: 'Hotkey', description: 'Hold to record and release to transcribe', target: 'general-hotkey', keywords: ['shortcut', 'keyboard', 'keybind', 'record', 'push to talk', 'start dictating', 'change key'] },
-  { id: 'general-copy-last', section: 'general', label: 'Copy last dictation', description: 'Copy the previous dictation to the clipboard', target: 'general-copy-last', keywords: ['clipboard', 'shortcut', 'paste again', 'lost text'] },
+  { id: 'general-copy-last', section: 'general', label: 'Copy last dictation', description: 'Copy the previous dictation to the clipboard', target: 'general-copy-last', keywords: ['clipboard', 'shortcut', 'paste again', 'lost text'], desktopOnly: true },
   ...(isLinux && !isAndroid ? [
     { id: 'general-cancel-key', section: 'general' as const, label: 'Cancel dictation', description: 'Choose the key that discards a recording', target: 'general-cancel-key', keywords: ['escape', 'stop', 'shortcut', 'discard', 'key'] },
     { id: 'general-handsfree-key', section: 'general' as const, label: 'Switch to hands-free', description: 'Choose the key that keeps recording after you let go', target: 'general-handsfree-key', keywords: ['handsfree', 'space', 'lock', 'shortcut', 'key'] },
   ] : []),
   { id: 'general-language', section: 'general', label: 'Spoken language', description: 'Choose the language you speak', target: 'general-language', keywords: ['locale', 'speech', 'transcription', 'accent', 'translate', 'wrong language'] },
   { id: 'general-microphone', section: 'general', label: 'Input device', description: 'Choose the microphone used for dictation', target: 'general-microphone', keywords: ['mic', 'input', 'audio', 'headset', 'not hearing me'], formerly: ['Microphone device'] },
-  { id: 'general-appearance', section: 'general', label: 'Appearance mode', description: 'Switch between the system, light, and dark look', target: 'general-appearance', keywords: ['light mode', 'dark mode', 'system theme'] },
-  { id: 'appearance-mode', section: 'appearance', label: 'Appearance', description: 'Choose the light, dark, or system look', target: 'appearance-mode', keywords: ['theme', 'light mode', 'dark mode', 'system', 'omarchy', 'look'] },
+  { id: 'appearance-mode', section: 'appearance', label: 'Appearance', description: 'Choose the light, dark, or system look', target: 'appearance-mode', keywords: ['theme', 'light mode', 'dark mode', 'system theme', 'omarchy', 'look'], formerly: ['Appearance mode'] },
   { id: 'appearance-accent', section: 'appearance', label: 'Accent color', description: 'Change the color used for actions, highlights, and focus rings', target: 'appearance-accent-card', keywords: ['colour', 'orange', 'brand', 'palette', 'custom color', 'hex', 'highlight'] },
   { id: 'appearance-themes', section: 'appearance', label: 'Themes', description: 'Pick, create, and edit full color themes', target: 'appearance-themes', keywords: ['custom colors', 'hex', 'background color', 'palette', 'create theme', 'theme gallery', 'theme editor', 'saved themes', 'catppuccin', 'nord', 'dracula', 'gruvbox', 'tokyo night'], desktopOnly: true },
   { id: 'appearance-pill-edge', section: 'appearance', label: 'Pill position', description: 'Put the dictation pill at the bottom, top, left, or right of the screen', target: 'appearance-pill-edge', keywords: ['pill', 'overlay', 'position', 'edge', 'side', 'top', 'bottom', 'left', 'right', 'move'], desktopOnly: true },
   { id: 'appearance-font', section: 'appearance', label: 'Interface font', description: 'Choose the typeface used across Verenu', target: 'appearance-font', keywords: ['typeface', 'font', 'monospace', 'mono', 'system font', 'text style'] },
-  { id: 'general-startup', section: 'general', label: 'Open at startup', description: 'Start Verenu when you log in', target: 'general-startup', keywords: ['autostart', 'launch', 'boot', 'login'], formerly: ['Start on boot'] },
+  { id: 'general-startup', section: 'general', label: 'Open at startup', description: 'Start Verenu when you log in', target: 'general-startup', keywords: ['autostart', 'launch', 'boot', 'login'], formerly: ['Start on boot'], desktopOnly: true },
   { id: 'text-cleanup', section: 'text', label: 'Cleanup', description: 'Remove filler words and fix punctuation before text is typed', target: 'text-cleanup', keywords: ['formatting', 'rewrite', 'llm', 'ai', 'filler', 'um', 'grammar', 'raw transcript'] },
-  { id: 'text-contexts', section: 'text', label: 'Rules for one app or website', description: 'Set tone, words, and snippets per app in Contexts', target: 'text-contexts', keywords: ['tone', 'custom instructions', 'cleanup intensity', 'per app', 'email', 'style'], formerly: ['App Mappings', 'Dictionary', 'Snippets', 'Vocabulary'] },
   { id: 'text-voice-commands', section: 'text', label: 'Voice commands', description: 'Say spoken punctuation, line breaks, and scratch that while dictating', target: 'text-voice-commands', keywords: ['voice commands', 'spoken punctuation', 'punctuation', 'new line', 'line break', 'new paragraph', 'scratch that', 'delete that', 'commands'] },
   { id: 'text-spacing', section: 'text', label: 'Smart spacing and capitalization', description: 'Adjust inserted text using the cursor context', target: 'text-spacing', keywords: ['caps', 'capitalization', 'punctuation', 'capital letters', 'extra space'], formerly: ['Contextual formatting', 'Auto spacing', 'Contextual caps'] },
-  { id: 'text-caps-lock', section: 'text', label: 'Automatic caps lock detection', description: 'Output dictation in uppercase while Caps Lock is on', target: 'text-caps-lock', keywords: ['uppercase', 'capitalization'] },
-  { id: 'general-legacy', section: 'general', label: 'Legacy pages', description: 'Restore App Mappings, Dictionary, and Snippets pages', target: 'general-legacy', keywords: ['dictionary', 'snippets', 'app mappings', 'old pages'] },
+  { id: 'text-caps-lock', section: 'text', label: 'Capitals while Caps Lock is on', formerly: ['Automatic caps lock detection'], description: 'Output dictation in uppercase while Caps Lock is on', target: 'text-caps-lock', keywords: ['uppercase', 'capitalization'], desktopOnly: true },
+  { id: 'general-legacy', section: 'general', label: 'Legacy pages', description: 'Restore App Mappings, Dictionary, and Snippets pages', target: 'general-legacy', keywords: ['old pages'], formerly: ['App Mappings', 'Dictionary', 'Snippets'] },
 
-  { id: 'keys-groq', section: 'models', label: 'Groq API key', description: 'Connect Groq, or replace or remove its key', target: 'api-key-groq', fallbackTarget: 'custom-providers', keywords: ['whisper', 'qwen', 'free', 'password', 'token', 'provider'] },
+  { id: 'api-keys', section: 'models', label: 'API keys', description: 'Connect a service, or replace or remove its key', target: 'models-status', keywords: ['password', 'token', 'connect'] },
+  { id: 'keys-groq', section: 'models', label: 'Groq API key', description: 'Connect Groq, or replace or remove its key', target: 'api-key-groq', fallbackTarget: 'custom-providers', keywords: ['whisper', 'qwen'] },
   { id: 'keys-openai', section: 'models', label: 'OpenAI API key', description: 'Connect OpenAI, or replace or remove its key', target: 'api-key-openai', fallbackTarget: 'custom-providers', keywords: ['gpt', 'whisper'] },
   { id: 'keys-google', section: 'models', label: 'Gemini API key', description: 'Connect Gemini, or replace or remove its key', target: 'api-key-google', fallbackTarget: 'custom-providers', keywords: ['google'] },
   { id: 'keys-assemblyai', section: 'models', label: 'AssemblyAI API key', description: 'Connect AssemblyAI, or replace or remove its key', target: 'api-key-assemblyai', fallbackTarget: 'custom-providers', keywords: ['universal'] },
   { id: 'keys-openrouter', section: 'models', label: 'OpenRouter API key', description: 'Connect OpenRouter, or replace or remove its key', target: 'api-key-openrouter', fallbackTarget: 'custom-providers', keywords: ['router', 'gateway'] },
   { id: 'keys-xai', section: 'models', label: 'xAI API key', description: 'Connect xAI, or replace or remove its key', target: 'api-key-xai', fallbackTarget: 'custom-providers', keywords: ['grok'] },
 
-  { id: 'models-status', section: 'models', label: 'What runs your dictation', description: 'Pick this computer or a cloud service, and see what is wrong', target: 'models-status', keywords: ['provider', 'service', 'engine', 'cost', 'price', 'free', 'not working', 'does not work', 'stopped working', 'broken', 'fails', 'error', 'api key', 'whisper'], formerly: ['Models', 'Providers', 'API keys'] },
+  { id: 'models-status', section: 'models', label: 'What runs your dictation', description: 'Pick this computer or a cloud service, and see what is wrong', target: 'models-status', keywords: ['provider', 'service', 'engine', 'cost', 'price', 'free', 'not working', 'does not work', 'stopped working', 'broken', 'fails', 'error', 'whisper'], formerly: ['Models', 'Providers'] },
   { id: 'models-presets', section: 'models', label: 'Run on this device', description: 'Free and private models that work without internet', target: 'model-presets', keywords: ['recommended', 'local', 'offline', 'on device', 'download', 'private', 'computer'], formerly: ['Model presets', 'Local AI'] },
   { id: 'models-speed', section: 'models', label: 'Fastest, Balanced or Quality', description: 'Trade speed for accuracy in the service you use', target: 'models-active', fallbackTarget: 'models-status', keywords: ['speed', 'slow', 'accurate', 'recommended', 'cloud'], formerly: ['Cloud setups', 'Model selection'] },
   { id: 'models-backups', section: 'models', label: 'Backup', description: 'What takes over when your service does not answer', target: 'models-backups', fallbackTarget: 'advanced-models', keywords: ['outage', 'down', 'second', 'chain'], formerly: ['Fallback', 'Fallback models'] },
@@ -90,9 +91,9 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'models-prompt', section: 'models', label: 'Cleanup prompt', description: 'Edit the instructions the cleanup model follows', target: 'models-cleanup', fallbackTarget: 'advanced-models', keywords: ['instructions', 'llm', 'rewrite', 'edit'], formerly: ['Edit cleanup prompt'] },
   { id: 'models-strategy', section: 'models', label: 'Compare two speech models', description: 'Check one model against another before cleanup', target: 'models-strategy', fallbackTarget: 'advanced-models', keywords: ['single model', 'dual model', 'accuracy'], formerly: ['Transcription strategy'] },
   { id: 'models-memory', section: 'models', label: 'Free up memory', description: 'When models on this device are unloaded', target: 'models-memory', fallbackTarget: 'advanced-models', keywords: ['ram', 'vram', 'unload', 'local'], formerly: ['Memory policy', 'Local model memory policy'] },
-  { id: 'models-folder', section: 'models', label: 'Downloaded models', description: 'Open the folder that holds them', target: 'models-folder', fallbackTarget: 'advanced-models', keywords: ['files', 'downloads', 'storage', 'disk'], formerly: ['Models folder', 'Open models folder'] },
+  { id: 'models-folder', section: 'models', label: 'Downloaded models', description: 'Open the folder that holds them', target: 'models-folder', fallbackTarget: 'advanced-models', keywords: ['files', 'downloads', 'storage', 'disk'], formerly: ['Models folder', 'Open models folder'], desktopOnly: true },
 
-  { id: 'privacy-agent-access', section: 'privacy', label: 'Connected agents', description: 'Take back access from AI agents that control Verenu', target: 'privacy-agent-access', keywords: ['revoke', 'agent access', 'permission', 'ai', 'claude', 'codex', 'disconnect'], desktopOnly: true },
+  { id: 'privacy-agent-access', section: 'privacy', label: 'Connected agents and apps', description: 'Take back access from every agent and app at once', target: 'privacy-agent-access', keywords: ['revoke', 'agent access', 'permission', 'ai', 'claude', 'codex', 'disconnect'], desktopOnly: true },
   { id: 'privacy-analytics', section: 'privacy', label: 'Share usage analytics', description: 'Send feature usage under a random ID to help improve Verenu', target: 'privacy-analytics', keywords: ['telemetry', 'posthog', 'tracking', 'opt out', 'data collection'], formerly: ['Share pseudonymous product analytics', 'Product analytics'] },
   { id: 'privacy-service-checks', section: 'privacy', label: 'Outage and service checks', description: 'Control background provider and service health requests', target: 'privacy-service-checks', keywords: ['network', 'status', 'api.verenu.com', 'provider down', 'messages'], formerly: ['Allow Verenu service checks', 'Verenu service checks'] },
   { id: 'privacy-model-details', section: 'privacy', label: 'Model details from models.dev', description: 'Label models using a public catalog', target: 'privacy-model-details', keywords: ['network', 'catalog', 'models dev'] },
@@ -101,7 +102,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'privacy-install-id', section: 'privacy', label: 'Install ID', description: 'Copy the random ID of this installation for support', target: 'privacy-install-id', keywords: ['support', 'identifier'] },
   { id: 'privacy-delete-data', section: 'privacy', label: 'Delete my data', description: 'Erase history, settings, words, and keys', target: 'privacy-delete-data', keywords: ['erase', 'reset', 'wipe', 'remove everything', 'gdpr'] },
   { id: 'text-learning', section: 'text', label: 'Auto-learn corrections', description: 'Remember words after you correct them', target: 'text-learning', keywords: ['dictionary', 'corrections', 'auto learn', 'on-device learning', 'activity', 'names', 'misheard'] },
-  { id: 'text-expiration', section: 'text', label: 'Delete unused vocabulary', description: 'Remove words you have not said for a while, and restore them', target: 'text-vocabulary-expiration', keywords: ['expire', 'cleanup words', 'dictionary', 'restore', 'deleted vocabulary', 'review'], formerly: ['Vocabulary expiration'] },
+  { id: 'text-expiration', section: 'text', label: 'Delete unused words', description: 'Remove words you have not said for a while, and restore them', target: 'text-vocabulary-expiration', keywords: ['expire', 'cleanup words', 'dictionary', 'restore', 'deleted vocabulary', 'review'], formerly: ['Delete unused vocabulary', 'Vocabulary expiration'] },
   { id: 'privacy-history', section: 'privacy', label: 'Transcription history', description: 'Choose how long past dictations are kept', target: 'privacy-history', keywords: ['retention', 'delete history', 'clear history', 'storage', 'recordings', 'old dictations'] },
   { id: 'privacy-cache', section: 'privacy', label: 'Cleanup cache', description: 'Turn caching of cleaned text on or off, and clear stored results', target: 'privacy-cache', keywords: ['storage', 'clear'] },
   { id: 'privacy-export', section: 'privacy', label: 'Export backup', description: 'Save a backup of Verenu data', target: 'privacy-backup', keywords: ['backup', 'download', 'data', 'move to new computer'] },
@@ -112,7 +113,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'audio-system-mute', section: 'advanced', label: 'Music and other sound', description: 'Keep it playing, pause it, turn it down or mute it while you dictate', target: 'audio-system-mute', keywords: ['music', 'speaker', 'volume', 'ducking', 'duck', 'fade', 'turn down', 'stop muting', 'keep playing', 'computer audio', 'media', 'spotify', 'youtube', 'videos', 'mpris', 'playback', 'stop music'], formerly: ['Mute other sound', 'Mute system audio', 'Mute PC audio', 'Mute device audio', 'Pause music and videos', 'Pause media while dictating', 'Volume of audio while dictating', 'Advanced volume fades'] },
   ...(isMac ? [{ id: 'audio-exclusive', section: 'advanced' as const, label: 'Exclusive microphone access', description: 'Stop other apps from hearing you while you dictate', target: 'audio-exclusive', keywords: ['mic', 'input', 'other apps', 'reserve'] }] : []),
   { id: 'sub-apps-shortcut', section: 'subapps', label: 'Sub-app capture shortcut', description: 'Change the shortcut that saves the focused window as a sub-app', target: 'sub-apps-shortcut', keywords: ['sub-app', 'subapp', 'capture', 'shortcut', 'hotkey', 'window', 'discord', 'slack'] },
-  ...(isWindows || (isLinux && !isAndroid) ? [{ id: 'audio-mic-mute-button', section: 'general' as const, label: 'Use microphone mute button for dictation', description: 'Mute then unmute the mic to toggle hands-free dictation', target: 'audio-mic-mute-button', keywords: ['pipewire', 'mute', 'microphone', 'handsfree', 'headset button'] }] : []),
+  ...(isWindows || (isLinux && !isAndroid) ? [{ id: 'audio-mic-mute-button', section: 'advanced' as const, label: 'Use microphone mute button for dictation', description: 'Mute then unmute the mic to toggle hands-free dictation', target: 'audio-mic-mute-button', keywords: ['pipewire', 'mute', 'microphone', 'handsfree', 'headset button'] }] : []),
   { id: 'audio-noise', section: 'advanced', label: 'Noise reduction', description: 'Remove background noise before transcription', target: 'audio-noise', keywords: ['rnnoise', 'background', 'mic', 'fan', 'static'] },
   ...(isLinux && !isAndroid ? [{ id: 'audio-echo', section: 'advanced' as const, label: 'Echo cancellation', description: 'Stop speakers being picked up by the microphone', target: 'audio-echo-cancellation', keywords: ['aec', 'speakers', 'pipewire', 'feedback'] }] : []),
   { id: 'audio-nvidia', section: 'advanced', label: 'NVIDIA noise removal (RE-USE)', description: 'Stronger noise removal on an NVIDIA graphics card', target: 'audio-nvidia-reuse', keywords: ['gpu', 'reuse', 'rtx', 'real-time', 'experimental'], formerly: ['NVIDIA RE-USE'], fallbackTarget: 'audio-noise', desktopOnly: true },
@@ -121,7 +122,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'sync-this-device', section: 'sync', label: 'This device', description: 'Rename this device and manage its sync identity', target: 'sync-this-device', keywords: ['device name', 'lan'] },
   { id: 'sync-paired', section: 'sync', label: 'Paired devices', description: 'View, sync, or remove paired devices', target: 'sync-paired', keywords: ['lan', 'remove', 'sync now'] },
   { id: 'sync-nearby', section: 'sync', label: 'Nearby devices', description: 'Find and pair another Verenu device', target: 'sync-nearby', keywords: ['lan', 'pair', 'network'] },
-  { id: 'sync-muting', section: 'sync', label: 'Synchronous muting', description: 'Mute paired devices during dictation', target: 'sync-muting', keywords: ['mute', 'mute paired devices', 'dictation', 'audio', 'tailscale', 'lan'] },
+  { id: 'sync-muting', section: 'sync', label: 'Mute my other devices while I dictate', description: 'Mute paired devices during dictation', target: 'sync-muting', keywords: ['mute', 'mute paired devices', 'dictation', 'audio', 'tailscale', 'lan'], formerly: ['Synchronous muting'] },
 
   { id: 'about-version', section: 'about', label: 'Version', description: 'View the installed Verenu version', target: 'about-version', keywords: ['release', 'build', 'developer mode'] },
   { id: 'about-license', section: 'about', label: 'License', description: 'View the Verenu software license', target: 'about-license', keywords: ['mit', 'open source'] },
@@ -165,6 +166,7 @@ const MODEL_ENTRIES: SettingsSearchEntry[] = CATALOG.flatMap((model) =>
 
 const ANDROID_ENTRIES: SettingsSearchEntry[] = [
   { id: 'general-pill-position', section: 'general', label: 'Pill position', description: 'Choose where the dictation pill appears around the keyboard', target: 'general-pill-position', keywords: ['pill', 'overlay', 'button', 'keyboard', 'top', 'left', 'right', 'camera', 'punch hole'], androidOnly: true },
+  { id: 'general-pill-dock-position', section: 'general', label: 'Pill position without a keyboard', description: 'Choose where the dictation pill waits when no keyboard is open', target: 'general-pill-dock-position', keywords: ['pill', 'overlay', 'button', 'hidden keyboard', 'dock'], androidOnly: true },
   { id: 'general-cover-keyboard-mic', section: 'general', label: "Cover the keyboard's mic button", description: "Sit the pill over the keyboard's own voice-typing button", target: 'general-cover-keyboard-mic', keywords: ['pill', 'overlay', 'gboard', 'voice typing', 'dictation key', 'microphone'], androidOnly: true },
 ];
 
@@ -193,30 +195,30 @@ function stem(word: string): string {
   return base.length > 3 ? base.replace(/[es]$/, '') : base;
 }
 
-function scoreEntry(entry: SettingsSearchEntry, query: string, tokens: string[], partial: boolean, sentence: boolean): number {
+/** Each service's key is its own result only when someone names the service. Otherwise "API keys" stands for all. */
+const namesService = (entry: SettingsSearchEntry, tokens: string[]) => {
+  const words = normalize([entry.label.replace('API key', ''), ...(entry.keywords ?? [])].join(' ')).split(' ');
+  return tokens.some((token) => words.some((word) => word.startsWith(token)));
+};
+
+function scoreEntry(entry: SettingsSearchEntry, query: string, tokens: string[], partial: boolean): number {
+  if (entry.id.startsWith('keys-') && !namesService(entry, tokens)) return -1;
   const names = [entry.label, ...(entry.formerly ?? [])].map(normalize);
   const description = normalize(entry.description);
   const keywords = normalize(entry.keywords?.join(' ') ?? '');
   const haystack = `${names.join(' ')} ${description} ${keywords}`;
   const words = haystack.split(' ');
-  // Words from a sentence only count at the start of a word ("test" is not "fastest").
-  const found = tokens.filter((token) => (!sentence && haystack.includes(token)) || words.some((word) => word.startsWith(stem(token))));
+  // Only the start of a word counts, so "gain" does not find "again".
+  const found = tokens.filter((token) => words.some((word) => word.startsWith(stem(token))));
   if (partial ? found.length === 0 : found.length < tokens.length) return -1;
 
   if (names[0] === query) return 120;
   if (names.includes(query)) return 110;
   if (names.some((name) => name.startsWith(query))) return 100;
-  if (names.some((name) => name.includes(query))) return 80;
-  if (keywords.includes(query)) return 55;
+  if (names.some((name) => ` ${name}`.includes(` ${query}`))) return 80;
+  if (` ${keywords}`.includes(` ${query}`)) return 55;
   const inName = tokens.filter((token) => names.some((name) => name.includes(stem(token)))).length;
   return (partial ? 35 * (found.length / tokens.length) : 35) + inName;
-}
-
-/** The old name to show beside a result, when that is what the person typed. */
-export function formerNameFor(entry: SettingsSearchEntry, rawQuery: string): string | null {
-  const query = normalize(rawQuery);
-  if (query.length < 3 || normalize(entry.label).includes(query)) return null;
-  return entry.formerly?.find((name) => normalize(name).includes(query)) ?? null;
 }
 
 export function searchSettings(
@@ -233,8 +235,8 @@ export function searchSettings(
   const candidates = SETTINGS_SEARCH_ENTRIES
     .filter((entry) => visible.has(entry.section) && (android ? !entry.desktopOnly : !entry.androidOnly));
 
-  const rank = (tokens: string[], partial: boolean, sentence = true, atLeast = 0) => candidates
-    .map((entry) => ({ entry, score: scoreEntry(entry, tokens.join(' '), tokens, partial, sentence) }))
+  const rank = (tokens: string[], partial: boolean, atLeast = 0) => candidates
+    .map((entry) => ({ entry, score: scoreEntry(entry, tokens.join(' '), tokens, partial) }))
     .filter((result) => result.score >= atLeast)
     .sort((a, b) => b.score - a.score
       // "Gemini" means the service before any one of its models.
@@ -243,10 +245,10 @@ export function searchSettings(
     .slice(0, limit)
     .map((result) => result.entry);
 
-  const exact = rank(all, false, false);
+  const exact = rank(all, false);
   if (!useful.length || (exact.length && useful.length === all.length)) return exact;
   // "turn off cleanup" is about cleanup. A setting named or tagged with the whole phrase still comes first.
-  const loose = [...new Set([...rank(all, false, false, 55), ...rank(useful, false), ...exact])].slice(0, limit);
+  const loose = [...new Set([...rank(all, false, 55), ...rank(useful, false), ...exact])].slice(0, limit);
   if (loose.length >= 3 || useful.length < 2) return loose;
   // A whole sentence rarely matches every word. Add the settings that match the most of it.
   return [...new Set([...loose, ...rank(useful, true)])].slice(0, 6);

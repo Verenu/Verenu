@@ -9,7 +9,7 @@ Verenu is a Tauri desktop app. The Svelte frontend owns the interface and local 
 | Desktop shell | Tauri 2 | Windows, macOS, and Linux windows, commands, events, and packaging |
 | Frontend | Svelte 5, TypeScript, shared CSS | Setup, settings, contexts, history, insights, and the dictation pill |
 | Backend | Rust, Tokio | Pipeline orchestration, platform integration, provider requests, and background work |
-| Audio | `cpal`, `hound`, `nnnoiseless` | Microphone capture, WAV encoding, gain, and noise reduction |
+| Audio | `cpal`, `hound`, `nnnoiseless`, `rustfft` | Microphone capture, WAV encoding, gain, noise reduction, and Linux echo cancellation |
 | Cloud AI | `reqwest` provider clients | Cloud transcription and cleanup through the configured providers |
 | Local transcription | `transcribe-rs` and downloaded model files | On-device speech-to-text |
 | Local cleanup | Managed local LLM runtime and downloaded model files | On-device text cleanup |

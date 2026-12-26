@@ -8,10 +8,17 @@ pub fn analytics_setup_event(
     duration_ms: Option<u64>,
     result: Option<String>,
     provider: Option<String>,
+    reason: Option<String>,
 ) -> Result<(), String> {
     if event == "setup_provider_selected" {
         let provider = provider.ok_or("Setup provider is required")?;
         crate::analytics::with(&app, |analytics| analytics.setup_provider_selected(&provider));
+        return Ok(());
+    }
+    if event == "setup_blocked" {
+        let step = step.ok_or("Setup step is required")?;
+        let reason = reason.ok_or("Setup block reason is required")?;
+        crate::analytics::with(&app, |analytics| analytics.setup_blocked(&step, &reason));
         return Ok(());
     }
     let event_name = match event.as_str() {

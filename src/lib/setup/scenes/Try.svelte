@@ -12,19 +12,16 @@
   import type { SetupFlow } from '../setupFlow.svelte';
   import type { TryRecorder } from '../tryRecorder.svelte';
 
-  let { flow, recorder, pace, upgrading, noMicrophone, next, onkey, onengine, onnext, onwriting }: {
+  let { flow, recorder, pace, upgrading, noMicrophone, onkey, onengine, onnext }: {
     flow: SetupFlow;
     recorder: TryRecorder;
     pace: DownloadPace;
     /** The better speech model is still on its way. */
     upgrading: boolean;
     noMicrophone: boolean;
-    /** What the button after a success says. */
-    next: string;
     onkey: () => void;
     onengine: () => void;
     onnext: () => void;
-    onwriting: () => void;
   } = $props();
 
   const labels = $derived(chordNames());
@@ -70,11 +67,10 @@
 {#if view === 'done'}
   <h1 tabindex="-1">You said that.<br />Verenu wrote it.</h1>
   <div data-testid="setup-success">
-    <p>{#if isAndroid}Next, a button for this above your keyboard.{:else}<Chord /> does the same in any app where you can type.{/if}</p>
+    <p>{#if isAndroid}Next, how you want it written.{:else if noShortcut}Next, how you want it written.{:else}<Chord /> does the same in any app where you can type.{/if}</p>
     <div class="acts">
-      <button class="btn-primary main" data-primary disabled={flow.finishing} onclick={onnext}>{next}</button>
+      <button class="btn-primary main" data-primary onclick={onnext}>Continue</button>
       <button class="btn-quiet main" onclick={() => { flow.firstWords = ''; recorder.reset(); }}>Try again</button>
-      <button class="btn-quiet main" onclick={onwriting}>Writing style</button>
     </div>
     {#if upgrading && flow.plan}<p class="note">A more accurate speech model ({sizeLabel(flow.plan.main.sizeMb)}) is downloading. It takes over by itself.</p>{/if}
   </div>

@@ -89,7 +89,9 @@ test('opening and closing Settings never scrolls the window or shifts the rail l
   stop = await watchFrames(page);
   await page.keyboard.press('Escape');
   await expect(page.locator('.rail-list-settings')).toHaveCount(0);
+  await page.waitForTimeout(400);
   frames = await stop();
+  expect(frames.length).toBeGreaterThan(5);
   expect(Math.max(...frames.map(frame => frame.scroll))).toBe(0);
   expect(spread(frames.filter(frame => frame.settingsRail).map(frame => frame.settingsRail.y))).toBeLessThan(1);
   expect(spread(frames.filter(frame => frame.settingsRail).map(frame => frame.settingsRail.left))).toBeLessThan(1);

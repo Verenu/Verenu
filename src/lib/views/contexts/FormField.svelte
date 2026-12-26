@@ -5,7 +5,7 @@
   let { label, forId, value, limit, optional = false, hint = '', children }: {
     label: string;
     forId: string;
-    /** With a limit, shows how much of it is used. */
+    /** With a limit, shows how much of it is used once it is nearly full. */
     value?: string;
     limit?: number;
     optional?: boolean;
@@ -18,7 +18,7 @@
 
 <div class="field">
   <label class="field-label" for={forId}>{label}{#if optional}<span class="field-optional">Optional</span>{/if}</label>
-  {#if limit !== undefined}<span class="char-count ui-num" class:over={used >= limit}>{used}/{limit}</span>{/if}
+  {#if limit !== undefined && used >= limit * 0.8}<span class="char-count ui-num" class:over={used >= limit}>{used}/{limit}</span>{/if}
   <div class="field-control">{@render children()}</div>
   {#if hint}<p class="field-hint" id="{forId}-hint">{hint}</p>{/if}
 </div>

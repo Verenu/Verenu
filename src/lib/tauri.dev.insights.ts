@@ -4,7 +4,7 @@ type DevPayload = ReturnType<typeof baseInsights>;
 type DevDetail = Pick<InsightsPayload, 'places' | 'records' | 'fillers' | 'vocabulary' | 'speed'>;
 
 const NO_DETAIL: DevDetail = {
-  places: { top: [], count: 0, dictations: 0, prev_comparable: false },
+  places: { top: [], count: 0, dictations: 0, unknown: 0, prev_comparable: false },
   records: { best_day: null, longest: null, fastest: null },
   fillers: { top: [], said: 0, removed: 0 },
   vocabulary: { terms: 0, added_in_range: 0, used: [], suggestions: [] },
@@ -74,7 +74,7 @@ function singleScenario(p: DevPayload): DevPayload {
     cleanup: { raw_words: 12, clean_words: 11, edits_applied: 1, dictionary_fixes: 0, auto_learned_terms: 0, vocabulary_replacements: 0, snippet_expansions: 0, activity_incomplete: false, activity_tracked_dictations: 1, text_dictations: 1 },
     words: { top: [{ word: 'hello', count: 1 }], unique_words: 9, longest_word: 'dictation', avg_word_length: 4.2 },
     contexts: p.contexts.slice(0, 1).map((c) => ({ ...c, words: 12, transcriptions: 1 })),
-    places: { top: [{ name: 'code', kind: 'app', words: 12, transcriptions: 1, speaking_ms: 6_000, prev_words: 0 }], count: 1, dictations: 1, prev_comparable: false },
+    places: { top: [{ name: 'code', kind: 'app', words: 12, transcriptions: 1, speaking_ms: 6_000, prev_words: 0 }], count: 1, dictations: 1, unknown: 0, prev_comparable: false },
     records: {
       best_day: today ? { day: today.day, words: 12, duration_ms: 6_000 } : null,
       longest: today ? { day: today.day, words: 12, duration_ms: 6_000 } : null,
@@ -348,6 +348,7 @@ function devDetail(
     })),
     count: spots.length,
     dictations,
+    unknown: 0,
     prev_comparable: days !== 0,
   };
   const best = yearDaily.reduce((top, day) => (day.words > top.words ? day : top));
@@ -358,8 +359,7 @@ function devDetail(
   };
   const per = (rate: number) => Math.round((words / 1000) * rate);
   const heard: Array<[string, number, number]> = [
-    ['um', 4.1, 1], ['like', 3.2, 0.38], ['so', 2.9, 0.22], ['uh', 2.4, 1],
-    ['just', 2.2, 0.17], ['you know', 1.4, 0.93], ['actually', 1.2, 0.29], ['basically', 0.8, 0.46],
+    ['um', 4.1, 1], ['uh', 2.4, 1], ['ah', 0.9, 0.88], ['hmm', 0.5, 1], ['er', 0.3, 1],
   ];
   const top = heard
     .map(([word, rate, removed]) => ({ word, said: per(rate), removed: Math.round(per(rate) * removed) }))

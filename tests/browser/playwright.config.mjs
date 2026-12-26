@@ -7,6 +7,5 @@ export default defineConfig({
   outputDir: path.join(directory, 'playwright-artifacts'),
   reporter: [['list'], ['json', { outputFile: path.join(directory, 'playwright.json') }]],
   use: { trace: 'retain-on-failure', screenshot: 'only-on-failure', video: 'retain-on-failure' },
-  // @desktop marks a test of something a phone does not have, such as the sidebar rail.
-  projects: [{ name: 'desktop', use: { viewport: { width: 1320, height: 860 } } }, { name: 'phone', grepInvert: /@desktop/, use: { viewport: { width: 390, height: 844 } } }],
+  projects: [{ name: 'desktop', use: { viewport: { width: 1320, height: 860 } } }, { name: 'phone', use: { viewport: { width: 390, height: 844 } } }],
 });

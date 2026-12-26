@@ -10,18 +10,15 @@
   import { classifyIpcError } from '../../errors';
   import { directionFromOrder, MOTION_MS, MOTION_PX, motionMs, motionPx, pageSwap, popoverPop } from '../../motion';
   import { portal } from '../../portal';
-  import EmptyState from '../../components/EmptyState.svelte';
   import Icon from '../../components/Icon.svelte';
   import Tabs from '../../components/Tabs.svelte';
   import DictionaryModal from '../dictionary/DictionaryModal.svelte';
   import SnippetModal from '../snippets/SnippetModal.svelte';
-  import { confidenceLabel, fmtDate } from '../dictionary/helpers';
+  import { confidenceLabel } from '../dictionary/helpers';
 
-  let { context, onerror, onitems }: {
+  let { context, onerror }: {
     context: Context;
     onerror: (message: string) => void;
-    /** Runs after a load, so numbers that depend on the same data can refresh too. */
-    onitems?: () => void;
   } = $props();
 
   type Tab = 'vocabulary' | 'snippets';
@@ -50,10 +47,9 @@
   const phrases = $derived(newest(snippets.filter((snippet) => !q || snippet.trigger.toLowerCase().includes(q) || snippet.expansion.toLowerCase().includes(q))));
   const own = $derived({ vocabulary: terms.filter((entry) => entry.assigned_to_context !== false), snippets: phrases.filter((snippet) => snippet.assigned_to_context !== false) });
   const inherited = $derived({ vocabulary: terms.filter((entry) => entry.assigned_to_context === false), snippets: phrases.filter((snippet) => snippet.assigned_to_context === false) });
-  const noun = $derived(tab === 'vocabulary' ? ['word', 'words'] : ['snippet', 'snippets']);
   const listInherited = $derived(showInherited || Boolean(q));
-  // Nothing to search and an empty card with its own button need no toolbar above them.
-  const hasToolbar = $derived(Boolean(q) || (loadedOnce && (tab === 'vocabulary' ? dictionary : snippets).length > 0));
+  // A short list is faster to read than to search.
+  const canSearch = $derived(Boolean(q) || (loadedOnce && (tab === 'vocabulary' ? dictionary : snippets).length > 8));
 
   let token = 0;
   async function load() {
@@ -73,7 +69,6 @@
       dictionary = nextWords;
       snippets = nextSnippets;
       loadedOnce = true;
-      onitems?.();
     } catch (error) {
       if (current !== token) return;
       closeMenu();
@@ -120,6 +115,7 @@
   let menuArmed = $state(false);
   let menuMove = $state(false);
   let menuTrigger: HTMLElement | null = null;
+  let section = $state<HTMLElement | null>(null);
 
   const menuEntry = $derived(menu?.kind === 'dictionary' ? dictionary.find((entry) => dictionaryEntryId(entry) === menu?.id) ?? null : null);
   const menuSnippet = $derived(menu?.kind === 'snippet' ? snippets.find((snippet) => snippet.id === menu?.id) ?? null : null);
@@ -143,10 +139,11 @@
     menu = { kind, id, top: rect.bottom + 4, above: rect.top - 4, right: window.innerWidth - rect.right };
   }
 
-  function onrowclick(kind: Kind, id: number, event: MouseEvent) {
+  function onrowclick(edit: () => void, event: MouseEvent) {
     if (event.target instanceof Element && event.target.closest('button')) return;
     if (window.getSelection()?.toString()) return;
-    toggleMenu(kind, id, (event.currentTarget as HTMLElement).querySelector<HTMLElement>('.item-kebab'));
+    closeMenu();
+    edit();
   }
 
   function placeMenu(node: HTMLElement, above: number) {
@@ -200,24 +197,35 @@
 
   async function moveItem(targetId: number) {
     try {
-      if (menuEntry) await moveContextDictionaryEntry(menuEntry, contextId, targetId);
-      else if (menuSnippet) await invoke('move_snippet_context_assignment', { sourceId: contextId, targetId, snippetId: menuSnippet.id });
-      closeMenu();
-      await load();
+      await leaveRow(async () => {
+        if (menuEntry) await moveContextDictionaryEntry(menuEntry, contextId, targetId);
+        else if (menuSnippet) await invoke('move_snippet_context_assignment', { sourceId: contextId, targetId, snippetId: menuSnippet.id });
+      });
     } catch (error) {
       closeMenu();
       onerror(classifyIpcError(error).message);
     }
   }
 
+  /** Moving or deleting takes the focused row away, so the row that takes its place gets the focus. */
+  async function leaveRow(work: () => Promise<unknown>) {
+    const at = Array.from(section?.querySelectorAll('.item-kebab') ?? []).indexOf(menuTrigger as Element);
+    await work();
+    closeMenu();
+    await load();
+    await tick();
+    const left = section?.querySelectorAll<HTMLElement>('.item-kebab');
+    (left?.[Math.min(Math.max(at, 0), left.length - 1)] ?? section?.querySelector<HTMLElement>('.library-add'))?.focus({ preventScroll: true });
+  }
+
   async function deleteItem() {
     if (loading) return;
     if (!menuArmed) { menuArmed = true; return; }
     try {
-      if (menuEntry) await removeContextDictionaryEntry(menuEntry, contextId);
-      else if (menuSnippet) await invoke('remove_snippet', { id: menuSnippet.id });
-      closeMenu();
-      await load();
+      await leaveRow(async () => {
+        if (menuEntry) await removeContextDictionaryEntry(menuEntry, contextId);
+        else if (menuSnippet) await invoke('remove_snippet', { id: menuSnippet.id });
+      });
     } catch (error) {
       closeMenu();
       onerror(classifyIpcError(error).message);
@@ -272,8 +280,8 @@
 {/snippet}
 
 {#snippet termRow(entry: DictionaryEntry, fromEverywhere: boolean)}
-  <!-- The button in the row does the same thing for the keyboard. -->
-  <div class="item-row" role="presentation" class:inherited-only={fromEverywhere} onclick={(event) => { if (!fromEverywhere) onrowclick('dictionary', dictionaryEntryId(entry), event); }}>
+  <!-- For the keyboard, Edit is the first item in the row's menu. -->
+  <div class="item-row" role="presentation" class:inherited-only={fromEverywhere} onclick={(event) => { if (!fromEverywhere) onrowclick(() => openEntry(entry), event); }}>
     <span class="item-main">
       <span class="item-term" dir="auto">{entry.term}</span>
       {#if entry.auto_learned}<span class="ui-badge" title="Verenu added this after you corrected it">Learned</span>{/if}
@@ -281,7 +289,6 @@
     </span>
     <span class="item-meta">
       {#if entry.correction_count > 0}<span title={entry.auto_learned ? confidenceLabel(entry.confidence_tier) : undefined}>Fixed {entry.correction_count === 1 ? 'once' : `${entry.correction_count} times`}</span>{/if}
-      <span class="item-date">{fmtDate(entry.created_at)}</span>
     </span>
     {#if fromEverywhere}<button type="button" class="btn-quiet btn-compact item-customize" aria-label={`Customize ${entry.term} here`} onclick={() => openEntry(entry)}>Customize here</button>
     {:else}{@render kebab('dictionary', dictionaryEntryId(entry), entry.term)}{/if}
@@ -289,7 +296,7 @@
 {/snippet}
 
 {#snippet snippetRow(snippet: Snippet)}
-  <div class="item-row" role="presentation" class:inherited-only={snippet.inherited_from_everywhere} onclick={(event) => { if (!snippet.inherited_from_everywhere) onrowclick('snippet', snippet.id, event); }}>
+  <div class="item-row" role="presentation" class:inherited-only={snippet.inherited_from_everywhere} onclick={(event) => { if (!snippet.inherited_from_everywhere) onrowclick(() => openSnippet(snippet), event); }}>
     <span class="item-main snippet-main">
       <span class="item-term" dir="auto">{snippet.trigger}</span>
       <span class="item-detail" dir="auto">{snippet.expansion}</span>
@@ -302,56 +309,48 @@
   </div>
 {/snippet}
 
-<section class="ui-group library" aria-label="Vocabulary and snippets">
-  <Tabs value={tab} label="Vocabulary and snippets" controls={`context-panel-${tab}`} onchange={selectTab}
-    tabs={[{ value: 'vocabulary', label: 'Vocabulary', count: own.vocabulary.length }, { value: 'snippets', label: 'Snippets', count: own.snippets.length }]} />
+<section bind:this={section} class="ui-group library" aria-label="Vocabulary and snippets">
+  <div class="library-head">
+    <Tabs value={tab} label="Vocabulary and snippets" controls={`context-panel-${tab}`} onchange={selectTab}
+      tabs={[{ value: 'vocabulary', label: 'Vocabulary' }, { value: 'snippets', label: 'Snippets' }]} />
+    <button class="btn-quiet btn-compact library-add" type="button" onclick={openAdd}><Icon name="plus" size={14} />{tab === 'vocabulary' ? 'Add word' : 'Add snippet'}</button>
+  </div>
 
-  {#if hasToolbar}<div class="library-toolbar">
+  {#if canSearch}
     <div class="library-search">
       <Icon name="search" size={14} />
-      <input bind:this={searchEl} class="ui-input ui-input--dense" type="text" placeholder={tab === 'vocabulary' ? 'Search vocabulary' : 'Search snippets'} bind:value={search} aria-label="Search this context group" oninput={() => { limit = PAGE; closeMenu(); }} />
+      <input bind:this={searchEl} class="ui-input ui-input--dense" type="text" placeholder="Search" bind:value={search} aria-label="Search this context group" oninput={() => { limit = PAGE; closeMenu(); }} />
       {#if search}<button class="icon-btn clear" type="button" aria-label="Clear search" onclick={() => { search = ''; searchEl?.focus(); }}><Icon name="close" size={13} /></button>{/if}
     </div>
-    <button class="btn-primary btn-compact library-add" type="button" onclick={openAdd}><Icon name="plus" size={14} />{tab === 'vocabulary' ? 'Add word' : 'Add snippet'}</button>
-  </div>{/if}
+  {/if}
 
   {#key tab}
     <div class="tab-panel" class:is-refreshing={loading} role="tabpanel" id="context-panel-{tab}" aria-label={tab === 'vocabulary' ? 'Vocabulary' : 'Snippets'}
       in:pageSwap={{ axis: 'x', distance: dir * motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.base) }}>
       {#if loading && !loadedOnce}
-        <div class="ui-card context-loading" role="status">Loading this context group…</div>
+        <div class="context-loading" role="status">Loading this context group…</div>
       {:else}
         {#if own[tab].length > 0}
-          <div class="ui-card item-list">
+          <div class="item-list">
             {#if tab === 'vocabulary'}{#each own.vocabulary.slice(0, limit) as entry (entry.id)}{@render termRow(entry, false)}{/each}
             {:else}{#each own.snippets.slice(0, limit) as snippet (snippet.id)}{@render snippetRow(snippet)}{/each}{/if}
             {#if own[tab].length > limit}<button type="button" class="btn-quiet more" onclick={() => { limit += PAGE * 2; }}>Show {Math.min(PAGE * 2, own[tab].length - limit)} more of {own[tab].length.toLocaleString()}</button>{/if}
           </div>
         {:else if q}
           {#if inherited[tab].length === 0}
-            <div class="ui-card section-empty">
-              <EmptyState title={tab === 'vocabulary' ? 'No matching words' : 'No matching snippets'} description="Try a different search.">
-                {#snippet actions()}<button class="btn-ghost btn-compact" type="button" onclick={() => { search = ''; }}>Clear search</button>{/snippet}
-              </EmptyState>
-            </div>
+            <p class="section-empty">No matches.</p>
           {/if}
         {:else}
-          <div class="ui-card section-empty">
-            <EmptyState title={tab === 'vocabulary' ? (isEverywhere ? 'No vocabulary yet' : 'No vocabulary in this context group') : (isEverywhere ? 'No snippets yet' : 'No snippets in this context group')}
-              description={tab === 'vocabulary' ? (isEverywhere ? 'Add names and terms Verenu should spell your way.' : 'Add names and terms you only use here. The ones from Everywhere already work.')
-                : (isEverywhere ? 'Say a short phrase and Verenu writes the full text for you.' : 'Say a short phrase and Verenu writes the full text, only here.')}>
-              {#snippet actions()}{#if !hasToolbar}<button class="btn-ghost btn-compact" type="button" onclick={openAdd}>{tab === 'vocabulary' ? 'Add word' : 'Add snippet'}</button>{/if}{/snippet}
-            </EmptyState>
-          </div>
+          <p class="section-empty">{tab === 'vocabulary' ? 'Names and terms Verenu should spell your way.' : 'Say a short phrase, get the full text.'}</p>
         {/if}
 
         {#if inherited[tab].length > 0}
           <button type="button" class="inherited-toggle" aria-expanded={listInherited} disabled={Boolean(q)} onclick={() => { showInherited = !showInherited; }}>
             <Icon name="chevronRight" size={14} />
-            {q ? 'From Everywhere' : `${inherited[tab].length.toLocaleString()} ${noun[inherited[tab].length === 1 ? 0 : 1]} from Everywhere also ${inherited[tab].length === 1 ? 'works' : 'work'} here`}
+            {q ? 'From Everywhere' : `${inherited[tab].length.toLocaleString()}${own[tab].length > 0 ? ' more' : ''} from Everywhere`}
           </button>
           {#if listInherited}
-            <div class="ui-card item-list" in:pageSwap={{ axis: 'y', distance: -motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.fast) }}>
+            <div class="item-list" in:pageSwap={{ axis: 'y', distance: -motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.fast) }}>
               {#if tab === 'vocabulary'}{#each inherited.vocabulary.slice(0, limit) as entry (entry.id)}{@render termRow(entry, true)}{/each}
               {:else}{#each inherited.snippets.slice(0, limit) as snippet (snippet.id)}{@render snippetRow(snippet)}{/each}{/if}
               {#if inherited[tab].length > limit}<button type="button" class="btn-quiet more" onclick={() => { limit += PAGE * 2; }}>Show more</button>{/if}
@@ -387,32 +386,30 @@
 {/if}
 
 <style>
-  .library { container: context-library / inline-size; }
-  .library-toolbar { display: flex; align-items: center; gap: var(--s-2); margin: var(--s-3) 0; }
-  .library-search { position: relative; display: flex; flex: 1 1 auto; align-items: center; max-width: 320px; color: var(--ink-faint); }
+  .library { margin-top: 40px; container: context-library / inline-size; }
+  .library-head { position: relative; }
+  .library-add { position: absolute; top: 2px; right: -10px; }
+  .library-search { position: relative; display: flex; align-items: center; margin-top: var(--s-3); color: var(--ink-faint); }
   .library-search > :global(svg) { position: absolute; left: 10px; pointer-events: none; }
   .library-search input { width: 100%; min-width: 0; height: 32px; padding-inline: 32px 30px; }
   .clear { position: absolute; right: 4px; width: 24px; height: 24px; }
-  .library-add { min-height: 32px; margin-left: auto; }
 
   .tab-panel { min-height: 160px; }
-  .library > .tab-panel:nth-child(2) { margin-top: var(--s-3); }
+  .section-empty { margin: var(--s-5) 0; color: var(--ink-mute); font-size: var(--fs-body); }
   .context-loading { padding: 56px 24px; color: var(--ink-mute); font-size: var(--fs-small); text-align: center; animation: context-late 200ms 250ms both; }
   @keyframes context-late { from { opacity: 0; } }
 
-  .item-row { position: relative; display: flex; align-items: center; gap: var(--s-3); min-height: 48px; padding: 8px 10px 8px var(--s-4); content-visibility: auto; contain-intrinsic-size: auto 48px; }
+  .item-row { position: relative; display: flex; align-items: center; gap: var(--s-3); min-height: 48px; margin: 0 calc(-1 * var(--s-2)); padding: 8px 0 8px var(--s-2); border-radius: var(--r-sm); content-visibility: auto; contain-intrinsic-size: auto 48px; }
   .item-row:not(.inherited-only) { cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
   .item-row:not(.inherited-only):hover { background: var(--control-hover); }
   /* A filled line. Borders and shadows on this many rows make WebKit drop frames. */
-  .item-row + .item-row::before { position: absolute; inset: 0 0 auto var(--s-4); height: 1px; background: var(--line-soft); content: ''; }
-  .item-list { overflow: hidden; }
+  .item-row + .item-row::before { position: absolute; inset: 0 var(--s-2) auto; height: 1px; background: var(--line-soft); content: ''; }
   .item-main { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; }
   .item-term { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
   .item-detail { min-width: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; overflow-wrap: anywhere; }
   .snippet-main { display: grid; grid-template-columns: minmax(100px, 0.5fr) minmax(0, 1fr); }
   .snippet-main .item-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item-meta { display: flex; flex: 0 0 auto; gap: var(--s-4); color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .item-date { min-width: 68px; text-align: right; }
   .item-kebab { flex: 0 0 auto; }
   .more { width: 100%; min-height: 44px; border-radius: 0; box-shadow: inset 0 1px 0 var(--line-soft); }
 
@@ -436,7 +433,6 @@
     .snippet-main { display: flex; }
     .snippet-main .item-detail { max-width: 100%; }
     .item-meta { order: 3; flex: 1 0 100%; font-size: var(--fs-caption); }
-    .item-date { min-width: 0; }
   }
   @media (prefers-reduced-motion: reduce) { .context-loading { animation-delay: 0ms; } }
 </style>

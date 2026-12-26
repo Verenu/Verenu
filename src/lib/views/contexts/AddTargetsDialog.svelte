@@ -3,6 +3,7 @@
   import Dialog from '../../components/Dialog.svelte';
   import { desktopShortcut } from '../../shortcutStatus.svelte';
   import { appStore } from '../../stores';
+  import { emit } from '../../tauri';
   import { subAppCaptureKeys } from '../../subApps';
   import { isAndroid } from '../../platform';
   import { MOTION_MS, motionMs } from '../../motion';
@@ -22,13 +23,13 @@
   const keys = $derived(subAppCaptureKeys(capture?.active ?? appStore.subAppCaptureHotkey));
 </script>
 
-<Dialog title={`Add to ${name}`} description="Verenu switches to this group by itself in everything you add." width={480} class="add-targets-dialog" initialFocus={() => input} {onclose}>
+<Dialog title={`Add to ${name}`} width={480} class="add-targets-dialog" initialFocus={() => input} {onclose}>
   <TargetPicker bind:input {picked} {onpick} />
   <div class="status" role="status">{#key message}{#if message}<span in:fade={{ duration: motionMs(MOTION_MS.fast) }}>{message}</span>{/if}{/key}</div>
   {#if !isAndroid}
     <p class="hint">
-      {#if capture?.active === null}To add only one project or window of an app, first set a capture shortcut in Settings, under Sub-apps.
-      {:else}To add only one project or window of an app, focus that window and press {#each keys as key, index}{#if index > 0}{' '}{/if}<kbd>{key}</kbd>{/each}. It then shows up here as a sub-app.{/if}
+      {#if capture?.active !== null}For one window or project of an app, press {#each keys as key, index}{#if index > 0}{' '}{/if}<kbd>{key}</kbd>{/each} in it.{/if}
+      <button type="button" class="ui-link" onclick={() => { onclose(); void emit('open-flow:open-settings-section', 'subapps'); }}>{capture?.active === null ? 'Add only one window or project of an app' : 'Manage sub-apps'}</button>
     </p>
   {/if}
   {#snippet footer()}<button type="button" class="btn-primary" onclick={onclose}>Done</button>{/snippet}

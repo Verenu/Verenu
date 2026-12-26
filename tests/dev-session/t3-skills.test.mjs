@@ -17,7 +17,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
   const other = { ...catalog, id: 'other-catalog', providerInstanceId: 'claude', workspaceId: 'other-workspace', skills: [{ name: 'babysit-pr', description: 'Private description sentinel, not cleanup evidence.' }, { name: 'pr-babysit' }, ...catalog.skills] };
   const catalogs = Array.from({ length: 36 }, (_, index) => ({ ...(index % 2 ? other : catalog), id: `public-catalog-${index}`, workspaceId: `public-workspace-${index}` }));
   const now = Math.floor(Date.now() / 1000);
-  await fs.writeFile(path.join(seed, 'settings.json'), JSON.stringify({ setup_complete: true, noise_reduction: false, t3_connection: { id: 'public-connection', baseUrl: 'https://synthetic.invalid', environmentId: catalog.environmentId, label: 'Public workstation', version: '0.0.46', expiresAt: now + 86400, fetchedAt: now, attemptedAt: now, selectedCatalog: null, catalogs, error: null } }));
+  await fs.writeFile(path.join(seed, 'settings.json'), JSON.stringify({ setup_complete: true, noise_reduction: false, t3_connection: { id: 'public-connection', baseUrl: 'https://synthetic.invalid', environmentId: catalog.environmentId, label: 'Public workstation', version: '0.1.18', expiresAt: now + 86400, fetchedAt: now, attemptedAt: now, selectedCatalog: null, catalogs, error: null } }));
   const requests = [];
   let phrase = 'Can you use my skill designer skill?';
   let skill = 'skill-designer';
@@ -80,8 +80,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
         await page.locator('[data-debug-id="settings.integrations"]').click();
         await page.waitForFunction(() => document.querySelector('[aria-label="T3 Code integration"]')?.getAttribute('aria-busy') === 'false');
         const panel = page.getByRole('region', { name: 'T3 Code integration', exact: true });
-        const chooseSkills = panel.getByRole('button', { name: 'Choose skills', exact: true });
-        const skillCount = panel.getByText('3 skills', { exact: true });
+        const countButton = panel.getByRole('button', { name: 'Choose skills', exact: true });
         const actions = panel.getByRole('button', { name: 'T3 Code actions', exact: true });
         const before = await invoke('get_t3_skills');
         assert.equal(before.skills.length, 3);
@@ -92,8 +91,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
           await page.screenshot({ path: path.join(screenshots, `integrations-${viewport.width}.png`) });
         }
 
-        await skillCount.waitFor();
-        await chooseSkills.click();
+        await countButton.click();
         const dialog = page.getByRole('dialog', { name: 'Skills you can say', exact: true });
         await dialog.waitFor();
         await dialog.evaluate(async node => {
@@ -108,10 +106,10 @@ test('provided audio captures shared T3 skills without workspace selection only 
         assert.ok(!dialogText.includes('Create and improve skills.'));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (viewport.width <= 560) {
-          // Only Android docks dialogs to the bottom. A narrow desktop window keeps a card, all of it on screen.
-          const card = await dialog.boundingBox();
-          assert.ok(card.x >= 0 && card.x + card.width <= viewport.width, 'dialog fits the viewport width');
-          assert.ok(card.y >= 0 && card.y + card.height <= viewport.height, 'dialog fits the viewport height');
+          // A narrow desktop window. Phones, where dialogs are bottom sheets, are a different layout.
+          const box = await dialog.boundingBox();
+          assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, 'the dialog fits the window width');
+          assert.ok(box.y >= 0 && box.y + box.height <= viewport.height, 'the dialog fits the window height');
         }
         if (screenshots) await page.screenshot({ path: path.join(screenshots, `t3-skills-dialog-${viewport.width}.png`) });
 
@@ -137,7 +135,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
 
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'detached' });
-        assert.equal(await chooseSkills.evaluate(node => node === document.activeElement), true);
+        assert.equal(await countButton.evaluate(node => node === document.activeElement), true);
         assert.ok(await panel.isVisible());
 
         await actions.click();
@@ -155,7 +153,6 @@ test('provided audio captures shared T3 skills without workspace selection only 
         await pairing.waitFor();
         assert.equal(await pairing.evaluate(node => node === document.activeElement), true);
         assert.ok((await panel.innerText()).includes('Your current pairing keeps working until the new one connects.'));
-        assert.equal(await skillCount.count(), 1);
         await pairing.fill('https://synthetic.invalid/pair#token=synthetic');
         await panel.getByRole('button', { name: 'Connect T3 Code', exact: true }).click();
         await panel.getByRole('alert').waitFor();
@@ -165,15 +162,16 @@ test('provided audio captures shared T3 skills without workspace selection only 
         assert.deepEqual(afterFailedPairing.skills, before.skills);
         await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
         await pairing.waitFor({ state: 'detached' });
-        assert.equal(await chooseSkills.isVisible(), true);
-        assert.ok(!(await panel.innerText()).includes('Could not update'), 'A failed replacement pairing is not a failed skill pull');
+        assert.equal(await countButton.isVisible(), true);
+        assert.ok(!(await panel.innerText()).includes('keeps using'), 'A failed replacement pairing is not a failed skill pull');
 
         await actions.click();
         await menu.getByRole('menuitem', { name: 'Disconnect', exact: true }).click();
         const confirm = page.getByRole('dialog', { name: 'Disconnect T3 Code?', exact: true });
         await confirm.waitFor();
         const confirmText = await confirm.innerText();
-        assert.ok(confirmText.includes('forgets this pairing and the 3 skills it saved'));
+        assert.ok(confirmText.includes('Verenu forgets this pairing'));
+        assert.ok(confirmText.includes('the 3 skills it saved'));
         await page.keyboard.press('Escape');
         await confirm.waitFor({ state: 'detached' });
         assert.equal(await actions.evaluate(node => node === document.activeElement), true);

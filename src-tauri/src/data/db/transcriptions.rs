@@ -19,6 +19,7 @@ pub struct RecentEntry {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Stats {
     pub total_words: i64,
+    pub words_today: i64,
     pub avg_wpm: f64,
     pub day_streak: i64,
 }
@@ -345,6 +346,15 @@ pub fn query_distinct_apps(db: &Db) -> Result<Vec<String>> {
     Ok(rows)
 }
 
+/// Dictations that produced text. Deleting one from history lowers this.
+pub fn completed_dictations(db: &Db) -> Result<i64> {
+    Ok(lock_conn(db)?.query_row(
+        "SELECT COALESCE(SUM(total_transcriptions), 0) FROM transcription_daily_stats",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn query_stats(db: &Db) -> Result<Stats> {
     let conn = lock_conn(db)?;
 
@@ -356,6 +366,12 @@ pub fn query_stats(db: &Db) -> Result<Stats> {
                        FROM lifetime_stats WHERE id = 1), 0.0)",
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+
+    let words_today: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(total_words), 0) FROM transcription_daily_stats WHERE day = date('now','localtime')",
+        [],
+        |r| r.get(0),
     )?;
 
     let day_streak: i64 = conn.query_row(
@@ -378,6 +394,7 @@ pub fn query_stats(db: &Db) -> Result<Stats> {
 
     Ok(Stats {
         total_words,
+        words_today,
         avg_wpm,
         day_streak,
     })
@@ -607,6 +624,20 @@ mod tests {
             .expect("delete transcription");
         }
         assert_eq!(query_stats(&db).expect("deleted stats").avg_wpm, 0.0);
+    }
+
+    #[test]
+    fn words_today_comes_from_the_day_totals_not_the_saved_rows() {
+        let db = crate::data::db::open(":memory:").expect("db");
+        let insert = |text: &str| {
+            insert_transcription_returning(&db, text, text, 0, 1_000, "test", None, None).expect("insert").id
+        };
+        let old = insert("one two three");
+        insert("four five");
+        let backdate = "UPDATE transcriptions SET created_at = datetime('now', '-3 days') WHERE id = ?1";
+        crate::data::db::lock_conn(&db).unwrap().execute(backdate, [old]).expect("backdate");
+        let stats = query_stats(&db).expect("stats");
+        assert_eq!((stats.words_today, stats.total_words), (2, 5));
     }
 
     #[test]

@@ -108,7 +108,8 @@ test('connected GitHub activity stays in the chart without a status row and reta
     const chart = page.getByRole('heading', { name: 'Words per day', exact: true });
     await expect(chart).toBeVisible();
     await expect(page.locator('.chart-legend')).toContainText(/Contributions|Public commits/);
-    await page.getByRole('radio', { name: '7 days', exact: true }).click();
+    await page.getByRole('button', { name: 'Date range', exact: true }).click();
+    await page.getByRole('option', { name: '7 days', exact: true }).click();
     const plot = page.locator('.plot').first();
     await expect(plot).toHaveAttribute('aria-valuemax', '6');
     await expect(plot.locator('.github-bar')).toHaveCount(2);

@@ -46,6 +46,7 @@ holds a multicast lock while the activity is visible, and releases it on stop.
 | Text insertion | `ACTION_SET_TEXT` + cursor restoration; clipboard + `ACTION_PASTE` fallback; ack drives pill/diagnostics |
 | Credentials | Kotlin `VerenuKeystore` (durable) + Rust memory-only cache; `android_keystore_save` stages rotations |
 | Audio capture | Rust `cpal` (AAudio); Kotlin foreground service (microphone type) holds priority/liveness |
+| Dictation for other apps | `VerenuDictateActivity`, exported, started for a result; see [below](#dictation-for-other-apps) |
 | Permissions onboarding | `AndroidPermissionsStep` + `android_*` commands; rationale matches Rust strings |
 | Adaptive shell | Width classes (600/840dp) in `src/lib/android/viewport.ts` + `App.svelte`; bottom nav on compact; safe-area edge-to-edge |
 | Local AI | On-device speech and cleanup on Android 9+, with bundled inference runtimes and downloaded model weights |
@@ -115,6 +116,139 @@ broken device Keystore surfaces recovery instead of downgrading to plaintext.
 request per connection. Endpoints are listed in the module docs; behavior is
 pinned by `bridge.rs` unit tests (real TCP, run on desktop CI). Kotlin never
 imports Tauri — the bridge works with the main activity dead.
+
+## Dictation for other apps
+
+Another app can start `VerenuDictateActivity` for a result. Verenu shows a small
+sheet over that app, records while the sheet is visible, and returns the text in
+the result. The text goes only to that app. Verenu does not paste or copy it.
+
+### Call it
+
+Declare the action, or Android 11 and later hide Verenu from your app:
+
+```xml
+<queries>
+  <intent>
+    <action android:name="com.verenu.app.action.DICTATE" />
+  </intent>
+</queries>
+```
+
+Then use the Activity Result API:
+
+```kotlin
+class NoteActivity : ComponentActivity() {
+    private val dictate = registerForActivityResult(StartActivityForResult()) { result ->
+        val text = result.data?.getStringExtra("com.verenu.app.extra.TEXT")
+        if (result.resultCode == RESULT_OK && text != null) {
+            insert(text)
+        } else {
+            showError(result.data?.getStringExtra("com.verenu.app.extra.ERROR"))
+        }
+    }
+
+    private fun startDictation() {
+        val intent = Intent("com.verenu.app.action.DICTATE").setPackage("com.verenu.app")
+        try {
+            dictate.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            showError("not_installed")
+        }
+    }
+}
+```
+
+Your app does not need the microphone permission. Start the activity for a
+result and do not add `FLAG_ACTIVITY_NEW_TASK`. Otherwise Verenu cannot tell who
+asked and refuses.
+
+Verenu also answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH`, so an app that
+already uses the system speech dialog works unchanged. If another app on the
+device also answers that action, Android asks the user which one to use.
+
+### What comes back
+
+On success the result code is `RESULT_OK`. The text is in
+`com.verenu.app.extra.TEXT` and, as a list with one item, in
+`RecognizerIntent.EXTRA_RESULTS`.
+
+Otherwise `com.verenu.app.extra.ERROR` holds a code:
+
+| Code | Result code | Meaning |
+| --- | --- | --- |
+| `permission_required` | `RESULT_CANCELED` | The user chose Not now |
+| `cancelled_by_user` | `RESULT_CANCELED` | The user cancelled, left the sheet while it recorded, or turned the screen off |
+| `revoked` | `RESULT_CANCELED` | The user removed your app's access |
+| `too_short`, `too_quiet`, `no_speech` | `RESULT_NO_MATCH` | Nothing to transcribe |
+| `capture_failed` | `RESULT_AUDIO_ERROR` | The microphone stopped working. Before Android 12 also when the recording ended without a tap on Stop. |
+| `transcription_failed`, `internal` | `RESULT_SERVER_ERROR` | Verenu could not produce text |
+| `busy` | `RESULT_CLIENT_ERROR` | A dictation is already running |
+| `not_ready` | `RESULT_CLIENT_ERROR` | `com.verenu.app.extra.REASON` is `consent_required`, `not_configured` or `mic_unavailable` |
+| `unauthorized` | `RESULT_CLIENT_ERROR` | Android did not say which app asked |
+| `invalid` | `RESULT_CLIENT_ERROR` | Unknown action, or an extra that Verenu refuses |
+
+A `RESULT_CANCELED` without data means that Android closed the sheet. The result
+constants other than `RESULT_OK` and `RESULT_CANCELED` belong to
+`RecognizerIntent`.
+
+### Extras
+
+| Extra | What Verenu does |
+| --- | --- |
+| `RecognizerIntent.EXTRA_PROMPT` | Shows it as one line of plain text, up to 120 characters, as something your app says |
+| `RecognizerIntent.EXTRA_RESULTS_PENDINGINTENT` | Refuses the request with `invalid`. It would send the text somewhere other than the app the user approved. |
+| Any other extra | Ignores it. Language, model and cleanup come from the user's Verenu settings. |
+
+### Who is asking
+
+- Android names the caller through `getCallingPackage()`, which is the app that
+  receives the result. Verenu never takes a name from an extra. On Android 14 and
+  later, if Android also reports a different app as the launcher, Verenu refuses.
+- The first request from an app shows an approval with its icon, name and package
+  name. The grant is tied to the package name and the signing certificate
+  (SHA-256). An app with the same package name and another certificate, or with a
+  rotated signing key, has to ask again.
+- If the label could mislead, for example because it imitates Verenu, the sheet and
+  the list show the package name instead.
+- The app that starts an activity can choose its opening animation, even a nearly
+  transparent one. The sheet asks for no animation, but Android 17 still plays the
+  caller's. The protection is that the sheet ignores touches and does not record
+  until Android reports that the opening ended.
+- The approval also ignores touches while another window covers it and for 0.6
+  seconds after it appears.
+- Android 12 and later hide other apps' overlays over the sheet. Earlier versions
+  cannot. There, a covered touch while recording cancels, and a recording that ends
+  without a tap on Stop returns `capture_failed` and no text.
+- Grants are in the same store as desktop app access, with kind `android_app` and
+  only the `dictation` scope. They are listed under Settings > Integrations.
+  Removing one cancels a recording that is running for it.
+
+### While it records
+
+Recording starts only when the sheet has finished opening, is resumed and has
+window focus. The sheet
+shows the app's name, the time, a level meter, Stop and Cancel for the whole
+recording. Leaving the sheet, turning the screen off or destroying the activity
+cancels and closes the microphone. After Stop the microphone is already closed,
+so leaving the sheet then does not discard the text.
+
+The recording uses the shared pipeline and the session in
+`src-tauri/src/app_dictation/`, through `POST /v1/app-dictation/*` on the loopback
+bridge. It never enters the insertion outbox, so the accessibility service cannot
+paste it. If Verenu is not running, the sheet starts `MainActivity` in the
+background first, and hands the saved provider keys to Rust itself, because the
+accessibility service may be off.
+
+### Why there is no RecognitionService
+
+Android also lets an app offer speech recognition as a bound service
+(`android.speech.RecognitionService`). Verenu does not. A service has no screen of
+its own: it can identify the calling app, but it cannot ask the user to approve
+that app, and it cannot guarantee that anything on screen names the app and offers
+Stop while the microphone is open. A notification can be blocked or missed, and an
+overlay needs an extra permission or the accessibility service. The activity
+always has both, so it is the only way in.
 
 ## Local AI
 

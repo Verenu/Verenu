@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { modalFocusTrap } from '../modalFocus';
+  import { isTopModal, modalFocusTrap } from '../modalFocus';
   import { portal } from '../portal';
   import { modalBackdrop, modalCard, MOTION_PX, motionPx } from '../motion';
 
@@ -43,19 +43,21 @@
   } = $props();
 
   const id = $props.id();
+  let card = $state<HTMLDivElement | null>(null);
   let denyButton = $state<HTMLButtonElement | null>(null);
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || busy) return;
+    if (event.key !== 'Escape' || !isTopModal(card)) return;
     event.preventDefault();
-    ondeny();
+    if (!busy) ondeny();
   }
 </script>
 
 <svelte:window {onkeydown} />
 
-<button type="button" class="ui-modal-backdrop backdrop" aria-label={denyLabel} tabindex="-1" use:portal disabled={busy} onclick={ondeny} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
+<button type="button" class="ui-modal-backdrop backdrop" aria-label={denyLabel} tabindex="-1" use:portal disabled={busy} onclick={ondeny} in:modalBackdrop|global={{ duration: 180 }} out:modalBackdrop|global={{ duration: 160 }}></button>
 <div
+  bind:this={card}
   class="ui-modal-card ui-modal-card--portalled approval"
   style:--ui-modal-w="{width}px"
   use:portal
@@ -65,8 +67,8 @@
   aria-labelledby="{id}-title"
   aria-describedby="{id}-asker {id}-code {id}-duration"
   tabindex="-1"
-  in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-  out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
+  in:modalCard|global={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
+  out:modalCard|global={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
 >
   <div class="ui-modal-head">
     <h2 id="{id}-title" class="ui-modal-title title">{title}</h2>
@@ -75,7 +77,7 @@
   <div class="ui-modal-body scrollbar-standard">
     <div id="{id}-code" class="compare">
       <p>Allow it only if it shows this same code</p>
-      <p class="code">{code}</p>
+      <p class="code" aria-label={`Code ${[...code].join(' ')}`}>{code}</p>
     </div>
     <p id="{id}-duration" class="duration">{duration}</p>
     {@render children()}
@@ -101,7 +103,7 @@
   .duration { color: var(--ink-soft); font-size: 13px; line-height: 1.5; margin: 10px 0 0; text-wrap: pretty; }
   .error { color: var(--danger); font-size: 13px; line-height: 1.5; margin: 0 0 10px; overflow-wrap: anywhere; }
   .ui-modal-foot { border-top: 1px solid var(--line-soft); padding-top: 14px; }
-  .ui-modal-actions { flex-wrap: wrap; }
+  @media (max-width: 480px) { .ui-modal-actions > :global(button) { flex: 1 1 auto; } }
   /* The browser hides the focus ring after a mouse click. Here it must show which button Enter presses. */
   .deny:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>

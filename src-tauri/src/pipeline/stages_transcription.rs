@@ -69,6 +69,8 @@ pub(super) async fn stop_and_capture_audio(
         raw_rms,
         termination,
         recovery_write_failed,
+        #[cfg(target_os = "linux")]
+        echo_outcome,
     } = match stop_result {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
@@ -87,6 +89,10 @@ pub(super) async fn stop_and_capture_audio(
             return Err(FailureCategory::Internal);
         }
     };
+    #[cfg(target_os = "linux")]
+    if let Some(outcome) = echo_outcome {
+        report_echo_outcome(app, outcome);
+    }
     match termination {
         audio::RecordingTermination::Complete => {}
         audio::RecordingTermination::StreamError => {
@@ -101,7 +107,7 @@ pub(super) async fn stop_and_capture_audio(
                 "Recording stopped at the {} minute limit. Verenu is using what it recorded.",
                 audio::MAX_RECORDING_SECONDS / 60
             );
-            app.emit("verenu:error", notice).ok();
+            emit_error(app, &notice);
         }
         audio::RecordingTermination::DroppedSamples => {
             log::warn!("pipeline: rejected recording because audio samples were dropped");
@@ -126,6 +132,26 @@ pub(super) async fn stop_and_capture_audio(
         recovery_write_failed,
         stream_error: termination == audio::RecordingTermination::StreamError,
     })
+}
+
+/// The Audio settings page keeps showing a problem. The notices appear only when
+/// it is new, so a missing tool does not interrupt every dictation.
+#[cfg(target_os = "linux")]
+fn report_echo_outcome(
+    app: &AppHandle,
+    outcome: Result<(), crate::media::pipewire_echo::EchoProblem>,
+) {
+    if !crate::media::pipewire_echo::record_outcome(outcome) {
+        return;
+    }
+    let message = outcome.err().map(|problem| problem.message());
+    app.emit("verenu:echo-cancellation-problem", message).ok();
+    if let Some(message) = message {
+        app.emit("verenu:model-notice", message).ok();
+        if !crate::is_dev_session() {
+            crate::system::notify::notify_echo_cancellation_problem(app, message);
+        }
+    }
 }
 
 pub(super) fn validate_captured_audio(
@@ -220,9 +246,9 @@ pub(super) async fn open_config_and_context(
         }
     };
     let mut cfg = store::load_pipeline_config(&settings_store);
-    if let Err(message) = validate_transcription_chain(&cfg, None) {
+    if let Err(ChainProblem { category, message }) = validate_transcription_chain(&cfg, None) {
         show_error_pill(app, &message).await;
-        return Err(FailureCategory::NotConfigured);
+        return Err(category);
     }
     let mapping = resolve_app_mapping(Some(&settings_store), process_name);
     let everywhere_context = db::query_context(app.state::<DbHandle>().inner(), db::EVERYWHERE_CONTEXT_ID).ok();

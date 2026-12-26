@@ -296,7 +296,7 @@ pub(crate) async fn delete_my_data(app: AppHandle) -> Result<ConsentState, Strin
     {
         use tauri::Manager;
         if let Some(shared) = app.try_state::<crate::pipeline::SharedState>() {
-            if let Some(active) = crate::pipeline::take_active_pipeline_for_interrupt(shared.inner()) {
+            if let Some(active) = crate::pipeline::take_active_pipeline_for_escape(shared.inner()) {
                 let _ = active.cancel_tx.send(true);
             }
             crate::pipeline::cancel_starting_reservation(shared.inner());

@@ -5,7 +5,6 @@
 	import {
 		ANDROID_PERMISSION_ORDER,
 		FALLBACK_RATIONALE,
-		isFunctional,
 		missingRequired,
 		parseGrant,
 		recoveryCopy,
@@ -24,7 +23,6 @@
 	let requesting = $state<AndroidPermissionId | null>(null);
 	let note = $state('');
 
-	const functional = $derived(isFunctional(snapshot));
 	const missing = $derived(missingRequired(snapshot));
 
 	async function refresh() {
@@ -136,35 +134,10 @@
 		}
 	}
 
-	function grantLabel(grant: PermissionGrant): string {
-		switch (grant) {
-			case 'granted':
-				return 'On';
-			case 'denied':
-				return 'Off';
-			case 'permanently_denied':
-				return 'Blocked';
-			case 'not_asked':
-				return 'Not asked';
-		}
-	}
-
 	function actionLabel(id: AndroidPermissionId, grant: PermissionGrant): string {
 		if (id === 'accessibility_service' || id === 'battery_exemption') return 'Open Settings';
 		if (grant === 'permanently_denied') return 'Open Settings';
 		return 'Allow';
-	}
-
-	function targetLabel(id: AndroidPermissionId): string {
-		switch (id) {
-			case 'microphone':
-			case 'notifications':
-				return 'Android permission';
-			case 'accessibility_service':
-				return 'Accessibility settings';
-			case 'battery_exemption':
-				return 'Battery settings';
-		}
 	}
 </script>
 
@@ -181,28 +154,15 @@
 	<ol class="perm-list">
 		{#each ANDROID_PERMISSION_ORDER as id (id)}
 			{@const grant = snapshot[id]}
-			{@const required = id === 'microphone' || id === 'accessibility_service'}
-			<li class="perm-row" class:granted={grant === 'granted'}>
-				<div class="perm-head">
-					<span class="perm-name">{permissionLabel(id)}</span>
-					<span class="perm-badges">
-						{#if required}<span class="perm-req">Required</span>{/if}
-						<span class="perm-state" data-grant={grant}>{grantLabel(grant)}</span>
-					</span>
-				</div>
-				<p class="perm-why">{rationale[id]}</p>
-				{#if grant !== 'granted'}
-					<p class="perm-recovery">{recoveryCopy(id, grant)}</p>
-					<div class="perm-actions">
-						<button
-							class="btn-primary btn-compact ui-focus-ring"
-							disabled={requesting === id}
-							onclick={() => request(id)}
-						>
-							{requesting === id ? 'Opening...' : actionLabel(id, grant)}
-						</button>
-						<span class="perm-target-hint">{targetLabel(id)}</span>
-					</div>
+			<li class="perm-row">
+				<span class="perm-name" title={rationale[id]}>{permissionLabel(id)}</span>
+				{#if grant === 'granted'}
+					<span class="perm-state">On</span>
+				{:else}
+					<button class="btn-ghost btn-compact ui-focus-ring" aria-describedby="perm-why-{id}" disabled={requesting === id} onclick={() => request(id)}>
+						{requesting === id ? 'Opening…' : actionLabel(id, grant)}
+					</button>
+					<p class="perm-why" id="perm-why-{id}">{recoveryCopy(id, grant)}</p>
 				{/if}
 			</li>
 		{/each}
@@ -211,140 +171,20 @@
 	{#if note}<p class="perm-note" role="status">{note}</p>{/if}
 	{#if missing.length > 0}
 		<p class="perm-blocked" role="status">
-			Dictation needs {missing.length === 2 ? 'microphone and accessibility access' : missing[0] === 'microphone' ? 'microphone access' : 'the accessibility service'} before you can continue.
+			Dictation needs {missing.length === 2 ? 'microphone and accessibility access' : missing[0] === 'microphone' ? 'microphone access' : 'the accessibility service'}.
 		</p>
-	{:else}
-		<p class="perm-ready" role="status">All set — dictation will work as soon as setup finishes.</p>
 	{/if}
 </div>
 
 <style>
-	.android-perms {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-		width: 100%;
-		max-width: 560px;
-	}
-
-	.preview-note {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
-		font-size: 12px;
-		color: var(--ink-mute);
-		background: var(--paper-2);
-		border: 1px solid var(--line);
-		border-radius: var(--r-sm);
-		padding: 8px 12px;
-		margin: 0;
-	}
-
-	.perm-list {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-
-	.perm-row {
-		border: 1px solid var(--line);
-		border-radius: var(--r-md);
-		background: var(--bg-elev);
-		padding: 12px 14px;
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-
-	.perm-row.granted {
-		border-color: var(--success-line);
-	}
-
-	.perm-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-	}
-
-	.perm-name {
-		font-weight: 650;
-		font-size: 13.5px;
-		color: var(--ink);
-	}
-
-	.perm-badges {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-
-	.perm-req {
-		font-size: 10.5px;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: var(--accent-ink);
-		background: var(--accent-soft);
-		border-radius: 999px;
-		padding: 2px 8px;
-	}
-
-	.perm-state {
-		font-size: 11.5px;
-		font-weight: 650;
-		color: var(--ink-mute);
-	}
-
-	.perm-state[data-grant='granted'] {
-		color: var(--success);
-	}
-
-	.perm-state[data-grant='permanently_denied'] {
-		color: var(--danger);
-	}
-
-	.perm-why,
-	.perm-recovery {
-		margin: 0;
-		font-size: 12.5px;
-		line-height: 1.5;
-		color: var(--ink-soft);
-	}
-
-	.perm-recovery {
-		color: var(--ink-mute);
-	}
-
-	.perm-actions {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		margin-top: 2px;
-	}
-
-	.perm-target-hint {
-		font-family: var(--mono);
-		font-size: 10.5px;
-		color: var(--ink-faint);
-	}
-
-	.perm-note,
-	.perm-blocked,
-	.perm-ready {
-		margin: 0;
-		font-size: 12.5px;
-	}
-
-	.perm-blocked {
-		color: var(--warning);
-	}
-
-	.perm-ready {
-		color: var(--success);
-	}
+	.android-perms { display: grid; gap: 12px; width: 100%; }
+	.preview-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; color: var(--ink-mute); font-size: var(--fs-small); }
+	.perm-list { margin: 0; padding: 0; list-style: none; }
+	.perm-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px var(--s-4); min-height: 52px; padding: var(--s-2) 0; }
+	.perm-row + .perm-row { border-top: 1px solid var(--line-soft); }
+	.perm-name { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; }
+	.perm-state { color: var(--ink-mute); font-size: var(--fs-body); }
+	.perm-why { grid-column: 1 / -1; margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; }
+	.perm-note, .perm-blocked { margin: 0; font-size: var(--fs-small); }
+	.perm-blocked { color: var(--warning); }
 </style>

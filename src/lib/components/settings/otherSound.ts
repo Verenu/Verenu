@@ -15,14 +15,14 @@ export function otherSoundChoice({ volume, pauses }: OtherSoundState, { canPause
 
 export function otherSoundOptions({ canLower, canPause }: OtherSoundSupport): { value: OtherSound; label: string }[] {
   return [
-    { value: 'keep', label: 'Keep playing' },
+    { value: 'keep', label: 'Play' },
     ...(canPause ? [{ value: 'pause' as const, label: 'Pause' }] : []),
     ...(canLower ? [{ value: 'lower' as const, label: 'Turn down' }] : []),
     { value: 'mute', label: 'Mute' },
   ];
 }
 
-/** The settings to save for a choice. "Keep playing" turns pausing off too, so nothing touches the music. */
+/** The settings to save for a choice. "Play" turns pausing off too, so nothing touches the music. */
 export function otherSoundSettings(choice: OtherSound, current: OtherSoundState, lastLowered: number): OtherSoundState {
   switch (choice) {
     case 'keep': return { volume: 100, pauses: false };

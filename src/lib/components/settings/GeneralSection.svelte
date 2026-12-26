@@ -82,19 +82,6 @@
   let languageTouched = false;
   let initialLanguageLoaded = $state(false);
   let selectedMic = $state('');
-  let micMuteButtonDictation = $state(false);
-  let micMuteButtonDictationError = $state(false);
-
-  async function handleMicMuteButtonDictation(value: boolean) {
-    micMuteButtonDictation = value;
-    try {
-      await saveGeneralSetting('mic_mute_button_dictation', value);
-    } catch (err) {
-      micMuteButtonDictation = !value;
-      micMuteButtonDictationError = true;
-      console.error('save mic_mute_button_dictation failed:', err);
-    }
-  }
   let pillPosition = $state<AndroidPillPosition>(DEFAULT_ANDROID_PILL_POSITION);
   let pillDockPosition = $state<AndroidPillScreenPosition>(DEFAULT_ANDROID_PILL_DOCK_POSITION);
   let coverKeyboardMic = $state(true);
@@ -178,7 +165,7 @@
   }
 
   const dictationButton = $derived.by((): string | string[] => {
-    if (recordingHotkey && captureTarget === 'dictation') return capturedKeys.length ? hotkeyKeys(capturedKeys) : 'Hold your shortcut…';
+    if (recordingHotkey && captureTarget === 'dictation') return capturedKeys.length ? hotkeyKeys(capturedKeys) : 'Press keys, Esc to cancel';
     if (hotkeyState === 'saving' && captureTarget === 'dictation') return 'Saving…';
     if (!isLinux || isAndroid || !desktopShortcut('dictation')) return hotkeyKeys(hotkey);
     return desktopShortcut('dictation')?.active?.split('+').map((key) => key.trim()) ?? 'Unavailable';
@@ -255,7 +242,6 @@
     initialLanguageLoaded = true;
 
     selectedMic = settings?.microphone_device ?? '';
-    micMuteButtonDictation = settings?.mic_mute_button_dictation ?? false;
     if (legacyVersion === appStore.legacyFeaturesChangeVersion) appStore.legacyFeaturesEnabled = settings?.legacy_features_enabled ?? false;
     applyPillPlacement(
       (settings?.android_pill_position ?? null) as AndroidPillPosition | null,
@@ -543,40 +529,35 @@
   loadSettings();
 </script>
 <h2 class="settings-h">General</h2>
-<p class="settings-lede">How you start and stop dictating, and the basics.</p>
 <DictationProblems />
 
 {#if isAndroid}
   <h3 class="settings-subhead first">Dictation pill</h3>
   <div class="setting-row" data-setting-target="general-hotkey">
-    <div><div class="label">Dictation control</div><div class="desc">Open a text field, then tap the Verenu pill above your keyboard.</div></div>
+    <div><div class="label">Dictation control</div></div>
     <span class="badge key-badge">Keyboard pill</span>
   </div>
   <div class="setting-row" data-setting-target="general-pill-position">
     <div>
       <div class="label">Pill position</div>
-      <div class="desc">While the keyboard is open. You can also hold the pill and drag it.</div>
     </div>
     <CompactSelect value={pillPosition} options={pillPositionOptions} label="Pill position" onchange={savePillPosition} />
   </div>
   <div class="setting-row" data-setting-target="general-pill-dock-position">
     <div>
       <div class="label">Pill position without a keyboard</div>
-      <div class="desc">When you keep dictating after the keyboard closes.</div>
     </div>
     <CompactSelect value={pillDockPosition} options={pillDockOptions} label="Pill position without a keyboard" onchange={savePillDockPosition} />
   </div>
   <div class="setting-row" data-setting-target="general-cover-keyboard-mic">
     <div>
       <div class="label">Cover the keyboard's mic button <InfoTip text="If the keyboard has no mic button, the pill uses the position above. The pill cannot be moved while it covers the button. Hold it and drag it to the top to hide it for 15 minutes." label="About Cover the keyboard's mic button" /></div>
-      <div class="desc">Puts the pill over your keyboard's own voice button.</div>
     </div>
     <Toggle checked={coverKeyboardMic} onchange={handleCoverKeyboardMic} label="Cover the keyboard's mic button" bind:error={coverKeyboardMicError} />
   </div>
   <div class="setting-row" data-setting-target="general-hide-pill-offline">
     <div>
       <div class="label">Hide pill when offline <InfoTip text="This applies when any selected speech or cleanup model, including a backup, runs online. With only on-device models the pill stays. Turn this off if you use a model on your own network." label="About Hide pill when offline" /></div>
-      <div class="desc">Hides the pill when your models need the internet and there is none.</div>
     </div>
     <Toggle checked={hidePillOffline} onchange={handleHidePillOffline} label="Hide pill when offline" bind:error={hidePillOfflineError} />
   </div>
@@ -585,7 +566,7 @@
   <div class="setting-row" data-setting-target="general-hotkey">
     <div>
       <div class="label">Hotkey</div>
-      <div id="hotkey-help" class="desc" class:hotkey-error={captureTarget === 'dictation' && Boolean(hotkeyError)} role={captureTarget === 'dictation' && hotkeyError ? 'alert' : undefined}>
+      <div id="hotkey-help" class="desc" class:sr-only={captureTarget !== 'dictation' || !hotkeyError} class:hotkey-error={captureTarget === 'dictation' && Boolean(hotkeyError)} role={captureTarget === 'dictation' && hotkeyError ? 'alert' : undefined}>
         {(captureTarget === 'dictation' && hotkeyError) || (recordingHotkey && captureTarget === 'dictation' ? `Hold the keys you want, then let go to save. ${hotkeyRules} Press Escape or click outside to cancel.` : 'Hold it while you talk. Let go and Verenu types what you said.')}
       </div>
       {#if isMac && hotkey[0] === 'F5'}
@@ -619,7 +600,7 @@
       <div class="setting-row" data-setting-target={control.target}>
         <div>
           <div class="label">{control.label}</div>
-          <div id={`${control.id}-help`} class="desc" class:hotkey-error={captureTarget === control.id && Boolean(hotkeyError)} role={captureTarget === control.id && hotkeyError ? 'alert' : undefined}>
+          <div id={`${control.id}-help`} class="desc" class:sr-only={captureTarget !== control.id || !hotkeyError} class:hotkey-error={captureTarget === control.id && Boolean(hotkeyError)} role={captureTarget === control.id && hotkeyError ? 'alert' : undefined}>
             {captureTarget === control.id && hotkeyError ? hotkeyError : capturing
               ? 'Press and release one key to save, including Escape. Click outside to cancel.'
               : control.description}
@@ -638,26 +619,16 @@
   <div class="setting-row" data-setting-target="general-copy-last">
     <div>
       <div class="label">Copy last dictation</div>
-      <div class="desc">Puts your last dictation back on the clipboard.</div>
       {#if isLinux}<DesktopShortcutStatus id="copy" />{/if}
     </div>
     {#if copyShortcut.length}<Keycaps keys={copyShortcut} />{:else}<span class="desc">Unavailable</span>{/if}
   </div>
-  {#if isWindows || isLinux}
-    <div class="setting-row" data-setting-target="audio-mic-mute-button">
-      <div>
-        <div class="label">Use microphone mute button for dictation <InfoTip text="Mute, then unmute the selected microphone within about 3 seconds. This works with the system mixer and with USB or headset mute buttons. Your hotkey keeps working." label="About Use microphone mute button for dictation" /></div>
-        <div class="desc">Mute and unmute your mic to start or stop hands-free dictation.</div>
-      </div>
-      <Toggle checked={micMuteButtonDictation} onchange={handleMicMuteButtonDictation} label="Use microphone mute button for dictation" bind:error={micMuteButtonDictationError} />
-    </div>
-  {/if}
 {/if}
 
 <h3 class="settings-subhead">Your voice</h3>
 <MicrophonePicker value={selectedMic} target="general-microphone" onselect={saveMic} />
 <div class="setting-row" data-setting-target="general-language">
-  <div class="lang-setting-text"><div class="label">Spoken language</div><div class="desc">The language you speak.{languageScopeNote}</div></div>
+  <div class="lang-setting-text"><div class="label">Spoken language</div>{#if languageScopeNote}<div class="desc">{languageScopeNote.trim()}</div>{/if}</div>
   <Dropdown bind:open={languageDropdownOpen} closeSelector=".language-dropdown">
   <div class="ui-dropdown language-dropdown">
     <button
@@ -708,12 +679,12 @@
 <QuickAppearance />
 {#if !isAndroid}
   <div class="setting-row" data-setting-target="general-startup">
-    <div><div class="label">Open at startup</div><div class="desc">Starts Verenu when you log in to this computer.</div></div>
+    <div><div class="label">Open at startup</div></div>
     <Toggle checked={autostart} onchange={handleAutostart} label="Open at startup" bind:error={autostartError} />
   </div>
 {/if}
 <div class="setting-row" data-setting-target="general-legacy">
-  <div><div class="label">Legacy pages</div><div class="desc">Shows the old App Mappings, Dictionary, and Snippets pages. Contexts replaced them.</div></div>
+  <div><div class="label">Legacy pages</div></div>
   <Toggle checked={appStore.legacyFeaturesEnabled} onchange={handleLegacyFeatures} label="Legacy pages" bind:error={legacyFeaturesToggleError} />
 </div>
 {#if legacyFeaturesError}

@@ -262,6 +262,7 @@ pub(crate) fn start(app: AppHandle) -> anyhow::Result<()> {
     for event in [
         "verenu:transcribed",
         "verenu:error",
+        "verenu:tap-hint",
         "verenu:pipeline-failed",
         "verenu:pill-stage",
         "verenu:pill-state",
@@ -478,6 +479,7 @@ fn allowed(command: &str) -> bool {
             | "lint_cleanup_prompt"
             | "test_cleanup_prompt"
             | "get_microphones"
+            | "get_echo_cancellation_problem"
             | "get_memory_mb"
             | "get_hardware_capabilities"
             | "local_models_supported_on_this_platform"
@@ -496,6 +498,10 @@ fn allowed(command: &str) -> bool {
             | "cancel_local_llm_runtime_download"
             | "get_contexts"
             | "set_context_t3_skill_mentions"
+            | "access_list"
+            | "access_revoke"
+            | "browser_apps_status"
+            | "browser_apps_set"
             | "get_t3_skills"
             | "pull_t3_skills"
             | "select_t3_catalog"

@@ -242,7 +242,7 @@
   border: 1px solid var(--line);
   border-radius: var(--ui-dropdown-menu-radius);
   box-shadow: var(--shadow-popover);
-  max-height: var(--ui-dropdown-menu-max-height, 240px);
+  max-height: var(--ui-dropdown-menu-max-height, 320px);
   overflow-y: auto;
   position: absolute;
   right: 0;
@@ -624,6 +624,9 @@ button.ui-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -
 /* ---------- Settings rows ----------
    Loose `.setting-row` elements in a settings page. New work uses Group and Row. */
 
+/* These take focus from code, to keep the keyboard's place. They are not controls, so they show no ring. */
+.settings-body :is(.settings-h, .settings-subhead):focus { outline: none; }
+
 .settings-body .settings-h {
   color: var(--ink);
   font-size: var(--fs-title);
@@ -631,14 +634,6 @@ button.ui-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -
   letter-spacing: -0.021em;
   line-height: 1.2;
   margin: 0 0 var(--settings-h-mb, 20px);
-}
-
-.settings-body .settings-lede {
-  color: var(--ink-mute);
-  font-size: var(--fs-body);
-  line-height: 1.5;
-  margin: -16px 0 20px;
-  max-width: 62ch;
 }
 
 .settings-body .settings-subhead {
@@ -673,9 +668,12 @@ button.ui-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -
 
 .settings-body .setting-row:has(+ .setting-row) { border-bottom-color: var(--line-soft); }
 
+/* "More options" at the end of a page keeps the same distance, open or closed. */
+.settings-body .settings-fold { margin-top: var(--s-5); }
+
 /* Rows split by other content or a wrapper become separate cards, so keep them apart. */
 .settings-body *:has(.setting-row):not(.setting-row) + .setting-row,
-.settings-body .setting-row + *:has(.setting-row):not(.setting-row),
+.settings-body .setting-row + *:has(.setting-row):not(.setting-row, .settings-fold),
 .settings-body .setting-row + *:not(.setting-row, .settings-subhead) + .setting-row {
   margin-top: 12px;
 }

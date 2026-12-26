@@ -228,6 +228,7 @@ describe('Settings > Privacy over IPC', () => {
     render(ConsentFlowDialog);
     render(PrivacySection);
     await loadConsent();
+    await fireEvent.click(screen.getByRole('button', { name: 'More options' }));
     await waitFor(() => expect(screen.getByTestId('install-id').textContent).toBe(INSTALL_ID));
   }
 
@@ -245,7 +246,7 @@ describe('Settings > Privacy over IPC', () => {
     expect(ran('delete_my_data')).toHaveLength(0);
     const dialog = screen.getByRole('dialog', { name: 'Delete your data?' });
     // The backend wipes local data and restarts the app, so the dialog must say so before it runs.
-    expect(dialog.textContent).toMatch(/history, settings, dictionary, and saved API keys on this device/);
+    expect(dialog.textContent).toMatch(/history, settings, words, and API keys on this device/);
     expect(dialog.textContent).toMatch(/restarts/);
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete my data' }));
     await waitFor(() => expect(ran('delete_my_data')).toHaveLength(1));

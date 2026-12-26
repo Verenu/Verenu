@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { fade } from 'svelte/transition';
   import { appLabel, assignApp, assignSubApp, assignWebsite, contextsStore, loadContexts, selectContext } from '../../contextsStore.svelte';
   import { CONTEXT_TEMPLATES, freeContextName, templateApps, type ContextTemplate } from '../../contextTemplates';
@@ -22,7 +23,6 @@
   let template = $state<ContextTemplate | null>(null);
   let picks = $state<TargetPick[]>([]);
   let typedName = $state<string | null>(null);
-  let templatesEl = $state<HTMLDivElement | null>(null);
   let nameInput = $state<HTMLInputElement | null>(null);
   let error = $state('');
   let busy = $state(false);
@@ -60,6 +60,8 @@
   }
 
   async function create() {
+    // Enter in either field can arrive again while the group is being made.
+    if (busy) return;
     const finalName = name.trim();
     if (!finalName) { error = 'Give this group a name.'; nameInput?.focus(); return; }
     busy = true;
@@ -81,8 +83,14 @@
         else await assignSubApp(pick.subApp, created.id);
       }
     } catch (reason) {
-      const message = classifyIpcError(reason).message;
-      if (!created) { error = message; busy = false; return; }
+      const { kind, message } = classifyIpcError(reason);
+      if (!created) {
+        error = kind === 'duplicate' ? `You already have a group called ${finalName}.` : message;
+        busy = false;
+        await tick();
+        nameInput?.focus();
+        return;
+      }
       onerror(message);
     }
     await loadContexts(true);
@@ -92,10 +100,17 @@
   }
 </script>
 
-<Dialog title="New context group" description="Verenu writes differently in the apps and websites you pick." width={560} {busy} class="modal-card context-modal" initialFocus={() => templatesEl?.querySelector('button') ?? null} {onclose}>
+<Dialog title="New context group" width={560} {busy} class="modal-card context-modal" initialFocus={() => nameInput} {onclose}>
+  <div class="part">
+    <label class="part-title" for="context-name">Name</label>
+    <input id="context-name" class="ui-input" bind:this={nameInput} value={name} oninput={(event) => { typedName = event.currentTarget.value; error = ''; }} aria-label="Context group name" maxlength={NAME_LIMIT} placeholder="Work email" autocomplete="off" aria-invalid={Boolean(error)} aria-describedby={error ? 'context-name-error' : undefined} onkeydown={(event) => { if (event.key === 'Enter') void create(); }} />
+    {#if error}<p id="context-name-error" class="save-error" role="alert">{error}</p>
+    {:else if name.length >= NAME_LIMIT}<p class="hint" role="status">{NAME_LIMIT} characters is the limit</p>{/if}
+  </div>
+
   <div class="part">
     <div class="part-title">Start from</div>
-    <div bind:this={templatesEl} class="templates" role="group" aria-label="Start from a template">
+    <div class="templates" role="group" aria-label="Start from a template">
       {#each CONTEXT_TEMPLATES as item (item.id)}
         <button type="button" class="template" class:is-selected={template?.id === item.id} aria-pressed={template?.id === item.id} onclick={() => useTemplate(item)}>
           <Icon name={item.icon} size={16} /><span class="template-name">{item.name}</span>
@@ -103,14 +118,13 @@
         </button>
       {/each}
     </div>
-    {#if template?.instructions}<p class="hint" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>Also adds the instruction "{template.instructions}" You can change all of this later.</p>
-    {:else}<p class="hint">{template ? 'You can change this later.' : 'Optional. Without one, the group writes like Everywhere until you change it.'}</p>{/if}
+    {#if template?.instructions}<p class="hint" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>With the instruction "{template.instructions}"</p>{/if}
   </div>
 
   <div class="part">
     <div class="part-title">Use it in</div>
     <TargetPicker folded={!template?.sites?.length} {picked} suggestedSites={template?.sites ?? []} suggestedLabel={template ? `Websites for ${template.name.toLowerCase()}` : ''}
-      onpick={(pick) => { picks = [...picks, pick]; }} />
+      onpick={(pick) => { picks = [...picks, pick]; }} onenter={() => void create()} />
     {#if picks.length > 0}
       <div class="chips">
         {#each picks as pick (pick.key)}
@@ -125,17 +139,9 @@
     {#each moving as item (item.label)}<p class="hint">{item.label} moves here from {item.owner}.</p>{/each}
   </div>
 
-  <div class="part name-part">
-    <label class="part-title" for="context-name">Name</label>
-    <span class="count ui-num">{name.length}/{NAME_LIMIT}</span>
-    <input id="context-name" class="ui-input" bind:this={nameInput} value={name} oninput={(event) => { typedName = event.currentTarget.value; }} aria-label="Context group name" maxlength={NAME_LIMIT} placeholder="e.g. Work email" autocomplete="off" onkeydown={(event) => { if (event.key === 'Enter') void create(); }} />
-  </div>
-  {#if error}<p class="save-error" role="alert">{error}</p>{/if}
-
   {#snippet footer()}
-    {#if !name.trim()}<p id="context-create-reason" class="reason">This group needs a name first.</p>{/if}
     <button type="button" class="btn-ghost" disabled={busy} onclick={onclose}>Cancel</button>
-    <button type="button" class="btn-primary" disabled={busy || !name.trim()} aria-describedby={name.trim() ? undefined : 'context-create-reason'} onclick={() => void create()}>{busy ? 'Creating…' : 'Create context group'}</button>
+    <button type="button" class="btn-primary" disabled={busy} onclick={() => void create()}>{busy ? 'Creating…' : 'Create context group'}</button>
   {/snippet}
 </Dialog>
 
@@ -149,12 +155,9 @@
   .template:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .template-name { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; }
   .template-desc { grid-column: 1 / -1; color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.4; }
+  #context-name { width: 100%; }
   .hint { margin: 6px 0 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; overflow-wrap: anywhere; text-wrap: pretty; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s-2); }
-  .name-part { display: grid; grid-template-columns: 1fr auto; }
-  .name-part input { grid-column: 1 / -1; }
-  .reason { flex: 1 1 180px; align-self: center; margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.4; text-align: left; text-wrap: pretty; }
-  .count { color: var(--ink-mute); font-size: var(--fs-caption); }
-  .save-error { margin: var(--s-3) 0 0; color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
-  @media (max-width: 560px) { .reason { flex-basis: 100%; } .templates { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .save-error { margin: 6px 0 0; color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
+  @media (max-width: 560px) { .templates { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

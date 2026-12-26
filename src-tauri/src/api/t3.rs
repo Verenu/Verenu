@@ -14,6 +14,9 @@ use tokio_tungstenite::{
 };
 
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
+/// `server.getConfig` repeats every provider's skills and commands for up to 16
+/// recent workspaces, which passes 4 MiB on a machine with a large skill set.
+const MAX_CONFIG: usize = 32 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
 pub const READ_SCOPE: &str = "orchestration:read";
 pub const SETTINGS_SCOPE: &str = "settings:write";
@@ -28,6 +31,9 @@ pub fn parse_pairing_link(input: &str) -> Result<PairingTarget, String> {
         return Err("The pairing link is too long.".into());
     }
     let mut url = Url::parse(input.trim()).map_err(|_| "Paste a complete T3 Code pairing link.")?;
+    if let Some(inner) = app_link_target(&url) {
+        url = Url::parse(&inner).map_err(|_| "Paste a complete T3 Code pairing link.")?;
+    }
     let params: Vec<_> = url
         .query_pairs()
         .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -79,8 +85,32 @@ pub fn parse_pairing_link(input: &str) -> Result<PairingTarget, String> {
     })
 }
 
+/// The pairing URL inside a `t3code://pair?pairingUrl=…` app link, which T3 prints
+/// next to the web link. Other release channels use `t3code-<channel>:`.
+fn app_link_target(url: &Url) -> Option<String> {
+    let channel = url.scheme().strip_prefix("t3code")?;
+    let known = channel.is_empty()
+        || channel
+            .strip_prefix('-')
+            .is_some_and(|name| !name.is_empty() && name.bytes().all(|c| c.is_ascii_lowercase()));
+    if !known || url.host_str() != Some("pair") || !matches!(url.path(), "" | "/") {
+        return None;
+    }
+    url.query_pairs()
+        .find(|(key, _)| key == "pairingUrl")
+        .map(|(_, value)| value.trim().to_string())
+}
+
+/// T3 advertises `http://100.x` pairing links for Tailscale and other VPNs.
+fn is_vpn_address(host: &str) -> bool {
+    host.parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|ip| ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64)
+}
+
 pub fn validate_base_url(url: &Url) -> Result<(), String> {
-    let local = url.host_str().is_some_and(super::custom::is_local_host);
+    let local = url
+        .host_str()
+        .is_some_and(|host| super::custom::is_local_host(host) || is_vpn_address(host));
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -92,7 +122,7 @@ pub fn validate_base_url(url: &Url) -> Result<(), String> {
     }
     if url.scheme() == "http" && !local {
         return Err(
-            "Public T3 addresses require HTTPS. Localhost and private LAN addresses can use HTTP."
+            "Public T3 addresses require HTTPS. Localhost, private LAN and Tailscale addresses can use HTTP."
                 .into(),
         );
     }
@@ -159,7 +189,7 @@ pub async fn descriptor(base: &Url) -> Result<Value, String> {
     if result
         .get("orchestrationProtocolVersion")
         .and_then(Value::as_u64)
-        .is_some_and(|version| version != 2)
+        != Some(2)
     {
         return Err(
             "This T3 protocol version is not supported. Update Verenu before pairing.".into(),
@@ -238,7 +268,7 @@ async fn open_socket(base: &Url, token: &str, failure: &str) -> Result<Socket, S
     let ticket = bounded_json(
         client()?
             .post(
-                base.join("api/auth/websocket-ticket")
+                base.join("api/auth/websocket-ticket/rpc")
                     .map_err(|_| "Invalid T3 address.")?,
             )
             .bearer_auth(token)
@@ -260,8 +290,8 @@ async fn open_socket(base: &Url, token: &str, failure: &str) -> Result<Socket, S
     url.query_pairs_mut()
         .append_pair("orchestrationProtocol", "2");
     let config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_RESPONSE))
-        .max_frame_size(Some(MAX_RESPONSE));
+        .max_message_size(Some(MAX_CONFIG))
+        .max_frame_size(Some(MAX_CONFIG));
     let (socket, _) = tokio_tungstenite::connect_async_with_config(url.as_str(), Some(config), false)
         .await
         .map_err(|_| failure.to_string())?;
@@ -303,6 +333,9 @@ async fn call(
                 .map_err(|_| "T3 connection interrupted.")?;
             continue;
         }
+        if response.get("_tag").and_then(Value::as_str) == Some("Defect") {
+            return Err(failure.to_string());
+        }
         if response.get("requestId").and_then(Value::as_str) != Some(id) {
             continue;
         }
@@ -320,11 +353,17 @@ pub async fn fetch_catalogs(
     refresh: bool,
 ) -> Result<Vec<Catalog>, String> {
     let _consent = crate::legal_consent::network_permit().await.map_err(|e| e.to_string())?;
-    tokio::time::timeout(TIMEOUT, async {
+    tokio::time::timeout(TIMEOUT * 2, async {
         let mut socket = open_socket(base, token, "Could not open the T3 skill connection. Check the T3 version and pairing address.").await?;
         let failure = "T3 could not read skill metadata. Check provider availability and pairing permissions.";
         if refresh {
-            call(&mut socket, "1", "server.refreshProviders", json!({}), failure).await?;
+            // T3 answers after it has probed every provider CLI. One slow or
+            // broken provider must not hide the catalogs T3 already holds.
+            let _ = tokio::time::timeout(
+                TIMEOUT,
+                call(&mut socket, "1", "server.refreshProviders", json!({"omitProviders": true}), failure),
+            )
+            .await;
         }
         let config = call(&mut socket, "2", "server.getConfig", json!({}), failure).await?;
         let _ = socket.close(None).await;
@@ -338,9 +377,9 @@ pub struct DictionarySync {
     pub skipped: usize,
 }
 
-fn shared_dictionary(config: &Value) -> Result<Vec<t3_dictionary::Entry>, String> {
-    let value = config
-        .pointer("/settings/speechProjectCustomWords")
+fn shared_dictionary(settings: &Value) -> Result<Vec<t3_dictionary::Entry>, String> {
+    let value = settings
+        .get("speechProjectCustomWords")
         .ok_or("This T3 version has no shared dictionary. Update T3 Code to share your dictionary.")?;
     serde_json::from_value(value.clone()).map_err(|_| "T3 returned an unsupported dictionary.".into())
 }
@@ -392,8 +431,8 @@ pub async fn sync_dictionary(
     let _consent = crate::legal_consent::network_permit().await.map_err(|e| e.to_string())?;
     tokio::time::timeout(TIMEOUT, async {
         let mut socket = open_socket(base, token, "Could not open the T3 connection. Check the T3 version and pairing address.").await?;
-        let config = call(&mut socket, "1", "server.getConfig", json!({}), "T3 could not read its settings. Reconnect with a fresh pairing link.").await?;
-        let existing = shared_dictionary(&config)?;
+        let settings = call(&mut socket, "1", "server.getSettings", json!({}), "T3 could not read its settings. Reconnect with a fresh pairing link.").await?;
+        let existing = shared_dictionary(&settings)?;
         let owned = recovered_dictionary_ownership(&existing, previously_synced, previous_entries, pending);
         let merged = t3_dictionary::merge(&existing, &owned, wanted);
         if merged.entries != existing {
@@ -423,6 +462,38 @@ pub async fn sync_dictionary(
     }).await.map_err(|_| "Sharing your dictionary with T3 timed out. It will retry.".to_string())?
 }
 
+/// Skills T3 hides from every agent on this environment. A project can turn one
+/// back on, and Verenu's list spans projects, so that skill stays available.
+fn disabled_skills(settings: Option<&Value>) -> HashSet<String> {
+    let Some(settings) = settings else {
+        return HashSet::new();
+    };
+    let mut disabled: HashSet<String> = settings
+        .get("disabledSkills")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_ascii_lowercase))
+        .collect();
+    let projects = settings
+        .get("projectSettingsOverrides")
+        .and_then(Value::as_object);
+    for project in projects.into_iter().flat_map(|projects| projects.values()) {
+        let switches = project.get("disabledSkills").and_then(Value::as_object);
+        for (name, off) in switches.into_iter().flatten() {
+            if off.as_bool() == Some(false) {
+                disabled.remove(&name.to_ascii_lowercase());
+            }
+        }
+    }
+    disabled
+}
+
+fn bounded_text(value: Option<&Value>, max: usize) -> Option<String> {
+    let text = value?.as_str()?;
+    Some(text[..text.floor_char_boundary(max)].to_string())
+}
+
 pub fn parse_catalogs(config: &Value, environment_id: &str) -> Result<Vec<Catalog>, String> {
     let providers = config
         .get("providers")
@@ -431,7 +502,9 @@ pub fn parse_catalogs(config: &Value, environment_id: &str) -> Result<Vec<Catalo
     if providers.len() > 64 {
         return Err("Too many T3 providers.".into());
     }
+    let disabled = disabled_skills(config.get("settings"));
     let mut catalogs = Vec::new();
+    let mut rejected = false;
     for provider in providers {
         if provider.get("enabled").and_then(Value::as_bool) != Some(true) {
             continue;
@@ -476,20 +549,20 @@ pub fn parse_catalogs(config: &Value, environment_id: &str) -> Result<Vec<Catalo
                 })
                 .filter_map(|skill| {
                     let name = skill.get("name")?.as_str()?.to_string();
-                    if !seen.insert(name.to_ascii_lowercase()) {
+                    let key = name.to_ascii_lowercase();
+                    if !t3_skills::valid_name(&name)
+                        || disabled.contains(&key)
+                        || !seen.insert(key)
+                    {
                         return None;
                     }
                     Some(Skill {
                         name,
-                        display_name: skill
-                            .get("displayName")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        description: skill
-                            .get("shortDescription")
-                            .or_else(|| skill.get("description"))
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
+                        display_name: bounded_text(skill.get("displayName"), 256),
+                        description: bounded_text(
+                            skill.get("shortDescription").or_else(|| skill.get("description")),
+                            2_000,
+                        ),
                     })
                 })
                 .collect();
@@ -513,11 +586,15 @@ pub fn parse_catalogs(config: &Value, environment_id: &str) -> Result<Vec<Catalo
                 revision,
                 skills,
             };
-            if !t3_skills::valid_catalog(&catalog) {
-                return Err("T3 returned invalid skill metadata.".into());
+            if t3_skills::valid_catalog(&catalog) {
+                catalogs.push(catalog);
+            } else {
+                rejected = true;
             }
-            catalogs.push(catalog);
         }
+    }
+    if catalogs.is_empty() && rejected {
+        return Err("T3 returned invalid skill metadata.".into());
     }
     Ok(catalogs)
 }

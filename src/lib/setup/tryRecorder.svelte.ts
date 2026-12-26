@@ -4,8 +4,10 @@ import { isAndroid, isMac } from '../platform';
 import { classifyIpcError, formatIpcError, type ErrorKind } from '../errors';
 import { hotkeyWatchCodes, matchesHotkey } from '../hotkey.svelte';
 
-/** Shorter than this is a tap, not a sentence. */
-const TAP_MS = 450;
+/** Shorter than this is a tap, not a sentence. Matches the shortest recording the pipeline accepts (MIN_RECORDING_MS). */
+const TAP_MS = 700;
+/** Longer than the double-tap window, so a double-tap is never called too quick. */
+const TAP_HINT_DELAY_MS = 500;
 /** Quieter than this for a whole recording means the microphone picked up nothing. */
 const SILENCE = 0.03;
 
@@ -41,6 +43,12 @@ export class TryRecorder {
   practiced = $state(0);
   silent = $state(false);
 
+  /** Names the running recording to the backend, so a late stop never ends a newer one. */
+  private recordingId = 0;
+  /** Setup moved to another screen. What a try from before still reports is not shown. */
+  private away = false;
+  private visits = 0;
+  private stale = false;
   private startedAt = 0;
   private peak = 0;
   private levels = 0;
@@ -49,6 +57,9 @@ export class TryRecorder {
   private stopWhenStarted = false;
   private destroyed = false;
   private slowTimer: ReturnType<typeof setTimeout> | undefined;
+  private tapTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The second half of a double-tap, or a hold cut short because the window lost focus. */
+  private excused = false;
   private stops: Array<() => void> = [];
 
   /**
@@ -59,12 +70,14 @@ export class TryRecorder {
     $effect(() => {
       const keydown = (event: KeyboardEvent) => this.keydown(event);
       const keyup = (event: KeyboardEvent) => this.keyup(event);
-      const blur = () => { this.held.clear(); void this.stop(); };
+      const blur = () => { this.held.clear(); this.excused ||= this.recording || this.starting; void this.stop(); };
       window.addEventListener('keydown', keydown, { capture: true });
       window.addEventListener('keyup', keyup, { capture: true });
       window.addEventListener('blur', blur);
       this.on<string>('verenu:transcribed', (text) => this.transcribed(text));
-      this.on<string>('verenu:error', (message) => { if (this.phase !== 'idle') this.fail(message); });
+      this.on<string>('verenu:error', (message) => { if (!this.ignores(true) && this.phase !== 'idle') this.fail(message); });
+      // The shortcut also reaches Verenu system-wide, where a tap records nothing.
+      this.on('verenu:tap-hint', () => { if (this.phase === 'idle') this.tooQuick = true; });
       // The pill reports the same states when the shortcut was caught outside this window.
       this.on<string>('pill-state', (state) => this.pillState(state));
       this.on<{ state?: string }>('pill-snapshot', (snapshot) => this.pillState(snapshot?.state ?? ''));
@@ -73,7 +86,8 @@ export class TryRecorder {
         this.destroyed = true;
         setupTest.active = false;
         clearTimeout(this.slowTimer);
-        if (this.recording || this.starting) void invoke(this.practicing ? 'discard_setup_try_recording' : 'stop_setup_try_recording').catch(() => {});
+        clearTimeout(this.tapTimer);
+        this.discard();
         for (const stop of this.stops) stop();
         window.removeEventListener('keydown', keydown, { capture: true });
         window.removeEventListener('keyup', keyup, { capture: true });
@@ -103,19 +117,66 @@ export class TryRecorder {
     if (phase === 'working') this.slowTimer = setTimeout(() => { this.slow = true; }, SLOW_MS);
   }
 
+  /** Setup shows the test, or has left it. Leaving throws away a try that is still running. */
+  visit(present: boolean) {
+    if (present === !this.away) return;
+    this.away = !present;
+    if (present) return;
+    this.visits++;
+    this.stale ||= this.phase === 'working';
+    this.discard();
+    this.reset();
+  }
+
+  /** One that is still starting is thrown away as soon as the backend has named it. */
+  private discard() {
+    // Without a number: the native shortcut started this one, and only the pill's state told us.
+    const native = this.phase === 'listening' && !this.recording && !this.starting;
+    if (this.recording || native) void invoke('discard_setup_try_recording', { recording: native ? null : this.recordingId }).catch(() => {});
+    this.recording = false;
+    this.practicing = false;
+  }
+
+  /** True for reports from a try that was left behind, up to the one that ends it. */
+  private ignores(ended: boolean): boolean {
+    const ignored = this.away || this.stale;
+    if (ended) this.stale = false;
+    return ignored;
+  }
+
   private pillState(state: string) {
+    if (this.ignores(state === 'idle')) return;
     if (state === 'recording' || state === 'handsfree') {
-      if (this.phase !== 'listening') { this.error = null; this.tooQuick = false; this.setPhase('listening'); }
+      if (this.phase !== 'listening') { this.error = null; this.forgetTap(); this.setPhase('listening'); }
     } else if ((state === 'processing' || state === 'loading_local_model') && this.phase !== 'working') {
       this.setPhase('working');
     } else if ((state === 'idle' || state === '') && this.phase === 'listening' && !this.recording && !this.starting) {
       // A tap too short to hold any speech ends without text or an error.
-      this.tooQuick = true;
+      this.tapped();
       this.setPhase('idle');
     }
   }
 
+  /** Says the hold was too quick, unless a second tap follows and makes it a double-tap. */
+  private tapped() {
+    clearTimeout(this.tapTimer);
+    this.tapTimer = undefined;
+    if (this.excused) return;
+    this.tapTimer = setTimeout(() => {
+      this.tapTimer = undefined;
+      if (this.phase === 'idle') this.tooQuick = true;
+    }, TAP_HINT_DELAY_MS);
+  }
+
+  private forgetTap() {
+    this.tooQuick = false;
+    this.excused = this.tapTimer !== undefined;
+    clearTimeout(this.tapTimer);
+    this.tapTimer = undefined;
+  }
+
   private transcribed(text: string) {
+    if (this.ignores(true)) return;
     this.error = null;
     if (!text?.trim()) {
       this.fail('Nothing was transcribed');
@@ -129,6 +190,11 @@ export class TryRecorder {
   private fail(error: unknown) {
     this.recording = false;
     this.practicing = false;
+    if (!isAndroid && classifyIpcError(error).kind === 'too-short') {
+      this.tapped();
+      this.setPhase('idle');
+      return;
+    }
     this.error = { kind: classifyIpcError(error).kind, message: formatIpcError(error, 'Could not complete this recording') };
     this.setPhase('failed');
   }
@@ -159,9 +225,9 @@ export class TryRecorder {
 
   async start() {
     const practicing = !this.ready();
-    if ((practicing && !this.practice()) || this.recording || this.starting || this.destroyed) return;
+    if ((practicing && !this.practice()) || this.recording || this.starting || this.destroyed || this.away) return;
     this.practicing = practicing;
-    this.tooQuick = false;
+    this.forgetTap();
     this.silent = false;
     this.startedAt = performance.now();
     this.peak = 0;
@@ -170,16 +236,16 @@ export class TryRecorder {
     this.stopWhenStarted = false;
     this.error = null;
     this.setPhase('listening');
+    const visit = this.visits;
+    const left = () => this.destroyed || visit !== this.visits;
     try {
-      await invoke('start_setup_try_recording');
-      if (this.destroyed) {
-        void invoke(practicing ? 'discard_setup_try_recording' : 'stop_setup_try_recording').catch(() => {});
-        return;
-      }
+      this.recordingId = await invoke<number>('start_setup_try_recording');
       this.recording = true;
+      this.stale = false;
+      if (left()) this.discard();
     } catch (err) {
       // The native shortcut got there first and is already recording.
-      if (!this.destroyed && classifyIpcError(err).kind !== 'already-recording') this.fail(err);
+      if (!left() && classifyIpcError(err).kind !== 'already-recording') this.fail(err);
     } finally {
       this.starting = false;
     }
@@ -194,26 +260,26 @@ export class TryRecorder {
     const quick = performance.now() - this.startedAt < TAP_MS;
     // A model that became ready during a rehearsal turns it into the real thing.
     if (this.practicing && (quick || !this.ready())) {
-      this.tooQuick = quick;
+      if (quick) this.tapped();
       this.silent = !quick && this.levels > 5 && this.peak < SILENCE;
       if (!quick && !this.silent) this.practiced++;
       this.practicing = false;
       this.setPhase('idle');
-      await invoke('discard_setup_try_recording').catch(() => {});
+      await invoke('discard_setup_try_recording', { recording: this.recordingId }).catch(() => {});
       return;
     }
     this.practicing = false;
     if (quick) {
-      this.tooQuick = true;
+      this.tapped();
       this.setPhase('idle');
-      await invoke('discard_setup_try_recording').catch(() => {});
+      await invoke('discard_setup_try_recording', { recording: this.recordingId }).catch(() => {});
       return;
     }
     this.setPhase('working');
     try {
-      await invoke('stop_setup_try_recording');
+      await invoke('stop_setup_try_recording', { recording: this.recordingId });
     } catch (err) {
-      this.fail(err);
+      if (!this.away) this.fail(err);
     }
   }
 
@@ -226,7 +292,7 @@ export class TryRecorder {
     this.held.clear();
     this.error = null;
     this.text = '';
-    this.tooQuick = false;
+    this.forgetTap();
     this.setPhase('idle');
   }
 }

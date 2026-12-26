@@ -4,7 +4,6 @@
   import { findActiveSavedTheme, CUSTOM_THEME_PRESETS, sameThemeColors } from '../../customTheme';
   import { setAppearanceMode } from '../../appearanceActions';
   import { guardThemeEditor, themeEditor } from '../../themeEditor.svelte';
-  import { directionFromOrder, SETTINGS_SECTION_ORDER } from '../../motion';
   import Segmented from '../Segmented.svelte';
 
   const modes: { value: AppearanceMode; label: string }[] = [
@@ -28,20 +27,12 @@
       error = (await setAppearanceMode(mode)) ? '' : 'Could not save that. Your previous look is back.';
     });
   }
-
-  function openAppearance() {
-    appStore.settingsAnimDir = directionFromOrder(appStore.settingsSection, 'appearance', SETTINGS_SECTION_ORDER);
-    appStore.settingsSection = 'appearance';
-  }
 </script>
 
 <div class="setting-row" data-setting-target="general-appearance">
   <div>
     <div class="label">Appearance</div>
-    <div class="desc">
-      {#if themeName}Using {themeName}.{:else}Themes, accent, and font are in{/if}
-      <button type="button" class="ui-link" onclick={openAppearance}>{themeName ? 'Change theme' : 'Appearance'}</button>{#if !themeName}.{/if}
-    </div>
+    {#if themeName}<div class="desc">Using {themeName}</div>{/if}
     {#if error}<p class="quick-error" role="alert">{error}</p>{/if}
   </div>
   <Segmented value={appStore.appearanceMode} options={modes} label="Appearance" optionClass="appearance-option" disabled={themeEditor.saving} onchange={choose} />

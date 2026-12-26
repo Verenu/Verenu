@@ -16,7 +16,7 @@ Verenu automatically installs its window rules in a separate managed block in yo
 
 Volume, playback, and brightness keys remain usable while holding the dictation shortcut. A competing shortcut using a letter still discards the modifier-only dictation prefix.
 
-Automatic spacing and capitalization use the focused field's AT-SPI accessibility text. Verenu requests accessibility at startup. Apps already launched with accessibility disabled may need a restart; fields that do not expose cursor text preserve the dictation without guessing spacing or sentence position.
+Automatic spacing and capitalization use the focused field's AT-SPI accessibility text. Verenu requests accessibility at startup. Apps already launched with accessibility disabled may need a restart; in fields that do not expose cursor text, such as most terminals, Verenu goes by what it inserted last in that window and by whether the keyboard or mouse was used since.
 
 ## Windows
 

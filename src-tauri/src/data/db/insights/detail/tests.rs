@@ -129,7 +129,7 @@ fn places_merge_spellings_and_prefer_the_site_over_the_browser() {
     assert_eq!(seen[0], ("site", "github.com".into(), 7, 1));
     assert_eq!((seen[1].0, seen[1].2, seen[1].3), ("app", 6, 2));
     assert_eq!(seen[2], ("app", "firefox".into(), 3, 1));
-    assert_eq!((places.count, places.dictations), (3, 4));
+    assert_eq!((places.count, places.dictations, places.unknown), (3, 4, 1));
 }
 
 #[test]
@@ -245,13 +245,13 @@ fn records_survive_pruning_and_ignore_tiny_fast_dictations() {
 }
 
 #[test]
-fn fillers_count_drawn_out_sounds_pairs_and_only_what_cleanup_removed() {
+fn fillers_count_drawn_out_sounds_and_only_what_cleanup_removed() {
     let db = test_db();
     say(
         &db,
         Said {
-            raw: "Um, ummm I mean you know it is, uhh, like actually like that",
-            clean: "It is actually like that",
+            raw: "Um, ummm I mean you know it is, uhh, like actually like that um",
+            clean: "It is actually like that um",
             ..Default::default()
         },
     );
@@ -260,7 +260,7 @@ fn fillers_count_drawn_out_sounds_pairs_and_only_what_cleanup_removed() {
         &db,
         Said {
             raw: "fine",
-            clean: "like fine",
+            clean: "um fine",
             ..Default::default()
         },
     );
@@ -272,13 +272,12 @@ fn fillers_count_drawn_out_sounds_pairs_and_only_what_cleanup_removed() {
             .find(|f| f.word == word)
             .map(|f| (f.said, f.removed))
     };
-    assert_eq!(find("um"), Some((2, 2)));
+    assert_eq!(find("um"), Some((3, 2)), "one was kept");
     assert_eq!(find("uh"), Some((1, 1)));
-    assert_eq!(find("i mean"), Some((1, 1)));
-    assert_eq!(find("you know"), Some((1, 1)));
-    assert_eq!(find("like"), Some((2, 1)));
-    assert_eq!(find("actually"), None, "kept words are not listed");
-    assert_eq!((fillers.said, fillers.removed), (8, 6));
+    for words in ["like", "you know", "i mean"] {
+        assert_eq!(find(words), None, "{words} can carry meaning");
+    }
+    assert_eq!((fillers.said, fillers.removed), (4, 3));
 }
 
 #[test]
@@ -304,7 +303,7 @@ fn suggestions_skip_known_terms_and_one_off_corrections() {
     let work = insert_context_returning(&db, "Work", None, None, None, None, false)
         .unwrap()
         .id;
-    let mut correct = |context, wrong: &str, right: &str, times| {
+    let correct = |context, wrong: &str, right: &str, times| {
         for _ in 0..times {
             upsert_auto_learn_candidate_for_context(&db, context, wrong, right, 0.5).unwrap();
         }
@@ -418,8 +417,9 @@ fn speed_uses_logged_waits_and_survives_bad_logs() {
     assert_eq!(
         models,
         [
-            ("transcription", "whisper", 5, 300),
-            ("cleanup", "qwen", 5, 50)
+            // The two dictations with a failed attempt do not count for the model that answered.
+            ("transcription", "whisper", 4, 300),
+            ("cleanup", "qwen", 4, 50)
         ]
     );
 }
