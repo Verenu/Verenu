@@ -13,23 +13,28 @@
 </script>
 
 <script lang="ts">
+  import { cubicOut } from 'svelte/easing';
+  import { slide } from 'svelte/transition';
   import { appLabel, contextsStore } from '../../contextsStore.svelte';
   import { isLikelyValidDomain, normalizeDomainInput } from '../../contextTargets';
   import { matchesAppSearch, rankAppMatches } from '../../components/appMappings/helpers';
   import { normalizeExe } from '../../appMappings';
+  import { MOTION_MS, motionMs } from '../../motion';
   import { isAndroid } from '../../platform';
   import AppIcon from '../../components/AppIcon.svelte';
   import Icon from '../../components/Icon.svelte';
   import SiteIcon from '../../components/SiteIcon.svelte';
   import SubAppIcon from '../../components/SubAppIcon.svelte';
 
-  let { picked, onpick, withSubApps = true, suggestedSites = [], suggestedLabel = '', input = $bindable(null) }: {
+  let { picked, onpick, withSubApps = true, suggestedSites = [], suggestedLabel = '', folded = false, input = $bindable(null) }: {
     /** Keys already in this group. */
     picked: Set<string>;
     onpick: (pick: TargetPick) => void;
     withSubApps?: boolean;
     suggestedSites?: string[];
     suggestedLabel?: string;
+    /** Show only the search field until someone goes to it. */
+    folded?: boolean;
     input?: HTMLInputElement | null;
   } = $props();
 
@@ -38,6 +43,9 @@
   let query = $state('');
   let active = $state(0);
   let list = $state<HTMLDivElement | null>(null);
+  // It stays open after that, so leaving the field never moves what someone is about to click.
+  let visited = $state(false);
+  const open = $derived(!folded || visited || Boolean(query));
 
   type Option = { pick: TargetPick; detail: string; owner: string | null; picked: boolean };
   type Section = { title: string; options: Option[] };
@@ -119,17 +127,18 @@
       type="text"
       role="combobox"
       aria-label="Search apps or type a website"
-      aria-expanded="true"
-      aria-controls="{id}-list"
-      aria-activedescendant={options.length ? `${id}-${active}` : undefined}
+      aria-expanded={open}
+      aria-controls={open ? `${id}-list` : undefined}
+      aria-activedescendant={open && options.length ? `${id}-${active}` : undefined}
       placeholder="Search apps, or type a website like mail.google.com"
       autocomplete="off"
       autocapitalize="off"
       spellcheck="false"
+      onfocus={() => { visited = true; }}
       {onkeydown}
     />
   </div>
-  <div bind:this={list} id="{id}-list" class="picker-list scrollbar-standard" role="listbox" aria-label="Apps and websites" tabindex="-1">
+  {#if open}<div bind:this={list} id="{id}-list" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }} class="picker-list scrollbar-standard" role="listbox" aria-label="Apps and websites" tabindex="-1">
     {#each sections as section, s (section.title)}
       {@const start = sections.slice(0, s).reduce((sum, item) => sum + item.options.length, 0)}
       <div role="group" aria-label={section.title || 'Apps'}>
@@ -160,7 +169,7 @@
     {:else if hiddenApps > 0}
       <p class="picker-more">Search to find {hiddenApps} more {hiddenApps === 1 ? 'app' : 'apps'}.</p>
     {/if}
-  </div>
+  </div>{/if}
 </div>
 
 <style>

@@ -22,7 +22,7 @@
   let template = $state<ContextTemplate | null>(null);
   let picks = $state<TargetPick[]>([]);
   let typedName = $state<string | null>(null);
-  let input = $state<HTMLInputElement | null>(null);
+  let templatesEl = $state<HTMLDivElement | null>(null);
   let nameInput = $state<HTMLInputElement | null>(null);
   let error = $state('');
   let busy = $state(false);
@@ -92,10 +92,10 @@
   }
 </script>
 
-<Dialog title="New context group" description="Verenu writes differently in the apps and websites you pick." width={560} {busy} class="modal-card context-modal" initialFocus={() => input} {onclose}>
+<Dialog title="New context group" description="Verenu writes differently in the apps and websites you pick." width={560} {busy} class="modal-card context-modal" initialFocus={() => templatesEl?.querySelector('button') ?? null} {onclose}>
   <div class="part">
     <div class="part-title">Start from</div>
-    <div class="templates" role="group" aria-label="Start from a template">
+    <div bind:this={templatesEl} class="templates" role="group" aria-label="Start from a template">
       {#each CONTEXT_TEMPLATES as item (item.id)}
         <button type="button" class="template" class:is-selected={template?.id === item.id} aria-pressed={template?.id === item.id} onclick={() => useTemplate(item)}>
           <Icon name={item.icon} size={16} /><span class="template-name">{item.name}</span>
@@ -109,7 +109,7 @@
 
   <div class="part">
     <div class="part-title">Use it in</div>
-    <TargetPicker bind:input {picked} suggestedSites={template?.sites ?? []} suggestedLabel={template ? `Websites for ${template.name.toLowerCase()}` : ''}
+    <TargetPicker folded={!template?.sites?.length} {picked} suggestedSites={template?.sites ?? []} suggestedLabel={template ? `Websites for ${template.name.toLowerCase()}` : ''}
       onpick={(pick) => { picks = [...picks, pick]; }} />
     {#if picks.length > 0}
       <div class="chips">
@@ -133,8 +133,9 @@
   {#if error}<p class="save-error" role="alert">{error}</p>{/if}
 
   {#snippet footer()}
+    {#if !name.trim()}<p id="context-create-reason" class="reason">This group needs a name first.</p>{/if}
     <button type="button" class="btn-ghost" disabled={busy} onclick={onclose}>Cancel</button>
-    <button type="button" class="btn-primary" disabled={busy || !name.trim()} onclick={() => void create()}>{busy ? 'Creating…' : 'Create context group'}</button>
+    <button type="button" class="btn-primary" disabled={busy || !name.trim()} aria-describedby={name.trim() ? undefined : 'context-create-reason'} onclick={() => void create()}>{busy ? 'Creating…' : 'Create context group'}</button>
   {/snippet}
 </Dialog>
 
@@ -152,7 +153,8 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s-2); }
   .name-part { display: grid; grid-template-columns: 1fr auto; }
   .name-part input { grid-column: 1 / -1; }
+  .reason { flex: 1 1 180px; align-self: center; margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.4; text-align: left; text-wrap: pretty; }
   .count { color: var(--ink-mute); font-size: var(--fs-caption); }
   .save-error { margin: var(--s-3) 0 0; color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
-  @media (max-width: 560px) { .templates { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 560px) { .reason { flex-basis: 100%; } .templates { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

@@ -1,12 +1,20 @@
 <script lang="ts">
+  import Group from '../Group.svelte';
+  import Row from '../Row.svelte';
+  import Toggle from '../Toggle.svelte';
   import { formatBytes, formatDuration, formatRate, runtimeModelLabel, type DiagnosticsSnapshot, type FrontendIpcMetric } from '../../diagnostics';
   import { operationRows } from '../../diagnosticsInsights';
   import TrendChart from './TrendChart.svelte';
 
-  interface Props { snapshot: DiagnosticsSnapshot; frontend: FrontendIpcMetric[] }
-  let { snapshot, frontend }: Props = $props();
+  let { snapshot, frontend, keepMeasuring, onkeep }: {
+    snapshot: DiagnosticsSnapshot;
+    frontend: FrontendIpcMetric[];
+    /** Measuring normally stops when this page closes. */
+    keepMeasuring: boolean;
+    onkeep: (on: boolean) => void;
+  } = $props();
 
-  let showAllOps = $state(false);
+  let allOperations = $state(false);
 
   const resource = $derived(snapshot.current_resource ?? null);
   const samples = $derived(snapshot.resource_samples.slice(-60));
@@ -14,109 +22,125 @@
   const cpu = $derived(samples.filter((s) => s.snapshot.cpu_percent != null).map((s) => ({ at: s.observed_at_ms, value: s.snapshot.cpu_percent as number })));
   const children = $derived([...(resource?.child_processes ?? [])].sort((a, b) => (b.resident_bytes ?? 0) - (a.resident_bytes ?? 0)));
   const maxChild = $derived(Math.max(1, ...children.map((c) => c.resident_bytes ?? 0)));
-  const ops = $derived(operationRows(snapshot, frontend));
-  const maxOp = $derived(Math.max(1, ...ops.map((o) => o.total_duration_ms)));
-  const shownOps = $derived(showAllOps ? ops.slice(0, 60) : ops.slice(0, 10));
+  const operations = $derived(operationRows(snapshot, frontend));
+  const shown = $derived(allOperations ? operations.slice(0, 60) : operations.slice(0, 8));
 
-  const engine = $derived(
+  const facts = $derived(
     [
-      ['Local STT', runtimeModelLabel(snapshot.runtime.local_stt)],
+      ['Local transcription', runtimeModelLabel(snapshot.runtime.local_stt)],
       ['Local cleanup', runtimeModelLabel(snapshot.runtime.local_llm)],
-      ['Compositor', snapshot.runtime.window_chrome?.compositor],
       ['Cleanup cache', snapshot.runtime.cleanup_cache?.entry_count != null ? `${snapshot.runtime.cleanup_cache.entry_count} entries` : null],
-      ['Sync peers', snapshot.runtime.sync?.peer_count != null ? String(snapshot.runtime.sync.peer_count) : null],
+      ['Paired devices', snapshot.runtime.sync?.peer_count != null ? String(snapshot.runtime.sync.peer_count) : null],
+      ['Window manager', snapshot.runtime.window_chrome?.compositor],
+      ['Threads', resource?.thread_count != null ? String(resource.thread_count) : null],
+      ['Disk', resource?.read_bytes_per_sec != null ? `${formatRate(resource.read_bytes_per_sec, ' B/s')} read, ${formatRate(resource.write_bytes_per_sec, ' B/s')} written` : null],
     ].filter((row): row is [string, string] => Boolean(row[1])),
   );
 </script>
 
-<div class="resources" data-setting-target="developer-resources">
-  <section class="charts">
-    <div>
-      <header class="dx-label"><span>Memory</span><b>{resource?.peak_resident_bytes == null ? '' : `peak ${formatBytes(resource.peak_resident_bytes)}`}</b></header>
-      <p class="big">{resource?.resident_bytes == null ? '—' : formatBytes(resource.resident_bytes)}</p>
-      <TrendChart points={memory} format={formatBytes} label="Resident memory over time" height={84} baseline="min" />
-    </div>
-    <div>
-      <header class="dx-label"><span>CPU</span><b>{resource?.thread_count ?? '—'} threads</b></header>
-      <p class="big">{resource?.cpu_percent == null ? '—' : `${resource.cpu_percent.toFixed(1)}%`}</p>
-      <TrendChart points={cpu} format={(v) => `${v.toFixed(1)}%`} label="CPU over time" height={84} />
-    </div>
-  </section>
+<div data-setting-target="developer-resources">
+  <div class="ui-card charts">
+    <section>
+      <h3>Memory</h3>
+      <p><strong>{resource?.resident_bytes == null ? 'Measuring' : formatBytes(resource.resident_bytes)}</strong>{#if resource?.peak_resident_bytes != null}<span>highest {formatBytes(resource.peak_resident_bytes)}</span>{/if}</p>
+      <TrendChart points={memory} format={formatBytes} label="Memory over time" height={76} baseline="min" />
+    </section>
+    <section>
+      <h3>Processor</h3>
+      <p><strong>{resource?.cpu_percent == null ? 'Measuring' : `${resource.cpu_percent.toFixed(1)}%`}</strong></p>
+      <TrendChart points={cpu} format={(v) => `${v.toFixed(1)}%`} label="Processor use over time" height={76} />
+    </section>
+  </div>
 
-  <section>
-    <header class="dx-label"><span>Processes</span><b>read {formatRate(resource?.read_bytes_per_sec, '/s')} · write {formatRate(resource?.write_bytes_per_sec, '/s')}</b></header>
-    {#each children as child, i (`${child.label}-${child.pid ?? i}`)}
-      <div class="proc">
-        <span class="name">{child.label}</span>
-        <span class="track"><i style:transform="scaleX({(child.resident_bytes ?? 0) / maxChild})" style:--i={i}></i></span>
-        <b>{formatBytes(child.resident_bytes)}</b>
-        <small>{child.cpu_percent == null ? '' : `${child.cpu_percent.toFixed(1)}%`}</small>
-      </div>
-    {:else}
-      <p class="dx-empty">Single process. No children running.</p>
-    {/each}
-  </section>
+  <Group>
+    <Row label="Keep measuring when this page is closed" description="Lets you use Verenu normally, then come back and see what it cost.">
+      <Toggle checked={keepMeasuring} onchange={onkeep} label="Keep measuring when this page is closed" />
+    </Row>
+  </Group>
 
-  <section>
-    <header class="dx-label"><span>Heaviest operations</span><b>total time</b></header>
-    {#if ops.length}
-      <div class="ops-head"><span></span><span></span><span>calls</span><span>avg</span><span>p95</span><span>fail</span></div>
-      {#each shownOps as op, i (op.operation)}
-        <div class="op">
-          <code>{op.operation}</code>
-          <span class="track"><i style:transform="scaleX({op.total_duration_ms / maxOp})" style:--i={i}></i></span>
-          <span>{op.calls}</span>
-          <span>{formatDuration(op.average_duration_ms)}</span>
-          <span>{formatDuration(op.p95_duration_ms)}</span>
-          <span class:bad={op.failure_count > 0}>{op.failure_count || ''}</span>
+  {#if children.length}
+    <Group title="Helper processes">
+      {#each children as child, i (`${child.label}-${child.pid ?? i}`)}
+        <div class="process">
+          <span class="name">{child.label}</span>
+          <span class="track" aria-hidden="true"><i style:transform="scaleX({(child.resident_bytes ?? 0) / maxChild})"></i></span>
+          <span class="number strong">{formatBytes(child.resident_bytes)}</span>
+          <span class="number">{child.cpu_percent == null ? '' : `${child.cpu_percent.toFixed(1)}%`}</span>
         </div>
       {/each}
-      {#if ops.length > 10}<button class="link" onclick={() => (showAllOps = !showAllOps)}>{showAllOps ? 'Show fewer' : `Show all ${ops.length}`}</button>{/if}
-    {:else}
-      <p class="dx-empty">No operations recorded yet.</p>
-    {/if}
-  </section>
+    </Group>
+  {/if}
 
-  {#if engine.length}
-    <section class="engine">
-      {#each engine as [label, value] (label)}
-        <div><span>{label}</span><b>{value}</b></div>
-      {/each}
-    </section>
+  {#if operations.length}
+    <Group title="Where Verenu spends time" description="Work since Verenu started, longest total first.">
+      <div class="scroll">
+        <table>
+          <thead><tr><th scope="col">Operation</th><th scope="col">Total</th><th scope="col">Runs</th><th scope="col">Usual</th><th scope="col">Slowest 5%</th><th scope="col">Failed</th></tr></thead>
+          <tbody>
+            {#each shown as op (op.operation)}
+              <tr>
+                <th scope="row">{op.operation}</th>
+                <td class="strong">{formatDuration(op.total_duration_ms)}</td>
+                <td>{op.calls}</td>
+                <td>{op.average_duration_ms == null ? '' : formatDuration(op.average_duration_ms)}</td>
+                <td>{op.p95_duration_ms == null ? '' : formatDuration(op.p95_duration_ms)}</td>
+                <td class:bad={op.failure_count > 0}>{op.failure_count}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+      {#if operations.length > 8}<div class="more"><button type="button" class="btn-quiet btn-compact" onclick={() => (allOperations = !allOperations)}>{allOperations ? 'Show fewer' : `Show all ${operations.length}`}</button></div>{/if}
+    </Group>
+  {/if}
+
+  {#if facts.length}
+    <Group title="Current state">
+      <dl>{#each facts as [label, value] (label)}<div><dt>{label}</dt><dd>{value}</dd></div>{/each}</dl>
+    </Group>
   {/if}
 </div>
 
 <style>
-  .resources { display:flex; flex-direction:column; gap:30px; }
-  .charts { display:grid; grid-template-columns:1fr 1fr; gap:28px; }
-  .big { margin:0 0 8px; font:600 24px var(--sans); letter-spacing:-0.02em; color:var(--ink); font-variant-numeric:tabular-nums; }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: var(--s-6); overflow: hidden; }
+  .charts section { min-width: 0; padding: var(--s-4); }
+  .charts section + section { border-left: 1px solid var(--line-soft); }
+  h3 { color: var(--ink-mute); font-size: var(--fs-small); font-weight: 500; margin: 0; }
+  .charts p { align-items: baseline; color: var(--ink-mute); display: flex; font-size: var(--fs-small); font-variant-numeric: tabular-nums; gap: 10px; margin: 2px 0 10px; }
+  .charts strong { color: var(--ink); font-size: var(--fs-heading); font-weight: 600; letter-spacing: -0.01em; }
 
-  .proc { display:grid; grid-template-columns:minmax(90px,170px) minmax(0,1fr) 78px 52px; gap:14px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line-soft); }
-  .name, code { font-size:12.5px; color:var(--ink-soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  code { font:11.5px var(--mono); }
-  .track { height:6px; border-radius:3px; background:var(--line-soft); overflow:hidden; }
-  .track i { display:block; height:100%; border-radius:3px; background:var(--ink-mute); transform-origin:left; animation:dx-grow 560ms var(--ui-ease-out, ease) both; animation-delay:calc(var(--i) * 40ms); }
-  .proc b { font:500 11.5px var(--mono); color:var(--ink); text-align:right; }
-  .proc small { font:10.5px var(--mono); color:var(--ink-mute); text-align:right; }
+  .process { align-items: center; display: grid; gap: 14px; grid-template-columns: minmax(0, 200px) minmax(0, 1fr) 76px 52px; min-height: 40px; padding: 6px var(--s-4); }
+  .process + .process { border-top: 1px solid var(--line-soft); }
+  .name { color: var(--ink-strong); font-size: 13px; overflow-wrap: anywhere; }
+  .track { background: var(--line-soft); border-radius: 3px; height: 6px; overflow: hidden; }
+  .track i { background: var(--ink-faint); display: block; height: 100%; transform-origin: left; }
+  .number { color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; text-align: right; }
 
-  .ops-head, .op { display:grid; grid-template-columns:minmax(150px,1.5fr) minmax(60px,1fr) 52px 66px 66px 40px; gap:12px; align-items:center; }
-  .ops-head { padding:0 0 6px; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--ink-faint); }
-  .ops-head span, .op > span:not(.track) { text-align:right; }
-  .op { padding:7px 0; border-bottom:1px solid var(--line-soft); font:11.5px var(--mono); color:var(--ink-soft); font-variant-numeric:tabular-nums; }
-  .bad { color:var(--danger); }
-  .link { margin-top:10px; background:none; border:0; padding:2px 0; font:12px var(--sans); color:var(--ink-mute); cursor:pointer; }
-  .link:hover { color:var(--ink); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; font-size: var(--fs-small); font-variant-numeric: tabular-nums; width: 100%; }
+  thead th { color: var(--ink-mute); font-size: var(--fs-caption); font-weight: 400; padding-bottom: 6px; padding-top: 11px; text-align: right; white-space: nowrap; }
+  th, td { padding: 7px 8px; }
+  tr > :first-child { padding-left: var(--s-4); text-align: left; }
+  tr > :last-child { padding-right: var(--s-4); }
+  tbody tr { border-top: 1px solid var(--line-soft); }
+  tbody th { color: var(--ink-strong); font-family: var(--mono); font-size: var(--fs-caption); font-weight: 400; min-width: 150px; overflow-wrap: anywhere; }
+  td { color: var(--ink-mute); text-align: right; white-space: nowrap; }
+  .strong { color: var(--ink-strong); font-weight: 500; }
+  td.bad { color: var(--danger); font-weight: 600; }
+  .more { border-top: 1px solid var(--line-soft); padding: 8px calc(var(--s-4) - 8px); }
 
-  .engine { display:flex; flex-wrap:wrap; gap:8px 30px; padding-top:18px; border-top:1px solid var(--line); }
-  .engine div { display:flex; flex-direction:column; gap:2px; }
-  .engine span { font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--ink-mute); }
-  .engine b { font:500 12px var(--mono); color:var(--ink); }
+  dl { margin: 0; padding: 6px 0; }
+  dl div { display: flex; font-size: 13px; gap: 16px; justify-content: space-between; padding: 6px var(--s-4); }
+  dt { color: var(--ink-mute); }
+  dd { color: var(--ink-strong); margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: right; }
 
-  @keyframes dx-grow { from { transform:scaleX(0); } }
-  @media (max-width: 760px) {
-    .charts { grid-template-columns:1fr; }
-    .ops-head, .op { grid-template-columns:minmax(0,1fr) 44px 60px 60px; }
-    .ops-head span:nth-child(2), .op .track, .ops-head span:nth-child(6), .op > span:last-child { display:none; }
+  @container settings-panel (max-width: 440px) {
+    .charts { grid-template-columns: 1fr; }
+    .charts section + section { border-left: 0; border-top: 1px solid var(--line-soft); }
+    .process { grid-template-columns: minmax(0, 1fr) 76px 48px; }
+    .process .track { display: none; }
+    /* Total, runs and failures say enough here. The rest needs a wider window. */
+    tr > :nth-child(4), tr > :nth-child(5) { display: none; }
+    tbody th { min-width: 0; }
   }
-  @media (prefers-reduced-motion: reduce) { .track i { animation:none; } }
 </style>

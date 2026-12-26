@@ -71,6 +71,16 @@
     onDelete = () => {},
   }: Props = $props();
 
+  let hadSelection = false;
+  const hasSelection = () => !(window.getSelection()?.isCollapsed ?? true);
+
+  /** Clicking a row copies it, unless the click selected text or only cleared a selection. */
+  function copyFromRow(entry: Entry, event: MouseEvent) {
+    if (hadSelection || hasSelection() || !window.matchMedia('(hover: hover)').matches) return;
+    if (event.target instanceof Element && event.target.closest('button, a')) return;
+    onCopy(entry);
+  }
+
   const filtersActive = $derived(search.trim().length > 0 || appFilter !== null);
   const items = $derived(historyItems(recents));
 
@@ -345,7 +355,16 @@
         {:else}
           {@const entry = item.entry}
           {@const open = openRows.has(entry.id)}
-          <div class="day-row" class:menu-open={menu?.entry.id === entry.id} data-item use:measured={item}>
+          <!-- A shortcut for the mouse. The keyboard has the Copy button in the same row. -->
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <div
+            class="day-row"
+            class:menu-open={menu?.entry.id === entry.id}
+            data-item
+            use:measured={item}
+            onpointerdown={() => { hadSelection = hasSelection(); }}
+            onclick={(event) => copyFromRow(entry, event)}
+          >
             <div class="day-app" title={details(entry)}>
               {#if entry.website_domain}
                 <SiteIcon domain={entry.website_domain} size={18} />
@@ -362,8 +381,8 @@
                 <button type="button" class="day-more" aria-expanded={open} onclick={(event) => void toggleOpen(entry.id, event.currentTarget)}>{open ? 'Show less' : 'Show all'}</button>
               {/if}
             </div>
-            <div class="day-end">
-              <time class="day-time ui-num" datetime={entry.created_at}>{fmtTime(entry.created_at)}</time>
+            <div class="day-end" class:copied={copiedId === entry.id}>
+              <time class="day-time ui-num" datetime={entry.created_at}>{copiedId === entry.id ? 'Copied' : fmtTime(entry.created_at)}</time>
               <div class="day-actions">
                 <button type="button" class="icon-btn" class:copied={copiedId === entry.id} aria-label={copiedId === entry.id ? 'Copied' : 'Copy'} title="Copy" onclick={() => onCopy(entry)}>
                   <Icon name={copiedId === entry.id ? 'check' : 'copy'} size={15} stroke={copiedId === entry.id ? 2.25 : 1.75} />
@@ -489,13 +508,18 @@
   .day-actions { position: absolute; top: -4px; right: -6px; display: flex; gap: 2px; opacity: 0; }
   .day-row:hover .day-actions,
   .day-row:has(:focus-visible) .day-actions,
-  .menu-open .day-actions,
-  .day-actions:has(.copied) { opacity: 1; }
+  .menu-open .day-actions { opacity: 1; }
   .day-row:hover .day-time,
   .day-row:has(:focus-visible) .day-time,
-  .menu-open .day-time,
-  .day-end:has(.copied) .day-time { opacity: 0; }
+  .menu-open .day-time { opacity: 0; }
+  /* For a moment "Copied" takes the place of both. */
+  .day-row .day-end.copied .day-time { color: var(--success); font-weight: 500; opacity: 1; }
+  .day-row .day-end.copied .day-actions { opacity: 0; }
   .day-actions .copied { color: var(--success); }
+
+  @media (hover: hover) {
+    .day-row { cursor: pointer; }
+  }
 
   .load-older { display: flex; justify-content: center; padding-top: 20px; }
 
@@ -522,6 +546,10 @@
     .day-actions .icon-btn { width: 40px; height: 40px; }
     .day-row:hover::before { content: none; }
     .day-row:hover .day-time,
-    .day-end:has(.copied) .day-time { opacity: 1; }
+    .day-row .day-end.copied .day-actions { opacity: 1; }
+  }
+  @media (hover: none) and (min-width: 901px) {
+    .day-row { grid-template-columns: 132px minmax(0, 1fr) max-content; }
+    .day-end { min-width: 146px; justify-content: flex-end; }
   }
 </style>

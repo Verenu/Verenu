@@ -31,17 +31,20 @@
     box-sizing: border-box;
     height: var(--native-titlebar-height, 36px);
     padding: 0 6px;
-    background: var(--paper);
-    border-bottom-left-radius: var(--r-md);
   }
-  .window-controls::before,
-  .window-controls::after {
+  /* Solid behind the buttons, fading out inside its own box so it never cuts into the page below. */
+  .window-controls::before {
     content: '';
     position: absolute;
+    z-index: -1;
+    inset: 0 0 0 -20px;
+    background: var(--paper);
+    -webkit-mask: linear-gradient(to right, transparent, #000 20px), linear-gradient(to top, transparent, #000 6px);
+    -webkit-mask-composite: source-in;
+    mask: linear-gradient(to right, transparent, #000 20px), linear-gradient(to top, transparent, #000 6px);
+    mask-composite: intersect;
     pointer-events: none;
   }
-  .window-controls::before { top: 0; bottom: 0; right: 100%; width: 20px; background: linear-gradient(to left, var(--paper), transparent); }
-  .window-controls::after { top: 100%; left: -20px; right: 0; height: 10px; background: linear-gradient(to bottom, var(--paper), transparent); }
   button {
     display: grid;
     place-items: center;

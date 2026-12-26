@@ -135,6 +135,36 @@
     closeContextMenu();
   }
 
+  /** The list is one Tab stop: the open group, or wherever the arrow keys last were. */
+  let lastFocusedId = $state<number | null>(null);
+  const tabStopId = $derived.by(() => {
+    const openId = appStore.currentPage === 'contexts' ? contextsStore.selectedId : null;
+    const has = (id: number | null) => visibleRows.some((context) => context.id === id);
+    return has(lastFocusedId) ? lastFocusedId : has(openId) ? openId : visibleRows[0]?.id;
+  });
+
+  function handleRowKeydown(id: number, event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    const row = event.currentTarget;
+    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+      event.preventDefault();
+      const rect = row.getBoundingClientRect();
+      openContextMenu(id, row, rect.bottom, rect.left + 24, false, true);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const rows = [...(row.closest('.ctx-list')?.querySelectorAll<HTMLElement>('.ctx-row') ?? [])];
+    const at = rows.indexOf(row);
+    const next =
+      event.key === 'ArrowDown' ? Math.min(at + 1, rows.length - 1)
+      : event.key === 'ArrowUp' ? Math.max(at - 1, 0)
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? rows.length - 1
+      : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    rows[next].focus();
+  }
+
   let contextMenu = $state<{ id: number; top: number; left: number; alignRight: boolean } | null>(null);
   let contextMenuEl = $state<HTMLElement | null>(null);
   let menuTrigger: HTMLElement | null = null;
@@ -399,7 +429,8 @@
         <p class="ctx-error" role="alert">{contextError}</p>
       {/if}
 
-      <div class="ctx-list">
+      <span class="sr-only" id="ctx-keys">Arrow keys move between groups. Shift+F10 opens more actions.</span>
+      <div class="ctx-list" role="group" aria-label="Context groups">
         {#each visibleRows as context (context.id)}
           {@const active = appStore.currentPage === 'contexts' && contextsStore.selectedId === context.id}
           <div
@@ -418,7 +449,10 @@
               title={rowTitle(context)}
               data-debug-id={`context.${context.id}`}
               onpointerenter={() => preloadPage('contexts')}
-              onfocus={() => preloadPage('contexts')}
+              tabindex={context.id === tabStopId ? 0 : -1}
+              aria-describedby="ctx-keys"
+              onfocus={() => { lastFocusedId = context.id; preloadPage('contexts'); }}
+              onkeydown={(event) => handleRowKeydown(context.id, event)}
               onclick={() => openContext(context.id)}
             >
               <span class="ctx-icon" class:ctx-icon-plain={!context.icon && !context.is_everywhere} style:color={context.color || null} aria-hidden="true">
@@ -431,6 +465,8 @@
             <button
               type="button"
               class="icon-btn ctx-kebab"
+              tabindex="-1"
+              title="More actions (Shift+F10)"
               aria-label={`More actions for ${context.name}`}
               aria-haspopup="menu"
               aria-expanded={contextMenu?.id === context.id}
@@ -510,6 +546,7 @@
     style="top: {contextMenu.top}px; left: {contextMenu.left}px;"
     onpointerdown={(event) => event.stopPropagation()}
     onkeydown={handleMenuKeydown}
+    oncontextmenu={(event) => event.preventDefault()}
   >
     <button class="ui-dropdown-option" type="button" role="menuitem" onclick={() => editContextById(menuContext.id)}>Edit</button>
     {#if !menuContext.is_everywhere}
@@ -736,7 +773,8 @@
     white-space: nowrap;
   }
 
-  /* The pin and the menu button share one place, so nothing shifts on hover. */
+  /* The pin and the menu button share one place, so nothing shifts on hover. Until then the name gets the room. */
+  .ctx-row { padding-right: 8px; }
   .ctx-pin { display: grid; place-items: center; flex: 0 0 16px; color: var(--ink-faint); }
   .ctx-row-wrap:hover .ctx-row,
   .ctx-row-wrap:has(:focus-visible) .ctx-row,
