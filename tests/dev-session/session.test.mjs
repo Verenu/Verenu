@@ -233,7 +233,7 @@ check('sub-app pattern Enter saves on desktop and Sub-apps stay hidden on Androi
         await page.getByRole('button', { name: 'Sub-apps', exact: true }).filter({ visible: true }).click();
         await page.locator('.settings-h').filter({ hasText: /^General$/ }).waitFor({ state: 'detached' });
         await page.getByRole('heading', { name: 'Sub-apps', exact: true, level: 2 }).waitFor();
-        assert.equal(await page.getByRole('heading', { name: 'Shortcut', exact: true, level: 3 }).isVisible(), true);
+        assert.equal(await page.getByRole('button', { name: /^Change capture shortcut/ }).isVisible(), true);
         await page.getByRole('button', { name: `Remove ${saved.label}`, exact: true }).waitFor();
         const panel = page.locator('.settings-page');
         const box = await panel.boundingBox();

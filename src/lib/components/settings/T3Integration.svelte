@@ -78,6 +78,8 @@
   function closeForm() {
     editing = false;
     draft = '';
+    // A new link that did not work says nothing about the pairing already in use.
+    t3State.error = '';
     void tick().then(() => (document.getElementById('t3-integration-menu') ?? document.getElementById('t3-setup'))?.focus());
   }
 

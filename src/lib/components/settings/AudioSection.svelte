@@ -206,7 +206,7 @@
 
   // A folded row must not hide something that needs attention.
   $effect(() => {
-    if ((micGainLoaded && gainAdvice) || (echoCancellation && echoProblem) || (reuseEnabled && reuseStatus.state === 'error') || realtimeSetupError) moreOpen = true;
+    if ((echoCancellation && echoProblem) || (reuseEnabled && reuseStatus.state === 'error') || realtimeSetupError) moreOpen = true;
   });
 
   async function loadSettings() {
@@ -400,6 +400,25 @@
 <div class="audio-settings-fields" inert={!micGainLoaded || audioSettingsRetrying} aria-busy={(!micGainLoaded && !audioSettingsLoadError) || audioSettingsRetrying} data-audio-settings>
 
 <MicrophonePicker value={microphone} target="audio-microphone" onselect={saveMicrophone} />
+<div class="setting-row full-row" data-setting-target="audio-gain">
+  <SettingSlider
+    bind:value={micGain}
+    label="Microphone gain"
+    min={1} max={8} step={0.1} decimals={1} suffix="×"
+    disabled={!micGainLoaded}
+    sliderClass="gain-slider"
+    valueClass="gain-value"
+    oninput={scheduleMicGainSave}
+    onchange={saveMicGainOnRelease}
+  >
+    {#if micGainError}<div class="row-callout"><Callout severity="error" compact>Could not save microphone gain. Reload this page before trying again.</Callout></div>{/if}
+    {#if gainAdvice}
+      <div class="row-callout" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+        <Callout severity="warning" compact role="note">{gainAdvice}</Callout>
+      </div>
+    {/if}
+  </SettingSlider>
+</div>
 <div class="setting-row" data-setting-target="audio-noise">
   <div class="label">Noise reduction</div>
   <Toggle checked={noiseReduction} onchange={handleNoiseReduction} label="Noise reduction" bind:error={noiseReductionError} />
@@ -438,27 +457,8 @@
   <SettingSlider bind:value={soundEffectsVolume} label="Sound effects volume" min={0} max={100} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={saveSoundEffectsVolume} />
 </div>
 
-<SettingsFold id="audio-more" targets={['audio-gain', 'audio-echo-cancellation', 'audio-exclusive', 'audio-nvidia-reuse', 'audio-mic-mute-button']} bind:open={moreOpen}>
-<div class="setting-row full-row" data-setting-target="audio-gain">
-  <SettingSlider
-    bind:value={micGain}
-    label="Microphone gain"
-    min={1} max={8} step={0.1} decimals={1} suffix="×"
-    ticks={['1×', '4.5×', '8×']}
-    disabled={!micGainLoaded}
-    sliderClass="gain-slider"
-    valueClass="gain-value"
-    oninput={scheduleMicGainSave}
-    onchange={saveMicGainOnRelease}
-  >
-    {#if micGainError}<div class="row-callout"><Callout severity="error" compact>Could not save microphone gain. Reload this page before trying again.</Callout></div>{/if}
-    {#if gainAdvice}
-      <div class="row-callout" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
-        <Callout severity="warning" compact role="note">{gainAdvice}</Callout>
-      </div>
-    {/if}
-  </SettingSlider>
-</div>
+{#if !isAndroid}
+<SettingsFold id="audio-more" targets={['audio-echo-cancellation', 'audio-exclusive', 'audio-nvidia-reuse', 'audio-mic-mute-button']} bind:open={moreOpen}>
 {#if isLinux && !isAndroid}
   <div class="setting-row" data-setting-target="audio-echo-cancellation">
     <div class="label">Echo cancellation <InfoTip text="Removes what your speakers are playing from the microphone. Needs PipeWire and covers the default output device. Leave this off if your microphone already cancels echo." label="About Echo cancellation" /></div>
@@ -536,6 +536,7 @@
   </div>
 {/if}
 </SettingsFold>
+{/if}
 </div>
 
 <style>

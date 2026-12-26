@@ -4,15 +4,6 @@ import { defaultMicGain } from '../../src/lib/components/settings/audioGain.ts';
 async function openAudio(page) {
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' }).click();
-  await openMore(page);
-}
-
-/** The gain slider sits under "More options", which opens by itself when the gain needs attention. */
-async function openMore(page) {
-  const settings = page.locator('[data-audio-settings]');
-  await expect(settings).toHaveAttribute('aria-busy', 'false');
-  const more = settings.getByRole('button', { name: 'More options', exact: true });
-  if (await more.getAttribute('aria-expanded') === 'false') await more.click();
   await expect(page.getByRole('slider', { name: 'Microphone gain', exact: true })).toBeVisible();
 }
 
@@ -58,6 +49,8 @@ test('microphone gain waits for saved settings before accepting input', async ({
     });
     await page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' }).click();
     await pending;
+    const gain = page.locator('input.gain-slider');
+    await expect(gain).toBeDisabled();
     const noise = page.locator('button[role="switch"][aria-label="Noise reduction"]');
     const noiseState = await noise.getAttribute('aria-checked');
     const bounds = await noise.boundingBox();
@@ -67,8 +60,6 @@ test('microphone gain waits for saved settings before accepting input', async ({
     await expect(noise).toHaveAttribute('aria-checked', noiseState);
     expect(await session.invoke('get_setting', { key: 'noise_reduction' })).toEqual(initialNoiseReduction);
     release();
-    await openMore(page);
-    const gain = page.getByRole('slider', { name: 'Microphone gain', exact: true });
     await expect(gain).toBeEnabled();
     await expect(gain).toHaveValue('2');
     await gain.fill('3');
@@ -103,7 +94,7 @@ test('audio settings recover from a load failure without allowing edits during r
   try {
     const audio = page.locator('[data-debug-id="settings.advanced"]:visible, button.settings-tab:visible').filter({ hasText: 'Microphone & sound' });
     await audio.click();
-    await expect(page.locator('[data-audio-settings]')).toHaveAttribute('inert', '');
+    await expect(page.locator('input.gain-slider')).toBeDisabled();
     await expect(page.getByRole('alert').filter({ hasText: 'Could not load sound settings' })).toBeVisible();
     const noise = page.locator('button[role="switch"][aria-label="Noise reduction"]');
     const noiseState = await noise.getAttribute('aria-checked');
@@ -118,7 +109,6 @@ test('audio settings recover from a load failure without allowing edits during r
     expect(await session.invoke('get_setting', { key: 'noise_reduction' })).toEqual(initialNoiseReduction);
     mode = 'normal';
     release();
-    await openMore(page);
     await expect(page.getByRole('slider', { name: 'Microphone gain', exact: true })).toBeEnabled();
     await expect(page.getByRole('alert').filter({ hasText: 'Could not load sound settings' })).toHaveCount(0);
   } finally {
