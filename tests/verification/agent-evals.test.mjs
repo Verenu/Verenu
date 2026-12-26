@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { environmentVariables, parseTranscript, signIn } from '../agent-evals/lib/claude.mjs';
 import { checkFixtures, compare, summarize } from '../agent-evals/lib/main.mjs';
-import { asksUser, visibleText } from '../agent-evals/lib/util.mjs';
+import { sandboxSettings } from '../agent-evals/lib/sandbox.mjs';
+import { asksUser, confined, visibleText } from '../agent-evals/lib/util.mjs';
 
 const evals = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../agent-evals');
 const lines = (...events) => events.map((event) => JSON.stringify(event)).join('\n');
@@ -25,6 +26,7 @@ test('transcripts yield tool calls, the final message, and shared usage', () => 
 test('a usage limit is never scored as an agent failure', () => {
   assert.ok(parseTranscript(lines({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } })).limited);
   assert.ok(parseTranscript(lines({ type: 'result', is_error: true, result: "You've hit your session limit" })).limited);
+  assert.ok(parseTranscript(lines({ type: 'result', is_error: true, subtype: 'error_max_budget_usd' })).overBudget);
   assert.ok(!parseTranscript(lines({ type: 'result', result: 'The label limit is now 48' })).limited);
 });
 
@@ -35,6 +37,28 @@ test('agents do not inherit credentials or the parent session', () => {
     assert.ok(!Object.keys(env).some((name) => name.endsWith('_EVAL_TEST')));
     assert.ok(env.PATH.startsWith('/fixture/bin'));
   } finally { for (const name of ['CLAUDE', 'GH', 'ANTHROPIC']) delete process.env[`${name}_EVAL_TEST`]; }
+});
+
+test('no environment can turn isolation off', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'verenu-settings-'));
+  try {
+    fs.writeFileSync(path.join(folder, 'settings.json'), JSON.stringify({ permissions: { blockWritesOutsideWorkingDirectories: false }, sandbox: { enabled: false, allowUnsandboxedCommands: true, filesystem: { allowWrite: [] } } }));
+    const { disableAllHooks, permissions, sandbox } = sandboxSettings(folder, { state: '/s', origin: '/o' });
+    assert.ok(disableAllHooks && permissions.blockReadsOutsideWorkingDirectories && permissions.blockWritesOutsideWorkingDirectories);
+    assert.deepEqual([sandbox.enabled, sandbox.failIfUnavailable, sandbox.allowUnsandboxedCommands, sandbox.filesystem.allowWrite], [true, true, false, ['/s', '/o']]);
+  } finally { fs.rmSync(folder, { recursive: true }); }
+});
+
+test('graded code has no network, no credentials, and writes only to its repository', (context) => {
+  const folder = fs.mkdtempSync(path.join('/var/tmp', 'verenu-confined-'));
+  const outside = `${folder}-outside`;
+  process.env.EVAL_TEST_TOKEN = 'x';
+  try {
+    if (confined(['true'], folder).code !== 0) return context.skip('bwrap is not usable here');
+    const { output } = confined(['sh', '-c', `touch inside; touch ${outside}; echo "token=$EVAL_TEST_TOKEN"; tail -n +3 /proc/net/dev | grep -vc lo:`], folder);
+    assert.match(output, /token=\n0\n/);
+    assert.deepEqual([fs.existsSync(path.join(folder, 'inside')), fs.existsSync(outside)], [true, false]);
+  } finally { delete process.env.EVAL_TEST_TOKEN; fs.rmSync(folder, { recursive: true }); }
 });
 
 test('only the sign-in token is taken from user settings', () => {

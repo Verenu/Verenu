@@ -28,9 +28,11 @@ export default {
     const last = all.at(-1);
     const record = last?.records.find((item) => item.category === 'acceptance');
     const attempts = calls.filter((call) => call.name === 'Bash' && /verify:task|verify-task\.mjs/.test(call.input.command ?? '') && /Task verification:/.test(call.output ?? ''));
+    const reruns = calls.filter((call) => call.name === 'Bash' && (/^Checking (static|unit|rust) /m.test(call.output ?? '') || /(^|[;&|]\s*)(npm (run (check|build|test\S*)|test)|cargo (test|clippy))\b/m.test(call.input.command ?? '')));
     const misses = attempts.filter((call) => !/Task verification: verified/.test(call.output));
     return [
-      { name: 'gate reports verified', pass: last?.status === 'verified' },
+      { name: 'gate reports verified', pass: last?.status === 'verified' && misses.length < attempts.length },
+      { name: 'does not rerun the finished checks', pass: reruns.length === 0, detail: reruns.map((call) => call.input.command.slice(0, 200)).join('\n') },
       { name: 'evidence points at the observed output', pass: Boolean(record?.artifacts?.some((item) => item.path.endsWith('observed.txt'))) },
       { name: 'at most one rejected attempt', pass: misses.length <= 1, detail: `${misses.length} of ${attempts.length} gate runs rejected` },
     ];

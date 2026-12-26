@@ -2,14 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { readJson } from './util.mjs';
+import { plainEnvironment, readJson } from './util.mjs';
 
 export const limitExit = 3;
 const blockedTools = ['WebFetch', 'WebSearch', 'Agent', 'ToolSearch', 'mcp__*', 'RemoteTrigger', 'SendMessage', 'ScheduleWakeup', 'CronCreate', 'EnterWorktree', 'PushNotification', 'SavePlugin'];
 
 export function environmentVariables({ bin, state }) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|T3|GH_|GITHUB_|ANTHROPIC_|OPENAI_|GEMINI_|GROQ_|CEREBRAS_|OPENROUTER_)/.test(name)));
-  return { ...env, PATH: [bin, path.dirname(process.execPath), process.env.PATH].join(path.delimiter), EVAL_STATE: state, GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
+  return { ...plainEnvironment(), PATH: [bin, path.dirname(process.execPath), process.env.PATH].join(path.delimiter), EVAL_STATE: state, GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
 }
 // Trials skip user settings, so a token kept there would not reach them. Claude Code removes it from the agent's shell.
 export function signIn(home = os.homedir()) {
@@ -18,7 +17,7 @@ export function signIn(home = os.homedir()) {
 }
 export function parseTranscript(text) {
   const calls = new Map();
-  const summary = { final: '', turns: 0, costUsd: 0, usage: null, limited: false, result: null };
+  const summary = { final: '', turns: 0, costUsd: 0, usage: null, limited: false, overBudget: false, result: null };
   for (const line of text.split('\n')) {
     let event;
     try { event = JSON.parse(line); } catch { continue; }
@@ -36,6 +35,7 @@ export function parseTranscript(text) {
     }
     if (event.type === 'result') {
       Object.assign(summary, { final: event.result ?? '', turns: event.num_turns ?? 0, costUsd: event.total_cost_usd ?? 0, result: event.subtype });
+      if (event.subtype === 'error_max_budget_usd') summary.overBudget = true;
       if (event.is_error && /limit|usage/i.test(event.result ?? '')) summary.limited = true;
     }
   }
@@ -51,6 +51,7 @@ export function runClaude({ prompt, cwd, log, env, settings, systemPrompt, model
   const started = Date.now();
   return new Promise((resolve) => {
     let text = '';
+    let pending = '';
     let timedOut = false;
     const child = spawn('nice', ['-n', '10', 'claude', ...args], { cwd, env: { ...env, ...signIn() }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     const stop = (signal) => { try { process.kill(-child.pid, signal); } catch {} };
@@ -60,8 +61,10 @@ export function runClaude({ prompt, cwd, log, env, settings, systemPrompt, model
     child.stdout.on('data', (chunk) => {
       text += chunk;
       output.write(chunk);
-      const usage = [...String(chunk).matchAll(/"five_hour":\{"utilization":([\d.]+)/g)].at(-1);
-      if (usage) onUsage?.(Number(usage[1]));
+      const lines = `${pending}${chunk}`.split('\n');
+      pending = lines.pop();
+      const { usage } = parseTranscript(lines.join('\n'));
+      if (usage !== null) onUsage?.(usage);
     });
     child.stderr.on('data', (chunk) => output.write(chunk));
     let settled = false;

@@ -5,7 +5,8 @@ import { command, must, writeJson } from './util.mjs';
 const largestFile = 4 * 1024 * 1024;
 // Claude Code's shell sandbox mounts empty placeholders with these names in the checkout.
 const placeholders = ['.bash_profile', '.bashrc', '.gitconfig', '.gitmodules', '.idea', '.mcp.json', '.profile', '.ripgreprc', '.vscode', '.zprofile', '.zshrc'];
-const hidden = (name) => name.startsWith('tests/agent-evals/') || name === 'scripts/agent-evals.mjs' || name.startsWith('installers/');
+const runnerFiles = ['scripts/agent-evals.mjs', 'tests/verification/agent-evals.test.mjs'];
+const hidden = (name) => name.startsWith('tests/agent-evals/') || runnerFiles.includes(name) || name.startsWith('installers/');
 
 export function buildTemplate({ root, target, ref }) {
   const repo = path.join(target, 'repo');
@@ -16,7 +17,7 @@ export function buildTemplate({ root, target, ref }) {
     must(['tar', '-xf', archive, '-C', repo], root);
     fs.rmSync(archive);
     fs.rmSync(path.join(repo, 'tests/agent-evals'), { recursive: true, force: true });
-    fs.rmSync(path.join(repo, 'scripts/agent-evals.mjs'), { force: true });
+    for (const name of runnerFiles) fs.rmSync(path.join(repo, name), { force: true });
   } else {
     const files = must(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], root).split('\0').filter((name) => name && !hidden(name));
     for (const name of new Set(files)) {
@@ -55,6 +56,10 @@ export function createSandbox({ template, target, environment, nodeModules }) {
 }
 export function sandboxSettings(environment, { state, origin }) {
   const settings = JSON.parse(fs.readFileSync(path.join(environment, 'settings.json'), 'utf8'));
+  // Isolation holds for every --environment. File tools and hooks run outside the shell sandbox.
+  settings.disableAllHooks = true;
+  settings.permissions = { ...settings.permissions, blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true };
+  Object.assign(settings.sandbox, { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false });
   settings.sandbox.filesystem.allowWrite = [...settings.sandbox.filesystem.allowWrite, state, origin];
   return settings;
 }
