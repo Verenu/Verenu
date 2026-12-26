@@ -4,7 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
-- Added **Send feedback** in Settings > About and **Report** beside a failed dictation. Both open a short form in the browser with only the app version and operating system filled in.
+- Added **Send feedback** in Settings > About and **Report** beside a failed dictation. Both open a short form in the browser. The link includes only the app version and operating system.
 - Restored downloads for Parakeet, Canary, Cohere, and Moonshine Tiny, Small, and Medium speech models, which the local presets on desktop and Android need.
 - A microphone that disconnects, or a dictation that reaches the 15 minute limit, no longer discards the recording. Verenu stops and uses what it recorded. A microphone that sends no audio now shows a message.
 - Fixed Linux dictation switching USB headsets and audio interfaces to an input-only profile, which stopped their playback. Echo cancellation that cannot start no longer blocks recording. Volume recovery for an unplugged output now retries less often.

@@ -666,7 +666,7 @@
     background: var(--accent);
     color: var(--on-accent);
   }
-  .report-btn { color: var(--ink-mute); }
+  .report-btn { color: var(--ink-soft); }
   .report-btn:hover { background: var(--control-active); color: var(--ink-strong); }
   .retry-btn:focus-visible,
   .report-btn:focus-visible {

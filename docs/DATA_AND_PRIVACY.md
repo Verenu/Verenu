@@ -343,8 +343,9 @@ See [the event contract](ANALYTICS.md) for the complete allowlist.
 open a form in your browser. PostHog hosts the form. Verenu adds two values to
 the link: the app version and the operating system name. It does not add dictated
 text, audio, API keys, file paths, logs, or the analytics installation ID.
-Verenu sends nothing until you choose one of these buttons, and they work the
-same whether product analytics is on or off.
+Verenu sends nothing until you choose one of these buttons. Like the other links
+that open your browser, they work the same whether product analytics is on or off
+and after you skip the terms.
 
 Opening the form tells PostHog that it was viewed. Submitting it sends your
 answers. Both include the app version and OS from the link, and technical

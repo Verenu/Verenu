@@ -1,7 +1,7 @@
 <script lang="ts">
   import { privacyUrl, termsUrl } from './consent';
   import { currentVersions } from './consentStore.svelte';
-  import { openLegalLink } from './openLegalLink';
+  import { openExternal } from '../openExternal';
 
   const versions = $derived(currentVersions());
   const termsHref = $derived(termsUrl(versions.termsVersion));
@@ -9,7 +9,7 @@
 
   function open(event: MouseEvent, url: string) {
     event.preventDefault();
-    void openLegalLink(url);
+    void openExternal(url);
   }
 </script>
 

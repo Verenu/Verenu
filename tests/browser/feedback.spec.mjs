@@ -31,19 +31,9 @@ test('Settings opens the feedback form with only the app version and OS', async 
 });
 
 test('a failed dictation offers a report beside Retry', async ({ page }) => {
-  let fail = false;
-  await page.route('**/__verenu_dev/events?*', async route => {
-    const response = await route.fetch();
-    const body = await response.json();
-    if (fail) {
-      fail = false;
-      body.events.push({ id: 0, event: 'verenu:pipeline-failed', payload: new Date().toISOString() });
-    }
-    await route.fulfill({ response, json: body });
-  });
   // Home listens for failures from mount, so an earlier event would be lost.
   await expect(page.locator('.empty-h, .day-row').first()).toBeVisible({ timeout: 30_000 });
-  fail = true;
+  await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:pipeline-failed', new Date().toISOString()));
   const row = page.locator('.banner-row').filter({ hasText: 'could not be transcribed' });
   const report = row.getByRole('button', { name: 'Report this problem' });
   const retry = row.getByRole('button', { name: 'Retry' });
@@ -55,5 +45,4 @@ test('a failed dictation offers a report beside Retry', async ({ page }) => {
   expect(left.x + left.width).toBeLessThanOrEqual(right.x);
   await page.screenshot({ path: path.join(directory, `feedback-failed-${test.info().project.name}.png`) });
   await expectForm(page, report);
-  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
