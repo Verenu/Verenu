@@ -142,6 +142,8 @@ const defaultSettings: Record<string, unknown> = {
   force_setup_on_launch: false,
   ruin_accessibility: false,
   dev_mode_on_startup: false,
+  dictation_archive_enabled: false,
+  dictation_archive_audio_enabled: false,
   appearance_mode: 'system',
   android_pill_position: 'keyboard-center',
   android_pill_dock_position: 'screen-bottom',
@@ -1190,6 +1192,14 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         },
       } as T;
     }
+    case 'get_dictation_archive_status':
+      return { records: 0, imported: 0, recordings: 0, text_bytes: 0, audio_bytes: 0, oldest: null, last_error: null } as T;
+    case 'import_history_to_dictation_archive':
+      return { imported: 0, already_archived: 0 } as T;
+    case 'export_dictation_archive':
+      return 'browser-dev://verenu-dictation-archive' as T;
+    case 'delete_dictation_archive':
+      return undefined as T;
     case 'download_diagnostics_bundle':
       return (args?.format === 'text'
         ? 'browser-dev://verenu-logs.txt'
