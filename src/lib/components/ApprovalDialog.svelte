@@ -54,7 +54,7 @@
 
 <svelte:window {onkeydown} />
 
-<button type="button" class="ui-modal-backdrop backdrop" aria-label={denyLabel} tabindex="-1" use:portal disabled={busy} onclick={ondeny} in:modalBackdrop={{ duration: 180 }} out:modalBackdrop={{ duration: 160 }}></button>
+<button type="button" class="ui-modal-backdrop backdrop" aria-label={denyLabel} tabindex="-1" use:portal disabled={busy} onclick={ondeny} in:modalBackdrop|global={{ duration: 180 }} out:modalBackdrop|global={{ duration: 160 }}></button>
 <div
   class="ui-modal-card ui-modal-card--portalled approval"
   style:--ui-modal-w="{width}px"
@@ -65,8 +65,8 @@
   aria-labelledby="{id}-title"
   aria-describedby="{id}-asker {id}-code {id}-duration"
   tabindex="-1"
-  in:modalCard={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
-  out:modalCard={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
+  in:modalCard|global={{ duration: 220, distance: motionPx(MOTION_PX.panel), scaleFrom: 0.97 }}
+  out:modalCard|global={{ duration: 160, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.985 }}
 >
   <div class="ui-modal-head">
     <h2 id="{id}-title" class="ui-modal-title title">{title}</h2>
@@ -75,7 +75,7 @@
   <div class="ui-modal-body scrollbar-standard">
     <div id="{id}-code" class="compare">
       <p>Allow it only if it shows this same code</p>
-      <p class="code">{code}</p>
+      <p class="code" aria-label={`Code ${[...code].join(' ')}`}>{code}</p>
     </div>
     <p id="{id}-duration" class="duration">{duration}</p>
     {@render children()}

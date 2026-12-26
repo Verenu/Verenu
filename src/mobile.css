@@ -330,6 +330,7 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
+  flex-shrink: 0;
   background: var(--bg-elev);
   border: 1px solid var(--line);
   border-radius: var(--m-radius);

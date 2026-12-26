@@ -216,6 +216,8 @@ pub(crate) fn wipe_external_caches(app: &tauri::AppHandle) -> Result<(), String>
     use tauri::Manager;
     if crate::is_dev_session() { return Ok(()); }
     if read_marker(&crate::app_data_dir())?.is_none() { return Err("Missing pending deletion marker".into()); }
+    #[cfg(desktop)]
+    crate::browser_apps::forget();
     let app_data = app.path().app_data_dir().map_err(|error| error.to_string())?;
     let app_cache = app.path().app_cache_dir().map_err(|error| error.to_string())?;
     let identifier = app.config().identifier.as_str();

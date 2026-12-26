@@ -223,6 +223,20 @@ mod tests {
     }
 
     #[test]
+    fn another_apps_dictation_is_not_the_first_one() {
+        let (analytics, path) = new_install("first-other-app");
+        analytics.setup_event("setup_completed", None, None);
+        let run = analytics.new_run_id();
+        analytics.dictation_started(&run, true, false);
+        analytics.started_by_app(&run);
+        analytics.delivery_outcome(&run, "success_clean");
+        assert!(events_named(&analytics, "first_dictation").is_empty());
+        finish(&analytics, "success_clean");
+        assert_eq!(events_named(&analytics, "first_dictation").len(), 1);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
     fn a_recording_that_cannot_start_counts_as_the_first_dictation() {
         let (analytics, path) = new_install("first-refused");
         analytics.setup_event("setup_step_viewed", Some("try_it"), None);

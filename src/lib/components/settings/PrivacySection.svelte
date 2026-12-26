@@ -22,9 +22,9 @@
   async function revokeAgentAccess() {
     try {
       await invoke('agent_revoke_all');
-      agentAccessMessage = 'Agent access revoked.';
+      agentAccessMessage = 'Access removed.';
     } catch {
-      agentAccessMessage = 'Could not revoke agent access.';
+      agentAccessMessage = 'Could not remove access.';
     }
   }
   let confirmRetention = $state<{ value: string; count: number } | null>(null);
@@ -446,7 +446,7 @@
 {#if !isAndroid && isTauriRuntime()}
   <div class="setting-row" data-setting-target="privacy-agent-access">
     <div>
-      <div class="label">Connected agents <InfoTip text="Temporary access lasts up to one hour. Long-term access lasts until you revoke it." label="About Connected agents" /></div>
+      <div class="label">Connected agents and apps <InfoTip text="Removes access for every agent and app at once. To remove one, open Integrations." label="About Connected agents and apps" /></div>
       <div class="desc">{agentAccessMessage}</div>
     </div>
     <button class="btn-ghost" onclick={revokeAgentAccess}>Revoke access</button>

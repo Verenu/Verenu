@@ -112,9 +112,29 @@ switch, also off by default, keeps a WAV copy of the audio.
 - Unlocking Developer mode does not enable verbose logging by itself.
 - Verbose logging must be enabled explicitly from the Developer panel.
 
+Verenu's own log messages leave out dictated text, with verbose logging on or off. When a provider's error answer repeats a transcript or prompt, the logs and error messages leave that answer out.
+
 Current logging paths are intended to use redacted metadata rather than raw private content. That means counts, ids, model names, app identifiers, filenames, and redacted path labels are preferred over dictated text, prompt bodies, raw dictionary terms, raw snippet expansions, or full local paths.
 
 Even with that hardening, log exports can still contain sensitive operational detail. Do not share them casually.
+
+### Dictation for other apps
+
+Another app can ask to use Verenu's dictation. Nothing is allowed until you
+approve that app, and it gets one permission: start a recording and receive the
+text of it. It cannot read history, settings, Contexts, keys, or the clipboard.
+Audio is handled by the models you chose for your own dictation, and the entry
+is saved in your history. The app decides what it does with the text.
+
+Verenu stores the app's name, its permission, when you approved it, when it last
+used it, and a hash of its access token in `agent-grants.db`. The pill names the
+app while it records. For an app inside your browser, it can show the website that
+the app says it records for. Remove an app under **Settings > Integrations**; that also
+cancels its recording. If the app disappears, Verenu closes the microphone
+within about 15 seconds. Web pages cannot use this. An app that runs inside your
+browser can ask only after you add its ID under **Browser apps**. Verenu then adds a
+small file to each supported browser it finds (on Windows, a registry entry), and
+removes it when the list is empty. See [Use Verenu dictation in your app](DICTATION_API.md).
 
 ### Optional local agent control
 
@@ -131,9 +151,13 @@ Contexts, vocabulary, snippets, sub-apps and sync configuration. It can replace
 or delete API keys in the native credential store but cannot read them back.
 The grant is not a boundary against a malicious process running as the same OS
 user, which may be able to inspect process environments or access app data.
-History text is returned only when the caller explicitly requests it. The API
+History text is returned only when the caller explicitly requests it.
+The diagnostics permission never returns dictated text. Its answers are built from
+numbers, flags, fixed labels, app identifiers, and provider and model names. Verenu keeps the outcome,
+timings and applied settings of the last 100 dictations in memory for it, without
+text, until the app closes. The API
 has no credential-read, arbitrary SQL,
-shell, audio-capture, or text-injection operation. Requests stay on the device;
+shell, or text-injection operation. Recording needs its own dictation permission. Requests stay on the device;
 the prompt-test operation can make the same provider request as the app and
 send its test prompt to the configured provider. See [Agent control](AGENT_CONTROL.md)
 for installation, access, bounds, and retention details.
@@ -259,11 +283,13 @@ The last imported catalog remains available offline until a successful pull
 replaces it or you disconnect. Credential expiry and failed pulls require
 reconnecting to refresh, but do not erase saved skills. A failed pull from a
 changed environment retains the previously paired environment's catalog.
-Public addresses require HTTPS; localhost and private LAN addresses can use HTTP.
-Tailscale is optional.
+Public addresses require HTTPS. Localhost, private LAN, and Tailscale addresses
+can use HTTP. Tailscale is optional. Pairing needs T3 Code 0.1.16 or newer.
 
 Verenu combines all imported provider/workspace catalogs into one shared skill
-list, deduplicated by name. No workspace selection is required. Only dictation
+list, deduplicated by name. No workspace selection is required. Skills turned
+off in T3's settings are left out, unless a T3 project turns them back on. Skills
+whose names T3 cannot recognize in a message are left out too. Only dictation
 captured in the T3 desktop app receives this list.
 With cleanup enabled, only skill identifiers are sent to the configured
 cleanup provider as matching evidence. Descriptions remain local for browsing;

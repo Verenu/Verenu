@@ -160,6 +160,28 @@ fn transcription_chain_root(
         .unwrap_or_else(crate::local_stt::LocalTranscriptionManager::models_root)
 }
 
+/// Whether a dictation has a speech model it may use now.
+pub(crate) fn transcription_readiness(app: &AppHandle) -> Result<(), crate::app_dictation::NotReady> {
+    use crate::app_dictation::NotReady;
+    let settings = store::settings_snapshot(app).map_err(|_| NotReady::NotConfigured)?;
+    let cfg = store::load_pipeline_config(&settings);
+    validate_transcription_chain(&cfg, None).map_err(|_| NotReady::NotConfigured)?;
+    let root = transcription_chain_root(None);
+    let works_offline = transcription_model_chain(&cfg)
+        .iter()
+        .any(|(provider, model)| provider == store::LOCAL && local_model_is_downloaded(model, &root));
+    if !works_offline && crate::legal_consent::require_consent().is_err() {
+        return Err(NotReady::ConsentRequired);
+    }
+    Ok(())
+}
+
+fn local_model_is_downloaded(model: &str, root: &std::path::Path) -> bool {
+    crate::local_stt::model::manifest_by_id(model).is_some_and(|manifest| {
+        manifest.engine_type != crate::local_stt::model::LocalSttEngineType::CtcBooster && manifest.is_downloaded(root)
+    })
+}
+
 /// Why no speech engine can run: the message for the user and the fixed
 /// category for analytics.
 #[derive(Debug)]
@@ -179,9 +201,7 @@ pub(super) fn validate_transcription_chain(
         .iter()
         .any(|(provider, model)| {
             if provider == store::LOCAL {
-                let is_downloaded = crate::local_stt::model::manifest_by_id(model)
-                    .map(|manifest| manifest.engine_type != crate::local_stt::model::LocalSttEngineType::CtcBooster && manifest.is_downloaded(&root))
-                    .unwrap_or(false);
+                let is_downloaded = local_model_is_downloaded(model, &root);
                 if !is_downloaded
                     && cfg.transcription_provider == store::LOCAL
                     && store::parse_model_id(&cfg.transcription_default_model).is_some_and(

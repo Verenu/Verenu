@@ -158,6 +158,7 @@ type ModelLabel = (&'static str, &'static str);
 struct DictationRunState {
     /// Setup was already done when it started, so it is not practice.
     after_setup: bool,
+    for_app: bool,
     started_at: Instant,
     processing_started_at: Option<Instant>,
     recording_duration_ms: Option<u64>,
@@ -181,6 +182,7 @@ impl DictationRunState {
     fn new(handsfree: bool, after_setup: bool) -> Self {
         Self {
             after_setup,
+            for_app: false,
             started_at: Instant::now(),
             processing_started_at: None,
             recording_duration_ms: None,
@@ -452,10 +454,8 @@ impl FailureCategory {
             return Self::Network;
         }
         let lower = message.to_ascii_lowercase();
-        if let Some(status) = crate::api::extract_http_status_code(
-            message.split("body_preview=").next().unwrap_or(&message),
-        )
-        .filter(|status| (400..600).contains(status))
+        if let Some(status) = crate::api::extract_http_status_code(&message)
+            .filter(|status| (400..600).contains(status))
         {
             return Self::from_status(status);
         }
@@ -498,6 +498,11 @@ impl FailureCategory {
                 | Self::InsertionUnavailable
         )
     }
+}
+
+/// The release channel and the coarse operating system version.
+pub(crate) fn environment_facts() -> (&'static str, &'static str) {
+    (environment::release_channel(), environment::os_version())
 }
 
 /// Reads consent and the analytics setting, applies them, and reports the launch
@@ -981,6 +986,14 @@ impl Analytics {
         );
     }
 
+    /// Another app's dictation is neither the user's first one nor a milestone.
+    pub fn started_by_app(&self, run_id: &str) {
+        self.update_run(run_id, |run| {
+            run.for_app = true;
+            run.after_setup = false;
+        });
+    }
+
     /// Records that a held recording was switched to hands-free.
     pub fn handsfree_started(&self, run_id: &str) {
         if self.update_run(run_id, |run| run.handsfree = true).is_some() {
@@ -1401,7 +1414,9 @@ impl Analytics {
                 "word_count": word_count.clamp(0, 10_000),
             }),
         );
-        self.record_success_milestones();
+        if self.update_run(run_id, |run| run.for_app) != Some(true) {
+            self.record_success_milestones();
+        }
     }
 
     fn record_success_milestones(&self) {
@@ -3020,7 +3035,6 @@ mod tests {
     fn provider_errors_are_classified_without_their_text() {
         let cases = [
             ("groq", "HTTP 429 Too Many Requests", FailureCategory::RateLimited),
-            ("groq", "groq error status=503 body_preview=status 429", FailureCategory::ProviderUnavailable),
             ("openai", "request timed out", FailureCategory::Timeout),
             ("openai", "No API key configured", FailureCategory::NotConfigured),
             ("local", "model crashed", FailureCategory::LocalModelFailure),

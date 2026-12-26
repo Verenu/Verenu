@@ -1,4 +1,7 @@
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+mod app_dictation;
+
+#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 pub mod bridge;
 
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]

@@ -409,8 +409,19 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                     crate::core::hotkey::set_handless_active(false);
                     crate::media::sound::cancel_pending_start();
 
+                    // This Escape is for the app, not for a dictation the user cancelled before.
+                    let app_session = lock_app_state(&state_hk).and_then(|st| st.current_app().cloned());
+                    if let Some(session) = app_session {
+                        crate::app_dictation::cancel(&app_hk, &session, crate::app_dictation::CancelReason::ByUser);
+                        continue;
+                    }
+
                     if let Some(active) = pipeline::take_active_pipeline_for_escape(&state_hk) {
                         let _ = active.cancel_tx.send(true);
+                        if active.for_app {
+                            hide_pill(&app_hk);
+                            continue;
+                        }
                         pipeline::stash_cancelled_capture(
                             &app_hk,
                             &state_hk,
