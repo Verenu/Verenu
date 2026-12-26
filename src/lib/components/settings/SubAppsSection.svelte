@@ -8,6 +8,7 @@
   import { motionMs, MOTION_MS } from '../../motion';
   import EmptyState from '../EmptyState.svelte';
   import SubAppIcon from '../SubAppIcon.svelte';
+  import Keycaps from '../Keycaps.svelte';
   import Row from '../Row.svelte';
   import { isMac } from '../../platform';
   import { desktopShortcut, loadDesktopShortcuts } from '../../shortcutStatus.svelte';
@@ -99,7 +100,7 @@
       aria-label={recording ? 'Press the new shortcut, or Escape to cancel' : `Change capture shortcut, currently ${unavailable ? 'unavailable' : keys.join(' + ')}`}
       onclick={() => { recording = !recording; shortcutError = ''; }}
     >
-      {#key recording}<span in:fade={{ duration: motionMs(MOTION_MS.fast) }}>{recording ? 'Press keys…' : unavailable ? 'Unavailable' : keys.join(' + ')}</span>{/key}
+      {#key recording}<span in:fade={{ duration: motionMs(MOTION_MS.fast) }}>{#if recording}Press keys…{:else if unavailable}Unavailable{:else}<Keycaps {keys} />{/if}</span>{/key}
     </button>
   </Row>
 </div>
@@ -111,7 +112,7 @@
 <div class="ui-card">
   {#if subApps.length === 0}
     <EmptyState icon="browser" title="No sub-apps yet">
-      {#if unavailable}Choose a shortcut that works above.{:else}Focus a window and press {#each keys as key, index}{#if index > 0}{' '}{/if}<kbd>{key}</kbd>{/each}{/if}
+      {#if unavailable}Choose a shortcut that works above.{:else}Focus a window and press <Keycaps {keys} />{/if}
     </EmptyState>
   {:else}
     <ul class="sub-app-list">

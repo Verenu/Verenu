@@ -422,7 +422,7 @@
     </div>
   </div>
   <div class="row-actions">
-    <button class="btn-ghost btn-compact" onclick={clearCleanupCache} disabled={clearingCleanupCache || savingCleanupCache}>
+    <button class="btn-ghost" onclick={clearCleanupCache} disabled={clearingCleanupCache || savingCleanupCache}>
       {clearingCleanupCache ? 'Clearing…' : 'Clear cache'}
     </button>
     <Toggle checked={cleanupCacheEnabled} onchange={handleCleanupCache} label="Cleanup cache" disabled={savingCleanupCache || clearingCleanupCache} />

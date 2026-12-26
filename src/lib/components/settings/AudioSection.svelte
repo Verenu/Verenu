@@ -520,7 +520,6 @@
 </div>
 
 <style>
-  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .audio-settings-fields[inert] { opacity: var(--ui-disabled-opacity); }
   .load-callout { margin-bottom: 16px; }
   .row-callout { width: 100%; margin-top: 12px; }

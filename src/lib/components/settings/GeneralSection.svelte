@@ -9,6 +9,7 @@
   import Toggle from '../Toggle.svelte';
   import CompactSelect from '../CompactSelect.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import Keycaps from '../Keycaps.svelte';
   import DictationProblems from './DictationProblems.svelte';
   import MicrophonePicker from './MicrophonePicker.svelte';
   import InfoTip from '../InfoTip.svelte';
@@ -136,7 +137,7 @@
   let recordingHotkey = $state(false);
   let capturedKeys = $state<string[]>([]);
   const copyShortcut = $derived(
-    isLinux && desktopShortcut('copy') ? desktopShortcut('copy')?.active?.split('+') ?? [] : isMac ? ['⌥', '⌘', 'C'] : ['Ctrl', 'Alt', 'C'],
+    isLinux && desktopShortcut('copy') ? desktopShortcut('copy')?.active?.split('+').map((key) => key.trim()) ?? [] : isMac ? ['⌥', '⌘', 'C'] : ['Ctrl', 'Alt', 'C'],
   );
   let hotkeyError = $state('');
   const hotkeyRules = isMac ? 'Use modifiers with one key, or a function key on its own.'
@@ -171,16 +172,17 @@
     return formatKeyLabel(code);
   }
 
-  function formatHotkeyDisplay(hk: string[]): string {
-    return hk.filter(Boolean).map(formatHotkeyBadgeLabel).join(' + ');
+  function hotkeyKeys(hk: string[]): string[] {
+    return hk.filter(Boolean).map(formatHotkeyBadgeLabel);
   }
 
-  let buttonText = $derived(
-    recordingHotkey && captureTarget === 'dictation'
-      ? capturedKeys.length ? formatHotkeyDisplay(capturedKeys) : 'Hold your shortcut...'
-      : hotkeyState === 'saving' && captureTarget === 'dictation' ? 'Saving...'
-      : isLinux && !isAndroid && desktopShortcut('dictation') ? desktopShortcut('dictation')?.active?.split('+').join(' + ') ?? 'Unavailable' : formatHotkeyDisplay(hotkey)
-  );
+  const dictationButton = $derived.by((): string | string[] => {
+    if (recordingHotkey && captureTarget === 'dictation') return capturedKeys.length ? hotkeyKeys(capturedKeys) : 'Hold your shortcut…';
+    if (hotkeyState === 'saving' && captureTarget === 'dictation') return 'Saving…';
+    if (!isLinux || isAndroid || !desktopShortcut('dictation')) return hotkeyKeys(hotkey);
+    return desktopShortcut('dictation')?.active?.split('+').map((key) => key.trim()) ?? 'Unavailable';
+  });
+  const buttonText = $derived(dictationButton.toString());
 
   $effect.pre(() => {
     void buttonText;
@@ -324,7 +326,7 @@
     const parsed = splitModelId(transcriptionModelStore.defaultModel);
     const modelName = parsed ? modelDisplayLabel(parsed.provider, parsed.model) : 'this model';
     const count = visibleLanguages.length;
-    return ` · ${count} ${count === 1 ? 'language' : 'languages'} for ${modelName}`;
+    return ` ${modelName} knows ${count} ${count === 1 ? 'language' : 'languages'}.`;
   });
 
   $effect(() => {
@@ -607,7 +609,7 @@
       class:error={captureTarget === 'dictation' && hotkeyState === 'error'}
     >
       {#key buttonText}
-        <span aria-live="polite" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>{buttonText}</span>
+        <span aria-live="polite" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>{#if typeof dictationButton === 'string'}{dictationButton}{:else}<Keycaps keys={dictationButton} />{/if}</span>
       {/key}
     </button>
   </div>
@@ -629,8 +631,7 @@
           disabled={hotkeyState === 'saving' || (recordingHotkey && !capturing)}
           aria-label={`Change ${control.label} shortcut`} aria-describedby={`${control.id}-help`}
           onclick={(e) => startRecordingHotkey(e, control.id)}>
-          {capturing ? capturedKeys.length ? formatHotkeyDisplay(capturedKeys) : 'Press a key…'
-            : `${formatKeyLabel(controlKeys[control.id])}${status?.active === null || (status?.conflict && control.id === 'handsfree') ? ' · Unavailable' : status?.conflict ? ' · Conflict' : ''}`}
+          {#if capturing && !capturedKeys.length}Press a key…{:else}<Keycaps keys={capturing ? hotkeyKeys(capturedKeys) : [formatKeyLabel(controlKeys[control.id])]} />{#if !capturing}{status?.active === null || (status?.conflict && control.id === 'handsfree') ? ' · Unavailable' : status?.conflict ? ' · Conflict' : ''}{/if}{/if}
         </button>
       </div>
     {/each}
@@ -641,7 +642,7 @@
       <div class="desc">Puts your last dictation back on the clipboard.</div>
       {#if isLinux}<DesktopShortcutStatus id="copy" />{/if}
     </div>
-    <span class="keycaps">{#each copyShortcut as key}<kbd>{key}</kbd>{' '}{:else}<span class="desc">Unavailable</span>{/each}</span>
+    {#if copyShortcut.length}<Keycaps keys={copyShortcut} />{:else}<span class="desc">Unavailable</span>{/if}
   </div>
   {#if isWindows || isLinux}
     <div class="setting-row" data-setting-target="audio-mic-mute-button">
@@ -657,7 +658,7 @@
 <h3 class="settings-subhead">Your voice</h3>
 <MicrophonePicker value={selectedMic} target="general-microphone" onselect={saveMic} />
 <div class="setting-row" data-setting-target="general-language">
-  <div class="lang-setting-text"><div class="label">Spoken language</div><div class="desc">The language you speak{languageScopeNote}</div></div>
+  <div class="lang-setting-text"><div class="label">Spoken language</div><div class="desc">The language you speak.{languageScopeNote}</div></div>
   <div class="ui-dropdown language-dropdown" role="presentation" onkeydown={(e) => { if (e.key === 'Escape' && languageDropdownOpen) { languageDropdownOpen = false; e.stopPropagation(); } }}>
     <button
       class="ui-dropdown-trigger ui-dropdown-trigger--compact language-btn"
