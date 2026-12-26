@@ -347,6 +347,7 @@ pub fn start_recording_session_ex_with_context(
             }
         };
         st.recording_context = Some(recording_context.clone());
+        crate::core::undo_paste::forget();
         let durable_id = if options.durable {
             let id = if st.failover_reuse_id {
                 st.failover_reuse_id = false;
@@ -420,6 +421,7 @@ pub fn start_recording_session_ex_with_context(
         Ok(mut session) => {
             session.nvidia_reuse = nvidia_reuse;
             session.realtime_reuse = realtime;
+            super::stages_style::announce_cleanup_in_background(app, target.clone(), recording_context.id);
             #[cfg(target_os = "linux")]
             if let Some(settings) = duck_settings {
                 if let Err(error) = session.start_output_duck(settings) {

@@ -205,6 +205,7 @@ const defaultSettings: Record<string, unknown> = {
   cleanup_prompt_overrides: {},
   local_model_memory_policy: 'unload_after_5m',
   hotkey: defaultHotkey,
+  pill_edge: 'bottom',
 };
 
 let devStorageFullSimulation = false;
@@ -724,6 +725,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return 'dev-00000000-0000-4000-8000-000000000000' as T;
     case 'frontend_ready':
       return undefined as T;
+    case 'pill_placement_support':
+      return true as T;
     case 'get_setting':
       return getDevSetting(String(args?.key ?? '')) as T;
     case 'get_effective_transcription_model': {

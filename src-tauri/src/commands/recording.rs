@@ -380,60 +380,28 @@ pub fn native_test_pill(
 }
 
 #[tauri::command]
-pub fn hide_dictation_pill(app: AppHandle) -> Result<(), String> {
-    crate::pipeline::hide_pill(&app);
+pub fn hide_dictation_pill(app: AppHandle, expected_state: Option<String>) -> Result<(), String> {
+    crate::pipeline::dismiss_pill(&app, expected_state.as_deref());
     Ok(())
 }
 
+/// Whether this desktop lets Verenu choose the pill's screen edge.
 #[tauri::command]
-pub fn set_pill_size(
-    app: AppHandle,
-    state: tauri::State<'_, SharedState>,
-    width: f64,
-    height: f64,
-) -> Result<(), String> {
+pub fn pill_placement_support() -> bool {
+    #[cfg(target_os = "linux")]
     {
-        let Some(pill) = app.get_webview_window("pill") else {
-            return Ok(());
-        };
-
-        let width_points = if width.is_finite() {
-            width.clamp(60.0, 440.0).round()
-        } else {
-            60.0
-        };
-        let height_points = if height.is_finite() {
-            height.clamp(44.0, 420.0).round()
-        } else {
-            44.0
-        };
-
-        let placement =
-            crate::pipeline::placement_for_current_monitor(&pill, width_points, height_points)
-                .unwrap_or_else(|| {
-                    let scale = pill.scale_factor().unwrap_or(1.0).max(0.1);
-                    let cur_pos = pill.outer_position().unwrap_or_default();
-                    let w = (width_points * scale).round() as i32;
-                    let h = (height_points * scale).round() as i32;
-                    let (cur_w, cur_h) = pill
-                        .outer_size()
-                        .map(|size| (size.width as f64, size.height as f64))
-                        .unwrap_or((w as f64, h as f64));
-                    crate::pipeline::PillPlacement {
-                        x: cur_pos.x + ((cur_w - w as f64) / 2.0).round() as i32,
-                        y: cur_pos.y + (cur_h - h as f64).round() as i32,
-                        width: w,
-                        height: h,
-                    }
-                });
-        let mut st = lock_state(&state)?;
-        st.pill_width_points = width_points;
-        st.pill_height_points = height_points;
-        st.pill_placement = Some(placement);
-        drop(st);
-        crate::pipeline::apply_pill_placement(&pill, placement);
-        Ok(())
+        crate::pipeline::placement_backend() != crate::pipeline::PlacementBackend::CompositorDecides
     }
+    #[cfg(not(target_os = "linux"))]
+    {
+        cfg!(desktop)
+    }
+}
+
+/// Sends the target app its undo shortcut, once, for the dictation just pasted.
+#[tauri::command]
+pub async fn undo_last_paste() -> Result<(), String> {
+    super::run_blocking("undo_last_paste", crate::core::undo_paste::undo_last).await
 }
 
 #[tauri::command]

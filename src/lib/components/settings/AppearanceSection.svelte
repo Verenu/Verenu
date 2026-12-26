@@ -22,6 +22,7 @@
   import { DEFAULT_INTERFACE_FONT, INTERFACE_FONT_OPTIONS, applyInterfaceFont, normalizeInterfaceFont } from '../../interfaceFont';
   import { invoke } from '../../tauri';
   import AccentSwatches from './AccentSwatches.svelte';
+  import PillEdgePicker from './PillEdgePicker.svelte';
   import ThemePreview from './ThemePreview.svelte';
 
   type Filter = 'all' | 'dark' | 'light';
@@ -422,6 +423,13 @@
         </button>
       </div>
     {/each}
+  </div>
+{/if}
+
+{#if !isAndroid}
+  <h3 class="settings-subhead">Pill position</h3>
+  <div class="ap-card pill-card">
+    <PillEdgePicker />
   </div>
 {/if}
 

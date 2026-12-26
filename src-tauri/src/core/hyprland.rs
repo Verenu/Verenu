@@ -49,6 +49,8 @@ pub(crate) struct Workspace {
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LogicalMonitor {
+    pub x: f64,
+    pub y: f64,
     pub work_x: f64,
     pub work_y: f64,
     pub work_width: f64,
@@ -78,6 +80,8 @@ impl HyprMonitor {
         let logical_height = f64::from(self.height) / scale;
         let [left, top, right, bottom] = self.reserved;
         LogicalMonitor {
+            x: f64::from(self.x),
+            y: f64::from(self.y),
             work_x: f64::from(self.x + left),
             work_y: f64::from(self.y + top),
             work_width: (logical_width - f64::from(left + right)).max(1.0),
@@ -249,9 +253,9 @@ pub(crate) fn focus(address: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Result<(), String> {
+pub(crate) fn is_terminal(class_name: &str, tags: &[String]) -> bool {
     let class = class_name.to_ascii_lowercase();
-    let terminal = [
+    [
         "foot",
         "kitty",
         "alacritty",
@@ -268,7 +272,12 @@ pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Re
     .any(|name| class.contains(name))
         || tags
             .iter()
-            .any(|tag| tag.trim_end_matches('*').eq_ignore_ascii_case("terminal"));
+            .any(|tag| tag.trim_end_matches('*').eq_ignore_ascii_case("terminal"))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Result<(), String> {
+    let terminal = is_terminal(class_name, tags);
     let (mods, key) = if terminal {
         ("SHIFT", "INSERT")
     } else {
@@ -278,15 +287,32 @@ pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Re
         "linux injection: selected {} paste gesture",
         if terminal { "terminal" } else { "standard" }
     );
+    press_chord(
+        mods,
+        key,
+        "Hyprland paste IPC unavailable",
+        "Hyprland could not dispatch paste to the original target",
+    )
+}
+
+/// Sends the standard undo shortcut to the focused window.
+#[cfg(target_os = "linux")]
+pub(crate) fn dispatch_undo() -> Result<(), String> {
+    press_chord(
+        "CTRL",
+        "Z",
+        "Hyprland undo IPC unavailable",
+        "Hyprland could not send undo to the original target",
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn press_chord(mods: &str, key: &str, unavailable: &str, failed: &str) -> Result<(), String> {
     for state in ["down", "up"] {
         let expression = format!(
             "hl.dsp.send_key_state({{ mods = '{mods}', key = '{key}', state = '{state}' }})"
         );
-        dispatch(
-            &expression,
-            "Hyprland paste IPC unavailable",
-            "Hyprland could not dispatch paste to the original target",
-        )?;
+        dispatch(&expression, unavailable, failed)?;
         if state == "down" {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
@@ -475,15 +501,23 @@ pub(crate) fn verenu_config_errors_present(errors: &[String]) -> bool {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn pill_window_after_show() -> Option<ActiveWindow> {
-    for attempt in 0..10 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(150);
+    loop {
         if let Some(window) = pill_window() {
             return Some(window);
         }
-        if attempt < 9 {
-            std::thread::sleep(std::time::Duration::from_millis(15));
+        if std::time::Instant::now() >= deadline {
+            return None;
         }
+        std::thread::sleep(std::time::Duration::from_millis(3));
     }
-    None
+}
+
+/// The pointer in the compositor's global logical coordinates.
+#[cfg(target_os = "linux")]
+pub(crate) fn cursor_position() -> Option<(f64, f64)> {
+    let position: serde_json::Value = hyprctl_json(&["-j", "cursorpos"])?;
+    Some((position.get("x")?.as_f64()?, position.get("y")?.as_f64()?))
 }
 
 #[cfg(target_os = "linux")]
@@ -1095,6 +1129,8 @@ mod tests {
         assert_eq!(
             monitor.logical_work_area(),
             LogicalMonitor {
+                x: 0.0,
+                y: 1080.0,
                 work_x: 0.0,
                 work_y: 1106.0,
                 work_width: 2048.0,
