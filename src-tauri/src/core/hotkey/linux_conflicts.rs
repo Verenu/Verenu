@@ -16,7 +16,11 @@ pub(super) struct Binding {
     pub ignore_mods: bool,
 }
 
-pub(super) fn bindings(action: &str) -> Result<Vec<Binding>, String> {
+/// The compositor's own answer, over its socket when there is one.
+pub(super) fn read_desktop() -> Result<Vec<u8>, String> {
+    if let Some(response) = crate::core::hyprland::socket_request("j/binds") {
+        return response.map_err(|_| "Cannot check desktop shortcuts".to_string());
+    }
     let output = std::process::Command::new("hyprctl")
         .args(["-j", "binds"])
         .output()
@@ -24,7 +28,11 @@ pub(super) fn bindings(action: &str) -> Result<Vec<Binding>, String> {
     if !output.status.success() {
         return Err("Cannot check desktop shortcuts".into());
     }
-    let mut bindings: Vec<Binding> = serde_json::from_slice(&output.stdout)
+    Ok(output.stdout)
+}
+
+pub(super) fn bindings(action: &str) -> Result<Vec<Binding>, String> {
+    let mut bindings: Vec<Binding> = serde_json::from_slice(&read_desktop()?)
         .map_err(|_| "Cannot read desktop shortcuts".to_string())?;
     for status in super::super::shortcut_status::get_shortcut_status() {
         if status.id == action {

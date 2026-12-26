@@ -395,6 +395,7 @@ async fn authorize(
         });
     }
     crate::app_setup::show_main_window(&agent.app);
+    let _ = agent.app.emit("verenu:agent-request", ());
     (
         StatusCode::OK,
         Json(json!({"code":code, "expires_in_seconds":120})),

@@ -149,12 +149,22 @@ mod caps_lock_tests {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn socket_request(command: &str) -> Option<std::io::Result<Vec<u8>>> {
-    let path = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?)
+fn socket_path(name: &str) -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?)
         .join("hypr")
         .join(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?)
-        .join(".socket.sock");
-    let stream = std::os::unix::net::UnixStream::connect(path).ok()?;
+        .join(name))
+}
+
+/// Hyprland writes one line per desktop event here, such as a config reload.
+#[cfg(target_os = "linux")]
+pub(crate) fn event_socket_path() -> Option<std::path::PathBuf> {
+    socket_path(".socket2.sock")
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn socket_request(command: &str) -> Option<std::io::Result<Vec<u8>>> {
+    let stream = std::os::unix::net::UnixStream::connect(socket_path(".socket.sock")?).ok()?;
     Some(socket_exchange(stream, command))
 }
 

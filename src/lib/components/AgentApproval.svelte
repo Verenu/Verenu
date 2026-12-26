@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { invoke, isTauriRuntime } from '../tauri';
+  import { invoke, isTauriRuntime, listen } from '../tauri';
+  import { startPolling } from '../polling';
   import AgentPairDialog from './AgentPairDialog.svelte';
 
   let request = $state<{ code: string; id: string; persistent: boolean } | null>(null);
@@ -20,9 +21,15 @@
   }
 
   onMount(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), 1000);
-    return () => clearInterval(timer);
+    // The backend announces each request, so a hidden window needs no timer.
+    // Becoming visible also refreshes, in case the announcement was missed.
+    const poll = startPolling(refresh, 1000);
+    const unlisten = listen('verenu:agent-request', poll.request);
+    void unlisten.then(poll.request, () => {});
+    return () => {
+      poll.stop();
+      void unlisten.then((stop) => stop(), () => {});
+    };
   });
 </script>
 
