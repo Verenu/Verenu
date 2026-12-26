@@ -105,7 +105,7 @@
     await invoke('clear_diagnostics').then(() => { say('Diagnostics cleared.'); void refresh(); }).catch((error) => say(`Could not clear: ${String(error).slice(0, 120)}`));
   }
 
-  const copyReport = () => copy(buildReport(snapshot, frontendMetrics, read.findings, { verdict: `${read.verdict.title}. ${read.verdict.detail}`, problems: read.problems }), 'Report copied. It holds no dictated text, keys, or file paths.');
+  const copyReport = () => copy(buildReport(snapshot, frontendMetrics, read.findings, { verdict: `${read.verdict.title}. ${read.verdict.detail}`, problems: read.problems }), 'Report copied without keys, file paths, or quoted text. Read it before you share it.');
   function openRun(id: string) { selectedRun = id; view = 'dictations'; }
   function openLogs(run: Run) {
     logSpan = { id: run.id, label: clockTime(run.startedAt), from: run.startedAt, to: (run.trace.ended_at_ms ?? Date.now()) + 1_500 };
