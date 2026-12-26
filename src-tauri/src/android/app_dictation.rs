@@ -62,10 +62,8 @@ fn display_name(label: &str, package: &str) -> String {
         None | Some(0) => package.to_owned(),
         Some(extra) => format!("…{}", package.chars().skip(extra + 1).collect::<String>()),
     };
-    [label, &package]
-        .into_iter()
-        .find_map(|name| app_access::clean_name(name, app_access::KIND_ANDROID_APP))
-        .unwrap_or_else(|| "Unnamed app".into())
+    let clean = |name: &str| app_access::clean_name(name, app_access::KIND_ANDROID_APP);
+    clean(label).or_else(|| clean(&package)).unwrap_or_else(|| "Unnamed app".into())
 }
 
 /// `None` for a path that is not ours.

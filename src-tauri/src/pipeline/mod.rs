@@ -41,6 +41,9 @@ mod pill {
 
     pub(crate) fn hide_pill(_app: &AppHandle) {}
 
+    /// The sheet in `VerenuDictateActivity` names the app on Android.
+    pub(crate) fn keep_app_pill(_app: &AppHandle) {}
+
     pub(crate) fn set_pill_interactive(
         _app: &AppHandle,
         _interactive: bool,
