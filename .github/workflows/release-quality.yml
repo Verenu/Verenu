@@ -112,12 +112,15 @@ jobs:
           project: ${{ matrix.project }}
           rust-cache: session
   rust:
-    name: Release ${{ matrix.check == 'clippy' && 'Rust lint' || 'Rust tests' }} (${{ matrix.os }})
+    name: Release ${{ matrix.check == 'all' && 'Rust lint and tests' || matrix.check == 'clippy' && 'Rust lint' || 'Rust tests' }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-        check: [test, clippy]
+        include:
+          - { os: windows-latest, check: test }
+          - { os: windows-latest, check: clippy }
+          # Leave Mac runners free for the installer build.
+          - { os: macos-latest, check: all }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -137,9 +140,12 @@ jobs:
           workspaces: src-tauri
           shared-key: pr-${{ matrix.check }}
           save-if: false
+      - name: Reuse the FluidAudio helper build
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/fluid-speech-cache
       - name: Run Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
-        if: matrix.check == 'test'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "test"]'), matrix.check) }}
       - name: Lint Rust with Clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked -- -D warnings
-        if: matrix.check == 'clippy'
+        if: ${{ !cancelled() && contains(fromJSON('["all", "clippy"]'), matrix.check) }}
