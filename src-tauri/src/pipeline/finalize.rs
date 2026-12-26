@@ -48,6 +48,40 @@ fn dictionary_protects_initial_case(text: &str, entries: &[db::DictionaryEntry])
     })
 }
 
+/// Usage counts for one saved dictation. They are best effort, and each one is its own
+/// disk commit, so they are written after delivery instead of holding up the paste.
+struct UsageCounts {
+    vocabulary_used: Vec<i64>,
+    applied_term_ids: Vec<i64>,
+    dictionary_fixes: i64,
+}
+
+impl UsageCounts {
+    /// Takes the delivery outcome so the counts cannot be written before delivery ends.
+    /// Every outcome counts, including a failed paste. All writes share one database
+    /// lock, so this must not start early in the background either.
+    async fn record_after_delivery(self, db: &DbHandle, _delivered: &injection::InjectionOutcome) {
+        let db = db.clone();
+        if let Err(e) = tokio::task::spawn_blocking(move || self.record(&db)).await {
+            log::warn!("pipeline: usage count task panicked: {e}");
+        }
+    }
+
+    fn record(&self, db: &DbHandle) {
+        if db::record_vocabulary_activity(db, &self.vocabulary_used).is_err() {
+            log::warn!("pipeline: failed to record vocabulary activity");
+        }
+        if self.dictionary_fixes > 0 {
+            if let Err(e) = db::increment_lifetime_dictionary_fixes(db, self.dictionary_fixes) {
+                log::warn!("pipeline: failed to record dictionary fixes: {e}");
+            }
+            if db::record_dictionary_usage(db, &self.applied_term_ids).is_err() {
+                log::warn!("pipeline: failed to record library usage");
+            }
+        }
+    }
+}
+
 pub(super) async fn finalize_pipeline_completion(
     app: &AppHandle,
     state: &SharedState,
@@ -143,12 +177,15 @@ pub(super) async fn finalize_pipeline_completion(
     let clean_for_insert = private_text.clone();
     let api_used_for_insert = ctx.api_used.to_string();
     let duration_for_insert = ctx.duration_ms as i64;
-    let dictionary_fixes_applied = applied_dict_ids.len() as i64;
     let context_for_insert = Some(ctx.context.id);
     let website_for_insert = ctx.context.website_domain.clone();
-    let vocabulary_used = dictionary::vocabulary_used_ids(ctx.dict_entries, &[ctx.raw, &private_text]);
+    let usage_counts = UsageCounts {
+        vocabulary_used: dictionary::vocabulary_used_ids(ctx.dict_entries, &[ctx.raw, &private_text]),
+        applied_term_ids,
+        dictionary_fixes: applied_dict_ids.len() as i64,
+    };
     let entry = match tokio::task::spawn_blocking(move || -> anyhow::Result<db::RecentEntry> {
-        let entry = db::insert_transcription_with_metrics(
+        db::insert_transcription_with_metrics(
             &db_for_insert,
             &raw_for_insert,
             &clean_for_insert,
@@ -159,21 +196,7 @@ pub(super) async fn finalize_pipeline_completion(
             context_for_insert,
             website_for_insert.as_deref(),
             Some((vocabulary_replacements, snippet_expansions)),
-        )?;
-        if db::record_vocabulary_activity(&db_for_insert, &vocabulary_used).is_err() {
-            log::warn!("pipeline: failed to record vocabulary activity");
-        }
-        if dictionary_fixes_applied > 0 {
-            if let Err(e) =
-                db::increment_lifetime_dictionary_fixes(&db_for_insert, dictionary_fixes_applied)
-            {
-                log::warn!("pipeline: failed to record dictionary fixes: {e}");
-            }
-            if db::record_dictionary_usage(&db_for_insert, &applied_term_ids).is_err() {
-                log::warn!("pipeline: failed to record library usage");
-            }
-        }
-        Ok(entry)
+        )
     })
     .await
     {
@@ -341,12 +364,11 @@ pub(super) async fn finalize_pipeline_completion(
         ctx.duration_ms,
         injection_elapsed.as_millis()
     );
-    let injected_text = injected.text;
     if let Some(telemetry) = ctx.telemetry {
         // Contextual formatting can change the first letter and spacing on the way in.
         telemetry.archive(|draft| {
             let inserted = injected.case_decision != "inject_failed" && ctx.clipboard_plan.is_none();
-            draft.set("inserted_text", serde_json::json!(inserted.then_some(&injected_text)));
+            draft.set("inserted_text", serde_json::json!(inserted.then_some(&injected.text)));
         });
     }
     let history_log = if let Some(telemetry) = ctx.telemetry {
@@ -370,6 +392,8 @@ pub(super) async fn finalize_pipeline_completion(
     } else {
         None
     };
+    // Before "verenu:transcribed", which makes Home and Insights reload their counts.
+    usage_counts.record_after_delivery(db_handle.inner(), &injected).await;
     if let Some(task) = api_calls_task {
         match task.await {
             Ok(Ok(())) => {}
@@ -384,6 +408,7 @@ pub(super) async fn finalize_pipeline_completion(
             log::warn!("pipeline: could not save dictation log: {error}");
         }
     }
+    let injected_text = injected.text;
     log::debug!(
         "pipeline: delivery done contextual_formatting={} context_state={} case_decision={} probe_source={} selection_state={} output_chars={} stage_ms={}",
         ctx.cfg.contextual_formatting_enabled,
@@ -477,6 +502,61 @@ mod tests {
             inherited_from_everywhere: false,
             assigned_to_context: false,
         }
+    }
+
+    fn count(db: &DbHandle, sql: &str) -> i64 {
+        db.lock().unwrap().query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    const FIXES: &str = "SELECT COALESCE(SUM(dictionary_fixes), 0) FROM lifetime_stats";
+    const TERM_HITS: &str = "SELECT COALESCE(SUM(hits), 0) FROM library_usage_daily";
+    const VOCABULARY: &str = "SELECT COUNT(*) FROM vocabulary_expiration_usage";
+
+    fn usage_fixture() -> (DbHandle, UsageCounts) {
+        let db = db::open(":memory:").unwrap();
+        let term =
+            db::insert_dictionary_entry_returning(&db, "Synthetic", Some("sinthetic"), None).unwrap();
+        db::set_vocabulary_expiration(&db, Some(7)).unwrap();
+        db.lock().unwrap().execute("DELETE FROM vocabulary_expiration_usage", []).unwrap();
+        let counts = UsageCounts {
+            vocabulary_used: vec![term.id],
+            applied_term_ids: vec![term.id],
+            dictionary_fixes: 2,
+        };
+        (db, counts)
+    }
+
+    #[tokio::test]
+    async fn usage_counts_are_all_written_for_every_delivery_outcome() {
+        for case_decision in [
+            "inject_failed",
+            "clipboard_fallback",
+            "setup_try_event",
+            "android_accessibility_handoff",
+            "unchanged",
+        ] {
+            let (db, counts) = usage_fixture();
+            let delivered = injection::InjectionOutcome {
+                text: "synthetic".into(),
+                context_state: "unknown",
+                case_decision,
+                probe_source: "unavailable",
+                selection_state: "unknown",
+            };
+            counts.record_after_delivery(&db, &delivered).await;
+            // Awaited, so a reload triggered straight afterwards sees all three.
+            assert_eq!(count(&db, FIXES), 2, "{case_decision}");
+            assert_eq!(count(&db, TERM_HITS), 1, "{case_decision}");
+            assert_eq!(count(&db, VOCABULARY), 1, "{case_decision}");
+        }
+    }
+
+    #[test]
+    fn one_failed_usage_count_does_not_stop_the_others() {
+        let (db, counts) = usage_fixture();
+        db.lock().unwrap().execute_batch("DROP TABLE vocabulary_expiration_settings; DROP TABLE lifetime_stats;").unwrap();
+        counts.record(&db);
+        assert_eq!(count(&db, TERM_HITS), 1);
     }
 
     #[test]

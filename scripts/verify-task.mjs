@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { root, sourceIdentity, changedFiles, artifact } from './verification/identity.mjs';
-import { requirements, nativeRequirements, evaluate, incompleteUnlessFailed } from './verification/policy.mjs';
+import { requirements, nativeRequirements, evaluate, incompleteUnlessFailed, nextSteps, observedRecords } from './verification/policy.mjs';
 import { beginShutdown, run } from './verification/process.mjs';
 import { matchesTaskSessionMode, matchesTaskSessionPartition, taskSessionArguments, taskSessionCoverage, taskSessionPartitions, taskSessionPlan } from './verification/task-session-plan.mjs';
 
@@ -20,6 +20,7 @@ function option(name, fallback) {
 }
 if (args.includes('--help')) {
   console.log('npm run verify:task -- [--task private-task.json] [--evidence report.json] [--require session,native] [--base master] [--report PATH] [--inspect-only]');
+  console.log('Record that a criterion passed: --observed "ID=OUTCOME" --artifact PATH [--artifact PATH], repeated for each one. Record a failure with --evidence and status "failed".');
   console.log('A changed task without acceptance criteria stays incomplete; provide --task to record observable outcomes.');
   process.exit(0);
 }
@@ -32,7 +33,14 @@ const native = nativeRequirements(files, task.native || []);
 if (native.length && !required.includes('native-integration')) required.push('native-integration');
 const directory = path.join(root, 'test-results', `task-${randomUUID()}`);
 const reportPath = path.resolve(option('--report', path.join(directory, 'verification.json')));
-const records = [];
+const records = observedRecords(args, task.acceptance || [], identity, (file) => {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile() || !stat.size) throw new Error(`--artifact ${file} must be a file with content`);
+  const report = fs.statSync(reportPath, { throwIfNoEntry: false });
+  if (report && report.ino === stat.ino && report.dev === stat.dev) throw new Error('--artifact must not be the --report file, which this run overwrites');
+  return artifact(file);
+});
+const observed = [...records];
 const supplied = option('--evidence', null);
 if (supplied) {
   const evidence = JSON.parse(fs.readFileSync(supplied, 'utf8'));
@@ -104,18 +112,22 @@ if (!args.includes('--inspect-only')) {
           else if (renderer.tests.some((row) => row.status !== 'passed' || row.regression_status === 'flaky')) status = incompleteUnlessFailed(status);
         } catch { status = result.status === 'failed' ? 'failed' : 'incomplete'; }
       }
-      records.push({ ...result, category, status, observed: `${category} check ${index + 1} ${status}`, fingerprint: identity.fingerprint, worktree: identity.worktree, artifacts: [artifact(result.log), ...(detail ? [artifact(childReport)] : [])], reason: detail?.reason || result.reason, ...(['session', 'pipeline'].includes(category) ? { partition: detail?.partition, ...(detail ? { sessionReport: artifact(childReport) } : {}) } : {}), ...(detail?.scope ? { scope: detail.scope, platform: detail.platform } : {}) });
+      records.push({ ...result, category, status, observed: `${category} check ${index + 1} ${status}`, fingerprint: identity.fingerprint, worktree: identity.worktree, artifacts: [artifact(result.log), ...(detail ? [artifact(childReport)] : [])], reason: detail?.reason || result.reason, ...(['session', 'pipeline'].includes(category) ? { partition: detail?.partition, ...(detail ? { sessionReport: artifact(childReport) } : {}) } : {}), ...(detail?.scope ? { scope: detail.scope, platform: detail.platform } : {}), ...(detail?.unsupported ? { unsupported: true } : {}) });
     }
   }
 }
 for (const category of ['session', 'pipeline']) {
   const found = records.filter(record => record.category === category);
   // Evidence recorded by an earlier full pipeline run still counts.
-  if (required.includes(category) && !taskSessionCoverage(found, taskSessionPlan(category, required)) && !taskSessionCoverage(found)) {
+  if (required.includes(category) && found.length && !taskSessionCoverage(found, taskSessionPlan(category, required)) && !taskSessionCoverage(found)) {
     records.push({ category, status: 'incomplete', fingerprint: identity.fingerprint, worktree: identity.worktree, reason: 'Session partition coverage is missing or duplicated' });
   }
 }
 if (sourceIdentity().fingerprint !== identity.fingerprint) records.push({ category: required[0] || 'static', status: 'incomplete', reason: 'Source changed while checks ran' });
+for (const record of observed) for (const item of record.artifacts) {
+  // Checks ran after these files were hashed, and one could have changed them.
+  try { if (artifact(item.path).sha256 !== item.sha256) record.status = 'incomplete'; } catch { record.status = 'incomplete'; }
+}
 const outcome = evaluate(required, records, identity, task.acceptance || [], native);
 if (!task.acceptance?.length && required.length) {
   outcome.issues.push({ category: 'acceptance', status: 'incomplete', reason: 'Define task acceptance criteria with --task and supply observed outcomes' });
@@ -125,4 +137,5 @@ fs.mkdirSync(path.dirname(reportPath), { recursive: true });
 fs.writeFileSync(reportPath, JSON.stringify({ schemaVersion: 1, ...outcome, identity, changedFiles: files, required, native, acceptance: task.acceptance || [], records, checkedAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
 console.log(`Task verification: ${outcome.status}. Report: ${reportPath}`);
 for (const issue of outcome.issues) console.log(`${issue.category}: ${issue.reason}`);
+for (const step of nextSteps(outcome.issues, process.platform)) console.log(`Next: ${step}`);
 process.exitCode = outcome.status === 'verified' ? 0 : outcome.status === 'failed' ? 1 : 2;

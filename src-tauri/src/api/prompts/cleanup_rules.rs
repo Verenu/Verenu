@@ -1,5 +1,6 @@
 use super::count_words;
 use crate::api::cleanup::escape_transcript_xml as escape_markup;
+use crate::data::store;
 
 pub(super) fn formatting_rules(intensity: &str) -> &'static str {
     match intensity {
@@ -163,13 +164,24 @@ pub(super) fn collapse_blank_lines(value: &str) -> String {
     result
 }
 
-pub fn cleanup_max_output_tokens(intensity: &str, input_text: &str) -> u32 {
+/// Light and Medium take the larger of a word count and half the input's bytes.
+/// Words alone undercount long dictations and text without spaces, such as
+/// Chinese and Japanese, which cut the reply off. On-device models have a 4,096
+/// token window for prompt and reply, and Apple Intelligence refuses requests
+/// whose reserved reply does not fit in it, so their caps are lower.
+pub fn cleanup_max_output_tokens(provider_id: &str, intensity: &str, input_text: &str) -> u32 {
     let input_words = count_words(input_text) as u32;
+    let byte_cap = match provider_id {
+        store::APPLE_INTELLIGENCE => 1024,
+        store::LOCAL => 2048,
+        _ => 4096,
+    };
+    let from_bytes = (input_text.len() / 2 + 64).min(byte_cap) as u32;
     match intensity {
         "none" => (input_words + 32).clamp(64, 512),
-        "light" => (input_words * 2 + 32).clamp(96, 768),
+        "light" => (input_words * 2 + 32).clamp(96, 768).max(from_bytes),
         "high" => (input_text.len().min(6144) as u32 + 2048).clamp(2048, 8192),
-        _ => (input_words * 2 + 64).clamp(128, 1024),
+        _ => (input_words * 2 + 64).clamp(128, 1024).max(from_bytes),
     }
 }
 
