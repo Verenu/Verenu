@@ -95,7 +95,8 @@ describe('settings search', () => {
     expect(searchSettings('pill', visibleSections, 24, true).map((entry) => entry.id)).toEqual(
       expect.arrayContaining(['general-pill-position', 'general-cover-keyboard-mic']),
     );
-    expect(searchSettings('pill', visibleSections, 24, false)).toEqual([]);
+    expect(searchSettings('pill', visibleSections, 24, false).map((entry) => entry.id)).toEqual(['appearance-pill-edge']);
+    expect(searchSettings('pill', visibleSections, 24, true).map((entry) => entry.id)).not.toContain('appearance-pill-edge');
   });
 });
 

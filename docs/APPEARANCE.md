@@ -14,6 +14,15 @@ Choose **System**, **Light**, or **Dark** under Appearance, or pick a theme from
 
 The current palette avoids the older cream light theme and orange-brown dark theme. Backgrounds, dividers, and text stay neutral so the accent color remains distinct.
 
+### Pill position
+
+Under Appearance, **Pill position** puts the dictation pill at the bottom, top, left, or right of the screen. Click an edge in the diagram, or use the arrow keys. The pill shows itself there for a moment.
+
+- The pill appears on the monitor you dictate into and keeps clear of docks, bars, and taskbars.
+- On the left and right it stands upright. Messages open toward the middle of the screen.
+- Linux on Hyprland and X11 supports all four edges. Other Wayland desktops, such as GNOME and KDE, decide where windows go, so the setting is turned off there.
+- On Android, the pill follows the keyboard instead. Its position is under **Settings -> General**.
+
 ### Themes
 
 Under Appearance, **System**, **Light**, and **Dark** are preview cards. Below them the **Themes** gallery lists built-in palettes (Catppuccin Mocha and Latte, Tokyo Night, Nord, Gruvbox Dark and Light, Solarized Light, Dracula, Rosé Pine and Rosé Pine Dawn, Everforest, Kanagawa, One Dark, GitHub Light, and Paper) and your saved themes. Click a card to apply it. Themes are available on Windows, macOS, and Linux.
