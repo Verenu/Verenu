@@ -380,7 +380,7 @@ async fn openai_compat(
         prompt.chars().count()
     );
     let request_started = std::time::Instant::now();
-    crate::legal_consent::require_consent()?;
+    crate::legal_consent::require_network()?;
     let resp = request.send().await?;
     let status = resp.status();
     let request_id = super::response_request_id(&resp);
@@ -554,6 +554,17 @@ fn split_cached_evidence(prompt: &str) -> (&str, Option<String>, bool) {
     (standing, Some(evidence), true)
 }
 
+/// Compatible services may omit `stop_reason`, so only a stated cut-off fails.
+fn ensure_anthropic_reply_complete(body: &serde_json::Value) -> Result<()> {
+    if let Some(reason @ ("max_tokens" | "model_context_window_exceeded")) =
+        body.get("stop_reason").and_then(|reason| reason.as_str())
+    {
+        log::warn!("cleanup: unusable anthropic response stop_reason={reason}");
+        anyhow::bail!("Cleanup returned no complete final text (stop_reason={reason}); the original transcript was preserved.");
+    }
+    Ok(())
+}
+
 fn parse_anthropic_text(body: &serde_json::Value) -> Option<String> {
     let text: String = body
         .get("content")?
@@ -611,7 +622,7 @@ async fn anthropic_cleanup(
         model,
         text.chars().count()
     );
-    crate::legal_consent::require_consent()?;
+    crate::legal_consent::require_network()?;
     let resp = wire
         .apply(wire.client().post(url), api_key)
         .json(&body)
@@ -621,6 +632,7 @@ async fn anthropic_cleanup(
     let resp = checked_cleanup_response(resp, provider_label, model, gen).await?;
     let data: serde_json::Value = wire.json(resp).await?;
     super::usage::record(data.pointer("/usage/input_tokens").and_then(|v| v.as_u64()), data.pointer("/usage/output_tokens").and_then(|v| v.as_u64()));
+    ensure_anthropic_reply_complete(&data)?;
     parse_anthropic_text(&data)
         .ok_or_else(|| anyhow::anyhow!("No text content in {provider_label} response"))
 }
@@ -769,7 +781,7 @@ async fn google_cleanup(
         format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
 
     let request_started = std::time::Instant::now();
-    crate::legal_consent::require_consent()?;
+    crate::legal_consent::require_network()?;
     let resp = super::client::get()
         .post(&url)
         .header("x-goog-api-key", api_key)

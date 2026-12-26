@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount } from 'svelte';
   import { appStore } from './lib/stores';
   import { cleanupPromptEditor } from './lib/stores.svelte';
   import { isWindows, isLinuxDesktop } from './lib/platform';
@@ -15,7 +15,7 @@
   import SubAppSheet from './lib/components/SubAppSheet.svelte';
   import Callout from './lib/components/Callout.svelte';
   import LegalConsentScreen from './lib/legal/LegalConsentScreen.svelte';
-  import { consentBlocked, consentStore, handleConsentError, loadConsent } from './lib/legal/consentStore.svelte';
+  import { consentStore, handleConsentError, loadConsent, startConsentListener } from './lib/legal/consentStore.svelte';
   import ConsentFlowDialog from './lib/legal/ConsentFlowDialog.svelte';
   import DeletionPendingScreen from './lib/legal/DeletionPendingScreen.svelte';
   import { needsConsentPrompt } from './lib/legal/consent';
@@ -33,6 +33,7 @@
   import { startDownloadManagerListeners } from './lib/downloadManager.svelte';
   import { refreshTranscriptionModel } from './lib/transcriptionModelStore.svelte';
   import { startProviderStatusChecks } from './lib/serviceStatus';
+  import { crashFrames } from './lib/crashFrames';
   import { classifyIpcError, errorClass, fixLabelForKind, settingsSectionForKind, severityForKind, type ErrorKind } from './lib/errors';
   import { SETTINGS_SAVE_ERROR_EVENT } from './lib/settings';
   import type { SettingsSectionId } from './lib/settingsSections';
@@ -239,24 +240,15 @@
   let connectivityInFlight = false;
   async function pingConnectivity() {
     if (connectivityInFlight) return;
-    // The backend refuses the check without consent, which says nothing about the network.
-    if (!consentStore.loaded || consentBlocked()) return;
     connectivityInFlight = true;
     try {
-      const online = await invoke<boolean>('check_connectivity');
-      appStore.isOnline = online || consentBlocked();
+      appStore.isOnline = await invoke<boolean>('check_connectivity');
     } catch {
-      appStore.isOnline = consentBlocked();
+      appStore.isOnline = false;
     } finally {
       connectivityInFlight = false;
     }
   }
-
-  $effect(() => {
-    if (!consentStore.loaded) return;
-    if (consentBlocked()) appStore.isOnline = true;
-    else void untrack(pingConnectivity);
-  });
 
   function openNotificationDestination(destination: string) {
     if (destination === 'models') {
@@ -315,6 +307,7 @@
     let stopSyncListeners: (() => void) | undefined;
     let stopTitleBarMetricsListener: (() => void) | undefined;
     let stopModelNoticeListener: (() => void) | undefined;
+    let stopConsentListener: (() => void) | undefined;
     let stopAgentContextsListener: (() => void) | undefined;
     let stopAgentSettingsListener: (() => void) | undefined;
     function refreshAgentAppearance() {
@@ -378,16 +371,17 @@
       const message = (event as CustomEvent<unknown>).detail;
       showErrorToast(typeof message === 'string' ? message : '');
     };
-    const reportFrontendException = (cause: unknown) => {
+    const reportFrontendException = (cause: unknown, event?: ErrorEvent) => {
       if (isTauriRuntime()) {
         void invoke('analytics_frontend_exception', {
           kind: 'frontend_unhandled',
           handled: false,
           class: errorClass(cause),
+          frames: crashFrames(cause, event),
         }).catch(() => {});
       }
     };
-    const onWindowError = (event: ErrorEvent) => reportFrontendException(event.error);
+    const onWindowError = (event: ErrorEvent) => reportFrontendException(event.error, event);
     const onUnhandledRejection = (event: PromiseRejectionEvent) => reportFrontendException(event.reason);
     window.addEventListener(SETTINGS_SAVE_ERROR_EVENT, onSettingsSaveError);
     window.addEventListener('error', onWindowError);
@@ -492,6 +486,10 @@
         stopNotificationClickListener = unlisten;
       })
       .catch((error) => { console.warn('Failed to listen for notification clicks:', error); });
+
+    startConsentListener()
+      .then((unlisten) => { if (!mounted) unlisten(); else stopConsentListener = unlisten; })
+      .catch((error) => { console.warn('Failed to listen for new terms:', error); });
 
     listen('verenu:recheck-connectivity', () => void pingConnectivity())
       .then((unlisten) => {
@@ -635,6 +633,7 @@
       if (stopSyncListeners) stopSyncListeners();
       if (stopTitleBarMetricsListener) stopTitleBarMetricsListener();
       stopModelNoticeListener?.();
+      stopConsentListener?.();
       stopAgentContextsListener?.();
       stopAgentSettingsListener?.();
       clearTimeout(modelNoticeTimer);

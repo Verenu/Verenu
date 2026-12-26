@@ -545,7 +545,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         }
 
         if vk == VK_C {
-            if is_down && unsafe { modifier_held(VK_CTRL) && modifier_held(VK_ALT) } {
+            // Read keys directly: `modifier_held` cannot tell right Alt from left.
+            if is_down && super::copy_last_chord_held(|key| unsafe { GetAsyncKeyState(key as i32) } < 0) {
                 // Only intercept (swallow) the chord when there's a callback
                 // to act on it — otherwise the user's Ctrl+Alt+C would be
                 // lost entirely, so let it fall through to the target app.

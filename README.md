@@ -109,7 +109,7 @@ Verenu's own server (`api.verenu.com`) serves public app metadata such as provid
 - Update checks hit GitHub release metadata
 - Accepting the terms sends a random install ID, the accepted versions, and the time to `api.verenu.com`
 - Optional GitHub Insights sends a username and date range to GitHub's public contribution calendar. If the profile owner enables **Show private contributions**, GitHub may include anonymized private counts. Verenu does not send dictated text or sign in to GitHub for this feature; public commit search is used only when the calendar cannot be read.
-- Provider status and health checks hit `api.verenu.com` (public status only, no dictated content, keys, or history). You can disable these background checks in Settings → Privacy.
+- Provider status, health, and terms version checks hit `api.verenu.com` (public status only, no dictated content, keys, or history). You can disable these background checks in Settings → Privacy.
 
 ### Optional product analytics
 

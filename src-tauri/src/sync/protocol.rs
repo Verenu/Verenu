@@ -284,7 +284,7 @@ pub async fn send_message_with_compression<W: AsyncWrite + Unpin>(
     compression: bool,
 ) -> Result<()> {
     let _consent = crate::legal_consent::network_permit().await?;
-    crate::legal_consent::while_consented(timeout(
+    crate::legal_consent::while_network_allowed(timeout(
         Duration::from_secs(30),
         send_message_with_budgets(
             writer,
@@ -444,10 +444,10 @@ pub async fn read_message_with_timeout<R: AsyncRead + Unpin>(
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out while reading sync message"))?,
         _ = async {
             loop {
-                if crate::legal_consent::require_consent().is_err() { break; }
+                if crate::legal_consent::require_network().is_err() { break; }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-        } => Err(anyhow!("consent_required")),
+        } => Err(anyhow!("network use has stopped")),
     }
 }
 
