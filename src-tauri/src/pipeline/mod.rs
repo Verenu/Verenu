@@ -550,7 +550,8 @@ async fn run_pipeline_with_delivery(
     let process_name = provided
         .as_ref()
         .map(|input| input.process_name.clone())
-        .or_else(|| target.process_name())
+        // Setup's test is spoken into Verenu itself, not into another app.
+        .or_else(|| if event_only { Some("verenu".into()) } else { target.process_name() })
         .unwrap_or_else(|| "unknown".into())
         .to_lowercase();
     let db_handle = app.state::<DbHandle>().inner().clone();
