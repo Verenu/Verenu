@@ -41,10 +41,10 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Skipping the terms prompt no longer shows "No internet connection".
 - Text is pasted slightly sooner after a dictation in which a dictionary term was corrected, or when unused vocabulary cleanup is on. Verenu now updates those usage counts after the paste instead of before it. Other dictations are unchanged.
 - Long dictations with dual transcription and cleanup set to Off now merge in one cleanup call. Verenu cut the reply short after about 100 words, or a few sentences of Chinese or Japanese, then paid for and discarded the same short reply from each backup model.
-- Setup no longer asks you to test dictation when it cannot work. The "Give it a try" step now shows what is missing instead: a button to add a key, the speech model's download progress, or why a download failed with a retry. It switches to the test by itself once the speech engine is ready.
-- The setup test now uses the provider and language you picked. Before this, choices were saved only at the end of setup, so the test always used Groq and failed for everyone who chose OpenAI, Gemini, or an on-device model.
-- Leaving the API key step without a key now warns that dictation will not work, and offers a free on-device model that needs no key.
-- Setup is shorter and plainer. The first screen says what Verenu does and what you need, and the final screen shows a check mark only when dictation is ready. Letting go of the keys before the microphone opens no longer leaves the setup test recording.
+- Setup is new, and built so that your own words are on screen within a couple of minutes. A free speech model (99 MB, or 31 MB on Android) is one button, with no account and no key. You can practice the shortcut while it downloads. A more accurate model then downloads in the background and takes over by itself. Your own Groq, Gemini, or OpenAI key works too.
+- Setup never tests dictation that cannot work. It uses the model, provider, and language you picked, says when the keys were let go too soon, when only one of them is down, when nothing reached the microphone, or when you are offline, and throws practice recordings away.
+- Leaving setup early lists exactly what is still missing, with a button for each. Setup continues where you left it, and does not repeat a test you already passed.
+- On macOS and Android, setup asks for the microphone right before the first recording, and for permission to type only after your first words appear.
 - Added **Send feedback** in Settings > About and **Report** beside a failed dictation. Both open a short form in the browser. The link includes only the app version and operating system.
 - Insights counts words about twice as fast, which shortens loading for long histories. The figures are unchanged.
 
