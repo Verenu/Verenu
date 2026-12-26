@@ -17,7 +17,7 @@
     type DictationLog,
   } from './dictationLog';
 
-  let { entry, log, loading = false, error = '', devMode = false, onclose, oncopy }: {
+  let { entry, log, loading = false, error = '', devMode = false, onclose, oncopy, onflag }: {
     entry: Entry;
     log: DictationLog | null;
     loading?: boolean;
@@ -25,6 +25,7 @@
     devMode?: boolean;
     onclose: () => void;
     oncopy?: (text: string) => void;
+    onflag?: (entry: Entry) => void;
   } = $props();
 
   let closeButton = $state<HTMLButtonElement | null>(null);
@@ -125,6 +126,7 @@
     {/if}
   </div>
   <div class="ui-modal-foot"><div class="ui-modal-actions">
+    {#if devMode && onflag}<button type="button" class="btn-ghost" onclick={() => onflag?.(entry)}>Flag cleanup</button>{/if}
     {#if devMode && oncopy && summary.hasLog && !loading && !error}
       <button type="button" class="btn-ghost" onclick={() => oncopy?.(formatLogForCopy(summary))}>Copy details</button>
     {/if}

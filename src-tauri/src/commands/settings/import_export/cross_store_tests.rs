@@ -916,3 +916,29 @@ fn valid_import_commit_failure_preserves_absent_settings_file() {
     assert_eq!(f.history_count(), 1);
     assert!(!notified.get());
 }
+
+#[test]
+fn importing_an_analytics_opt_out_stops_analytics_right_away() {
+    let f = Fixture::new();
+    f.settings
+        .save_values([
+            (crate::legal_consent::ACCEPTED_TERMS, serde_json::json!(crate::legal_consent::TERMS_VERSION)),
+            (crate::legal_consent::ACCEPTED_PRIVACY, serde_json::json!(crate::legal_consent::PRIVACY_VERSION)),
+            (store::ANALYTICS_ENABLED, serde_json::json!(true)),
+        ])
+        .unwrap();
+    let state = || crate::legal_consent::analytics_state(&f.settings.snapshot().unwrap());
+    let analytics = crate::analytics::Analytics::new(state(), f.dir.clone());
+    assert!(analytics.enabled());
+
+    let mut payload = Fixture::payload("2");
+    payload.settings = serde_json::json!({ "analytics_enabled": false });
+    import_payload(&f.settings, &f.db, payload, &[], |_, _| Ok(()), |effects| {
+        if effects.analytics {
+            analytics.set_state(state());
+        }
+    })
+    .unwrap();
+
+    assert!(!analytics.enabled());
+}

@@ -22,6 +22,7 @@
     "test:ci:contracts": "node --test tests/ci/*.test.mjs",
     "test:android": "node scripts/test-android.mjs",
     "test:quality": "npm run check && npm run test:unit",
+    "benchmark:prompt": "node scripts/prompt-benchmark.mjs",
     "test:prompt": "node scripts/run-onepyfone.mjs --test prompt",
     "build": "vite build",
     "preview": "vite preview",
