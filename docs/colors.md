@@ -29,7 +29,7 @@ The sidebar and page colors intentionally differ by only a few RGB points. The d
 
 ## Accent
 
-Black in light mode and white in dark mode are the default accents, used sparingly for primary actions, selection indicators, focus rings, and status details. Users can replace them in **Settings -> General -> Accent color**. A custom color updates the semantic accent tokens and the full accent scale in both themes, while the neutral surfaces stay unchanged.
+Black in light mode and white in dark mode are the default accents, used sparingly for primary actions, selection indicators, focus rings, and status details. Users can replace them in **Settings -> Appearance**. A custom color updates the semantic accent tokens and the full accent scale in both themes, while the neutral surfaces stay unchanged.
 
 | Token | Light default | Usage |
 |---|---:|---|

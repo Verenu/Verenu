@@ -4,7 +4,7 @@ This document explains what Verenu keeps on device, what it sends off device, an
 
 ## Core Principles
 
-- Verenu's own server (`api.verenu.com`) serves only public app metadata — release info, download links, and provider status. It never receives your dictated audio, transcripts, API keys, or history.
+- Verenu's own server (`api.verenu.com`) serves public app metadata such as provider status and notices, and records terms acceptance. It never receives your dictated audio, transcripts, API keys, or history.
 - Desktop and Android builds may include optional pseudonymous product
   analytics when the build is configured with the public PostHog ingestion
   token; this is limited to explicit
@@ -96,6 +96,10 @@ switch, also off by default, keeps a WAV copy of the audio.
   history. It is not sent to cleanup models or recorded.
 - Dictation into Verenu's own fields runs no cleanup and is not recorded.
 - Export writes readable text, and audio if kept, to your Downloads folder.
+- Benchmark labels, including the text you write, are stored in the archive and
+  deleted with their dictation. The benchmark command sends labelled dictations to
+  the providers you name, only when you add `--send`. See
+  [Cleanup prompt benchmark](PROMPT_BENCHMARK.md).
 
 ### Logs
 
@@ -116,8 +120,9 @@ Even with that hardening, log exports can still contain sensitive operational de
 
 Desktop builds offer a local agent API on `127.0.0.1`. An agent must request
 access and the user must approve the matching code in Verenu. Approval grants
-access for one hour or until the app closes; Settings > Privacy can revoke it
-sooner. Verenu keeps approved grant hashes in memory, and the agent keeps its
+access for one hour or until the app closes. On Linux and macOS, an agent can
+instead request long-term access that lasts until you revoke it. Settings >
+Privacy can revoke access at any time. Verenu keeps approved grant hashes in memory, and the agent keeps its
 grant in a private session file. Scripted launches can instead provide an
 explicit bearer grant and port. A local process holding a grant can read app settings (including
 prompt and custom-provider configuration), Contexts, the current redacted
@@ -192,13 +197,14 @@ When you finish a dictation, Verenu either transcribes audio locally or sends re
 
 That can be:
 
-- Local Parakeet V3
+- A local model, such as Parakeet V3
 - Groq
 - OpenAI
 - Google
 - AssemblyAI
 - OpenRouter, which forwards the audio to the speech model you choose there
 - xAI
+- A custom endpoint you added
 
 If transcription is local, audio stays on the device after the model download.
 
@@ -223,6 +229,13 @@ Depending on your settings and the feature being used, Verenu may also send:
 - context tone and cleanup settings
 - context instructions, vocabulary, and snippet instructions
 - selected model metadata
+
+### Terms acceptance
+
+When you accept the terms, Verenu sends a random install ID, the accepted Terms
+and Privacy versions, and the acceptance time to `api.verenu.com`. **Settings >
+Privacy > Delete my data** asks the server to delete that record. This is on
+`master` and is not in 0.21.0 beta.
 
 ### Update checks and downloads
 
