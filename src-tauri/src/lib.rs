@@ -184,6 +184,8 @@ pub fn run() {
     dev_session::prepare().expect("failed to prepare isolated dev session");
     #[cfg(target_os = "linux")]
     configure_hyprland_webkit_renderer();
+    #[cfg(target_os = "linux")]
+    crate::system::linux_webview::install_memory_release_policy();
 
     #[cfg(target_os = "windows")]
     {
