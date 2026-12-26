@@ -18,19 +18,11 @@
   --page-pad-y: 32px;
 }
 
-.app[data-android='true'] .page-h {
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.08;
-  margin-bottom: 6px;
-}
-
-.app[data-android='true'] .page-sub {
-  font-size: 14.5px;
-  line-height: 1.45;
-  color: var(--ink-mute);
-  margin-bottom: 20px;
+.app[data-android='true'] :is(.page-h, .ui-page-title) {
+  font-size: 28px;
+  font-weight: 620;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
 }
 
 .app[data-android='true'][data-width-class='medium'] .content-inner {
@@ -115,10 +107,8 @@
 }
 
 .app[data-android='true'] .settings-subhead {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--ink-mute);
 }
 
@@ -335,10 +325,10 @@
 
 .m-list-title {
   margin: 0;
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.08;
+  font-size: 28px;
+  font-weight: 620;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
   color: var(--ink);
 }
 
@@ -464,24 +454,6 @@
 
 .app[data-android='true']:not([data-width-class='compact']) .mobile-nav .mobile-nav-item {
   flex: 0 1 120px;
-}
-
-.app[data-android='true'] .hero-photo {
-  border-radius: 20px;
-  height: auto;
-}
-
-.app[data-android='true'] .hero-photo-content {
-  padding: 22px 22px 24px;
-}
-
-.app[data-android='true'] .hero-photo-title {
-  font-size: 22px;
-  font-weight: 600;
-}
-
-.app[data-android='true'] .hero-photo-sub {
-  font-size: 14px;
 }
 
 .app[data-android='true'] input[type='range'] {

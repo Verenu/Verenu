@@ -1018,6 +1018,7 @@
     pointer-events: auto;
   }
   .notice :global(.callout-main) { flex-basis: auto; }
+  .notice :global(.callout:not(:has(.callout-action))) { flex-wrap: nowrap; }
 
   @media (max-width: 720px) {
     .app { --sidebar-w: 58px; }

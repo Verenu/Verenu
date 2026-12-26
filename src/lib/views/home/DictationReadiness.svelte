@@ -6,11 +6,17 @@
   import { dictationReadiness, hasCleanupIntensityOverride, hasCloudSpeechCandidate, hasReachableOffCleanupOverride, hasReadyOfflineSpeech, readinessModel, type ReadinessCustomProvider, type ReadinessIssue, type ReadinessInput } from '../../dictationReadiness';
   import { openSetupSettings } from '../../settingsNavigation';
   import Callout from '../../components/Callout.svelte';
+  import Icon from '../../components/Icon.svelte';
   import type { AppMapping } from '../../appMappings';
   import type { Context, ContextTarget, ContextWebsiteTarget, ContextSubApp } from '../../stores';
   import { listenForHomeReadinessSyncChanges } from './readinessSync';
 
-  let { onchange }: { onchange: (incomplete: boolean) => void } = $props();
+  let { suspended = false, onchange }: {
+    /** Something more urgent is on screen, so keep checking but show nothing. */
+    suspended?: boolean;
+    /** True while speech recognition cannot run. A cleanup problem alone does not block dictation. */
+    onchange: (blocked: boolean) => void;
+  } = $props();
   let issues = $state<ReadinessIssue[]>([]);
   let checking = $state(true);
   let failed = $state(false);
@@ -99,7 +105,7 @@
   });
   $effect(() => {
     // While the first check runs, Home keeps the state it remembered from the last visit.
-    if (!checking) onchange(failed || issues.length > 0 || connectionWarning);
+    if (!checking) onchange(failed || connectionWarning || issues.some(issue => issue.task === 'transcription'));
   });
 
   onMount(() => {
@@ -146,7 +152,7 @@
   });
 </script>
 
-{#if (checking && slowCheck) || failed || issues.length || connectionWarning}
+{#if !suspended && ((checking && slowCheck) || failed || issues.length || connectionWarning)}
   <div class="readiness-notice">
     {#if checking}
       <Callout severity="info">Checking dictation setup…</Callout>
@@ -157,21 +163,57 @@
         action={{ label: 'Open model settings', onclick: () => openSetupSettings('models') }}
         secondaryAction={{ label: 'Check again', onclick: () => refresh() }}
       >Verenu could not read this device's providers and models.</Callout>
-    {:else}
-      {#each issues as issue}
-        <Callout severity="warning" action={{ label: issue.action, onclick: () => openSetupSettings(issue.section) }}>{issue.message}</Callout>
-      {/each}
-      {#if connectionWarning}
-        <Callout
-          severity="warning"
-          title="You are offline"
-          action={{ label: 'Open model settings', onclick: () => openSetupSettings('models') }}
-        >Cloud speech recognition needs a connection. Reconnect or choose installed local speech or a ready custom endpoint.</Callout>
-      {/if}
+    {:else if issues.length}
+      {@const next = issues[0]}
+      <!-- One thing to do at a time. The rest is named so it is not a surprise. -->
+      <section class="ui-card next-step">
+        <span class="next-icon"><Icon name={next.section === 'keys' ? 'key' : 'download'} size={18} /></span>
+        <div class="next-text">
+          <h2>{next.task === 'transcription' ? 'Finish dictation setup' : 'Cleanup is not ready'}</h2>
+          <p>{next.message}</p>
+          {#if next.task === 'cleanup'}
+            <p class="next-later">Dictation still works. Your words are pasted as you said them.</p>
+          {/if}
+          {#each issues.slice(1) as issue}
+            <p class="next-later">{issue.message}</p>
+          {/each}
+        </div>
+        <button type="button" class={next.task === 'transcription' ? 'btn-primary' : 'btn-ghost'} onclick={() => openSetupSettings(next.section)}>{next.action}</button>
+      </section>
+    {:else if connectionWarning}
+      <Callout
+        severity="warning"
+        title="You are offline"
+        action={{ label: 'Open model settings', onclick: () => openSetupSettings('models') }}
+      >Cloud speech recognition needs a connection. Reconnect, or choose a speech model that runs on this device.</Callout>
     {/if}
   </div>
 {/if}
 
 <style>
-  .readiness-notice { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+  .next-step {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px 16px;
+    padding: 18px 20px;
+  }
+  .next-icon {
+    display: grid;
+    place-items: center;
+    align-self: start;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--r-sm);
+    background: var(--paper-2);
+    color: var(--ink-soft);
+  }
+  h2 { margin: 0; color: var(--ink); font-size: var(--fs-lead); font-weight: 600; letter-spacing: -0.01em; line-height: 1.35; }
+  p { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  .next-later { color: var(--ink-mute); font-size: var(--fs-small); }
+
+  @media (max-width: 560px) {
+    .next-step { grid-template-columns: auto minmax(0, 1fr); padding: 16px; }
+    .next-step button { grid-column: 1 / -1; }
+  }
 </style>

@@ -1,51 +1,128 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { fly } from 'svelte/transition';
-  import { expoOut } from 'svelte/easing';
+  import { SvelteSet } from 'svelte/reactivity';
   import { appStore } from '../../stores';
-  import { motionMs } from '../../motion';
   import { feedbackUrl } from '../../feedback';
   import { openExternal } from '../../openExternal';
+  import Callout from '../../components/Callout.svelte';
+  import Icon from '../../components/Icon.svelte';
+  import AppIcon from '../../components/AppIcon.svelte';
+  import SiteIcon from '../../components/SiteIcon.svelte';
   import { fmtDuration } from '../insights/helpers';
   import HistoryToolbar from './HistoryToolbar.svelte';
   import HistoryRowMenu from './HistoryRowMenu.svelte';
-  import { virtualWindowUnchanged } from './virtualWindow';
+  import { indexAt, offsets, viewFor, type VirtualView } from './virtualWindow';
   import type { InstalledApp } from '../../appMappings';
-  import { fmtDate, fmtTime, formatAppLabel, localDayKey, type Entry, type RenderItem } from './helpers';
+  import { fmtTime, formatAppLabel, historyItems, type Entry, type RenderItem } from './helpers';
 
-  export let recents: Entry[];
-  export let failedEntry: { created_at: string } | null;
-  export let cancelledEntry: { created_at: string; kind?: 'cancelled' | 'interrupted' } | null;
-  export let loading: boolean;
-  export let historyError = '';
-  export let onRetryHistory: () => void = () => {};
-  export let hasMoreHistory: boolean;
-  export let loadingMore: boolean;
-  export let retrying: boolean;
-  export let resumingCancelled: boolean;
-  export let copiedId: number | null;
-  export let keyLabels: string[];
-  export let android = false;
-  export let shortcutUnavailable = false;
-  export let setupIncomplete = false;
-  export let search = '';
-  export let apps: string[] = [];
-  export let installedApps: InstalledApp[] = [];
-  export let appFilter: string | null = null;
-  export let onSearchChange: (value: string) => void = () => {};
-  export let onAppFilterChange: (app: string | null) => void = () => {};
-  export let onClearFilters: () => void = () => {};
-  export let onRetry: () => void;
-  export let onContinueCancelled: () => void;
-  export let onDismissCancelled: () => void;
-  export let onLoadOlder: () => void;
-  export let onCopy: (entry: Entry) => void;
-  export let onViewLogs: (entry: Entry) => void = () => {};
-  export let onDelete: (entry: Entry) => void = () => {};
+  type Props = {
+    recents: Entry[];
+    failedEntry: { created_at: string } | null;
+    cancelledEntry: { created_at: string; kind?: 'cancelled' | 'interrupted' } | null;
+    loading: boolean;
+    historyError?: string;
+    onRetryHistory?: () => void;
+    hasMoreHistory: boolean;
+    loadingMore: boolean;
+    retrying: boolean;
+    resumingCancelled: boolean;
+    copiedId: number | null;
+    search?: string;
+    apps?: string[];
+    installedApps?: InstalledApp[];
+    appFilter?: string | null;
+    onSearchChange?: (value: string) => void;
+    onAppFilterChange?: (app: string | null) => void;
+    onClearFilters?: () => void;
+    onRetry: () => void;
+    onContinueCancelled: () => void;
+    onDismissCancelled: () => void;
+    onLoadOlder: () => void;
+    onCopy: (entry: Entry) => void;
+    onViewLogs?: (entry: Entry) => void;
+    onDelete?: (entry: Entry) => void;
+  };
 
-  $: hasBanner = !!failedEntry || !!cancelledEntry;
-  $: filtersActive = search.trim().length > 0 || appFilter !== null;
-  $: firstLabel = recents.length > 0 ? fmtDate(recents[0].created_at) : '';
+  let {
+    recents,
+    failedEntry,
+    cancelledEntry,
+    loading,
+    historyError = '',
+    onRetryHistory = () => {},
+    hasMoreHistory,
+    loadingMore,
+    retrying,
+    resumingCancelled,
+    copiedId,
+    search = '',
+    apps = [],
+    installedApps = [],
+    appFilter = null,
+    onSearchChange = () => {},
+    onAppFilterChange = () => {},
+    onClearFilters = () => {},
+    onRetry,
+    onContinueCancelled,
+    onDismissCancelled,
+    onLoadOlder,
+    onCopy,
+    onViewLogs = () => {},
+    onDelete = () => {},
+  }: Props = $props();
+
+  const filtersActive = $derived(search.trim().length > 0 || appFilter !== null);
+  const items = $derived(historyItems(recents));
+
+  // ---- Rows ----
+
+  /** Text longer than this may need more than the lines a row shows, so it is worth measuring. */
+  const MAYBE_LONG = 120;
+  const longRows = new SvelteSet<number>();
+  const openRows = new SvelteSet<number>();
+
+  const labels = $derived.by(() => {
+    const cache = new Map<string, string>();
+    const inventory = installedApps;
+    return (app: string) => {
+      let label = cache.get(app);
+      if (label === undefined) {
+        label = formatAppLabel(app, inventory);
+        cache.set(app, label);
+      }
+      return label;
+    };
+  });
+
+  function source(entry: Entry): string {
+    if (entry.website_domain) return entry.website_domain;
+    return entry.app_name ? labels(entry.app_name) : 'Unknown app';
+  }
+
+  function details(entry: Entry): string {
+    const parts = [entry.app_name ? labels(entry.app_name) : '', entry.website_domain ?? ''];
+    if (typeof entry.duration_ms === 'number' && Number.isFinite(entry.duration_ms) && entry.duration_ms >= 0) {
+      parts.push(fmtDuration(entry.duration_ms));
+    }
+    parts.push(`${entry.words} ${entry.words === 1 ? 'word' : 'words'}`);
+    return parts.filter(Boolean).join(', ');
+  }
+
+  async function toggleOpen(id: number, button: HTMLElement) {
+    if (!openRows.delete(id)) {
+      openRows.add(id);
+      return;
+    }
+    // Closing a long entry from its end would leave the reader far below it.
+    await tick();
+    button.closest('.day-row')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  let menu = $state.raw<{ entry: Entry; trigger: HTMLElement; keyboard: boolean } | null>(null);
+
+  function toggleMenu(entry: Entry, event: MouseEvent & { currentTarget: HTMLElement }) {
+    menu = menu?.entry.id === entry.id ? null : { entry, trigger: event.currentTarget, keyboard: event.detail === 0 };
+  }
 
   // Built on click: the app version loads after this list first renders.
   function reportFailure() {
@@ -53,696 +130,398 @@
     if (url) void openExternal(url);
   }
 
-  function durationText(entry: Entry): string {
-    if (
-      typeof entry.duration_ms === 'number' &&
-      Number.isFinite(entry.duration_ms) &&
-      entry.duration_ms >= 0
-    ) {
-      return fmtDuration(entry.duration_ms);
-    }
-    return '';
+  // ---- Virtual list ----
+
+  const HEADER_HEIGHT = 53;
+  const LINE_HEIGHT = 21;
+  const ROW_PADDING = 25;
+  const MAX_LINES = 3;
+  /** Matches the media query below: rows stop using columns at this window width. */
+  const STACK_BELOW = 900;
+  /** Start loading the next page this far before the end. */
+  const LOAD_AHEAD_PX = 1500;
+
+  let scroller: HTMLElement | null = null;
+  let listEl = $state<HTMLElement | null>(null);
+  let headEl = $state<HTMLElement | null>(null);
+  let view = $state.raw<VirtualView>({ start: 0, end: 24, above: 0, below: 0 });
+  let day = $state('');
+  const visible = $derived(items.slice(view.start, view.end));
+
+  const heights = new Map<string, number>();
+  let tops: Float64Array = new Float64Array(1);
+  let rowExtra = ROW_PADDING;
+  let charsPerLine = 90;
+  let userScrolled = false;
+
+  function heightOf(item: RenderItem): number {
+    const measured = heights.get(item.key);
+    if (measured) return measured;
+    if (item.type === 'header') return HEADER_HEIGHT;
+    return rowExtra + LINE_HEIGHT * Math.min(MAX_LINES, Math.ceil(item.entry.clean_text.length / charsPerLine) || 1);
   }
 
-  const APP_LABEL_MAX_CHARS = 40;
-
-  function capAppLabel(appName: string, inventory: InstalledApp[]): string {
-    const label = formatAppLabel(appName, inventory);
-    return label.length > APP_LABEL_MAX_CHARS
-      ? `${label.slice(0, APP_LABEL_MAX_CHARS - 1)}…`
-      : label;
+  function relayout() {
+    tops = offsets(items.length, (index) => heightOf(items[index]));
   }
 
-  function rowMeta(entry: Entry, inventory: InstalledApp[]): string {
-    const parts: string[] = [];
-    if (entry.app_name) parts.push(formatAppLabel(entry.app_name, inventory));
-    if (entry.website_domain) parts.push(entry.website_domain);
-    const duration = durationText(entry);
-    if (duration) parts.push(duration);
-    return parts.join(' · ');
+  /** Where the viewport starts inside the list. Read from layout, so anything above may change size freely. */
+  function scrolledPast(): number {
+    return scroller && listEl ? scroller.getBoundingClientRect().top - listEl.getBoundingClientRect().top : 0;
   }
 
-  let flatItems: RenderItem[] = [];
-  $: {
-    const seenHeaders = new Set<string>();
-    const dateCache = new Map<string, string>();
-    flatItems = recents.reduce<RenderItem[]>((acc, entry) => {
-      const dayKey = localDayKey(entry.created_at);
-      let label = dateCache.get(dayKey);
-      if (!label) {
-        label = fmtDate(entry.created_at);
-        dateCache.set(dayKey, label);
-      }
-      if (!seenHeaders.has(dayKey)) {
-        seenHeaders.add(dayKey);
-        const isFirstHeader = acc.length === 0;
-        if (!(hasBanner ? label === 'Today' : isFirstHeader)) {
-          acc.push({ type: 'header', label, key: `header-${dayKey}` });
-        }
-      }
-      acc.push({ type: 'row', entry, key: `row-${entry.id}` });
-      return acc;
-    }, []);
-
-    const keys = new Set(flatItems.map(item => item.key));
-    for (const key of Object.keys(cachedHeights)) {
-      if (!keys.has(key)) {
-        delete cachedHeights[key];
-      }
-    }
-    for (const key of Object.keys(stackedMeta)) {
-      if (!keys.has(key)) {
-        delete stackedMeta[key];
-      }
-    }
+  function refreshView() {
+    if (!scroller || !listEl) return;
+    const scrolled = scrolledPast();
+    const next = viewFor(tops, scrolled, scroller.clientHeight);
+    if (next.start !== view.start || next.end !== view.end || next.above !== view.above || next.below !== view.below) view = next;
+    const top = items[indexAt(tops, scrolled + (headEl?.offsetHeight ?? 0))];
+    if (top && top.label !== day) day = top.label;
   }
 
-  const DEFAULT_HEADER_HEIGHT = 38;
-  const DEFAULT_ROW_HEIGHT = 74;
-  let stackedMeta: Record<string, boolean> = {};
-
-  function measureStacked(node: HTMLElement, key: string) {
-    const metaEl = node.querySelector<HTMLElement>('.day-meta-left');
-    if (!metaEl) return;
-    if (node.matches(':hover, :focus-within')) return;
-    const fits = metaEl.getBoundingClientRect().bottom <= node.getBoundingClientRect().bottom + 1;
-    if (stackedMeta[key] !== fits) {
-      stackedMeta = { ...stackedMeta, [key]: fits };
-    }
+  function maybeLoadOlder() {
+    if (!userScrolled || !hasMoreHistory || loadingMore || !scroller) return;
+    if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < LOAD_AHEAD_PX) onLoadOlder();
   }
 
-  function isInteractiveRow(node: HTMLElement): boolean {
-    return node.matches(':hover, :focus-within');
+  function onScroll() {
+    refreshView();
+    maybeLoadOlder();
   }
 
-  let container: HTMLElement | null = null;
-  let listContainer: HTMLElement | null = null;
-  let cachedHeights: Record<string, number> = {};
-
-  let visibleItems: { item: RenderItem; index: number }[] = [];
-  let topSpacerHeight = 0;
-  let bottomSpacerHeight = 0;
-
-  let tops: number[] = [];
-  let totalHeight = 0;
-
-  let listOffset = 0;
-  let lastStart = -1;
-  let lastEnd = -1;
-  let lastItems: RenderItem[] | null = null;
-  let lastTotalHeight = -1;
-
-  function updateListOffset() {
-    if (!container || !listContainer) return;
-    const listRect = listContainer.getBoundingClientRect();
-    if (container === document.documentElement) {
-      listOffset = listRect.top + window.scrollY;
-    } else {
-      const containerRect = container.getBoundingClientRect();
-      listOffset = listRect.top - containerRect.top + container.scrollTop;
-    }
-  }
-
-  function updateLayout() {
-    tops = [];
-    let currentTop = 0;
-    for (let i = 0; i < flatItems.length; i++) {
-      tops.push(currentTop);
-      const item = flatItems[i];
-      const h = cachedHeights[item.key] || (item.type === 'header' ? DEFAULT_HEADER_HEIGHT : DEFAULT_ROW_HEIGHT);
-      currentTop += h;
-    }
-    totalHeight = currentTop;
-    updateListOffset();
-  }
-
-  function updateVirtualList() {
-    if (!container || flatItems.length === 0 || tops.length !== flatItems.length) {
-      visibleItems = [];
-      topSpacerHeight = 0;
-      bottomSpacerHeight = 0;
-      lastStart = -1;
-      lastEnd = -1;
-      lastItems = null;
-      return;
-    }
-    const scrollTop = container === document.documentElement ? window.scrollY : container.scrollTop;
-    const clientHeight = container === document.documentElement ? window.innerHeight : container.clientHeight;
-
-    const relativeScrollTop = Math.max(0, scrollTop - listOffset);
-    const buffer = 400;
-    const startY = Math.max(0, relativeScrollTop - buffer);
-    const endY = relativeScrollTop + clientHeight + buffer;
-
-    let start = flatItems.length;
-    let end = flatItems.length;
-
-    let low = 0;
-    let high = flatItems.length - 1;
-    while (low <= high) {
-      const mid = (low + high) >> 1;
-      const top = tops[mid];
-      const h = cachedHeights[flatItems[mid].key] || (flatItems[mid].type === 'header' ? DEFAULT_HEADER_HEIGHT : DEFAULT_ROW_HEIGHT);
-      if (top + h >= startY) {
-        start = mid;
-        high = mid - 1;
-      } else {
-        low = mid + 1;
-      }
-    }
-
-    low = start;
-    high = flatItems.length - 1;
-    while (low <= high) {
-      const mid = (low + high) >> 1;
-      if (tops[mid] > endY) {
-        end = mid;
-        high = mid - 1;
-      } else {
-        low = mid + 1;
-      }
-    }
-
-    start = Math.max(0, Math.min(start, flatItems.length));
-    end = Math.max(start, Math.min(end, flatItems.length));
-
-    const prevWindow = { start: lastStart, end: lastEnd, items: lastItems, totalHeight: lastTotalHeight };
-    const nextWindow = { start, end, items: flatItems, totalHeight };
-    if (virtualWindowUnchanged(prevWindow, nextWindow)) {
-      return;
-    }
-    lastStart = start;
-    lastEnd = end;
-    lastItems = flatItems;
-    lastTotalHeight = totalHeight;
-
-    visibleItems = flatItems.slice(start, end).map((item, idx) => ({
-      item,
-      index: start + idx
-    }));
-
-    topSpacerHeight = start < flatItems.length ? (tops[start] || 0) : totalHeight;
-    bottomSpacerHeight = totalHeight - (end < flatItems.length ? tops[end] : totalHeight);
-  }
-
-  $: {
-    flatItems;
-    container;
-    listContainer;
-    appStore.updateInfo;
-    filtersActive;
-    failedEntry;
-    cancelledEntry;
-    updateLayout();
-    updateVirtualList();
-    tick().then(() => {
-      const oldOffset = listOffset;
-      updateListOffset();
-      if (listOffset !== oldOffset) {
-        updateVirtualList();
-      }
-    });
-  }
-
-  function handleScroll(event?: Event) {
-    if (event?.type === 'resize') {
-      updateListOffset();
-    }
-    updateVirtualList();
-  }
-
-  const nodeKeys = new WeakMap<HTMLElement, string>();
-  const sharedObserver = new ResizeObserver((entries) => {
-    let changed = false;
-    for (const entry of entries) {
-      const node = entry.target as HTMLElement;
-      const key = nodeKeys.get(node);
-      if (key && !isInteractiveRow(node)) {
-        const height = Math.round(
-          entry.borderBoxSize?.[0]?.blockSize ?? node.getBoundingClientRect().height
-        );
-        if (height > 0 && cachedHeights[key] !== height) {
-          cachedHeights[key] = height;
-          changed = true;
-        }
-        measureStacked(node, key);
-      }
-    }
-    if (changed) {
-      updateLayout();
-      updateVirtualList();
-    }
+  $effect.pre(() => {
+    // Rows were added, removed or filtered. Drop what belonged to the ones that are gone.
+    const keys = new Set(items.map((item) => item.key));
+    for (const key of heights.keys()) if (!keys.has(key)) heights.delete(key);
+    relayout();
+    day = items[Math.min(view.start, items.length - 1)]?.label ?? '';
   });
 
-  function measureItem(node: HTMLElement, key: string) {
-    nodeKeys.set(node, key);
-    sharedObserver.observe(node);
-    measureStacked(node, key);
+  $effect(() => {
+    items;
+    listEl;
+    refreshView();
+  });
 
-    return {
-      update(newKey: string) {
-        nodeKeys.delete(node);
-        nodeKeys.set(node, newKey);
-        const height = Math.round(node.getBoundingClientRect().height);
-        if (height > 0 && cachedHeights[newKey] !== height) {
-          if (!isInteractiveRow(node)) {
-            cachedHeights[newKey] = height;
-            updateLayout();
-            updateVirtualList();
-          }
-        }
-        measureStacked(node, newKey);
-      },
-      destroy() {
-        sharedObserver.unobserve(node);
-        nodeKeys.delete(node);
+  const keyOf = new WeakMap<Element, { key: string; id: number | null }>();
+  // Chromium holds the reading position itself when rows above change height. WebKit does not.
+  const holdsPosition = typeof CSS !== 'undefined' && CSS.supports('overflow-anchor', 'auto');
+
+  const rowObserver = new ResizeObserver((entries) => {
+    let changed = false;
+    for (const { target, borderBoxSize } of entries) {
+      const row = keyOf.get(target);
+      const height = borderBoxSize?.[0]?.blockSize ?? 0;
+      if (!row || height <= 0) continue;
+      if (heights.get(row.key) !== height) {
+        heights.set(row.key, height);
+        changed = true;
       }
-    };
+      if (row.id !== null && !openRows.has(row.id)) {
+        const text = target.querySelector<HTMLElement>('.day-text');
+        if (text && text.scrollHeight > text.clientHeight + 2) longRows.add(row.id);
+        else longRows.delete(row.id);
+      }
+    }
+    if (!changed || !scroller) return;
+    const scrolled = scrolledPast();
+    const anchor = indexAt(tops, scrolled);
+    const before = tops[anchor];
+    relayout();
+    if (!holdsPosition && scrolled > 0 && tops[anchor] !== before) scroller.scrollTop += tops[anchor] - before;
+    refreshView();
+  });
+
+  function measured(node: HTMLElement, item: RenderItem) {
+    const id = item.type === 'row' && item.entry.clean_text.length > MAYBE_LONG ? item.entry.id : null;
+    keyOf.set(node, { key: item.key, id });
+    rowObserver.observe(node);
+    return { destroy: () => rowObserver.unobserve(node) };
+  }
+
+  /** Widths decide how text wraps, so remembered heights are only good for one width. */
+  function watchWidth(node: HTMLElement) {
+    let width = 0;
+    const observer = new ResizeObserver(() => {
+      const next = node.clientWidth;
+      if (!next || next === width) return;
+      width = next;
+      const stacked = window.innerWidth <= STACK_BELOW;
+      charsPerLine = Math.max(20, Math.floor((stacked ? next : next - 230) / 6.7));
+      rowExtra = ROW_PADDING + (stacked ? 24 : 0);
+      heights.clear();
+      for (const row of node.querySelectorAll<HTMLElement>('[data-item]')) {
+        const known = keyOf.get(row);
+        if (known) heights.set(known.key, row.getBoundingClientRect().height);
+      }
+      relayout();
+      refreshView();
+    });
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
   }
 
   onMount(() => {
-    container = document.querySelector('.content') || document.documentElement;
-    const scrollTarget = container === document.documentElement ? window : container;
-    scrollTarget.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('resize', handleScroll, { passive: true });
-
+    const target = document.querySelector<HTMLElement>('.content');
+    if (!target) return;
+    scroller = target;
+    const markScrolled = () => { userScrolled = true; };
+    const intents = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const;
+    target.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', refreshView, { passive: true });
+    for (const name of intents) target.addEventListener(name, markScrolled, { passive: true });
+    refreshView();
     return () => {
-      if (container) {
-        const target = container === document.documentElement ? window : container;
-        target.removeEventListener('scroll', handleScroll);
-        container = null;
-      }
-      listContainer = null;
-      window.removeEventListener('resize', handleScroll);
-      sharedObserver.disconnect();
+      target.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', refreshView);
+      for (const name of intents) target.removeEventListener(name, markScrolled);
+      rowObserver.disconnect();
+      scroller = null;
     };
   });
 </script>
 
+{#if cancelledEntry || failedEntry}
+  <div class="recovery">
+    {#if cancelledEntry}
+      <Callout
+        severity="info"
+        class="banner-row"
+        action={{ label: resumingCancelled ? 'Continuing…' : 'Continue', onclick: onContinueCancelled, disabled: resumingCancelled }}
+        secondaryAction={{ label: 'Discard', onclick: onDismissCancelled, disabled: resumingCancelled }}
+      >
+        <span class="day-text">{cancelledEntry.kind === 'interrupted' ? 'A dictation was interrupted' : 'You cancelled a recording'} at {fmtTime(cancelledEntry.created_at)}. Continue to finish it.</span>
+      </Callout>
+    {/if}
+    {#if failedEntry}
+      <Callout
+        severity="error"
+        class="banner-row failed-row"
+        action={{ label: retrying ? 'Retrying…' : 'Retry', onclick: onRetry, disabled: retrying }}
+        secondaryAction={feedbackUrl(appStore.appVersion) ? { label: 'Report this problem', onclick: reportFailure } : undefined}
+      >
+        <span class="day-text">Your dictation at {fmtTime(failedEntry.created_at)} could not be transcribed. Retry uses the same recording.</span>
+      </Callout>
+    {/if}
+  </div>
+{/if}
+
 {#if loading}
   <div class="empty-state loading-state" role="status" aria-live="polite">
     <p class="empty-h">Loading history…</p>
-    <p class="empty-sub">Fetching your recent dictations.</p>
   </div>
-{:else}
-  {#if historyError}
-    <div class="empty-state" role="alert">
-      <p class="empty-h">History could not be loaded</p>
-      <p class="empty-sub">{historyError}</p>
-      <button class="btn-ghost btn-compact" onclick={onRetryHistory}>Retry</button>
-    </div>
-  {:else}
-  {#if hasBanner}
-    <div class="day-head day-head-row">
-      <span>Today</span>
-      <HistoryToolbar {search} {apps} {installedApps} {appFilter} {onSearchChange} {onAppFilterChange} {onClearFilters} />
-    </div>
-    <div class="day-table">
-      {#if cancelledEntry}
-        <div
-          class="day-row banner-row"
-          transition:fly={{ y: -10, duration: motionMs(400), easing: expoOut }}
-        >
-          <div class="day-time">{fmtTime(cancelledEntry.created_at)}</div>
-          <div class="day-text error-msg">
-            {cancelledEntry.kind === 'interrupted'
-              ? 'A dictation was interrupted — pick it back up?'
-              : 'You cancelled a recording — pick it back up?'}
-          </div>
-          <div class="row-actions">
-            <button
-              class="retry-btn"
-              onclick={onContinueCancelled}
-              disabled={resumingCancelled}
-            >
-              {resumingCancelled ? '…' : 'Continue'}
-            </button>
-            <button
-              class="dismiss-btn"
-              onclick={onDismissCancelled}
-              disabled={resumingCancelled}
-              title="Discard"
-              aria-label="Discard"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-                <path d="M6 6l12 12M6 18 18 6"/>
-              </svg>
-            </button>
-          </div>
-        </div>
-      {/if}
-      {#if failedEntry}
-        <div
-          class="day-row banner-row failed-row"
-          transition:fly={{ y: -10, duration: motionMs(400), easing: expoOut }}
-        >
-          <div class="day-time">{fmtTime(failedEntry.created_at)}</div>
-          <div class="day-text error-msg">Your last dictation could not be transcribed. Retry to use the same recording.</div>
-          <div class="row-actions">
-            {#if feedbackUrl(appStore.appVersion)}
-              <button
-                class="report-btn"
-                onclick={reportFailure}
-                title="Report this problem in your browser"
-                aria-label="Report this problem"
-              >
-                Report
-              </button>
-            {/if}
-            <button
-              class="retry-btn"
-              onclick={onRetry}
-              disabled={retrying}
-            >
-              {retrying ? '…' : 'Retry'}
-            </button>
-          </div>
-        </div>
-      {/if}
+{:else if historyError}
+  <div class="empty-state" role="alert">
+    <p class="empty-h">History could not be loaded</p>
+    <p class="empty-sub">{historyError}</p>
+    <button type="button" class="btn-ghost" onclick={onRetryHistory}>Try again</button>
+  </div>
+{:else if recents.length === 0 && !filtersActive}
+  {#if !cancelledEntry && !failedEntry}
+    <div class="empty-state">
+      <span class="empty-icon"><Icon name="mic" size={20} /></span>
+      <p class="empty-h">No dictations yet</p>
+      <p class="empty-sub">What you say shows up here, so you can copy it again later.</p>
     </div>
   {/if}
+{:else}
+  <div class="history-head" bind:this={headEl}>
+    <h2 class="history-day">{recents.length === 0 ? 'History' : day}</h2>
+    <HistoryToolbar {search} {apps} {installedApps} {appFilter} {onSearchChange} {onAppFilterChange} />
+  </div>
 
-  {#if recents.length === 0 && !hasBanner}
-    {#if filtersActive}
-      <div class="day-head day-head-row">
-        <span></span>
-        <HistoryToolbar {search} {apps} {installedApps} {appFilter} {onSearchChange} {onAppFilterChange} {onClearFilters} />
-      </div>
-    {/if}
-    {#if filtersActive}
-      <div class="empty-state">
-        <p class="empty-h">No matches</p>
-        <p class="empty-sub">Nothing matches your current search and filters.</p>
-        <button class="btn-ghost" onclick={onClearFilters}>Clear filters</button>
-      </div>
-    {:else}
-      <div class="empty-state">
-        <p class="empty-h">No dictations yet</p>
-        {#if android}
-          <p class="empty-sub">Open a text field and tap the Verenu pill above your keyboard to start dictating.</p>
-        {:else}
-          {#if shortcutUnavailable || setupIncomplete}
-            <p class="empty-sub">Use the setup actions above before your first dictation.</p>
-          {:else}
-            <p class="empty-sub">Hold {#each keyLabels as label}<kbd>{label}</kbd>{' '}{/each}to start your first dictation.</p>
-          {/if}
-        {/if}
-      </div>
-    {/if}
+  {#if recents.length === 0}
+    <div class="empty-state">
+      <p class="empty-h">No matches</p>
+      <p class="empty-sub">Nothing in your history matches this search.</p>
+      <button type="button" class="btn-ghost" onclick={onClearFilters}>Clear filters</button>
+    </div>
   {:else}
-    {#if !hasBanner}
-      <div class="day-head day-head-row">
-        <span>{firstLabel}</span>
-        <HistoryToolbar {search} {apps} {installedApps} {appFilter} {onSearchChange} {onAppFilterChange} {onClearFilters} />
-      </div>
-    {/if}
-    <div bind:this={listContainer}>
-      <div style="height: {topSpacerHeight}px;"></div>
-      {#each visibleItems as { item, index } (item.key)}
+    <div class="history-list" bind:this={listEl} use:watchWidth>
+      <div style:height="{view.above}px"></div>
+      {#each visible as item (item.key)}
         {#if item.type === 'header'}
-          <div use:measureItem={item.key} class="day-head muted">
-            {item.label}
-          </div>
-        {:else if item.type === 'row'}
-          <div use:measureItem={item.key} class="day-row" class:meta-stacked={stackedMeta[item.key]} class:first-in-table={(index === 0 && !hasBanner) || flatItems[index - 1]?.type === 'header'}>
-            <div class="day-time">
-              {fmtTime(item.entry.created_at)}
-              {#if rowMeta(item.entry, installedApps)}
-                <div class="day-meta day-meta-left" aria-hidden={!stackedMeta[item.key]}>
-                  {#if item.entry.app_name}
-                    <div class="day-meta-app">{capAppLabel(item.entry.app_name, installedApps)}</div>
-                  {/if}
-                  {#if item.entry.website_domain}
-                    <div class="day-meta-line">{item.entry.website_domain}</div>
-                  {/if}
-                  {#if durationText(item.entry)}
-                    <div class="day-meta-line">{durationText(item.entry)}</div>
-                  {/if}
-                </div>
+          <div class="day-head" data-item use:measured={item}>{item.label}</div>
+        {:else}
+          {@const entry = item.entry}
+          {@const open = openRows.has(entry.id)}
+          <div class="day-row" class:menu-open={menu?.entry.id === entry.id} data-item use:measured={item}>
+            <div class="day-app" title={details(entry)}>
+              {#if entry.website_domain}
+                <SiteIcon domain={entry.website_domain} size={18} />
+              {:else if entry.app_name}
+                <AppIcon exe={entry.app_name} label={labels(entry.app_name)} size={18} />
+              {:else}
+                <span class="day-app-none"><Icon name="mic" size={14} /></span>
               {/if}
+              <span class="day-app-name">{source(entry)}</span>
             </div>
             <div class="day-main">
-              <div class="day-text">{item.entry.clean_text}</div>
-              {#if rowMeta(item.entry, installedApps)}
-                <div class="day-meta day-meta-below" aria-hidden={!!stackedMeta[item.key]}>{rowMeta(item.entry, installedApps)}</div>
+              <div class="day-text" class:open>{entry.clean_text}</div>
+              {#if longRows.has(entry.id) || open}
+                <button type="button" class="day-more" aria-expanded={open} onclick={(event) => void toggleOpen(entry.id, event.currentTarget)}>{open ? 'Show less' : 'Show all'}</button>
               {/if}
             </div>
-            <HistoryRowMenu
-              copied={copiedId === item.entry.id}
-              oncopy={() => onCopy(item.entry)}
-              onviewlogs={() => onViewLogs(item.entry)}
-              ondelete={() => onDelete(item.entry)}
-            />
+            <div class="day-end">
+              <time class="day-time ui-num" datetime={entry.created_at}>{fmtTime(entry.created_at)}</time>
+              <div class="day-actions">
+                <button type="button" class="icon-btn" class:copied={copiedId === entry.id} aria-label={copiedId === entry.id ? 'Copied' : 'Copy'} title="Copy" onclick={() => onCopy(entry)}>
+                  <Icon name={copiedId === entry.id ? 'check' : 'copy'} size={15} stroke={copiedId === entry.id ? 2.25 : 1.75} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  aria-label="More actions"
+                  title="More actions"
+                  aria-haspopup="menu"
+                  aria-expanded={menu?.entry.id === entry.id}
+                  onclick={(event) => toggleMenu(entry, event)}
+                ><Icon name="more" size={15} /></button>
+              </div>
+            </div>
           </div>
         {/if}
       {/each}
-      <div style="height: {bottomSpacerHeight}px;"></div>
+      <div style:height="{view.below}px"></div>
     </div>
     {#if hasMoreHistory}
-      <div class="load-older-wrap">
-        <button class="btn-ghost load-older-btn" onclick={onLoadOlder} disabled={loadingMore}>
-          {loadingMore ? 'Loading…' : 'Load older'}
-        </button>
+      <div class="load-older">
+        <button type="button" class="btn-ghost" onclick={onLoadOlder} disabled={loadingMore}>{loadingMore ? 'Loading…' : 'Load older'}</button>
       </div>
     {/if}
   {/if}
-  {/if}
+{/if}
+
+{#if menu}
+  {@const { entry, trigger, keyboard } = menu}
+  {#key entry.id}
+    <HistoryRowMenu
+      {trigger}
+      {keyboard}
+      note={details(entry)}
+      oncopy={() => onCopy(entry)}
+      onviewlogs={() => onViewLogs(entry)}
+      ondelete={() => onDelete(entry)}
+      onclose={() => { menu = null; }}
+    />
+  {/key}
 {/if}
 
 <style>
-  .load-older-wrap {
+  .recovery { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
+
+  /* Stays in view while scrolling. The top padding keeps it clear of the window buttons. */
+  .history-head {
+    position: sticky;
+    z-index: 6;
+    top: 0;
     display: flex;
-    justify-content: center;
-    padding-top: 12px;
+    align-items: center;
+    gap: 16px;
+    margin-inline: -10px;
+    padding: 10px 10px 8px;
+    background: var(--paper);
   }
+  .history-head::after { content: ''; position: absolute; inset: auto 10px 0; height: 1px; background: var(--line); }
+  :global(:is(.app-linux, .app-windows)) .history-head { padding-top: var(--native-titlebar-height, 36px); margin-top: -20px; }
+
+  .history-day { flex: 0 0 auto; margin: 0; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; line-height: 30px; }
 
   .day-head {
-    font-family: var(--sans);
-    font-style: normal;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--ink-soft);
-    margin: 4px 4px 10px;
+    box-sizing: border-box;
+    padding: 24px 0 8px;
+    border-bottom: 1px solid var(--line);
+    color: var(--ink-strong);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    line-height: 20px;
   }
-  .day-head.muted { margin-top: 22px; color: var(--ink-mute); }
-  .day-head-row { display: flex; align-items: center; gap: 12px; }
-  .day-head-row > span { flex: 0 0 auto; }
-  @media (max-width: 560px) {
-    .day-head-row:has(:global(.history-search-group.expanded)) { flex-wrap: wrap; }
-    .day-head-row:has(:global(.history-search-group.expanded)) :global(.history-toolbar) { flex-basis: 100%; }
-  }
-
-  .day-table { border-top: 1px solid var(--line); }
 
   .day-row {
-    display: grid;
-    grid-template-columns: 84px 1fr 22px;
-    align-items: start;
-    padding: 11px 4px;
-    border-bottom: 1px solid var(--line);
-    gap: 14px;
-    cursor: default;
-    box-sizing: border-box;
-  }
-  .day-row:hover { background: var(--control-hover); }
-
-  .day-row.banner-row { grid-template-columns: 84px 1fr auto; }
-
-  .day-time {
     position: relative;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-mute);
-    font-variant-numeric: tabular-nums;
-    padding-top: 2px;
-    font-weight: 500;
+    isolation: isolate;
+    display: grid;
+    grid-template-columns: 132px minmax(0, 1fr) 66px;
+    column-gap: 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  /* Clear of the sticky heading when scrolled to or focused. */
+  .day-row,
+  .day-row button { scroll-margin-top: 96px; }
+  /* The highlight reaches past the text, so rows line up with the page title. */
+  .day-row:hover::before,
+  .day-row.menu-open::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0 -10px;
+    border-radius: var(--r-sm);
+    background: var(--paper-2);
   }
 
+  .day-app { display: flex; align-items: center; gap: 9px; min-width: 0; height: 21px; color: var(--ink-mute); font-size: var(--fs-small); }
+  .day-app-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .day-app-none { display: grid; place-items: center; flex: 0 0 18px; color: var(--ink-faint); }
+
+  .day-main { min-width: 0; }
   .day-text {
-    font-size: 13px;
-    line-height: 1.55;
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
     color: var(--ink-strong);
-    min-width: 0;
+    font-size: var(--fs-body);
+    line-height: 21px;
     overflow-wrap: anywhere;
   }
+  .day-text.open { display: block; white-space: pre-wrap; }
+  .recovery .day-text { display: inline; color: inherit; font-size: inherit; line-height: inherit; }
 
-  .day-main {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
+  .day-more { margin: 4px 0 0; padding: 0; border: 0; background: none; color: var(--ink-mute); font: 500 var(--fs-small)/18px var(--sans); }
+  .day-more:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  .day-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
 
-  .day-meta {
-    font-family: var(--sans);
-    font-weight: 400;
-    font-variant-numeric: normal;
-    font-size: 10.5px;
-    color: var(--ink-mute);
-    letter-spacing: 0.01em;
-    opacity: 0;
-  }
+  /* The time gives its place to the actions, so a row never changes size. */
+  .day-end { position: relative; height: 21px; text-align: right; }
+  .day-time { color: var(--ink-mute); font-size: var(--fs-small); line-height: 21px; white-space: nowrap; }
+  .day-actions { position: absolute; top: -4px; right: -6px; display: flex; gap: 2px; opacity: 0; }
+  .day-row:hover .day-actions,
+  .day-row:has(:focus-visible) .day-actions,
+  .menu-open .day-actions,
+  .day-actions:has(.copied) { opacity: 1; }
+  .day-row:hover .day-time,
+  .day-row:has(:focus-visible) .day-time,
+  .menu-open .day-time,
+  .day-end:has(.copied) .day-time { opacity: 0; }
+  .day-actions .copied { color: var(--success); }
 
-  .day-meta-line {
-    max-width: 84px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+  .load-older { display: flex; justify-content: center; padding-top: 20px; }
 
-  .day-meta-app {
-    max-width: 84px;
-    overflow-wrap: break-word;
-    line-height: 1.3;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
+  .empty-state { display: flex; flex-direction: column; align-items: center; padding: 56px 16px; text-align: center; }
+  .empty-icon { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 12px; border-radius: var(--r-md); background: var(--paper-2); color: var(--ink-mute); }
+  .empty-h { margin: 0; color: var(--ink-strong); font-size: var(--fs-lead); font-weight: 600; }
+  .empty-sub { margin: 4px 0 0; max-width: 44ch; color: var(--ink-mute); font-size: 13px; line-height: 1.5; text-wrap: balance; }
+  .empty-state button { margin-top: 16px; }
 
-  .day-meta-left {
-    position: absolute;
-    top: 20px;
-    left: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    transform: translateX(-8px);
-    transition:
-      opacity var(--ui-duration-fast) var(--ui-ease-out),
-      transform var(--ui-duration-fast) var(--ui-ease-out);
-  }
-  .day-row.meta-stacked:hover .day-meta-left,
-  .day-row.meta-stacked:focus-within .day-meta-left {
-    opacity: 1;
-    transform: translateX(0);
+  /* History usually loads within a few frames. Only a slow load shows the placeholder. */
+  .loading-state { animation: loading-in var(--ui-duration-base) var(--ui-ease-out) 400ms both; }
+  @keyframes loading-in { from { opacity: 0; } }
+
+  /* No room for columns: who and when on one line, the words below. */
+  @media (max-width: 900px) {
+    .day-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 3px; }
+    .day-main { grid-column: 1 / -1; grid-row: 2; }
   }
 
-  .day-meta-below {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-height: 0;
-    transform: translateX(-8px);
-    transition:
-      opacity var(--ui-duration-fast) var(--ui-ease-out),
-      transform var(--ui-duration-fast) var(--ui-ease-out),
-      max-height var(--ui-duration-fast) var(--ui-ease-out);
-  }
-  .day-row:not(.meta-stacked):hover .day-meta-below,
-  .day-row:not(.meta-stacked):focus-within .day-meta-below {
-    opacity: 1;
-    max-height: 16px;
-    transform: translateX(0);
-  }
-
-  .error-msg {
-    color: var(--ink-mute);
-    font-style: italic;
-  }
-
-  .retry-btn,
-  .report-btn {
-    all: unset;
-    cursor: pointer;
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--accent);
-    padding: 2px 8px;
-    border: 1px solid currentColor;
-    border-radius: 4px;
-    transition: background 0.12s, color 0.12s;
-    flex-shrink: 0;
-    white-space: nowrap;
-    line-height: 1.6;
-  }
-  .retry-btn:hover:not(:disabled) {
-    background: var(--accent);
-    color: var(--on-accent);
-  }
-  .report-btn { color: var(--ink-soft); }
-  .report-btn:hover { background: var(--control-active); color: var(--ink-strong); }
-  .retry-btn:focus-visible,
-  .report-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .retry-btn:disabled {
-    opacity: var(--ui-disabled-opacity);
-    cursor: not-allowed;
-  }
-
-  .row-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .dismiss-btn {
-    all: unset;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    border-radius: 4px;
-    color: var(--ink-mute);
-    transition: color 0.12s, background 0.12s;
-  }
-  .dismiss-btn:hover { color: var(--ink-strong); background: var(--control-active); }
-  .dismiss-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .dismiss-btn svg { width: 11px; height: 11px; }
-
-  .empty-state {
-    padding: 52px 4px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 6px;
-  }
-
-  /* History usually loads within a few frames; only a slow load shows the placeholder. */
-  .loading-state { animation: history-loading-in var(--ui-duration-base) var(--ui-ease-out) 400ms both; }
-  @keyframes history-loading-in { from { opacity: 0; } }
-
-  .empty-h {
-    font-family: var(--sans);
-    font-style: normal;
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--ink-soft);
-    margin: 0;
-  }
-
-  .empty-sub {
-    font-size: 12.5px;
-    color: var(--ink-mute);
-    line-height: 1.5;
-    margin: 0;
-    max-width: 360px;
-  }
-
-  @media (max-width: 720px) {
-    .day-row {
-      grid-template-columns: 68px 1fr auto;
-      gap: 10px;
-    }
-  }
-
-  /* Two actions leave no room for the message beside them on a small window. */
-  @media (max-width: 560px) {
-    .day-row.failed-row { grid-template-columns: 68px 1fr; }
-    .failed-row .row-actions { grid-column: 2; }
-  }
-
-  .day-row.first-in-table {
-    border-top: 1px solid var(--line);
+  /* Touch has no hover, so the actions sit next to the time. */
+  @media (hover: none) {
+    .day-end { display: flex; align-items: center; gap: 4px; }
+    .day-actions { position: static; margin: -10px -8px -10px 0; gap: 0; opacity: 1; }
+    .day-actions .icon-btn { width: 40px; height: 40px; }
+    .day-row:hover::before { content: none; }
+    .day-row:hover .day-time,
+    .day-end:has(.copied) .day-time { opacity: 1; }
   }
 </style>
