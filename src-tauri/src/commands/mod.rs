@@ -1,6 +1,6 @@
 pub(crate) use tauri::{AppHandle, Emitter, Manager, State};
 
-pub(crate) use crate::data::{archive, db, store};
+pub(crate) use crate::data::{archive, benchmark, db, store};
 pub(crate) use crate::media::audio;
 pub(crate) use crate::pipeline::{self, SharedState};
 pub(crate) use crate::system::apps::{AppMapping, InstalledApp};

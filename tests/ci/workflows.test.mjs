@@ -51,7 +51,9 @@ test('required CI aggregate cannot pass when a job fails, skips or is cancelled'
   assert.equal(gate.if, 'always()');
   for (const job of ['frontend', 'dependency-audits', 'rust', 'all-in-one-fast', 'owned-sessions', 'workflow-tests', 'android', 'native', 'linux-arm64']) assert.ok(gate.needs.includes(job));
   assert.equal(jobs['linux-arm64']['runs-on'], 'ubuntu-24.04-arm');
-  assert.ok(jobs['linux-arm64'].steps.some(step => step.run?.includes('tauri build -- --bundles deb')));
+  const packaging = jobs['linux-arm64'].steps.find(step => step.run?.includes('tauri build -- --bundles deb')).run;
+  // Only pull requests may skip the optimized build.
+  assert.match(packaging, /\$\{\{ github\.event_name == 'pull_request' && '--debug' \|\| '' \}\}$/);
   assert.match(jobs['linux-arm64'].steps.find(step => step.uses === 'actions/upload-artifact@v4').with.path, /_arm64\.deb/);
   // tests/ci/pr-plan.test.mjs covers which results the gate accepts.
   for (const aggregate of [gate, jobs['all-in-one-fast'], jobs.rust]) {
@@ -115,14 +117,29 @@ test('free GitHub runners execute every owned file once and both full browser pr
   assert.equal(shared.runs.steps.find(step => step.run?.includes('cargo build --manifest-path src-tauri/Cargo.toml --features dev-session')).if, "(inputs.profile == 'all' || inputs.profile == 'owned') && inputs.session-backend == ''");
 });
 
-test('PR jobs restore Rust caches without evicting caches seeded by master', () => {
+test('only master pushes save Rust caches, and the nightly reuses them', () => {
   const checks = workflow('pr-checks.yml');
   const shared = YAML.parse(fs.readFileSync(path.join(root, '.github/actions/regression-checks/action.yml'), 'utf8'));
   const backend = YAML.parse(fs.readFileSync(path.join(root, '.github/actions/session-backend/action.yml'), 'utf8'));
   const cacheSteps = [...Object.values(checks.jobs).flatMap(job => job.steps || []), ...shared.runs.steps, ...backend.runs.steps]
     .filter(step => step.uses?.startsWith('Swatinem/rust-cache@'));
   assert.ok(cacheSteps.length >= 4);
-  for (const step of cacheSteps) assert.equal(step.with['save-if'], "${{ github.event_name != 'pull_request' }}");
+  for (const step of cacheSteps) assert.equal(step.with['save-if'], "${{ github.event_name == 'push' }}");
+  const release = workflow('release-quality.yml');
+  assert.deepEqual(release.env, checks.env);
+  // setup-node saves its npm cache on every miss, including on pull requests.
+  for (const step of [...[checks, release].flatMap(file => Object.values(file.jobs)).flatMap(job => job.steps || []), ...shared.runs.steps]) {
+    if (step.uses?.startsWith('actions/setup-node@')) assert.equal(step.with.cache, undefined);
+  }
+  const releaseCache = release.jobs.rust.steps.find(step => step.uses?.startsWith('Swatinem/rust-cache@'));
+  assert.equal(releaseCache.with['save-if'], false);
+  assert.equal(releaseCache.with['shared-key'], checks.jobs['rust-partitions'].steps.find(step => step.uses?.startsWith('Swatinem/rust-cache@')).with['shared-key']);
+  for (const rows of [matrices['fast-partitions'], release.jobs.fast.strategy.matrix.include]) {
+    for (const row of rows) {
+      const compiles = row.suites.split(',').some(suite => ['rust', 'contract'].includes(suite));
+      assert.equal(row['rust-cache'], compiles ? 'fast-rust' : undefined, row.label);
+    }
+  }
 });
 
 test('Rust partitions retain every platform check and required status fails closed', () => {

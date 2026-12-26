@@ -23,9 +23,9 @@ export const matrices = {
     { os: 'macos-latest', check: 'all' },
   ],
   'fast-partitions': [
-    { label: 'preflight-contract', suites: 'preflight,contract' },
+    { label: 'preflight-contract', suites: 'preflight,contract', 'rust-cache': 'fast-rust' },
     { label: 'unit-frontend', suites: 'unit,frontend' },
-    { label: 'rust', suites: 'rust' },
+    { label: 'rust', suites: 'rust', 'rust-cache': 'fast-rust' },
     { label: 'ui', suites: 'ui' },
     { label: 'accessibility-state', suites: 'accessibility,state' },
     { label: 'performance', suites: 'performance' },

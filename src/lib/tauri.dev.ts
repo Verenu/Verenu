@@ -1198,6 +1198,14 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return { imported: 0, already_archived: 0 } as T;
     case 'export_dictation_archive':
       return 'browser-dev://verenu-dictation-archive' as T;
+    case 'list_benchmark_candidates':
+      return { items: [], total: 0, labelled: 0, holdout: 0 } as T;
+    case 'get_benchmark_candidate':
+      return null as T;
+    case 'save_benchmark_label':
+      return args?.label as T;
+    case 'delete_benchmark_label':
+      return undefined as T;
     case 'delete_dictation_archive':
       return undefined as T;
     case 'download_diagnostics_bundle':
