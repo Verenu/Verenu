@@ -811,7 +811,7 @@ mod tests {
             "T3 pairing expired.",
             "T3 credential is unavailable.",
             "This address now belongs to another T3 environment.",
-            "Requires T3 Code 0.46 or newer.",
+            "Requires T3 Code 0.1.16 or newer.",
             "This T3 protocol version is not supported.",
         ] {
             let mut value = sample();

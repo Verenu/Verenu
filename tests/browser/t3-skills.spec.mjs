@@ -2,7 +2,7 @@ import { test, expect } from './fixtures.mjs';
 
 test('T3 integration shows compatibility and protects native pairing in browser sessions', async ({ page, session }) => {
   const status = await session.invoke('get_t3_skills');
-  expect(status.minimumVersion).toBe('0.46');
+  expect(status.minimumVersion).toBe('0.1.16');
   expect(status.connection).toBeNull();
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.integrations"]').click();
