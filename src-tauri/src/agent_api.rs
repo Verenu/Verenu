@@ -33,30 +33,11 @@ fn publish_discovery(port: u16, instance: &str) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
         use std::io::Write;
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        use std::os::unix::fs::OpenOptionsExt;
         let directory = path
             .parent()
             .ok_or_else(|| anyhow::anyhow!("Missing agent directory"))?;
-        let metadata = std::fs::symlink_metadata(directory)?;
-        anyhow::ensure!(
-            metadata.is_dir()
-                && !metadata.file_type().is_symlink()
-                && metadata.uid() == unsafe { libc::geteuid() }
-                && metadata.mode() & 0o022 == 0,
-            "Agent profile directory is not private to this user"
-        );
-        let resolved = std::fs::canonicalize(directory)?;
-        for ancestor in directory.ancestors().chain(resolved.ancestors()) {
-            let entry = std::fs::symlink_metadata(ancestor)?;
-            let uid = entry.uid();
-            anyhow::ensure!(
-                (uid == 0 || uid == unsafe { libc::geteuid() })
-                    && (!entry.is_dir()
-                        || entry.mode() & 0o022 == 0
-                        || (uid == 0 && entry.mode() & 0o1000 != 0)),
-                "Agent profile has an untrusted ancestor"
-            );
-        }
+        crate::native_host::check_private_directory(directory)?;
         anyhow::ensure!(
             !std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()),
             "Agent descriptor cannot be a symbolic link"
