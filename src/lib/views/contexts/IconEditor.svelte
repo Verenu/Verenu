@@ -11,7 +11,7 @@
 
   // Swatches are saved data, picked by people for their groups, so they stay the same in every theme.
   const COLORS = [
-    { id: 'orange', label: 'Orange', value: 'var(--accent)' },
+    { id: 'orange', label: 'Accent', value: 'var(--accent)' },
     { id: 'sage', label: 'Sage', value: 'oklch(0.65 0.09 150)' },
     { id: 'blue', label: 'Blue', value: 'oklch(0.65 0.09 250)' },
     { id: 'mauve', label: 'Mauve', value: 'oklch(0.63 0.09 350)' },
