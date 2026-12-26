@@ -102,6 +102,9 @@ test('a missing native check does not hide that only other platforms are left', 
   const windows = evaluate(['native-integration'], [], identity, [], [{ platform: 'win32', scope: 'shortcuts' }]);
   assert.equal(windows.status, 'incomplete');
   assert.match(nextSteps(windows.issues, 'linux').join('\n'), /^Needs another platform: win32 shortcuts.*ready for review/);
+  const unsupported = evaluate(['native-integration'], [{ ...passed, category: 'native-integration', status: 'incomplete', platform: 'darwin', scope: ['focused-text'] }], identity, [], [{ platform: 'win32', scope: 'shortcuts' }]);
+  assert.equal(unsupported.status, 'incomplete');
+  assert.match(nextSteps(unsupported.issues, 'darwin').join('\n'), /^Needs another platform: win32 shortcuts.*ready for review/);
   const both = evaluate(['native-integration', 'inspection'], [], identity, [], [{ platform: 'win32', scope: 'shortcuts' }, { platform: 'linux', scope: 'shortcuts' }]);
   const steps = nextSteps(both.issues, 'linux');
   assert.match(steps[0], /^Record inspection: look/);

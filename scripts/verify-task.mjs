@@ -40,6 +40,7 @@ const records = observedRecords(args, task.acceptance || [], identity, (file) =>
   if (report && report.ino === stat.ino && report.dev === stat.dev) throw new Error('--artifact must not be the --report file, which this run overwrites');
   return artifact(file);
 });
+const observed = [...records];
 const supplied = option('--evidence', null);
 if (supplied) {
   const evidence = JSON.parse(fs.readFileSync(supplied, 'utf8'));
@@ -122,6 +123,10 @@ for (const category of ['session', 'pipeline']) {
   }
 }
 if (sourceIdentity().fingerprint !== identity.fingerprint) records.push({ category: required[0] || 'static', status: 'incomplete', reason: 'Source changed while checks ran' });
+for (const record of observed) for (const item of record.artifacts) {
+  // Checks ran after these files were hashed, and one could have changed them.
+  try { if (artifact(item.path).sha256 !== item.sha256) record.status = 'incomplete'; } catch { record.status = 'incomplete'; }
+}
 const outcome = evaluate(required, records, identity, task.acceptance || [], native);
 if (!task.acceptance?.length && required.length) {
   outcome.issues.push({ category: 'acceptance', status: 'incomplete', reason: 'Define task acceptance criteria with --task and supply observed outcomes' });

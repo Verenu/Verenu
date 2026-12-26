@@ -48,8 +48,8 @@ checks to the user.
 Two gaps never close by waiting. Neither keeps a pull request in draft, and
 neither is a question for the user:
 
-- **A platform this machine cannot run.** CI covers what it can. List the
-  missing platform and capability as unverified.
+- **A platform with no reachable device, emulator, or machine.** CI covers what
+  it can. List the missing platform and capability as unverified.
 - **A CI or test timeout that passed on rerun with no cause in its logs.** Read
   the failed attempt's log and check whether the diff can reach the failing
   code. If neither gives a cause, record the job, the error, and "cause
