@@ -97,7 +97,7 @@ test('appearance tab saves accent and font, undoes a theme, and General keeps a 
     await quick.getByRole('button', { name: 'Appearance', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Appearance', level: 2 })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Reset', exact: true }).click();
+    await page.getByRole('button', { name: 'Reset look', exact: true }).click();
     await expect.poll(() => session.invoke('get_setting', { key: 'interface_font' })).toBe('default');
     expect(await session.invoke('get_setting', { key: 'appearance_mode' })).toBe('system');
     expect(await session.invoke('get_setting', { key: 'accent_color' })).toBeNull();
@@ -130,13 +130,13 @@ test('Reset waits for an in-flight font save instead of half resetting', async (
     });
     await page.getByRole('radio', { name: 'Mono', exact: true }).click();
     await saving;
-    await expect(page.getByRole('button', { name: 'Reset', exact: true })).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.getByRole('button', { name: 'Reset look', exact: true })).toHaveAttribute('aria-disabled', 'true');
     // aria-disabled keeps it focusable, so dispatch the click to prove the handler itself refuses.
-    await page.getByRole('button', { name: 'Reset', exact: true }).dispatchEvent('click');
+    await page.getByRole('button', { name: 'Reset look', exact: true }).dispatchEvent('click');
     release();
     await expect.poll(() => session.invoke('get_setting', { key: 'interface_font' })).toBe('mono');
     expect(await session.invoke('get_setting', { key: 'accent_color' })).toBe('#8B6FD6');
-    await expect(page.getByRole('button', { name: 'Reset', exact: true })).toHaveAttribute('aria-disabled', 'false');
+    await expect(page.getByRole('button', { name: 'Reset look', exact: true })).toHaveAttribute('aria-disabled', 'false');
   } finally {
     release();
     await page.unrouteAll({ behavior: 'wait' });
@@ -172,7 +172,7 @@ test('font choices wait while Reset is saving', async ({ page, session }) => {
       await held;
       await route.continue();
     });
-    await page.getByRole('button', { name: 'Reset', exact: true }).click();
+    await page.getByRole('button', { name: 'Reset look', exact: true }).click();
     await saving;
     const mono = page.getByRole('radio', { name: 'Mono', exact: true });
     await expect(mono).toHaveAttribute('aria-disabled', 'true');
