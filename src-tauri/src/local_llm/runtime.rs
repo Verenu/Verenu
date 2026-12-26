@@ -93,12 +93,31 @@ fn pick_local_port() -> anyhow::Result<u16> {
     Ok(port)
 }
 
+fn server_command(binary: &Path) -> Command {
+    let mut command = Command::new(binary);
+    command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // llama-server is a console program and release Verenu has no console to
+        // share, so Windows would open a window that can take focus from the
+        // paste target. Windows ignores this flag if DETACHED_PROCESS or
+        // CREATE_NEW_CONSOLE is also set.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 fn start_server_process(
     binary: &Path,
     model_path: &Path,
     port: u16,
 ) -> anyhow::Result<Child> {
-    let mut command = Command::new(binary);
+    let mut command = server_command(binary);
     #[cfg(target_os = "android")]
     {
         command.env(
@@ -137,10 +156,7 @@ fn start_server_process(
         .arg("--reasoning")
         .arg("off")
         .arg("--reasoning-budget")
-        .arg("0")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .stdin(Stdio::null());
+        .arg("0");
     Ok(command.spawn()?)
 }
 
@@ -432,5 +448,92 @@ mod tests {
             stop_sequences_for_family(LocalLlmPromptFamily::Gemma4),
             vec!["<end_of_turn>".to_string()]
         );
+    }
+
+    /// The test re-runs its own executable as a parent without a console, like
+    /// release Verenu, and that parent starts it again as the console child.
+    #[cfg(windows)]
+    #[test]
+    fn server_command_opens_no_console_window() {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetConsoleCP() -> u32;
+            fn GetConsoleWindow() -> *mut core::ffi::c_void;
+        }
+
+        const ROLE: &str = "VERENU_TEST_CONSOLE_ROLE";
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        // Distinct from libtest's 0 and 101, so a run that matched no test or
+        // panicked cannot be read as a result.
+        const PARENT_FINISHED: i32 = 40;
+        const NO_CONSOLE: i32 = 41;
+        const NO_VISIBLE_WINDOW: i32 = 42;
+        const VISIBLE_WINDOW: i32 = 43;
+
+        let exe = std::env::current_exe().unwrap();
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let test_name = format!("{module}::server_command_opens_no_console_window");
+        let run_as = |command: &mut Command, role: &str| {
+            command
+                .args([test_name.as_str(), "--exact", "--nocapture"])
+                .env(ROLE, role);
+        };
+
+        match std::env::var(ROLE).as_deref() {
+            Ok("child") => {
+                if unsafe { GetConsoleCP() } == 0 {
+                    std::process::exit(NO_CONSOLE);
+                }
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while Instant::now() < deadline {
+                    let window = unsafe { GetConsoleWindow() };
+                    if !window.is_null() && unsafe { IsWindowVisible(HWND(window)) }.as_bool() {
+                        std::process::exit(VISIBLE_WINDOW);
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                std::process::exit(NO_VISIBLE_WINDOW);
+            }
+            Ok("parent") => {
+                assert_eq!(unsafe { GetConsoleCP() }, 0, "parent must have no console");
+
+                let mut control = super::server_command(&exe);
+                control.creation_flags(0); // replaces the flags, nothing else
+                run_as(&mut control, "child");
+                assert_eq!(
+                    control.status().unwrap().code(),
+                    Some(VISIBLE_WINDOW),
+                    "control: without the flag the child must show a console window"
+                );
+
+                let mut server = super::server_command(&exe);
+                run_as(&mut server, "child");
+                assert_eq!(
+                    server.status().unwrap().code(),
+                    Some(NO_VISIBLE_WINDOW),
+                    "the server command must give the child a console without a window"
+                );
+                std::process::exit(PARENT_FINISHED);
+            }
+            _ => {
+                let mut parent = Command::new(&exe);
+                parent.creation_flags(DETACHED_PROCESS);
+                run_as(&mut parent, "parent");
+                let output = parent.output().unwrap();
+                assert_eq!(
+                    output.status.code(),
+                    Some(PARENT_FINISHED),
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        }
     }
 }
