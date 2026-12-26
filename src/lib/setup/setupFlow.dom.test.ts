@@ -198,6 +198,9 @@ describe('saved settings', () => {
     settings.default_tone = 'formal';
     expect(await flow.finish()).toBe(false);
     expect(flow.conflict).toBe(true);
+    // A later choice must not wipe the message that explains why nothing saves.
+    flow.saveChoices();
+    expect(flow.saveError).toContain('Settings changed outside setup');
     expect(settings.setup_complete).toBeUndefined();
     expect(appStore.setupComplete).toBe(false);
   });
