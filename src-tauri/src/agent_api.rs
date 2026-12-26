@@ -1,5 +1,6 @@
 //! Opt-in local script API. Native command handlers remain the write boundary.
 use crate::{
+    app_access::{self, AppAccess, NewGrant, DICTATION, SCOPES},
     commands,
     data::{db, store},
 };
@@ -13,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -23,6 +23,7 @@ use tauri::{AppHandle, Emitter, Manager};
 pub(crate) struct Agent {
     app: AppHandle,
     instance: String,
+    access: AppAccess,
     approvals: Arc<Mutex<Approvals>>,
     gate: Arc<tokio::sync::Semaphore>,
 }
@@ -91,15 +92,7 @@ fn publish_discovery(port: u16, instance: &str) -> anyhow::Result<()> {
 
 struct Approvals {
     pending: Option<Pending>,
-    grants: HashMap<[u8; 32], Grant>,
     legacy_token: Option<String>,
-    database: rusqlite::Connection,
-}
-
-struct Grant {
-    expires: Option<Instant>,
-    scopes: Vec<String>,
-    actor_id: String,
 }
 
 struct Pending {
@@ -157,18 +150,19 @@ pub fn agent_respond(app: AppHandle, id: String, approve: bool, scopes: Option<V
         return Err("Request expired or changed".into());
     }
     let scopes = scopes.unwrap_or_default();
-    if scopes.iter().any(|scope| !AGENT_SCOPES.contains(&scope.as_str())) {
+    if scopes.iter().any(|scope| !SCOPES.contains(&scope.as_str())) {
         return Err("Unknown agent permission".into());
     }
     let pending = approvals.pending.take().ok_or("Request expired")?;
     if approve {
-        let actor_id = uuid::Uuid::new_v4().to_string();
-        if pending.persistent {
-            approvals.database.execute("INSERT INTO agent_persistent_grants (digest, scopes, actor_id) VALUES (?1, ?2, ?3)", rusqlite::params![pending.digest.as_slice(), serde_json::to_string(&scopes).map_err(|_| "Invalid permissions")?, actor_id]).map_err(|_| "Could not save agent access")?;
-        }
-        approvals
-            .grants
-            .insert(pending.digest, Grant { expires: (!pending.persistent).then(|| Instant::now() + Duration::from_secs(3600)), scopes, actor_id });
+        app_access::store(&app)?.insert(NewGrant {
+            digest: pending.digest,
+            name: app_access::AGENT_NAME.into(),
+            kind: app_access::KIND_AGENT,
+            scopes,
+            lifetime: (!pending.persistent).then(|| Duration::from_secs(3600)),
+        })?;
+        app_access::emit_changed(&app);
     }
     Ok(())
 }
@@ -179,10 +173,10 @@ pub fn agent_revoke_all(app: AppHandle) -> Result<(), String> {
         .try_state::<Arc<Mutex<Approvals>>>()
         .ok_or("Agent access unavailable")?;
     let mut approvals = state.lock().map_err(|_| "Agent access unavailable")?;
-    approvals.database.execute("DELETE FROM agent_persistent_grants", []).map_err(|_| "Could not revoke agent access")?;
+    app_access::store(&app)?.revoke_all()?;
     approvals.pending = None;
-    approvals.grants.clear();
     approvals.legacy_token = None;
+    app_access::emit_changed(&app);
     Ok(())
 }
 
@@ -196,10 +190,6 @@ struct Request {
 fn empty_args() -> Value {
     json!({})
 }
-
-const AGENT_SCOPES: &[&str] = &[
-    "metadata", "history_text", "settings_write", "context_write", "library_write", "destructive", "diagnostics", "provider_calls", "credentials", "integrations",
-];
 
 fn required_scopes(request: &Request) -> Vec<&'static str> {
     let mut scopes = Vec::new();
@@ -242,37 +232,8 @@ fn required_scopes(request: &Request) -> Vec<&'static str> {
     scopes
 }
 
-fn load_persistent_grants(conn: &rusqlite::Connection) -> anyhow::Result<HashMap<[u8; 32], Grant>> {
-        conn.execute_batch("CREATE TABLE IF NOT EXISTS agent_persistent_grants (digest BLOB PRIMARY KEY, scopes TEXT NOT NULL, actor_id TEXT NOT NULL)")?;
-        let mut stmt = conn.prepare("SELECT digest, scopes, actor_id FROM agent_persistent_grants")?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?;
-        let mut grants = HashMap::new();
-        for row in rows {
-            let (hash, scopes, actor_id) = row?;
-            let hash: [u8; 32] = hash.try_into().map_err(|_| anyhow::anyhow!("Invalid agent grant"))?;
-            let scopes: Vec<String> = serde_json::from_str(&scopes)?;
-            anyhow::ensure!(scopes.iter().all(|scope| AGENT_SCOPES.contains(&scope.as_str())), "Invalid agent permissions");
-            grants.insert(hash, Grant { expires: None, scopes, actor_id });
-        }
-        Ok(grants)
-}
-
-fn open_grant_database() -> anyhow::Result<rusqlite::Connection> {
-    let path = crate::app_data_dir().join("agent-grants.db");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
-            .mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&path)?;
-        let metadata = file.metadata()?;
-        anyhow::ensure!(metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o077 == 0 && metadata.nlink() == 1, "Agent grant database is not private");
-    }
-    Ok(rusqlite::Connection::open(path)?)
-}
-
 pub fn start(app: AppHandle) -> anyhow::Result<()> {
-    let conn = open_grant_database()?;
-    let grants = load_persistent_grants(&conn)?;
+    let access = app_access::store(&app).map_err(anyhow::Error::msg)?;
     let token = std::env::var("VERENU_AGENT_TOKEN").ok();
     let port: u16 = if let Some(ref token) = token {
         anyhow::ensure!(
@@ -292,14 +253,13 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     publish_discovery(actual_port, &instance)?;
     let approvals = Arc::new(Mutex::new(Approvals {
         legacy_token: token,
-        grants,
         pending: None,
-        database: conn,
     }));
     app.manage(approvals.clone());
     let state = Agent {
         app,
         instance,
+        access,
         approvals,
         gate: Arc::new(tokio::sync::Semaphore::new(1)),
     };
@@ -365,13 +325,10 @@ async fn authorize(
                 Json(json!({"error":"Unavailable"})),
             );
         };
-        approvals
-            .grants
-            .retain(|_, grant| grant.expires.is_none_or(|expiry| expiry > Instant::now()));
-        if approvals.grants.contains_key(&hash) {
+        if agent.access.get(&hash).is_some() {
             return (StatusCode::CONFLICT, Json(json!({"error":"Token already has access"})));
         }
-        if approvals.grants.len() >= 128 {
+        if agent.access.is_full() {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 Json(json!({"error":"Too many active agents"})),
@@ -413,16 +370,13 @@ async fn authorization_status(
         );
     }
     let hash = digest(&request.token);
-    let Ok(mut approvals) = agent.approvals.lock() else {
+    let Ok(approvals) = agent.approvals.lock() else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error":"Unavailable"})),
         );
     };
-    approvals
-        .grants
-        .retain(|_, grant| grant.expires.is_none_or(|expiry| expiry > Instant::now()));
-    let status = if approvals.grants.contains_key(&hash) {
+    let status = if agent.access.get(&hash).is_some() {
         "approved"
     } else if approvals
         .pending
@@ -449,8 +403,11 @@ async fn revoke(
     }
     if let Ok(mut approvals) = agent.approvals.lock() {
         let hash = digest(&request.token);
-        if approvals.database.execute("DELETE FROM agent_persistent_grants WHERE digest = ?1", [hash.as_slice()]).is_err() { return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"Could not revoke access"}))); }
-        approvals.grants.remove(&hash);
+        match agent.access.revoke(&hash) {
+            Ok(Some(_)) => app_access::emit_changed(&agent.app),
+            Ok(None) => {}
+            Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error}))),
+        }
         if approvals
             .pending
             .as_ref()
@@ -482,6 +439,17 @@ fn authenticated(headers: &HeaderMap, token: &str) -> bool {
             == 0
 }
 
+fn bearer_grant(access: &AppAccess, headers: &HeaderMap) -> Option<app_access::Grant> {
+    let token = headers.get("authorization")?.to_str().ok()?.strip_prefix("Bearer ")?;
+    if !valid_token(token) {
+        return None;
+    }
+    let digest = digest(token);
+    let grant = access.get(&digest)?;
+    access.touch(&digest);
+    Some(grant)
+}
+
 fn spawn_with_permit<F, T>(
     permit: tokio::sync::OwnedSemaphorePermit,
     future: F,
@@ -501,19 +469,11 @@ async fn invoke(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> (StatusCode, Json<Value>) {
-    let grant = (!is_browser(&headers)).then(|| agent.approvals.lock().ok()).flatten().and_then(|mut approvals| {
-            approvals
-                .grants
-                .retain(|_, grant| grant.expires.is_none_or(|expiry| expiry > Instant::now()));
+    let grant = (!is_browser(&headers)).then(|| agent.approvals.lock().ok()).flatten().and_then(|approvals| {
             if approvals.legacy_token.as_ref().is_some_and(|token| authenticated(&headers, token)) {
-                Some((AGENT_SCOPES.iter().map(|scope| (*scope).to_string()).collect::<Vec<_>>(), "environment-grant".to_string()))
+                Some((SCOPES.iter().filter(|scope| **scope != DICTATION).map(|scope| (*scope).to_string()).collect::<Vec<_>>(), "environment-grant".to_string()))
             } else {
-                headers
-                    .get("authorization")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.strip_prefix("Bearer "))
-                    .filter(|v| valid_token(v))
-                    .and_then(|token| approvals.grants.get(&digest(token)).map(|grant| (grant.scopes.clone(), grant.actor_id.clone())))
+                bearer_grant(&agent.access, &headers).map(|grant| (grant.scopes, grant.id))
             }
         });
     let Some((scopes, actor_id)) = grant else {
@@ -820,7 +780,7 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value, String> {
             "writable_setting_schemas": WRITABLE_SETTINGS.iter().filter_map(|key| commands::settings::agent_setting_schema(key).map(|schema| ((*key).to_string(), schema))).collect::<serde_json::Map<String, Value>>(),
             "additional_command_schemas": additional_command_schemas(),
             "permissions": {
-                "available": AGENT_SCOPES,
+                "available": SCOPES,
                 "description": "Metadata reads, history text, settings writes, Context writes, library writes, destructive changes, diagnostics and provider calls are separately granted. Some operations require more than one permission.",
                 "additional_destructive_permission": "Deletes, library edits, Context settings replacement or clearing, application and website assignment changes, history retention changes, and clearing diagnostics require destructive access in addition to the relevant write permission."
             },
@@ -1115,26 +1075,6 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn persistent_grants_survive_reopen_and_revocation() {
-        let path = std::env::temp_dir().join(format!("verenu-agent-test-{}.db", uuid::Uuid::new_v4()));
-        let hash = digest(&"a".repeat(64));
-        {
-            let conn = rusqlite::Connection::open(&path).unwrap();
-            assert!(load_persistent_grants(&conn).unwrap().is_empty());
-            conn.execute("INSERT INTO agent_persistent_grants VALUES (?1, ?2, ?3)", rusqlite::params![hash.as_slice(), "[\"metadata\"]", "test-actor"]).unwrap();
-        }
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        let grants = load_persistent_grants(&conn).unwrap();
-        assert_eq!(grants[&hash].scopes, vec!["metadata"]);
-        assert!(grants[&hash].expires.is_none());
-        conn.execute("DELETE FROM agent_persistent_grants WHERE digest = ?1", [hash.as_slice()]).unwrap();
-        drop(conn);
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        assert!(load_persistent_grants(&conn).unwrap().is_empty());
-        drop(conn);
-        std::fs::remove_file(path).unwrap();
-    }
     #[tokio::test]
     async fn timed_out_request_keeps_the_gate_until_work_finishes() {
         let gate = Arc::new(tokio::sync::Semaphore::new(1));

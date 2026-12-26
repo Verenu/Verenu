@@ -1,0 +1,391 @@
+//! Apps the user has allowed to use Verenu. Shared by the desktop API and Android.
+#![cfg_attr(target_os = "android", allow(dead_code))]
+use serde::Serialize;
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub(crate) const DICTATION: &str = "dictation";
+
+pub(crate) const SCOPES: &[&str] = &[
+    "metadata", "history_text", "settings_write", "context_write", "library_write", "destructive", "diagnostics", "provider_calls", "credentials", "integrations", DICTATION,
+];
+
+pub(crate) const KIND_AGENT: &str = "agent";
+pub(crate) const KIND_APP: &str = "app";
+pub(crate) const KIND_BROWSER_EXTENSION: &str = "browser_extension";
+pub(crate) const KIND_ANDROID_APP: &str = "android_app";
+const KINDS: &[&str] = &[KIND_AGENT, KIND_APP, KIND_BROWSER_EXTENSION, KIND_ANDROID_APP];
+
+pub(crate) const AGENT_NAME: &str = "Agent";
+pub(crate) const MAX_GRANTS: usize = 128;
+const MAX_NAME_CHARS: usize = 40;
+const TOUCH_INTERVAL_MS: i64 = 60_000;
+
+/// SHA-256 of the bearer token, or on Android of package name and signing certificate.
+pub(crate) type Digest = [u8; 32];
+
+#[derive(Clone, Debug)]
+pub(crate) struct Grant {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) scopes: Vec<String>,
+    pub(crate) persistent: bool,
+    created_at: Option<i64>,
+    last_used_at: Option<i64>,
+    expires_at: Option<i64>,
+    expires: Option<Instant>,
+}
+
+impl Grant {
+    pub(crate) fn allows(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|granted| granted == scope)
+    }
+}
+
+pub(crate) struct NewGrant {
+    pub(crate) digest: Digest,
+    pub(crate) name: String,
+    pub(crate) kind: &'static str,
+    pub(crate) scopes: Vec<String>,
+    /// `None` survives restarts until it is revoked.
+    pub(crate) lifetime: Option<Duration>,
+}
+
+/// Times are Unix milliseconds. `created_at` is null for grants made before it was recorded.
+#[derive(Serialize, Debug)]
+pub struct AccessEntry {
+    id: String,
+    name: String,
+    kind: String,
+    scopes: Vec<String>,
+    persistent: bool,
+    created_at: Option<i64>,
+    last_used_at: Option<i64>,
+    expires_at: Option<i64>,
+    recording: bool,
+}
+
+struct Store {
+    grants: HashMap<Digest, Grant>,
+    recording: Option<String>,
+    database: rusqlite::Connection,
+}
+
+#[derive(Clone)]
+pub(crate) struct AppAccess(Arc<Mutex<Store>>);
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// Trims a display name and rejects one that could mislead in a dialog or on the pill.
+pub(crate) fn clean_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c,
+                '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+                | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}' | '\u{2800}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}'
+                | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}')
+    };
+    ((1..=MAX_NAME_CHARS).contains(&name.chars().count()) && !name.chars().any(hidden))
+        .then(|| name.to_owned())
+}
+
+fn open_database(path: &Path) -> anyhow::Result<rusqlite::Connection> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+            .mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path)?;
+        let metadata = file.metadata()?;
+        anyhow::ensure!(metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o077 == 0 && metadata.nlink() == 1, "Agent grant database is not private");
+    }
+    Ok(rusqlite::Connection::open(path)?)
+}
+
+fn migrate(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS agent_persistent_grants (digest BLOB PRIMARY KEY, scopes TEXT NOT NULL, actor_id TEXT NOT NULL)")?;
+    let columns = tx
+        .prepare("SELECT name FROM pragma_table_info('agent_persistent_grants')")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Defaults keep inserts from an older Verenu version valid.
+    for (column, definition) in [
+        ("name", "TEXT NOT NULL DEFAULT 'Agent'"),
+        ("kind", "TEXT NOT NULL DEFAULT 'agent'"),
+        ("created_at", "INTEGER"),
+        ("last_used_at", "INTEGER"),
+    ] {
+        if !columns.iter().any(|existing| existing == column) {
+            tx.execute_batch(&format!("ALTER TABLE agent_persistent_grants ADD COLUMN {column} {definition}"))?;
+        }
+    }
+    tx.commit()
+}
+
+fn load(conn: &rusqlite::Connection) -> anyhow::Result<HashMap<Digest, Grant>> {
+    let mut stmt = conn.prepare("SELECT digest, scopes, actor_id, name, kind, created_at, last_used_at FROM agent_persistent_grants")?;
+    let mut rows = stmt.query([])?;
+    let mut grants = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let digest: Digest = row.get::<_, Vec<u8>>(0)?.try_into().map_err(|_| anyhow::anyhow!("Invalid agent grant"))?;
+        let scopes: Vec<String> = serde_json::from_str(&row.get::<_, String>(1)?)?;
+        anyhow::ensure!(scopes.iter().all(|scope| SCOPES.contains(&scope.as_str())), "Invalid agent permissions");
+        grants.insert(digest, Grant {
+            id: row.get(2)?,
+            name: row.get(3)?,
+            kind: row.get(4)?,
+            scopes,
+            persistent: true,
+            created_at: row.get(5)?,
+            last_used_at: row.get(6)?,
+            expires_at: None,
+            expires: None,
+        });
+    }
+    Ok(grants)
+}
+
+impl AppAccess {
+    pub(crate) fn open(path: &Path) -> anyhow::Result<Self> {
+        let database = open_database(path)?;
+        migrate(&database)?;
+        let grants = load(&database)?;
+        Ok(Self(Arc::new(Mutex::new(Store { grants, recording: None, database }))))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Store> {
+        let mut store = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        store.grants.retain(|_, grant| grant.expires.is_none_or(|expiry| expiry > Instant::now()));
+        store
+    }
+
+    pub(crate) fn get(&self, digest: &Digest) -> Option<Grant> {
+        self.lock().grants.get(digest).cloned()
+    }
+
+    pub(crate) fn is_full(&self) -> bool {
+        self.lock().grants.len() >= MAX_GRANTS
+    }
+
+    /// Replaces a grant with the same digest, under a new id.
+    pub(crate) fn insert(&self, new: NewGrant) -> Result<Grant, String> {
+        let name = clean_name(&new.name).ok_or("Invalid app name")?;
+        if !KINDS.contains(&new.kind) || new.scopes.iter().any(|scope| !SCOPES.contains(&scope.as_str())) {
+            return Err("Unknown agent permission".into());
+        }
+        let now = now_ms();
+        let grant = Grant {
+            id: uuid::Uuid::new_v4().to_string(),
+            name,
+            kind: new.kind.to_owned(),
+            scopes: new.scopes,
+            persistent: new.lifetime.is_none(),
+            created_at: Some(now),
+            last_used_at: None,
+            expires_at: new.lifetime.map(|lifetime| now + lifetime.as_millis() as i64),
+            expires: new.lifetime.map(|lifetime| Instant::now() + lifetime),
+        };
+        let mut store = self.lock();
+        if !store.grants.contains_key(&new.digest) && store.grants.len() >= MAX_GRANTS {
+            return Err("Too many apps have access".into());
+        }
+        if grant.persistent {
+            store.database.execute(
+                "INSERT OR REPLACE INTO agent_persistent_grants (digest, scopes, actor_id, name, kind, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![new.digest.as_slice(), serde_json::to_string(&grant.scopes).map_err(|_| "Invalid permissions")?, grant.id, grant.name, grant.kind, now],
+            ).map_err(|_| "Could not save agent access")?;
+        }
+        store.grants.insert(new.digest, grant.clone());
+        Ok(grant)
+    }
+
+    /// Records use of a grant. Writes to disk at most once a minute.
+    pub(crate) fn touch(&self, digest: &Digest) {
+        let now = now_ms();
+        let mut store = self.lock();
+        let Some(grant) = store.grants.get_mut(digest) else { return };
+        if grant.last_used_at.is_some_and(|last| (0..TOUCH_INTERVAL_MS).contains(&(now - last))) {
+            return;
+        }
+        grant.last_used_at = Some(now);
+        if grant.persistent {
+            let _ = store.database.execute(
+                "UPDATE agent_persistent_grants SET last_used_at = ?2 WHERE digest = ?1",
+                rusqlite::params![digest.as_slice(), now],
+            );
+        }
+    }
+
+    pub(crate) fn list(&self) -> Vec<AccessEntry> {
+        let store = self.lock();
+        let mut entries: Vec<_> = store.grants.values().map(|grant| AccessEntry {
+            id: grant.id.clone(),
+            name: grant.name.clone(),
+            kind: grant.kind.clone(),
+            scopes: grant.scopes.clone(),
+            persistent: grant.persistent,
+            created_at: grant.created_at,
+            last_used_at: grant.last_used_at,
+            expires_at: grant.expires_at,
+            recording: store.recording.as_ref() == Some(&grant.id),
+        }).collect();
+        entries.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| a.id.cmp(&b.id)));
+        entries
+    }
+
+    /// Marks whether this grant is recording, for `list`.
+    #[allow(dead_code)]
+    pub(crate) fn set_recording(&self, id: &str, recording: bool) {
+        let mut store = self.lock();
+        if recording {
+            store.recording = Some(id.to_owned());
+        } else if store.recording.as_deref() == Some(id) {
+            store.recording = None;
+        }
+    }
+
+    /// Returns the removed grant's id.
+    pub(crate) fn revoke(&self, digest: &Digest) -> Result<Option<String>, String> {
+        let mut store = self.lock();
+        store.database.execute("DELETE FROM agent_persistent_grants WHERE digest = ?1", [digest.as_slice()])
+            .map_err(|_| "Could not revoke access")?;
+        Ok(store.grants.remove(digest).map(|grant| grant.id))
+    }
+
+    pub(crate) fn revoke_id(&self, id: &str) -> Result<bool, String> {
+        let digest = self.lock().grants.iter().find(|(_, grant)| grant.id == id).map(|(digest, _)| *digest);
+        match digest {
+            Some(digest) => Ok(self.revoke(&digest)?.is_some()),
+            None => Ok(false),
+        }
+    }
+
+    pub(crate) fn revoke_all(&self) -> Result<(), String> {
+        let mut store = self.lock();
+        store.database.execute("DELETE FROM agent_persistent_grants", []).map_err(|_| "Could not revoke agent access")?;
+        store.grants.clear();
+        Ok(())
+    }
+}
+
+pub(crate) fn manage(app: &AppHandle) -> anyhow::Result<()> {
+    app.manage(AppAccess::open(&crate::app_data_dir().join("agent-grants.db"))?);
+    Ok(())
+}
+
+pub(crate) fn store(app: &AppHandle) -> Result<AppAccess, String> {
+    app.try_state::<AppAccess>().map(|state| state.inner().clone()).ok_or_else(|| "App access unavailable".into())
+}
+
+pub(crate) fn emit_changed(app: &AppHandle) {
+    let _ = app.emit("verenu:access-changed", ());
+}
+
+#[tauri::command]
+pub fn access_list(app: AppHandle) -> Result<Vec<AccessEntry>, String> {
+    Ok(store(&app)?.list())
+}
+
+#[tauri::command]
+pub fn access_revoke(app: AppHandle, id: String) -> Result<(), String> {
+    if store(&app)?.revoke_id(&id)? {
+        emit_changed(&app);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDatabase(std::path::PathBuf);
+    impl TempDatabase {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(format!("verenu-access-test-{}.db", uuid::Uuid::new_v4())))
+        }
+    }
+    impl Drop for TempDatabase {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn dictation_grant(digest: Digest, lifetime: Option<Duration>) -> NewGrant {
+        NewGrant { digest, name: " Notes ".into(), kind: KIND_APP, scopes: vec![DICTATION.into()], lifetime }
+    }
+
+    #[test]
+    fn grants_survive_reopen_and_revocation() {
+        let path = TempDatabase::new();
+        let saved = AppAccess::open(&path.0).unwrap().insert(dictation_grant([1; 32], None)).unwrap();
+        let access = AppAccess::open(&path.0).unwrap();
+        let loaded = access.get(&[1; 32]).unwrap();
+        assert_eq!((loaded.id.as_str(), loaded.name.as_str(), loaded.kind.as_str()), (saved.id.as_str(), "Notes", KIND_APP));
+        assert!(loaded.persistent && loaded.allows(DICTATION) && !loaded.allows("metadata"));
+        assert!(access.revoke_id(&saved.id).unwrap());
+        assert!(!access.revoke_id(&saved.id).unwrap());
+        assert!(AppAccess::open(&path.0).unwrap().list().is_empty());
+    }
+
+    #[test]
+    fn rows_from_older_versions_load_as_agents() {
+        let path = TempDatabase::new();
+        drop(open_database(&path.0).unwrap());
+        let conn = rusqlite::Connection::open(&path.0).unwrap();
+        conn.execute_batch("CREATE TABLE agent_persistent_grants (digest BLOB PRIMARY KEY, scopes TEXT NOT NULL, actor_id TEXT NOT NULL)").unwrap();
+        let old_insert = "INSERT INTO agent_persistent_grants (digest, scopes, actor_id) VALUES (?1, ?2, ?3)";
+        conn.execute(old_insert, rusqlite::params![[2u8; 32].as_slice(), "[\"metadata\"]", "old-actor"]).unwrap();
+        let access = AppAccess::open(&path.0).unwrap();
+        access.touch(&[2; 32]);
+        let entry = &access.list()[0];
+        assert_eq!((entry.id.as_str(), entry.name.as_str(), entry.kind.as_str()), ("old-actor", AGENT_NAME, KIND_AGENT));
+        assert!(entry.persistent && entry.created_at.is_none() && entry.last_used_at.is_some());
+        conn.execute(old_insert, rusqlite::params![[3u8; 32].as_slice(), "[]", "downgraded-actor"]).unwrap();
+        assert_eq!(AppAccess::open(&path.0).unwrap().list().len(), 2);
+    }
+
+    #[test]
+    fn temporary_grants_expire_and_are_not_saved() {
+        let path = TempDatabase::new();
+        let access = AppAccess::open(&path.0).unwrap();
+        access.insert(dictation_grant([4; 32], Some(Duration::from_secs(60)))).unwrap();
+        access.insert(dictation_grant([5; 32], Some(Duration::ZERO))).unwrap();
+        assert!(access.get(&[4; 32]).is_some_and(|grant| !grant.persistent));
+        assert!(access.get(&[5; 32]).is_none());
+        assert!(AppAccess::open(&path.0).unwrap().list().is_empty());
+    }
+
+    #[test]
+    fn names_that_could_mislead_are_rejected() {
+        assert_eq!(clean_name("  Verenu for Chrome ").as_deref(), Some("Verenu for Chrome"));
+        assert_eq!(clean_name("Überschrift 日本語").as_deref(), Some("Überschrift 日本語"));
+        assert!(clean_name(&"a".repeat(40)).is_some());
+        for bad in ["", "   ", "a\nb", "a\u{202E}b", "a\u{200B}b", "\u{3164}", "a\u{2066}b"] {
+            assert!(clean_name(bad).is_none(), "{bad:?}");
+        }
+        assert!(clean_name(&"a".repeat(41)).is_none());
+    }
+
+    #[test]
+    fn list_marks_the_recording_grant() {
+        let path = TempDatabase::new();
+        let access = AppAccess::open(&path.0).unwrap();
+        let first = access.insert(dictation_grant([6; 32], None)).unwrap();
+        let second = access.insert(dictation_grant([7; 32], None)).unwrap();
+        access.set_recording(&first.id, true);
+        access.set_recording(&second.id, false);
+        assert_eq!(access.list().iter().filter(|entry| entry.recording).map(|entry| &entry.id).collect::<Vec<_>>(), [&first.id]);
+        access.revoke_all().unwrap();
+        assert!(access.list().is_empty());
+    }
+}
