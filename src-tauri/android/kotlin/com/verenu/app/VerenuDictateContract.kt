@@ -2,6 +2,7 @@ package com.verenu.app
 
 import android.app.Activity
 import android.speech.RecognizerIntent
+import android.view.MotionEvent
 
 /** What other apps can rely on when they ask Verenu to dictate. See docs/ANDROID.md. */
 internal object VerenuDictateContract {
@@ -26,9 +27,17 @@ internal object VerenuDictateContract {
         else -> RecognizerIntent.RESULT_CLIENT_ERROR
     }
 
-    fun displayName(label: String?, packageName: String): String =
-        plainText(label, MAX_NAME_CHARS)
-            ?: if (packageName.length <= MAX_NAME_CHARS) packageName else "…" + packageName.takeLast(MAX_NAME_CHARS - 1)
+    /** Only Android 12 and later can hide other apps' windows over the sheet. */
+    fun hidesOverlays(sdk: Int): Boolean = sdk >= 31
+
+    /** A recording that ended by itself behind another app's window must not send text. */
+    fun mayDeliver(sdk: Int, userTappedStop: Boolean): Boolean = userTappedStop || hidesOverlays(sdk)
+
+    fun isCovered(touchFlags: Int): Boolean =
+        touchFlags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+
+    /** The app's label without what Rust refuses. Rust has the last word on the name that is shown. */
+    fun label(raw: String): String = plainText(raw.replace('·', ' '), MAX_NAME_CHARS).orEmpty()
 
     fun prompt(raw: String?): String? = plainText(raw, MAX_PROMPT_CHARS)
 
@@ -47,7 +56,7 @@ internal object VerenuDictateContract {
         return line.substring(0, line.offsetByCodePoints(0, maxChars - 1)).trimEnd() + "…"
     }
 
-    // Mirrors clean_name in src-tauri/src/app_access.rs, which rejects these characters.
+    // The character class of MISLEADING_NAME in src-tauri/src/app_access.rs.
     private fun isHidden(point: Int): Boolean = when (Character.getType(point).toByte()) {
         Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED -> true
         else -> point in 0xFE00..0xFE0F || point in 0x180B..0x180F || point in 0xE0000..0xE0FFF ||

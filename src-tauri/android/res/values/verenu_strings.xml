@@ -7,6 +7,7 @@
     <string name="verenu_recording_text">Tap Stop in the pill or here to finish dictating.</string>
     <string name="verenu_action_stop">Stop</string>
     <string name="verenu_action_cancel">Cancel</string>
+    <string name="verenu_dictate_starting_title">Dictation with Verenu</string>
     <string name="verenu_dictate_title">Dictation for %1$s</string>
     <string name="verenu_dictate_recording_title">Recording for %1$s</string>
     <string name="verenu_dictate_approve_title">Let %1$s use Verenu to dictate?</string>
@@ -30,6 +31,7 @@
     <string name="verenu_dictate_busy">Verenu is already dictating. Finish that dictation, then try again.</string>
     <string name="verenu_dictate_nothing_heard">Verenu did not hear any speech.</string>
     <string name="verenu_dictate_not_transcribed">Verenu could not turn this recording into text.</string>
+    <string name="verenu_dictate_not_stopped">The recording ended before you tapped Stop, so Verenu did not send any text.</string>
     <string name="verenu_dictate_not_saved">Verenu could not save your choice. Try again.</string>
     <string name="verenu_dictate_failed">Something went wrong in Verenu. Try again.</string>
 </resources>

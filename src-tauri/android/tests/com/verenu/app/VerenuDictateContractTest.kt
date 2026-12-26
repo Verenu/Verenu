@@ -30,19 +30,31 @@ class VerenuDictateContractTest {
         }
     }
 
-    @Test fun namesCannotHideOrReorderText() {
-        assertEquals("Notes app", VerenuDictateContract.displayName(" \u202ENotes\u200B\n app\u2066 ", "com.example.notes"))
-        assertEquals("com.example.notes", VerenuDictateContract.displayName("\u200B\u3164\u2800", "com.example.notes"))
-        assertEquals("com.example.notes", VerenuDictateContract.displayName(null, "com.example.notes"))
+    @Test fun labelsCannotHideOrReorderText() {
+        assertEquals("Notes app", VerenuDictateContract.label(" \u202ENotes\u200B\n app\u2066 "))
+        assertEquals("Timer Tabata", VerenuDictateContract.label("Timer · Tabata"))
+        assertEquals("", VerenuDictateContract.label("\u200B\u3164\u2800"))
+        assertEquals("ကျွန်ုပ်တို့", VerenuDictateContract.label("ကျွန်ုပ်တို့"))
     }
 
-    @Test fun namesFitTheGrantStore() {
-        assertEquals("N".repeat(40), VerenuDictateContract.displayName("N".repeat(40), "a.b"))
-        val long = VerenuDictateContract.displayName("😀".repeat(60), "a.b")
+    @Test fun labelsFitTheGrantStore() {
+        assertEquals("N".repeat(40), VerenuDictateContract.label("N".repeat(40)))
+        val long = VerenuDictateContract.label("😀".repeat(60))
         assertEquals(40, long.codePointCount(0, long.length))
-        val fromPackage = VerenuDictateContract.displayName("", "com." + "a".repeat(80) + ".end")
-        assertEquals(40, fromPackage.length)
-        assertTrue(fromPackage.endsWith(".end"))
+    }
+
+    @Test fun whereOverlaysCannotBeHiddenOnlyStopSendsText() {
+        for (sdk in 26..30) {
+            assertFalse(VerenuDictateContract.mayDeliver(sdk, userTappedStop = false))
+            assertTrue(VerenuDictateContract.mayDeliver(sdk, userTappedStop = true))
+        }
+        assertTrue(VerenuDictateContract.mayDeliver(31, userTappedStop = false))
+    }
+
+    @Test fun fullyAndPartlyCoveredTouchesAreRecognized() {
+        assertFalse(VerenuDictateContract.isCovered(0))
+        assertTrue(VerenuDictateContract.isCovered(1))
+        assertTrue(VerenuDictateContract.isCovered(2))
     }
 
     @Test fun promptsAreOneShortPlainLine() {

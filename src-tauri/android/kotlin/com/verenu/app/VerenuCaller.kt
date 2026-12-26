@@ -9,7 +9,7 @@ import java.security.MessageDigest
 /** The app that will receive the result, as Android reports it. */
 internal class VerenuCaller(
     val packageName: String,
-    val name: String,
+    val label: String,
     val icon: Drawable,
     val digest: String,
 ) {
@@ -29,7 +29,7 @@ internal class VerenuCaller(
                 val app = packages.getApplicationInfo(packageName, 0)
                 VerenuCaller(
                     packageName,
-                    VerenuDictateContract.displayName(packages.getApplicationLabel(app).toString(), packageName),
+                    VerenuDictateContract.label(packages.getApplicationLabel(app).toString()),
                     packages.getApplicationIcon(app),
                     digest,
                 )

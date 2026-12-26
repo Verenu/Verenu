@@ -200,8 +200,11 @@ class VerenuBridge(appContext: Context) {
 
     fun cancelRecording(): JSONObject? = request("POST", "/v1/recording/cancel")
 
-    fun checkAppDictation(digest: String): JSONObject? =
-        request("POST", "/v1/app-dictation/check", JSONObject().put("app", digest))
+    fun checkAppDictation(digest: String, label: String, pkg: String): JSONObject? =
+        request(
+            "POST", "/v1/app-dictation/check",
+            JSONObject().put("app", digest).put("name", label).put("package", pkg),
+        )
 
     fun approveAppDictation(digest: String, name: String): JSONObject? =
         request("POST", "/v1/app-dictation/approve", JSONObject().put("app", digest).put("name", name))

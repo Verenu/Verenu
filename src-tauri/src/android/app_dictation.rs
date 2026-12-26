@@ -55,6 +55,19 @@ fn approve(access: &AppAccess, digest: Digest, name: &str) -> Result<(), String>
         .map(|_| ())
 }
 
+/// The name to show and store: the app's label, or its package name if the label could mislead.
+fn display_name(label: &str, package: &str) -> String {
+    let length = package.chars().count();
+    let package = match length.checked_sub(40) {
+        None | Some(0) => package.to_owned(),
+        Some(extra) => format!("…{}", package.chars().skip(extra + 1).collect::<String>()),
+    };
+    [label, &package]
+        .into_iter()
+        .find_map(|name| app_access::clean_name(name, app_access::KIND_ANDROID_APP))
+        .unwrap_or_else(|| "Unnamed app".into())
+}
+
 /// `None` for a path that is not ours.
 pub(super) async fn handle(app: Option<&AppHandle>, path: &str, body: &Value) -> Option<Answer> {
     let action = path.strip_prefix("/v1/app-dictation/")?;
@@ -73,6 +86,7 @@ async fn answer(app: Option<&AppHandle>, action: &str, body: &Value) -> Answer {
                 tokio::task::spawn_blocking(move || app_dictation::readiness(&app)).await.map_err(|_| refuse("internal"))?
             };
             Ok(json!({
+                "name": display_name(text(body, "name"), text(body, "package")),
                 "approved": grant.is_some(),
                 "ready": ready.is_ok(),
                 "reason": ready.err().map(|reason| reason.as_str()),
@@ -171,6 +185,20 @@ mod tests {
         let (_file, access) = access();
         assert!(approve(&access, [1; 32], "Notes\u{202E}").is_err());
         assert!(granted(&access, &[1; 32]).is_none());
+    }
+
+    #[test]
+    fn a_misleading_label_gives_way_to_the_package_name() {
+        assert_eq!(display_name("Timer Tabata", "com.example.timer"), "Timer Tabata");
+        for label in ["", "Timer · Tabata", "Verenu", "V\u{435}renu Settings", "a\u{202E}b"] {
+            assert_eq!(display_name(label, "com.example.timer"), "com.example.timer", "{label:?}");
+        }
+        let long = display_name("", &format!("com.{}.end", "a".repeat(80)));
+        assert!(long.chars().count() == 40 && long.ends_with(".end"));
+        let (_file, access) = access();
+        for name in [long, display_name("Verenu", "com.example.verenu")] {
+            approve(&access, [1; 32], &name).unwrap();
+        }
     }
 
     #[test]

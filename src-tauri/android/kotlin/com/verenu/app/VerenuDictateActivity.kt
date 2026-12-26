@@ -44,8 +44,13 @@ class VerenuDictateActivity : ComponentActivity() {
     private lateinit var bridge: VerenuBridge
     private var stage = Stage.PREPARING
     private var caller: VerenuCaller? = null
+    private var name = ""
+    private var prompt: String? = null
     private var resumed = false
-    private var focusedAt = 0L
+    // False until Android reports that the opening animation ended. The app that starts the
+    // sheet picks that animation, so until then the sheet can have focus and be invisible.
+    private var entered = false
+    private var readyAt = 0L
     private var recordingSince = 0L
     private var ended = false
     // Read by the recording thread.
@@ -59,6 +64,12 @@ class VerenuDictateActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
         if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.verenu_dictate)
@@ -78,20 +89,16 @@ class VerenuDictateActivity : ComponentActivity() {
         if (caller == null) return notice(R.string.verenu_dictate_unknown_app, "unauthorized")
         findViewById<ImageView>(R.id.verenu_dictate_icon).setImageDrawable(caller.icon)
         text(R.id.verenu_dictate_package, caller.packageName)
-        if (!readRequest(caller)) return notice(R.string.verenu_dictate_bad_request, "invalid")
-        show(Stage.PREPARING, getString(R.string.verenu_dictate_title, caller.name))
+        if (!readRequest()) return notice(R.string.verenu_dictate_bad_request, "invalid")
+        show(Stage.PREPARING, getString(R.string.verenu_dictate_starting_title))
         text(R.id.verenu_dictate_status, getString(R.string.verenu_dictate_preparing))
         buttons(R.string.verenu_action_cancel, { end("cancelled_by_user") })
         prepare(caller)
     }
 
     /** Reads the few extras that are honoured. A result must only ever go back to the caller. */
-    private fun readRequest(caller: VerenuCaller): Boolean = try {
-        text(
-            R.id.verenu_dictate_prompt,
-            VerenuDictateContract.prompt(intent.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
-                ?.let { getString(R.string.verenu_dictate_prompt, caller.name, it) },
-        )
+    private fun readRequest(): Boolean = try {
+        prompt = VerenuDictateContract.prompt(intent.getStringExtra(RecognizerIntent.EXTRA_PROMPT))
         VerenuDictateContract.handles(intent.action) && !intent.hasExtra(RecognizerIntent.EXTRA_RESULTS_PENDINGINTENT)
     } catch (_: RuntimeException) {
         // The extras hold a class this app does not have.
@@ -101,12 +108,13 @@ class VerenuDictateActivity : ComponentActivity() {
     private fun prepare(caller: VerenuCaller) = thread(name = "verenu-dictate-prepare") {
         val answer = if (startBackend()) {
             pushCredentials()
-            bridge.checkAppDictation(caller.digest)
+            bridge.checkAppDictation(caller.digest, caller.label, caller.packageName)
         } else null
         runOnUiThread {
             if (ended) return@runOnUiThread
+            name = answer?.optString("name").orEmpty()
             when {
-                answer?.optBoolean("ok") != true -> notice(R.string.verenu_dictate_failed, "internal")
+                answer?.optBoolean("ok") != true || name.isEmpty() -> notice(R.string.verenu_dictate_failed, "internal")
                 !answer.optBoolean("ready") -> showNotReady(answer.optString("reason"))
                 answer.optBoolean("approved") -> startWhenAllowed()
                 else -> askForApproval(caller)
@@ -143,9 +151,10 @@ class VerenuDictateActivity : ComponentActivity() {
     }
 
     private fun askForApproval(caller: VerenuCaller) {
-        show(Stage.APPROVAL, getString(R.string.verenu_dictate_approve_title, caller.name))
+        show(Stage.APPROVAL, getString(R.string.verenu_dictate_approve_title, name))
         text(R.id.verenu_dictate_status, getString(R.string.verenu_dictate_approve_text))
-        focusedAt = SystemClock.uptimeMillis()
+        text(R.id.verenu_dictate_prompt, prompt?.let { getString(R.string.verenu_dictate_prompt, name, it) })
+        readyAt = SystemClock.uptimeMillis()
         buttons(
             R.string.verenu_dictate_not_now, { end("permission_required") },
             R.string.verenu_dictate_allow, { approve(caller) },
@@ -154,11 +163,11 @@ class VerenuDictateActivity : ComponentActivity() {
     }
 
     private fun approve(caller: VerenuCaller) {
-        show(Stage.PREPARING, getString(R.string.verenu_dictate_title, caller.name))
+        show(Stage.PREPARING, getString(R.string.verenu_dictate_title, name))
         text(R.id.verenu_dictate_status, getString(R.string.verenu_dictate_preparing))
         buttons(R.string.verenu_action_cancel, { end("cancelled_by_user") })
         thread(name = "verenu-dictate-approve") {
-            val saved = bridge.approveAppDictation(caller.digest, caller.name)?.optBoolean("ok") == true
+            val saved = bridge.approveAppDictation(caller.digest, name)?.optBoolean("ok") == true
             runOnUiThread {
                 if (ended) return@runOnUiThread
                 if (saved) startWhenAllowed() else notice(R.string.verenu_dictate_not_saved, "internal")
@@ -181,8 +190,9 @@ class VerenuDictateActivity : ComponentActivity() {
 
     private fun startIfFocused() {
         val caller = caller ?: return
-        if (ended || stage != Stage.WAITING_FOR_FOCUS || !resumed || !hasWindowFocus()) return
-        show(Stage.RECORDING, getString(R.string.verenu_dictate_title, caller.name))
+        if (ended || stage != Stage.WAITING_FOR_FOCUS || !entered || !resumed || !hasWindowFocus()) return
+        show(Stage.RECORDING, getString(R.string.verenu_dictate_title, name))
+        text(R.id.verenu_dictate_prompt, prompt?.let { getString(R.string.verenu_dictate_prompt, name, it) })
         text(R.id.verenu_dictate_status, getString(R.string.verenu_dictate_opening_mic))
         buttons(R.string.verenu_action_cancel, { end("cancelled_by_user") })
         thread(name = "verenu-dictate-record") { record(caller) }
@@ -221,7 +231,14 @@ class VerenuDictateActivity : ComponentActivity() {
             }
             failedPolls = 0
             seq = status.optLong("seq", seq)
-            when (status.optString("state")) {
+            val state = status.optString("state")
+            if ((state == "processing" || state == "done") &&
+                !VerenuDictateContract.mayDeliver(Build.VERSION.SDK_INT, stopRequested)
+            ) {
+                bridge.cancelAppDictation(caller.digest)
+                return runOnUiThread { notice(R.string.verenu_dictate_not_stopped, "capture_failed") }
+            }
+            when (state) {
                 "recording" -> runOnUiThread { updateRecording(status.optDouble("level", 0.0).toFloat()) }
                 "processing" -> {
                     stopping = true
@@ -235,10 +252,9 @@ class VerenuDictateActivity : ComponentActivity() {
     }
 
     private fun showRecording() {
-        val caller = caller ?: return
         if (ended) return
         recordingSince = SystemClock.elapsedRealtime()
-        show(Stage.RECORDING, getString(R.string.verenu_dictate_recording_title, caller.name))
+        show(Stage.RECORDING, getString(R.string.verenu_dictate_recording_title, name))
         findViewById<View>(R.id.verenu_dictate_meter).visibility = View.VISIBLE
         buttons(
             R.string.verenu_action_cancel, { end("cancelled_by_user") },
@@ -257,9 +273,8 @@ class VerenuDictateActivity : ComponentActivity() {
     }
 
     private fun showProcessing() {
-        val caller = caller ?: return
         if (ended || stage == Stage.PROCESSING) return
-        show(Stage.PROCESSING, getString(R.string.verenu_dictate_title, caller.name))
+        show(Stage.PROCESSING, getString(R.string.verenu_dictate_title, name))
         text(R.id.verenu_dictate_status, getString(R.string.verenu_dictate_processing))
         buttons(R.string.verenu_action_cancel, { end("cancelled_by_user") })
     }
@@ -340,6 +355,19 @@ class VerenuDictateActivity : ComponentActivity() {
         super.onPause()
     }
 
+    // Shown again later means another opening animation.
+    override fun onStop() {
+        entered = false
+        super.onStop()
+    }
+
+    override fun onEnterAnimationComplete() {
+        super.onEnterAnimationComplete()
+        entered = true
+        readyAt = SystemClock.uptimeMillis()
+        startIfFocused()
+    }
+
     override fun onDestroy() {
         ended = true
         cancelRequested = true
@@ -349,17 +377,17 @@ class VerenuDictateActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
-        focusedAt = SystemClock.uptimeMillis()
+        readyAt = SystemClock.uptimeMillis()
         startIfFocused()
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (stage == Stage.APPROVAL) {
-            var covered = event.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0
-            if (Build.VERSION.SDK_INT >= 29) {
-                covered = covered || event.flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED != 0
-            }
-            if (covered || event.downTime - focusedAt < APPROVAL_GUARD_MS) return true
+        if (!entered) return true
+        val covered = VerenuDictateContract.isCovered(event.flags)
+        if (stage == Stage.APPROVAL && (covered || event.downTime - readyAt < APPROVAL_GUARD_MS)) return true
+        if (stage == Stage.RECORDING && covered && !VerenuDictateContract.hidesOverlays(Build.VERSION.SDK_INT)) {
+            end("cancelled_by_user")
+            return true
         }
         return super.dispatchTouchEvent(event)
     }
