@@ -4,6 +4,9 @@
   import { consentBlocked, requireConsent } from '../../legal/consentStore.svelte';
   import { onMount, tick } from 'svelte';
   import T3Integration from './T3Integration.svelte';
+  import AppAccess from './AppAccess.svelte';
+  import BrowserSupport from './BrowserSupport.svelte';
+  import { isAndroid } from '../../platform';
   import IntegrationRow from './IntegrationRow.svelte';
   import IntegrationMenu from './IntegrationMenu.svelte';
   import IntegrationConfirmDialog from './IntegrationConfirmDialog.svelte';
@@ -132,6 +135,12 @@
 </div>
 </ConsentArea>
 
+<!-- Outside the consent area: removing access must always work. -->
+<div class="integration-list other-apps">
+  {#if !isAndroid}<BrowserSupport />{/if}
+  <AppAccess />
+</div>
+
 {#if confirmDisconnect !== null}
   <IntegrationConfirmDialog
     title={`Disconnect @${confirmDisconnect}?`}
@@ -146,6 +155,7 @@
 
 <style>
   .integration-list { display: grid; gap: 12px; }
+  .other-apps { margin-top: 12px; }
   .github-dark { display: none; }
   :global(:root[data-theme="dark"]) .github-light { display: none; }
   :global(:root[data-theme="dark"]) .github-dark { display: block; }

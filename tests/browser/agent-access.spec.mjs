@@ -1,8 +1,8 @@
 import { test, expect } from './fixtures.mjs';
 
-const everyScope = ['metadata', 'history_text', 'settings_write', 'context_write', 'library_write', 'destructive', 'diagnostics', 'provider_calls', 'credentials', 'integrations'];
+const everyScopeButDictation = ['metadata', 'settings_write', 'context_write', 'library_write', 'destructive', 'diagnostics', 'provider_calls', 'credentials', 'integrations'];
 
-for (const [button, scopes] of [['Allow all', everyScope], ['Allow selected', ['metadata']]]) {
+for (const [button, scopes] of [['Allow all except dictation', everyScopeButDictation], ['Allow selected', ['metadata']]]) {
   test(`${button} approves agent access with the expected permissions`, async ({ page }) => {
     // The session bridge withholds approval commands, so answer only those here.
     await page.evaluate(async () => {

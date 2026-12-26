@@ -1,6 +1,7 @@
 import { DEV_LOCAL_STT_MANIFESTS, DEV_LOCAL_LLM_MANIFESTS } from './tauri.dev.models';
 import { devInsights, devInsightsPricing } from './tauri.dev.insights';
 import { defaultHotkey } from './platform';
+import type { BrowserSupport } from './appAccess';
 import type {
   CommandArgs,
   EventHandler,
@@ -695,6 +696,18 @@ function devConsentState(next?: DevConsentStatus) {
   };
 }
 
+/** Set these localStorage keys to preview access requests, granted apps and browsers. */
+const DEV_PAIRING_KEY = 'verenu-dev-pairing';
+const DEV_ACCESS_KEY = 'verenu-dev-access';
+const DEV_BROWSER_SUPPORT_KEY = 'verenu-dev-browser-support';
+const DEV_BROWSER_SUPPORT: BrowserSupport = {
+  enabled: false,
+  browsers: [
+    { id: 'chrome', name: 'Google Chrome', detected: true, registered: false, supported: true },
+    { id: 'chromium', name: 'Chromium', detected: false, registered: false, supported: true },
+  ],
+};
+
 export async function devInvoke<T>(command: string, args?: CommandArgs): Promise<T> {
   switch (command) {
     case 'get_consent_state':
@@ -792,6 +805,30 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     }
     case 'get_app_mappings':
       return getDevSetting('app_mappings') as T;
+    case 'agent_pending_request':
+      return readDevJson(DEV_PAIRING_KEY, null) as T;
+    case 'agent_respond':
+      localStorage.removeItem(DEV_PAIRING_KEY);
+      return undefined as T;
+    case 'agent_revoke_all':
+      writeDevList(DEV_ACCESS_KEY, []);
+      emitDevTauriEvent('verenu:access-changed', null);
+      return undefined as T;
+    case 'access_list':
+      return readDevJson(DEV_ACCESS_KEY, []) as T;
+    case 'access_revoke':
+      writeDevList(DEV_ACCESS_KEY, readDevJson(DEV_ACCESS_KEY, []).filter((grant: { id: string }) => grant.id !== args?.id));
+      emitDevTauriEvent('verenu:access-changed', null);
+      return undefined as T;
+    case 'browser_support_status':
+      return readDevJson(DEV_BROWSER_SUPPORT_KEY, DEV_BROWSER_SUPPORT) as T;
+    case 'browser_support_set': {
+      const support = readDevJson(DEV_BROWSER_SUPPORT_KEY, DEV_BROWSER_SUPPORT) as BrowserSupport;
+      const enabled = Boolean(args?.enabled);
+      const next = { enabled, browsers: support.browsers.map((browser) => ({ ...browser, registered: enabled && browser.detected && browser.supported !== false })) };
+      writeDevList(DEV_BROWSER_SUPPORT_KEY, next);
+      return next as T;
+    }
     case 'get_t3_skills':
     case 'pull_t3_skills':
       return { minimumVersion: '0.46', connection: null, skills: [] } as T;

@@ -21,8 +21,9 @@ all agents from Settings > Privacy, or use `disconnect` for the current agent.
 The grant file is private: do not print its contents or send it in chat.
 
 In the approval dialog, **Allow selected** grants the switched-on permissions.
-**Allow all** grants every listed permission in one step, including credentials,
-deletion, and provider tests that may cost money.
+**Allow all except dictation** grants every other listed permission in one step,
+including credentials, deletion, and provider tests that may cost money. Recording
+with your microphone and reading dictation text always need their own switch.
 
 On Linux and macOS, `connect --long-term` requests access that survives restarts
 until it is revoked. Once the control skill is saved in a harness, the agent asks
