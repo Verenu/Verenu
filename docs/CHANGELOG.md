@@ -6,6 +6,8 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 - Added a cleanup prompt benchmark for developers. Label archived dictations as good or bad, write what they should have said, and compare prompts and models on meaning, invented words, formatting, latency, and cost. A third of cases are held back from tuning. See [Cleanup prompt benchmark](PROMPT_BENCHMARK.md).
 - Added a dictation archive under Settings > Developer, off by default. It keeps a full local record of every dictation, including the exact cleanup prompt and messages, and ignores History retention until you delete it. Audio is a separate switch. You can import existing history, see disk use, export, and delete. See [Data and privacy](DATA_AND_PRIVACY.md#dictation-archive).
+- Fixed the Moonshine Tiny, Small, and Medium on-device models failing on about one recording in sixteen, depending on its exact length.
+- When an on-device model hears no speech and a backup model is not downloaded, Verenu now says that nothing was transcribed instead of asking you to download a model.
 - Restored downloads for Parakeet, Canary, Cohere, and Moonshine Tiny, Small, and Medium speech models, which the local presets on desktop and Android need.
 - A microphone that disconnects, or a dictation that reaches the 15 minute limit, no longer discards the recording. Verenu stops and uses what it recorded. A microphone that sends no audio now shows a message.
 - A cleanup reply that hits its output limit no longer replaces your dictation with a shortened copy. With an Anthropic-style provider or an on-device model, Verenu now tries your next cleanup model, then pastes the full original text.
