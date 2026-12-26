@@ -289,8 +289,8 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
 
     let cfg = store::load_pipeline_config(&settings_store);
 
-    if let Err(message) = validate_transcription_chain(&cfg, None) {
-        telemetry.failed_at(Stage::Preprocessing, FailureCategory::NotConfigured);
+    if let Err(ChainProblem { category, message }) = validate_transcription_chain(&cfg, None) {
+        telemetry.failed_at(Stage::Preprocessing, category);
         hide_pill(&app);
         anyhow::bail!(message);
     }
@@ -1373,8 +1373,8 @@ pub async fn retry_transcription_impl(
     };
     let mut cfg = store::load_pipeline_config(&settings_store);
 
-    if let Err(message) = validate_transcription_chain(&cfg, None) {
-        telemetry.failed_at(Stage::Preprocessing, FailureCategory::NotConfigured);
+    if let Err(ChainProblem { category, message }) = validate_transcription_chain(&cfg, None) {
+        telemetry.failed_at(Stage::Preprocessing, category);
         show_error_pill(app, &message).await;
         anyhow::bail!(message);
     }

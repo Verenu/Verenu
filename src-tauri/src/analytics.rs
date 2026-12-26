@@ -8,8 +8,13 @@ use uuid::Uuid;
 mod crash_location;
 #[cfg(test)]
 mod crash_tests;
+mod downloads;
 mod environment;
+mod onboarding;
 mod transport;
+
+pub(crate) use downloads::{DownloadKind, ModelDownload};
+pub(crate) use onboarding::{during_setup, recording_refused, setup_closed, StartRefusal};
 
 #[cfg(test)]
 pub(crate) use transport::deliver_analytics;
@@ -77,6 +82,10 @@ pub struct Analytics {
     last_version_path: Arc<std::path::PathBuf>,
     milestones_path: Arc<std::path::PathBuf>,
     milestone_state: Arc<Mutex<MilestoneState>>,
+    first_dictation_path: Arc<std::path::PathBuf>,
+    first_dictation: Arc<Mutex<onboarding::FirstDictation>>,
+    /// The setup step on screen. Kept in memory only.
+    setup_step: Arc<Mutex<Option<&'static str>>>,
     sent_failures: Arc<Mutex<HashSet<String>>>,
     sent_once: Arc<Mutex<HashSet<String>>>,
     dictation_runs: Arc<Mutex<HashMap<String, DictationRunState>>>,
@@ -147,6 +156,8 @@ struct ProviderFailure {
 type ModelLabel = (&'static str, &'static str);
 
 struct DictationRunState {
+    /// Setup was already done when it started, so it is not practice.
+    after_setup: bool,
     started_at: Instant,
     processing_started_at: Option<Instant>,
     recording_duration_ms: Option<u64>,
@@ -167,8 +178,9 @@ struct DictationRunState {
 }
 
 impl DictationRunState {
-    fn new(handsfree: bool) -> Self {
+    fn new(handsfree: bool, after_setup: bool) -> Self {
         Self {
+            after_setup,
             started_at: Instant::now(),
             processing_started_at: None,
             recording_duration_ms: None,
@@ -287,12 +299,15 @@ pub enum FailureCategory {
     RateLimited,
     RequestRejected,
     NotConfigured,
+    /// A local model is selected, but its files are not on this device.
+    ModelNotDownloaded,
     EmptyResponse,
     AudioEmpty,
     AudioTooShort,
     AudioTooLong,
     AudioTooQuiet,
     VadRejected,
+    NoInputDevice,
     CaptureFailed,
     Interrupted,
     ModelUnavailable,
@@ -387,12 +402,14 @@ impl FailureCategory {
             Self::RateLimited => "rate_limited",
             Self::RequestRejected => "request_rejected",
             Self::NotConfigured => "not_configured",
+            Self::ModelNotDownloaded => "model_not_downloaded",
             Self::EmptyResponse => "empty_response",
             Self::AudioEmpty => "audio_empty",
             Self::AudioTooShort => "audio_too_short",
             Self::AudioTooLong => "audio_too_long",
             Self::AudioTooQuiet => "audio_too_quiet",
             Self::VadRejected => "vad_rejected",
+            Self::NoInputDevice => "no_input_device",
             Self::CaptureFailed => "capture_failed",
             Self::Interrupted => "interrupted",
             Self::ModelUnavailable => "model_unavailable",
@@ -410,6 +427,9 @@ impl FailureCategory {
     /// Classifies a provider error without keeping any of its text.
     pub(crate) fn from_provider_error(provider: &str, error: &anyhow::Error) -> Self {
         let message = error.to_string();
+        if provider == crate::data::store::LOCAL && message.contains(crate::local_stt::MODEL_NOT_DOWNLOADED) {
+            return Self::ModelNotDownloaded;
+        }
         if crate::api::is_quota_error(error) {
             return Self::RateLimited;
         }
@@ -471,6 +491,8 @@ impl FailureCategory {
                 | Self::RateLimited
                 | Self::AuthFailed
                 | Self::NotConfigured
+                | Self::ModelNotDownloaded
+                | Self::NoInputDevice
                 | Self::PermissionMissing
                 | Self::PermissionDenied
                 | Self::InsertionUnavailable
@@ -601,6 +623,9 @@ impl Analytics {
             last_version_path: Arc::new(data_dir.join("analytics_last_version")),
             milestones_path: Arc::new(data_dir.join("analytics_usage_milestones")),
             milestone_state: Arc::new(Mutex::new(MilestoneState::default())),
+            first_dictation_path: Arc::new(data_dir.join("analytics_first_dictation")),
+            first_dictation: Arc::new(Mutex::new(Default::default())),
+            setup_step: Arc::new(Mutex::new(None)),
             sent_failures: Arc::new(Mutex::new(HashSet::new())),
             sent_once: Arc::new(Mutex::new(HashSet::new())),
             dictation_runs: Arc::new(Mutex::new(HashMap::new())),
@@ -744,6 +769,7 @@ impl Analytics {
                 &self.first_seen_version_path,
                 &self.last_version_path,
                 &self.milestones_path,
+                &self.first_dictation_path,
             ] {
                 let _ = std::fs::remove_file(&***path);
             }
@@ -767,6 +793,7 @@ impl Analytics {
         if let Ok(mut state) = self.milestone_state.lock() {
             *state = milestones;
         }
+        self.load_first_dictation(next == AnalyticsState::Enabled);
         if let Ok(mut session_id) = self.session_id.lock() {
             *session_id = Uuid::new_v4().to_string();
         }
@@ -818,6 +845,7 @@ impl Analytics {
             "app_launched",
             json!({ "first_launch": first_launch }),
         );
+        self.track_first_dictation(first_launch, setup_complete);
         self.report_version_change();
         self.settings_snapshot(settings, context_group_count, "app_launched");
         if !setup_complete {
@@ -848,6 +876,15 @@ impl Analytics {
         }
         if let Some(result) = result {
             properties["step_result"] = json!(result);
+        }
+        match event {
+            "setup_step_viewed" => {
+                if let Ok(mut current) = self.setup_step.lock() {
+                    *current = step;
+                }
+            }
+            "setup_completed" => self.track_first_dictation(false, true),
+            _ => {}
         }
         if matches!(event, "setup_started" | "setup_completed") {
             self.capture_once(event, event, properties);
@@ -934,8 +971,9 @@ impl Analytics {
     }
 
     pub fn dictation_started(&self, run_id: &str, handsfree: bool, noise_reduction: bool) {
+        let after_setup = self.awaits_first_dictation();
         if let Ok(mut runs) = self.dictation_runs.lock() {
-            runs.insert(run_id.to_owned(), DictationRunState::new(handsfree));
+            runs.insert(run_id.to_owned(), DictationRunState::new(handsfree, after_setup));
         }
         self.capture(
             "dictation_started",
@@ -1314,6 +1352,9 @@ impl Analytics {
         ] {
             add_model_properties(&mut properties, provider, model, label);
         }
+        if run.after_setup {
+            self.report_first_dictation(&properties);
+        }
         self.capture("dictation_outcome", properties);
     }
 
@@ -1594,6 +1635,16 @@ fn safe_properties(event: &str, properties: Value) -> Value {
         "setup_provider_selected" => &["provider"],
         "api_key_checked" => &["provider", "key_result", "during_setup"],
         "setup_step_duration" => &["setup_step", "duration_bucket"],
+        "setup_blocked" => &["setup_step", "block_reason"],
+        "setup_closed" => &["setup_step", "close_kind"],
+        "model_download_started" => &["download_kind", "during_setup"],
+        "model_download_finished" | "model_download_cancelled" => {
+            &["download_kind", "during_setup"]
+        }
+        "model_download_failed" => {
+            &["download_kind", "during_setup", "download_failure"]
+        }
+        "first_dictation" => &["run_id", "status", "reason", "failure_stage", "transcription_provider"],
         "settings_snapshot" => &[
             "snapshot_reason",
             "cleanup_enabled",
@@ -1709,6 +1760,10 @@ fn safe_value(key: &str, value: &Value) -> Value {
         "setup_step" => normalize_setup_step(text),
         "step_result" => normalize_step_result(text),
         "key_result" => normalize_key_result(text),
+        "block_reason" => normalize_block_reason(text),
+        "close_kind" => normalize_close_kind(text),
+        "download_kind" => normalize_download_kind(text),
+        "download_failure" => normalize_download_failure(text),
         "snapshot_reason" => normalize_snapshot_reason(text),
         "cleanup_intensity" | "history_retention" | "local_model_memory_policy" => normalize_category(text),
         "setting" => normalize_setting(text),
@@ -2047,8 +2102,8 @@ category_allowlist! { normalize_failure_category, "unknown";
     "permission_missing" | "permission_denied" | "network" | "timeout" | "provider_unavailable" |
     "empty_response" | "audio_empty" | "audio_too_short" | "audio_too_quiet" | "vad_rejected" |
     "model_unavailable" | "local_model_failure" | "insertion_unavailable" | "insertion_failed" |
-    "auth_failed" | "rate_limited" | "request_rejected" | "not_configured" | "audio_too_long" |
-    "capture_failed" | "interrupted" | "output_rejected" | "storage_failed" | "cancelled" | "internal"
+    "auth_failed" | "rate_limited" | "request_rejected" | "not_configured" | "model_not_downloaded" |
+    "audio_too_long" | "no_input_device" | "capture_failed" | "interrupted" | "output_rejected" | "storage_failed" | "cancelled" | "internal"
 }
 
 category_allowlist! { normalize_outcome, "unknown";
@@ -2100,6 +2155,22 @@ category_allowlist! { normalize_step_result, "unknown";
 }
 category_allowlist! { normalize_key_result, "unknown";
     "valid" | "invalid" | "unverified" | "saved" | "storage_failed"
+}
+category_allowlist! { normalize_block_reason, "unknown";
+    "no_key" | "invalid_key" | "key_not_saved" | "model_not_selected" | "model_not_downloaded" |
+    "model_downloading" | "model_download_failed" | "language_not_supported" | "microphone_permission" |
+    "accessibility_permission" | "no_microphone" | "microphone_failed" |
+    "shortcut_unavailable" | "settings_not_saved"
+}
+category_allowlist! { normalize_close_kind, "unknown";
+    "window_closed" | "app_quit"
+}
+category_allowlist! { normalize_download_kind, "unknown";
+    "speech_model" | "cleanup_model" | "cleanup_engine"
+}
+category_allowlist! { normalize_download_failure, "unknown";
+    "network" | "timeout" | "source_unavailable" | "disk_full" | "integrity_failed" |
+    "downloads_off" | "storage_failed" | "internal"
 }
 category_allowlist! { normalize_snapshot_reason, "unknown";
     "app_launched" | "setup_completed"
@@ -2733,7 +2804,7 @@ mod tests {
         assert_eq!(setup["setup_step"], "unknown");
     }
 
-    fn events_named(analytics: &Analytics, name: &str) -> Vec<Value> {
+    pub(super) fn events_named(analytics: &Analytics, name: &str) -> Vec<Value> {
         analytics
             .captured_events()
             .into_iter()
@@ -2742,11 +2813,11 @@ mod tests {
             .collect()
     }
 
-    fn test_dir(name: &str) -> std::path::PathBuf {
+    pub(super) fn test_dir(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("verenu-{name}-{}", Uuid::new_v4()))
     }
 
-    fn settings(pairs: &[(&str, Value)]) -> crate::data::store::SettingsSnapshot {
+    pub(super) fn settings(pairs: &[(&str, Value)]) -> crate::data::store::SettingsSnapshot {
         crate::data::store::SettingsSnapshot::from_pairs(
             pairs.iter().map(|(key, value)| ((*key).to_owned(), value.clone())),
         )
@@ -2953,6 +3024,7 @@ mod tests {
             ("openai", "request timed out", FailureCategory::Timeout),
             ("openai", "No API key configured", FailureCategory::NotConfigured),
             ("local", "model crashed", FailureCategory::LocalModelFailure),
+            ("local", crate::local_stt::MODEL_NOT_DOWNLOADED, FailureCategory::ModelNotDownloaded),
         ];
         for (provider, message, expected) in cases {
             assert_eq!(
