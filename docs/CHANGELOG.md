@@ -25,6 +25,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 - Product analytics now turns on when you accept the terms, as setup and Settings > Privacy already said. A choice to turn it off is kept, and nothing is sent before you accept. Turning it off deletes the local analytics ID and any unsent events.
 - On Android, analytics no longer uses a separate PostHog SDK, which contacted PostHog before you accepted, kept its own ID, and could send queued events after you opted out. Android now uses the same code and rules as desktop, and old SDK data is removed on update.
+- Verenu starts slightly faster, most noticeably on slow disks. Opening the database now saves its schema refresh once instead of about 40 separate times on each launch.
 - Fixed cleanup deleting words you dictated. "I'll let you know." no longer becomes "I'll let.", and a list such as "step 1, step 2" up to "step 6" no longer collapses to "step". "You know" is still removed as a filler when a comma sets it off.
 - Analytics now records why a dictation failed and which provider failed, separates failed cleanup from a clean result, counts short, quiet, and silent recordings as discarded instead of failed, and reports skipped setup steps and settings correctly. Events are kept on disk while offline and sent in order. See the [analytics contract](ANALYTICS.md) for the full list.
 - "Delete my data" and the setup page now describe the analytics ID correctly, and say that events already sent are not deleted.

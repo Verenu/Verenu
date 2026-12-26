@@ -2790,3 +2790,99 @@ fn manual_delete_of_auto_learned_entry_purges_pending_corrections() {
         "pending corrections must be purged when the auto-learned entry is manually deleted"
     );
 }
+
+fn schema_objects(path: &std::path::Path) -> Vec<(String, String, String)> {
+    let conn = Connection::open(path).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT type, name, COALESCE(sql, '') FROM sqlite_master ORDER BY type, name")
+        .unwrap();
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
+    rows.collect::<rusqlite::Result<_>>().unwrap()
+}
+
+/// Every commit ends in one WAL frame whose header records the database size,
+/// so this counts the flushes a production build would wait for.
+fn wal_commits(path: &std::path::Path) -> usize {
+    let wal = std::fs::read(path.with_extension("db-wal")).unwrap_or_default();
+    if wal.len() < 32 {
+        return 0;
+    }
+    let page_size = u32::from_be_bytes(wal[8..12].try_into().unwrap()) as usize;
+    wal[32..]
+        .chunks_exact(24 + page_size)
+        .filter(|frame| frame[4..8] != [0; 4])
+        .count()
+}
+
+#[test]
+fn reopening_a_migrated_database_commits_at_most_once() {
+    let path = temp_db_path("reopen_commits");
+    drop(open(&path).unwrap());
+    let fresh = schema_objects(&path);
+    assert_eq!(wal_commits(&path), 0, "closing the last connection must empty the WAL");
+
+    let db = open(&path).unwrap();
+    let commits = wal_commits(&path);
+    drop(db);
+
+    assert!(commits <= 1, "reopening an unchanged database made {commits} commits");
+    assert_eq!(schema_objects(&path), fresh);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn reopening_replaces_definitions_left_by_another_build() {
+    let path = temp_db_path("reopen_stale_definitions");
+    drop(open(&path).unwrap());
+    let fresh = schema_objects(&path);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DROP TRIGGER trg_transcriptions_daily_ins;
+             CREATE TRIGGER trg_transcriptions_daily_ins AFTER INSERT ON transcriptions BEGIN SELECT 1; END;
+             DROP TRIGGER vocabulary_membership_removed;
+             CREATE TRIGGER vocabulary_membership_removed AFTER DELETE ON dictionary_contexts BEGIN SELECT 1; END;
+             DROP INDEX idx_dictionary_corrections_context_mistake;
+             CREATE INDEX idx_dictionary_corrections_context_mistake ON dictionary_corrections(mistake);
+             DROP TRIGGER vocabulary_membership_added;
+             DROP INDEX idx_call_receipts_parent;",
+        )
+        .unwrap();
+    assert_ne!(schema_objects(&path), fresh);
+
+    drop(open(&path).unwrap());
+
+    assert_eq!(schema_objects(&path), fresh);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn failed_schema_refresh_rolls_back_and_the_next_launch_recovers() {
+    let path = temp_db_path("schema_refresh_rollback");
+    drop(open(&path).unwrap());
+    let fresh = schema_objects(&path);
+    // A table that owns a late index name makes the refresh fail after it has
+    // already replaced most triggers.
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DROP TRIGGER vocabulary_membership_added;
+             DROP INDEX idx_vocabulary_identity_links_right;
+             CREATE TABLE idx_vocabulary_identity_links_right (x);",
+        )
+        .unwrap();
+    let broken = schema_objects(&path);
+
+    assert!(open(&path).is_err());
+    assert_eq!(schema_objects(&path), broken, "a failed refresh must leave no partial changes");
+
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP TABLE idx_vocabulary_identity_links_right;")
+        .unwrap();
+    drop(open(&path).unwrap());
+    assert_eq!(schema_objects(&path), fresh);
+    std::fs::remove_file(path).unwrap();
+}

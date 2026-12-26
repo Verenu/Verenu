@@ -376,7 +376,11 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
         let _ = std::fs::copy(db_path, db_path.with_extension("db.bak"));
     }
 
-    conn.execute_batch(SCHEMA)?;
+    // Outside a transaction every schema statement commits and flushes to disk
+    // by itself: about 250 flushes on a first launch and 40 on every later one.
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    tx.execute_batch(SCHEMA)?;
+    tx.commit()?;
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
 
     if user_version < 2 {
@@ -1187,6 +1191,20 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
             Ok(())
         })?;
     }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    ensure_current_schema(&tx, user_version)?;
+    tx.commit()?;
+    repair_inflated_word_counts(&mut conn)?;
+    ensure_history_fts(&conn);
+
+    Ok(Arc::new(Mutex::new(conn)))
+}
+
+/// Recreates the triggers, indexes and views this build expects. It runs on
+/// every launch, not only after a version change, so a database last opened by
+/// another build never keeps that build's definitions. The caller wraps it in
+/// one transaction; a failure leaves the previous schema for the next launch.
+fn ensure_current_schema(conn: &Connection, user_version: i64) -> Result<()> {
     if user_version <= 40 {
         conn.execute("DELETE FROM agent_library_changes WHERE created_at < datetime('now','-30 days')", [])?;
     }
@@ -1218,25 +1236,25 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
          CREATE INDEX IF NOT EXISTS idx_auto_learn_candidates_seen
            ON auto_learn_candidates(context_id, last_seen_at);",
     )?;
-    ensure_dictionary_correction_membership_trigger(&conn)?;
+    ensure_dictionary_correction_membership_trigger(conn)?;
     conn.execute_batch("DROP INDEX IF EXISTS idx_dictionary_corrections_context_mistake; CREATE INDEX idx_dictionary_corrections_context_mistake ON dictionary_corrections(context_id, mistake);")?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS backup_held_calls (uuid TEXT NOT NULL PRIMARY KEY); CREATE TABLE IF NOT EXISTS backup_held_hourly_receipts (uuid TEXT NOT NULL PRIMARY KEY); CREATE TABLE IF NOT EXISTS sync_rejected_history (uuid TEXT NOT NULL PRIMARY KEY); CREATE TABLE IF NOT EXISTS sync_everywhere_aliases (uuid TEXT NOT NULL PRIMARY KEY); CREATE TABLE IF NOT EXISTS backup_context_aliases (source_uuid TEXT NOT NULL PRIMARY KEY, local_uuid TEXT NOT NULL); CREATE TABLE IF NOT EXISTS backup_context_event_sources (transcription_uuid TEXT NOT NULL, source_uuid TEXT NOT NULL, PRIMARY KEY(transcription_uuid,source_uuid));")?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS sync_pairing_ids (device_uuid TEXT PRIMARY KEY, pairing_id TEXT); CREATE TRIGGER IF NOT EXISTS sync_pairing_id_remove AFTER DELETE ON sync_peers BEGIN DELETE FROM sync_pairing_ids WHERE device_uuid = OLD.device_uuid; END;")?;
-    ensure_table_column(&conn, "backup_context_aliases", "source_name", "ALTER TABLE backup_context_aliases ADD COLUMN source_name TEXT;")?;
-    ensure_table_column(&conn, "backup_context_event_sources", "local_uuid", "ALTER TABLE backup_context_event_sources ADD COLUMN local_uuid TEXT;")?;
-    ensure_table_column(&conn, "backup_context_event_sources", "source_name", "ALTER TABLE backup_context_event_sources ADD COLUMN source_name TEXT;")?;
+    ensure_table_column(conn, "backup_context_aliases", "source_name", "ALTER TABLE backup_context_aliases ADD COLUMN source_name TEXT;")?;
+    ensure_table_column(conn, "backup_context_event_sources", "local_uuid", "ALTER TABLE backup_context_event_sources ADD COLUMN local_uuid TEXT;")?;
+    ensure_table_column(conn, "backup_context_event_sources", "source_name", "ALTER TABLE backup_context_event_sources ADD COLUMN source_name TEXT;")?;
     let old_context_events: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='backup_context_events')", [], |r| r.get(0))?;
     if old_context_events {
         conn.execute_batch("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid) SELECT transcription_uuid,source_uuid FROM backup_context_events; DROP TABLE backup_context_events;")?;
     }
     conn.execute_batch("UPDATE backup_context_event_sources SET local_uuid=(SELECT local_uuid FROM backup_context_aliases WHERE source_uuid=backup_context_event_sources.source_uuid), source_name=(SELECT source_name FROM backup_context_aliases WHERE source_uuid=backup_context_event_sources.source_uuid) WHERE local_uuid IS NULL;")?;
     ensure_table_column(
-        &conn,
+        conn,
         "sync_peers",
         "recv_cursor",
         "ALTER TABLE sync_peers ADD COLUMN recv_cursor INTEGER NOT NULL DEFAULT 0;",
     )?;
-    ensure_sync_identity_placeholder(&conn)?;
+    ensure_sync_identity_placeholder(conn)?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS vocabulary_membership_reviews (
       context_uuid TEXT NOT NULL, dictionary_uuid TEXT NOT NULL, dictionary_term TEXT NOT NULL,
       reason TEXT NOT NULL, PRIMARY KEY(context_uuid,dictionary_uuid));")?;
@@ -1269,7 +1287,7 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
       CREATE INDEX IF NOT EXISTS idx_vocabulary_correction_version_key ON vocabulary_correction_versions(context_uuid,dictionary_uuid,correction_uuid);")?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS vocabulary_correction_decisions (decision_id TEXT PRIMARY KEY, winner_version TEXT NOT NULL, loser_version TEXT NOT NULL);")?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS vocabulary_expiration_events (request_id TEXT PRIMARY KEY, item_uuid TEXT NOT NULL, cutoff TEXT NOT NULL, deleted_at TEXT NOT NULL, policy_ts INTEGER NOT NULL, policy_origin TEXT NOT NULL, version_ids TEXT NOT NULL DEFAULT '[]');")?;
-    ensure_table_column(&conn, "vocabulary_expiration_events", "version_ids", "ALTER TABLE vocabulary_expiration_events ADD COLUMN version_ids TEXT NOT NULL DEFAULT '[]';")?;
+    ensure_table_column(conn, "vocabulary_expiration_events", "version_ids", "ALTER TABLE vocabulary_expiration_events ADD COLUMN version_ids TEXT NOT NULL DEFAULT '[]';")?;
     conn.execute_batch("DROP TRIGGER IF EXISTS vocabulary_expiration_event_insert; DROP TRIGGER IF EXISTS vocabulary_expiration_event_update;")?;
     conn.execute_batch("CREATE TRIGGER IF NOT EXISTS vocabulary_expiration_event_insert
       AFTER INSERT ON vocabulary_expiration_marks WHEN (SELECT COALESCE(applying,0) FROM sync_state)=0
@@ -1425,7 +1443,7 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
         SELECT 'vocabulary_correction_versions',NEW.version_id,'upsert',CAST((julianday('now')-2440587.5)*86400000 AS INTEGER),uuid,
           COALESCE((SELECT MAX(origin_seq) FROM sync_log WHERE origin=sync_identity.uuid),0)+1 FROM sync_identity;
       END;")?;
-    backfill_canonical_uuids(&conn, "dictionary_corrections")?;
+    backfill_canonical_uuids(conn, "dictionary_corrections")?;
     conn.execute_batch("DROP TRIGGER IF EXISTS trg_sync_transcriptions_upd; DROP TRIGGER IF EXISTS trg_sync_api_calls_upd;")?;
     conn.execute_batch(SYNC_TRIGGER_SQL)?;
     conn.execute_batch(
@@ -1443,44 +1461,29 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
              FROM sync_identity WHERE (SELECT COALESCE(applying, 0) FROM sync_state) = 0;
          END;",
     )?;
-    ensure_table_column(&conn, "sync_peer_capabilities", "cleanup_cache", "ALTER TABLE sync_peer_capabilities ADD COLUMN cleanup_cache INTEGER NOT NULL DEFAULT 0;")?;
-    ensure_table_column(&conn, "sync_peer_capabilities", "vocabulary_usage", "ALTER TABLE sync_peer_capabilities ADD COLUMN vocabulary_usage INTEGER NOT NULL DEFAULT 0;")?;
+    ensure_table_column(conn, "sync_peer_capabilities", "cleanup_cache", "ALTER TABLE sync_peer_capabilities ADD COLUMN cleanup_cache INTEGER NOT NULL DEFAULT 0;")?;
+    ensure_table_column(conn, "sync_peer_capabilities", "vocabulary_usage", "ALTER TABLE sync_peer_capabilities ADD COLUMN vocabulary_usage INTEGER NOT NULL DEFAULT 0;")?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS vocabulary_policy_peer (device_uuid TEXT PRIMARY KEY, ts_ms INTEGER NOT NULL, origin TEXT NOT NULL); CREATE TRIGGER IF NOT EXISTS vocabulary_policy_peer_removed AFTER DELETE ON sync_peers BEGIN DELETE FROM vocabulary_policy_peer WHERE device_uuid=OLD.device_uuid; END; CREATE TABLE IF NOT EXISTS vocabulary_policy_topology (device_uuid TEXT PRIMARY KEY, version INTEGER NOT NULL, policy_ts INTEGER NOT NULL, policy_origin TEXT NOT NULL, peers TEXT NOT NULL);")?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS vocabulary_expiration_marks (item_uuid TEXT PRIMARY KEY, cutoff TEXT NOT NULL, deleted_at TEXT NOT NULL, request_id TEXT NOT NULL);")?;
-    ensure_table_column(&conn, "vocabulary_expiration_marks", "policy_ts", "ALTER TABLE vocabulary_expiration_marks ADD COLUMN policy_ts INTEGER NOT NULL DEFAULT 0;")?;
-    ensure_table_column(&conn, "vocabulary_expiration_marks", "policy_origin", "ALTER TABLE vocabulary_expiration_marks ADD COLUMN policy_origin TEXT NOT NULL DEFAULT '';")?;
+    ensure_table_column(conn, "vocabulary_expiration_marks", "policy_ts", "ALTER TABLE vocabulary_expiration_marks ADD COLUMN policy_ts INTEGER NOT NULL DEFAULT 0;")?;
+    ensure_table_column(conn, "vocabulary_expiration_marks", "policy_origin", "ALTER TABLE vocabulary_expiration_marks ADD COLUMN policy_origin TEXT NOT NULL DEFAULT '';")?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS vocabulary_policy_retained (request_id TEXT PRIMARY KEY);")?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS vocabulary_identity_links (link_id TEXT PRIMARY KEY, left_uuid TEXT NOT NULL, right_uuid TEXT NOT NULL);")?;
     conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_vocabulary_identity_links_left ON vocabulary_identity_links(left_uuid); CREATE INDEX IF NOT EXISTS idx_vocabulary_identity_links_right ON vocabulary_identity_links(right_uuid);")?;
-    ensure_cleanup_cache_schema(&conn)?;
+    ensure_cleanup_cache_schema(conn)?;
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_api_calls_transcription_id
            ON api_calls(transcription_id);",
     )?;
 
-    if !table_has_column(&conn, "transcriptions", "spoken_words")? {
-        let tx = conn.transaction()?;
-        let res = (|| -> Result<()> {
-            tx.execute_batch("ALTER TABLE transcriptions ADD COLUMN spoken_words INTEGER;")?;
-            backfill_spoken_words(&tx)?;
-            Ok(())
-        })();
-        match res {
-            Ok(()) => {
-                tx.commit()?;
-            }
-            Err(err) => {
-                log::error!("Failed to self-heal spoken_words column: {err}");
-                return Err(err);
-            }
-        }
+    if !table_has_column(conn, "transcriptions", "spoken_words")? {
+        conn.execute_batch("ALTER TABLE transcriptions ADD COLUMN spoken_words INTEGER;")?;
+        backfill_spoken_words(conn).inspect_err(|err| {
+            log::error!("Failed to self-heal spoken_words column: {err}");
+        })?;
     }
 
-    ensure_stats_summary_triggers(&conn)?;
-    repair_inflated_word_counts(&mut conn)?;
-    ensure_history_fts(&conn);
-
-    Ok(Arc::new(Mutex::new(conn)))
+    ensure_stats_summary_triggers(conn)
 }
 
 const API_CALL_COMPACTION_DAYS: i64 = 90;
