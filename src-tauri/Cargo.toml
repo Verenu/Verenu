@@ -35,7 +35,6 @@ tauri-plugin-wdio-webdriver = { version = "=1.4.0", optional = true }
 tauri = { version = "2", features = ["tray-icon", "image-ico", "macos-private-api"] }
 tauri-plugin-notification = "2.3.3"
 tauri-plugin-shell       = "2"
-tauri-plugin-single-instance = "2"
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 
 serde       = { version = "1", features = ["derive"] }
@@ -93,7 +92,7 @@ ndk-context = "0.1"
 jni = "0.21"
 
 [target.'cfg(windows)'.dependencies]
-notify-rust = "4.18.0"
+notify-rust = "4.19.1"
 windows = { version = "0.61", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_DataExchange",
@@ -139,17 +138,17 @@ security-framework = "2"
 coreaudio          = { package = "coreaudio-rs", version = "0.11" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ksni = "0.3.6"
-notify-rust = "4.18.0"
-ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts", "settings"] }
+ksni = "0.4"
+notify-rust = "4.19.1"
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "global_shortcuts", "settings"] }
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
-secret-service = { version = "5.2", default-features = false, features = ["rt-tokio-crypto-rust"] }
+secret-service = { version = "6.0", default-features = false, features = ["rt-tokio", "crypto-rust"] }
 wl-clipboard-rs = "0.9.4"
 # Same versions wl-clipboard-rs already resolves. "staging" adds idle-notify,
 # which tells whether the user touched anything since the last paste.
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
-zbus = "5.19"
+zbus = "6.9"
 # Matches the version tao/wry already resolve (see Cargo.lock) so the
 # gtk::ApplicationWindow returned by WebviewWindow::gtk_window() and the
 # gtk::Settings used to theme it are the same type, not a version mismatch.

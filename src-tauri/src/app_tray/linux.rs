@@ -47,7 +47,7 @@ impl Tray for LinuxTray {
         vec![self.icon.clone()]
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
         (self.dispatch)(Action::Open);
     }
 
@@ -55,7 +55,7 @@ impl Tray for LinuxTray {
         let item = |label: &str, action| {
             StandardItem {
                 label: label.into(),
-                activate: Box::new(move |tray: &mut Self| (tray.dispatch)(action)),
+                activate: Box::new(move |tray: &mut Self, _token| (tray.dispatch)(action)),
                 ..Default::default()
             }
             .into()
@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(tray.title(), "Verenu");
         assert_eq!(tray.tool_tip().title, "Verenu");
         assert!(!<LinuxTray as Tray>::MENU_ON_ACTIVATE);
-        tray.activate(10, 20);
+        tray.activate(10, 20, None);
         assert_eq!(*actions.lock().unwrap(), [Action::Open]);
 
         let menu = tray.menu();
@@ -165,7 +165,7 @@ mod tests {
             match entry {
                 ksni::MenuItem::Standard(item) => {
                     labels.push(item.label);
-                    (item.activate)(&mut tray);
+                    (item.activate)(&mut tray, None);
                 }
                 ksni::MenuItem::Separator => {}
                 _ => panic!("Unexpected tray menu entry"),
