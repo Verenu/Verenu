@@ -134,13 +134,13 @@ You choose the providers. Verenu does not lock you into one stack.
 | Local | `parakeet-v3` | `qwen2.5-3b-instruct` |
 | Apple Intelligence | not available | On-device, eligible Macs on macOS 26 or newer |
 | Groq | `whisper-large-v3-turbo` | `qwen/qwen3.8-27b` |
-| OpenAI | `gpt-4o-transcribe` | `gpt-6-luna` |
+| OpenAI | `gpt-transcribe` | `gpt-6-luna` |
 | Google | `gemini-3.5-transcribe` | `gemini-3.5-flash-lite` |
 | AssemblyAI | `universal-3-5-pro` | not available |
 | OpenRouter | `openai/whisper-large-v3` | `openai/gpt-6-luna` |
 | xAI | `grok-voice-transcribe-2.0` | `grok-4.3` |
 
-In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI.
+In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI. The OpenAI transcription default is `gpt-4o-transcribe`.
 
 Setup offers Groq (recommended), Google Gemini, OpenAI, and On this device. Add AssemblyAI, OpenRouter, xAI, or a [custom endpoint](docs/CUSTOM_PROVIDERS.md) later in **Settings → Models & providers**. That page shows what runs your dictation, what it costs, and what is wrong when something is. Each service offers Fastest, Balanced, and Quality, and **More options** lets you pick exact models and backups. [Model lists refresh](docs/MODEL_DISCOVERY.md) from most providers, and you can enter other model IDs yourself. See [API keys](docs/API_KEYS.md).
 

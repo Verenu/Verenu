@@ -4,7 +4,7 @@ import { modelSnapshot, presetChoice, presetValues, type ModelChoice } from './m
 import type { Preset } from './modelPresets';
 
 const current: ModelChoice = {
-  mode: 'manual', transcriptionDefaultModel: 'groq/whisper-large-v3', transcriptionFallbacks: ['openai/gpt-4o-transcribe'],
+  mode: 'manual', transcriptionDefaultModel: 'groq/whisper-large-v3', transcriptionFallbacks: ['openai/gpt-transcribe'],
   dualTranscription: false, cleanupEnabled: true, cleanupDefaultModel: 'groq/qwen/qwen3.8-27b', cleanupFallbacks: [],
 };
 const local = (id: string): Preset => ({
@@ -26,7 +26,7 @@ describe('using a preset', () => {
   it('only adds an offline backup to what is chosen now', () => {
     expect(presetChoice(local('fallback-local-fastest'), { ...current, dualTranscription: true })).toEqual({
       ...current, dualTranscription: true,
-      transcriptionFallbacks: ['openai/gpt-4o-transcribe', 'local/parakeet-v3'], cleanupFallbacks: ['local/qwen2.5-1.5b-instruct'],
+      transcriptionFallbacks: ['openai/gpt-transcribe', 'local/parakeet-v3'], cleanupFallbacks: ['local/qwen2.5-1.5b-instruct'],
     });
   });
 
@@ -40,17 +40,23 @@ describe('using a preset', () => {
 
   it('works out the same values from the saved settings alone', () => {
     const all = {
-      transcription_default_model: 'groq/whisper-large-v3', transcription_fallback_models: ['openai/gpt-4o-transcribe', 'local/cohere'],
+      transcription_default_model: 'groq/whisper-large-v3', transcription_fallback_models: ['openai/gpt-transcribe', 'local/cohere'],
       cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: [], cleanup_enabled: true, dual_transcription_enabled: false, model_selection_mode: 'fastest',
       transcription_models_by_provider: { groq: ['whisper-large-v3'] },
     } as unknown as SettingsSnapshot;
     const values = presetValues(local('fallback-local-fastest'), all, true);
     expect(values).toMatchObject({
       transcription_default_model: 'groq/whisper-large-v3', transcription_model: 'groq/whisper-large-v3', transcription_provider: 'groq',
-      transcription_fallback_models: ['openai/gpt-4o-transcribe', 'local/parakeet-v3'], cleanup_fallback_models: ['local/qwen2.5-1.5b-instruct'],
+      transcription_fallback_models: ['openai/gpt-transcribe', 'local/parakeet-v3'], cleanup_fallback_models: ['local/qwen2.5-1.5b-instruct'],
       cleanup_enabled: true, model_selection_mode: 'fastest',
     });
-    expect(values.transcription_models_by_provider).toMatchObject({ groq: ['whisper-large-v3'], openai: ['gpt-4o-transcribe'], local: ['parakeet-v3'] });
+    expect(values.transcription_models_by_provider).toMatchObject({ groq: ['whisper-large-v3'], openai: ['gpt-transcribe'], local: ['parakeet-v3'] });
+    const retired = presetValues(local('fallback-local-fastest'), {
+      ...all, transcription_default_model: 'openai/whisper-1', transcription_fallback_models: ['openai/gpt-4o-transcribe'], dual_transcription_enabled: true,
+    } as SettingsSnapshot, true);
+    expect(retired).toMatchObject({
+      transcription_default_model: 'openai/gpt-transcribe', transcription_fallback_models: ['local/parakeet-v3'], dual_transcription_enabled: false,
+    });
     // The backend only accepts a save that names exactly the settings it compares with.
     expect(Object.keys(values).sort()).toEqual(Object.keys(modelSnapshot(all)).sort());
   });

@@ -8,13 +8,13 @@ Verenu does not require an account or subscription. Cloud providers use API keys
 | --- | --- | --- | --- |
 | **Local** | `parakeet-v3` | `qwen2.5-3b-instruct` | No API key. Models are downloaded from Settings -> Models. |
 | **Groq** (recommended) | `whisper-large-v3-turbo` | `qwen/qwen3.8-27b` | Free tier with generous limits and fast inference |
-| **OpenAI** | `gpt-4o-transcribe` | `gpt-6-luna` | Cloud transcription and cleanup |
+| **OpenAI** | `gpt-transcribe` | `gpt-6-luna` | Cloud transcription and cleanup |
 | **Gemini (Google)** | `gemini-3.5-transcribe` | `gemini-3.5-flash-lite` | Dedicated transcription plus cloud cleanup |
 | **AssemblyAI** | `universal-3-5-pro` | Not available | Transcription only. Added in Settings. |
 | **OpenRouter** | `openai/whisper-large-v3` | `openai/gpt-6-luna` | Added in Settings. |
 | **xAI** | `grok-voice-transcribe-2.0` | `grok-4.3` | Added in Settings. |
 
-These are the defaults on `master`. In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI.
+These are the defaults on `master`. In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI. The OpenAI transcription default is `gpt-4o-transcribe`.
 
 Setup offers Groq, Gemini, OpenAI, and the on-device option. Add the other
 providers in **Settings -> Models & providers**. Each one shows what it costs and

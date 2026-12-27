@@ -100,7 +100,7 @@ describe('automatic selection and prepared recovery', () => {
   it('keeps all cloud alternatives before installed local models for both tasks', () => {
     const presets = buildPresets({ ...noKeys, groq: true, openai: true }, desktop, true, { installedLocal });
     const target = presets.find(p => p.id === 'cloud-balanced')!.target!;
-    expect(target.transcriptionFallbacks).toEqual(['openai/gpt-4o-transcribe', 'local/parakeet-v3', 'local/moonshine-tiny']);
+    expect(target.transcriptionFallbacks).toEqual(['openai/gpt-transcribe', 'local/parakeet-v3', 'local/moonshine-tiny']);
     expect(target.cleanupDefaultModel).toBe('openai/gpt-6-luna');
     expect(target.cleanupFallbacks).toEqual(['groq/qwen/qwen3.8-27b', 'local/qwen2.5-1.5b-instruct']);
     expect(target.requiredLocalModels).toEqual([]);
@@ -123,6 +123,19 @@ describe('automatic selection and prepared recovery', () => {
     const localQuality = buildPresets(noKeys, desktop, true).find(p => p.name === 'Quality')!.target!;
     expect(localQuality.dualTranscription).toBe(true);
     expect(localQuality.transcriptionFallbacks).toEqual(['local/parakeet-v3']);
+  });
+  it('compares speech only when the Quality setup has a second model', () => {
+    const quality = (options = {}) => {
+      const presets = buildPresets({ ...noKeys, openai: true }, desktop, true, options);
+      return { presets, preset: presets.find(p => p.id === 'cloud-accurate')! };
+    };
+    const { presets, preset } = quality();
+    const target = preset.target!;
+    expect(target).toMatchObject({ transcriptionDefaultModel: 'openai/gpt-transcribe', transcriptionFallbacks: [], dualTranscription: false });
+    expect(preset.tagline).not.toMatch(/compares/);
+    // Saved by an older version, when one model still counted as a comparison.
+    expect(matchActivePreset(presets, { ...target, cleanupDefaultModel: target.cleanupDefaultModel!, dualTranscription: true })).toBe('cloud-accurate');
+    expect(quality({ installedLocal }).preset.target!.dualTranscription).toBe(true);
   });
   it('keeps local-only speech, cleanup, and comparison entirely on-device', () => {
     for (const preset of buildPresets({ ...noKeys, groq: true }, desktop, true).filter(p => p.offline)) {
@@ -147,8 +160,8 @@ describe('automatic selection and prepared recovery', () => {
   });
   it('ranks adequately sampled compatible alternatives without changing the current config', () => {
     const sample = (id: string, latency_ms: number): ModelPerformance => ({ id, task: 'transcription', latency_ms, samples: 3, failures: 0, updated_at_ms: Date.now() });
-    const presets = buildPresets({ ...noKeys, groq: true, openai: true }, desktop, false, { performance: [sample('groq/whisper-large-v3', 300), sample('openai/gpt-4o-transcribe', 100)] });
-    expect(presets.find(p => p.id === 'cloud-balanced')!.target!.transcriptionDefaultModel).toBe('openai/gpt-4o-transcribe');
+    const presets = buildPresets({ ...noKeys, groq: true, openai: true }, desktop, false, { performance: [sample('groq/whisper-large-v3', 300), sample('openai/gpt-transcribe', 100)] });
+    expect(presets.find(p => p.id === 'cloud-balanced')!.target!.transcriptionDefaultModel).toBe('openai/gpt-transcribe');
   });
   it('recognizes cloud priorities independently of the chosen offline fallback', () => {
     const presets = buildPresets({ ...noKeys, groq: true }, desktop, true);

@@ -241,6 +241,8 @@ That can be:
 
 If transcription is local, audio stays on the device after the model download.
 
+With OpenAI's `gpt-transcribe`, Verenu also sends up to 100 vocabulary words from the current context group and Everywhere, so the model can recognize them. Other cloud transcription requests do not include vocabulary.
+
 ### Text sent to cleanup models
 
 After transcription, Verenu can send text to a cleanup model so it can:
@@ -466,9 +468,9 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Hold-to-record audio capture | audio before release, plus a local crash-recovery spool until the take is saved, dismissed, or 24 hours old | nothing until transcription starts |
 | Local transcription + Cleanup Off | audio, transcript, settings, and history | nothing after the model download |
 | Local transcription + cloud cleanup | audio, local model, local capture state | transcript text and cleanup context to selected cleanup provider |
-| Cloud transcription | local capture state | audio to selected transcription provider |
+| Cloud transcription | local capture state | audio to selected transcription provider, plus vocabulary words with OpenAI `gpt-transcribe` |
 | Cleanup | local settings and local cache | raw transcription text and cleanup context to selected cleanup provider |
-| Context vocabulary and snippets | SQLite | nothing by default |
+| Context vocabulary and snippets | SQLite | vocabulary words to OpenAI when it transcribes with `gpt-transcribe`, and cleanup context to the selected cleanup provider |
 | Context website check | current app state stays local | the typed domain, via a plain DNS lookup, when you attach a website to a context group |
 | Auto-learn | local monitoring data and promoted entries | nothing by default |
 | Update check | current app state stays local | GitHub release metadata request |

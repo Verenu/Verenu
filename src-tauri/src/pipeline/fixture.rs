@@ -75,6 +75,7 @@ async fn transcribe_fixture_provider(
         &config.transcription_language,
         model,
         0,
+        &config.speech_vocabulary,
     )
     .await
 }

@@ -19,6 +19,7 @@ export const PRICING: Record<string, Rate> = {
   'whisper-large-v3-turbo': { kind: 'audio', usd_per_hour: 0.04 },
   'whisper-large-v3': { kind: 'audio', usd_per_hour: 0.111 },
   'distil-whisper-large-v3-en': { kind: 'audio', usd_per_hour: 0.02 },
+  'gpt-transcribe': { kind: 'audio', usd_per_hour: 0.27 },
   'whisper-1': { kind: 'audio', usd_per_hour: 0.36 },
   'gpt-4o-transcribe': { kind: 'audio', usd_per_hour: 0.36 },
   'gpt-4o-mini-transcribe': { kind: 'audio', usd_per_hour: 0.18 },

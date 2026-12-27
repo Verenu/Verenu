@@ -96,7 +96,7 @@
     recommendedModels,
     migrateCleanupModelId,
     migrateDeprecatedCleanupModel,
-    migrateDeprecatedGoogleModel,
+    migrateSpeechPicks,
     splitModelId,
     type TaskType,
     type UiProviderId,
@@ -542,24 +542,14 @@
       ? (rawLegacyCleanup.includes('/') ? rawLegacyCleanup : `groq/${rawLegacyCleanup}`)
       : 'groq/qwen/qwen3.8-27b';
 
-    transcriptionDefaultModel = migrateDeprecatedGoogleModel(all.transcription_default_model ?? legacyTranscription);
+    const savedSpeech = all.transcription_default_model ?? legacyTranscription;
+    const savedSpeechFallbacks = (all.transcription_fallback_models ?? transcriptionFallbackModels).filter((id) => !!splitModelId(id));
+    const speech = migrateSpeechPicks(savedSpeech, savedSpeechFallbacks, all.dual_transcription_enabled === true);
+    transcriptionDefaultModel = speech.main;
+    transcriptionFallbackModels = speech.fallbacks;
+    dualTranscriptionEnabled = speech.dual;
+    const speechPicksChanged = speech.main !== savedSpeech || JSON.stringify(speech.fallbacks) !== JSON.stringify(savedSpeechFallbacks);
     cleanupDefaultModel = migrateCleanupModelId(all.cleanup_default_model ?? legacyCleanup);
-    const parsedTranscriptionDefault = splitModelId(transcriptionDefaultModel);
-    if (parsedTranscriptionDefault?.provider === 'google') {
-      transcriptionDefaultModel = modelId('google', migrateDeprecatedGoogleModel(parsedTranscriptionDefault.model));
-    }
-
-    if (Array.isArray(all.transcription_fallback_models)) {
-      transcriptionFallbackModels = all.transcription_fallback_models
-        .filter((id) => !!splitModelId(id))
-        .map((id) => {
-          const parsed = splitModelId(id);
-          return parsed?.provider === 'google'
-            ? modelId('google', migrateDeprecatedGoogleModel(parsed.model))
-            : id;
-        });
-    }
-    dualTranscriptionEnabled = all.dual_transcription_enabled === true;
     if (Array.isArray(all.cleanup_fallback_models)) {
       cleanupFallbackModels = [...new Set(all.cleanup_fallback_models
         .filter((id) => !!splitModelId(id))
@@ -602,7 +592,8 @@
       || transcriptionFallbackModels.length !== preTranscriptionFallbackCount
       || cleanupFallbackModels.length !== preCleanupFallbackCount
       || JSON.stringify(cleanupFallbackModels) !== JSON.stringify(preCleanupFallbackModels)
-      || cleanupModelMapChanged;
+      || cleanupModelMapChanged
+      || speechPicksChanged;
 
     if (changed && !readOnly) {
       await persistAll();

@@ -5,14 +5,8 @@ use reqwest::multipart;
 use super::gemini_types::GeminiResp;
 use super::prompts::{gemini_generation_config, get_transcription_prompt};
 use super::{Target, TranscriptionAdapter, Wire};
-
-#[derive(Debug, Eq, PartialEq)]
-struct WhisperFormFields {
-    model: String,
-    response_format: String,
-    language: String,
-    prompt: String,
-}
+use crate::data::store::{GPT_TRANSCRIBE_MODEL, OPENAI};
+use crate::local_stt::vocabulary::Vocabulary;
 
 pub async fn transcribe(
     wav: Bytes,
@@ -21,6 +15,7 @@ pub async fn transcribe(
     language: &str,
     model: &str,
     gen: u64,
+    vocabulary: &Vocabulary,
 ) -> Result<String> {
     let target: Target = provider.into();
     #[cfg(any(test, debug_assertions))]
@@ -68,6 +63,7 @@ pub async fn transcribe(
                 model,
                 language,
                 gen,
+                vocabulary,
             )
             .await
         }
@@ -118,6 +114,7 @@ async fn transcribe_custom(
                 model,
                 language,
                 gen,
+                &Vocabulary::default(),
             )
             .await
         }
@@ -149,10 +146,16 @@ async fn transcribe_whisper(
     model: &str,
     language: &str,
     gen: u64,
+    vocabulary: &Vocabulary,
 ) -> Result<String> {
     let language_label = crate::data::store::transcription_language_label(language);
     let prompt = get_transcription_prompt(provider_id, model, language_label);
-    let fields = build_whisper_form_fields(model, language, &prompt);
+    let prompt_chars = prompt.chars().count();
+    let fields = if provider_id == OPENAI && model == GPT_TRANSCRIBE_MODEL {
+        gpt_transcribe_form_fields(language, prompt, vocabulary)
+    } else {
+        whisper_form_fields(model, language, prompt)
+    };
     log::debug!(
         "transcription: whisper request gen={} provider={} model={} url={} language={} wav_bytes={} prompt_chars={}",
         gen,
@@ -161,7 +164,7 @@ async fn transcribe_whisper(
         url,
         language,
         wav.len(),
-        fields.prompt.chars().count()
+        prompt_chars
     );
     let form = build_whisper_form(wav, fields)?;
 
@@ -715,26 +718,55 @@ async fn transcribe_xai(
     Ok(body.text.trim().to_owned())
 }
 
-fn build_whisper_form_fields(model: &str, language: &str, prompt: &str) -> WhisperFormFields {
-    WhisperFormFields {
-        model: model.to_owned(),
-        response_format: "json".to_string(),
-        language: language.to_owned(),
-        prompt: prompt.to_owned(),
-    }
+type FormFields = Vec<(&'static str, String)>;
+
+fn whisper_form_fields(model: &str, language: &str, prompt: String) -> FormFields {
+    vec![
+        ("model", model.to_owned()),
+        ("response_format", "json".to_owned()),
+        ("language", language.to_owned()),
+        ("prompt", prompt),
+    ]
 }
 
-fn build_whisper_form(wav: Bytes, fields: WhisperFormFields) -> Result<multipart::Form> {
+/// gpt-transcribe takes a `languages` list instead of `language`. OpenAI rejects
+/// a request that has both, or a keyword with an angle bracket or a line break.
+fn gpt_transcribe_form_fields(
+    language: &str,
+    prompt: String,
+    vocabulary: &Vocabulary,
+) -> FormFields {
+    let mut fields = vec![
+        ("model", GPT_TRANSCRIBE_MODEL.to_owned()),
+        ("response_format", "json".to_owned()),
+    ];
+    // Without the field, the model detects the language itself.
+    if !matches!(language, "" | "auto") {
+        fields.push(("languages[]", language.to_owned()));
+    }
+    if !prompt.is_empty() {
+        fields.push(("prompt", prompt));
+    }
+    fields.extend(
+        vocabulary
+            .terms()
+            .iter()
+            .filter(|term| !term.contains(['<', '>', '\r', '\n']))
+            .map(|term| ("keywords[]", term.clone())),
+    );
+    fields
+}
+
+fn build_whisper_form(wav: Bytes, fields: FormFields) -> Result<multipart::Form> {
     let wav_len = wav.len() as u64;
     let part = multipart::Part::stream_with_length(reqwest::Body::from(wav), wav_len)
         .file_name("audio.wav")
         .mime_str("audio/wav")?;
-    Ok(multipart::Form::new()
-        .part("file", part)
-        .text("model", fields.model)
-        .text("response_format", fields.response_format)
-        .text("language", fields.language)
-        .text("prompt", fields.prompt))
+    Ok(fields
+        .into_iter()
+        .fold(multipart::Form::new().part("file", part), |form, (name, value)| {
+            form.text(name, value)
+        }))
 }
 
 fn build_gemini_transcription_request(
@@ -807,9 +839,66 @@ mod tests {
         }
     }
     use super::{
-        build_assemblyai_submit_request, build_gemini_transcription_request,
-        build_whisper_form_fields,
+        build_assemblyai_submit_request, build_gemini_transcription_request, transcribe_whisper,
+        Vocabulary, Wire,
     };
+
+    /// Sends one request to a local server and returns its text fields in order.
+    async fn sent_fields(provider: &str, model: &str, language: &str) -> Vec<(String, String)> {
+        let (url, request) = crate::api::custom::tests::server("200 OK", r#"{"text":" Hello. ","languages":[]}"#);
+        let vocabulary = Vocabulary::from_terms(["Verenu", "Vec<T>", "a > b", "AC-42", "two\nlines"]);
+        let text = transcribe_whisper(
+            bytes::Bytes::from_static(b"RIFF"), "test-key", &url, &Wire::default(), "Test", provider,
+            model, language, 0, &vocabulary,
+        )
+        .await
+        .unwrap();
+        assert_eq!(text, "Hello.");
+        let request = request.join().unwrap();
+        request
+            .split("Content-Disposition: form-data; name=\"")
+            .skip(1)
+            .filter(|part| !part.starts_with("file\""))
+            .map(|part| {
+                let (name, rest) = part.split_once('"').unwrap();
+                let value = rest.split_once("\r\n\r\n").unwrap().1;
+                (name.to_string(), value.split_once("\r\n--").unwrap().0.to_string())
+            })
+            .collect()
+    }
+
+    fn owned(fields: &[(&str, &str)]) -> Vec<(String, String)> {
+        fields.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect()
+    }
+
+    #[tokio::test]
+    async fn gpt_transcribe_sends_languages_and_only_valid_keywords() {
+        assert_eq!(sent_fields("openai", "gpt-transcribe", "fr").await, owned(&[
+            ("model", "gpt-transcribe"), ("response_format", "json"), ("languages[]", "fr"),
+            ("keywords[]", "Verenu"), ("keywords[]", "AC-42"), ("keywords[]", "twolines"),
+        ]));
+    }
+
+    #[tokio::test]
+    async fn gpt_transcribe_detects_the_language_when_none_is_chosen() {
+        for language in ["auto", ""] {
+            let fields = sent_fields("openai", "gpt-transcribe", language).await;
+            assert!(fields.iter().all(|(name, _)| !name.starts_with("language")), "{fields:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn other_multipart_requests_keep_their_fields() {
+        for (provider, model) in [
+            ("groq", "whisper-large-v3-turbo"),
+            ("custom", "whisper-1"),
+            ("custom", "gpt-transcribe"),
+        ] {
+            assert_eq!(sent_fields(provider, model, "en").await, owned(&[
+                ("model", model), ("response_format", "json"), ("language", "en"), ("prompt", ""),
+            ]), "{provider}/{model}");
+        }
+    }
 
     #[test]
     fn assemblyai_submit_request_includes_model_and_prompt() {
@@ -834,6 +923,7 @@ mod tests {
             "en",
         );
         let body = serde_json::to_value(body).unwrap();
+        assert_eq!(body.as_object().unwrap().len(), 3);
         assert_eq!(body["model"], "openai/whisper-large-v3");
         assert_eq!(body["language"], "en");
         assert_eq!(body["input_audio"]["format"], "wav");
@@ -848,13 +938,6 @@ mod tests {
             "en",
         );
         assert!(form.is_ok());
-    }
-
-    #[test]
-    fn whisper_form_fields_include_prompt() {
-        let fields = build_whisper_form_fields("gpt-4o-transcribe", "en", "prompt text");
-        assert_eq!(fields.prompt, "prompt text");
-        assert_eq!(fields.response_format, "json");
     }
 
     #[test]

@@ -49,7 +49,7 @@ describe('dictation configuration readiness', () => {
   it('resolves backend provider defaults when both model settings are invalid', () => {
     const backendDefaults = [
       ['transcription', 'groq', 'groq/whisper-large-v3-turbo'],
-      ['transcription', 'openai', 'openai/gpt-4o-transcribe'],
+      ['transcription', 'openai', 'openai/gpt-transcribe'],
       ['transcription', 'google', 'google/gemini-3.5-transcribe'],
       ['transcription', 'assemblyai', 'assemblyai/universal-3-5-pro'],
       ['transcription', 'openrouter', 'openrouter/openai/whisper-large-v3'],
@@ -69,14 +69,14 @@ describe('dictation configuration readiness', () => {
   });
 
   it('uses a valid new model first, then a valid legacy model without prefixing malformed IDs', () => {
-    expect(readinessModel('transcription', ' OpenAI/gpt-4o-transcribe ', 'groq/whisper-large-v3-turbo', 'groq'))
-      .toBe('openai/gpt-4o-transcribe');
+    expect(readinessModel('transcription', ' OpenAI/gpt-transcribe ', 'groq/whisper-large-v3-turbo', 'groq'))
+      .toBe('openai/gpt-transcribe');
     expect(readinessModel('transcription', 'not-a-model-id', 'Groq/whisper-large-v3-turbo', 'openai'))
       .toBe('groq/whisper-large-v3-turbo');
     expect(readinessModel('transcription', 'not-a-model-id', 'whisper-large-v3-turbo', 'openai'))
-      .toBe('openai/gpt-4o-transcribe');
+      .toBe('openai/gpt-transcribe');
     expect(readinessModel('transcription', 'not-a-model-id', '  ', 'openai'))
-      .toBe('openai/gpt-4o-transcribe');
+      .toBe('openai/gpt-transcribe');
     expect(readinessModel('cleanup', 'not-a-model-id', null, 'openai'))
       .toBe('groq/qwen/qwen3.8-27b');
 

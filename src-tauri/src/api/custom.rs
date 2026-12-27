@@ -393,7 +393,7 @@ pub fn parse_stored(value: Option<&Value>) -> Vec<CustomProvider> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn sample() -> CustomProvider {
@@ -672,7 +672,7 @@ mod tests {
         assert!(normalize_list(&serde_json::json!([value])).is_err());
     }
 
-    fn server(status: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
+    pub(in crate::api) fn server(status: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
         crate::legal_consent::enable_test_consent();
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -839,7 +839,8 @@ mod tests {
                     "synthetic-saved-key",
                     "en",
                     "speech/model",
-                    0
+                    0,
+                    &Default::default(),
                 )
                 .await
                 .unwrap(),

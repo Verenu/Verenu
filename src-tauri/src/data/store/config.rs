@@ -49,6 +49,7 @@ pub const APPLE_INTELLIGENCE: &str = "apple-intelligence";
 pub const GROQ_GPT_OSS_20B_MODEL: &str = "openai/gpt-oss-20b";
 pub const GROQ_QWEN_3_6_27B_MODEL: &str = "qwen/qwen3.6-27b";
 pub const GROQ_QWEN_3_8_27B_MODEL: &str = "qwen/qwen3.8-27b";
+pub const GPT_TRANSCRIBE_MODEL: &str = "gpt-transcribe";
 pub const DEPRECATED_GROQ_LLAMA_8B_MODEL: &str = "llama-3.1-8b-instant";
 pub const DEPRECATED_GROQ_LLAMA_70B_MODEL: &str = "llama-3.3-70b-versatile";
 pub const PROVIDERS: [&str; 8] = [
@@ -65,7 +66,7 @@ pub const PROVIDERS: [&str; 8] = [
 pub fn default_transcription_model_for(provider: &str) -> &'static str {
     match provider {
         LOCAL => "parakeet-v3",
-        OPENAI => "gpt-4o-transcribe",
+        OPENAI => GPT_TRANSCRIBE_MODEL,
         GOOGLE => "gemini-3.5-transcribe",
         ASSEMBLYAI => "universal-3-5-pro",
         OPENROUTER => "openai/whisper-large-v3",
@@ -109,6 +110,33 @@ pub fn migrate_deprecated_cleanup_model_id(id: &str) -> String {
         _ => return migrated,
     };
     format!("{provider}/{replacement}")
+}
+
+/// `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, and `whisper-1`, with or
+/// without a `-YYYY-MM-DD` date. OpenAI shuts them off on February 26, 2027.
+fn is_retired_openai_transcription_model(model: &str) -> bool {
+    ["gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"]
+        .iter()
+        .filter_map(|retired| model.strip_prefix(retired))
+        .any(|rest| {
+            rest.is_empty()
+                || (rest.len() == 11
+                    && rest.bytes().enumerate().all(|(index, byte)| match index {
+                        0 | 5 | 8 => byte == b'-',
+                        _ => byte.is_ascii_digit(),
+                    }))
+        })
+}
+
+pub fn migrate_deprecated_transcription_model_id(id: &str) -> String {
+    match parse_model_id(id) {
+        Some((provider, model))
+            if provider == OPENAI && is_retired_openai_transcription_model(&model) =>
+        {
+            format!("{OPENAI}/{GPT_TRANSCRIBE_MODEL}")
+        }
+        _ => migrate_deprecated_model_id(id),
+    }
 }
 
 pub fn migrate_deprecated_model_id(id: &str) -> String {
@@ -402,12 +430,12 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
                 .unwrap_or_else(|| format!("{provider}/{}", default_fn(provider)))
         };
 
-    let transcription_default_model = resolve_default(
+    let transcription_default_model = migrate_deprecated_transcription_model_id(&resolve_default(
         &transcription_default_from_new,
         &legacy_transcription_model,
         &transcription_provider,
         default_transcription_model_for,
-    );
+    ));
 
     let cleanup_default_model = migrate_deprecated_cleanup_model_id(&resolve_default(
         &cleanup_default_from_new,
@@ -416,14 +444,23 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
         default_cleanup_model_for,
     ));
 
-    let transcription_fallback_models = parse_string_array(TRANSCRIPTION_FALLBACK_MODELS)
-        .into_iter()
-        .map(|id| migrate_deprecated_model_id(&id))
-        .collect();
-    let dual_transcription_enabled = store
-        .get(DUAL_TRANSCRIPTION_ENABLED)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let saved_transcription_fallbacks = parse_string_array(TRANSCRIPTION_FALLBACK_MODELS);
+    let mut transcription_fallback_models = Vec::<String>::new();
+    for id in &saved_transcription_fallbacks {
+        let id = migrate_deprecated_transcription_model_id(id);
+        if id != transcription_default_model && !transcription_fallback_models.contains(&id) {
+            transcription_fallback_models.push(id);
+        }
+    }
+    // Comparing needs two different models. When both picks became the same one,
+    // it is off, so dictation does not report a missing second model every time.
+    let only_duplicates =
+        !saved_transcription_fallbacks.is_empty() && transcription_fallback_models.is_empty();
+    let dual_transcription_enabled = !only_duplicates
+        && store
+            .get(DUAL_TRANSCRIPTION_ENABLED)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
     let cleanup_fallback_models = parse_string_array(CLEANUP_FALLBACK_MODELS)
         .into_iter()
         .map(|id| migrate_deprecated_cleanup_model_id(&id))
