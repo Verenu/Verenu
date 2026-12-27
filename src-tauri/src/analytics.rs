@@ -3052,7 +3052,9 @@ mod tests {
     #[test]
     fn custom_providers_never_reveal_their_name() {
         assert_eq!(model_label(&crate::api::custom::new_custom_id(), "private-model"), ("custom", "custom_model"));
-        assert_eq!(model_label("openai", "gpt-4o-transcribe"), ("openai", "openai_transcribe"));
+        for model in ["gpt-transcribe", "gpt-4o-transcribe"] {
+            assert_eq!(model_label("openai", model), ("openai", "openai_transcribe"));
+        }
         assert_eq!(model_label("openrouter", "some-new-model"), ("openrouter", "other"));
     }
 

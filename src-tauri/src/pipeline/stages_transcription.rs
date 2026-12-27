@@ -331,7 +331,7 @@ pub(super) async fn transcribe_any(
     let timeout = std::time::Duration::from_secs((20 + audio.duration_ms / 500).min(120));
     let result = tokio::time::timeout(
         timeout,
-        transcription::transcribe(audio.wav_bytes()?, target, key, language, model, gen),
+        transcription::transcribe(audio.wav_bytes()?, target, key, language, model, gen, vocabulary),
     )
     .await
     .unwrap_or_else(|_| Err(anyhow::anyhow!("cloud transcription timeout")));

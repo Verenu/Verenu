@@ -6,6 +6,9 @@ import {
   migrateCleanupModelId,
   migrateDeprecatedGroqCleanupModel,
   migrateDeprecatedGoogleModel,
+  migrateSpeechModelId,
+  migrateSpeechPicks,
+  mergeProviderModelMap,
   modelDisplayLabel,
   providerSections,
   recommendedModels,
@@ -73,6 +76,42 @@ describe('catalogFor', () => {
     ['xai/grok-4-fast-non-reasoning', 'xai/grok-4.3'],
   ])('normalizes saved cleanup ID %s to %s', (saved, expected) => {
     expect(migrateCleanupModelId(saved)).toBe(expected);
+  });
+
+  it('offers only gpt-transcribe for OpenAI speech', () => {
+    expect(catalogFor('transcription', 'openai').map((entry) => entry.id)).toEqual(['gpt-transcribe']);
+  });
+
+  it.each([
+    ['openai/gpt-4o-transcribe', 'openai/gpt-transcribe'],
+    ['openai/gpt-4o-mini-transcribe', 'openai/gpt-transcribe'],
+    ['openai/gpt-4o-mini-transcribe-2025-03-20', 'openai/gpt-transcribe'],
+    ['openai/gpt-4o-mini-transcribe-2025-12-15', 'openai/gpt-transcribe'],
+    ['openai/whisper-1', 'openai/gpt-transcribe'],
+    ['openai/gpt-4o-transcribe-diarize', 'openai/gpt-4o-transcribe-diarize'],
+    ['groq/whisper-large-v3', 'groq/whisper-large-v3'],
+    ['openrouter/openai/whisper-1', 'openrouter/openai/whisper-1'],
+    ['custom:4c28f3de-9e72-46e8-9f80-2680b9028d1b/whisper-1', 'custom:4c28f3de-9e72-46e8-9f80-2680b9028d1b/whisper-1'],
+  ])('normalizes saved speech ID %s to %s', (saved, expected) => {
+    expect(migrateSpeechModelId(saved)).toBe(expected);
+  });
+
+  it('drops duplicate speech picks and compares only when a second model is left', () => {
+    const main = 'openai/gpt-transcribe';
+    expect(migrateSpeechPicks('openai/gpt-4o-transcribe', ['openai/gpt-4o-mini-transcribe', 'openai/whisper-1'], true))
+      .toEqual({ main, fallbacks: [], dual: false });
+    expect(migrateSpeechPicks('openai/gpt-4o-transcribe', ['openai/whisper-1', 'local/parakeet-v3'], true))
+      .toEqual({ main, fallbacks: ['local/parakeet-v3'], dual: true });
+    expect(migrateSpeechPicks('groq/whisper-large-v3', ['openai/whisper-1', 'openai/gpt-4o-transcribe'], true))
+      .toEqual({ main: 'groq/whisper-large-v3', fallbacks: [main], dual: true });
+    expect(migrateSpeechPicks('groq/whisper-large-v3', [], true).dual).toBe(true);
+  });
+
+  it('updates saved OpenAI model lists and leaves other providers alone', () => {
+    const custom = 'custom:4c28f3de-9e72-46e8-9f80-2680b9028d1b';
+    const map = mergeProviderModelMap({ openai: ['gpt-4o-mini-transcribe', 'whisper-1'], [custom]: ['whisper-1'] });
+    expect(map.openai).toEqual(['gpt-transcribe']);
+    expect(map[custom as keyof typeof map]).toEqual(['whisper-1']);
   });
 
   it('migrates unsupported Google cleanup models to Flash-Lite', () => {

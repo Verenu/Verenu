@@ -1,6 +1,6 @@
 import {
   ALL_PROVIDER_IDS,
-  migrateDeprecatedGoogleModel,
+  migrateSpeechModelId,
   migrateCleanupModelId,
   migrateDeprecatedGroqCleanupModel,
   modelId,
@@ -50,7 +50,7 @@ const DEFAULT_MODELS: Record<string, Partial<Record<ReadinessIssue['task'], stri
   local: { transcription: 'local/parakeet-v3', cleanup: 'local/gemma-4-e2b' },
   'apple-intelligence': { cleanup: 'apple-intelligence/system' },
   groq: { transcription: 'groq/whisper-large-v3-turbo', cleanup: 'groq/qwen/qwen3.8-27b' },
-  openai: { transcription: 'openai/gpt-4o-transcribe', cleanup: 'openai/gpt-6-luna' },
+  openai: { transcription: 'openai/gpt-transcribe', cleanup: 'openai/gpt-6-luna' },
   google: { transcription: 'google/gemini-3.5-transcribe', cleanup: 'google/gemini-3.5-flash-lite' },
   assemblyai: { transcription: 'assemblyai/universal-3-5-pro', cleanup: 'assemblyai/qwen/qwen3.8-27b' },
   openrouter: { transcription: 'openrouter/openai/whisper-large-v3', cleanup: 'openrouter/openai/gpt-6-luna' },
@@ -266,9 +266,8 @@ function migrateCandidate(task: ReadinessIssue['task'], value: string): string {
   const model = normalized.slice(slash + 1).trim();
   if (!model || (!ALL_PROVIDER_IDS.some(id => id === provider) && !isCustomProviderId(provider))) return normalized;
   if (task === 'cleanup') return migrateCleanupModelId(`${provider}/${model}`);
-  if (provider === 'google') return `${provider}/${migrateDeprecatedGoogleModel(model)}`;
   if (provider === 'groq') return `${provider}/${migrateDeprecatedGroqCleanupModel(model)}`;
-  return `${provider}/${model}`;
+  return migrateSpeechModelId(`${provider}/${model}`);
 }
 
 export function dictationReadiness(input: ReadinessInput): ReadinessIssue[] {

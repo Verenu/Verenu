@@ -282,7 +282,8 @@ function hasCloudKey(status: KeyStatus): boolean {
 }
 
 function transcriptionModelFor(provider: UiProviderId, tier: 'standard' | 'premium'): string {
-  return modelId(provider, recommendedModels.transcription[provider]![tier]);
+  const entry = recommendedModels.transcription[provider]!;
+  return modelId(provider, entry[tier] ?? entry.standard ?? entry.premium);
 }
 
 function cleanupModelFor(provider: UiProviderId | undefined, tier: 'standard' | 'premium'): string | null {
@@ -390,7 +391,7 @@ function buildCloudPresets(status: KeyStatus, options: PresetOptions): Preset[] 
     return [{
       id: `cloud-${key}`, kind: 'preset',
       name: key === 'fastest' ? 'Fastest' : key === 'balanced' ? 'Balanced' : 'Quality',
-      tagline: key === 'accurate' ? 'Always compares two speech models to reduce hallucinated additions.' : key === 'fastest' ? 'Lighter models for short response times.' : 'Stronger speech recognition with lightweight cleanup.',
+      tagline: key === 'accurate' ? (transcriptionFallbacks.length ? 'Always compares two speech models to reduce hallucinated additions.' : 'The strongest models for speech and cleanup.') : key === 'fastest' ? 'Lighter models for short response times.' : 'Stronger speech recognition with lightweight cleanup.',
       position: key === 'fastest' ? 0.88 : key === 'balanced' ? 0.5 : 0.12,
       offline: false,
       target: cloudTarget({
@@ -398,7 +399,7 @@ function buildCloudPresets(status: KeyStatus, options: PresetOptions): Preset[] 
         transcriptionFallbacks,
         cleanupDefaultModel: cleanup[0] ?? localCleanup[0] ?? null,
         cleanupFallbacks: [...cleanup.slice(1), ...localCleanup].filter(id => id !== (cleanup[0] ?? localCleanup[0])),
-        dualTranscription: key === 'accurate',
+        dualTranscription: key === 'accurate' && transcriptionFallbacks.length > 0,
       }),
     }];
   });
@@ -472,12 +473,19 @@ function sameFallbacks(a: string[], b: string[]): boolean {
   return a.every((value, index) => value === b[index]);
 }
 
+/** Leaves out a preset that, once chosen, would show up as an earlier one, such as when a service has one speech model. */
+export function distinctPresets(presets: Preset[]): Preset[] {
+  return presets.filter(({ id, target }) => target
+    && matchActivePreset(presets, { ...target, cleanupDefaultModel: target.cleanupDefaultModel ?? '' }) === id);
+}
+
 export function matchActivePreset(presets: Preset[], current: ActiveConfig): string | null {
+  const compares = (config: Pick<ActiveConfig, 'dualTranscription' | 'transcriptionFallbacks'>) => config.dualTranscription && config.transcriptionFallbacks.length > 0;
   for (const preset of presets) {
     const target = preset.target;
     if (!target) continue;
     if (target.transcriptionDefaultModel !== current.transcriptionDefaultModel) continue;
-    if (target.dualTranscription !== current.dualTranscription) continue;
+    if (compares(target) !== compares(current)) continue;
     if (target.cleanupEnabled !== current.cleanupEnabled) continue;
     if (target.cleanupEnabled && target.cleanupDefaultModel !== current.cleanupDefaultModel) continue;
     const relevant = (ids: string[]) => preset.offline ? ids : ids.filter(id => !id.startsWith('local/'));

@@ -50,8 +50,8 @@ describe('settings search', () => {
   });
 
   it('finds a specific model and routes it to the relevant model task', () => {
-    expect(searchSettings('gpt 4o mini transcribe', visibleSections)[0]).toMatchObject({
-      label: 'GPT-4o mini Transcribe',
+    expect(searchSettings('gpt transcribe', visibleSections)[0]).toMatchObject({
+      label: 'GPT Transcribe',
       section: 'models',
       target: 'models-transcription',
     });

@@ -12,7 +12,7 @@
   import { expandFromOrigin, modalBackdrop, MOTION_MS, motionMs } from '../../motion';
   import { isAndroid } from '../../platform';
   import type { ProviderId } from '../../settings';
-  import { modelId, providerDisplayLabel, splitModelId, taskLabel, type TaskType } from './models';
+  import { migrateSpeechModelId, modelId, providerDisplayLabel, splitModelId, taskLabel, type TaskType } from './models';
   import {
     curatedRows,
     localModelOffered,
@@ -267,7 +267,8 @@
     }
 
     customError = '';
-    const selected = modelId(customProvider, value);
+    const typed = modelId(customProvider, value);
+    const selected = context.task === 'transcription' ? migrateSpeechModelId(typed) : typed;
     if (mode === 'fallback') {
       onAddFallback(selected);
     } else {

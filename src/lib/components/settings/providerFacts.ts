@@ -44,9 +44,9 @@ export const PROVIDER_FACTS: Record<BuiltinProviderId, ProviderFacts> = {
     steps: ['Sign in or make an account', 'Open "API Keys"', 'Copy your key'],
   },
   openai: {
-    cost: 'About $0.18 to $0.36 an hour',
+    cost: 'About $0.27 an hour',
     billing: 'paid',
-    costDetail: 'About $0.18 to $0.36 per hour of speech, billed by OpenAI. A ChatGPT subscription does not cover it.',
+    costDetail: 'About $0.27 per hour of speech, billed by OpenAI. A ChatGPT subscription does not cover it.',
     privacy: 'Your recordings and text go to OpenAI.',
     site: 'platform.openai.com',
     steps: ['Sign in and add a payment method', 'Choose "Create new secret key" and give it any name', SHOWN_ONCE],
