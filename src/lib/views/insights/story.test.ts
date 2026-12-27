@@ -62,7 +62,9 @@ describe('main chart buckets', () => {
 
   it('draws nothing for an empty bar', () => {
     expect(barPath(0, 0, 10, 0)).toBe('');
-    expect(barPath(0, 90, 10, 10)).toMatch(/^M0 100V94Q/);
+    expect(barPath(0, 90, 10, 10)).toBe('M0 96V94Q0 90 4 90H6Q10 90 10 94V96Q10 100 6 100H4Q0 100 0 96Z');
+    // A bar lower than its corners stays inside its own height.
+    expect(barPath(0, 98, 10, 2)).toBe('M0 99V99Q0 98 1 98H9Q10 98 10 99V99Q10 100 9 100H1Q0 100 0 99Z');
   });
 });
 
