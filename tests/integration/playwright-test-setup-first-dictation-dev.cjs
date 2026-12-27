@@ -179,6 +179,19 @@ const STARTER = 'moonshine-small';
       await expect(page.getByTestId('setup-success')).toBeVisible();
       return page;
     },
+    async 'a breath or a filler word does not leave the test waiting'() {
+      const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.try, 'groq') } });
+      await askToTalk(page);
+      await holdShortcut(page);
+      await expect(heading(page, 'Writing it down.')).toBeVisible();
+      await emit(page, 'verenu:setup-try-ended', null);
+      await expect(heading(page, "I didn't catch any words.")).toBeVisible();
+      await holdShortcut(page);
+      await emit(page, 'verenu:transcribed', 'Second time lucky.');
+      await emit(page, 'verenu:setup-try-ended', null);
+      await expect(page.getByTestId('setup-success')).toBeVisible();
+      return page;
+    },
     async 'the drawn keys work without a keyboard shortcut'() {
       const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.try, 'groq') } });
       await askToTalk(page);
