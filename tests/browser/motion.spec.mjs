@@ -56,9 +56,13 @@ test('Insights details come in from the right and the overview from the left, on
         return animate.call(this, keyframes, ...rest);
       };
     });
+    // Svelte starts each entrance with an extra animation for its delay, so one entrance is recorded more than once.
     const entries = async () => {
-      await expect.poll(() => page.evaluate(() => window.__entries.length)).toBeGreaterThanOrEqual(2);
-      return page.evaluate(() => window.__entries.splice(0).sort((a, b) => a.part.localeCompare(b.part)));
+      await expect.poll(() => page.evaluate(() => new Set(window.__entries.map(entry => entry.part)).size)).toBe(2);
+      await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.insights .screen, .insights h1')]
+        .flatMap(element => element.getAnimations()).filter(animation => animation.playState === 'running').length)).toBe(0);
+      const seen = await page.evaluate(() => window.__entries.splice(0).map(entry => JSON.stringify(entry)));
+      return [...new Set(seen)].map(entry => JSON.parse(entry)).sort((a, b) => a.part.localeCompare(b.part));
     };
     await habits.click();
     expect(await entries()).toEqual([{ part: 'DIV', from: 1, screens: 1 }, { part: 'H1', from: 1, screens: 1 }]);
