@@ -473,9 +473,13 @@ function sameFallbacks(a: string[], b: string[]): boolean {
   return a.every((value, index) => value === b[index]);
 }
 
-/** Presets can hold the same models, such as when a service has one speech model. `mode` then tells them apart. */
-export function matchActivePreset(presets: Preset[], current: ActiveConfig, mode?: string): string | null {
-  const matches: string[] = [];
+/** Leaves out a preset that would set up exactly what an earlier one does, such as when a service has one speech model. */
+export function distinctPresets(presets: Preset[]): Preset[] {
+  const targets = presets.map(preset => JSON.stringify(preset.target));
+  return presets.filter((_, index) => targets.indexOf(targets[index]) === index);
+}
+
+export function matchActivePreset(presets: Preset[], current: ActiveConfig): string | null {
   const compares = (config: Pick<ActiveConfig, 'dualTranscription' | 'transcriptionFallbacks'>) => config.dualTranscription && config.transcriptionFallbacks.length > 0;
   for (const preset of presets) {
     const target = preset.target;
@@ -487,7 +491,7 @@ export function matchActivePreset(presets: Preset[], current: ActiveConfig, mode
     const relevant = (ids: string[]) => preset.offline ? ids : ids.filter(id => !id.startsWith('local/'));
     if (!sameFallbacks(relevant(target.transcriptionFallbacks), relevant(current.transcriptionFallbacks))) continue;
     if (target.cleanupEnabled && !sameFallbacks(relevant(target.cleanupFallbacks), relevant(current.cleanupFallbacks))) continue;
-    matches.push(preset.id);
+    return preset.id;
   }
-  return matches.find(id => id === `cloud-${mode === 'quality' ? 'accurate' : mode}`) ?? matches[0] ?? null;
+  return null;
 }

@@ -142,7 +142,7 @@ You choose the providers. Verenu does not lock you into one stack.
 
 In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI. The OpenAI transcription default is `gpt-4o-transcribe`.
 
-Setup offers Groq (recommended), Google Gemini, OpenAI, and On this device. Add AssemblyAI, OpenRouter, xAI, or a [custom endpoint](docs/CUSTOM_PROVIDERS.md) later in **Settings → Models & providers**. That page shows what runs your dictation, what it costs, and what is wrong when something is. Each service offers Fastest, Balanced, and Quality, and **More options** lets you pick exact models and backups. [Model lists refresh](docs/MODEL_DISCOVERY.md) from most providers, and you can enter other model IDs yourself. See [API keys](docs/API_KEYS.md).
+Setup offers Groq (recommended), Google Gemini, OpenAI, and On this device. Add AssemblyAI, OpenRouter, xAI, or a [custom endpoint](docs/CUSTOM_PROVIDERS.md) later in **Settings → Models & providers**. That page shows what runs your dictation, what it costs, and what is wrong when something is. Each service offers Fastest, Balanced, and Quality, or fewer when its models are the same, and **More options** lets you pick exact models and backups. [Model lists refresh](docs/MODEL_DISCOVERY.md) from most providers, and you can enter other model IDs yourself. See [API keys](docs/API_KEYS.md).
 
 If you care about privacy, speed, retention, or cost, judge the provider on its own policy. Once data leaves Verenu and hits a provider API, that provider's rules apply. Local transcription with cloud cleanup is still not fully local because the transcript text leaves the device.
 

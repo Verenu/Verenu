@@ -72,6 +72,7 @@
   import {
     buildPresets,
     getHardware,
+    distinctPresets,
     matchActivePreset,
     type ActiveConfig,
     type Hardware,
@@ -847,7 +848,7 @@
 
   const LEVELS = ['fastest', 'balanced', 'accurate'] as const;
   type Level = (typeof LEVELS)[number];
-  const levelOptions: { value: Level | 'custom'; label: string }[] = [
+  const levelOptions: { value: Level; label: string }[] = [
     { value: 'fastest', label: 'Fastest' }, { value: 'balanced', label: 'Balanced' }, { value: 'accurate', label: 'Quality' },
   ];
   const LEVEL_NOTE: Record<Level, string> = {
@@ -897,9 +898,15 @@
   /** Automatic modes put the cloud before this device, so turning one on must not send speech away that stays here now. */
   const offerFastest = $derived(automatic || (modelSelectionMode === 'manual' && canPickFastest && (isCloudModel(firstSpeech) || !speechChain.some(isCloudModel))));
 
+  /** Only levels that differ, so a choice never shows up as another one with the same models. */
+  function levelsFor(provider: ProviderId) {
+    const offered = distinctPresets(cloudPresets(provider)).map(preset => preset.id);
+    return levelOptions.filter(option => offered.includes(`cloud-${option.value}`));
+  }
+
   function levelOf(provider: ProviderId): Level | null {
-    const match = matchActivePreset(cloudPresets(provider), activeConfig, modelSelectionMode) ?? matchActivePreset(cloudPresets(), activeConfig, modelSelectionMode);
-    return LEVELS.find(level => match === `cloud-${level}`) ?? null;
+    const match = matchActivePreset(cloudPresets(provider), activeConfig) ?? matchActivePreset(cloudPresets(), activeConfig);
+    return levelsFor(provider).find(option => match === `cloud-${option.value}`)?.value ?? null;
   }
 
   let undo = $state<{ label: string; selection: ModelChoice } | null>(null);
@@ -1179,10 +1186,11 @@
           onconnect={() => connectService(service, takesOver)}
         />
       {:else}
-        {#if use.transcription === 'main' && cloudPresets(service.id).length > 1}
+        {#if use.transcription === 'main' && levelsFor(service.id).length > 1}
+          {@const levels = levelsFor(service.id)}
           {@const current = levelOf(service.id)}
           <div class="level" data-setting-target="models-active">
-            <Segmented value={current ?? 'custom'} options={current ? levelOptions : [...levelOptions, { value: 'custom', label: 'Custom' }]} label="Speed or quality" onchange={(next) => { if (next !== 'custom') chooseLevel(service, next); }} />
+            <Segmented value={current ?? 'custom'} options={current ? levels : [...levels, { value: 'custom', label: 'Custom' }]} label="Speed or quality" onchange={(next) => { if (next !== 'custom') chooseLevel(service, next); }} />
             {#if current}<p class="body-text level-note">{current === 'accurate' && !(dualTranscriptionEnabled && speechChain.length > 1) ? ONE_MODEL_QUALITY_NOTE : LEVEL_NOTE[current]}</p>{/if}
           </div>
         {/if}

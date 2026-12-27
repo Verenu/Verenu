@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '../../tauri';
-import { buildPresets, eligibleSystemSpeechId, getHardware, installedLocalFallbacks, matchActivePreset, supportsLocalLanguage, type Hardware, type ModelPerformance } from './modelPresets';
+import { buildPresets, distinctPresets, eligibleSystemSpeechId, getHardware, installedLocalFallbacks, matchActivePreset, supportsLocalLanguage, type Hardware, type ModelPerformance } from './modelPresets';
 import type { ModelCatalogCache } from '../../modelCatalogStore.svelte';
 
 vi.mock('../../platform', () => ({ isAndroid: true }));
@@ -124,6 +124,12 @@ describe('automatic selection and prepared recovery', () => {
     expect(localQuality.dualTranscription).toBe(true);
     expect(localQuality.transcriptionFallbacks).toEqual(['local/parakeet-v3']);
   });
+  it('offers each level once when the services have one speech model each', () => {
+    const ids = (keys: object) => distinctPresets(buildPresets({ ...noKeys, ...keys }, desktop, false)).map(p => p.id);
+    expect(ids({ openai: true })).toEqual(['cloud-fastest', 'cloud-accurate']);
+    expect(ids({ openai: true, xai: true })).toEqual(['cloud-fastest', 'cloud-accurate']);
+    expect(ids({ openai: true, groq: true })).toEqual(['cloud-fastest', 'cloud-balanced', 'cloud-accurate']);
+  });
   it('compares speech only when the Quality setup has a second model', () => {
     const quality = (options = {}) => {
       const presets = buildPresets({ ...noKeys, openai: true }, desktop, true, options);
@@ -135,10 +141,6 @@ describe('automatic selection and prepared recovery', () => {
     expect(preset.tagline).not.toMatch(/compares/);
     // Saved by an older version, when one model still counted as a comparison.
     expect(matchActivePreset(presets, { ...target, cleanupDefaultModel: target.cleanupDefaultModel!, dualTranscription: true })).toBe('cloud-accurate');
-    // Fastest and Balanced hold the same models here, so the saved mode decides.
-    const balanced = presets.find(p => p.id === 'cloud-balanced')!.target!;
-    expect(matchActivePreset(presets, { ...balanced, cleanupDefaultModel: balanced.cleanupDefaultModel! }, 'balanced')).toBe('cloud-balanced');
-    expect(matchActivePreset(presets, { ...balanced, cleanupDefaultModel: balanced.cleanupDefaultModel! }, 'fastest')).toBe('cloud-fastest');
     expect(quality({ installedLocal }).preset.target!.dualTranscription).toBe(true);
   });
   it('keeps local-only speech, cleanup, and comparison entirely on-device', () => {
