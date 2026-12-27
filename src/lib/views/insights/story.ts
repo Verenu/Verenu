@@ -93,11 +93,12 @@ export function labelIndexes(count: number, width: number, minGap = 68): number[
   return indexes;
 }
 
-/** Bar with a rounded data end and a square baseline. */
+/** Bar with both ends rounded, like every other bar in Insights. */
 export function barPath(x: number, y: number, width: number, height: number, radius = 4): string {
   if (!(height > 0) || !(width > 0)) return '';
-  const r = Math.min(radius, width / 2, height);
-  return `M${x} ${y + height}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + width - r}Q${x + width} ${y} ${x + width} ${y + r}V${y + height}Z`;
+  const r = Math.min(radius, width / 2, height / 2);
+  const [right, bottom] = [x + width, y + height];
+  return `M${x} ${bottom - r}V${y + r}Q${x} ${y} ${x + r} ${y}H${right - r}Q${right} ${y} ${right} ${y + r}V${bottom - r}Q${right} ${bottom} ${right - r} ${bottom}H${x + r}Q${x} ${bottom} ${x} ${bottom - r}Z`;
 }
 
 /** The share of what was said that is in the finished text. Nobody would have typed the rest. */
