@@ -170,6 +170,11 @@ test('retired OpenAI speech models are saved as gpt-transcribe', async ({ page, 
     await expect.poll(saved).toEqual(['openai/gpt-transcribe', [], false]);
     await load('groq/whisper-large-v3', ['openai/whisper-1']);
     await expect.poll(saved).toEqual(['groq/whisper-large-v3', ['openai/gpt-transcribe'], true]);
+    // Older settings name the provider and model separately.
+    await session.invoke('save_setting', { key: 'transcription_provider', value: 'openai' });
+    await session.invoke('save_setting', { key: 'transcription_model', value: 'whisper-1' });
+    await load(null, []);
+    await expect.poll(async () => (await saved())[0]).toBe('openai/gpt-transcribe');
   } finally { await restore(page, session, before); }
 });
 

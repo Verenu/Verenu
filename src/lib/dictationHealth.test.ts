@@ -55,7 +55,7 @@ describe('dictation problems', () => {
     expect(dictationProblems(groq, { outages })[0].fix).toMatchObject({ kind: 'choose' });
     const [covered] = dictationProblems({ ...groq, keys: { groq: true, openai: true }, transcriptionFallbacks: ['openai/gpt-4o-transcribe'] }, { outages });
     expect(covered.fix).toBeNull();
-    expect(covered.detail).toBe('You do not have to do anything. If Groq fails, OpenAI takes over. It costs about $0.18 to $0.36 an hour. Verenu goes back to Groq by itself.');
+    expect(covered.detail).toBe('You do not have to do anything. If Groq fails, OpenAI takes over. It costs about $0.27 an hour. Verenu goes back to Groq by itself.');
     expect(dictationProblems(groq, { outages: [{ providerId: 'xai', providerName: 'xAI' }] })).toEqual([]);
   });
 

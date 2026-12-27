@@ -4,7 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
-- OpenAI transcription now uses `gpt-transcribe`. OpenAI shuts off `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, and `whisper-1` on February 26, 2027, so saved choices of those models move over on their own. **Compare two speech models** turns off if both of your models become the same one. Your vocabulary words are now sent to OpenAI with the audio so it can recognize them. Other providers and custom endpoints are unchanged.
+- OpenAI transcription now uses `gpt-transcribe`. OpenAI shuts off `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, and `whisper-1` on February 26, 2027, so saved choices of those models move over on their own. **Compare two speech models** turns off if that leaves you with only one speech model. Your vocabulary words are now sent to OpenAI with the audio so it can recognize them. Other providers and custom endpoints are unchanged.
 - Fixed Insights leaving today's vocabulary and snippet matches out of **Vocabulary used most** when the local date and the UTC date differ. West of UTC, matches made in the evening showed up only after midnight.
 - Redesigned the whole app around one look: warmer colors, Inter, a clear type scale, and the same headers, cards, rows, buttons, dialogs, and icons on every page. The light, dark, accent, custom, and Omarchy themes all follow it.
 - Pages now switch at once. Before, the old page stayed on screen and animated beside the new one, which froze Linux for about a tenth of a second around Insights.

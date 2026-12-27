@@ -391,7 +391,7 @@ function buildCloudPresets(status: KeyStatus, options: PresetOptions): Preset[] 
     return [{
       id: `cloud-${key}`, kind: 'preset',
       name: key === 'fastest' ? 'Fastest' : key === 'balanced' ? 'Balanced' : 'Quality',
-      tagline: key === 'accurate' ? (transcriptionFallbacks.length ? 'Always compares two speech models to reduce hallucinated additions.' : 'Stronger speech recognition and cleanup.') : key === 'fastest' ? 'Lighter models for short response times.' : 'Stronger speech recognition with lightweight cleanup.',
+      tagline: key === 'accurate' ? (transcriptionFallbacks.length ? 'Always compares two speech models to reduce hallucinated additions.' : 'The strongest models for speech and cleanup.') : key === 'fastest' ? 'Lighter models for short response times.' : 'Stronger speech recognition with lightweight cleanup.',
       position: key === 'fastest' ? 0.88 : key === 'balanced' ? 0.5 : 0.12,
       offline: false,
       target: cloudTarget({
@@ -473,7 +473,9 @@ function sameFallbacks(a: string[], b: string[]): boolean {
   return a.every((value, index) => value === b[index]);
 }
 
-export function matchActivePreset(presets: Preset[], current: ActiveConfig): string | null {
+/** Presets can hold the same models, such as when a service has one speech model. `mode` then tells them apart. */
+export function matchActivePreset(presets: Preset[], current: ActiveConfig, mode?: string): string | null {
+  const matches: string[] = [];
   const compares = (config: Pick<ActiveConfig, 'dualTranscription' | 'transcriptionFallbacks'>) => config.dualTranscription && config.transcriptionFallbacks.length > 0;
   for (const preset of presets) {
     const target = preset.target;
@@ -485,7 +487,7 @@ export function matchActivePreset(presets: Preset[], current: ActiveConfig): str
     const relevant = (ids: string[]) => preset.offline ? ids : ids.filter(id => !id.startsWith('local/'));
     if (!sameFallbacks(relevant(target.transcriptionFallbacks), relevant(current.transcriptionFallbacks))) continue;
     if (target.cleanupEnabled && !sameFallbacks(relevant(target.cleanupFallbacks), relevant(current.cleanupFallbacks))) continue;
-    return preset.id;
+    matches.push(preset.id);
   }
-  return null;
+  return matches.find(id => id === `cloud-${mode === 'quality' ? 'accurate' : mode}`) ?? matches[0] ?? null;
 }

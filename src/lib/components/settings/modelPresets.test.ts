@@ -135,6 +135,10 @@ describe('automatic selection and prepared recovery', () => {
     expect(preset.tagline).not.toMatch(/compares/);
     // Saved by an older version, when one model still counted as a comparison.
     expect(matchActivePreset(presets, { ...target, cleanupDefaultModel: target.cleanupDefaultModel!, dualTranscription: true })).toBe('cloud-accurate');
+    // Fastest and Balanced hold the same models here, so the saved mode decides.
+    const balanced = presets.find(p => p.id === 'cloud-balanced')!.target!;
+    expect(matchActivePreset(presets, { ...balanced, cleanupDefaultModel: balanced.cleanupDefaultModel! }, 'balanced')).toBe('cloud-balanced');
+    expect(matchActivePreset(presets, { ...balanced, cleanupDefaultModel: balanced.cleanupDefaultModel! }, 'fastest')).toBe('cloud-fastest');
     expect(quality({ installedLocal }).preset.target!.dualTranscription).toBe(true);
   });
   it('keeps local-only speech, cleanup, and comparison entirely on-device', () => {

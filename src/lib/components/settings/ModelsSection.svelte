@@ -34,6 +34,7 @@
   import Icon from '../Icon.svelte';
   import InfoTip from '../InfoTip.svelte';
   import Segmented from '../Segmented.svelte';
+  import { readinessModel } from '../../dictationReadiness';
   import { formatIpcError } from '../../errors';
   import { currentProblems, dictationHealth } from '../../dictationHealthStore.svelte';
   import { presetLogoHtml } from '../../customProviderLogos';
@@ -533,22 +534,18 @@
     cleanupModelsByProvider = migratedCleanupModels;
     const cleanupModelMapChanged = JSON.stringify(cleanupModelsByProvider) !== JSON.stringify(rawCleanupModelsByProvider);
 
-    const rawLegacyTranscription = String(all.transcription_model ?? '');
     const rawLegacyCleanup = String(all.cleanup_model ?? '');
-    const legacyTranscription = rawLegacyTranscription
-      ? (rawLegacyTranscription.includes('/') ? rawLegacyTranscription : `groq/${rawLegacyTranscription}`)
-      : 'groq/whisper-large-v3-turbo';
     const legacyCleanup = rawLegacyCleanup
       ? (rawLegacyCleanup.includes('/') ? rawLegacyCleanup : `groq/${rawLegacyCleanup}`)
       : 'groq/qwen/qwen3.8-27b';
 
-    const savedSpeech = all.transcription_default_model ?? legacyTranscription;
+    const savedSpeech = readinessModel('transcription', all.transcription_default_model ?? null, all.transcription_model ?? null, all.transcription_provider ?? null);
     const savedSpeechFallbacks = (all.transcription_fallback_models ?? transcriptionFallbackModels).filter((id) => !!splitModelId(id));
     const speech = migrateSpeechPicks(savedSpeech, savedSpeechFallbacks, all.dual_transcription_enabled === true);
     transcriptionDefaultModel = speech.main;
     transcriptionFallbackModels = speech.fallbacks;
     dualTranscriptionEnabled = speech.dual;
-    const speechPicksChanged = speech.main !== savedSpeech || JSON.stringify(speech.fallbacks) !== JSON.stringify(savedSpeechFallbacks);
+    const speechPicksChanged = speech.main !== all.transcription_default_model || JSON.stringify(speech.fallbacks) !== JSON.stringify(savedSpeechFallbacks);
     cleanupDefaultModel = migrateCleanupModelId(all.cleanup_default_model ?? legacyCleanup);
     if (Array.isArray(all.cleanup_fallback_models)) {
       cleanupFallbackModels = [...new Set(all.cleanup_fallback_models
@@ -856,6 +853,9 @@
     accurate: 'Compares two speech models to catch mistakes. Slower, and uses about twice as much of your plan.',
   };
 
+  /** Quality with a single speech model has nothing to compare. */
+  const ONE_MODEL_QUALITY_NOTE = 'The strongest models for speech and cleanup.';
+
   function cloudPresets(prefer?: ProviderId): Preset[] {
     return buildPresets(apiKeyStatus, hardware, localModelsSupported, { ...presetOptions, preferProvider: prefer })
       .filter(preset => !preset.offline && preset.target && (!prefer || splitModelId(preset.target.transcriptionDefaultModel)?.provider === prefer))
@@ -895,7 +895,7 @@
   const offerFastest = $derived(automatic || (modelSelectionMode === 'manual' && canPickFastest && (isCloudModel(firstSpeech) || !speechChain.some(isCloudModel))));
 
   function levelOf(provider: ProviderId): Level | null {
-    const match = matchActivePreset(cloudPresets(provider), activeConfig) ?? matchActivePreset(cloudPresets(), activeConfig);
+    const match = matchActivePreset(cloudPresets(provider), activeConfig, modelSelectionMode) ?? matchActivePreset(cloudPresets(), activeConfig, modelSelectionMode);
     return LEVELS.find(level => match === `cloud-${level}`) ?? null;
   }
 
@@ -1180,7 +1180,7 @@
           {@const current = levelOf(service.id)}
           <div class="level" data-setting-target="models-active">
             <Segmented value={current ?? 'custom'} options={current ? levelOptions : [...levelOptions, { value: 'custom', label: 'Custom' }]} label="Speed or quality" onchange={(next) => { if (next !== 'custom') chooseLevel(service, next); }} />
-            {#if current}<p class="body-text level-note">{LEVEL_NOTE[current]}</p>{/if}
+            {#if current}<p class="body-text level-note">{current === 'accurate' && !(dualTranscriptionEnabled && speechChain.length > 1) ? ONE_MODEL_QUALITY_NOTE : LEVEL_NOTE[current]}</p>{/if}
           </div>
         {/if}
         <div class="body-actions">

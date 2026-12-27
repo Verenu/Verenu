@@ -731,6 +731,7 @@ fn whisper_form_fields(model: &str, language: &str, prompt: String) -> FormField
 
 /// gpt-transcribe takes a `languages` list instead of `language`. OpenAI rejects
 /// a request that has both, or a keyword with an angle bracket or a line break.
+/// `Vocabulary` already removes line breaks.
 fn gpt_transcribe_form_fields(
     language: &str,
     prompt: String,
@@ -751,7 +752,7 @@ fn gpt_transcribe_form_fields(
         vocabulary
             .terms()
             .iter()
-            .filter(|term| !term.contains(['<', '>', '\r', '\n']))
+            .filter(|term| !term.contains(['<', '>']))
             .map(|term| ("keywords[]", term.clone())),
     );
     fields
