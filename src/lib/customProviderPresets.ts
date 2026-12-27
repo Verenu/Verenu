@@ -29,11 +29,8 @@ export type CustomProviderPreset = {
 
 export const POPULAR_PRESET_IDS = ['ollama', 'lm-studio', 'mistral', 'deepseek', 'together', 'fireworks', 'cerebras', 'anthropic', 'cloudflare'];
 
-export const PRESET_GROUPS: { id: PresetGroup; label: string; hint: string }[] = [
-  { id: 'cloud', label: 'Providers', hint: 'Hosted model APIs' },
-  { id: 'gateway', label: 'Gateways & developer platforms', hint: 'One key, many models' },
-  { id: 'local', label: 'Local & self-hosted', hint: 'Nothing leaves your network' },
-];
+/** Part of an address that someone has to fill in for their own account. */
+export const ACCOUNT_PLACEHOLDER = 'YOUR_ACCOUNT_ID';
 
 const cloud = (p: Omit<CustomProviderPreset, 'group' | 'protocol' | 'requires_key' | 'supports_cleanup' | 'supports_transcription' | 'transcription_models'> & Partial<CustomProviderPreset>): CustomProviderPreset => ({
   group: 'cloud', protocol: 'openai', requires_key: true, supports_cleanup: true,
@@ -49,7 +46,7 @@ const anthropic = (p: Omit<CustomProviderPreset, 'group' | 'protocol' | 'require
 });
 
 export const CUSTOM_PROVIDER_PRESETS: CustomProviderPreset[] = [
-  cloud({ id: 'mistral', name: 'Mistral', color: '#FA520F', base_url: 'https://api.mistral.ai/v1', cleanup_models: ['mistral-small-latest', 'mistral-large-latest'], transcription_models: ['voxtral-mini-latest'], key_hint: 'Paste your Mistral key', note: 'Voxtral transcription and Mistral chat models.', docs: 'https://console.mistral.ai/api-keys' }),
+  cloud({ id: 'mistral', name: 'Mistral', color: '#FA520F', base_url: 'https://api.mistral.ai/v1', cleanup_models: ['mistral-small-latest', 'mistral-large-latest'], transcription_models: ['voxtral-mini-latest'], note: 'Voxtral transcription and Mistral chat models.', docs: 'https://console.mistral.ai/api-keys' }),
   cloud({ id: 'deepseek', name: 'DeepSeek', color: '#4D6BFE', base_url: 'https://api.deepseek.com/v1', cleanup_models: ['deepseek-chat'], alt: { protocol: 'anthropic', base_url: 'https://api.deepseek.com/anthropic', cleanup_models: ['deepseek-chat'] }, key_hint: 'sk-…', note: 'Low-cost cleanup models.', docs: 'https://platform.deepseek.com/api_keys' }),
   cloud({ id: 'together', name: 'Together AI', color: '#0F6FFF', base_url: 'https://api.together.xyz/v1', cleanup_models: ['meta-llama/Llama-3.3-70B-Instruct-Turbo'], transcription_models: ['openai/whisper-large-v3'], note: 'Open models plus hosted Whisper.', docs: 'https://api.together.ai/settings/api-keys' }),
   cloud({ id: 'fireworks', name: 'Fireworks AI', color: '#6720FF', base_url: 'https://api.fireworks.ai/inference/v1', cleanup_models: ['accounts/fireworks/models/llama-v3p3-70b-instruct'], note: 'Fast open-model inference. Transcription uses a separate audio host.', docs: 'https://fireworks.ai/account/api-keys' }),
@@ -66,18 +63,18 @@ export const CUSTOM_PROVIDER_PRESETS: CustomProviderPreset[] = [
   cloud({ id: 'qwen', name: 'Alibaba Qwen', color: '#615CED', base_url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', cleanup_models: ['qwen-flash'], note: 'International DashScope endpoint.', docs: 'https://bailian.console.alibabacloud.com/' }),
   cloud({ id: 'github-models', group: 'gateway', name: 'GitHub Models', color: '#24292F', base_url: 'https://models.github.ai/inference', cleanup_models: ['openai/gpt-4.1-mini'], key_hint: 'GitHub token with models access', note: 'Use a GitHub personal access token.', docs: 'https://github.com/marketplace/models' }),
   cloud({ id: 'vercel', group: 'gateway', name: 'Vercel AI Gateway', color: '#111111', base_url: 'https://ai-gateway.vercel.sh/v1', cleanup_models: ['openai/gpt-4o-mini', 'anthropic/claude-haiku-4.5'], note: 'One key for many vendors, prefixed as vendor/model.', docs: 'https://vercel.com/dashboard' }),
-  cloud({ id: 'cloudflare', group: 'gateway', name: 'Cloudflare Workers AI', color: '#F6821F', base_url: 'https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1', cleanup_models: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast'], transcription_models: ['@cf/openai/whisper-large-v3-turbo'], note: 'Replace YOUR_ACCOUNT_ID in the base URL with your Cloudflare account ID.', docs: 'https://dash.cloudflare.com/profile/api-tokens' }),
+  cloud({ id: 'cloudflare', group: 'gateway', name: 'Cloudflare', color: '#F6821F', base_url: 'https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1', cleanup_models: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast'], transcription_models: ['@cf/openai/whisper-large-v3-turbo'], note: 'Needs your Cloudflare account ID.', docs: 'https://dash.cloudflare.com/profile/api-tokens' }),
 
   anthropic({ id: 'anthropic', name: 'Anthropic', color: '#D97757', base_url: 'https://api.anthropic.com/v1', cleanup_models: ['claude-haiku-4-5', 'claude-sonnet-4-5'], key_hint: 'sk-ant-…', note: 'Claude models through the Messages API.', docs: 'https://console.anthropic.com/settings/keys' }),
   anthropic({ id: 'minimax', name: 'MiniMax', color: '#F23F5D', base_url: 'https://api.minimax.io/anthropic', cleanup_models: ['MiniMax-M2'], note: 'MiniMax exposes an Anthropic-style endpoint.', docs: 'https://platform.minimax.io/' }),
 
   local({ id: 'ollama', name: 'Ollama', color: '#262626', base_url: 'http://localhost:11434/v1', cleanup_models: ['llama3.2', 'qwen3:4b'], note: 'Run `ollama pull llama3.2` first. No key needed.', docs: 'https://ollama.com/library' }),
-  local({ id: 'lm-studio', name: 'LM Studio', color: '#5B4BFF', base_url: 'http://localhost:1234/v1', cleanup_models: [], note: 'Start the local server in LM Studio and enter the loaded model ID.', docs: 'https://lmstudio.ai/docs/app/api' }),
+  local({ id: 'lm-studio', name: 'LM Studio', color: '#5B4BFF', base_url: 'http://localhost:1234/v1', cleanup_models: [], note: 'Start the local server in LM Studio, then type the name of the loaded model.', docs: 'https://lmstudio.ai/docs/app/api' }),
   local({ id: 'llama-cpp', name: 'llama.cpp server', color: '#7B5E3B', base_url: 'http://localhost:8080/v1', cleanup_models: ['default'], note: 'Run `llama-server -m model.gguf`.', docs: 'https://github.com/ggml-org/llama.cpp/tree/master/tools/server' }),
-  local({ id: 'vllm', name: 'vLLM', color: '#30A2FF', base_url: 'http://localhost:8000/v1', cleanup_models: [], note: 'Use the model name you passed to `vllm serve`.', docs: 'https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html' }),
-  local({ id: 'speaches', name: 'Speaches (local Whisper)', color: '#0E9F6E', base_url: 'http://localhost:8000/v1', cleanup_models: [], supports_cleanup: false, transcription_models: ['Systran/faster-whisper-small'], note: 'Self-hosted speech-to-text with an OpenAI-style API.', docs: 'https://speaches.ai/' }),
-  local({ id: 'localai', name: 'LocalAI', color: '#3B82F6', base_url: 'http://localhost:8080/v1', cleanup_models: [], transcription_models: ['whisper-1'], supports_transcription: true, note: 'Self-hosted chat and Whisper.', docs: 'https://localai.io/' }),
-  local({ id: 'jan', name: 'Jan', color: '#F59E0B', base_url: 'http://localhost:1337/v1', cleanup_models: [], note: 'Turn on the local API server in Jan settings.', docs: 'https://jan.ai/docs/desktop/api-server' }),
+  local({ id: 'vllm', name: 'vLLM', color: '#30A2FF', base_url: 'http://localhost:8000/v1', cleanup_models: [], note: 'Type the model name you passed to `vllm serve`.', docs: 'https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html' }),
+  local({ id: 'speaches', name: 'Speaches', color: '#0E9F6E', base_url: 'http://localhost:8000/v1', cleanup_models: [], supports_cleanup: false, transcription_models: ['Systran/faster-whisper-small'], note: 'A speech server you run yourself.', docs: 'https://speaches.ai/' }),
+  local({ id: 'localai', name: 'LocalAI', color: '#3B82F6', base_url: 'http://localhost:8080/v1', cleanup_models: [], transcription_models: ['whisper-1'], supports_transcription: true, note: 'A server you run yourself, for speech and cleanup.', docs: 'https://localai.io/' }),
+  local({ id: 'jan', name: 'Jan', color: '#F59E0B', base_url: 'http://localhost:1337/v1', cleanup_models: [], note: 'Turn on the local API server in the settings of Jan, then type the name of a model.', docs: 'https://jan.ai/docs/desktop/api-server' }),
 
   { id: 'blank', name: 'Add your own', mark: '+', group: 'blank', protocol: 'openai', base_url: '', requires_key: true, supports_transcription: true, supports_cleanup: true, transcription_models: [], cleanup_models: [], color: '#6B7280', note: 'Any compatible endpoint.' },
 ];

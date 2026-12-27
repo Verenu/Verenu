@@ -83,7 +83,8 @@ One page, id `models`. The old Providers id, `keys`, still opens it, so keep tha
 
 - **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. When speech and cleanup go to different services, or an undo is on offer, one sentence from `dictationRoute` says where the voice and the text go and what that costs. With one service for both, its row says "In use" and the sentence stays away. It reads both steps, so never write "stays on this computer" by hand.
 - **Rows, not cards.** Every choice is a `ServiceRow` with a name, a short price, and its state. Where the voice goes is in the open row. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
-- **Plain words.** Say service, backup, speech, and cleanup. "API key" appears once, in `ServiceConnect`, beside its explanation. Model names appear only when a size is in use and inside More options.
+- **Adding a service is a dialog.** `AddServiceDialog` has two steps, pick then connect. The headings say what a service can do, so tiles carry only a logo and a name. A service from the list asks for a key and nothing else; its address and models wait under More options.
+- **Plain words.** Say service, backup, speech, and cleanup. "API key" is explained once, by `KEY_NOTE`, under the field for the key. Model names appear only when a size is in use and inside More options.
 - **More options.** Exact models, one row for speech and one for cleanup, their backups in order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`.
 
 ### Dictation pill

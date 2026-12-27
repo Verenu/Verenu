@@ -17,6 +17,9 @@
     initialFocus,
     restoreFocus,
     onclose,
+    onback,
+    backLabel = 'Back',
+    mark,
     children,
     footer,
   }: {
@@ -35,6 +38,11 @@
     initialFocus?: () => HTMLElement | null;
     restoreFocus?: () => HTMLElement | null;
     onclose: () => void;
+    /** Shows a back button before the title, for a dialog with more than one step. */
+    onback?: () => void;
+    backLabel?: string;
+    /** A logo beside the title. */
+    mark?: Snippet;
     children?: Snippet;
     /** Buttons. Put the main action last. */
     footer?: Snippet;
@@ -47,6 +55,8 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented || !isTopModal(card)) return;
+    // An open menu inside takes Escape first and closes itself.
+    if (card?.querySelector('[aria-haspopup][aria-expanded="true"]')) return;
     event.preventDefault();
     event.stopPropagation();
     close();
@@ -72,7 +82,9 @@
   out:modalCard={{ duration: 130, distance: motionPx(MOTION_PX.nudge) / 2, scaleFrom: 0.99 }}
 >
   <div class="ui-modal-head dialog-head">
-    <div>
+    {#if onback}<button type="button" class="icon-btn dialog-back" aria-label={backLabel} disabled={busy} onclick={onback}><Icon name="chevronLeft" size={16} /></button>{/if}
+    {#if mark}<span class="dialog-mark" aria-hidden="true">{@render mark()}</span>{/if}
+    <div class="dialog-titles">
       <h2 id="{id}-title" class="ui-modal-title modal-title">{title}</h2>
       {#if description}<p id="{id}-desc" class="ui-modal-copy dialog-desc">{description}</p>{/if}
     </div>
@@ -87,7 +99,13 @@
   .dialog { display: flex; flex-direction: column; outline: none; }
   .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
   .dialog-head .icon-btn { margin: -4px -6px 0 0; }
+  .dialog-head .dialog-back { margin: -4px -8px 0 -8px; }
+  .dialog-titles { flex: 1 1 auto; min-width: 0; }
+  .dialog-mark { flex: none; margin: -3px -4px -3px 0; }
   .dialog-desc { margin-top: 4px; }
-  .dialog-body { flex: 1 1 auto; min-height: 0; padding-top: 16px; padding-bottom: 20px; }
+  .dialog-body { flex: 1 1 auto; min-height: 0; padding-top: 16px; padding-bottom: 8px; }
+  /* A gap that stays while the body scrolls, so its content never touches the buttons. */
+  .dialog-body + :global(.ui-modal-foot) { padding-top: 12px; }
+  .dialog-body:last-child { padding-bottom: 20px; }
   .dialog-head + :global(.ui-modal-foot) { padding-top: 20px; }
 </style>
