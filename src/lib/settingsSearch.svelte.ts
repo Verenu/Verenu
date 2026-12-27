@@ -165,9 +165,8 @@ const MODEL_ENTRIES: SettingsSearchEntry[] = CATALOG.flatMap((model) =>
 );
 
 const ANDROID_ENTRIES: SettingsSearchEntry[] = [
-  { id: 'general-pill-position', section: 'general', label: 'Pill position', description: 'Choose where the dictation pill appears around the keyboard', target: 'general-pill-position', keywords: ['pill', 'overlay', 'button', 'keyboard', 'top', 'left', 'right', 'camera', 'punch hole'], androidOnly: true },
+  { id: 'general-pill-position', section: 'general', label: 'Pill position', description: "Choose where the dictation pill sits: on the keyboard's mic button, next to the text field, or where you drop it", target: 'general-pill-position', keywords: ['pill', 'overlay', 'button', 'keyboard', 'top', 'left', 'right', 'camera', 'punch hole', 'drag', 'move', 'free', 'text field', 'cover', 'gboard', 'voice typing', 'dictation key', 'microphone'], androidOnly: true },
   { id: 'general-pill-dock-position', section: 'general', label: 'Pill position without a keyboard', description: 'Choose where the dictation pill waits when no keyboard is open', target: 'general-pill-dock-position', keywords: ['pill', 'overlay', 'button', 'hidden keyboard', 'dock'], androidOnly: true },
-  { id: 'general-cover-keyboard-mic', section: 'general', label: "Cover the keyboard's mic button", description: "Sit the pill over the keyboard's own voice-typing button", target: 'general-cover-keyboard-mic', keywords: ['pill', 'overlay', 'gboard', 'voice typing', 'dictation key', 'microphone'], androidOnly: true },
 ];
 
 export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [

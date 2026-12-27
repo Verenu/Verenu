@@ -164,8 +164,9 @@ pub async fn count_old_transcriptions(app: AppHandle, retention: String) -> Resu
 pub async fn retry_transcription(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
+    newest_only: Option<bool>,
 ) -> Result<db::RecentEntry, String> {
-    pipeline::retry_transcription_impl(&app, &state)
+    pipeline::retry_transcription_impl(&app, &state, newest_only.unwrap_or(false))
         .await
         .map_err(|e| crate::api::user_facing_error(&e))
 }

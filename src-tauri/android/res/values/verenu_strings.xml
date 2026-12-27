@@ -1,12 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="verenu_accessibility_desc">Shows the Verenu dictation pill above your keyboard and inserts dictated text into the focused field. Only runs while the keyboard is open.</string>
+    <string name="verenu_accessibility_desc">Shows the Verenu dictation pill while you type and inserts dictated text into the focused field. Only runs while the keyboard is open.</string>
     <string name="verenu_dictation_channel">Dictation</string>
     <string name="verenu_dictation_channel_desc">Shows while Verenu is recording so you can see — and stop — a dictation from anywhere.</string>
     <string name="verenu_recording_title">Verenu is recording</string>
     <string name="verenu_recording_text">Tap Stop in the pill or here to finish dictating.</string>
     <string name="verenu_action_stop">Stop</string>
     <string name="verenu_action_cancel">Cancel</string>
+    <string name="verenu_action_retry">Try again</string>
+    <string name="verenu_problem_channel">Dictation problems</string>
+    <string name="verenu_problem_channel_desc">Says why a dictation did not work, then disappears.</string>
+    <string name="verenu_hide_release">Release to hide for 15 minutes</string>
+    <string name="verenu_hide_release_recording">Release to cancel and hide for 15 minutes</string>
+    <string name="verenu_hide_further">Drag down to hide</string>
+    <string name="verenu_hidden">Pill hidden for 15 minutes. Open Verenu to show it sooner.</string>
     <string name="verenu_dictate_starting_title">Dictation with Verenu</string>
     <string name="verenu_dictate_title">Dictation for %1$s</string>
     <string name="verenu_dictate_recording_title">Recording for %1$s</string>

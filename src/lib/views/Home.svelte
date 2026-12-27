@@ -29,6 +29,7 @@
   import DictateHint from './home/DictateHint.svelte';
   import FirstDictation from './home/FirstDictation.svelte';
   import UpdateBanner from './home/UpdateBanner.svelte';
+  import HiddenPillBanner from './home/HiddenPillBanner.svelte';
   import ProviderStatusBanner from './home/ProviderStatusBanner.svelte';
   import GlobalMessageBanner from './home/GlobalMessageBanner.svelte';
   import HistoryList from './home/HistoryList.svelte';
@@ -508,6 +509,7 @@
   <div class="home-notices">
     <ShortcutRecovery />
     <DictationReadiness suspended={shortcutUnavailable} onchange={(blocked) => { setupIncomplete = blocked; readinessKnown = true; }} />
+    {#if isAndroid}<HiddenPillBanner />{/if}
     {#if appStore.recoveryStorageWarning}
       <GlobalMessageBanner severity="warning" title="Your drive is full" message="Free some space so Verenu can keep working properly." />
     {/if}

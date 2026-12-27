@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The five-bar mark from icons/verenu-mark.svg. Android draws it in one color. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="310"
+    android:viewportHeight="310">
+    <group android:translateX="28" android:translateY="51">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M0,157a19,19 0,0 1,38 0v32a19,19 0,0 1,-38 0z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M54,87a19,19 0,0 1,38 0v102a19,19 0,0 1,-38 0z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M108,19a19,19 0,0 1,38 0v170a19,19 0,0 1,-38 0z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M162,107a19,19 0,0 1,38 0v82a19,19 0,0 1,-38 0z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M216,165a19,19 0,0 1,38 0v24a19,19 0,0 1,-38 0z" />
+    </group>
+</vector>
