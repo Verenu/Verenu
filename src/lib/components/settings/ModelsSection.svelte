@@ -34,7 +34,6 @@
   import Icon from '../Icon.svelte';
   import InfoTip from '../InfoTip.svelte';
   import Segmented from '../Segmented.svelte';
-  import { readinessModel } from '../../dictationReadiness';
   import { formatIpcError } from '../../errors';
   import { currentProblems, dictationHealth } from '../../dictationHealthStore.svelte';
   import { presetLogoHtml } from '../../customProviderLogos';
@@ -539,7 +538,11 @@
       ? (rawLegacyCleanup.includes('/') ? rawLegacyCleanup : `groq/${rawLegacyCleanup}`)
       : 'groq/qwen/qwen3.8-27b';
 
-    const savedSpeech = readinessModel('transcription', all.transcription_default_model ?? null, all.transcription_model ?? null, all.transcription_provider ?? null);
+    const rawLegacySpeech = String(all.transcription_model ?? '');
+    const legacySpeech = rawLegacySpeech
+      ? (rawLegacySpeech.includes('/') ? rawLegacySpeech : `${all.transcription_provider || 'groq'}/${rawLegacySpeech}`)
+      : 'groq/whisper-large-v3-turbo';
+    const savedSpeech = all.transcription_default_model ?? legacySpeech;
     const savedSpeechFallbacks = (all.transcription_fallback_models ?? transcriptionFallbackModels).filter((id) => !!splitModelId(id));
     const speech = migrateSpeechPicks(savedSpeech, savedSpeechFallbacks, all.dual_transcription_enabled === true);
     transcriptionDefaultModel = speech.main;

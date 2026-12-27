@@ -175,6 +175,10 @@ test('retired OpenAI speech models are saved as gpt-transcribe', async ({ page, 
     await session.invoke('save_setting', { key: 'transcription_model', value: 'whisper-1' });
     await load(null, []);
     await expect.poll(async () => (await saved())[0]).toBe('openai/gpt-transcribe');
+    await session.invoke('save_setting', { key: 'transcription_provider', value: 'groq' });
+    await session.invoke('save_setting', { key: 'transcription_model', value: 'whisper-large-v3' });
+    await load(null, []);
+    await expect.poll(async () => (await saved())[0]).toBe('groq/whisper-large-v3');
   } finally { await restore(page, session, before); }
 });
 
