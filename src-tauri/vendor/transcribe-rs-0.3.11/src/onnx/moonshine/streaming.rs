@@ -35,6 +35,8 @@ pub struct MoonshineStreamingParams {
     pub language: Option<String>,
     /// Maximum number of tokens to generate.
     pub max_length: Option<usize>,
+    /// Verenu patch: never pick end-of-text as the first token.
+    pub suppress_initial_eos: bool,
 }
 
 /// Streaming model configuration parsed from `streaming_config.json`.
@@ -350,7 +352,7 @@ impl StreamingModel {
         samples: &[f32],
         params: &MoonshineStreamingParams,
     ) -> Result<TranscriptionResult, TranscribeError> {
-        let tokens = self.generate(samples, 6.5, params.max_length)?;
+        let tokens = self.generate(samples, 6.5, params.max_length, params.suppress_initial_eos)?;
         let text = self.tokenizer.decode(&tokens)?;
 
         Ok(TranscriptionResult {
@@ -738,6 +740,7 @@ impl StreamingModel {
         samples: &[f32],
         max_tokens_per_second: f32,
         max_tokens_override: Option<usize>,
+        suppress_initial_eos: bool,
     ) -> Result<Vec<i64>, TranscribeError> {
         let mut state = self.create_state();
 
@@ -766,8 +769,12 @@ impl StreamingModel {
         let mut tokens: Vec<i64> = Vec::new();
         let mut current_token = self.config.bos_id;
 
-        for _step in 0..max_tokens {
-            let logits = self.decode_step_logits(&mut state, current_token)?;
+        for step in 0..max_tokens {
+            let mut logits = self.decode_step_logits(&mut state, current_token)?;
+
+            if step == 0 && suppress_initial_eos {
+                logits[self.config.eos_id as usize] = f32::NEG_INFINITY;
+            }
 
             let next_token = match greedy.next_token(&logits) {
                 Some(t) => t,
@@ -792,7 +799,7 @@ impl SpeechModel for StreamingModel {
         samples: &[f32],
         _options: &TranscribeOptions,
     ) -> Result<TranscriptionResult, TranscribeError> {
-        let tokens = self.generate(samples, 6.5, None)?;
+        let tokens = self.generate(samples, 6.5, None, false)?;
         let text = self.tokenizer.decode(&tokens)?;
 
         Ok(TranscriptionResult {

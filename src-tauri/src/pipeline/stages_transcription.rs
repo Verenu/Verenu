@@ -298,6 +298,7 @@ pub(super) async fn transcribe_any(
             audio.sample_rate,
             language.to_string(),
             vocabulary.clone(),
+            false,
             {
                 let app = app.clone();
                 move || pill_model_ready(&app)
@@ -378,13 +379,23 @@ pub(super) async fn run_transcription(
     );
 
     let dual_enabled = cfg.dual_transcription_enabled && transcription_model_chain(cfg).len() > 1;
-    let (raw, provider_id, model, alternate_result) = match if dual_enabled {
-        run_dual_transcription_candidates(app, audio, cfg, gen, telemetry).await
+    let mut empty_local_model = None;
+    let mut result = if dual_enabled {
+        run_dual_transcription_candidates(app, audio, cfg, gen, telemetry, &mut empty_local_model).await
     } else {
-        run_primary_transcription_chain(app, audio, cfg, gen, telemetry)
+        run_primary_transcription_chain(app, audio, cfg, gen, telemetry, &mut empty_local_model)
             .await
             .map(|(raw, provider, model)| (raw, provider, model, None))
-    } {
+    };
+    if result.is_err() {
+        if let Some(model) = forced_model(audio, empty_local_model).await {
+            if let Some(raw) = force_local_text(app, audio, cfg, &model).await {
+                log::info!("pipeline: forced first word recovered text gen={gen} model={model}");
+                result = Ok((raw, store::LOCAL.to_string(), model, None));
+            }
+        }
+    }
+    let (raw, provider_id, model, alternate_result) = match result {
         Ok((raw, provider_id, model, alternate)) => (raw, provider_id, model, alternate),
         Err(error) => {
             let user_msg = crate::api::user_facing_error(&error);
@@ -455,6 +466,49 @@ pub(super) async fn run_transcription(
     Ok((primary_text, api_used, alternate))
 }
 
+/// The local model to force text from after every model failed. It must have run and
+/// returned nothing on a recording with clear speech, because forcing writes words for
+/// any sound, including noise.
+async fn forced_model(audio: &CapturedAudio, empty_local_model: Option<String>) -> Option<String> {
+    let model = empty_local_model?;
+    let samples = Arc::clone(&audio.samples_16k);
+    let clear = tokio::task::spawn_blocking(move || crate::media::vad::has_clear_speech(&samples))
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|result| result)
+        .inspect_err(|error| log::warn!("pipeline: clear speech check failed error={error}"));
+    clear.unwrap_or(false).then_some(model)
+}
+
+async fn force_local_text(
+    app: &AppHandle,
+    audio: &CapturedAudio,
+    cfg: &store::PipelineConfig,
+    model: &str,
+) -> Option<String> {
+    let manager = app
+        .state::<crate::local_stt::LocalTranscriptionManager>()
+        .inner()
+        .clone();
+    crate::local_stt::transcribe::transcribe(
+        manager,
+        app.clone(),
+        model.to_string(),
+        Arc::clone(&audio.samples_16k),
+        audio.sample_rate,
+        cfg.transcription_language.clone(),
+        cfg.speech_vocabulary.clone(),
+        true,
+        || {},
+    )
+    .await
+    .inspect_err(|error| {
+        log::warn!("pipeline: forced first word failed error={}", trim_err(&error.to_string()));
+    })
+    .ok()
+    .filter(|text| !text.is_empty())
+}
+
 const DUAL_TRANSCRIPTION_TIMEOUT_SECS: u64 = 30;
 
 type CandidateOutcome = (usize, String, String, anyhow::Result<String>);
@@ -466,6 +520,7 @@ async fn run_dual_transcription_candidates(
     cfg: &store::PipelineConfig,
     gen: u64,
     telemetry: &PipelineTelemetry,
+    empty_local_model: &mut Option<String>,
 ) -> anyhow::Result<(String, String, String, Option<(String, String, String)>)> {
     let chain = runtime_model_chain(Some(app), cfg, "transcription");
     let mut next_index = 0usize;
@@ -530,6 +585,9 @@ async fn run_dual_transcription_candidates(
                     provider,
                     model
                 );
+                if provider == store::LOCAL {
+                    empty_local_model.get_or_insert(model);
+                }
             }
             Ok((index, provider, model, Err(error))) => {
                 telemetry.provider_failed(Stage::Transcription, &provider, &model, &error);
@@ -587,6 +645,23 @@ mod dual_selection_tests {
         assert!(chain_error(missing(), true).to_string().starts_with("Nothing transcribed"));
         assert!(chain_error(missing(), false).to_string().starts_with("Download"));
         assert!(chain_error(None, false).to_string().starts_with("Nothing transcribed"));
+    }
+
+    #[tokio::test]
+    async fn text_is_forced_only_from_an_empty_local_model_with_clear_speech() {
+        let empty = || Some("moonshine-tiny".to_string());
+        let loud = CapturedAudio::from_samples(vec![0.2; 16_000], 16_000, 1_000);
+        assert_eq!(forced_model(&loud, empty()).await, None, "loud audio alone is not speech");
+
+        let wav = include_bytes!("../../../resources/model-speed-sample.wav");
+        let speech = hound::WavReader::new(wav.as_slice())
+            .expect("sample")
+            .samples::<i16>()
+            .map(|sample| f32::from(sample.expect("sample")) / 32_768.0)
+            .collect();
+        let speech = CapturedAudio::from_samples(speech, 16_000, 1_000);
+        assert_eq!(forced_model(&speech, None).await, None);
+        assert_eq!(forced_model(&speech, empty()).await, empty());
     }
 
     #[test]
@@ -682,6 +757,7 @@ async fn run_primary_transcription_chain(
     cfg: &store::PipelineConfig,
     gen: u64,
     telemetry: &PipelineTelemetry,
+    empty_local_model: &mut Option<String>,
 ) -> anyhow::Result<(String, String, String)> {
     let mut last_err: Option<anyhow::Error> = None;
     let mut heard_nothing = false;
@@ -733,6 +809,9 @@ async fn run_primary_transcription_chain(
                     &model,
                     FailureCategory::EmptyResponse,
                 );
+                if provider_id == store::LOCAL {
+                    empty_local_model.get_or_insert(model);
+                }
             }
             Err(e) => {
                 telemetry.provider_failed(Stage::Transcription, &provider_id, &model, &e);

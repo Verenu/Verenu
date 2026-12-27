@@ -70,6 +70,50 @@ pub(super) fn transcribe_with_retry(
     Ok(text)
 }
 
+/// Last resort for audio that contains speech but came back empty from every
+/// attempt. `force` decodes without end-of-text as the first token, so it always
+/// produces words, even from noise. Callers must know that speech was detected.
+/// Text that only repeats itself is dropped.
+pub(super) fn transcribe_forced(
+    samples: &[f32],
+    force: impl FnOnce(&[f32]) -> anyhow::Result<String>,
+) -> anyhow::Result<String> {
+    let Some(onset) = speech_onset(samples) else {
+        return Ok(String::new());
+    };
+    let text = force(&pad_to_model_frame(&samples[onset..]))?;
+    if is_repetition(&text) {
+        log::info!("Moonshine forced first word produced only repetition; treating it as empty");
+        return Ok(String::new());
+    }
+    Ok(text)
+}
+
+/// True when most of the text is one unit, such as a word or a phrase, said at
+/// least four times in a row. Spacing, case, and punctuation are ignored.
+fn is_repetition(text: &str) -> bool {
+    const MIN_REPEATS: usize = 4;
+    let letters: Vec<char> = text
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    (1..=letters.len() / MIN_REPEATS).any(|unit| {
+        let mut run = 0;
+        let mut longest = 0;
+        for i in unit..letters.len() {
+            run = if letters[i] == letters[i - unit] {
+                run + 1
+            } else {
+                0
+            };
+            longest = longest.max(run);
+        }
+        let repeated = longest + unit;
+        repeated >= unit * MIN_REPEATS && repeated * 2 > letters.len()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +176,41 @@ mod tests {
             .unwrap();
             assert_eq!(seen, expected);
         }
+    }
+
+    #[test]
+    fn forced_text_is_kept_unless_it_only_repeats() {
+        let forced = |reply: &str| {
+            transcribe_forced(&speech_after_silence(0), |_| Ok(reply.into())).unwrap()
+        };
+        for text in [
+            "They are in short talking on the kitchen table.",
+            "Yes.",
+            "No, no, no.",
+            "The boxes and two of them were damaged on one side. Please, please.",
+        ] {
+            assert_eq!(forced(text), text);
+        }
+        for junk in [
+            "Please. Please. Please. Please.",
+            "The the the the the the",
+            "Hahahahaha",
+            "So I'm going to go, I'm going to go, I'm going to go, I'm going to go, I'm",
+        ] {
+            assert_eq!(forced(junk), "", "{junk}");
+        }
+    }
+
+    #[test]
+    fn forced_audio_starts_at_speech_and_is_padded() {
+        let mut samples = speech_after_silence(9_600);
+        samples.push(0.2);
+        transcribe_forced(&samples, |audio| {
+            assert_eq!(audio.len(), 16_080);
+            Ok(String::new())
+        })
+        .unwrap();
+        let silent = transcribe_forced(&[0.0; 16_000], |_| panic!("silence must not be forced"));
+        assert_eq!(silent.unwrap(), "");
     }
 }
