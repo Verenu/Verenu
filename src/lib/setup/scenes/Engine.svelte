@@ -42,14 +42,34 @@
 {:else}
   <h1 tabindex="-1">Verenu needs a speech model.</h1>
   <div>
-    <p>It turns your voice into words. Free, no account, and what you say stays on this {computerWord}.</p>
-    <div class="acts">
-      <button class="btn-primary main" data-primary disabled={!plan} onclick={useDevice}>
-        {!plan ? 'One moment' : next ? `Download, ${sizeLabel(next.sizeMb)}` : 'Continue'}
-      </button>
-      <button class="btn-quiet main" onclick={onkey}>Use my own API key</button>
+    <div class="way">
+      <h2>In the cloud <span class="ui-badge ui-badge--voice">Recommended</span></h2>
+      <p>The fastest and most accurate, with the best clean-up. It needs an API key, and Groq gives you one for free.</p>
+      <div class="acts"><button class="btn-primary main" data-primary onclick={onkey}>Use an API key</button></div>
     </div>
-    {#if later}<p class="note">A more accurate one ({sizeLabel(later.sizeMb)}) follows in the background.</p>{/if}
+    <div class="way">
+      <h2>On this {computerWord}</h2>
+      <p>Free, no account, and what you say stays here. Less accurate, with simpler clean-up.</p>
+      <div class="acts">
+        <button class="btn-ghost main" disabled={!plan} onclick={useDevice}>
+          {!plan ? 'One moment' : next ? `Download, ${sizeLabel(next.sizeMb)}` : 'Continue'}
+        </button>
+      </div>
+      {#if later}<p class="note">A more accurate one ({sizeLabel(later.sizeMb)}) follows in the background.</p>{/if}
+    </div>
     <LanguagePick {flow} />
   </div>
 {/if}
+
+<style>
+  .way + .way { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
+  h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; color: var(--ink); font-size: 18px; font-weight: 600; line-height: 1.4; }
+  .way p { font-size: 15.5px; }
+  .way .acts { margin-top: 14px; }
+  @media (max-height: 699px) {
+    .way + .way { margin-top: 14px; padding-top: 14px; }
+    .way p { font-size: 14.5px; line-height: 1.4; }
+    .way .acts, .way .note { margin-top: 10px; }
+  }
+  @media (max-height: 599px) { .way .note { display: none; } }
+</style>

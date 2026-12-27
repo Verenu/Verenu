@@ -400,7 +400,17 @@ pub async fn run_pipeline(app: AppHandle, state: SharedState) {
 }
 
 pub async fn run_pipeline_event_only(app: AppHandle, state: SharedState) {
-    run_pipeline_with_delivery(app, state, true, None, None).await;
+    run_pipeline_with_delivery(app.clone(), state.clone(), true, None, None).await;
+    announce_setup_try_ended(&app, &state);
+}
+
+/// Tells setup that its test is over. Some endings send no text and no error, for example when
+/// only a filler word or a breath was heard, and setup would wait for them forever.
+/// Says nothing while a recording is still being worked on, whose own end follows.
+pub(crate) fn announce_setup_try_ended(app: &AppHandle, state: &SharedState) {
+    if lock_state(state).is_ok_and(|st| st.lifecycle.is_idle()) {
+        app.emit("verenu:setup-try-ended", ()).ok();
+    }
 }
 
 /// Finishes the recording that owns `ended_early`, if it is still the current one.
@@ -410,7 +420,11 @@ pub(crate) async fn run_pipeline_for_ended_capture(
     event_only: bool,
     ended_early: Arc<std::sync::atomic::AtomicBool>,
 ) {
-    run_pipeline_with_delivery(app, state, event_only, None, Some(ended_early)).await;
+    let for_setup = event_only && !is_for_app(&app);
+    run_pipeline_with_delivery(app.clone(), state.clone(), event_only, None, Some(ended_early)).await;
+    if for_setup {
+        announce_setup_try_ended(&app, &state);
+    }
 }
 
 struct ProvidedCapture {

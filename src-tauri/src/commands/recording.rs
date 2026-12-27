@@ -135,7 +135,8 @@ pub async fn start_setup_try_recording(
             false,
             pipeline::RecordingStartOptions {
                 show_recording_pill: true,
-                emit_globally: false,
+                // Setup draws the voice itself, also when there is no pill window to relay it.
+                emit_globally: true,
                 start_cue_delay_ms: if pipeline::start_stop_sounds_enabled(&app_clone) {
                     Some(0)
                 } else {
@@ -183,7 +184,10 @@ pub async fn stop_setup_try_recording(
             crate::core::hotkey::set_handless_active(false);
             // Matched again when the recording is taken, so a newer one is never stopped instead.
             tauri::async_runtime::spawn(pipeline::run_pipeline_for_ended_capture(app, state.inner().clone(), true, capture));
+            return Ok(());
         }
+        // Nothing is left to transcribe, for example because the recording was cancelled elsewhere.
+        pipeline::announce_setup_try_ended(&app, state.inner());
         return Ok(());
     }
     if pipeline::cancel_starting_reservation(state.inner()) {

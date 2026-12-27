@@ -33,7 +33,7 @@ const { TARGET_URL, seedDevState } = require('./_dev-helpers.cjs');
     await press('Accept');
     await expect(setup.getByRole('heading', { name: 'Verenu needs a speech model.' })).toBeVisible();
 
-    await press('Use my own API key');
+    await press('Use an API key');
     await setup.getByLabel('Groq API key').fill('dev-session-placeholder');
     await press('Use this key');
     await expect(setup.getByRole('heading', { name: /and answer\.$/ })).toBeVisible();

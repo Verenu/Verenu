@@ -37,8 +37,25 @@
   } = $props();
 
   let open = $state(false);
+  let dropdown = $state<Dropdown>();
   const id = `compact-select-${Math.random().toString(36).slice(2, 9)}`;
   const current = $derived(options.find((option) => option.value === value)?.label ?? '');
+
+  /** Opens toward the side with room, and never past the edge of the area that scrolls or holds it. */
+  function fit(menu: HTMLElement) {
+    const trigger = menu.parentElement!.getBoundingClientRect();
+    let [top, bottom] = [0, innerHeight];
+    for (let el = menu.parentElement!.parentElement; el; el = el.parentElement) {
+      if (getComputedStyle(el).overflowY === 'visible') continue;
+      const box = el.getBoundingClientRect();
+      [top, bottom] = [Math.max(top, box.top), Math.min(bottom, box.bottom)];
+    }
+    const room = { above: trigger.top - top - 12, below: bottom - trigger.bottom - 12 };
+    const wanted = Math.min(menu.scrollHeight + 2, parseFloat(getComputedStyle(menu).maxHeight) || Infinity);
+    const above = openAbove ? room.above >= wanted || room.above >= room.below : room.below < wanted && room.above > room.below;
+    menu.classList.toggle('open-above', above);
+    menu.style.maxHeight = `${Math.max(120, Math.min(wanted, above ? room.above : room.below))}px`;
+  }
 
   function pickSecond(next: number) {
     open = false;
@@ -51,7 +68,7 @@
   }
 </script>
 
-<Dropdown bind:open closeSelector={`.${id}`}>
+<Dropdown bind:this={dropdown} bind:open closeSelector={`.${id}`}>
   <div class="ui-dropdown compact-select {id} {className}" class:fixed={width !== undefined}>
     <button
       type="button"
@@ -62,6 +79,7 @@
       aria-haspopup="listbox"
       aria-controls={menuId}
       onclick={() => (open = !open)}
+      onkeydown={(event) => void dropdown?.type(event)}
     >
       <span class="compact-select-label" class:inherited={display !== undefined}>{display ?? current}</span>
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
@@ -69,9 +87,9 @@
     {#if open}
       <div
         id={menuId}
+        use:fit
         class="ui-dropdown-menu ui-dropdown-menu--padded compact-select-menu scroll-styled scroll-thumb-elev"
         class:two-lists={second !== undefined}
-        class:open-above={openAbove}
         class:align-start={align === 'start'}
         style:min-width={menuMinWidth !== undefined ? `${menuMinWidth}px` : undefined}
         role="listbox"
@@ -138,7 +156,7 @@
   .second { display: grid; gap: inherit; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line-soft); }
   .second-head { padding: 6px 10px 2px; color: var(--ink-mute); font-size: var(--fs-caption); }
 
-  .compact-select-menu.open-above {
+  .compact-select-menu:global(.open-above) {
     top: auto;
     bottom: calc(100% + 4px);
   }
