@@ -254,7 +254,7 @@ test('a word opens its actions in a sheet, and back leaves the list of groups fi
 
 test('search reaches matches older than the first page', async ({ page }) => {
   let refuse = true;
-  const all = Array.from({ length: 65 }, (_, i) => ({ id: 65 - i, clean_text: `Synthetic match ${65 - i}`, raw_text: '', created_at: '2026-01-02T10:00:00Z', words: 3, app_name: 'com.example.notes' }));
+  const all = Array.from({ length: 125 }, (_, i) => ({ id: 125 - i, clean_text: `Synthetic match ${125 - i}`, raw_text: '', created_at: '2026-01-02T10:00:00Z', words: 3, app_name: 'com.example.notes' }));
   await page.route('**/__verenu_dev/invoke', async route => {
     const { command, args } = route.request().postDataJSON() ?? {};
     if (command !== 'get_recent' || !args?.search) return route.continue();
@@ -268,6 +268,8 @@ test('search reaches matches older than the first page', async ({ page }) => {
   await expect(found).toHaveCount(60);
   await sheet(page).getByRole('button', { name: 'Show older matches', exact: true }).click();
   await sheet(page).getByRole('button', { name: /^Could not load older matches/ }).click();
-  await expect(found).toHaveCount(65);
+  await expect(found).toHaveCount(120);
+  await sheet(page).getByRole('button', { name: 'Show older matches', exact: true }).click();
+  await expect(found).toHaveCount(125);
   await expect(sheet(page).getByRole('button', { name: /older matches/ })).toHaveCount(0);
 });

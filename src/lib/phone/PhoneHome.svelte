@@ -313,7 +313,7 @@
   .app-filter { max-width: 46%; }
   .app-filter span { overflow: hidden; text-overflow: ellipsis; }
   .older { margin: 16px 0; color: var(--ink-mute); font-size: 14px; text-align: center; }
-  .older-results { width: 100%; margin: 12px 0 20px; }
+  .older-results { width: 100%; margin: 12px 0 20px; white-space: normal; }
   .waiting { display: grid; gap: 28px; padding-top: 76px; animation: waiting-in 240ms 200ms both; }
   .waiting span { height: 84px; border-radius: 12px; background: var(--s1); }
   @keyframes waiting-in { from { opacity: 0; } }
