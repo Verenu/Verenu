@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Fixed the Arch package not starting. The `verenu` command and the app launcher entry stopped with an error about `apprun-hooks`, a system without `alsa-lib` had no audio library for Verenu, and the window could stay blank because the package shipped older Wayland libraries than Arch's graphics drivers need.
 - OpenAI transcription now uses `gpt-transcribe`. OpenAI shuts off `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, and `whisper-1` on February 26, 2027, so saved choices of those models move over on their own. **Compare two speech models** turns off if that leaves you with only one speech model. Your vocabulary words are now sent to OpenAI with the audio so it can recognize them. Other providers and custom endpoints are unchanged.
 - Fixed Insights leaving today's vocabulary and snippet matches out of **Vocabulary used most** when the local date and the UTC date differ. West of UTC, matches made in the evening showed up only after midnight.
 - Redesigned the whole app around one look: warmer colors, Inter, a clear type scale, and the same headers, cards, rows, buttons, dialogs, and icons on every page. The light, dark, accent, custom, and Omarchy themes all follow it.

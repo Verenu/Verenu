@@ -16,6 +16,7 @@ depends=(
   'libayatana-appindicator'
   'pipewire'
   'libsecret'
+  'wayland'
   'xdg-desktop-portal'
 )
 optdepends=(
@@ -45,9 +46,14 @@ package() {
   # AppImage extraction can retain private build-directory permissions.
   # Pacman installs as root, so every runtime directory must be traversable.
   chmod -R a+rX "$pkgdir/opt/verenu"
+  # Arch's graphics drivers need Arch's own, newer Wayland libraries. With the
+  # bundled ones WebKit cannot open a display, and the window stays blank.
+  rm -f "$pkgdir"/opt/verenu/usr/lib/libwayland-*.so*
 
   install -d "$pkgdir/usr/bin"
-  ln -s /opt/verenu/AppRun "$pkgdir/usr/bin/verenu"
+  # Not a symlink: AppRun looks for its files next to the path it was started by.
+  printf '%s\n' '#!/bin/sh' 'exec /opt/verenu/AppRun "$@"' > "$pkgdir/usr/bin/verenu"
+  chmod 755 "$pkgdir/usr/bin/verenu"
 
   install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 

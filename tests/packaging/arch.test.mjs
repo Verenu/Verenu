@@ -16,6 +16,10 @@ test('Arch packaging normalizes nightly versions and makes extracted runtime rea
     const app = path.join(srcdir, 'squashfs-root');
     await fs.writeFile(path.join(app, 'AppRun'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
     await fs.writeFile(path.join(app, 'usr', 'bin', 'Verenu'), 'Synthetic executable fixture', { mode: 0o700 });
+    await fs.mkdir(path.join(app, 'usr', 'lib'), { mode: 0o700 });
+    for (const library of ['libwayland-client.so.0', 'libwebkit2gtk-4.1.so.0']) {
+      await fs.writeFile(path.join(app, 'usr', 'lib', library), 'Synthetic library fixture');
+    }
     await fs.writeFile(path.join(app, 'Verenu.desktop'), '[Desktop Entry]\nExec=private-build-path\nIcon=private-build-icon\n', { mode: 0o600 });
     await fs.writeFile(path.join(app, 'Verenu.png'), 'Synthetic public icon fixture', { mode: 0o600 });
     const result = spawnSync('bash', ['-euo', 'pipefail', '-c', 'source "$VERENU_PKGBUILD"; test "$pkgver" = 0.20.0_nightly.20261005; test "${source[0]}" = Verenu_0.20.0-nightly.20261005_x86_64.AppImage; package'], {
@@ -26,7 +30,13 @@ test('Arch packaging normalizes nightly versions and makes extracted runtime rea
       assert.equal((await fs.stat(path.join(pkgdir, name))).mode & 0o005, 0o005, `Other users can read/traverse ${name}`);
     }
     assert.equal((await fs.stat(path.join(pkgdir, 'opt/verenu/usr/bin/Verenu'))).mode & 0o005, 0o005);
-    assert.equal(await fs.readlink(path.join(pkgdir, 'usr/bin/verenu')), '/opt/verenu/AppRun');
+    assert.deepEqual(await fs.readdir(path.join(pkgdir, 'opt/verenu/usr/lib')), ['libwebkit2gtk-4.1.so.0'],
+      'Arch supplies the Wayland libraries its graphics drivers need');
+    const launcher = path.join(pkgdir, 'usr/bin/verenu');
+    const launcherInfo = await fs.lstat(launcher);
+    assert(launcherInfo.isFile(), 'AppRun cannot find its files when started through a symlink');
+    assert.equal(launcherInfo.mode & 0o777, 0o755);
+    assert.equal(await fs.readFile(launcher, 'utf8'), '#!/bin/sh\nexec /opt/verenu/AppRun "$@"\n');
     assert.match(await fs.readFile(path.join(pkgdir, 'usr/share/applications/verenu.desktop'), 'utf8'), /Exec=verenu\nIcon=verenu/);
   } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
