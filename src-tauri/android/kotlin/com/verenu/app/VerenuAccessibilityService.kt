@@ -570,6 +570,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     private fun shouldShowOverlay(): Boolean = when {
         SystemClock.elapsedRealtime() < snoozedUntilMs -> false
         isDictationActive() || overlayState == VerenuOverlayView.State.ERROR -> true
+        // Never take the pill out from under a finger that is moving it.
+        dragging -> true
         else -> keyboardVisible && hasEditableFocus && (online || !hidePillOffline)
     }
 
@@ -1119,6 +1121,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         val area = hideArea
         hideArea = null
         area?.hide()
+        hideHit = VerenuHideZone.Hit.OUTSIDE
         val view = overlay ?: return
         overlay = null
         overlayParams = null
@@ -1278,12 +1281,14 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             snooze()
             return
         }
-        // Carrying the pill while talking is not a request to move it.
-        if (!cancelled && !talkingByHold) {
+        // Carrying the pill while talking is not a request to move it, and neither
+        // is letting go after the keyboard it belonged to has closed.
+        if (!cancelled && !talkingByHold && shouldShowOverlay()) {
             VerenuPillPlacement.dropFor(dragFrom, capsule(view), dropContext())?.let(::adoptDrop)
         }
         spot = spot?.copy(x = anchorX, y = anchorY)
         applyOverlayPresentation()
+        refreshOverlayVisibility()
     }
 
     private fun dropContext(): VerenuPillPlacement.DropContext {
