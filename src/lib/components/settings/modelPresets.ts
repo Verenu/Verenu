@@ -473,10 +473,10 @@ function sameFallbacks(a: string[], b: string[]): boolean {
   return a.every((value, index) => value === b[index]);
 }
 
-/** Leaves out a preset that would set up exactly what an earlier one does, such as when a service has one speech model. */
+/** Leaves out a preset that, once chosen, would show up as an earlier one, such as when a service has one speech model. */
 export function distinctPresets(presets: Preset[]): Preset[] {
-  const targets = presets.map(preset => JSON.stringify(preset.target));
-  return presets.filter((_, index) => targets.indexOf(targets[index]) === index);
+  return presets.filter(({ id, target }) => target
+    && matchActivePreset(presets, { ...target, cleanupDefaultModel: target.cleanupDefaultModel ?? '' }) === id);
 }
 
 export function matchActivePreset(presets: Preset[], current: ActiveConfig): string | null {

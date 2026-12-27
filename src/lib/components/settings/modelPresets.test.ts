@@ -125,8 +125,10 @@ describe('automatic selection and prepared recovery', () => {
     expect(localQuality.transcriptionFallbacks).toEqual(['local/parakeet-v3']);
   });
   it('offers each level once when the services have one speech model each', () => {
-    const ids = (keys: object) => distinctPresets(buildPresets({ ...noKeys, ...keys }, desktop, false)).map(p => p.id);
+    const ids = (keys: object, cleanupEnabled = true) => distinctPresets(buildPresets({ ...noKeys, ...keys }, desktop, false)
+      .map(p => ({ ...p, target: { ...p.target!, cleanupEnabled } }))).map(p => p.id);
     expect(ids({ openai: true })).toEqual(['cloud-fastest', 'cloud-accurate']);
+    expect(ids({ openai: true }, false)).toEqual(['cloud-fastest']);
     expect(ids({ openai: true, xai: true })).toEqual(['cloud-fastest', 'cloud-accurate']);
     expect(ids({ openai: true, groq: true })).toEqual(['cloud-fastest', 'cloud-balanced', 'cloud-accurate']);
   });
