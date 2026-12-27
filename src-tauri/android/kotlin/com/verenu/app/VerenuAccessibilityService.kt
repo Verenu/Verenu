@@ -3,10 +3,12 @@ package com.verenu.app
 import android.accessibilityservice.AccessibilityService
 import android.animation.ValueAnimator
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Bundle
@@ -17,12 +19,17 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
-import android.view.View
+import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.view.animation.PathInterpolator
 import android.widget.Toast
+import androidx.core.content.ContextCompat
+import com.verenu.app.VerenuPillPlacement.Box
+import com.verenu.app.VerenuPillPlacement.Spot
+import kotlin.math.roundToInt
 
 class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Listener {
 
@@ -30,6 +37,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         private const val IME_SETTLE_MS = 40L
         private const val CONTEXT_CHARS = 200
         private const val SNOOZE_MS = 15L * 60_000L
+        private const val FIELD_LOOKUP_MS = 100L
+        private const val FIELD_FORGET_MS = 1_000L
         private const val PLACEMENT_SYNC_MAX_AGE_MS = 750L
         private const val PLACEMENT_PREFS = "verenu_pill_placement"
         private const val PREF_POSITION = "position"
@@ -69,7 +78,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         const val POLL_MUTING_MS = 100L
         const val INSERT_RETRY_MS = 2000L
         const val PENDING_MAX_AGE_MS = 60_000L
-        const val TRANSIENT_AUTO_HIDE_MS = 10_000L
         const val BACKEND_LAUNCH_COOLDOWN_MS = 20_000L
         const val BACKEND_START_WAIT_MS = 12_000L
         const val HIDE_DEBOUNCE_MS = 450L
@@ -80,6 +88,17 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         const val INSERT_ATTEMPT_MS = 350L
         const val INSERT_WAIT_FOR_FIELD_MS = 6_000L
         const val INSERT_GIVE_UP_MS = 12_000L
+
+        /** The service that is running in this process, if the user turned it on. */
+        @Volatile private var running: VerenuAccessibilityService? = null
+
+        /** How long the pill stays hidden after it was dropped on the hide area. */
+        fun hiddenForMs(): Long =
+            ((running?.snoozedUntilMs ?: 0L) - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+
+        fun showHiddenPill() {
+            running?.let { service -> service.mainHandler.post { service.endSnooze() } }
+        }
 
         internal fun nextPollDelayMs(
             recording: Boolean,
@@ -124,7 +143,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     @Volatile private var deviceLocked = false
 
     @Volatile private var overlayState = VerenuOverlayView.State.IDLE
-    @Volatile private var overlayErrorMessage = ""
     private enum class ErrorAction {
         RETRY_START,
         RETRY_STOP,
@@ -142,11 +160,22 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     @Volatile private var lastInsertedStrategy = "direct_accessibility"
     @Volatile private var lastInsertedPackage = ""
     @Volatile private var lastInsertionAckAttemptMs = 0L
-    @Volatile private var transientShownAtMs = 0L
+    @Volatile private var errorShownAtMs = 0L
+    @Volatile private var backendRecording = false
     @Volatile private var lastBackendLaunchMs = 0L
     private var overlayParams: WindowManager.LayoutParams? = null
-    private var overlayMoveAnimator: ValueAnimator? = null
-    private var gliding = false
+    private var hideArea: VerenuHideArea? = null
+    private lateinit var notices: VerenuPillNotices
+
+    /** Where the pill rests, and where it is on its way there. */
+    private var spot: Spot? = null
+    private var anchorX = 0f
+    private var anchorY = 0f
+    private var moveAnimator: ValueAnimator? = null
+    private var fieldBounds: Box? = null
+    private var fieldBoundsAtMs = 0L
+    private var belowField = false
+    private var besideField = false
     @Volatile private var pillPosition = VerenuPillPlacement.DEFAULT_POSITION
     @Volatile private var pillDockPosition = VerenuPillPlacement.DEFAULT_DOCK_POSITION
     @Volatile private var coverKeyboardMic = true
@@ -157,10 +186,19 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     private var lastCoverState = ""
     private var coverSizePx = 0
 
-    private var snoozedUntilMs = 0L
+    @Volatile private var snoozedUntilMs = 0L
     private var dragging = false
-    private var snoozeTarget: View? = null
-    private val snoozeTargetRect = android.graphics.Rect()
+    private var hideZone: VerenuHideZone? = null
+    private var hideHit = VerenuHideZone.Hit.OUTSIDE
+    private var dragFrom = Box(0, 0, 0, 0)
+    private var grabX = 0f
+    private var grabY = 0f
+    private var talkingByHold = false
+    private val retryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (overlayState == VerenuOverlayView.State.ERROR) onPillRetry()
+        }
+    }
     @Volatile private var online = true
     private var netCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private var micCache: android.graphics.Rect? = null
@@ -172,6 +210,11 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     override fun onServiceConnected() {
         bridge = VerenuBridge(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        notices = VerenuPillNotices(this)
+        running = this
+        ContextCompat.registerReceiver(
+            this, retryReceiver, IntentFilter(VerenuPillNotices.ACTION_RETRY), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         deviceLocked = isDeviceLocked()
         loadPlacementPrefs()
         try {
@@ -199,7 +242,15 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     override fun onUnbind(intent: Intent?): Boolean {
         stopConnectivityWatch()
+        if (running === this) running = null
+        try {
+            unregisterReceiver(retryReceiver)
+        } catch (_: IllegalArgumentException) {
+            // It never connected.
+        }
         mainHandler.removeCallbacks(imeVisibilityCheck)
+        mainHandler.removeCallbacks(endError)
+        mainHandler.removeCallbacks(endSnoozeLater)
         poller?.removeCallbacksAndMessages(null)
         requester?.removeCallbacksAndMessages(null)
         requester?.post {
@@ -223,10 +274,10 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     }
 
     override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
-        val snoozeLeftMs = (snoozedUntilMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
         writer.println("keyboardVisible=$keyboardVisible editable=$hasEditableFocus attached=$overlayAttached state=$overlayState")
         writer.println("position=$pillPosition dock=$pillDockPosition cover=$coverKeyboardMic coverBounds=$coverBounds")
-        writer.println("hideOffline=$hidePillOffline online=$online snoozeLeftMs=$snoozeLeftMs backendUp=$backendWasUp")
+        writer.println("hideOffline=$hidePillOffline online=$online snoozeLeftMs=${hiddenForMs()} backendUp=$backendWasUp")
+        writer.println("spot=$spot field=$fieldBounds hide=$hideHit ${overlay?.debugDescribe() ?: "no pill"}")
         writer.println("shouldShow=${shouldShowOverlay()} placementSyncAgeMs=${SystemClock.elapsedRealtime() - lastPlacementSyncMs}")
     }
 
@@ -344,7 +395,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             }
             mainHandler.post {
                 stopDictationService()
-                overlayErrorMessage = ""
                 setOverlayState(VerenuOverlayView.State.IDLE)
                 hideOverlay()
             }
@@ -517,13 +567,11 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    private fun shouldShowOverlay(): Boolean =
-        (keyboardVisible && hasEditableFocus && !suppressedForNow()) ||
-            isDictationActive() ||
-            transientNoticeVisible()
-
-    private fun suppressedForNow(): Boolean =
-        SystemClock.elapsedRealtime() < snoozedUntilMs || (hidePillOffline && !online)
+    private fun shouldShowOverlay(): Boolean = when {
+        SystemClock.elapsedRealtime() < snoozedUntilMs -> false
+        isDictationActive() || overlayState == VerenuOverlayView.State.ERROR -> true
+        else -> keyboardVisible && hasEditableFocus && (online || !hidePillOffline)
+    }
 
     private fun startConnectivityWatch() {
         val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
@@ -568,10 +616,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ||
                 caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
     }
-
-    private fun transientNoticeVisible(): Boolean =
-        overlayState == VerenuOverlayView.State.ERROR &&
-            System.currentTimeMillis() - transientShownAtMs < TRANSIENT_AUTO_HIDE_MS
 
     private fun refreshOverlayVisibility() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -627,93 +671,96 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         return if (resourceId != 0) resources.getDimensionPixelSize(resourceId) else 0
     }
 
-    private fun followsKeyboard() = pillPosition.startsWith("keyboard-")
-
     private fun seeksKeyboardMic() =
         VerenuPillPlacement.seeksKeyboardMic(coverKeyboardMic, keyboardVisible, isDocked())
 
     private fun isDocked(): Boolean =
         isDictationActive() && !(keyboardVisible && hasEditableFocus && imeTopPx() != null)
 
-    private fun placeOverlay(params: WindowManager.LayoutParams) {
+    /** Where the pill belongs right now. */
+    private fun restingSpot(): Spot {
         val density = resources.displayMetrics.density
-        val margin = (12 * density).toInt()
+        val gap = 8 * density
         val docked = isDocked()
-        val imeTop = if (keyboardVisible) imeTopPx() else null
-        val screenWidth = realScreenWidthPx()
-        val imeBounds = if (keyboardVisible) imeBoundsPx() else null
-
+        val keyboard = if (keyboardVisible) imeBoundsPx()?.toBox() else null
         val cover = coverBounds
-        when {
-            cover != null && !docked && imeTop != null -> {
-                val pad = (4 * density).toInt()
-                val size = coverSizePx
-                val imeRight = (imeBounds?.right ?: screenWidth).coerceAtMost(screenWidth)
-                val imeTopEdge = imeBounds?.top ?: 0
-                val right = minOf(cover.centerX() + size / 2, imeRight - (2 * density).toInt())
-                val viewHeight = overlay?.height?.takeIf { it > 0 } ?: (size + 2 * pad)
-                params.gravity = Gravity.TOP or Gravity.RIGHT
-                params.x = (screenWidth - right - pad).coerceAtLeast(0)
-                params.y = (cover.centerY() - viewHeight / 2).coerceAtLeast(imeTopEdge - pad).coerceAtLeast(0)
+        val size = if (coverSizePx > 0) coverSizePx.toFloat() else VerenuOverlayView.SIZE_DP * density
+        val safe = safeArea()
+        // It stays with the field when the keyboard closes during a dictation.
+        val beside = if (pillPosition == VerenuPillPlacement.FIELD) besideField(size, gap, safe, keyboard) else null
+        besideField = beside != null
+        belowField = beside?.alignY == 0f
+        return when {
+            cover != null && !docked && keyboard != null -> {
+                val edge = (2 * density).toInt()
+                VerenuPillPlacement.micSpot(
+                    cover.toBox(), size, Box(edge, 0, realScreenWidthPx() - edge, realScreenHeightPx()),
+                )
             }
-            docked && followsKeyboard() -> placeOnScreen(params, pillDockPosition)
-            !followsKeyboard() -> placeOnScreen(params, pillPosition)
-            imeTop != null -> {
-                val above = (realScreenHeightPx() - imeTop + (8 * density).toInt()).coerceAtLeast(0)
-                params.y = above
-                val left = (imeBounds?.left ?: 0).coerceIn(0, screenWidth)
-                val right = (imeBounds?.right ?: screenWidth).coerceIn(left, screenWidth)
-                when (pillPosition) {
-                    "keyboard-left" -> {
-                        params.gravity = Gravity.BOTTOM or Gravity.LEFT
-                        params.x = left + margin
-                    }
-                    "keyboard-right" -> {
-                        params.gravity = Gravity.BOTTOM or Gravity.RIGHT
-                        params.x = screenWidth - right + margin
-                    }
-                    else -> {
-                        params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                        params.x = (left + right) / 2 - screenWidth / 2
-                    }
-                }
-            }
-            else -> placeOnScreen(params, pillDockPosition)
+            !VerenuPillPlacement.followsKeyboard(pillPosition) -> screenSpot(pillPosition, safe)
+            beside != null -> beside
+            docked || keyboard == null -> screenSpot(pillDockPosition, safe)
+            pillPosition == VerenuPillPlacement.FIELD ->
+                VerenuPillPlacement.keyboardSpot("keyboard-right", keyboard, size, gap, safe)
+            else -> VerenuPillPlacement.keyboardSpot(pillPosition, keyboard, size, gap, safe)
         }
     }
 
-    private fun placeOnScreen(params: WindowManager.LayoutParams, position: String) {
+    private fun besideField(size: Float, gap: Float, safe: Box, keyboard: Box?): Spot? {
+        val margin = (4 * resources.displayMetrics.density).toInt()
+        val bottom = if (keyboard == null) safe.bottom else minOf(safe.bottom, keyboard.top - margin)
+        val open = Box(safe.left, safe.top, safe.right, bottom)
+        return focusedFieldBounds()?.let { VerenuPillPlacement.fieldSpot(it, size, gap, open, belowField) }
+    }
+
+    private fun screenSpot(position: String, safe: Box): Spot {
+        val cutout = if (position == "punch-hole") cutoutRect() else null
+        if (cutout == null) {
+            return VerenuPillPlacement.screenSpot(if (position == "punch-hole") "screen-top" else position, safe)
+        }
         val density = resources.displayMetrics.density
-        val margin = (12 * density).toInt()
-        val top = statusBarHeightPx() + (8 * density).toInt()
-        val bottom = navigationBarHeightPx() + margin
-        when (position) {
-            "punch-hole" -> {
-                val cutout = cutoutRect()
-                if (cutout != null) {
-                    params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    params.x = cutout.centerX() - realScreenWidthPx() / 2
-                    params.y = cutout.bottom + (4 * density).toInt()
-                } else {
-                    placeOnScreen(params, "screen-top")
-                }
-            }
-            "screen-top-left" -> edgePlacement(params, Gravity.TOP or Gravity.LEFT, margin, top)
-            "screen-top" -> edgePlacement(params, Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, top)
-            "screen-top-right" -> edgePlacement(params, Gravity.TOP or Gravity.RIGHT, margin, top)
-            "screen-left" -> edgePlacement(params, Gravity.CENTER_VERTICAL or Gravity.LEFT, margin, 0)
-            "screen-middle" -> edgePlacement(params, Gravity.CENTER, 0, 0)
-            "screen-right" -> edgePlacement(params, Gravity.CENTER_VERTICAL or Gravity.RIGHT, margin, 0)
-            "screen-bottom-left" -> edgePlacement(params, Gravity.BOTTOM or Gravity.LEFT, margin, bottom)
-            "screen-bottom-right" -> edgePlacement(params, Gravity.BOTTOM or Gravity.RIGHT, margin, bottom)
-            else -> edgePlacement(params, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 0, bottom)
-        }
+        val size = VerenuOverlayView.SIZE_DP * density
+        return VerenuPillPlacement.spotAt(cutout.centerX() - size / 2, cutout.bottom + 4 * density, 0f, size, safe)
     }
 
-    private fun edgePlacement(params: WindowManager.LayoutParams, gravity: Int, x: Int, y: Int) {
-        params.gravity = gravity
-        params.x = x
-        params.y = y
+    private fun android.graphics.Rect.toBox() = Box(left, top, right, bottom)
+
+    /** The screen without the status bar, the navigation bar and a margin. */
+    private fun safeArea(): Box {
+        val margin = (8 * resources.displayMetrics.density).toInt()
+        var left = 0
+        var right = 0
+        if (Build.VERSION.SDK_INT >= 30) {
+            val sides = windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout(),
+            )
+            left = sides.left
+            right = sides.right
+        }
+        return Box(
+            left + margin,
+            statusBarHeightPx() + margin,
+            realScreenWidthPx() - right - margin,
+            realScreenHeightPx() - navigationBarHeightPx() - margin,
+        )
+    }
+
+    private fun focusedFieldBounds(): Box? {
+        val now = SystemClock.elapsedRealtime()
+        if (now - fieldBoundsAtMs < FIELD_LOOKUP_MS) return fieldBounds
+        val node = focusedEditable(VerenuInsertionBudget(SystemClock::elapsedRealtime, 40L))
+        if (node == null) {
+            // Apps drop their focus for a moment while they lay out again.
+            if (now - fieldBoundsAtMs > FIELD_FORGET_MS) fieldBounds = null
+            return fieldBounds
+        }
+        fieldBoundsAtMs = now
+        fieldBounds = try {
+            android.graphics.Rect().also { node.getBoundsInScreen(it) }.toBox()
+        } finally {
+            node.recycle()
+        }
+        return fieldBounds
     }
 
     private fun navigationBarHeightPx(): Int = try {
@@ -732,9 +779,9 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         val view = overlay ?: return
         if (keyboardVisible && imeBoundsSettled()) imeBoundsPx()?.let { rememberImeHeight(it) }
         view.setDark(resolveDark())
-        view.setCompact(isDocked())
+        if (dragging) return
         refreshCover(view)
-        repositionOverlay()
+        moveTo(restingSpot())
     }
 
     private fun refreshCover(view: VerenuOverlayView, preferPrediction: Boolean = false) {
@@ -857,41 +904,51 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             android.content.res.Configuration.UI_MODE_NIGHT_YES
     }
 
-    private fun repositionOverlay() {
-        if (dragging || gliding) return
+    /** Moves the resting place. The capsule keeps its spot on the screen while its alignment changes. */
+    private fun moveTo(next: Spot, animated: Boolean = true) {
         val view = overlay ?: return
-        val params = overlayParams ?: return
-        val fromY = params.y
-        val fromX = params.x
-        val fromGravity = params.gravity
-        placeOverlay(params)
-        val toY = params.y
-        val toX = params.x
-        if (fromGravity != params.gravity) {
-            applyLayout(view, params)
+        val from = spot
+        if (next == from) return
+        spot = next
+        moveAnimator?.cancel()
+        val width = view.restWidth
+        val height = view.restHeight
+        val startX = if (from == null) next.x else anchorX + (next.alignX - from.alignX) * width
+        val startY = if (from == null) next.y else anchorY + (next.alignY - from.alignY) * height
+        view.setAlign(next.alignX, next.alignY, next.upright)
+        if (from == null || !animated || !ValueAnimator.areAnimatorsEnabled()) {
+            anchorX = next.x
+            anchorY = next.y
+            applyWindow()
             return
         }
-        if (fromY == toY && fromX == toX) {
-            params.y = toY
-            params.x = toX
-            return
-        }
-        overlayMoveAnimator?.cancel()
-        overlayMoveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 140
+        moveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 200
+            interpolator = PathInterpolator(0.2f, 0.9f, 0.25f, 1f)
             addUpdateListener {
                 val f = it.animatedValue as Float
-                params.y = (fromY + (toY - fromY) * f).toInt()
-                params.x = (fromX + (toX - fromX) * f).toInt()
-                applyLayout(view, params)
+                anchorX = startX + (next.x - startX) * f
+                anchorY = startY + (next.y - startY) * f
+                applyWindow()
             }
             start()
         }
     }
 
-    private fun applyLayout(view: VerenuOverlayView, params: WindowManager.LayoutParams) {
+    private fun fitParams(params: WindowManager.LayoutParams, view: VerenuOverlayView) {
+        if (spot == null) return
+        params.width = view.windowWidth
+        params.height = view.windowHeight
+        params.x = (anchorX - view.homeX).roundToInt()
+        params.y = (anchorY - view.homeY).roundToInt()
+    }
+
+    private fun applyWindow() {
+        val view = overlay ?: return
+        val params = overlayParams ?: return
+        fitParams(params, view)
         try {
-            if (overlayAttached && overlay === view) windowManager.updateViewLayout(view, params)
+            if (overlayAttached) windowManager.updateViewLayout(view, params)
         } catch (e: Exception) {
             Log.w(TAG, "cannot move overlay", e)
         }
@@ -979,7 +1036,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     private fun showOverlay() {
         if (overlayAttached) return
-        if ((followsKeyboard() || seeksKeyboardMic()) &&
+        if ((VerenuPillPlacement.followsKeyboard(pillPosition) || seeksKeyboardMic()) &&
             !isDictationActive() && !imeLayoutKnown() && !imeBoundsSettled()
         ) {
             if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "overlay waiting for keyboard bounds ime=${imeBoundsPx()}")
@@ -989,32 +1046,64 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             val view = VerenuOverlayView(this).apply {
                 listener = this@VerenuAccessibilityService
                 setDark(resolveDark())
-                setCompact(isDocked())
                 refreshCover(this, preferPrediction = true)
             }
             val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
+                0,
+                0,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT,
-            )
-            placeOverlay(params)
+            ).apply {
+                gravity = Gravity.TOP or Gravity.LEFT
+                // The pill animates itself. Left alone, Android also slides the window
+                // each time it moves or resizes, which throws the pill sideways.
+                windowAnimations = 0
+                stopMoveAnimation(this)
+                if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+                if (Build.VERSION.SDK_INT >= 28) {
+                    layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+            }
+            belowField = false
+            val at = restingSpot()
+            spot = at
+            anchorX = at.x
+            anchorY = at.y
+            view.setAlign(at.alignX, at.alignY, at.upright)
+            view.updateState(shownState(), canRetry = errorAction != ErrorAction.DISMISS)
+            fitParams(params, view)
+            val area = VerenuHideArea(this, windowManager).also { it.attach() }
+            hideArea = area
             windowManager.addView(view, params)
             overlay = view
             overlayParams = params
             overlayAttached = true
-            setOverlayState(overlayState)
             view.animateIn()
-            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "overlay attached cover=$coverSizePx")
-            if (Log.isLoggable(TAG, Log.DEBUG)) {
-                view.postDelayed({ Log.d(TAG, "overlay ${view.debugDescribe()}") }, 700L)
-            }
+            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "overlay attached ${view.debugDescribe()}")
         } catch (e: Exception) {
+            hideArea?.detach()
+            hideArea = null
             Log.e(TAG, "cannot attach overlay", e)
+        }
+    }
+
+    private fun stopMoveAnimation(params: WindowManager.LayoutParams) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            params.setCanPlayMoveAnimation(false)
+            return
+        }
+        // PRIVATE_FLAG_NO_MOVE_ANIMATION, which had no public setter before Android 14.
+        runCatching {
+            val flags = WindowManager.LayoutParams::class.java.getField("privateFlags")
+            flags.setInt(params, flags.getInt(params) or 0x40)
         }
     }
 
@@ -1025,15 +1114,18 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
         mainHandler.removeCallbacks(hideOverlayRunnable)
         hideScheduled = false
-        overlayMoveAnimator?.cancel()
+        moveAnimator?.cancel()
         dragging = false
-        hideSnoozeTarget()
-        if (overlayState == VerenuOverlayView.State.CANCELLED) overlayState = VerenuOverlayView.State.IDLE
+        val area = hideArea
+        hideArea = null
+        area?.hide()
         val view = overlay ?: return
         overlay = null
         overlayParams = null
         overlayAttached = false
+        spot = null
         view.animateOut {
+            area?.detach()
             try {
                 windowManager.removeView(view)
             } catch (e: Exception) {
@@ -1042,44 +1134,61 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    private fun setOverlayState(next: VerenuOverlayView.State) {
+    private fun shownState(): VerenuOverlayView.State =
+        if (overlayState == VerenuOverlayView.State.IDLE && holdRelease.startInFlight) {
+            VerenuOverlayView.State.STARTING
+        } else {
+            overlayState
+        }
+
+    /** [done] shows the check for a moment on the way back to idle. */
+    private fun setOverlayState(next: VerenuOverlayView.State, done: Boolean = false) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { setOverlayState(next) }
+            mainHandler.post { setOverlayState(next, done) }
             return
         }
+        if (overlayState == VerenuOverlayView.State.ERROR && next != overlayState) {
+            mainHandler.removeCallbacks(endError)
+            notices.clear()
+        }
         overlayState = next
-        if (next != VerenuOverlayView.State.ERROR) {
-            overlayErrorMessage = ""
-            errorAction = ErrorAction.RETRY_TRANSCRIPTION
-        }
-        if (next == VerenuOverlayView.State.ERROR || next == VerenuOverlayView.State.CANCELLED) {
-            transientShownAtMs = System.currentTimeMillis()
-        }
+        if (next != VerenuOverlayView.State.ERROR) errorAction = ErrorAction.RETRY_TRANSCRIPTION
+        overlay?.updateState(
+            if (done) VerenuOverlayView.State.DONE else shownState(),
+            canRetry = next == VerenuOverlayView.State.ERROR && errorAction != ErrorAction.DISMISS,
+        )
         refreshOverlayVisibility()
-        val view = overlay ?: return
-        if (next == VerenuOverlayView.State.ERROR && overlayErrorMessage.isNotEmpty()) {
-            view.setError(overlayErrorMessage, retry = errorAction != ErrorAction.DISMISS)
-        } else {
-            view.updateState(next)
-        }
     }
 
+    /** The pill only shows that something went wrong. A notification says what, and both leave together. */
     private fun showOverlayError(
         message: String,
         action: ErrorAction = ErrorAction.RETRY_TRANSCRIPTION,
     ) {
-        val safe = message.trim().ifEmpty { "Something went wrong" }
-        overlayErrorMessage = safe.take(240)
         errorAction = action
+        errorShownAtMs = SystemClock.elapsedRealtime()
         setOverlayState(VerenuOverlayView.State.ERROR)
+        notices.show(
+            message.trim().ifEmpty { "Something went wrong" }.take(240),
+            canRetry = action != ErrorAction.DISMISS,
+        )
+        mainHandler.removeCallbacks(endError)
+        mainHandler.postDelayed(endError, VerenuPillNotices.SHOWN_MS)
+    }
+
+    private val endError = Runnable {
+        if (overlayState != VerenuOverlayView.State.ERROR) return@Runnable
+        setOverlayState(
+            // A stop or cancel that failed leaves the recording running.
+            if (backendRecording) VerenuOverlayView.State.RECORDING else VerenuOverlayView.State.IDLE,
+        )
     }
 
     override fun onPillTap() {
         when (overlayState) {
             VerenuOverlayView.State.IDLE -> startDictation()
-            VerenuOverlayView.State.CANCELLED -> Unit
             VerenuOverlayView.State.RECORDING -> stopDictation()
-            VerenuOverlayView.State.ERROR -> retryDictation()
+            VerenuOverlayView.State.ERROR -> onPillRetry()
             else -> Unit
         }
     }
@@ -1087,87 +1196,121 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     private val holdRelease = VerenuHoldRelease()
 
     override fun onPillHoldStart() {
-        if (holdRelease.holdStart(overlayState == VerenuOverlayView.State.IDLE)) startDictation()
+        if (!holdRelease.holdStart(overlayState == VerenuOverlayView.State.IDLE)) return
+        talkingByHold = true
+        startDictation()
     }
 
     override fun onPillHoldEnd() {
+        talkingByHold = false
         if (holdRelease.holdEnd(overlayState == VerenuOverlayView.State.RECORDING)) stopDictation()
     }
 
-    override fun onPillCancel() = requestCancel()
-
-    override fun onPillDragStart() {
-        if (overlayAttached.not()) return
-        dragging = true
-        overlayMoveAnimator?.cancel()
-        if (!isDictationActive()) showSnoozeTarget()
+    override fun onPillHoldAbort() {
+        talkingByHold = false
+        onPillCancel()
     }
 
-    override fun onPillDragMove(rawX: Int, rawY: Int) {
-        if (!dragging) return
+    override fun onPillCancel() {
+        if (holdRelease.cancel(overlayState == VerenuOverlayView.State.RECORDING)) requestCancel()
+        else if (holdRelease.startInFlight) overlay?.updateState(VerenuOverlayView.State.IDLE)
+    }
+
+    private fun capsule(view: VerenuOverlayView): Box {
+        val at = spot ?: return Box(0, 0, 0, 0)
+        val left = (anchorX - at.alignX * view.restWidth).roundToInt()
+        val top = (anchorY - at.alignY * view.restHeight).roundToInt()
+        return Box(left, top, left + view.restWidth.roundToInt(), top + view.restHeight.roundToInt())
+    }
+
+    override fun onPillDragStart(rawX: Float, rawY: Float) {
         val view = overlay ?: return
-        val params = overlayParams ?: return
-        params.gravity = Gravity.TOP or Gravity.LEFT
-        params.x = rawX - view.width / 2
-        params.y = rawY - view.height / 2
-        applyLayout(view, params)
-        snoozeTarget?.let {
-            val hot = isOverSnoozeTarget(rawX, rawY)
-            it.scaleX = if (hot) 1.08f else 1f
-            it.scaleY = if (hot) 1.08f else 1f
-            it.alpha = if (hot) 1f else 0.82f
-        }
+        dragging = true
+        moveAnimator?.cancel()
+        dragFrom = capsule(view)
+        grabX = anchorX - rawX
+        grabY = anchorY - rawY
+        hideHit = VerenuHideZone.Hit.OUTSIDE
+        hideZone = VerenuHideZone(realScreenHeightPx(), resources.displayMetrics.density).apply { start(rawY) }
     }
 
-    override fun onPillDragEnd(rawX: Int, rawY: Int) {
+    override fun onPillDragMove(rawX: Float, rawY: Float) {
+        val view = overlay ?: return
+        val zone = hideZone ?: return
         if (!dragging) return
-        val inside = isOverSnoozeTarget(rawX, rawY)
-        hideSnoozeTarget()
-        if (inside) {
-            dragging = false
-            snoozeFor(SNOOZE_MS)
+        anchorX = rawX + grabX
+        anchorY = rawY + grabY
+        applyWindow()
+        val hit = zone.hit(rawY)
+        if (hit == hideHit) return
+        hideHit = hit
+        val armed = hit == VerenuHideZone.Hit.ARMED
+        view.setLifted(true, overHideArea = armed)
+        if (armed) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        if (hit == VerenuHideZone.Hit.OUTSIDE) {
+            hideArea?.hide()
             return
         }
-        val snap = VerenuPillPlacement.snapFor(rawX, rawY, dropContext())
-        val unchanged = snap == null || snap.position == placementFor(snap.target)
-        if (snap != null && !unchanged) adoptSnap(snap)
-        glideFromDrag()
-        dragging = false
-    }
-
-    private fun placementFor(target: String) =
-        if (target == VerenuPillPlacement.TARGET_DOCK) pillDockPosition else pillPosition
-
-    private fun dropContext(): VerenuPillPlacement.DropContext {
-        val ime = if (keyboardVisible) imeBoundsPx() else null
-        return VerenuPillPlacement.DropContext(
-            screenWidth = realScreenWidthPx(),
-            screenHeight = realScreenHeightPx(),
-            docked = isDocked(),
-            position = pillPosition,
-            coveringKeyboardMic = VerenuPillPlacement.holdsKeyboardMic(
-                micFound = coverBounds != null,
-                coverEnabled = coverKeyboardMic,
-                docked = isDocked(),
-                micLocationKnown = keyboardVisible && predictedMicBounds() != null,
+        val recording = overlayState == VerenuOverlayView.State.RECORDING || holdRelease.startInFlight
+        hideArea?.show(
+            getString(
+                when {
+                    !armed -> R.string.verenu_hide_further
+                    recording -> R.string.verenu_hide_release_recording
+                    else -> R.string.verenu_hide_release
+                },
             ),
-            keyboardLeft = ime?.left,
-            keyboardTop = ime?.top,
-            keyboardRight = ime?.right,
-            keyboardReach = (96 * resources.displayMetrics.density).toInt(),
+            armed = armed,
+            dark = resolveDark(),
+            height = realScreenHeightPx() - zone.top,
+            bottomInset = navigationBarHeightPx(),
         )
     }
 
-    private fun adoptSnap(snap: VerenuPillPlacement.Snap) {
-        val previous = placementFor(snap.target)
-        setPlacement(snap.target, snap.position)
-        Toast.makeText(this, "Pill moved: ${VerenuPillPlacement.label(snap.position)}", Toast.LENGTH_SHORT).show()
+    override fun onPillDragEnd(rawX: Float, rawY: Float, cancelled: Boolean) {
+        val view = overlay
+        if (!dragging || view == null) return
+        dragging = false
+        hideZone = null
+        hideArea?.hide()
+        if (hideHit == VerenuHideZone.Hit.ARMED && !cancelled) {
+            if (overlayState == VerenuOverlayView.State.RECORDING || holdRelease.startInFlight) onPillCancel()
+            snooze()
+            return
+        }
+        // Carrying the pill while talking is not a request to move it.
+        if (!cancelled && !talkingByHold) {
+            VerenuPillPlacement.dropFor(dragFrom, capsule(view), dropContext())?.let(::adoptDrop)
+        }
+        spot = spot?.copy(x = anchorX, y = anchorY)
+        applyOverlayPresentation()
+    }
+
+    private fun dropContext(): VerenuPillPlacement.DropContext {
+        val density = resources.displayMetrics.density
+        val mic = if (keyboardVisible) keyboardMicBounds() ?: predictedMicBounds() else null
+        return VerenuPillPlacement.DropContext(
+            safe = safeArea(),
+            docked = isDocked() && !besideField,
+            position = pillPosition,
+            covering = coverBounds != null,
+            mic = mic?.toBox(),
+            reach = 40 * density,
+            magnet = 28 * density,
+        )
+    }
+
+    private fun adoptDrop(drop: VerenuPillPlacement.Drop) {
+        val dock = drop.target == VerenuPillPlacement.TARGET_DOCK
+        val oldPosition = if (dock) pillDockPosition else pillPosition
+        val oldCover = coverKeyboardMic
+        setPlacement(dock, drop.position, drop.cover ?: oldCover)
         val handler = requester ?: return
         pendingPlacementSaves.incrementAndGet()
         handler.post {
             var saved = false
             try {
-                saved = bridge.savePillPosition(snap.target, snap.position)
+                saved = bridge.savePillPosition(drop.target, drop.position, drop.cover)
             } catch (e: Exception) {
                 Log.w(TAG, "pill position save failed", e)
             } finally {
@@ -1175,138 +1318,36 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             }
             if (!saved) {
                 mainHandler.post {
-                    if (placementFor(snap.target) == snap.position) setPlacement(snap.target, previous)
+                    if ((if (dock) pillDockPosition else pillPosition) == drop.position) {
+                        setPlacement(dock, oldPosition, oldCover)
+                    }
                     Toast.makeText(this, "Couldn't save the pill position", Toast.LENGTH_SHORT).show()
-                    if (overlayAttached) repositionOverlay()
+                    applyOverlayPresentation()
                 }
             }
         }
     }
 
-    private fun setPlacement(target: String, position: String) {
-        if (target == VerenuPillPlacement.TARGET_DOCK) pillDockPosition = position else pillPosition = position
+    private fun setPlacement(dock: Boolean, position: String, cover: Boolean) {
+        if (dock) pillDockPosition = position else pillPosition = position
+        coverKeyboardMic = cover
         savePlacementPrefs()
     }
 
-    private fun glideFromDrag() {
-        val view = overlay ?: return
-        val params = overlayParams ?: return
-        val screenWidth = realScreenWidthPx()
-        val screenHeight = realScreenHeightPx()
-        val width = view.width
-        val height = view.height
-        val fromX = absoluteLeft(params, width, screenWidth)
-        val fromY = absoluteTop(params, height, screenHeight)
-        val target = WindowManager.LayoutParams()
-        target.copyFrom(params)
-        dragging = false
-        placeOverlay(target)
-        val toX = absoluteLeft(target, width, screenWidth)
-        val toY = absoluteTop(target, height, screenHeight)
-        overlayMoveAnimator?.cancel()
-        gliding = true
-        overlayMoveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 160
-            addUpdateListener {
-                val f = it.animatedValue as Float
-                params.gravity = Gravity.TOP or Gravity.LEFT
-                params.x = (fromX + (toX - fromX) * f).toInt()
-                params.y = (fromY + (toY - fromY) * f).toInt()
-                applyLayout(view, params)
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    gliding = false
-                    if (!dragging && overlay === view) {
-                        placeOverlay(params)
-                        applyLayout(view, params)
-                    }
-                }
-            })
-            start()
-        }
-    }
+    private val endSnoozeLater = Runnable { endSnooze() }
 
-    private fun absoluteLeft(params: WindowManager.LayoutParams, width: Int, screenWidth: Int): Int =
-        when (params.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK) {
-            Gravity.START, Gravity.LEFT -> params.x
-            Gravity.END, Gravity.RIGHT -> screenWidth - width - params.x
-            else -> (screenWidth - width) / 2 + params.x
-        }
-
-    private fun absoluteTop(params: WindowManager.LayoutParams, height: Int, screenHeight: Int): Int =
-        when (params.gravity and Gravity.VERTICAL_GRAVITY_MASK) {
-            Gravity.TOP -> params.y
-            Gravity.BOTTOM -> screenHeight - height - params.y
-            else -> (screenHeight - height) / 2 + params.y
-        }
-
-    private fun snoozeFor(durationMs: Long) {
-        snoozedUntilMs = SystemClock.elapsedRealtime() + durationMs
-        Toast.makeText(this, "Verenu hidden for ${durationMs / 60_000L} minutes", Toast.LENGTH_SHORT).show()
-        mainHandler.removeCallbacks(hideOverlayRunnable)
+    private fun snooze() {
+        snoozedUntilMs = SystemClock.elapsedRealtime() + SNOOZE_MS
+        Toast.makeText(this, R.string.verenu_hidden, Toast.LENGTH_LONG).show()
         hideOverlay()
-        mainHandler.postDelayed({ refreshOverlayVisibility() }, durationMs + 500L)
+        mainHandler.removeCallbacks(endSnoozeLater)
+        mainHandler.postDelayed(endSnoozeLater, SNOOZE_MS)
     }
 
-    private fun isOverSnoozeTarget(x: Int, y: Int): Boolean {
-        val slop = (24 * resources.displayMetrics.density).toInt()
-        return snoozeTargetRect.width() > 0 &&
-            x in (snoozeTargetRect.left - slop)..(snoozeTargetRect.right + slop) &&
-            y in (snoozeTargetRect.top - slop)..(snoozeTargetRect.bottom + slop)
-    }
-
-    private fun showSnoozeTarget() {
-        if (snoozeTarget != null) return
-        val density = resources.displayMetrics.density
-        val label = android.widget.TextView(this).apply {
-            text = "Drop here to hide for 15 min"
-            setTextColor(0xFFFFFFFF.toInt())
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setPadding((22 * density).toInt(), (14 * density).toInt(), (22 * density).toInt(), (14 * density).toInt())
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 40 * density
-                setColor(0xE6141312.toInt())
-                setStroke((1 * density).toInt(), 0x33FFFFFF)
-            }
-            alpha = 0.82f
-        }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = statusBarHeightPx() + (24 * density).toInt()
-        }
-        try {
-            windowManager.addView(label, params)
-            snoozeTarget = label
-            label.post {
-                val loc = IntArray(2)
-                label.getLocationOnScreen(loc)
-                snoozeTargetRect.set(loc[0], loc[1], loc[0] + label.width, loc[1] + label.height)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "cannot show snooze target", e)
-        }
-    }
-
-    private fun hideSnoozeTarget() {
-        val target = snoozeTarget ?: return
-        snoozeTarget = null
-        snoozeTargetRect.setEmpty()
-        try {
-            windowManager.removeView(target)
-        } catch (e: Exception) {
-            Log.w(TAG, "cannot remove snooze target", e)
-        }
+    private fun endSnooze() {
+        mainHandler.removeCallbacks(endSnoozeLater)
+        snoozedUntilMs = 0L
+        refreshOverlayVisibility()
     }
 
     private fun requestCancel() {
@@ -1317,6 +1358,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             return
         }
         cancelRequestInFlight = true
+        // Going back to the microphone says enough, so there is no "cancelled" notice.
+        overlay?.updateState(VerenuOverlayView.State.IDLE)
         handler.post {
             val resp = try {
                 bridge.cancelRecording()
@@ -1328,7 +1371,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 cancelRequestInFlight = false
                 if (resp?.optBoolean("ok") == true) {
                     stopDictationService()
-                    setOverlayState(VerenuOverlayView.State.CANCELLED)
+                    setOverlayState(VerenuOverlayView.State.IDLE)
                 } else {
                     showOverlayError("Couldn't cancel — check connection", ErrorAction.RETRY_CANCEL)
                 }
@@ -1336,7 +1379,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    override fun onPillRetry() {
+    private fun onPillRetry() {
         when (errorAction) {
             ErrorAction.RETRY_START -> {
                 setOverlayState(VerenuOverlayView.State.IDLE)
@@ -1358,7 +1401,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 return
             }
             ErrorAction.DISMISS -> {
-                onPillDismiss()
+                setOverlayState(VerenuOverlayView.State.IDLE)
                 return
             }
             ErrorAction.RETRY_TRANSCRIPTION -> Unit
@@ -1385,26 +1428,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    override fun onPillResized() {
-        if (overlayAttached) repositionOverlay()
-    }
-
-    override fun onPillRestart() {
-        if (overlayState != VerenuOverlayView.State.CANCELLED) return
-        setOverlayState(VerenuOverlayView.State.IDLE)
-        startDictation()
-    }
-
-    override fun onPillDismiss() {
-        if (!isDictationActive() &&
-            errorAction != ErrorAction.RETRY_STOP &&
-            errorAction != ErrorAction.RETRY_CANCEL
-        ) {
-            overlayErrorMessage = ""
-            setOverlayState(VerenuOverlayView.State.IDLE)
-            if (!shouldShowOverlay()) hideOverlay()
-        }
-    }
+    override fun onPillResized() = applyWindow()
 
     private var lastBrowserSite: Triple<String, String, Long>? = null
     private var lastBrowserScanMs = 0L
@@ -1480,6 +1504,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     private fun startDictation() {
         if (!holdRelease.beginStart()) return
+        overlay?.updateState(VerenuOverlayView.State.STARTING)
         val pkg = foregroundPackage
         val editable = hasEditableFocus
         val setText = supportsSetText
@@ -1516,8 +1541,17 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             }
             mainHandler.post {
                 if (resp?.optBoolean("ok") == true) {
-                    setOverlayState(VerenuOverlayView.State.RECORDING)
-                    if (holdRelease.startFinished(recording = true)) stopDictation()
+                    when (holdRelease.startFinished(recording = true)) {
+                        VerenuHoldRelease.After.NOTHING -> setOverlayState(VerenuOverlayView.State.RECORDING)
+                        VerenuHoldRelease.After.STOP -> {
+                            setOverlayState(VerenuOverlayView.State.RECORDING)
+                            stopDictation()
+                        }
+                        VerenuHoldRelease.After.CANCEL -> {
+                            overlayState = VerenuOverlayView.State.RECORDING
+                            requestCancel()
+                        }
+                    }
                 } else {
                     holdRelease.startFinished(recording = false)
                     stopDictationService()
@@ -1556,8 +1590,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             }
         }
     }
-
-    private fun retryDictation() = onPillRetry()
 
     private fun startDictationService(): Boolean {
         try {
@@ -1713,26 +1745,13 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    private fun copyToClipboard(
-        text: String,
-        tryPaste: Boolean,
-        node: AccessibilityNodeInfo? = null,
-    ): Boolean {
-        return try {
-            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("Verenu dictation", text))
-            if (tryPaste && node != null) {
-                val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-                if (pasted) clipboard.clearPrimaryClip()
-                pasted
-            } else {
-                Toast.makeText(this, "Copied — paste manually", Toast.LENGTH_SHORT).show()
-                true
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "clipboard fallback failed", e)
-            false
-        }
+    private fun copyToClipboard(text: String): Boolean = try {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Verenu dictation", text))
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "clipboard fallback failed", e)
+        false
     }
 
     private fun schedulePoll(delayMs: Long) {
@@ -1759,15 +1778,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         } catch (e: Exception) {
             audioMuteActive = false
             Log.w(TAG, "bridge poll failed", e)
-        }
-        if ((overlayState == VerenuOverlayView.State.ERROR ||
-                overlayState == VerenuOverlayView.State.CANCELLED) &&
-            !isDictationActive() &&
-            errorAction != ErrorAction.RETRY_STOP &&
-            errorAction != ErrorAction.RETRY_CANCEL &&
-            System.currentTimeMillis() - transientShownAtMs > TRANSIENT_AUTO_HIDE_MS
-        ) {
-            hideOverlay()
         }
         schedulePoll(
             nextPollDelayMs(
@@ -1799,8 +1809,11 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             }
         }
 
+        backendRecording = snapshot.lifecycle == "recording"
         val bridgeError = snapshot.lastError
-        if (bridgeError != null && isDictationActive() && bridgeError.ageMs < 120_000L) {
+        if (bridgeError != null && isDictationActive() && bridgeError.ageMs < 120_000L &&
+            SystemClock.elapsedRealtime() - bridgeError.ageMs > errorShownAtMs
+        ) {
             stopDictationService()
             mainHandler.post {
                 showOverlayError(bridgeError.message)
@@ -1820,7 +1833,9 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             mainHandler.post {
                 if (envelope.isNotEmpty()) overlay?.setEnvelope(envelope) else overlay?.setAudioLevel(level)
             }
-            if (!snapshot.dictationActive && overlayState == VerenuOverlayView.State.RECORDING) {
+            if (!snapshot.dictationActive && !cancelRequestInFlight &&
+                overlayState == VerenuOverlayView.State.RECORDING
+            ) {
                 setOverlayState(VerenuOverlayView.State.TRANSCRIBING)
             }
 
@@ -1885,7 +1900,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             val blockedPassword = strategy == "blocked_password"
             val lengthLimited = strategy == "blocked_length"
             val manualCopy = !ok && !blockedPassword &&
-                copyToClipboard(current.text, tryPaste = false)
+                copyToClipboard(current.text)
             val ack = bridge.ackInsertion(
                 current.seq,
                 ok,
@@ -1902,7 +1917,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 lastInsertionAckAttemptMs = System.currentTimeMillis()
                 stopDictationService()
                 if (ok) {
-                    setOverlayState(VerenuOverlayView.State.IDLE)
+                    setOverlayState(VerenuOverlayView.State.IDLE, done = true)
                 } else {
                     mainHandler.post {
                         showOverlayError(
@@ -1937,7 +1952,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         val waitedMs = current.ageMs + (SystemClock.elapsedRealtime() - lookupStartedAt)
         if (waitedMs >= INSERT_WAIT_FOR_FIELD_MS) {
             lastInsertAttemptMs = now
-            val copied = copyToClipboard(current.text, tryPaste = false)
+            val copied = copyToClipboard(current.text)
             bridge.ackInsertion(
                 current.seq,
                 false,

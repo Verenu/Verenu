@@ -1040,6 +1040,8 @@ pub fn run() {
             commands::android_request_permission,
             commands::android_read_permissions,
             commands::android_evaluate_permissions,
+            commands::android_pill_hidden_ms,
+            commands::android_show_pill,
             commands::android_width_class,
             commands::android_insert_text_result,
             commands::android_on_permission_revoked,

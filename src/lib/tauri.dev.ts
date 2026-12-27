@@ -158,7 +158,7 @@ const defaultSettings: Record<string, unknown> = {
   dictation_archive_enabled: false,
   dictation_archive_audio_enabled: false,
   appearance_mode: 'system',
-  android_pill_position: 'keyboard-center',
+  android_pill_position: 'field',
   android_pill_dock_position: 'screen-bottom',
   android_pill_cover_keyboard_mic: false,
   android_pill_hide_offline: true,
@@ -1221,6 +1221,11 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
         microphone: 'granted', accessibility_service: 'granted', battery_exemption: 'granted', notifications: 'granted',
         ...(getDevSetting('__android_permissions') as Record<string, string> | null),
       } as T;
+    case 'android_pill_hidden_ms':
+      return (getDevSetting('__android_pill_hidden_ms') ?? 0) as T;
+    case 'android_show_pill':
+      writeDevSetting('__android_pill_hidden_ms', 0);
+      return 0 as T;
     case 'android_evaluate_permissions':
       return { functional: true } as T;
     case 'android_request_permission': {

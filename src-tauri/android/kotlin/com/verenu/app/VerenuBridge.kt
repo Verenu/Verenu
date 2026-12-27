@@ -164,11 +164,12 @@ class VerenuBridge(appContext: Context) {
         )
     }
 
-    fun savePillPosition(target: String, position: String): Boolean =
+    /** [cover] also switches "on the keyboard's mic button", or leaves it alone when null. */
+    fun savePillPosition(target: String, position: String, cover: Boolean? = null): Boolean =
         request(
             "POST",
             "/v1/pill/position",
-            JSONObject().put("target", target).put("value", position),
+            JSONObject().put("target", target).put("value", position).apply { cover?.let { put("cover", it) } },
         )?.optBoolean("ok") == true
 
     fun postFocus(keyboardVisible: Boolean, hasEditableFocus: Boolean): JSONObject? =

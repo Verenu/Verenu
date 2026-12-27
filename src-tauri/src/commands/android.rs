@@ -292,6 +292,30 @@ pub async fn android_read_permissions(app: AppHandle) -> Result<serde_json::Valu
     }
 }
 
+/// Milliseconds until the pill comes back after the user dropped it on the hide area.
+#[tauri::command]
+pub async fn android_pill_hidden_ms(app: AppHandle) -> Result<u64, String> {
+    pill_visibility(&app, "pillHidden").await
+}
+
+/// Brings a hidden pill back now.
+#[tauri::command]
+pub async fn android_show_pill(app: AppHandle) -> Result<u64, String> {
+    pill_visibility(&app, "showPill").await
+}
+
+#[cfg(target_os = "android")]
+async fn pill_visibility(app: &AppHandle, command: &str) -> Result<u64, String> {
+    let answer: serde_json::Value =
+        crate::android::permissions_plugin::run(app, command, serde_json::json!({})).await?;
+    Ok(answer["remainingMs"].as_u64().unwrap_or(0))
+}
+
+#[cfg(not(target_os = "android"))]
+async fn pill_visibility(_app: &AppHandle, _command: &str) -> Result<u64, String> {
+    Ok(0)
+}
+
 #[tauri::command]
 pub async fn android_on_permission_revoked(
     app: AppHandle,

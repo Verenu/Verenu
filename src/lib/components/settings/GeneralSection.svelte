@@ -25,6 +25,9 @@
     ANDROID_PILL_SCREEN_POSITION_OPTIONS,
     DEFAULT_ANDROID_PILL_POSITION,
     DEFAULT_ANDROID_PILL_DOCK_POSITION,
+    androidPillPlace,
+    androidPillPosition,
+    type AndroidPillPlace,
     type AndroidPillPosition,
     type AndroidPillScreenPosition,
     type AppearanceMode,
@@ -85,7 +88,6 @@
   let pillPosition = $state<AndroidPillPosition>(DEFAULT_ANDROID_PILL_POSITION);
   let pillDockPosition = $state<AndroidPillScreenPosition>(DEFAULT_ANDROID_PILL_DOCK_POSITION);
   let coverKeyboardMic = $state(true);
-  let coverKeyboardMicError = $state(false);
   let hidePillOffline = $state(true);
   let hidePillOfflineError = $state(false);
 
@@ -100,18 +102,17 @@
     }
   }
 
-  async function handleCoverKeyboardMic(value: boolean) {
-    coverKeyboardMic = value;
-    try {
-      await saveGeneralSetting('android_pill_cover_keyboard_mic', value);
-    } catch (err) {
-      coverKeyboardMic = !value;
-      coverKeyboardMicError = true;
-      console.error('save android_pill_cover_keyboard_mic failed:', err);
-    }
-  }
-  const pillPositionOptions = ANDROID_PILL_POSITION_OPTIONS.map(({ id, label }) => ({ value: id, label }));
-  const pillDockOptions = ANDROID_PILL_SCREEN_POSITION_OPTIONS.map(({ id, label }) => ({ value: id, label }));
+  const pillPlace = $derived(coverKeyboardMic ? 'mic' : androidPillPlace(pillPosition, DEFAULT_ANDROID_PILL_POSITION));
+  const pillPlaceOptions: { value: AndroidPillPlace; label: string }[] = [
+    { value: 'mic', label: "On the keyboard's mic button" },
+    { value: 'free', label: 'Where I drop it' },
+    ...ANDROID_PILL_POSITION_OPTIONS.map(({ id, label }) => ({ value: id, label })),
+  ];
+  const pillDockPlace = $derived(androidPillPlace(pillDockPosition, DEFAULT_ANDROID_PILL_DOCK_POSITION));
+  const pillDockOptions: { value: AndroidPillPlace; label: string }[] = [
+    { value: 'free', label: 'Where I drop it' },
+    ...ANDROID_PILL_SCREEN_POSITION_OPTIONS.map(({ id, label }) => ({ value: id, label })),
+  ];
   let autostart = $state(false);
   let legacyFeaturesError = $state('');
   let hotkey = $state(defaultHotkey);
@@ -191,23 +192,21 @@
     el.style.width = `${newW}px`;
   });
 
-  function applyPillPlacement(position: AndroidPillPosition | null, dock: AndroidPillScreenPosition | null) {
-    pillPosition = ANDROID_PILL_POSITION_OPTIONS.some((o) => o.id === position)
-      ? (position as AndroidPillPosition)
-      : DEFAULT_ANDROID_PILL_POSITION;
-    pillDockPosition = ANDROID_PILL_SCREEN_POSITION_OPTIONS.some((o) => o.id === dock)
-      ? (dock as AndroidPillScreenPosition)
-      : DEFAULT_ANDROID_PILL_DOCK_POSITION;
+  function applyPillPlacement(position: AndroidPillPosition | null, dock: AndroidPillScreenPosition | null, cover: boolean | null) {
+    pillPosition = position ?? DEFAULT_ANDROID_PILL_POSITION;
+    pillDockPosition = dock ?? DEFAULT_ANDROID_PILL_DOCK_POSITION;
+    coverKeyboardMic = cover ?? true;
   }
 
   async function refreshPillPlacement() {
     if (!isAndroid) return;
     try {
-      const [position, dock] = await Promise.all([
+      const [position, dock, cover] = await Promise.all([
         invoke<AndroidPillPosition | null>('get_setting', { key: 'android_pill_position' }),
         invoke<AndroidPillScreenPosition | null>('get_setting', { key: 'android_pill_dock_position' }),
+        invoke<boolean | null>('get_setting', { key: 'android_pill_cover_keyboard_mic' }),
       ]);
-      if (!destroyed) applyPillPlacement(position, dock);
+      if (!destroyed) applyPillPlacement(position, dock, cover);
     } catch (err) {
       console.error('refreshPillPlacement failed:', err);
     }
@@ -246,9 +245,9 @@
     applyPillPlacement(
       (settings?.android_pill_position ?? null) as AndroidPillPosition | null,
       (settings?.android_pill_dock_position ?? null) as AndroidPillScreenPosition | null,
+      settings?.android_pill_cover_keyboard_mic ?? null,
     );
 
-    coverKeyboardMic = settings?.android_pill_cover_keyboard_mic ?? true;
     hidePillOffline = settings?.android_pill_hide_offline ?? true;
 
     if (snapshotResult.status === 'rejected') console.error('GeneralSection: settings snapshot failed:', snapshotResult.reason);
@@ -259,22 +258,28 @@
     requestAnimationFrame(() => menu.scrollIntoView({ block: 'nearest' }));
   }
 
-  async function savePillPosition(position: AndroidPillPosition) {
-    pillPosition = position;
+  /** On the mic button, the saved position stays as the place for keyboards without one. */
+  async function savePillPlace(place: AndroidPillPlace) {
+    const cover = place === 'mic';
     try {
-      await saveGeneralSetting('android_pill_position', position);
+      if (!cover) {
+        pillPosition = androidPillPosition(place, pillPosition);
+        await saveGeneralSetting('android_pill_position', pillPosition);
+      }
+      coverKeyboardMic = cover;
+      await saveGeneralSetting('android_pill_cover_keyboard_mic', cover);
     } catch (err) {
-      console.error('savePillPosition failed:', err);
+      console.error('save pill position failed:', err);
       void refreshPillPlacement();
     }
   }
 
-  async function savePillDockPosition(position: AndroidPillScreenPosition) {
-    pillDockPosition = position;
+  async function savePillDockPlace(place: AndroidPillPlace) {
+    pillDockPosition = androidPillPosition(place as AndroidPillScreenPosition | 'free', pillDockPosition);
     try {
-      await saveGeneralSetting('android_pill_dock_position', position);
+      await saveGeneralSetting('android_pill_dock_position', pillDockPosition);
     } catch (err) {
-      console.error('savePillDockPosition failed:', err);
+      console.error('save pill dock position failed:', err);
       void refreshPillPlacement();
     }
   }
@@ -539,21 +544,15 @@
   </div>
   <div class="setting-row" data-setting-target="general-pill-position">
     <div>
-      <div class="label">Pill position</div>
+      <div class="label">Pill position <InfoTip text="You can also drag the pill anywhere. Drag it to the bottom of the screen to hide it for 15 minutes. Hold it still to talk, and let go to finish." label="About Pill position" /></div>
     </div>
-    <CompactSelect value={pillPosition} options={pillPositionOptions} label="Pill position" onchange={savePillPosition} />
+    <CompactSelect value={pillPlace} options={pillPlaceOptions} label="Pill position" onchange={savePillPlace} />
   </div>
   <div class="setting-row" data-setting-target="general-pill-dock-position">
     <div>
       <div class="label">Pill position without a keyboard</div>
     </div>
-    <CompactSelect value={pillDockPosition} options={pillDockOptions} label="Pill position without a keyboard" onchange={savePillDockPosition} />
-  </div>
-  <div class="setting-row" data-setting-target="general-cover-keyboard-mic">
-    <div>
-      <div class="label">Cover the keyboard's mic button <InfoTip text="If the keyboard has no mic button, the pill uses the position above. The pill cannot be moved while it covers the button. Hold it and drag it to the top to hide it for 15 minutes." label="About Cover the keyboard's mic button" /></div>
-    </div>
-    <Toggle checked={coverKeyboardMic} onchange={handleCoverKeyboardMic} label="Cover the keyboard's mic button" bind:error={coverKeyboardMicError} />
+    <CompactSelect value={pillDockPlace} options={pillDockOptions} label="Pill position without a keyboard" onchange={savePillDockPlace} />
   </div>
   <div class="setting-row" data-setting-target="general-hide-pill-offline">
     <div>

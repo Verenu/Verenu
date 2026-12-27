@@ -444,15 +444,18 @@ fn hide_pill_offline(settings: &crate::data::store::SettingsSnapshot) -> bool {
 
 fn pill_position_update(target: &str, value: &str) -> Result<&'static str, String> {
     use crate::data::store;
-    let (key, allowed): (&'static str, &[&str]) = match target {
-        "position" => (store::ANDROID_PILL_POSITION, &super::ANDROID_PILL_POSITIONS),
+    let (key, known) = match target {
+        "position" => (
+            store::ANDROID_PILL_POSITION,
+            super::is_android_pill_position(value),
+        ),
         "dock" => (
             store::ANDROID_PILL_DOCK_POSITION,
-            &super::ANDROID_PILL_SCREEN_POSITIONS,
+            super::is_android_pill_dock_position(value),
         ),
         _ => return Err("unknown pill target".to_string()),
     };
-    if allowed.contains(&value) {
+    if known {
         Ok(key)
     } else {
         Err("unknown pill position".to_string())
@@ -504,7 +507,7 @@ fn state_payload(state: &BridgeState) -> Value {
                 .get(crate::data::store::ANDROID_PILL_POSITION)
                 .and_then(Value::as_str)
         })
-        .filter(|value| super::ANDROID_PILL_POSITIONS.contains(value))
+        .filter(|value| super::is_android_pill_position(value))
         .unwrap_or(super::DEFAULT_ANDROID_PILL_POSITION)
         .to_string();
     let pill_dock_position = settings
@@ -514,7 +517,7 @@ fn state_payload(state: &BridgeState) -> Value {
                 .get(crate::data::store::ANDROID_PILL_DOCK_POSITION)
                 .and_then(Value::as_str)
         })
-        .filter(|value| super::ANDROID_PILL_SCREEN_POSITIONS.contains(value))
+        .filter(|value| super::is_android_pill_dock_position(value))
         .unwrap_or(super::DEFAULT_ANDROID_PILL_DOCK_POSITION)
         .to_string();
     let cover_keyboard_mic = settings
@@ -901,11 +904,19 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let Some(app) = state.app.clone() else {
                 return err(503, "Service Unavailable", "backend not ready");
             };
-            if let Err(message) =
-                crate::commands::save_setting(app.clone(), key.to_string(), json!(value)).await
-            {
-                log::warn!("android bridge: pill position save failed: {message}");
-                return err(500, "Internal Server Error", "could not save pill position");
+            // Dropping the pill off or on the keyboard's mic button changes both.
+            let cover = body_json.get("cover").and_then(Value::as_bool);
+            let changes = [
+                Some((key, json!(value))),
+                cover.map(|cover| (crate::data::store::ANDROID_PILL_COVER_KEYBOARD_MIC, json!(cover))),
+            ];
+            for (key, value) in changes.into_iter().flatten() {
+                if let Err(message) =
+                    crate::commands::save_setting(app.clone(), key.to_string(), value).await
+                {
+                    log::warn!("android bridge: pill position save failed: {message}");
+                    return err(500, "Internal Server Error", "could not save pill position");
+                }
             }
             let _ = app.emit(
                 "verenu:android-pill-position-changed",
@@ -1549,6 +1560,15 @@ mod tests {
             pill_position_update("dock", "screen-bottom-right"),
             Ok(store::ANDROID_PILL_DOCK_POSITION)
         );
+        assert_eq!(
+            pill_position_update("position", "field"),
+            Ok(store::ANDROID_PILL_POSITION)
+        );
+        assert_eq!(
+            pill_position_update("dock", "free:1.0000,0.4200"),
+            Ok(store::ANDROID_PILL_DOCK_POSITION)
+        );
+        assert!(pill_position_update("dock", "field").is_err());
         assert!(pill_position_update("dock", "keyboard-left").is_err());
         assert!(pill_position_update("position", "somewhere").is_err());
         assert!(pill_position_update("cover", "screen-top").is_err());
@@ -1586,7 +1606,7 @@ mod tests {
     async fn bridge_state_reports_pill_placement_defaults() {
         let (addr, token) = spawn_test_server().await;
         let (_, state) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
-        assert_eq!(state["pillPosition"], "keyboard-center");
+        assert_eq!(state["pillPosition"], "field");
         assert_eq!(state["pillDockPosition"], "screen-bottom");
         assert_eq!(state["coverKeyboardMic"], true);
     }

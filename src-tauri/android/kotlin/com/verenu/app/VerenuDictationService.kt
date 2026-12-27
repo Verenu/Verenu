@@ -117,7 +117,7 @@ class VerenuDictationService : Service() {
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.verenu_recording_title))
             .setContentText(getString(R.string.verenu_recording_text))
-            .setSmallIcon(android.R.drawable.presence_audio_online)
+            .setSmallIcon(R.drawable.verenu_ic_notification)
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)

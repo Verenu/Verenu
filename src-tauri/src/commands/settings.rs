@@ -424,10 +424,10 @@ pub fn validate_setting(key: &str, value: &serde_json::Value) -> Result<(), Stri
         SettingKind::PillEdge => value.as_str().is_some_and(store::is_supported_pill_edge),
         SettingKind::AndroidPillPosition => value
             .as_str()
-            .is_some_and(|v| crate::android::ANDROID_PILL_POSITIONS.contains(&v)),
+            .is_some_and(crate::android::is_android_pill_position),
         SettingKind::AndroidPillDockPosition => value
             .as_str()
-            .is_some_and(|v| crate::android::ANDROID_PILL_SCREEN_POSITIONS.contains(&v)),
+            .is_some_and(crate::android::is_android_pill_dock_position),
         SettingKind::AccentColor => {
             value.is_null()
                 || value
