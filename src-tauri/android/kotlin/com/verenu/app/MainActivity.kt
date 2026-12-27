@@ -52,6 +52,7 @@ class MainActivity : TauriActivity() {
       @JavascriptInterface
       fun imeVisible(): Boolean = this@MainActivity.imeVisible
     }, "VerenuInsets")
+    VerenuShell(this, webView)
     webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateNavOverlap() }
   }
 
@@ -69,6 +70,7 @@ class MainActivity : TauriActivity() {
       VerenuKeystore(this).deleteProviderCredentials()
     }
     VerenuPendingDeletion.wipeBeforeWebView(dataDir, android.os.Process.myPid())
+    theme.applyStyle(R.style.VerenuAccent, true)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     // Portrait only: Verenu has no landscape layout. (Android 16 ignores this on
@@ -100,7 +102,9 @@ class MainActivity : TauriActivity() {
     val content = findViewById<View>(android.R.id.content) ?: return
     val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
       Configuration.UI_MODE_NIGHT_YES
-    content.setBackgroundColor(Color.parseColor(if (night) "#161514" else "#fcfcfa"))
+    if (!VerenuShell.paintLast(this)) {
+      content.setBackgroundColor(Color.parseColor(if (night) "#161514" else "#fcfcfa"))
+    }
     val baseLeft = content.paddingLeft
     val baseTop = content.paddingTop
     val baseRight = content.paddingRight

@@ -102,6 +102,13 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             running?.let { service -> service.mainHandler.post { service.endSnooze() } }
         }
 
+        /** Where the pill is on the screen, for the app's own pages to keep clear of it. Null while it is hidden. */
+        internal fun pillOnScreen(): Box? {
+            val service = running ?: return null
+            val view = service.overlay?.takeIf { it.isAttachedToWindow } ?: return null
+            return service.capsule(view).takeUnless { it.empty }
+        }
+
         private const val NO_ANSWER = "Verenu did not answer. Try again."
 
         /** What the app says went wrong. [fallback] is for when it says nothing, which is never the network. */

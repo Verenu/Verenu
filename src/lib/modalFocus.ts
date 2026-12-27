@@ -1,3 +1,5 @@
+import { phone } from './phone/phone.svelte';
+
 type ModalFocusOptions = {
   active: boolean;
   initialFocus?: () => HTMLElement | null;
@@ -26,7 +28,8 @@ export function modalFocusTrap(node: HTMLElement, options: ModalFocusOptions) {
   function tryFocusInside(): boolean {
     const preferred = current.initialFocus?.();
     const [first] = getFocusableElements(node);
-    const target = preferred ?? first ?? node;
+    // On a phone, focusing a field brings up the keyboard and hides half the sheet. Only one that asks for it gets it.
+    const target = phone.on ? (preferred?.matches('[data-autofocus]') ? preferred : node) : preferred ?? first ?? node;
     if (!target?.isConnected) {
       return false;
     }

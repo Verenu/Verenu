@@ -43,14 +43,13 @@ test('mobile Context editor hides desktop paste preference and preserves synced 
   try {
     await page.goto(session.access.localAccessUrl);
     await page.getByRole('button', { name: 'Groups', exact: true }).click();
-    await page.getByRole('tab', { name: 'Synced desktop CLI', exact: true }).click();
-    await page.getByRole('button', { name: 'More options', exact: true }).click();
+    await page.locator('.pane.active').getByRole('button', { name: /^Synced desktop CLI/ }).click();
     await page.getByRole('button', { name: 'Smart spacing and capitalization', exact: true }).scrollIntoViewIfNeeded();
     await expect(page.getByRole('switch', { name: 'Paste in chunks', exact: true })).toHaveCount(0);
     await page.screenshot({ path: path.join(evidenceDir, `paste-chunks-mobile-${test.info().project.name}.png`) });
     await page.getByRole('button', { name: 'Edit context group', exact: true }).click();
     await page.locator('#context-name').fill('Synced desktop tool');
-    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect((await session.invoke('get_contexts')).find(row => row.id === context.id).name).toBe('Synced desktop tool');
     expect((await session.invoke('get_contexts')).find(row => row.id === context.id).paste_in_chunks).toBe(true);

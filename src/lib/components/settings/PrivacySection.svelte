@@ -8,7 +8,9 @@
   import PrivacyConsentSettings from '../../legal/PrivacyConsentSettings.svelte';
   import ConsentHint from '../../legal/ConsentHint.svelte';
   import { consentBlocked, consentStore, requireConsent } from '../../legal/consentStore.svelte';
+  import CompactSelect from '../CompactSelect.svelte';
   import Dropdown from '../Dropdown.svelte';
+  import { phone } from '../../phone/phone.svelte';
   import { loadSettingsSnapshot, saveSetting, type HistoryRetention } from '../../settings';
   import { setServiceChecksEnabled } from '../../serviceStatus';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -357,6 +359,9 @@
 <h3 class="settings-subhead" class:first={!termsFirst}>Kept on this device</h3>
 <div class="setting-row" data-setting-target="privacy-history">
   <div><div class="label">Transcription history</div></div>
+  {#if phone.on}
+    <CompactSelect value={historyRetention} options={historyOptions.map((option) => ({ value: option, label: option }))} label="Transcription history" onchange={(value) => void requestHistoryRetention(value)} />
+  {:else}
   <Dropdown bind:open={historyDropdownOpen} closeSelector=".history-dropdown">
     <div class="ui-dropdown history-dropdown">
       <button
@@ -403,6 +408,7 @@
       {/if}
     </div>
   </Dropdown>
+  {/if}
 </div>
 <div class="setting-row" data-setting-target="privacy-backup">
   <div>

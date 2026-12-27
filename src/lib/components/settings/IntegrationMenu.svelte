@@ -1,6 +1,8 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
   import Dropdown from '../Dropdown.svelte';
+  import Dialog from '../Dialog.svelte';
+  import { phone } from '../../phone/phone.svelte';
   import { popoverPop, MOTION_MS } from '../../motion';
 
   let {
@@ -22,6 +24,16 @@
   }
 </script>
 
+{#if phone.on}
+  <button id={triggerId} type="button" class="icon-btn menu-trigger" aria-label={label} aria-haspopup="dialog" onclick={() => (open = true)}><Icon name="more" size={20} /></button>
+  {#if open}
+    <Dialog title={label} onclose={() => (open = false)}>
+      <div class="ph-options">
+        {#each items as item (item.label)}<button type="button" class="ph-option" class:danger={item.danger} disabled={item.disabled} onclick={() => choose(item)}><span>{item.label}</span></button>{/each}
+      </div>
+    </Dialog>
+  {/if}
+{:else}
 <Dropdown bind:open closeSelector=".integration-menu">
   <div class="ui-dropdown integration-menu">
     <button
@@ -63,6 +75,7 @@
     {/if}
   </div>
 </Dropdown>
+{/if}
 
 <style>
   .menu-trigger { height: 30px; width: 30px; }

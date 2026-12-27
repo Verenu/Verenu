@@ -2,6 +2,10 @@
   import { fly } from 'svelte/transition';
   import { expoOut } from 'svelte/easing';
   import Dropdown from './Dropdown.svelte';
+  import Dialog from './Dialog.svelte';
+  import Icon from './Icon.svelte';
+  import { haptic } from '../phone/native';
+  import { phone } from '../phone/phone.svelte';
   import { MOTION_MS, motionMs } from '../motion';
 
   let {
@@ -10,6 +14,7 @@
     label,
     display,
     onchange,
+    onopen,
     class: className = '',
     menuId,
     width,
@@ -24,6 +29,8 @@
     /** Shown on the button instead of the option's label, in lighter text, when the value is inherited. */
     display?: string;
     onchange: (value: T) => void;
+    /** Called as the choices open on a phone, for a list that can change while the page is up. */
+    onopen?: () => void;
     class?: string;
     menuId?: string;
     /** Fixed trigger width in px, so a changing label never moves its neighbors. */
@@ -37,6 +44,12 @@
   } = $props();
 
   let open = $state(false);
+  /** A list this long gets a search field on a phone, under the thumb. */
+  const LONG = 14;
+  let query = $state('');
+  const found = $derived(query.trim() ? options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase())) : options);
+  /** A long list opens at the choice in use. */
+  const atChoice = (node: HTMLElement) => { requestAnimationFrame(() => node.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'center' })); };
   let dropdown = $state<Dropdown>();
   const id = `compact-select-${Math.random().toString(36).slice(2, 9)}`;
   const current = $derived(options.find((option) => option.value === value)?.label ?? '');
@@ -59,15 +72,47 @@
 
   function pickSecond(next: number) {
     open = false;
+    haptic('tick');
     if (second && next !== second.value) second.onchange(next);
   }
 
   function pick(next: T) {
     open = false;
+    haptic('tick');
     if (next !== value) onchange(next);
   }
 </script>
 
+{#if phone.on}
+  <div class="ui-dropdown compact-select {className}">
+    <button type="button" class="ui-dropdown-trigger ui-dropdown-trigger--compact" aria-label={label} aria-haspopup="dialog" onclick={() => { haptic('light'); onopen?.(); query = ''; open = true; }}>
+      <span class="compact-select-label" class:inherited={display !== undefined}>{display ?? current}</span>
+      <Icon name="chevronRight" size={16} />
+    </button>
+  </div>
+  {#if open}
+    {#snippet finder()}
+      <label class="ph-field"><Icon name="search" size={20} /><input bind:value={query} type="text" inputmode="search" enterkeyhint="search" aria-label="Search" placeholder="Search" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+    {/snippet}
+    <Dialog title={label} layer={90} class={options.length > LONG ? 'sheet-tall sheet-field' : ''} footer={options.length > LONG ? finder : undefined} onclose={() => { open = false; }}>
+      <div id={menuId} use:atChoice class="ph-options" role="listbox" aria-label={label}>
+        {#each found as option (option.value)}
+          <button type="button" class="ph-option" role="option" aria-selected={option.value === value} onclick={() => pick(option.value)}>
+            <span>{option.label}{#if option.description}<small>{option.description}</small>{/if}</span><Icon name="check" size={20} />
+          </button>
+        {:else}<p class="ph-empty">Nothing matches "{query.trim()}".</p>{/each}
+      </div>
+      {#if second}
+        <h3 class="ph-options-head">{second.label}</h3>
+        <div class="ph-options" role="listbox" aria-label={second.label}>
+          {#each second.options as option (option.value)}
+            <button type="button" class="ph-option" role="option" aria-selected={option.value === second.value} onclick={() => pickSecond(option.value)}><span>{option.label}</span><Icon name="check" size={20} /></button>
+          {/each}
+        </div>
+      {/if}
+    </Dialog>
+  {/if}
+{:else}
 <Dropdown bind:this={dropdown} bind:open closeSelector={`.${id}`}>
   <div class="ui-dropdown compact-select {id} {className}" class:fixed={width !== undefined}>
     <button
@@ -123,6 +168,7 @@
     {/if}
   </div>
 </Dropdown>
+{/if}
 
 <style>
   .compact-select {

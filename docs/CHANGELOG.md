@@ -18,6 +18,8 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - **Use microphone mute button for dictation** moved from Settings > General to Settings > Microphone & sound > More options.
 - Settings > Developer opens with what is failing and how often, and shows every recent dictation step by step: recording, transcription, cleanup, and insertion. **Copy report** copies all of it with keys, file paths, and quoted text removed.
 - Settings > Integrations lists each tool on one row with its state and one button. The approval window says who is asking and what it may do.
+- Rebuilt the Android app's phone layout. It has four tabs in a floating bar, Home, Insights, Groups, and Settings, with search, filters, and the main action above them in reach of your thumb. Each tab keeps its place, popups are sheets you can pull down, and the back swipe closes the popup, then the page, then returns to Home. Buttons are larger, touch feedback follows your phone's setting, and a sheet moves its last row out from under the dictation pill. The old Style page is part of Groups.
+- Sync on a phone is one line that says whether it works, your devices, and **Add a device**. Tap a device to sync it, change its address, see what is wrong, or remove it.
 - Focus outlines, legal links, and small labels stay readable with pale, dark, and custom accents, and there is a "Skip to content" link for the keyboard.
 - Menus, dialogs, and the terms in setup now stay fully on screen in small windows and on phones.
 - Fixed the Linux close button, which let the page show through it while scrolling. Verenu now draws its own window buttons.

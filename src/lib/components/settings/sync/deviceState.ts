@@ -1,5 +1,6 @@
 import { classifyIpcError, extractIpcErrorMessage, formatSyncError } from '../../../errors';
 import type { icons } from '../../../icons';
+import { isAndroid } from '../../../platform';
 import type { PairedDevice, SyncStatus } from '../../../syncStore.svelte';
 
 /** ok: working. busy: working right now. quiet: nothing to do. warn and bad: the person should act. */
@@ -107,6 +108,14 @@ export function describeDevice(device: PairedDevice, now: number): DeviceView {
   return view('quiet', last === null ? 'Waiting for the first sync' : 'Offline');
 }
 
+/** One short line for a list of devices, where the name is already on screen. */
+export function shortState(device: PairedDevice, now: number): string {
+  const { tone, label } = describeDevice(device, now);
+  if (tone === 'busy' || needsAction(tone) || !parseSyncTime(device.last_sync_at)) return label;
+  const synced = `synced ${relativeTime(device.last_sync_at, now)}`;
+  return tone === 'ok' ? synced[0].toUpperCase() + synced.slice(1) : `Offline, ${synced}`;
+}
+
 function staleProblem(device: PairedDevice): DeviceView['problem'] {
   return {
     cause: `Open Verenu on ${device.name} to catch it up.`,
@@ -130,7 +139,7 @@ export function summarize(status: SyncStatus | null, now: number, hasNetwork = t
   if (!status.listener_active) {
     return {
       tone: 'bad', title: 'Sync is not running on this device',
-      detail: formatSyncError(status.last_error_hint ?? 'Restart Verenu and check that your system keyring is unlocked.'),
+      detail: formatSyncError(status.last_error_hint ?? (isAndroid ? 'Close Verenu and open it again.' : 'Restart Verenu and check that your system keyring is unlocked.')),
     };
   }
   const { peers } = status;

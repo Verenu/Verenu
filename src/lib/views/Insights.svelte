@@ -13,6 +13,11 @@
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import { formatAppLabel } from './home/helpers';
+  import { haptic } from '../phone/native';
+  import { currentTab, phone, phoneAppLabel } from '../phone/phone.svelte';
+  import PhoneInsights from '../phone/PhoneInsights.svelte';
+  import PhoneStack from '../phone/PhoneStack.svelte';
+  import Segmented from '../components/Segmented.svelte';
   import HabitsTab from './insights/HabitsTab.svelte';
   import Overview from './insights/Overview.svelte';
   import PlacesTab from './insights/PlacesTab.svelte';
@@ -43,7 +48,7 @@
   const appNames = $derived(new Map(contextsStore.targets.map((target) => [normalizeExe(target.executable).replace(/\.exe$/, ''), target.app_name])));
   function placeName(name: string, kind: InsightsPlace['kind']): string {
     if (kind === 'site') return name;
-    return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || formatAppLabel(name);
+    return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || (phone.on ? phoneAppLabel(name, contextsStore.installedApps) : formatAppLabel(name));
   }
 
   /** Zero stands for every group, since no group has that id. */
@@ -136,8 +141,18 @@
 
   $effect(() => {
     void session.tab;
-    void tick().then(scrollTop);
+    if (!phone.on) void tick().then(scrollTop);
   });
+
+  // The phone layout keeps this page mounted, so it catches up when someone comes back to it.
+  const onScreen = $derived(!phone.on || currentTab() === 'insights');
+  let wasOnScreen = true;
+  $effect(() => {
+    const now = onScreen;
+    if (now && !wasOnScreen) untrack(() => void load({ silent: data !== null }));
+    wasOnScreen = now;
+  });
+  const PHONE_RANGES: { value: InsightsRange; label: string }[] = [{ value: 7, label: 'Week' }, { value: 30, label: 'Month' }, { value: 90, label: '90 days' }, { value: 0, label: 'All' }];
 
   const contextName = (id: number) => {
     const context = contexts.find((entry) => entry.id === id);
@@ -170,7 +185,7 @@
     void loadContexts();
     void load({ silent: data !== null });
     void loadPricing();
-    const poll = startPolling(() => load({ silent: true }), 60_000, { immediate: false });
+    const poll = startPolling(async () => { if (onScreen) await load({ silent: true }); }, 60_000, { immediate: false });
     let unlisten: (() => void) | undefined;
     listen('verenu:transcribed', () => { if (!document.hidden) poll.request(); })
       .then((cleanup) => {
@@ -187,8 +202,60 @@
   });
 </script>
 
-<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && session.tab && !event.defaultPrevented && !document.querySelector('[aria-modal="true"]')) void back(); }} />
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && !phone.on && session.tab && !event.defaultPrevented && !document.querySelector('[aria-modal="true"]')) void back(); }} />
 
+{#snippet ranges()}
+  <div class="dock-seg"><Segmented value={session.range} options={PHONE_RANGES} label="Date range" onchange={(range) => { haptic('tick'); pickRange(range); }} /></div>
+{/snippet}
+
+{#snippet notes()}
+  {#if githubState.username && (github?.warning || githubState.error)}
+    <p class="github-warning" role="status">{github?.warning || githubState.error}</p>
+  {/if}
+
+  {#if status === 'error'}
+    <div class="failed">
+      <Callout severity="error" title="Could not load insights" action={{ label: 'Try again', onclick: () => void load() }}>
+        {error}{data ? ' These figures are from the last time it worked.' : ''}
+      </Callout>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet screen(tab: InsightsTab, loaded: InsightsPayload)}
+  {#if tab === 'habits'}<HabitsTab data={loaded} />
+  {:else if tab === 'places'}<PlacesTab data={loaded} {contexts} {placeName} oncontext={pickContext} />
+  {:else if tab === 'words'}<WordsTab data={loaded} {contextName} onadded={() => void load({ silent: true })} />
+  {:else}<SpeedTab data={loaded} {pricing} />{/if}
+{/snippet}
+
+{#if phone.on}
+  <PhoneStack tab="insights" page={session.tab} rootTools={ranges} pageTools={ranges} onclose={() => { session.tab = null; }}>
+    {#snippet root()}
+      <div class="insights ph-page">
+        <h1 class="sr-only">Insights</h1>
+        {@render notes()}
+        {#if data && !(never && !github)}
+          <div class="results" class:refreshing={status === 'loading'} aria-busy={status === 'loading'}>
+            <PhoneInsights {data} {pricing} metric={session.metric} {github} {rangeText} {placeName} {contexts} {activeContext}
+              onmetric={(metric) => (session.metric = metric)} onopen={(tab) => { haptic('light'); session.tab = tab; }} oncontext={pickContext} />
+          </div>
+        {:else if data}
+          <p class="ph-title">Insights</p>
+          <p class="ph-empty">{activeContext ? `Nothing dictated in ${activeContext.name} yet.` : 'Your first dictation starts this page. Tap the Verenu pill above your keyboard and say something.'}</p>
+          {#if activeContext}<button type="button" class="ph-btn" onclick={clearContext}>Show all context groups</button>{/if}
+        {/if}
+      </div>
+    {/snippet}
+    {#snippet detail(tab: InsightsTab)}
+      <div class="insights ph-page">
+        <header class="ph-head"><h1 class="ph-title">{TAB_TITLES[tab]}</h1></header>
+        {@render notes()}
+        {#if data}<div class="results" class:refreshing={status === 'loading'} aria-busy={status === 'loading'}>{@render screen(tab, data)}</div>{/if}
+      </div>
+    {/snippet}
+  </PhoneStack>
+{:else}
 <div class="insights" bind:this={page}>
   <header class="head">
     <div class="head-title">
@@ -206,17 +273,7 @@
       second={contexts.length > 1 ? { label: 'Context group', value: session.contextId ?? 0, options: groupOptions, onchange: (id) => pickContext(id || null) } : undefined} />
   </header>
 
-  {#if githubState.username && (github?.warning || githubState.error)}
-    <p class="github-warning" role="status">{github?.warning || githubState.error}</p>
-  {/if}
-
-  {#if status === 'error'}
-    <div class="failed">
-      <Callout severity="error" title="Could not load insights" action={{ label: 'Try again', onclick: () => void load() }}>
-        {error}{data ? ' These figures are from the last time it worked.' : ''}
-      </Callout>
-    </div>
-  {/if}
+  {@render notes()}
 
   {#if !data}
     {#if status === 'loading'}
@@ -238,16 +295,14 @@
     <div class="results" class:refreshing={status === 'loading'} aria-busy={status === 'loading'}>
       {#key session.tab}
         <div class="screen" in:enter>
-          {#if session.tab === 'habits'}<HabitsTab {data} />
-          {:else if session.tab === 'places'}<PlacesTab {data} {contexts} {placeName} oncontext={pickContext} />
-          {:else if session.tab === 'words'}<WordsTab {data} {contextName} onadded={() => void load({ silent: true })} />
-          {:else if session.tab === 'speed'}<SpeedTab {data} {pricing} />
+          {#if session.tab}{@render screen(session.tab, data)}
           {:else}<Overview {data} {rows} metric={session.metric} {github} {rangeText} onmetric={(metric) => (session.metric = metric)} onopen={open} />{/if}
         </div>
       {/key}
     </div>
   {/if}
 </div>
+{/if}
 
 <style>
   .insights { position: relative; width: min(100%, var(--page-column)); min-width: 0; margin-inline: auto; padding: var(--page-pad-y) var(--page-pad-x) 48px; container: insights / inline-size; }

@@ -67,6 +67,8 @@
   import { localModelDownloads } from './localModelDownloads';
   import { choiceValues, isCloudModel, MODEL_KEYS, modelSnapshot, presetChoice, type ModelChoice, type ModelSelectionMode } from './modelChoice';
   import { isDownloading, isInstalled, presetDownload } from './presetDownload.svelte';
+  import { phone } from '../../phone/phone.svelte';
+  import { voiceSentence } from '../../phone/voice';
   import { openSetupSettings } from '../../settingsNavigation';
   import { settingsSearchNavigation } from '../../settingsSearch.svelte';
   import {
@@ -1086,7 +1088,10 @@
 <div class="models-body" class:hydrating={!hydrated || !dictationHealth.checked} inert={modelConflict || !hydrated}>
 <div class="status" data-testid="dictation-status">
   <DictationProblems onchoose={showChoices} onconnected={() => (notice = 'Key saved. Try a dictation.')} />
-  {#if !blocked && (split || undo)}
+  {#if phone.on}
+    {#if !blocked}<p class="ph-say">{voiceSentence(dictationHealth.input, null, automatic ? 'fastest' : 'manual')}</p>{/if}
+    {#if undo && !blocked}<button type="button" class="btn-ghost phone-undo" onclick={undoSelection}><Icon name="undo" size={18} />Undo the change</button>{/if}
+  {:else if !blocked && (split || undo)}
     <div class="route">
       <span class="ui-dot ui-dot--ok" aria-hidden="true"></span>
       <div>
@@ -1355,6 +1360,7 @@
 
   .route { display: flex; gap: var(--s-3); padding: 14px var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); }
   .route .ui-dot { margin-top: 7px; }
+  .phone-undo { margin-bottom: 8px; }
   .route-undo { align-self: center; margin-left: auto; }
   .route-title { margin: 0; color: var(--ink-strong); font-size: var(--fs-lead); font-weight: 600; line-height: 1.4; text-wrap: balance; }
   .route-detail { margin: 1px 0 0; color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.5; }

@@ -10,6 +10,7 @@
   import CompactSelect from '../CompactSelect.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Dropdown from '../Dropdown.svelte';
+  import { phone } from '../../phone/phone.svelte';
   import Keycaps from '../Keycaps.svelte';
   import DictationProblems from './DictationProblems.svelte';
   import MicrophonePicker from './MicrophonePicker.svelte';
@@ -628,6 +629,9 @@
 <MicrophonePicker value={selectedMic} target="general-microphone" onselect={saveMic} />
 <div class="setting-row" data-setting-target="general-language">
   <div class="lang-setting-text"><div class="label">Spoken language</div>{#if languageScopeNote}<div class="desc">{languageScopeNote.trim()}</div>{/if}</div>
+  {#if phone.on}
+    <CompactSelect value={selectedLanguage} options={visibleLanguages.map((language) => ({ value: language.code, label: language.label }))} label="Spoken language" onchange={saveLanguage} />
+  {:else}
   <Dropdown bind:open={languageDropdownOpen} closeSelector=".language-dropdown">
   <div class="ui-dropdown language-dropdown">
     <button
@@ -672,6 +676,7 @@
     {/if}
   </div>
   </Dropdown>
+  {/if}
 </div>
 
 <h3 class="settings-subhead">App</h3>

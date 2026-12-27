@@ -48,7 +48,7 @@ holds a multicast lock while the activity is visible, and releases it on stop.
 | Audio capture | Rust `cpal` (AAudio); Kotlin foreground service (microphone type) holds priority/liveness |
 | Dictation for other apps | `VerenuDictateActivity`, exported, started for a result; see [below](#dictation-for-other-apps) |
 | Permissions onboarding | `AndroidPermissionsStep` + `android_*` commands; rationale matches Rust strings |
-| Adaptive shell | Width classes (600/840dp) in `src/lib/android/viewport.ts` + `App.svelte`; bottom nav on compact; safe-area edge-to-edge |
+| Adaptive shell | Width classes (600/840dp) in `src/lib/android/viewport.ts` + `App.svelte`; phone layout in `src/lib/phone/`; safe-area edge-to-edge |
 | Local AI | On-device speech and cleanup on Android 9+, with bundled inference runtimes and downloaded model weights |
 
 ## The overlay
@@ -298,12 +298,27 @@ is rejected by release builds and is absent from ordinary debug APKs.
 Width classes follow the *window*, not the device: phones, tall/narrow
 foldables, landscape, outer displays, unfolded Fold/Pixel Fold, tablets,
 split-screen, and freeform windows all reclassify live (no restart, no state
-loss). Compact → bottom nav + single column; expanded → rail + comfortable
+loss). Compact and medium → the phone layout; expanded → rail + comfortable
 multi-column (`shouldUseMultiPane` is available for list-detail views).
-On compact and medium windows Settings is a section list that drills into each
-section (list and section side by side on medium); expanded windows keep the
-sidebar rail. Mobile-only styling lives in `src/mobile.css`, scoped to
-`.app[data-android='true']` so desktop is untouched.
+Expanded windows keep the sidebar rail. Android styling that both layouts share
+lives in `src/mobile.css`, scoped to `.app[data-android='true']` so desktop is
+untouched.
+
+The phone layout lives in `src/lib/phone/` and `src/phone.css`, scoped to
+`:root[data-phone='true']`:
+
+- `PhoneShell` keeps one pane per tab mounted, so each tab keeps its place.
+  `PhoneStack` opens a page over its list, or beside it on medium windows.
+  `Dock` is the floating bar, and a page can put its main action above the tabs.
+- Every popup is a sheet from the bottom that a finger can pull down. Closing
+  goes through Escape, so one that is saving can still refuse.
+- `back.ts` runs one step per back gesture: popup, page, Home, then it leaves the
+  app. Popups are found by `aria-modal`, so a new one needs no extra code.
+- `VerenuShell.kt` is the page's bridge to Android for back, touch feedback,
+  sharing, the status bar color, and where the dictation pill is. Touch feedback
+  uses the system's own effects, so the phone's setting decides.
+- `scripts/touch-hover.mjs` limits every `:hover` rule to other layouts at build
+  time, because a finger leaves a hover behind on what it tapped.
 Safe-area insets, cutouts, gesture nav, and hinge half-open postures are
 handled; `android:configChanges` (set by the Tauri template) keeps rotation
 and folding from recreating the activity.

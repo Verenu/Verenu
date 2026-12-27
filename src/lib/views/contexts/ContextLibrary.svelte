@@ -237,7 +237,7 @@
   let editEntry = $state<DictionaryEntry | null>(null);
   let editSnippet = $state<Snippet | null>(null);
 
-  function openAdd() {
+  export function openAdd() {
     editEntry = null;
     editSnippet = null;
     modal = tab;

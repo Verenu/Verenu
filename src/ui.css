@@ -463,29 +463,6 @@
   justify-content: flex-end;
 }
 
-.app[data-compact-nav='true'] .ui-modal-card,
-.app[data-compact-nav='true'] .modal-card,
-:root:has(.app[data-compact-nav='true']) .ui-modal-card--portalled {
-  left: 0;
-  right: 0;
-  top: auto;
-  bottom: 0;
-  translate: 0 0;
-  width: 100%;
-  max-width: none;
-  max-height: min(88vh, calc(100% - 24px));
-  border-radius: var(--r-lg) var(--r-lg) 0 0;
-  border-left: 0;
-  border-right: 0;
-  border-bottom: 0;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-
-.app[data-compact-nav='true'] .ui-modal-foot,
-:root:has(.app[data-compact-nav='true']) .ui-modal-card--portalled .ui-modal-foot {
-  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-}
-
 /* ---------- Page header ---------- */
 
 .ui-page-head {

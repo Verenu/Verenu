@@ -13,6 +13,8 @@
   import SiteIcon from '../../components/SiteIcon.svelte';
   import SubAppIcon from '../../components/SubAppIcon.svelte';
   import AddTargetsDialog from './AddTargetsDialog.svelte';
+  import { haptic } from '../../phone/native';
+  import { phone } from '../../phone/phone.svelte';
   import TargetChip from './TargetChip.svelte';
   import { appKey, siteKey, subAppKey, type TargetPick } from './TargetPicker.svelte';
 
@@ -46,7 +48,7 @@
     const timer = setTimeout(() => { notice = null; }, NOTICE_MS);
     return () => clearTimeout(timer);
   });
-  function openAdd() { notice = null; adding = true; }
+  export function openAdd() { notice = null; adding = true; }
 
   const nameOf = (id: number) => contextsStore.contexts.find((item) => item.id === id)?.name ?? 'another group';
 
@@ -68,10 +70,17 @@
     });
   }
 
-  const removed = (label: string, undo: () => Promise<unknown>) => { notice = { text: `Removed ${label}.`, undo }; };
+  const removed = (label: string, undo: () => Promise<unknown>) => { haptic('light'); notice = { text: `Removed ${label}.`, undo }; };
   function dropApp(target: ContextTarget) {
     const name = appLabel(target.executable, target.app_name);
     void attempt(async () => { await removeApp(target); removed(name, () => assignApp(context.id, { name, exe: target.executable, developer: target.developer })); });
+  }
+  /** The add list on a phone switches something on and off, so a second tap takes it out again. */
+  function unpick(pick: TargetPick) {
+    const app = pick.kind === 'app' ? apps.find((target) => appKey(target.executable) === pick.key) : undefined;
+    const site = pick.kind === 'website' ? sites.find((item) => siteKey(item.domain) === pick.key) : undefined;
+    if (app) dropApp(app);
+    else if (site) dropSite(site);
   }
   function dropSite(site: ContextWebsiteTarget) {
     void attempt(async () => { await removeWebsite(site); removed(site.domain, () => assignWebsite(context.id, site.domain)); });
@@ -87,7 +96,19 @@
 </script>
 
 <section class="where" aria-label="Where it applies">
-    {#if total === 0}
+    {#if phone.on}
+      <h2 class="ph-section">Used in</h2>
+      {#each apps as target (target.id)}
+        {@const name = appLabel(target.executable, target.app_name)}
+        <div class="ph-row still"><AppIcon exe={target.executable} label={name} size={32} /><span class="ph-row-label">{name}</span>
+          <button type="button" class="ph-icon-btn" aria-label="Remove {name}" onclick={() => dropApp(target)}><Icon name="close" size={20} /></button></div>
+      {/each}
+      {#each sites as site (site.id)}
+        <div class="ph-row still"><SiteIcon domain={site.domain} size={32} /><span class="ph-row-label">{site.domain}</span>
+          <button type="button" class="ph-icon-btn" aria-label="Remove {site.domain}" onclick={() => dropSite(site)}><Icon name="close" size={20} /></button></div>
+      {/each}
+      {#if total === 0}<p class="ph-empty">No apps yet. Add one from the bottom bar.</p>{/if}
+    {:else if total === 0}
       <button type="button" class="btn-primary btn-compact" onclick={openAdd}><Icon name="plus" size={14} />Add app or website</button>
     {:else}
       <div class="chips">
@@ -118,7 +139,7 @@
 </section>
 
 {#if adding}
-  <AddTargetsDialog name={context.name} {picked} message={notice?.text ?? ''} onpick={add} onclose={() => { adding = false; }} />
+  <AddTargetsDialog name={context.name} {picked} message={notice?.text ?? ''} onpick={(pick) => { haptic('light'); add(pick); }} onunpick={unpick} count={total} onclose={() => { adding = false; }} />
 {/if}
 
 <style>

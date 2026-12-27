@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatSyncError } from '../../errors';
+  import { phone } from '../../phone/phone.svelte';
   import { refreshSyncStatus, syncStore } from '../../syncStore.svelte';
   import { invoke } from '../../tauri';
   import Dialog from '../Dialog.svelte';
@@ -60,7 +61,7 @@
   >
     <PairCode id="pair-code-input" label="Code shown on {incoming.peer_name}" {code} disabled={busy} invalid={!!shownError} describedby="pair-code-note" bind:input oncode={(next) => { code = next; error = ''; }} onsubmit={() => void pair()} />
     <p class="note" class:error={!!shownError} id="pair-code-note" role={shownError ? 'alert' : undefined}>
-      {shownError || 'Only pair devices you own. Both will share your words, Contexts, and history.'}
+      {shownError || `Only pair devices you own. Both will share your words, ${phone.on ? 'groups' : 'Contexts'}, and history.`}
     </p>
     {#snippet footer()}
       <button type="button" class="btn-ghost" onclick={() => void reject()} disabled={busy}>Reject</button>

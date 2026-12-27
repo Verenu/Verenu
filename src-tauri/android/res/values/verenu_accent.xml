@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="verenu_voice">#3A62D8</color>
+    <!-- Text cursor handles and the edge glow, which the page itself cannot color. -->
+    <style name="VerenuAccent">
+        <item name="colorPrimary">@color/verenu_voice</item>
+        <item name="colorAccent">@color/verenu_voice</item>
+        <item name="colorControlActivated">@color/verenu_voice</item>
+        <item name="android:colorAccent">@color/verenu_voice</item>
+        <item name="android:colorControlActivated">@color/verenu_voice</item>
+    </style>
+</resources>

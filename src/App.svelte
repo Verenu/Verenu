@@ -42,7 +42,7 @@
   import { scrollEdges } from './lib/scrollFade';
   import { fly } from 'svelte/transition';
   import { expoOut } from 'svelte/easing';
-  import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx } from './lib/motion';
+  import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx, setSheetMotion } from './lib/motion';
   import { icons } from './lib/icons';
   import { applyAccentTheme, normalizeAccentColor } from './lib/accentTheme';
   import { OMARCHY_THEME_EVENT, applyOmarchyPalette, effectiveAccent, isOmarchyTheme, resolvePalette, type OmarchyTheme } from './lib/omarchyTheme';
@@ -52,7 +52,11 @@
   import { applyInterfaceFont, normalizeInterfaceFont } from './lib/interfaceFont';
   import ThemeEditorDock from './lib/components/settings/ThemeEditorDock.svelte';
   import { isAndroid } from './lib/platform';
-  import MobileNav from './lib/components/layout/MobileNav.svelte';
+  import PhoneShell from './lib/phone/PhoneShell.svelte';
+  import { startBack } from './lib/phone/back';
+  import { setNativeTheme } from './lib/phone/native';
+  import { startPill } from './lib/phone/pill';
+  import { phone } from './lib/phone/phone.svelte';
   import WindowControls from './lib/components/layout/WindowControls.svelte';
   import {
     snapshotForSize,
@@ -109,6 +113,7 @@
     const theme = effectiveTheme(appStore.appearanceMode);
     document.documentElement.dataset.theme = theme;
     applyOmarchyPalette(document.documentElement, activePalette());
+    if (isAndroid) setNativeTheme(theme === 'dark');
     if ((isWindows || isLinuxDesktop) && isTauriRuntime()) {
       const rootStyles = getComputedStyle(document.documentElement);
       const surface = rootStyles.getPropertyValue('--paper').trim();
@@ -160,6 +165,21 @@
   });
 
   let keyboardOpen = $state(false);
+  // Popups are moved out of `.app`, so the root element says which layout is on.
+  $effect.pre(() => {
+    phone.on = compactNav;
+    phone.wide = compactNav && viewport.widthClass === 'medium';
+    phone.keyboard = compactNav && keyboardOpen;
+    setSheetMotion(compactNav);
+    if (!isAndroid) return;
+    const root = document.documentElement.dataset;
+    root.android = 'true';
+    root.widthClass = viewport.widthClass;
+    root.compactNav = String(compactNav);
+    root.keyboard = keyboardOpen ? 'open' : 'closed';
+    if (compactNav) root.phone = 'true';
+    else delete root.phone;
+  });
   let stableViewport = { width: 0, height: 0 };
   function nativeKeyboardOpen(): boolean | null {
     const value = (window as any).VerenuInsets?.imeVisible?.();
@@ -598,7 +618,11 @@
     );
 
     let stopInsets = () => {};
+    let stopBack = () => {};
+    let stopPill = () => {};
     if (isAndroid) {
+      stopBack = startBack();
+      stopPill = startPill();
       const applyInsets = () => {
         const px = Number((window as any).VerenuInsets?.bottomInsetCssPx?.());
         document.documentElement.style.setProperty(
@@ -641,6 +665,8 @@
       mounted = false;
       window.removeEventListener('verenu:refresh-agent-appearance', refreshAgentAppearance);
       stopInsets();
+      stopBack();
+      stopPill();
       if (cleanupFn) cleanupFn();
       if (stopNotificationClickListener) stopNotificationClickListener();
       if (stopConnectivityRecheckListener) stopConnectivityRecheckListener();
@@ -700,6 +726,9 @@
     </div>
   {/if}
   <!-- Home stays hidden until the setup chunk arrives, so a new user never sees it flash past. -->
+  {#if compactNav}
+    <PhoneShell blocked={appStore.setupComplete === false || consentPrompt || deletionPending} />
+  {:else}
   <div
     class="body"
     inert={appStore.setupComplete === false || consentPrompt || deletionPending}
@@ -737,6 +766,7 @@
     {/if}
   </div>
   <Settings />
+  {/if}
   <ThemeEditorDock />
   {#if cleanupPromptEditor.open}
     <DeferredView view={cleanupModal} />
@@ -780,9 +810,6 @@
       </div>
     {/if}
   </div>
-  {#if compactNav && !keyboardOpen}
-    <MobileNav />
-  {/if}
 </div>
 
 <style>
@@ -875,18 +902,9 @@
     display: contents;
   }
 
-  .app[data-compact-nav='true'] .rail {
-    display: none;
-  }
-
-  .app[data-compact-nav='true'] .body {
-    gap: 0;
-    padding-bottom: 0;
-  }
-
   .app[data-compact-nav='true'] {
     --sidebar-w: 0px;
-    --mobile-nav-h: calc(68px + var(--safe-bottom));
+    --mobile-nav-h: calc(128px + max(12px, var(--safe-bottom)));
   }
 
   .app[data-android='true'] {
@@ -896,31 +914,9 @@
     --safe-right: 0px;
   }
 
-  .app[data-compact-nav='true'] .content-fade {
-    left: 0;
-    right: 0;
-  }
-
-  .app[data-compact-nav='true'] .content-fade-bottom {
-    bottom: 0;
-  }
-
   .app[data-compact-nav='true'] {
     --page-pad-x: 16px;
     --page-pad-y: 16px;
-  }
-
-  .app[data-compact-nav='true'] .content {
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
-
-  .app[data-compact-nav='true'] .page-wrapper {
-    padding-right: 0;
-  }
-
-  .app[data-compact-nav='true'] .page-wrapper {
-    display: flex;
-    flex-direction: column;
   }
 
   .content-fade {

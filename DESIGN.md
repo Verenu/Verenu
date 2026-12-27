@@ -30,7 +30,7 @@ Do not define `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.ui-dropdown-*`, or 
 - **Corners.** `--r-xs` 6 for chips and menu options, `--r-sm` 8 for controls, `--r-md` 12 for cards, `--r-lg` 16 for dialogs. Inner corners are concentric.
 - **Color.** Ink does the work. `--voice` is only for live and measured things. Status colors always come with a word or icon. Never write a hex value in a component; custom and Omarchy themes replace the tokens.
 - **Copy.** A label, then at most one short sentence. Anything longer goes in `help` on a `Row`, which shows an info button. Delete text that repeats the label.
-- **Motion.** Things respond on press, move a few pixels, and settle in under 260ms. Animate only `transform` and `opacity`. No blur, backdrop filters, or animated shadows: WebKitGTK repaints them in software. Exits are faster than entrances. `--ui-ease-spring` is for thumbs, checks, and the pill. Under reduced motion, movement becomes a short fade.
+- **Motion.** Things respond on press, move a few pixels, and settle in under 260ms. Animate only `transform` and `opacity`. No blur, backdrop filters, or animated shadows: WebKitGTK repaints them in software. The phone dock is the one exception, see [Phone layout](#phone-layout). Exits are faster than entrances. `--ui-ease-spring` is for thumbs, checks, and the pill. Under reduced motion, movement becomes a short fade.
 
 ```svelte
 <PageHeader title="Sync" />
@@ -211,6 +211,17 @@ Every warning, error, or notice about a provider, API key, quota, outage, or mod
 | `class` | Hook for tests and layout. Spacing between callouts belongs to the parent. |
 
 `error` renders with `role="alert"`; other severities use `role="status"`. Pass `role` to override it. For classified IPC errors, use `severityForKind` and `fixLabelForKind` from `src/lib/errors.ts` so the toast and inline copy stay consistent.
+
+## Phone layout
+
+On Android windows under 840 px, `src/lib/phone/` and `src/phone.css` replace the shell. Shared controls stay the same components.
+
+- Space and type size separate things. Do not put an outline around a group.
+- The main action, search, and filters go in the dock above the tabs, not at the top of the page.
+- `Dialog`, `CompactSelect`, and `InfoTip` become bottom sheets there. Use them, and back, the pull handle, and the keyboard all work without extra code.
+- Changing tabs rolls the dock's controls over with a slight blur (`roll.ts`). Opening a page slides Back in beside them instead. Pass the same snippet as `rootTools` and `pageTools` when a list and its pages share a control, so it stays put. This blur is fine because the layout only runs in Android's WebView.
+- A page says one thing and lists what it holds. Details, rare choices, and anything destructive wait in the sheet of the row they belong to, as on Sync (`PhoneSync.svelte`).
+- Tap targets are at least 48 px. Use `:active` for feedback, since `:hover` is off in this layout.
 
 ## Interaction and motion
 

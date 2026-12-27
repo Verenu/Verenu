@@ -1,0 +1,191 @@
+import { test, expect } from './fixtures.mjs';
+
+const ANDROID = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36';
+test.use({ userAgent: ANDROID, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+const pane = page => page.locator('.pane.active');
+const tab = (page, name) => page.locator('.mobile-nav').getByRole('button', { name, exact: true });
+/** The same call Android's back gesture makes. */
+const back = page => page.evaluate(() => window.__verenuBack('back', 0));
+const sheet = page => page.locator('[aria-modal="true"]:not([inert])');
+
+test('each tab keeps its place, and pages out of sight cannot be reached', async ({ page }) => {
+  await expect(tab(page, 'Home')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'Settings').click();
+  await expect(pane(page)).toHaveAttribute('data-pane', 'settings');
+  const scroller = () => page.evaluate(() => {
+    const root = document.querySelector('.pane.active');
+    const node = window.__scroller ??= [...root.querySelectorAll('*')].find(item => /auto|scroll/.test(getComputedStyle(item).overflowY));
+    return node;
+  });
+  await scroller();
+  await page.evaluate(() => {
+    const filler = document.createElement('div');
+    filler.style.height = '1500px';
+    window.__scroller.append(filler);
+    window.__scroller.scrollTop = 300;
+    window.__filler = filler;
+  });
+  // What is on screen, not the scroll offset: a status line can arrive above, and the browser scrolls to make up for it.
+  const place = () => page.evaluate(() => Math.round(window.__filler.getBoundingClientRect().top));
+  const before = await place();
+  await tab(page, 'Home').click();
+  await expect(pane(page)).toHaveAttribute('data-pane', 'home');
+  expect(await page.locator('.pane:not(.active)').evaluateAll(nodes => nodes.every(node => node.inert))).toBe(true);
+  await expect.poll(() => page.locator('.pane').evaluateAll(nodes => nodes.filter(node => node.checkVisibility({ visibilityProperty: true })).length)).toBe(1);
+  await tab(page, 'Settings').click();
+  await expect(pane(page)).toHaveAttribute('data-pane', 'settings');
+  expect(await page.evaluate(() => window.__scroller.scrollTop)).toBeGreaterThanOrEqual(300);
+  expect(Math.abs(await place() - before)).toBeLessThanOrEqual(1);
+});
+
+test('back closes the popup, then the page, then goes Home', async ({ page, session }) => {
+  const context = await session.invoke('create_context', { name: 'Back order', contextualFormattingOverride: null });
+  try {
+    await page.reload();
+    await tab(page, 'Groups').click();
+    await pane(page).getByRole('button', { name: /^Back order/ }).click();
+    await expect(pane(page).locator('.stack')).toHaveAttribute('data-page-open', 'true');
+    await page.getByRole('button', { name: 'Add app or website', exact: true }).click();
+    await expect(sheet(page)).toHaveCount(1);
+    await back(page);
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(pane(page).locator('.stack')).toHaveAttribute('data-page-open', 'true');
+    await back(page);
+    await expect(pane(page).locator('.stack')).toHaveAttribute('data-page-open', 'false');
+    await expect(pane(page)).toHaveAttribute('data-pane', 'contexts');
+    await back(page);
+    await expect(pane(page)).toHaveAttribute('data-pane', 'home');
+  } finally { await session.invoke('delete_context', { contextId: context.id }); }
+});
+
+test('a sheet rests on the bottom edge and a pull on it closes it', async ({ page }) => {
+  await tab(page, 'Settings').click();
+  await page.getByRole('button', { name: 'Search settings', exact: true }).click();
+  await expect(sheet(page)).toHaveCount(1);
+  await expect.poll(async () => { const box = await sheet(page).boundingBox(); return Math.round(box.y + box.height); }).toBe(844);
+  const box = await sheet(page).boundingBox();
+  const client = await page.context().newCDPSession(page);
+  const x = 195;
+  const y = box.y + 14;
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let step = 1; step <= 12; step++) await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + step * 36 }] });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(sheet(page)).toHaveCount(0);
+});
+
+test('the dock rolls between tabs, and a page only adds Back beside its control', async ({ page }) => {
+  const faces = page.locator('.dock .face');
+  const search = faces.getByRole('button', { name: 'Search settings', exact: true });
+  await tab(page, 'Settings').click();
+  await expect(faces).toHaveCount(1);
+  await expect(search).toBeVisible();
+  const wide = (await search.boundingBox()).width;
+  await search.evaluate(node => { window.__kept = node; });
+  await pane(page).getByRole('button', { name: /^General/ }).click();
+  await expect(faces.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
+  await expect.poll(async () => Math.round(wide - (await search.boundingBox()).width)).toBe(54);
+  expect(await page.evaluate(() => window.__kept.isConnected)).toBe(true);
+  await back(page);
+  await expect(faces.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
+  await expect.poll(async () => Math.round((await search.boundingBox()).width)).toBe(Math.round(wide));
+  // Fast taps leave one set of controls behind, and it belongs to the last tab.
+  for (const name of ['Home', 'Insights', 'Groups', 'Insights', 'Settings', 'Groups']) await tab(page, name).click();
+  await expect(faces).toHaveCount(1);
+  await expect(faces.getByRole('button', { name: 'New group', exact: true })).toBeVisible();
+});
+
+for (const width of [390, 750]) test(`editing a group opens on the bottom edge at ${width} wide`, async ({ page, session }) => {
+  const context = await session.invoke('create_context', { name: 'Sheet place', contextualFormattingOverride: null });
+  try {
+    await page.setViewportSize({ width, height: 808 });
+    await page.reload();
+    await tab(page, 'Groups').click();
+    await pane(page).getByRole('button', { name: /^Sheet place/ }).click();
+    await pane(page).getByRole('button', { name: 'Edit context group', exact: true }).click();
+    await expect(sheet(page)).toHaveCount(1);
+    await expect.poll(async () => {
+      const box = await sheet(page).boundingBox();
+      return [Math.round(box.y + box.height), Math.round(box.x + box.width / 2)];
+    }).toEqual([808, width / 2]);
+  } finally { await session.invoke('delete_context', { contextId: context.id }); }
+});
+
+for (const width of [360, 412, 700]) test(`nothing runs off the side at ${width} wide, and the dock is easy to hit`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 860 });
+  for (const name of ['Home', 'Insights', 'Groups', 'Settings']) {
+    await tab(page, name).click();
+    await page.waitForTimeout(700);
+    const wide = await pane(page).evaluate(root => [...root.querySelectorAll('*')].filter(node => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.checkVisibility() && node.scrollWidth > node.clientWidth + 1).map(node => node.className));
+    expect(wide).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const box = await tab(page, name).boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(48);
+    expect(box.height).toBeGreaterThanOrEqual(48);
+  }
+});
+
+test('sync shows devices and one way to add one, and each sheet hands over to the next', async ({ page }) => {
+  const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
+  const peer = (uuid, name, over = {}) => ({ uuid, name, added_at: ago(9000), last_sync_at: ago(3), state: 'synced', error: null, online: true, connection_address: null, ...over });
+  const status = (over = {}) => ({ this_device: { uuid: 'synthetic-this', name: 'Pocket phone', port: 48211, tailscale_ips: ['100.101.102.103'] }, listener_active: true, pairing: null, discovered: [], peers: [], last_error_hint: null, ...over });
+  const set = next => page.evaluate(async value => {
+    const { syncStore } = await import('/src/lib/syncStore.svelte.ts');
+    syncStore.status = value;
+    syncStore.loaded = true;
+  }, next);
+  const near = { uuid: 'synthetic-near', name: 'Kitchen laptop', addresses: [], port: 1, paired: false, last_seen_ms: 0 };
+
+  await tab(page, 'Settings').click();
+  await pane(page).getByRole('button', { name: /^Sync/ }).click();
+  const sync = pane(page).locator('.sync');
+  await expect(sync).toBeVisible();
+  await set(status());
+  await expect(sync.getByRole('status')).toContainText('No other devices yet');
+
+  await sync.getByRole('button', { name: 'Add a device', exact: true }).click();
+  const add = page.getByRole('dialog', { name: 'Add a device', exact: true });
+  await expect(add.getByText('Looking for devices')).toBeVisible();
+  await set(status({ discovered: [near] }));
+  await expect(add.getByRole('button', { name: 'Pair with Kitchen laptop' })).toBeEnabled();
+  // Back leaves the inner sheet first, and the outer one is still there.
+  await add.getByRole('button', { name: /Connect through Tailscale/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Connect through Tailscale' })).toBeVisible();
+  await back(page);
+  await expect(page.getByRole('dialog', { name: 'Connect through Tailscale' })).toHaveCount(0);
+  await expect(add).toBeVisible();
+
+  await set(status({ discovered: [near], pairing: { kind: 'outgoing', phase: 'waiting_for_code', peer_uuid: near.uuid, peer_name: near.name, code: '123456', error: null } }));
+  await expect(page.getByRole('img', { name: 'Pairing code 1 2 3 4 5 6' })).toBeVisible();
+  await expect(add).toHaveCount(0);
+  await set(status({ peers: [peer(near.uuid, near.name)] }));
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(sync.getByText('Paired with Kitchen laptop.')).toBeVisible();
+
+  const broken = peer('synthetic-old', 'Old laptop', { last_sync_at: ago(3 * 1440), state: 'error', error: 'Could not connect to this device.', online: false });
+  await set(status({ peers: [peer(near.uuid, near.name), broken] }));
+  await sync.getByRole('button', { name: /^Old laptop/ }).click();
+  const old = page.getByRole('dialog', { name: 'Old laptop', exact: true });
+  await expect(old.getByText(/probably off, asleep, or on another network/)).toBeVisible();
+  await expect(old.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await old.getByRole('button', { name: 'Add an address' }).click();
+  await expect(old.getByLabel('Tailscale address of Old laptop')).toBeFocused();
+  await back(page);
+  await expect(old.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await old.getByRole('button', { name: 'Remove device' }).click();
+  await expect(page.getByRole('dialog', { name: 'Remove Old laptop?' })).toBeVisible();
+  await back(page);
+  await expect(old).toBeVisible();
+  await back(page);
+  await expect(sheet(page)).toHaveCount(0);
+
+  // Pairing by address needs a step on the other device, so its sheet opens once and stays closed after.
+  const remote = peer('synthetic-far', 'Garden mini', { last_sync_at: null, state: 'connecting', online: false, connection_address: '100.64.0.9:48211' });
+  await set(status({ peers: [broken, remote] }));
+  await expect(page.getByRole('dialog', { name: 'Garden mini' }).getByText('One more step on Garden mini.')).toBeVisible();
+  await back(page);
+  await expect(sheet(page)).toHaveCount(0);
+  await set(status({ peers: [broken, { ...remote, state: 'synced', last_sync_at: ago(0) }] }));
+  await expect(sync.getByRole('button', { name: /^Garden mini/ })).toContainText('Synced just now');
+  await expect(sheet(page)).toHaveCount(0);
+});
