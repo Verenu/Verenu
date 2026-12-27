@@ -1254,6 +1254,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         motion.grab(downX, downY, rawX, rawY)
         hideHit = VerenuHideZone.Hit.OUTSIDE
         hideZone = VerenuHideZone(realScreenHeightPx(), resources.displayMetrics.density).apply { start(downY) }
+        onPillDragMove(rawX, rawY)
     }
 
     override fun onPillDragMove(rawX: Float, rawY: Float) {
