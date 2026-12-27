@@ -145,6 +145,7 @@
   const SEARCH_LIMIT = 60;
   let hasOlderResults = $state(false);
   let loadingResults = $state(false);
+  let olderFailed = $state(false);
 
   const search = (text: string, beforeId?: number) =>
     invoke<Entry[] | null>('get_recent', { limit: SEARCH_LIMIT, offset: 0, beforeId, search: text, appName: appFilter ?? undefined }).then((found) => found ?? []);
@@ -164,22 +165,23 @@
     if (!text) { results = []; searched = ''; searchError = ''; return; }
     timer = setTimeout(() => {
       search(text)
-        .then((found) => { if (mine === seq) { results = found; hasOlderResults = found.length === SEARCH_LIMIT; searched = text; searchError = ''; resultId = null; } })
+        .then((found) => { if (mine === seq) { results = found; hasOlderResults = found.length === SEARCH_LIMIT; olderFailed = false; searched = text; searchError = ''; resultId = null; } })
         .catch((error) => { if (mine === seq) { results = []; searchError = formatIpcError(error, 'Could not search your dictations'); } });
     }, 120);
   }
   async function findOlder() {
-    const last = results[results.length - 1];
-    if (!last || loadingResults) return;
-    const mine = seq;
+    const newer = results;
+    if (!newer.length || loadingResults) return;
     loadingResults = true;
     try {
-      const found = await search(searched, last.id);
-      if (mine !== seq) return;
-      results = [...results, ...found];
+      const found = await search(searched, newer[newer.length - 1].id);
+      // Another search may have replaced the list meanwhile.
+      if (results !== newer) return;
+      results = [...newer, ...found];
       hasOlderResults = found.length === SEARCH_LIMIT;
-    } catch (error) {
-      if (mine === seq) searchError = formatIpcError(error, 'Could not load older matches');
+      olderFailed = false;
+    } catch {
+      if (results === newer) olderFailed = true;
     } finally { loadingResults = false; }
   }
 
@@ -266,7 +268,7 @@
           ontoggle={() => { haptic('light'); void flip(resultList, '.entry', () => { resultId = resultId === entry.id ? null : entry.id; }); }}
           oncopy={() => copy(entry)} onshare={() => share(entry)} onmore={() => openMore(entry)} />
       {/each}
-      {#if hasOlderResults && results.length}<button type="button" class="ph-btn older-results" disabled={loadingResults} onclick={findOlder}>{loadingResults ? 'Loading…' : 'Show older matches'}</button>{/if}
+      {#if hasOlderResults && results.length}<button type="button" class="ph-btn older-results" disabled={loadingResults || query.trim() !== searched} onclick={findOlder}>{loadingResults ? 'Loading…' : olderFailed ? 'Could not load older matches. Try again' : 'Show older matches'}</button>{/if}
     </div>
     {#snippet footer()}
       <label class="ph-field">

@@ -199,6 +199,26 @@ test('sync shows devices and one way to add one, and each sheet hands over to th
   await expect(sheet(page)).toHaveCount(0);
 });
 
+test('back in a provider closes the choices first and the provider after', async ({ page, readySpeech }) => {
+  void readySpeech;
+  await tab(page, 'Settings').click();
+  await pane(page).getByRole('button', { name: /^Models/ }).click();
+  const edit = pane(page).getByRole('button', { name: 'Edit Readiness test endpoint', exact: true });
+  const row = pane(page).getByRole('button', { name: /^Readiness test endpoint\./ });
+  await expect(row).toBeVisible();
+  if (await row.getAttribute('aria-expanded') !== 'true') await row.click();
+  await edit.click();
+  const editor = page.getByRole('dialog', { name: 'Edit provider', exact: true });
+  await editor.getByRole('button', { name: 'Provider protocol', exact: true }).click();
+  const choices = page.getByRole('dialog', { name: 'Provider protocol', exact: true });
+  await expect(choices).toBeVisible();
+  await back(page);
+  await expect(choices).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await back(page);
+  await expect(sheet(page)).toHaveCount(0);
+});
+
 test('a word opens its actions in a sheet, and back leaves the list of groups first', async ({ page, session }) => {
   const context = await session.invoke('create_context', { name: 'Row actions', contextualFormattingOverride: null });
   const word = await session.invoke('create_dictionary_entry', { term: 'SheetWord', contextId: context.id });
@@ -211,6 +231,10 @@ test('a word opens its actions in a sheet, and back leaves the list of groups fi
     await expect.poll(async () => { const box = await actions.boundingBox(); return Math.round(box.y + box.height); }).toBe(844);
     await actions.getByRole('button', { name: 'Move to another group', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Move to', exact: true })).toBeVisible();
+    await expect(page.locator('.row-actions .ph-option').first()).toBeFocused();
+    // The keyboard sliding away changes the window's height, and the sheet stays.
+    await page.setViewportSize({ width: 390, height: 700 });
+    await page.setViewportSize({ width: 390, height: 844 });
     await back(page);
     await actions.getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(page.locator('#dict-term')).toHaveValue('SheetWord');
@@ -229,10 +253,12 @@ test('a word opens its actions in a sheet, and back leaves the list of groups fi
 });
 
 test('search reaches matches older than the first page', async ({ page }) => {
+  let refuse = true;
   const all = Array.from({ length: 65 }, (_, i) => ({ id: 65 - i, clean_text: `Synthetic match ${65 - i}`, raw_text: '', created_at: '2026-01-02T10:00:00Z', words: 3, app_name: 'com.example.notes' }));
   await page.route('**/__verenu_dev/invoke', async route => {
     const { command, args } = route.request().postDataJSON() ?? {};
     if (command !== 'get_recent' || !args?.search) return route.continue();
+    if (args.beforeId && refuse) { refuse = false; return route.fulfill({ status: 500, body: '' }); }
     const response = await route.fetch();
     await route.fulfill({ response, json: all.filter(entry => !args.beforeId || entry.id < args.beforeId).slice(0, args.limit) });
   });
@@ -241,6 +267,7 @@ test('search reaches matches older than the first page', async ({ page }) => {
   const found = sheet(page).locator('.entry');
   await expect(found).toHaveCount(60);
   await sheet(page).getByRole('button', { name: 'Show older matches', exact: true }).click();
+  await sheet(page).getByRole('button', { name: /^Could not load older matches/ }).click();
   await expect(found).toHaveCount(65);
-  await expect(sheet(page).getByRole('button', { name: 'Show older matches' })).toHaveCount(0);
+  await expect(sheet(page).getByRole('button', { name: /older matches/ })).toHaveCount(0);
 });

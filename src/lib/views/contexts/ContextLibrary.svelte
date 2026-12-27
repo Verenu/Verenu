@@ -163,7 +163,7 @@
   async function showMove(on: boolean) {
     menuMove = on;
     await tick();
-    document.querySelector<HTMLElement>('.row-menu-fixed [role="menuitem"]')?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>('.row-menu-fixed [role="menuitem"], .row-actions .ph-option')?.focus({ preventScroll: true });
   }
 
   function onmenukeydown(event: KeyboardEvent) {
@@ -276,7 +276,7 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && menu && !phone.on) { event.preventDefault(); closeMenu(true); } }} onresize={() => closeMenu()} />
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && menu && !phone.on) { event.preventDefault(); closeMenu(true); } }} onresize={() => { if (!phone.on) closeMenu(); }} />
 
 {#snippet kebab(kind: Kind, id: number, label: string)}
   <button type="button" class="icon-btn item-kebab" aria-label={`More actions for ${label}`} aria-haspopup={phone.on ? 'dialog' : 'menu'} aria-expanded={menu?.kind === kind && menu.id === id} onclick={(event) => toggleMenu(kind, id, event.currentTarget)}><Icon name="moreVertical" size={15} /></button>
@@ -366,13 +366,13 @@
 </section>
 
 {#if phone.on && menu && (menuEntry || menuSnippet)}
-  <Dialog title={menuMove ? 'Move to' : menuEntry?.term ?? menuSnippet?.trigger ?? ''} onclose={() => { if (menuMove) menuMove = false; else closeMenu(true); }}>
-    <div class="ph-options">
+  <Dialog title={menuMove ? 'Move to' : menuEntry?.term ?? menuSnippet?.trigger ?? ''} onclose={() => { if (menuMove) void showMove(false); else closeMenu(true); }}>
+    <div class="ph-options row-actions">
       {#if menuMove}
         {#each moveTargets as target (target.id)}<button type="button" class="ph-option" onclick={() => void moveItem(target.id)}><span>{target.name}</span></button>{/each}
       {:else}
         <button type="button" class="ph-option" onclick={() => { if (menuEntry) openEntry(menuEntry); else if (menuSnippet) openSnippet(menuSnippet); }}><Icon name="pencil" size={22} /><span>Edit</span></button>
-        {#if moveTargets.length > 0}<button type="button" class="ph-option" onclick={() => { menuMove = true; menuArmed = false; }}><Icon name="layers" size={22} /><span>Move to another group</span><Icon name="chevronRight" size={18} /></button>{/if}
+        {#if moveTargets.length > 0}<button type="button" class="ph-option" onclick={() => { menuArmed = false; void showMove(true); }}><Icon name="layers" size={22} /><span>Move to another group</span><Icon name="chevronRight" size={18} /></button>{/if}
         <button type="button" class="ph-option danger" class:armed={menuArmed} disabled={loading} onclick={() => void deleteItem()}>
           <Icon name="trash" size={22} /><span>{menuArmed ? 'Tap again to delete it' : menuEntry?.inherited_from_everywhere ? 'Clear local override' : 'Delete'}</span>
         </button>

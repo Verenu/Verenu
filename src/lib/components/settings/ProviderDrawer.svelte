@@ -3,7 +3,7 @@
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
   import { drawerSlide, modalBackdrop, MOTION_MS, motionMs, motionPx } from '../../motion';
-  import { modalFocusTrap } from '../../modalFocus';
+  import { isTopModal, modalFocusTrap } from '../../modalFocus';
   import { portal } from '../../portal';
   import { presetLogoHtml } from '../../customProviderLogos';
   import { CUSTOM_PROVIDER_PRESETS, POPULAR_PRESET_IDS, displayHost, presetById, presetForUrl, type CustomProviderPreset } from '../../customProviderPresets';
@@ -233,7 +233,7 @@
   }
 </script>
 
-<svelte:window onkeydown={e => { if (e.key === 'Escape' && drawerOpen && !busy && !document.querySelector('.ui-dropdown-trigger[aria-expanded="true"]')) { e.preventDefault(); e.stopPropagation(); closeDrawer(); } }} />
+<svelte:window onkeydown={e => { if (e.key === 'Escape' && !e.defaultPrevented && drawerOpen && !busy && isTopModal(drawerEl) && !document.querySelector('.ui-dropdown-trigger[aria-expanded="true"]')) { e.preventDefault(); e.stopPropagation(); closeDrawer(); } }} />
 
 {#snippet builtinCard(b: BuiltinProvider)}
   <button type="button" class="card" onclick={() => openBuiltin(b, true)}>
