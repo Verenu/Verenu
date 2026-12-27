@@ -521,6 +521,7 @@ async fn run_cleanup_provider_chain(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The error is the message the user has already been shown.
 pub(super) async fn run_cleanup_and_snippets(
     app: &AppHandle,
     raw: &str,
@@ -532,7 +533,7 @@ pub(super) async fn run_cleanup_and_snippets(
     protected_instruction: Option<&str>,
     gen: u64,
     telemetry: &PipelineTelemetry,
-) -> Option<(String, Vec<db::DictionaryEntry>, String, String, String, i64)> {
+) -> Result<(String, Vec<db::DictionaryEntry>, String, String, String, i64), String> {
     let db_handle = app.state::<DbHandle>();
     match crate::api::cleanup_capture::scope(telemetry.cleanup_calls(), run_cleanup_and_snippets_for_db(
         db_handle.inner(),
@@ -549,7 +550,7 @@ pub(super) async fn run_cleanup_and_snippets(
     ))
     .await
     {
-        Ok(result) => Some(result),
+        Ok(result) => Ok(result),
         Err(e) => {
             let user_msg = format!("Cleanup failed: {}", crate::api::user_facing_error(&e));
             log::error!(
@@ -561,7 +562,7 @@ pub(super) async fn run_cleanup_and_snippets(
                 emit_provider_recheck(app);
             }
             show_error_pill(app, &user_msg).await;
-            None
+            Err(user_msg)
         }
     }
 }

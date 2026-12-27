@@ -227,6 +227,8 @@ pub fn run() {
         pill_placement_stale: false,
         recording_context: None,
         retry_capture: None,
+        retry_is_newest: false,
+        last_error: None,
         cancelled_capture: None,
         paste_failure: None,
         adaptive_sensitivity_level: 0,

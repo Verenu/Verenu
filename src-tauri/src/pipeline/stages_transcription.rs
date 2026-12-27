@@ -359,13 +359,14 @@ pub(super) async fn confirm_offline(app: &AppHandle) -> bool {
     crate::system::connectivity::confirm_offline(checks_enabled).await
 }
 
+/// The error is the message the user has already been shown.
 pub(super) async fn run_transcription(
     app: &AppHandle,
     audio: &CapturedAudio,
     cfg: &store::PipelineConfig,
     gen: u64,
     telemetry: &PipelineTelemetry,
-) -> Option<(String, String, Option<TranscriptCandidate>)> {
+) -> Result<(String, String, Option<TranscriptCandidate>), String> {
     log::debug!(
         "pipeline: transcription stage start gen={} provider={} model={} language={} wav_bytes={} pcm_samples={}",
         gen,
@@ -394,18 +395,15 @@ pub(super) async fn run_transcription(
             );
             if crate::api::is_connectivity_error(&error) && confirm_offline(app).await {
                 emit_connectivity_recheck(app);
-                show_error_pill(
-                    app,
-                    "No internet connection — check your network and try again.",
-                )
-                .await;
-                return None;
+                let message = "No internet connection — check your network and try again.";
+                show_error_pill(app, message).await;
+                return Err(message.to_string());
             }
             if crate::api::is_retryable_provider_error(&error) {
                 emit_provider_recheck(app);
             }
             show_error_pill(app, &user_msg).await;
-            return None;
+            return Err(user_msg);
         }
     };
 
@@ -423,12 +421,9 @@ pub(super) async fn run_transcription(
         prepare_transcript_text(&raw, alternate_result.is_some(), corroborated_candidate);
     if primary_text.is_empty() {
         telemetry.discarded(FailureCategory::EmptyResponse);
-        show_error_pill(
-            app,
-            "Nothing transcribed - please try speaking more clearly",
-        )
-        .await;
-        return None;
+        let message = "Nothing transcribed - please try speaking more clearly";
+        show_error_pill(app, message).await;
+        return Err(message.to_string());
     }
     let alternate = alternate_result.and_then(|(text, provider, model)| {
         let text = prepare_transcript_text(&text, true, corroborated_candidate);
@@ -457,7 +452,7 @@ pub(super) async fn run_transcription(
         ),
         None => format!("{provider_id}/{model}/transcription"),
     };
-    Some((primary_text, api_used, alternate))
+    Ok((primary_text, api_used, alternate))
 }
 
 const DUAL_TRANSCRIPTION_TIMEOUT_SECS: u64 = 30;

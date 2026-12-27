@@ -102,6 +102,12 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             running?.let { service -> service.mainHandler.post { service.endSnooze() } }
         }
 
+        private const val NO_ANSWER = "Verenu did not answer. Try again."
+
+        /** What the app says went wrong. [fallback] is for when it says nothing, which is never the network. */
+        internal fun failureReason(reported: String?, fallback: String): String =
+            reported?.trim()?.ifEmpty { null } ?: fallback
+
         internal fun nextPollDelayMs(
             recording: Boolean,
             audioMuteActive: Boolean,
@@ -1393,7 +1399,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                     stopDictationService()
                     setOverlayState(VerenuOverlayView.State.IDLE)
                 } else {
-                    showOverlayError("Couldn't cancel — check connection", ErrorAction.RETRY_CANCEL)
+                    showOverlayError(failureReason(resp?.optString("error"), "Couldn't cancel. $NO_ANSWER"), ErrorAction.RETRY_CANCEL)
                 }
             }
         }
@@ -1428,7 +1434,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
         val handler = requester
         if (handler == null) {
-            showOverlayError("Retry failed — check connection", ErrorAction.RETRY_TRANSCRIPTION)
+            showOverlayError(NO_ANSWER, ErrorAction.RETRY_TRANSCRIPTION)
             return
         }
         handler.post {
@@ -1442,7 +1448,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 if (resp?.optBoolean("ok") == true) {
                     setOverlayState(VerenuOverlayView.State.TRANSCRIBING)
                 } else {
-                    showOverlayError("Retry failed — check connection", ErrorAction.RETRY_TRANSCRIPTION)
+                    showOverlayError(failureReason(resp?.optString("error"), NO_ANSWER), ErrorAction.RETRY_TRANSCRIPTION)
                 }
             }
         }
@@ -1575,7 +1581,10 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 } else {
                     holdRelease.startFinished(recording = false)
                     stopDictationService()
-                    showOverlayError("Could not start recording", ErrorAction.RETRY_START)
+                    showOverlayError(
+                        failureReason(resp?.optString("error"), "Could not start recording. $NO_ANSWER"),
+                        ErrorAction.RETRY_START,
+                    )
                 }
             }
         }
@@ -1585,7 +1594,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         if (stopRequestInFlight) return
         val handler = requester
         if (handler == null) {
-            showOverlayError("Couldn't stop recording — check connection", ErrorAction.RETRY_STOP)
+            showOverlayError("Couldn't stop recording. $NO_ANSWER", ErrorAction.RETRY_STOP)
             return
         }
         stopRequestInFlight = true
@@ -1603,7 +1612,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                     setOverlayState(VerenuOverlayView.State.TRANSCRIBING)
                 } else {
                     showOverlayError(
-                        "Couldn't stop recording — try again",
+                        failureReason(resp?.optString("error"), "Couldn't stop recording. $NO_ANSWER"),
                         ErrorAction.RETRY_STOP,
                     )
                 }

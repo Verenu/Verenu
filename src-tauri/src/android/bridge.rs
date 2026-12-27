@@ -822,12 +822,11 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                     "recording unavailable in this context",
                 );
             };
-            let action = app.state::<crate::pipeline::SharedState>();
             clear_bridge_error();
             note_pill_stage("");
             note_audio_level(0.0);
-            match crate::commands::retry_transcription(app.clone(), action).await {
-                Ok(_) => ok(json!({})),
+            match crate::pipeline::start_retry(&app) {
+                Ok(()) => ok(json!({})),
                 Err(e) => err(500, "Internal Server Error", &e),
             }
         }

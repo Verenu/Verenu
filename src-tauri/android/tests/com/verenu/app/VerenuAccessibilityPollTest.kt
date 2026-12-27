@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class VerenuAccessibilityPollTest {
+    @Test fun aFailureShowsWhatTheAppReported() {
+        val reason = { reported: String? -> VerenuAccessibilityService.failureReason(reported, "No answer") }
+        assertEquals("No speech detected", reason("No speech detected"))
+        assertEquals("No answer", reason(null))
+        assertEquals("No answer", reason(" "))
+    }
+
     @Test fun optedInHiddenServicePollsOftenEnoughToObserveShortMuteLeases() {
         assertEquals(
             VerenuAccessibilityService.POLL_MUTING_MS,
