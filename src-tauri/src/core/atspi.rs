@@ -3,10 +3,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use zbus::blocking::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 pub mod caret;
+mod blocking;
+
+use blocking::Connection;
 
 const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT_PATH: &str = "/org/a11y/atspi/accessible/root";
@@ -73,13 +75,13 @@ pub fn ensure_accessibility_enabled() {
     }
     std::thread::spawn(|| {
         let _ = with_connection(|_| Some(()));
-        let result = Connection::session().and_then(|session| {
+        let result = Connection::session(None).and_then(|session| {
             session.call_method(
                 Some("org.a11y.Bus"),
                 "/org/a11y/bus",
                 Some("org.freedesktop.DBus.Properties"),
                 "Set",
-                &("org.a11y.Status", "IsEnabled", zbus::zvariant::Value::from(true)),
+                &("org.a11y.Status", "IsEnabled", zbus::Variant::from(true)),
             )
         });
         if let Err(err) = result {
@@ -95,9 +97,7 @@ fn connection_slot() -> &'static Mutex<Option<Connection>> {
 }
 
 fn connect() -> zbus::Result<Connection> {
-    let session = zbus::blocking::connection::Builder::session()?
-        .method_timeout(METHOD_TIMEOUT)
-        .build()?;
+    let session = Connection::session(Some(METHOD_TIMEOUT))?;
     let reply = session.call_method(
         Some("org.a11y.Bus"),
         "/org/a11y/bus",
@@ -106,9 +106,7 @@ fn connect() -> zbus::Result<Connection> {
         &(),
     )?;
     let address: String = reply.body().deserialize()?;
-    let conn = zbus::blocking::connection::Builder::address(address.as_str())?
-        .method_timeout(METHOD_TIMEOUT)
-        .build()?;
+    let conn = Connection::address(&address, METHOD_TIMEOUT)?;
     if let Err(err) = conn.call_method(
         Some(REGISTRY),
         "/org/a11y/atspi/registry",
@@ -121,11 +119,11 @@ fn connect() -> zbus::Result<Connection> {
     Ok(conn)
 }
 
-/// zbus is built with its tokio backend, so its blocking API calls
-/// `Runtime::block_on`, which panics on a tokio worker thread ("Cannot start
-/// a runtime from within a runtime"). Callers include async pipeline stages
-/// (recording start reads the browser address bar), so AT-SPI work always
-/// runs on its own OS thread when a runtime is current.
+/// `blocking::Connection` calls `Runtime::block_on`, which panics on a tokio
+/// worker thread ("Cannot start a runtime from within a runtime"). Callers
+/// include async pipeline stages (recording start reads the browser address
+/// bar), so AT-SPI work always runs on its own OS thread when a runtime is
+/// current.
 fn with_connection<T: Send>(f: impl FnOnce(&Connection) -> Option<T> + Send) -> Option<T> {
     if tokio::runtime::Handle::try_current().is_ok() {
         return std::thread::scope(|scope| {
@@ -161,8 +159,8 @@ fn with_connection_on_this_thread<T>(f: impl FnOnce(&Connection) -> Option<T>) -
 
 fn call<B, T>(conn: &Connection, obj: &ObjRef, iface: &str, method: &str, body: &B) -> Option<T>
 where
-    B: serde::Serialize + zbus::zvariant::DynamicType,
-    T: for<'de> serde::Deserialize<'de> + zbus::zvariant::Type,
+    B: serde::Serialize + zbus::DynamicType,
+    T: for<'de> serde::Deserialize<'de> + zbus::Type,
 {
     let reply = conn
         .call_method(Some(obj.bus.as_str()), obj.path.as_str(), Some(iface), method, body)
@@ -172,9 +170,9 @@ where
 
 fn get_property<T>(conn: &Connection, obj: &ObjRef, iface: &str, name: &str) -> Option<T>
 where
-    T: TryFrom<OwnedValue>,
+    T: TryFrom<OwnedVariant>,
 {
-    let value: OwnedValue = call(
+    let value: OwnedVariant = call(
         conn,
         obj,
         "org.freedesktop.DBus.Properties",
