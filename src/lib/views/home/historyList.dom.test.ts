@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../tauri', async (original) => ({ ...(await original<typeof import('../../tauri')>()), invoke: async () => null }));
+
 import HistoryList from './HistoryList.svelte';
 import type { Entry } from './helpers';
 

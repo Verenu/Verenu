@@ -6,6 +6,8 @@ const invoke = vi.fn();
 vi.mock('../tauri', async (original) => ({
   ...(await original<typeof import('../tauri')>()),
   invoke: (...a: unknown[]) => invoke(...a),
+  // The real one loads the browser mock in the background, which can outlast the test.
+  listen: async () => () => {},
   isTauriRuntime: () => true,
 }));
 vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));

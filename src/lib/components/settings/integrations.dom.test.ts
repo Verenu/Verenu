@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const ipc = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock('../../tauri', async (original) => ({ ...(await original<typeof import('../../tauri')>()), invoke: ipc.invoke }));
+vi.mock('../../tauri', async (original) => ({ ...(await original<typeof import('../../tauri')>()), invoke: ipc.invoke, listen: async () => () => {} }));
 
 import AgentPairDialog from '../AgentPairDialog.svelte';
 import IntegrationsSection from './IntegrationsSection.svelte';
