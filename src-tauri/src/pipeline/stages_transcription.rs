@@ -379,16 +379,16 @@ pub(super) async fn run_transcription(
     );
 
     let dual_enabled = cfg.dual_transcription_enabled && transcription_model_chain(cfg).len() > 1;
-    let mut empty_local_model = None;
+    let mut empty_moonshine_model = None;
     let mut result = if dual_enabled {
-        run_dual_transcription_candidates(app, audio, cfg, gen, telemetry, &mut empty_local_model).await
+        run_dual_transcription_candidates(app, audio, cfg, gen, telemetry, &mut empty_moonshine_model).await
     } else {
-        run_primary_transcription_chain(app, audio, cfg, gen, telemetry, &mut empty_local_model)
+        run_primary_transcription_chain(app, audio, cfg, gen, telemetry, &mut empty_moonshine_model)
             .await
             .map(|(raw, provider, model)| (raw, provider, model, None))
     };
     if result.is_err() {
-        if let Some(model) = forced_model(audio, empty_local_model).await {
+        if let Some(model) = forced_model(audio, empty_moonshine_model).await {
             if let Some(raw) = force_local_text(app, audio, cfg, &model).await {
                 log::info!("pipeline: forced first word recovered text gen={gen} model={model}");
                 result = Ok((raw, store::LOCAL.to_string(), model, None));
@@ -466,11 +466,23 @@ pub(super) async fn run_transcription(
     Ok((primary_text, api_used, alternate))
 }
 
+/// Remembers the first Moonshine model that returned nothing. Text cannot be forced
+/// from any other engine.
+fn note_empty_model(empty_moonshine_model: &mut Option<String>, provider: &str, model: String) {
+    let is_moonshine = provider == store::LOCAL
+        && crate::local_stt::model::manifest_by_id(&model).is_some_and(|manifest| {
+            manifest.engine_type == crate::local_stt::model::LocalSttEngineType::MoonshineStreaming
+        });
+    if is_moonshine {
+        empty_moonshine_model.get_or_insert(model);
+    }
+}
+
 /// The local model to force text from after every model failed. It must have run and
 /// returned nothing on a recording with clear speech, because forcing writes words for
 /// any sound, including noise.
-async fn forced_model(audio: &CapturedAudio, empty_local_model: Option<String>) -> Option<String> {
-    let model = empty_local_model?;
+async fn forced_model(audio: &CapturedAudio, empty_moonshine_model: Option<String>) -> Option<String> {
+    let model = empty_moonshine_model?;
     let samples = Arc::clone(&audio.samples_16k);
     let clear = tokio::task::spawn_blocking(move || crate::media::vad::has_clear_speech(&samples))
         .await
@@ -520,7 +532,7 @@ async fn run_dual_transcription_candidates(
     cfg: &store::PipelineConfig,
     gen: u64,
     telemetry: &PipelineTelemetry,
-    empty_local_model: &mut Option<String>,
+    empty_moonshine_model: &mut Option<String>,
 ) -> anyhow::Result<(String, String, String, Option<(String, String, String)>)> {
     let chain = runtime_model_chain(Some(app), cfg, "transcription");
     let mut next_index = 0usize;
@@ -585,9 +597,7 @@ async fn run_dual_transcription_candidates(
                     provider,
                     model
                 );
-                if provider == store::LOCAL {
-                    empty_local_model.get_or_insert(model);
-                }
+                note_empty_model(empty_moonshine_model, &provider, model);
             }
             Ok((index, provider, model, Err(error))) => {
                 telemetry.provider_failed(Stage::Transcription, &provider, &model, &error);
@@ -647,8 +657,22 @@ mod dual_selection_tests {
         assert!(chain_error(None, false).to_string().starts_with("Nothing transcribed"));
     }
 
+    #[test]
+    fn an_earlier_empty_model_does_not_take_the_place_of_moonshine() {
+        let mut empty = None;
+        for (provider, model) in [
+            ("groq", "moonshine-tiny"),
+            (store::LOCAL, "whisper-small"),
+            (store::LOCAL, "moonshine-tiny"),
+            (store::LOCAL, "moonshine-small"),
+        ] {
+            note_empty_model(&mut empty, provider, model.to_string());
+        }
+        assert_eq!(empty.as_deref(), Some("moonshine-tiny"));
+    }
+
     #[tokio::test]
-    async fn text_is_forced_only_from_an_empty_local_model_with_clear_speech() {
+    async fn text_is_forced_only_from_an_empty_moonshine_model_with_clear_speech() {
         let empty = || Some("moonshine-tiny".to_string());
         let loud = CapturedAudio::from_samples(vec![0.2; 16_000], 16_000, 1_000);
         assert_eq!(forced_model(&loud, empty()).await, None, "loud audio alone is not speech");
@@ -757,7 +781,7 @@ async fn run_primary_transcription_chain(
     cfg: &store::PipelineConfig,
     gen: u64,
     telemetry: &PipelineTelemetry,
-    empty_local_model: &mut Option<String>,
+    empty_moonshine_model: &mut Option<String>,
 ) -> anyhow::Result<(String, String, String)> {
     let mut last_err: Option<anyhow::Error> = None;
     let mut heard_nothing = false;
@@ -809,9 +833,7 @@ async fn run_primary_transcription_chain(
                     &model,
                     FailureCategory::EmptyResponse,
                 );
-                if provider_id == store::LOCAL {
-                    empty_local_model.get_or_insert(model);
-                }
+                note_empty_model(empty_moonshine_model, &provider_id, model);
             }
             Err(e) => {
                 telemetry.provider_failed(Stage::Transcription, &provider_id, &model, &e);

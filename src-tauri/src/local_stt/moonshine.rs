@@ -78,9 +78,7 @@ pub(super) fn transcribe_forced(
     samples: &[f32],
     force: impl FnOnce(&[f32]) -> anyhow::Result<String>,
 ) -> anyhow::Result<String> {
-    let Some(onset) = speech_onset(samples) else {
-        return Ok(String::new());
-    };
+    let onset = speech_onset(samples).unwrap_or(0);
     let text = force(&pad_to_model_frame(&samples[onset..]))?;
     if is_repetition(&text) {
         log::info!("Moonshine forced first word produced only repetition; treating it as empty");
@@ -210,7 +208,5 @@ mod tests {
             Ok(String::new())
         })
         .unwrap();
-        let silent = transcribe_forced(&[0.0; 16_000], |_| panic!("silence must not be forced"));
-        assert_eq!(silent.unwrap(), "");
     }
 }
