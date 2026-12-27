@@ -78,7 +78,11 @@ export function dragSheet(sheet: HTMLElement): void {
   }, { passive: false });
 
   const end = (event: TouchEvent) => {
-    if (!dragging) return;
+    if (!dragging) {
+      // The finger caught a sheet that was still springing back, and then let go without pulling.
+      if (y > 0 && !settle && !sheet.inert) release(0);
+      return;
+    }
     dragging = false;
     watching = false;
     if (event.timeStamp - lastAt > 90) speed = 0;

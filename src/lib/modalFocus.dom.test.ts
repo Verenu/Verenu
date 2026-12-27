@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest';
-import { isTopModal } from './modalFocus';
+import { isTopModal, modalFocusTrap } from './modalFocus';
 
 function dialog(zIndex: number, inert = false): HTMLElement {
   const node = document.createElement('div');
@@ -38,5 +38,36 @@ describe('isTopModal', () => {
     expect(isTopModal(inside)).toBe(true);
     dialog(161);
     expect(isTopModal(inside)).toBe(false);
+  });
+});
+
+describe('modalFocusTrap', () => {
+  const opener = () => {
+    const button = document.createElement('button');
+    document.body.append(button);
+    button.focus();
+    return button;
+  };
+
+  it('gives the focus back to what opened it', () => {
+    const button = opener();
+    const sheet = dialog(71);
+    sheet.tabIndex = -1;
+    const trap = modalFocusTrap(sheet, { active: true, initialFocus: () => sheet });
+    expect(document.activeElement).toBe(sheet);
+    sheet.setAttribute('inert', '');
+    trap.destroy();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('leaves the focus in a dialog that opened while this one was closing', () => {
+    opener();
+    const [closing, next] = [dialog(71), dialog(71)];
+    closing.tabIndex = next.tabIndex = -1;
+    const trap = modalFocusTrap(closing, { active: true, initialFocus: () => closing });
+    closing.setAttribute('inert', '');
+    modalFocusTrap(next, { active: true, initialFocus: () => next });
+    trap.destroy();
+    expect(document.activeElement).toBe(next);
   });
 });

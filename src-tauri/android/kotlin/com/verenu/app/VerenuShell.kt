@@ -111,9 +111,19 @@ class VerenuShell(private val activity: ComponentActivity, private val webView: 
     activity.findViewById<View>(android.R.id.content)?.setBackgroundColor(ColorUtils.compositeColors(shade, pageColor))
   }
 
-  /** The pill in CSS pixels of this page as "left,top,right,bottom", or "" while it is hidden. */
+  @Volatile private var pill = ""
+
+  /**
+   * The pill in CSS pixels of this page as "left,top,right,bottom", or "" while it is hidden. The page asks
+   * from its own thread several times a second, so it gets the last answer while the main thread measures again.
+   */
   @JavascriptInterface
   fun pillRect(): String {
+    activity.runOnUiThread { pill = measurePill() }
+    return pill
+  }
+
+  private fun measurePill(): String {
     val pill = VerenuAccessibilityService.pillOnScreen() ?: return ""
     val origin = IntArray(2)
     webView.getLocationOnScreen(origin)

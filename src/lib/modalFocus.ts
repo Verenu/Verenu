@@ -41,6 +41,9 @@ export function modalFocusTrap(node: HTMLElement, options: ModalFocusOptions) {
   function restoreFocus() {
     const target = current.restoreFocus?.() ?? previousFocus;
     previousFocus = null;
+    // Another dialog may have opened while this one was still sliding away, and it has the focus now.
+    const open = document.activeElement?.closest('[aria-modal="true"]:not([inert])');
+    if (open && open !== node && !open.contains(target)) return;
     if (target?.isConnected) {
       target.focus({ preventScroll: true });
     }

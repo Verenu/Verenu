@@ -143,6 +143,11 @@
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const SEARCH_LIMIT = 60;
+  let hasOlderResults = $state(false);
+  let loadingResults = $state(false);
+
+  const search = (text: string, beforeId?: number) =>
+    invoke<Entry[] | null>('get_recent', { limit: SEARCH_LIMIT, offset: 0, beforeId, search: text, appName: appFilter ?? undefined }).then((found) => found ?? []);
 
   function openSearch() {
     query = '';
@@ -158,10 +163,24 @@
     const text = query.trim();
     if (!text) { results = []; searched = ''; searchError = ''; return; }
     timer = setTimeout(() => {
-      invoke<Entry[] | null>('get_recent', { limit: SEARCH_LIMIT, offset: 0, search: text, appName: appFilter ?? undefined })
-        .then((found) => { if (mine === seq) { results = found ?? []; searched = text; searchError = ''; resultId = null; } })
+      search(text)
+        .then((found) => { if (mine === seq) { results = found; hasOlderResults = found.length === SEARCH_LIMIT; searched = text; searchError = ''; resultId = null; } })
         .catch((error) => { if (mine === seq) { results = []; searchError = formatIpcError(error, 'Could not search your dictations'); } });
     }, 120);
+  }
+  async function findOlder() {
+    const last = results[results.length - 1];
+    if (!last || loadingResults) return;
+    const mine = seq;
+    loadingResults = true;
+    try {
+      const found = await search(searched, last.id);
+      if (mine !== seq) return;
+      results = [...results, ...found];
+      hasOlderResults = found.length === SEARCH_LIMIT;
+    } catch (error) {
+      if (mine === seq) searchError = formatIpcError(error, 'Could not load older matches');
+    } finally { loadingResults = false; }
   }
 
   // ---- App filter ----
@@ -247,7 +266,7 @@
           ontoggle={() => { haptic('light'); void flip(resultList, '.entry', () => { resultId = resultId === entry.id ? null : entry.id; }); }}
           oncopy={() => copy(entry)} onshare={() => share(entry)} onmore={() => openMore(entry)} />
       {/each}
-      {#if results.length === SEARCH_LIMIT}<p class="ph-empty">Showing the newest {SEARCH_LIMIT}. Type more to narrow it down.</p>{/if}
+      {#if hasOlderResults && results.length}<button type="button" class="ph-btn older-results" disabled={loadingResults} onclick={findOlder}>{loadingResults ? 'Loading…' : 'Show older matches'}</button>{/if}
     </div>
     {#snippet footer()}
       <label class="ph-field">
@@ -292,6 +311,7 @@
   .app-filter { max-width: 46%; }
   .app-filter span { overflow: hidden; text-overflow: ellipsis; }
   .older { margin: 16px 0; color: var(--ink-mute); font-size: 14px; text-align: center; }
+  .older-results { width: 100%; margin: 12px 0 20px; }
   .waiting { display: grid; gap: 28px; padding-top: 76px; animation: waiting-in 240ms 200ms both; }
   .waiting span { height: 84px; border-radius: 12px; background: var(--s1); }
   @keyframes waiting-in { from { opacity: 0; } }

@@ -181,11 +181,66 @@ test('sync shows devices and one way to add one, and each sheet hands over to th
 
   // Pairing by address needs a step on the other device, so its sheet opens once and stays closed after.
   const remote = peer('synthetic-far', 'Garden mini', { last_sync_at: null, state: 'connecting', online: false, connection_address: '100.64.0.9:48211' });
+  // If the user went to another tab meanwhile, it waits for them.
+  await tab(page, 'Home').click();
   await set(status({ peers: [broken, remote] }));
-  await expect(page.getByRole('dialog', { name: 'Garden mini' }).getByText('One more step on Garden mini.')).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(sheet(page)).toHaveCount(0);
+  await tab(page, 'Settings').click();
+  const step = page.getByRole('dialog', { name: 'Garden mini' });
+  await expect(step.getByText('One more step on Garden mini.')).toBeVisible();
+  await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('no clipboard')) } }); });
+  await step.getByRole('button', { name: 'Copy details', exact: true }).click();
+  await expect(step.getByRole('alert')).toContainText('Could not copy.');
   await back(page);
   await expect(sheet(page)).toHaveCount(0);
   await set(status({ peers: [broken, { ...remote, state: 'synced', last_sync_at: ago(0) }] }));
   await expect(sync.getByRole('button', { name: /^Garden mini/ })).toContainText('Synced just now');
   await expect(sheet(page)).toHaveCount(0);
+});
+
+test('a word opens its actions in a sheet, and back leaves the list of groups first', async ({ page, session }) => {
+  const context = await session.invoke('create_context', { name: 'Row actions', contextualFormattingOverride: null });
+  const word = await session.invoke('create_dictionary_entry', { term: 'SheetWord', contextId: context.id });
+  try {
+    await page.reload();
+    await tab(page, 'Groups').click();
+    await pane(page).getByRole('button', { name: /^Row actions/ }).click();
+    await pane(page).getByRole('button', { name: 'More actions for SheetWord', exact: true }).click();
+    const actions = page.getByRole('dialog', { name: 'SheetWord', exact: true });
+    await expect.poll(async () => { const box = await actions.boundingBox(); return Math.round(box.y + box.height); }).toBe(844);
+    await actions.getByRole('button', { name: 'Move to another group', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Move to', exact: true })).toBeVisible();
+    await back(page);
+    await actions.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.locator('#dict-term')).toHaveValue('SheetWord');
+    await expect(sheet(page)).toHaveCount(1);
+    await back(page);
+    await expect(sheet(page)).toHaveCount(0);
+    await pane(page).getByRole('button', { name: 'More actions for SheetWord', exact: true }).click();
+    await actions.getByRole('button', { name: 'Delete', exact: true }).click();
+    await actions.getByRole('button', { name: 'Tap again to delete it', exact: true }).click();
+    await expect(pane(page).locator('.item-row')).toHaveCount(0);
+    await expect(sheet(page)).toHaveCount(0);
+  } finally {
+    await session.invoke('remove_dictionary_entry', { id: word.id });
+    await session.invoke('delete_context', { contextId: context.id });
+  }
+});
+
+test('search reaches matches older than the first page', async ({ page }) => {
+  const all = Array.from({ length: 65 }, (_, i) => ({ id: 65 - i, clean_text: `Synthetic match ${65 - i}`, raw_text: '', created_at: '2026-01-02T10:00:00Z', words: 3, app_name: 'com.example.notes' }));
+  await page.route('**/__verenu_dev/invoke', async route => {
+    const { command, args } = route.request().postDataJSON() ?? {};
+    if (command !== 'get_recent' || !args?.search) return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: all.filter(entry => !args.beforeId || entry.id < args.beforeId).slice(0, args.limit) });
+  });
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Search your dictations' }).fill('Synthetic');
+  const found = sheet(page).locator('.entry');
+  await expect(found).toHaveCount(60);
+  await sheet(page).getByRole('button', { name: 'Show older matches', exact: true }).click();
+  await expect(found).toHaveCount(65);
+  await expect(sheet(page).getByRole('button', { name: 'Show older matches' })).toHaveCount(0);
 });

@@ -10,6 +10,7 @@
   import WhatSyncs from '../components/settings/sync/WhatSyncs.svelte';
   import type { DiscoveredDevice, PairedDevice, SyncStatus } from '../syncStore.svelte';
   import { haptic } from './native';
+  import { currentTab } from './phone.svelte';
 
   /** Sync on a phone: does it work, which devices, and one way to add another. The rest waits in sheets. */
   let { status, summary, peers, nearby, now, name, startingUuid, syncingUuid, pairing, freshUuid, returnDetails, confirming, notices, muting,
@@ -49,7 +50,7 @@
   let sheet = $state<Sheet | null>(null);
   let openUuid = $state('');
   let editing = $state(false);
-  let copied = $state(false);
+  let copied = $state<boolean | null>(null);
   let draft = $state('');
   let saving = $state(false);
   let nameField = $state<HTMLInputElement | null>(null);
@@ -66,7 +67,8 @@
   $effect(() => { if (pairing && adding) sheet = null; });
   let greeted = '';
   $effect(() => {
-    if (!freshUuid || freshUuid === greeted) return;
+    // Pairing can finish after the user went to another tab. Its sheet waits until they are back.
+    if (!freshUuid || freshUuid === greeted || currentTab() !== 'settings') return;
     greeted = freshUuid;
     if (adding) sheet = null;
     const fresh = peers.find((peer) => peer.uuid === freshUuid);
@@ -84,7 +86,8 @@
   }
   function show(next: PairedDevice) {
     openUuid = next.uuid;
-    editing = copied = false;
+    editing = false;
+    copied = null;
   }
   async function saveName() {
     if (saving || !draft.trim()) return;
@@ -177,6 +180,7 @@
             <button type="button" class="ph-btn main" onclick={async () => { copied = await oncopy(); }}>{copied ? 'Copied' : 'Copy details'}</button>
             <button type="button" class="ph-btn" onclick={() => ondone(device.uuid)}>Done</button>
           </div>
+          {#if copied === false}<p class="failed" role="alert">Could not copy. Close this, then copy the details under Add a device, Connect through Tailscale.</p>{/if}
         </div>
       {/if}
       {#if view.problem}
@@ -210,6 +214,7 @@
   .looking i { width: 8px; height: 8px; margin: 0 7px; border-radius: 50%; background: var(--voice); animation: look 1.5s ease-in-out infinite alternate; }
   .other { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
   .problem { margin: 0 0 14px; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+  .failed { margin: 12px 0 0; color: var(--danger); }
   .wide { width: 100%; }
   .actions { margin-top: 10px; }
   .raw { display: block; padding: 4px 0 10px; color: var(--ink-mute); font-size: 13px; overflow-wrap: anywhere; user-select: text; }
