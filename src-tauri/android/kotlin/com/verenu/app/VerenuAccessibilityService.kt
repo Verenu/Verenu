@@ -825,7 +825,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         coverBounds = rect
         val density = resources.displayMetrics.density
         val size = rect?.let {
-            minOf(minOf(it.width(), it.height()) + (6 * density).toInt(), (56 * density).toInt())
+            minOf(minOf(it.width(), it.height()) + (2 * density).toInt(), (56 * density).toInt())
         } ?: 0
         coverSizePx = size
         view.setCoverSize(size)

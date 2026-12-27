@@ -13,6 +13,7 @@ internal class VerenuVoiceBars {
         const val AGE_STEP_NS = 45_000_000f
         const val LATENCY_NS = 70_000_000L
         const val STALL_NS = 220_000_000L
+        const val EDGE_CUT = 0.7f
     }
 
     private val values = FloatArray(RING)
@@ -38,10 +39,12 @@ internal class VerenuVoiceBars {
         for (i in 0 until 6) add(level.coerceIn(0f, 1f), now - (5 - i) * SAMPLE_NS)
     }
 
-    /** The voice runs from the middle outward, so the outer strokes show older sound. */
+    /** The voice runs from the middle outward, so the outer strokes show older sound. They are shorter, so a steady loud voice is not a solid block. */
     fun height(stroke: Int, now: Long): Float {
-        val age = abs(stroke - (VerenuPillGlyphs.STROKES - 1) / 2f) * AGE_STEP_NS
-        return valueAt(now - LATENCY_NS - age.toLong())
+        val middle = (VerenuPillGlyphs.STROKES - 1) / 2f
+        val steps = abs(stroke - middle)
+        val taper = 1f - EDGE_CUT * (steps / middle).pow(1.5f)
+        return valueAt(now - LATENCY_NS - (steps * AGE_STEP_NS).toLong()) * taper
     }
 
     private fun add(value: Float, rawTimeNs: Long) {

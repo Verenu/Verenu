@@ -8,15 +8,15 @@ import kotlin.math.sin
 
 /**
  * The twelve strokes the pill draws everything with, ported from
- * `src/lib/pill/glyphs.ts`. Units are those of a 32-unit thick capsule.
+ * `src/lib/pill/glyphs.ts` with finer lines. Units are those of a 32-unit thick capsule.
  */
 internal object VerenuPillGlyphs {
     const val STROKES = 12
 
     /** Values per stroke: centre x, centre y, angle, half length, thickness, strength, bend in radians. */
     const val FIELDS = 7
-    const val BAR = 3f
-    const val PITCH = 5f
+    const val BAR = 1.9f
+    const val PITCH = 4f
 
     enum class Glyph { MIC, ROW, COLUMN, SPOKES, RING, CHECK, BANG, RETRY }
 
@@ -64,11 +64,11 @@ internal object VerenuPillGlyphs {
         }
         Glyph.ROW -> stroke(offset(i), 0.0, PI / 2, 0.0, BAR.toDouble())
         Glyph.COLUMN -> stroke(0.0, offset(i), 0.0, 0.0, BAR.toDouble())
-        Glyph.SPOKES -> stroke(cos(clock(i)) * 5.8, sin(clock(i)) * 5.8, clock(i), 1.2, 1.6)
-        Glyph.RING -> stroke(cos(clock(i)) * 6.2, sin(clock(i)) * 6.2, clock(i) - PI / 2, 1.62, 1.8, bend = -PI * 2 / STROKES)
+        Glyph.SPOKES -> stroke(cos(clock(i)) * 5.8, sin(clock(i)) * 5.8, clock(i), 1.2, 1.5)
+        Glyph.RING -> stroke(cos(clock(i)) * 6.2, sin(clock(i)) * 6.2, clock(i) - PI / 2, 1.62, 1.6, bend = -PI * 2 / STROKES)
         Glyph.CHECK ->
-            if (i < 4) piece(-5.0, 0.3, -1.6, 3.8, 4, i, 2.0)
-            else piece(-1.6, 3.8, 5.2, -3.8, 8, i - 4, 2.0)
+            if (i < 4) piece(-5.0, 0.3, -1.6, 3.8, 4, i, 1.8)
+            else piece(-1.6, 3.8, 5.2, -3.8, 8, i - 4, 1.8)
         Glyph.BANG ->
             if (i < 9) piece(0.0, -5.6, 0.0, 1.1, 9, i, 2.1)
             else stroke(0.0, 5.2, PI / 2, 0.05, 2.4)

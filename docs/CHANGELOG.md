@@ -29,7 +29,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - The pill says when it cannot hear you, when you are too quiet, and when the microphone sends nothing.
 - On Hyprland, the desktop no longer plays its own window animation on top of the pill's, and the pill ignores window opacity settings.
 - With reduced motion on, the pill changes size only while it is faded out.
-- Android: the dictation pill has the same new look as on the desktop, and uses icons instead of text, so it stays a small pill.
+- Android: the dictation pill has a new, slimmer look in plain black and white, and uses icons instead of text, so it stays a small pill.
 - Android: drag or throw the pill to any edge of the screen and it stays there, or let it sit right above or below the text field at the side of the screen. It no longer covers what you type or floats in the middle, so **Above keyboard, center** and **Middle of screen** are gone. All choices are under Settings > General > Pill position, which now includes the keyboard's mic button.
 - Android: the pill moves more smoothly. It keeps the speed of your finger when you let go, and it comes and goes together with the keyboard instead of staying behind for a moment.
 - Android: hold the pill still to talk and let go to finish. Move your thumb instead and you drag it, also when it covers the keyboard's mic button. Drag it to the bottom of the screen to hide it for 15 minutes. Home has a button to bring it back sooner.

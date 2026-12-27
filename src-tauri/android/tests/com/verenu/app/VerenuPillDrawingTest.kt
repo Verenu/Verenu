@@ -64,6 +64,8 @@ class VerenuPillDrawingTest {
             bars.pushEnvelope(FloatArray(5) { 0.3f }, now)
         }
         assertTrue(bars.height(5, now) > 0.5f)
+        assertTrue("a steady loud voice is not a solid block", bars.height(0, now) < bars.height(5, now) / 2)
+        assertEquals("both ends match", bars.height(0, now), bars.height(11, now))
         assertEquals("a stalled feed goes flat", 0f, bars.height(5, now + 1_000_000_000L))
     }
 }

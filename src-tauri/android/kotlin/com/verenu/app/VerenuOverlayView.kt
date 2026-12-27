@@ -54,19 +54,19 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
 
     enum class State { IDLE, STARTING, RECORDING, TRANSCRIBING, CLEANING, INSERTING, DONE, ERROR }
 
-    private class Palette(val body: Int, val line: Int, val ink: Int, val voice: Int, val danger: Int, val shade: Float)
+    private class Palette(val body: Int, val line: Int, val ink: Int, val danger: Int, val shade: Float)
 
     companion object {
         /** Thickness of the pill, in dp. */
-        const val SIZE_DP = 44f
+        const val SIZE_DP = 38f
 
         /** Room around the capsule for its shadow and for springs that overshoot. */
         private const val PAD_DP = 8f
 
         // Capsule units, where the capsule is 32 thick, as on the desktop.
         private const val SHORT = 32f
-        private const val VOICE = 86f
-        private const val HANDS = 126f
+        private const val VOICE = 72f
+        private const val HANDS = 110f
 
         private const val X = 0
         private const val Y = STROKES
@@ -125,9 +125,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     private var alignY = 0.5f
     private var upright = false
 
-    /** Pixels per capsule unit, where the pill is going and as drawn now. */
-    private val unit get() = size / SHORT
-    private val shownUnit get() = p[SIZE] / SHORT
+    /** Pixels per capsule unit. A pill that covers a bigger keyboard key is thicker, but draws the same marks. */
+    private val unit = SIZE_DP * density / SHORT
     private val pad = ceil(PAD_DP * density).toInt()
 
     /**
@@ -262,9 +261,9 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     private fun hands() = listening() && !held
 
     private fun paletteFor(dark: Boolean) = if (dark) {
-        Palette(0xFF0F0E0E.toInt(), 0xFF2C2B2B.toInt(), 0xFFFFFFFF.toInt(), 0xFF8FA9FF.toInt(), 0xFFFF8F80.toInt(), 0.12f)
+        Palette(0xFF0F0E0E.toInt(), 0xFF2C2B2B.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF8F80.toInt(), 0.12f)
     } else {
-        Palette(0xFFFFFFFF.toInt(), 0xFFE3E3E2.toInt(), 0xFF111110.toInt(), 0xFF3A62D8.toInt(), 0xFFB91C1C.toInt(), 0.05f)
+        Palette(0xFFFFFFFF.toInt(), 0xFFE3E3E2.toInt(), 0xFF111110.toInt(), 0xFFB91C1C.toInt(), 0.05f)
     }
 
     /** Points every spring at where the current state rests. */
@@ -278,7 +277,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
             State.DONE -> Glyph.CHECK
             State.ERROR -> if (retry && (retryShown || before == Glyph.RETRY)) Glyph.RETRY else Glyph.BANG
         }
-        val long = (if (hands()) HANDS else if (listening()) VOICE else SHORT) * unit
+        val long = size + ((if (hands()) HANDS else if (listening()) VOICE else SHORT) - SHORT) * unit
         val w = if (upright) size else long
         val h = if (upright) long else size
         springs.aim(W, w, if (w < p[W]) SHRINK else GROW)
@@ -301,11 +300,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
             springs.ambient[HALF + i] = listening()
             springs.ambient[GLOW + i] = working()
         }
-        val ink = when {
-            state == State.ERROR -> palette.danger
-            state == State.RECORDING -> palette.voice
-            else -> palette.ink
-        }
+        val ink = if (state == State.ERROR) palette.danger else palette.ink
         val rim = if (state == State.ERROR) mix(palette.body, palette.danger, 0.55f) else palette.line
         for (c in 0 until 3) {
             springs.aim(INK + c, channel(ink, c).toFloat(), TINT)
@@ -351,7 +346,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
 
     private fun fitWindow(atRest: Boolean = false) {
         if (!steady) return resizeWindow(atRest)
-        val side = ceil(max(size, SIZE_DP * density) * (2 * HANDS / SHORT - 1)).toInt() + pad * 2
+        val side = ceil(max(size, SIZE_DP * density) + (HANDS - SHORT) * unit * 2).toInt() + pad * 2
         val changed = side > windowWidth
         if (changed) {
             windowWidth = side
@@ -603,7 +598,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         val now = System.nanoTime()
         val live = state == State.RECORDING
         for (i in 0 until STROKES) {
-            t[HALF + i] = if (live) bars.height(i, now) * 7.5f else 0f
+            t[HALF + i] = if (live) bars.height(i, now) * 6.5f else 0f
             t[GLOW + i] = if (live) 1f else 0.5f
         }
     }
@@ -653,7 +648,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         val veil = p[VEIL].coerceIn(0f, 1f)
         val cx = left + w / 2
         val cy = top + h / 2
-        val u = shownUnit
+        val u = unit
         for (i in 0 until STROKES) {
             val glow = p[GLOW + i].coerceIn(0f, 1f) * veil
             if (glow < 0.02f) continue
@@ -699,23 +694,23 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
 
     private fun drawButtons(canvas: Canvas, left: Float, top: Float, w: Float, h: Float, u: Float, shown: Float) {
         // They come in as the capsule opens, so they never sit on the voice.
-        val room = ((max(w, h) / u - VOICE) / (HANDS - VOICE)).coerceIn(0f, 1f)
+        val room = (((max(w, h) - p[SIZE]) / u - (VOICE - SHORT)) / (HANDS - VOICE)).coerceIn(0f, 1f)
         val alpha = shown * room * room
         if (alpha < 0.02f) return
-        val end = 16f * u
+        val end = p[SIZE] / 2
         val cancelX = if (upright) left + w / 2 else left + end
         val cancelY = if (upright) top + end else top + h / 2
         val confirmX = if (upright) left + w / 2 else left + w - end
         val confirmY = if (upright) top + h - end else top + h / 2
 
         pen.color = mix(palette.body, palette.ink, 0.85f * alpha)
-        pen.strokeWidth = 1.9f * u
-        val a = 3.9f * u
+        pen.strokeWidth = 1.6f * u
+        val a = 3.7f * u
         canvas.drawLine(cancelX - a, cancelY - a, cancelX + a, cancelY + a, pen)
         canvas.drawLine(cancelX - a, cancelY + a, cancelX + a, cancelY - a, pen)
 
         fill.color = mix(palette.body, palette.ink, alpha)
-        canvas.drawCircle(confirmX, confirmY, 11f * u, fill)
+        canvas.drawCircle(confirmX, confirmY, 10f * u, fill)
         pen.color = mix(fill.color, palette.body, alpha)
         canvas.drawLine(confirmX - 4f * u, confirmY + 0.2f * u, confirmX - 1.2f * u, confirmY + 3f * u, pen)
         canvas.drawLine(confirmX - 1.2f * u, confirmY + 3f * u, confirmX + 4.2f * u, confirmY - 3f * u, pen)
