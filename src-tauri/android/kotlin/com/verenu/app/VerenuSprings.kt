@@ -38,6 +38,13 @@ internal class VerenuSprings(private val count: Int) {
         velocity[i] = 0f
     }
 
+    fun speed(i: Int) = velocity[i]
+
+    /** Gives a value a speed of its own, as when a finger lets go of it. */
+    fun push(i: Int, speed: Float) {
+        velocity[i] = speed
+    }
+
     fun snapAll() {
         for (i in 0 until count) snap(i, target[i])
     }

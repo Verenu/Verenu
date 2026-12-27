@@ -10,7 +10,7 @@ internal object VerenuPillPlacement {
     const val TARGET_POSITION = "position"
     const val TARGET_DOCK = "dock"
 
-    /** Right above the text field, or right below it. */
+    /** Right above the text field, or right below it, at the side of the screen. */
     const val FIELD = "field"
 
     /** Followed by where the user dropped the pill, as `free:<x>,<y>` from 0 to 1. */
@@ -18,10 +18,10 @@ internal object VerenuPillPlacement {
 
     private val SCREEN = mapOf(
         "screen-top-left" to Free(0f, 0f), "screen-top" to Free(0.5f, 0f), "screen-top-right" to Free(1f, 0f),
-        "screen-left" to Free(0f, 0.5f), "screen-middle" to Free(0.5f, 0.5f), "screen-right" to Free(1f, 0.5f),
+        "screen-left" to Free(0f, 0.5f), "screen-right" to Free(1f, 0.5f),
         "screen-bottom-left" to Free(0f, 1f), "screen-bottom" to Free(0.5f, 1f), "screen-bottom-right" to Free(1f, 1f),
     )
-    private val KEYBOARD = mapOf("keyboard-left" to 0f, "keyboard-center" to 0.5f, "keyboard-right" to 1f)
+    private val KEYBOARD = mapOf("keyboard-left" to 0f, "keyboard-right" to 1f)
 
     /** A place on the screen that survives rotation, folding, and a pill that grows: 0 is one edge, 1 the other. */
     data class Free(val x: Float, val y: Float)
@@ -83,8 +83,32 @@ internal object VerenuPillPlacement {
         upright = (at.x == 0f || at.x == 1f) && at.y > 0f && at.y < 1f,
     )
 
-    fun screenSpot(position: String, safe: Box): Spot =
-        screenSpot(free(position) ?: SCREEN[position] ?: SCREEN.getValue(DEFAULT_DOCK_POSITION), safe)
+    fun screenSpot(position: String, safe: Box): Spot = screenSpot(
+        atEdge(
+            free(position) ?: SCREEN[position] ?: SCREEN.getValue(DEFAULT_DOCK_POSITION),
+            safe.width.toFloat(),
+            safe.height.toFloat(),
+        ),
+        safe,
+    )
+
+    /**
+     * The nearest place on an edge of the screen, so the pill never floats in the
+     * middle. The room is how far the pill can travel, and closer than [magnet] to
+     * a corner is in the corner.
+     */
+    fun atEdge(at: Free, roomX: Float, roomY: Float, magnet: Float = 0f): Free {
+        val left = at.x * roomX
+        val right = roomX - left
+        val top = at.y * roomY
+        val bottom = roomY - top
+        val side = minOf(left, right)
+        return if (side <= minOf(top, bottom)) {
+            Free(if (right <= left) 1f else 0f, if (top <= magnet) 0f else if (bottom <= magnet) 1f else at.y)
+        } else {
+            Free(if (left <= magnet) 0f else if (right <= magnet) 1f else at.x, if (top <= bottom) 0f else 1f)
+        }
+    }
 
     /** How far along the screen a resting capsule is, so it still fits when it grows. */
     private fun alongX(left: Float, size: Float, safe: Box): Float {
@@ -108,7 +132,8 @@ internal object VerenuPillPlacement {
 
     /**
      * Beside the text field and clear of it: above when there is room, else
-     * below, and never over the keyboard. [below] is where the pill is now, so it
+     * below, and never over the keyboard. It keeps to the right side of the
+     * screen, or to the left for a field that is all in the left half. [below] is where the pill is now, so it
      * does not hop while the field grows. Null when the field leaves no room.
      */
     fun fieldSpot(field: Box, size: Float, gap: Float, open: Box, below: Boolean): Spot? {
@@ -116,7 +141,7 @@ internal object VerenuPillPlacement {
         if (seen.empty) return null
         val fitsAbove = seen.top - gap - size >= open.top
         val fitsBelow = seen.bottom + gap + size <= open.bottom
-        val left = seen.right - size
+        val left = if (seen.right * 2 <= open.left + open.right) open.left.toFloat() else open.right - size
         return when {
             fitsBelow && (below || !fitsAbove) -> spotAt(left, seen.bottom + gap, 0f, size, open)
             fitsAbove -> spotAt(left, seen.top - gap, 1f, size, open)
@@ -135,12 +160,15 @@ internal object VerenuPillPlacement {
         val mic: Box? = null,
         /** Closer than this to where it started is not a move. */
         val reach: Float,
-        /** Closer than this to a side sticks to it. */
+        /** Closer than this to a corner goes into it. */
         val magnet: Float,
     )
 
-    /** The capsule's rectangle where it was picked up and where it was let go. Null puts it back. */
-    fun dropFor(from: Box, to: Box, ctx: DropContext): Drop? {
+    /**
+     * The capsule's rectangle where it was picked up and where it was let go, and
+     * how much further the throw carries it. Null puts it back.
+     */
+    fun dropFor(from: Box, to: Box, ctx: DropContext, throwX: Float = 0f, throwY: Float = 0f): Drop? {
         if (hypot((to.left - from.left).toFloat(), (to.top - from.top).toFloat()) < ctx.reach) return null
         val mic = ctx.mic
         if (mic != null && !ctx.docked) {
@@ -152,14 +180,9 @@ internal object VerenuPillPlacement {
         }
         val roomX = (ctx.safe.width - to.width).coerceAtLeast(1)
         val roomY = (ctx.safe.height - to.height).coerceAtLeast(1)
-        val left = (to.left - ctx.safe.left).toFloat()
-        val x = when {
-            left <= ctx.magnet -> 0f
-            left >= roomX - ctx.magnet -> 1f
-            else -> left / roomX
-        }
-        val y = ((to.top - ctx.safe.top).toFloat() / roomY).coerceIn(0f, 1f)
-        val spot = freePosition(Free(x, y))
+        val x = ((to.left - ctx.safe.left + throwX) / roomX).coerceIn(0f, 1f)
+        val y = ((to.top - ctx.safe.top + throwY) / roomY).coerceIn(0f, 1f)
+        val spot = freePosition(atEdge(Free(x, y), roomX.toFloat(), roomY.toFloat(), ctx.magnet))
         return if (ctx.docked && followsKeyboard(ctx.position)) {
             Drop(TARGET_DOCK, spot)
         } else {

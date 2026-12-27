@@ -28,7 +28,6 @@ export type AndroidPillScreenPosition =
   | 'screen-top'
   | 'screen-top-right'
   | 'screen-left'
-  | 'screen-middle'
   | 'screen-right'
   | 'screen-bottom-left'
   | 'screen-bottom'
@@ -40,7 +39,6 @@ export type AndroidPillScreenPosition =
 export type AndroidPillPosition =
   /** Right above or below the text field. */
   | 'field'
-  | 'keyboard-center'
   | 'keyboard-left'
   | 'keyboard-right'
   | AndroidPillScreenPosition;
@@ -50,7 +48,6 @@ export const ANDROID_PILL_SCREEN_POSITION_OPTIONS: { id: AndroidPillScreenPositi
   { id: 'screen-top', label: 'Top center' },
   { id: 'screen-top-right', label: 'Top right' },
   { id: 'screen-left', label: 'Middle left' },
-  { id: 'screen-middle', label: 'Middle of screen' },
   { id: 'screen-right', label: 'Middle right' },
   { id: 'screen-bottom-left', label: 'Bottom left' },
   { id: 'screen-bottom', label: 'Bottom center' },
@@ -78,7 +75,6 @@ export function androidPillPosition<P extends AndroidPillPosition>(place: P | 'f
 
 export const ANDROID_PILL_POSITION_OPTIONS: { id: AndroidPillPosition; label: string }[] = [
   { id: 'field', label: 'Next to the text field' },
-  { id: 'keyboard-center', label: 'Above keyboard, center' },
   { id: 'keyboard-left', label: 'Above keyboard, left' },
   { id: 'keyboard-right', label: 'Above keyboard, right' },
   ...ANDROID_PILL_SCREEN_POSITION_OPTIONS,

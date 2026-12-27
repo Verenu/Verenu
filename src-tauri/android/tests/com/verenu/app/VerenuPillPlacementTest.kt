@@ -46,7 +46,7 @@ class VerenuPillPlacementTest {
     @Test fun aPillOnASideStandsUpright() {
         assertTrue(VerenuPillPlacement.screenSpot("free:0.0000,0.3000", safe).upright)
         assertTrue(VerenuPillPlacement.screenSpot("screen-right", safe).upright)
-        assertFalse(VerenuPillPlacement.screenSpot("free:0.4000,0.3000", safe).upright)
+        assertFalse(VerenuPillPlacement.screenSpot("free:0.4000,0.0000", safe).upright)
         assertFalse(VerenuPillPlacement.screenSpot("screen-bottom-right", safe).upright)
         assertFalse(VerenuPillPlacement.screenSpot("screen-top", safe).upright)
     }
@@ -56,9 +56,16 @@ class VerenuPillPlacementTest {
         val spot = VerenuPillPlacement.fieldSpot(field, size, 20f, safe.copy(bottom = 1490), below = false)!!
         val box = spot.box(size)
         assertEquals(field.top - 20, box.bottom)
-        assertEquals(field.right, box.right)
+        assertEquals("at the side of the screen", safe.right, box.right)
         assertInside(safe, spot.box(widest))
         assertTrue("it grows upward and sideways, off the text", spot.box(widest).bottom <= field.top)
+    }
+
+    @Test fun theFieldPillKeepsToTheSideOfTheScreen() {
+        fun left(field: Box) = VerenuPillPlacement.fieldSpot(field, size, 20f, safe, below = false)!!.box(size).left
+        assertEquals("a narrow field in the middle", 950, left(Box(400, 1300, 700, 1420)))
+        assertEquals("a field on the right", 950, left(Box(560, 1300, 1000, 1420)))
+        assertEquals("a field that is all on the left", 20, left(Box(40, 1300, 500, 1420)))
     }
 
     @Test fun aFieldAtTheTopOfTheScreenGetsThePillBelow() {
@@ -83,7 +90,7 @@ class VerenuPillPlacementTest {
     }
 
     @Test fun keyboardPositionsSitOnTopOfTheKeyboard() {
-        for ((position, x) in listOf("keyboard-left" to 20, "keyboard-center" to 485, "keyboard-right" to 950)) {
+        for ((position, x) in listOf("keyboard-left" to 20, "keyboard-right" to 950)) {
             val box = VerenuPillPlacement.keyboardSpot(position, keyboard, size, 20f, safe).box(size)
             assertEquals(position, x.toFloat(), box.left.toFloat(), 1f)
             assertEquals(1480, box.bottom)
@@ -104,13 +111,43 @@ class VerenuPillPlacementTest {
 
     private fun at(x: Int, y: Int) = Box(x, y, x + 110, y + 110)
 
-    @Test fun droppingLeavesThePillWhereItWasLetGo() {
-        val drop = VerenuPillPlacement.dropFor(at(485, 1370), at(400, 700), context("keyboard-center"))!!
+    private fun landing(to: Box, throwX: Float = 0f, throwY: Float = 0f): Box {
+        val drop = VerenuPillPlacement.dropFor(at(485, 1370), to, context("keyboard-right"), throwX, throwY)!!
         assertEquals("position", drop.target)
         assertNull(drop.cover)
-        val box = VerenuPillPlacement.screenSpot(drop.position, safe).box(size)
-        assertEquals(400f, box.left.toFloat(), 1f)
-        assertEquals(700f, box.top.toFloat(), 1f)
+        return VerenuPillPlacement.screenSpot(drop.position, safe).box(size)
+    }
+
+    @Test fun droppingGoesToTheNearestEdgeAndKeepsItsHeight() {
+        val left = landing(at(300, 900))
+        assertEquals(20, left.left)
+        assertEquals(900f, left.top.toFloat(), 1f)
+        assertEquals(950, landing(at(700, 900)).left)
+        val top = landing(at(400, 160))
+        assertEquals(100, top.top)
+        assertEquals(400f, top.left.toFloat(), 1f)
+    }
+
+    @Test fun aThrowDecidesTheEdge() {
+        assertEquals(950, landing(at(300, 900), throwX = 500f).left)
+        val up = landing(at(300, 900), throwY = -700f)
+        assertEquals("up along the left side, then the top", 100, up.top)
+    }
+
+    @Test fun thePillNeverRestsInTheMiddle() {
+        for (x in 0..10) for (y in 0..10) {
+            val at = VerenuPillPlacement.atEdge(Free(x / 10f, y / 10f), 900f, 2000f, magnet = 60f)
+            assertTrue("$at", at.x == 0f || at.x == 1f || at.y == 0f || at.y == 1f)
+        }
+        for (old in listOf("free:0.5000,0.5000", "free:0.4000,0.3000")) {
+            assertEquals(old, 0f, VerenuPillPlacement.screenSpot(old, safe).alignX % 1f)
+        }
+    }
+
+    @Test fun edgePlacesStayWhereTheyAre() {
+        for (at in listOf(Free(0f, 0.4f), Free(1f, 0.9f), Free(0.3f, 0f), Free(0.5f, 1f), Free(0f, 0f), Free(1f, 1f))) {
+            assertEquals(at, VerenuPillPlacement.atEdge(at, 900f, 2000f))
+        }
     }
 
     @Test fun droppingNearASideSticksToIt() {
@@ -122,7 +159,7 @@ class VerenuPillPlacementTest {
     }
 
     @Test fun aSmallMovePutsThePillBack() {
-        assertNull(VerenuPillPlacement.dropFor(at(485, 1370), at(520, 1420), context("keyboard-center")))
+        assertNull(VerenuPillPlacement.dropFor(at(485, 1370), at(520, 1420), context("keyboard-right")))
     }
 
     @Test fun draggingOffTheMicKeyFreesThePill() {
@@ -161,6 +198,8 @@ class VerenuPillPlacementTest {
     @Test fun unknownStoredValuesFallBackToDefaults() {
         assertEquals("field", VerenuPillPlacement.sanitizePosition("floating"))
         assertEquals("field", VerenuPillPlacement.sanitizePosition(null))
+        assertEquals("no longer offered", "field", VerenuPillPlacement.sanitizePosition("keyboard-center"))
+        assertEquals("no longer offered", "screen-bottom", VerenuPillPlacement.sanitizeDockPosition("screen-middle"))
         assertEquals("field", VerenuPillPlacement.sanitizePosition("field"))
         assertEquals("screen-bottom", VerenuPillPlacement.sanitizeDockPosition("keyboard-left"))
         assertEquals("a field is no place without a keyboard", "screen-bottom", VerenuPillPlacement.sanitizeDockPosition("field"))

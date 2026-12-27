@@ -639,7 +639,7 @@ mod setting_key_tests {
             );
         }
         for invalid in [
-            serde_json::json!("keyboard-center"),
+            serde_json::json!("keyboard-left"),
             serde_json::json!("floating"),
             serde_json::json!(3),
             serde_json::Value::Null,

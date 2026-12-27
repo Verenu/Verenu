@@ -3,13 +3,13 @@ import { androidPillPlace, androidPillPosition } from './settings';
 
 describe('Android pill position', () => {
   it('shows a dropped spot as one choice', () => {
-    expect(androidPillPlace('free:0.2500,1.0000', 'keyboard-center')).toBe('free');
-    expect(androidPillPlace('field', 'keyboard-center')).toBe('field');
-    expect(androidPillPlace('screen-left', 'keyboard-center')).toBe('screen-left');
+    expect(androidPillPlace('free:0.2500,1.0000', 'keyboard-left')).toBe('free');
+    expect(androidPillPlace('field', 'keyboard-left')).toBe('field');
+    expect(androidPillPlace('screen-left', 'keyboard-left')).toBe('screen-left');
   });
 
   it('falls back when the saved value is unknown', () => {
-    for (const value of [null, undefined, '', 'floating', 'free:2,0', 'free:0.5']) {
+    for (const value of [null, undefined, '', 'floating', 'keyboard-center', 'screen-middle', 'free:2,0', 'free:0.5']) {
       expect(androidPillPlace(value, 'screen-bottom')).toBe('screen-bottom');
     }
   });

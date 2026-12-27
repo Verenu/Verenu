@@ -108,12 +108,11 @@ pub mod security_plugin {
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
-pub const ANDROID_PILL_SCREEN_POSITIONS: [&str; 10] = [
+pub const ANDROID_PILL_SCREEN_POSITIONS: [&str; 9] = [
     "screen-top-left",
     "screen-top",
     "screen-top-right",
     "screen-left",
-    "screen-middle",
     "screen-right",
     "screen-bottom-left",
     "screen-bottom",
@@ -121,17 +120,15 @@ pub const ANDROID_PILL_SCREEN_POSITIONS: [&str; 10] = [
     "punch-hole",
 ];
 
-pub const ANDROID_PILL_POSITIONS: [&str; 14] = [
+pub const ANDROID_PILL_POSITIONS: [&str; 12] = [
     // Right above or below the text field.
     "field",
-    "keyboard-center",
     "keyboard-left",
     "keyboard-right",
     "screen-top-left",
     "screen-top",
     "screen-top-right",
     "screen-left",
-    "screen-middle",
     "screen-right",
     "screen-bottom-left",
     "screen-bottom",

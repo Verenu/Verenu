@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -43,9 +44,10 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         fun onPillHoldStart()
         fun onPillHoldEnd()
         fun onPillHoldAbort()
-        fun onPillDragStart(rawX: Float, rawY: Float)
+        fun onPillDragStart(downX: Float, downY: Float, rawX: Float, rawY: Float)
         fun onPillDragMove(rawX: Float, rawY: Float)
-        fun onPillDragEnd(rawX: Float, rawY: Float, cancelled: Boolean)
+        /** With the speed the finger let go at, in pixels a second. */
+        fun onPillDragEnd(speedX: Float, speedY: Float, cancelled: Boolean)
         /** The capsule needs a window that holds this many pixels. */
         fun onPillResized()
     }
@@ -81,7 +83,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         private const val LIFT = W + 5
         private const val INK = W + 6
         private const val RIM = W + 9
-        private const val COUNT = W + 12
+        private const val SIZE = W + 12
+        private const val COUNT = W + 13
 
         private val GROW = VerenuFeel(18.5, 0.82)
         private val SHRINK = VerenuFeel(23.0, 0.9)
@@ -89,7 +92,12 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         private val VOICED = VerenuFeel(60.0, 1.0)
         private val GLOWS = VerenuFeel(30.0, 1.0)
         private val ENTER = VerenuFeel(40.0, 1.0)
-        private val LEAVE = VerenuFeel(46.0, 1.0)
+        private val POP = VerenuFeel(22.0, 0.8)
+        private val LEAVE = VerenuFeel(34.0, 1.0)
+
+        /** How far the pill comes in from its edge, and how far it sinks into the hide area. */
+        private const val SLIDE_DP = 16f
+        private const val SINK_DP = 44f
         private val TINT = VerenuFeel(26.0, 1.0)
 
         private const val DONE_MS = 650L
@@ -117,8 +125,9 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     private var alignY = 0.5f
     private var upright = false
 
-    /** Pixels per capsule unit. */
+    /** Pixels per capsule unit, where the pill is going and as drawn now. */
     private val unit get() = size / SHORT
+    private val shownUnit get() = p[SIZE] / SHORT
     private val pad = ceil(PAD_DP * density).toInt()
 
     /**
@@ -139,6 +148,10 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     val restWidth get() = t[W]
     val restHeight get() = t[H]
 
+    /** The capsule as drawn now, in pixels. */
+    val shownWidth get() = p[W]
+    val shownHeight get() = p[H]
+
     private val main = button("Dictate") { listener?.onPillTap() }
     private val cancel = button("Cancel dictation") { listener?.onPillCancel() }
     private val confirm = button("Stop and type") { listener?.onPillTap() }
@@ -151,6 +164,9 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     private var downY = 0f
     private var lastRawX = 0f
     private var lastRawY = 0f
+    private var downRawX = 0f
+    private var downRawY = 0f
+    private var speed: VelocityTracker? = null
     private val longPress = Runnable {
         gesture.longPress(state == State.IDLE || state == State.DONE, SystemClock.uptimeMillis()).forEach(::dispatch)
     }
@@ -267,6 +283,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         val h = if (upright) long else size
         springs.aim(W, w, if (w < p[W]) SHRINK else GROW)
         springs.aim(H, h, if (h < p[H]) SHRINK else GROW)
+        springs.aim(SIZE, size, if (size < p[SIZE]) SHRINK else GROW)
         val mark = VerenuPillGlyphs.of(glyph)
         for (i in 0 until STROKES) {
             val o = i * VerenuPillGlyphs.FIELDS
@@ -329,8 +346,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     // ---------- the window ----------
 
     /** Where the point the pill is anchored to sits in the window. */
-    val homeX get() = if (steady) windowWidth / 2f + (alignX - 0.5f) * size else pad + (windowWidth - pad * 2) * alignX
-    val homeY get() = if (steady) windowHeight / 2f + (alignY - 0.5f) * size else pad + (windowHeight - pad * 2) * alignY
+    val homeX get() = if (steady) windowWidth / 2f + (alignX - 0.5f) * SIZE_DP * density else pad + (windowWidth - pad * 2) * alignX
+    val homeY get() = if (steady) windowHeight / 2f + (alignY - 0.5f) * SIZE_DP * density else pad + (windowHeight - pad * 2) * alignY
 
     private fun fitWindow(atRest: Boolean = false) {
         if (!steady) return resizeWindow(atRest)
@@ -386,6 +403,10 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
             cancel.layout(x, y, x + end, y + h)
             confirm.layout(x + w - end, y, x + w, y + h)
         }
+        // Pulling the pill off the edge must not also be Android's back gesture.
+        if (Build.VERSION.SDK_INT >= 29) {
+            systemGestureExclusionRects = listOf(Rect(x - pad, y - pad, x + w + pad, y + h + pad))
+        }
     }
 
     // ---------- touch ----------
@@ -395,11 +416,14 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         lastRawX = event.rawX
         lastRawY = event.rawY
+        trackSpeed(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!insideCapsule(event.x, event.y)) return false
                 downX = event.x
                 downY = event.y
+                downRawX = event.rawX
+                downRawY = event.rawY
                 gesture.down(event.rawX, event.rawY)
                 postDelayed(longPress, holdDelayMs())
                 press(true)
@@ -412,9 +436,23 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
                 press(false)
                 val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
                 gesture.up(cancelled).forEach { dispatch(it, cancelled) }
+                speed?.recycle()
+                speed = null
             }
         }
         return true
+    }
+
+    /** The window moves with the finger, so only the place on the screen says how fast it goes. */
+    private fun trackSpeed(event: MotionEvent) {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            speed?.recycle()
+            speed = VelocityTracker.obtain()
+        }
+        val onScreen = MotionEvent.obtain(event)
+        onScreen.offsetLocation(event.rawX - event.x, event.rawY - event.y)
+        speed?.addMovement(onScreen)
+        onScreen.recycle()
     }
 
     /** Quicker than Android's own long press, unless the user asked Android for more time. */
@@ -458,11 +496,12 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
                 removeCallbacks(longPress)
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 setLifted(true)
-                listener?.onPillDragStart(lastRawX, lastRawY)
+                listener?.onPillDragStart(downRawX, downRawY, lastRawX, lastRawY)
             }
             Event.DRAG_END -> {
                 setLifted(false)
-                listener?.onPillDragEnd(lastRawX, lastRawY, cancelled)
+                speed?.computeCurrentVelocity(1000, ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat())
+                listener?.onPillDragEnd(speed?.xVelocity ?: 0f, speed?.yVelocity ?: 0f, cancelled)
             }
         }
     }
@@ -482,17 +521,20 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     // ---------- coming and going ----------
 
     fun animateIn() {
-        springs.aim(SHOWN, 1f, ENTER)
+        springs.aim(SHOWN, 1f, if (reduced) ENTER else POP)
         wake()
     }
 
-    fun animateOut(onEnd: () -> Unit) {
+    fun animateOut(sink: Boolean = false, onEnd: () -> Unit) {
         leaving = onEnd
-        springs.aim(SHOWN, 0f, LEAVE)
+        sinking = sink && !reduced
+        springs.aim(SHOWN, 0f, if (sinking) SHRINK else LEAVE)
         wake()
         // A window that is not drawn, as behind the lock screen, gets no frames.
-        postDelayed({ finishLeaving() }, 250L)
+        postDelayed({ finishLeaving() }, 400L)
     }
+
+    private var sinking = false
 
     private var leaving: (() -> Unit)? = null
 
@@ -587,16 +629,19 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     private val curve = Path()
 
     override fun onDraw(canvas: Canvas) {
-        val shown = p[SHOWN].coerceIn(0f, 1f)
-        if (shown <= 0f) return
+        val here = p[SHOWN].coerceAtLeast(0f)
+        if (here <= 0f) return
+        // It is solid well before it settles, so the spring shows as movement and not as a flicker.
+        val shown = if (reduced) here.coerceAtMost(1f) else (here * 1.6f).coerceAtMost(1f)
         val w = p[W]
         val h = p[H]
         val left = homeX - alignX * w
         val top = homeY - alignY * h
-        val scale = p[LIFT] * if (reduced) 1f else 0.88f + 0.12f * shown
+        val scale = p[LIFT] * if (reduced) 1f else if (sinking) 0.4f + 0.6f * here else 0.7f + 0.3f * here
         val layer = if (shown < 1f) canvas.saveLayerAlpha(null, (shown * 255).roundToInt()) else canvas.save()
+        if (steady && !reduced) slide(canvas, 1f - here)
         canvas.scale(scale, scale, left + w / 2, top + h / 2)
-        val radius = min(size, min(w, h)) / 2
+        val radius = min(p[SIZE], min(w, h)) / 2
 
         rect.set(left, top, left + w, top + h)
         fill.color = palette.body
@@ -608,7 +653,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         val veil = p[VEIL].coerceIn(0f, 1f)
         val cx = left + w / 2
         val cy = top + h / 2
-        val u = unit
+        val u = shownUnit
         for (i in 0 until STROKES) {
             val glow = p[GLOW + i].coerceIn(0f, 1f) * veil
             if (glow < 0.02f) continue
@@ -639,6 +684,17 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         rect.inset(hair / 2, hair / 2)
         canvas.drawRoundRect(rect, radius - hair / 2, radius - hair / 2, pen)
         canvas.restoreToCount(layer)
+    }
+
+    /** Comes in from the edge the pill is on and leaves the same way. On a keyboard key it stays put. */
+    private fun slide(canvas: Canvas, away: Float) {
+        val far = (if (sinking) SINK_DP else SLIDE_DP) * density * away
+        when {
+            sinking -> canvas.translate(0f, far)
+            coverSize > 0 -> Unit
+            alignX == 0f || alignX == 1f -> canvas.translate(if (alignX == 1f) far else -far, 0f)
+            alignY == 0f || alignY == 1f -> canvas.translate(0f, if (alignY == 1f) far else -far)
+        }
     }
 
     private fun drawButtons(canvas: Canvas, left: Float, top: Float, w: Float, h: Float, u: Float, shown: Float) {

@@ -23,6 +23,7 @@ internal class VerenuHideArea(private val context: Context, private val windowMa
     private companion object {
         const val WIDTH_DP = 340
         const val HEIGHT_DP = 88
+        val EASE = PathInterpolator(0.2f, 0.9f, 0.25f, 1f)
     }
 
     private val density = context.resources.displayMetrics.density
@@ -36,6 +37,8 @@ internal class VerenuHideArea(private val context: Context, private val windowMa
     private val root = FrameLayout(context).apply { visibility = View.GONE }
     private var attached = false
     private var shown = false
+    private var gray = 0
+    private var tinting: ValueAnimator? = null
 
     private fun params(height: Int) = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,
@@ -78,13 +81,17 @@ internal class VerenuHideArea(private val context: Context, private val windowMa
     fun show(text: String, armed: Boolean, dark: Boolean, height: Int, bottomInset: Int) {
         if (!attached) return
         label.text = text
-        val gray = when {
+        val color = when {
             dark -> if (armed) 0xFA5C5B59 else 0xFA3F3E3D
             else -> if (armed) 0xFACAC9C8 else 0xFAE0DFDE
         }
-        background.setColor(gray.toInt())
         label.setTextColor(if (dark) 0xFFFFFFFF.toInt() else 0xFF111110.toInt())
-        if (shown) return
+        tint(color.toInt(), animated = shown)
+        val scale = if (armed) 1.04f else 1f
+        if (shown) {
+            label.animate().scaleX(scale).scaleY(scale).setDuration(200).setInterpolator(EASE).start()
+            return
+        }
         shown = true
         val margin = (12 * density).toInt()
         label.layoutParams = FrameLayout.LayoutParams(
@@ -101,14 +108,31 @@ internal class VerenuHideArea(private val context: Context, private val windowMa
         label.animate().cancel()
         label.alpha = 0f
         label.translationY = if (ValueAnimator.areAnimatorsEnabled()) 32 * density else 0f
-        label.animate().alpha(1f).translationY(0f).setDuration(200)
-            .setInterpolator(PathInterpolator(0.2f, 0.9f, 0.25f, 1f)).withEndAction(null).start()
+        label.scaleX = 0.96f
+        label.scaleY = 0.96f
+        label.animate().alpha(1f).translationY(0f).scaleX(scale).scaleY(scale).setDuration(240).setStartDelay(0L)
+            .setInterpolator(EASE).withEndAction(null).start()
     }
 
-    fun hide() {
+    private fun tint(to: Int, animated: Boolean) {
+        val from = gray
+        gray = to
+        tinting?.cancel()
+        if (!animated) return background.setColor(to)
+        if (from == to) return
+        tinting = ValueAnimator.ofArgb(from, to).apply {
+            duration = 160
+            addUpdateListener { background.setColor(it.animatedValue as Int) }
+            start()
+        }
+    }
+
+    /** [afterMs] leaves it up while the pill sinks into it. */
+    fun hide(afterMs: Long = 0L) {
         if (!shown) return
         shown = false
         label.animate().cancel()
-        label.animate().alpha(0f).setDuration(120).withEndAction { if (!shown) root.visibility = View.GONE }.start()
+        label.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(180).setStartDelay(afterMs)
+            .withEndAction { if (!shown) root.visibility = View.GONE }.start()
     }
 }

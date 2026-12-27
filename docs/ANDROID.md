@@ -79,19 +79,26 @@ holds a multicast lock while the activity is visible, and releases it on stop.
   - **On the keyboard's mic button** (`android_pill_cover_keyboard_mic`, the
     default) for keyboards that have one. Other keyboards use the saved position.
   - **Where I drop it**, saved as `free:<x>,<y>` with each value from 0 (left,
-    top) to 1, so it fits any screen size.
+    top) to 1, so it fits any screen size. One of them is always an edge.
   - **Next to the text field** (`field`, the default position): above the field,
-    or below it when there is no room, and never over the keyboard.
-  - Above the keyboard, nine places on the screen, or under the camera hole.
-- Dropping the pill anywhere saves **Where I drop it**. Within 28 dp of a side it
-  sticks to that side, a move shorter than 40 dp goes back, and dropping it on the
-  keyboard's mic button puts it on that button again. It saves through
+    or below it when there is no room, and never over the keyboard. It stays at
+    the right side of the screen, or at the left for a field in the left half.
+  - Above the keyboard on either side, eight places along the edges of the
+    screen, or under the camera hole.
+- The pill never rests in the middle of the screen, where it would look like it
+  floats over the app. Letting go sends it to the nearest edge, and a throw sends
+  it to the edge it was thrown at. That saves **Where I drop it**. A move shorter
+  than 40 dp goes back, and dropping it on the keyboard's mic button puts it on
+  that button again. It saves through
   `POST /v1/pill/position`, and Settings refreshes on the
   `verenu:android-pill-position-changed` event and whenever the app returns to
   the foreground.
 - Settings -> General -> Pill position without a keyboard (`android_pill_dock_position`,
   default bottom center) is where a pill that follows the keyboard rests when a
   dictation outlives it.
+- The pill moves with springs that start from its current speed, so a throw, a new
+  text field, or a keyboard never makes it stop and start again. It comes in from
+  its edge and leaves as soon as the keyboard starts to slide away.
 - From Android 13 the pill's window keeps one size and only the capsule takes
   touches. Older versions resize the window, which can show one wrong frame.
 - The service keeps the last reported placement in its own preferences, applies

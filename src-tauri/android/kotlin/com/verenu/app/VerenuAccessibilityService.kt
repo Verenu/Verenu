@@ -24,7 +24,6 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.view.animation.PathInterpolator
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.verenu.app.VerenuPillPlacement.Box
@@ -36,6 +35,9 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     companion object {
         private const val IME_SETTLE_MS = 40L
         private const val CONTEXT_CHARS = 200
+        /** A throw lands where the pill would be after this many seconds at the speed it was let go. */
+        private const val THROW_S = 0.14f
+        private const val SINK_MS = 160L
         private const val SNOOZE_MS = 15L * 60_000L
         private const val FIELD_LOOKUP_MS = 100L
         private const val FIELD_FORGET_MS = 1_000L
@@ -169,9 +171,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     /** Where the pill rests, and where it is on its way there. */
     private var spot: Spot? = null
-    private var anchorX = 0f
-    private var anchorY = 0f
-    private var moveAnimator: ValueAnimator? = null
+    private val motion = VerenuPillMotion(::applyWindow)
     private var fieldBounds: Box? = null
     private var fieldBoundsAtMs = 0L
     private var belowField = false
@@ -191,8 +191,6 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     private var hideZone: VerenuHideZone? = null
     private var hideHit = VerenuHideZone.Hit.OUTSIDE
     private var dragFrom = Box(0, 0, 0, 0)
-    private var grabX = 0f
-    private var grabY = 0f
     private var talkingByHold = false
     private val retryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -338,7 +336,29 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 }
             }
         }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) noteKeyboardLeaving()
         scheduleKeyboardVisibilityCheck()
+    }
+
+    private var keyboardStood = false
+    private var keyboardLeaving = false
+
+    /**
+     * The pill leaves as the keyboard starts to slide away. The window itself goes
+     * much later, and until then the pill would float over the app on its own.
+     */
+    private fun noteKeyboardLeaving() {
+        if (!overlayAttached) return
+        val stands = imeBoundsPx() != null && !imeIsSliding()
+        if (stands) {
+            keyboardStood = true
+            if (!keyboardLeaving) return
+            keyboardLeaving = false
+            refreshOverlayVisibility()
+        } else if (keyboardStood && !keyboardLeaving) {
+            keyboardLeaving = true
+            if (!shouldShowOverlay()) hideOverlay()
+        }
     }
 
     private fun scheduleKeyboardVisibilityCheck() {
@@ -453,6 +473,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         } else if (!imeVisible && !isDictationActive()) {
             if (keyboardVisible) onKeyboardChanged(false) else refreshOverlayVisibility()
         }
+        noteKeyboardLeaving()
         if (keyboardVisible) {
             if (overlayAttached) applyOverlayPresentation() else refreshOverlayVisibility()
             mainHandler.postDelayed(imeVisibilityCheck, if (overlayAttached) 60L else 30L)
@@ -463,6 +484,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "keyboardChanged visible=$visible editable=$hasEditableFocus")
         if (keyboardVisible == visible && visible) return
         keyboardVisible = visible
+        keyboardStood = false
+        keyboardLeaving = false
         if (!visible) hasEditableFocus = false
         runOnBridge { bridge.postFocus(visible, hasEditableFocus) }
         refreshOverlayVisibility()
@@ -572,7 +595,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         isDictationActive() || overlayState == VerenuOverlayView.State.ERROR -> true
         // Never take the pill out from under a finger that is moving it.
         dragging -> true
-        else -> keyboardVisible && hasEditableFocus && (online || !hidePillOffline)
+        else -> keyboardVisible && !keyboardLeaving && hasEditableFocus && (online || !hidePillOffline)
     }
 
     private fun startConnectivityWatch() {
@@ -783,7 +806,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         view.setDark(resolveDark())
         if (dragging) return
         refreshCover(view)
-        moveTo(restingSpot())
+        moveTo(restingSpot(), VerenuPillMotion.FOLLOW)
     }
 
     private fun refreshCover(view: VerenuOverlayView, preferPrediction: Boolean = false) {
@@ -907,33 +930,22 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     }
 
     /** Moves the resting place. The capsule keeps its spot on the screen while its alignment changes. */
-    private fun moveTo(next: Spot, animated: Boolean = true) {
+    private fun moveTo(next: Spot, how: VerenuFeel) {
         val view = overlay ?: return
         val from = spot
         if (next == from) return
         spot = next
-        moveAnimator?.cancel()
-        val width = view.restWidth
-        val height = view.restHeight
-        val startX = if (from == null) next.x else anchorX + (next.alignX - from.alignX) * width
-        val startY = if (from == null) next.y else anchorY + (next.alignY - from.alignY) * height
-        view.setAlign(next.alignX, next.alignY, next.upright)
-        if (from == null || !animated || !ValueAnimator.areAnimatorsEnabled()) {
-            anchorX = next.x
-            anchorY = next.y
-            applyWindow()
-            return
+        if (from != null) {
+            motion.shift(
+                (next.alignX - from.alignX) * view.shownWidth,
+                (next.alignY - from.alignY) * view.shownHeight,
+            )
         }
-        moveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 200
-            interpolator = PathInterpolator(0.2f, 0.9f, 0.25f, 1f)
-            addUpdateListener {
-                val f = it.animatedValue as Float
-                anchorX = startX + (next.x - startX) * f
-                anchorY = startY + (next.y - startY) * f
-                applyWindow()
-            }
-            start()
+        view.setAlign(next.alignX, next.alignY, next.upright)
+        if (from == null || !ValueAnimator.areAnimatorsEnabled()) {
+            motion.jumpTo(next.x, next.y)
+        } else {
+            motion.glideTo(next.x, next.y, how)
         }
     }
 
@@ -941,8 +953,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         if (spot == null) return
         params.width = view.windowWidth
         params.height = view.windowHeight
-        params.x = (anchorX - view.homeX).roundToInt()
-        params.y = (anchorY - view.homeY).roundToInt()
+        params.x = (motion.x - view.homeX).roundToInt()
+        params.y = (motion.y - view.homeY).roundToInt()
     }
 
     private fun applyWindow() {
@@ -1077,8 +1089,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             belowField = false
             val at = restingSpot()
             spot = at
-            anchorX = at.x
-            anchorY = at.y
+            motion.jumpTo(at.x, at.y)
             view.setAlign(at.alignX, at.alignY, at.upright)
             view.updateState(shownState(), canRetry = errorAction != ErrorAction.DISMISS)
             fitParams(params, view)
@@ -1109,14 +1120,15 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    private fun hideOverlay() {
+    /** [sink] is for a pill dropped on the hide area, which goes down into it. */
+    private fun hideOverlay(sink: Boolean = false) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { hideOverlay() }
+            mainHandler.post { hideOverlay(sink) }
             return
         }
         mainHandler.removeCallbacks(hideOverlayRunnable)
         hideScheduled = false
-        moveAnimator?.cancel()
+        motion.stop()
         dragging = false
         val area = hideArea
         hideArea = null
@@ -1127,8 +1139,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         overlayParams = null
         overlayAttached = false
         spot = null
-        view.animateOut {
-            area?.detach()
+        view.animateOut(sink) {
+            if (sink) mainHandler.postDelayed({ area?.detach() }, SINK_MS * 2) else area?.detach()
             try {
                 windowManager.removeView(view)
             } catch (e: Exception) {
@@ -1221,18 +1233,16 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     private fun capsule(view: VerenuOverlayView): Box {
         val at = spot ?: return Box(0, 0, 0, 0)
-        val left = (anchorX - at.alignX * view.restWidth).roundToInt()
-        val top = (anchorY - at.alignY * view.restHeight).roundToInt()
+        val left = (motion.x - at.alignX * view.restWidth).roundToInt()
+        val top = (motion.y - at.alignY * view.restHeight).roundToInt()
         return Box(left, top, left + view.restWidth.roundToInt(), top + view.restHeight.roundToInt())
     }
 
-    override fun onPillDragStart(rawX: Float, rawY: Float) {
+    override fun onPillDragStart(downX: Float, downY: Float, rawX: Float, rawY: Float) {
         val view = overlay ?: return
         dragging = true
-        moveAnimator?.cancel()
         dragFrom = capsule(view)
-        grabX = anchorX - rawX
-        grabY = anchorY - rawY
+        motion.grab(downX, downY, rawX, rawY)
         hideHit = VerenuHideZone.Hit.OUTSIDE
         hideZone = VerenuHideZone(realScreenHeightPx(), resources.displayMetrics.density).apply { start(rawY) }
     }
@@ -1241,9 +1251,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         val view = overlay ?: return
         val zone = hideZone ?: return
         if (!dragging) return
-        anchorX = rawX + grabX
-        anchorY = rawY + grabY
-        applyWindow()
+        motion.drag(rawX, rawY)
         val hit = zone.hit(rawY)
         if (hit == hideHit) return
         hideHit = hit
@@ -1270,24 +1278,31 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         )
     }
 
-    override fun onPillDragEnd(rawX: Float, rawY: Float, cancelled: Boolean) {
+    override fun onPillDragEnd(speedX: Float, speedY: Float, cancelled: Boolean) {
         val view = overlay
         if (!dragging || view == null) return
         dragging = false
+        motion.letGo(speedX, speedY)
+        val hideTop = hideZone?.top ?: realScreenHeightPx()
         hideZone = null
-        hideArea?.hide()
         if (hideHit == VerenuHideZone.Hit.ARMED && !cancelled) {
+            hideArea?.hide(afterMs = SINK_MS)
             if (overlayState == VerenuOverlayView.State.RECORDING || holdRelease.startInFlight) onPillCancel()
             snooze()
             return
         }
+        hideArea?.hide()
         // Carrying the pill while talking is not a request to move it, and neither
         // is letting go after the keyboard it belonged to has closed.
         if (!cancelled && !talkingByHold && shouldShowOverlay()) {
-            VerenuPillPlacement.dropFor(dragFrom, capsule(view), dropContext())?.let(::adoptDrop)
+            val at = capsule(view)
+            // A throw never reaches the part of the screen that hides the pill.
+            val throwY = minOf(speedY * THROW_S, maxOf(0, hideTop - at.bottom).toFloat())
+            VerenuPillPlacement.dropFor(dragFrom, at, dropContext(), speedX * THROW_S, throwY)?.let(::adoptDrop)
         }
-        spot = spot?.copy(x = anchorX, y = anchorY)
-        applyOverlayPresentation()
+        spot = spot?.copy(x = motion.x, y = motion.y)
+        refreshCover(view)
+        moveTo(restingSpot(), VerenuPillMotion.THROWN)
         refreshOverlayVisibility()
     }
 
@@ -1343,8 +1358,8 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     private fun snooze() {
         snoozedUntilMs = SystemClock.elapsedRealtime() + SNOOZE_MS
-        Toast.makeText(this, R.string.verenu_hidden, Toast.LENGTH_LONG).show()
-        hideOverlay()
+        mainHandler.postDelayed({ Toast.makeText(this, R.string.verenu_hidden, Toast.LENGTH_LONG).show() }, SINK_MS * 2)
+        hideOverlay(sink = true)
         mainHandler.removeCallbacks(endSnoozeLater)
         mainHandler.postDelayed(endSnoozeLater, SNOOZE_MS)
     }

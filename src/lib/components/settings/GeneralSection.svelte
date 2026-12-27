@@ -544,7 +544,7 @@
   </div>
   <div class="setting-row" data-setting-target="general-pill-position">
     <div>
-      <div class="label">Pill position <InfoTip text="You can also drag the pill anywhere. Drag it to the bottom of the screen to hide it for 15 minutes. Hold it still to talk, and let go to finish." label="About Pill position" /></div>
+      <div class="label">Pill position <InfoTip text="You can also drag the pill to any edge of the screen. Drag it to the bottom of the screen to hide it for 15 minutes. Hold it still to talk, and let go to finish." label="About Pill position" /></div>
     </div>
     <CompactSelect value={pillPlace} options={pillPlaceOptions} label="Pill position" onchange={savePillPlace} />
   </div>
