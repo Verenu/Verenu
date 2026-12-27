@@ -169,6 +169,9 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     @Volatile private var lastInsertedPackage = ""
     @Volatile private var lastInsertionAckAttemptMs = 0L
     @Volatile private var errorShownAtMs = 0L
+
+    /** When the app answered the last retry. A state read before that knows nothing about it. */
+    @Volatile private var retryAnsweredAtMs = 0L
     @Volatile private var backendRecording = false
     @Volatile private var lastBackendLaunchMs = 0L
     private var overlayParams: WindowManager.LayoutParams? = null
@@ -1250,7 +1253,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         dragFrom = capsule(view)
         motion.grab(downX, downY, rawX, rawY)
         hideHit = VerenuHideZone.Hit.OUTSIDE
-        hideZone = VerenuHideZone(realScreenHeightPx(), resources.displayMetrics.density).apply { start(rawY) }
+        hideZone = VerenuHideZone(realScreenHeightPx(), resources.displayMetrics.density).apply { start(downY) }
     }
 
     override fun onPillDragMove(rawX: Float, rawY: Float) {
@@ -1437,6 +1440,9 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             showOverlayError(NO_ANSWER, ErrorAction.RETRY_TRANSCRIPTION)
             return
         }
+        retryAnsweredAtMs = Long.MAX_VALUE
+        // At once, so a second tap cannot ask for another retry.
+        setOverlayState(VerenuOverlayView.State.TRANSCRIBING)
         handler.post {
             val resp = try {
                 bridge.retryTranscription()
@@ -1445,11 +1451,10 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 null
             }
             mainHandler.post {
-                if (resp?.optBoolean("ok") == true) {
-                    setOverlayState(VerenuOverlayView.State.TRANSCRIBING)
-                } else {
+                if (resp?.optBoolean("ok") != true) {
                     showOverlayError(failureReason(resp?.optString("error"), NO_ANSWER), ErrorAction.RETRY_TRANSCRIPTION)
                 }
+                retryAnsweredAtMs = SystemClock.elapsedRealtime()
             }
         }
     }
@@ -1791,6 +1796,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         syncDeviceLockState()
         var syncMutingEnabled = false
         try {
+            val askedAtMs = SystemClock.elapsedRealtime()
             val snapshot = bridge.getState()
             syncMutingEnabled = snapshot?.syncMutingEnabled == true
             audioMuteActive = snapshot?.audioMuteRequested ?: false
@@ -1800,7 +1806,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             }
             backendWasUp = up
             if (snapshot != null) {
-                onBridgeState(snapshot)
+                onBridgeState(snapshot, askedAtMs)
             } else if (!keyboardVisible) {
                 ensureBackendRunning(waitMs = 0L)
             }
@@ -1818,7 +1824,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         )
     }
 
-    private fun onBridgeState(snapshot: BridgeStateSnapshot) {
+    private fun onBridgeState(snapshot: BridgeStateSnapshot, askedAtMs: Long) {
         applyPlacementSettings(snapshot)
         if (snapshot.keystorePending) {
             try {
@@ -1871,6 +1877,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             if (snapshot.lifecycle == "idle" &&
                 !snapshot.dictationActive &&
                 snapshot.pendingInsertion == null &&
+                askedAtMs > retryAnsweredAtMs &&
                 overlayState != VerenuOverlayView.State.RECORDING
             ) {
                 stopDictationService()

@@ -431,6 +431,8 @@ pub fn take_active_pipeline_for_interrupt(state: &SharedState) -> Option<ActiveP
             );
             st.lifecycle = DictationLifecycle::Starting { prepend_audio };
             st.reservation += 1;
+            st.retry_is_newest = false;
+            st.last_error = None;
             Some(active)
         }
         other => {
@@ -1656,8 +1658,10 @@ mod tests {
             active.context = context.clone();
             st.lifecycle = DictationLifecycle::Processing(active);
         }
+        keep_for_retry(&state, std::time::Instant::now());
         let taken = take_active_pipeline_for_interrupt(&state);
         assert!(taken.is_some());
+        assert!(retry_source(&state, true).is_err(), "the new recording is the newest now");
         assert_eq!(lock_state(&state).unwrap().recording_context, Some(context));
         let st = lock_state(&state).unwrap();
         match &st.lifecycle {
