@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PairedDevice, SyncStatus } from '../../../syncStore.svelte';
-import { describeDevice, deviceIcon, relativeTime, summarize } from './deviceState';
+import { describeDevice, deviceIcon, relativeTime, shortState, summarize } from './deviceState';
 
 const NOW = Date.UTC(2026, 5, 15, 12);
 const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
@@ -43,6 +43,16 @@ describe('describeDevice', () => {
     for (const device of [peer({ state: 'offline', online: false, last_sync_at: ago(24 * 35) }), peer({ state: 'error', error: UNREACHABLE, last_sync_at: ago(24 * 35) })]) {
       expect(describeDevice(device, NOW)).toMatchObject({ tone: 'warn', label: 'Not seen for 5 weeks', problem: { step: 'remove' } });
     }
+  });
+});
+
+describe('shortState', () => {
+  it('says when a device last synced, and leaves the reason to its page', () => {
+    expect(shortState(peer({ state: 'synced', last_sync_at: ago(0.05) }), NOW)).toBe('Synced 3 min ago');
+    expect(shortState(peer({ state: 'error', error: 'Could not reach this device.', last_sync_at: ago(4) }), NOW)).toBe('Offline, synced 4 hours ago');
+    expect(shortState(peer({ state: 'error', error: 'Could not reach this device.', last_sync_at: ago(72) }), NOW)).toBe('Cannot be reached');
+    expect(shortState(peer({ state: 'syncing' }), NOW)).toBe('Syncing');
+    expect(shortState(peer({ state: 'idle', last_sync_at: null, online: false }), NOW)).toBe('Waiting for the first sync');
   });
 });
 

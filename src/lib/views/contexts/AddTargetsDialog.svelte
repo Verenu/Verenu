@@ -5,16 +5,20 @@
   import { appStore } from '../../stores';
   import { emit } from '../../tauri';
   import { subAppCaptureKeys } from '../../subApps';
+  import { phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
   import { MOTION_MS, motionMs } from '../../motion';
   import TargetPicker, { type TargetPick } from './TargetPicker.svelte';
 
-  let { name, picked, message, onpick, onclose }: {
+  let { name, picked, message, count = 0, onpick, onunpick, onclose }: {
     name: string;
     picked: Set<string>;
     /** What the last pick did, such as moving an app out of another group. */
     message: string;
+    /** How many things are in the group now. */
+    count?: number;
     onpick: (pick: TargetPick) => void;
+    onunpick?: (pick: TargetPick) => void;
     onclose: () => void;
   } = $props();
 
@@ -23,9 +27,9 @@
   const keys = $derived(subAppCaptureKeys(capture?.active ?? appStore.subAppCaptureHotkey));
 </script>
 
-<Dialog title={`Add to ${name}`} width={480} class="add-targets-dialog" initialFocus={() => input} {onclose}>
-  <TargetPicker bind:input {picked} {onpick} />
-  <div class="status" role="status">{#key message}{#if message}<span in:fade={{ duration: motionMs(MOTION_MS.fast) }}>{message}</span>{/if}{/key}</div>
+<Dialog title={`Add to ${name}`} width={480} class="add-targets-dialog sheet-tall" description={phone.on ? message || (count === 0 ? 'Nothing yet' : `${count} added`) : ''} initialFocus={() => input} {onclose}>
+  <TargetPicker bind:input {picked} {onpick} {onunpick} />
+  {#if !phone.on}<div class="status" role="status">{#key message}{#if message}<span in:fade={{ duration: motionMs(MOTION_MS.fast) }}>{message}</span>{/if}{/key}</div>{/if}
   {#if !isAndroid}
     <p class="hint">
       {#if capture?.active !== null}For one window or project of an app, press {#each keys as key, index}{#if index > 0}{' '}{/if}<kbd>{key}</kbd>{/each} in it.{/if}

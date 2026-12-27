@@ -20,16 +20,19 @@
   import { matchesAppSearch, rankAppMatches } from '../../components/appMappings/helpers';
   import { normalizeExe } from '../../appMappings';
   import { MOTION_MS, motionMs } from '../../motion';
+  import { phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
   import AppIcon from '../../components/AppIcon.svelte';
   import Icon from '../../components/Icon.svelte';
   import SiteIcon from '../../components/SiteIcon.svelte';
   import SubAppIcon from '../../components/SubAppIcon.svelte';
 
-  let { picked, onpick, withSubApps = true, suggestedSites = [], suggestedLabel = '', folded = false, onenter, input = $bindable(null) }: {
+  let { picked, onpick, onunpick, withSubApps = true, suggestedSites = [], suggestedLabel = '', folded = false, onenter, input = $bindable(null) }: {
     /** Keys already in this group. */
     picked: Set<string>;
     onpick: (pick: TargetPick) => void;
+    /** Lets a second tap take something out again. Without it, what is picked stays picked. */
+    onunpick?: (pick: TargetPick) => void;
     withSubApps?: boolean;
     suggestedSites?: string[];
     suggestedLabel?: string;
@@ -86,8 +89,8 @@
     const owners = new Map(contextsStore.targets.map((target) => [normalizeExe(target.executable), target.context_id]));
     const apps = rankAppMatches(contextsStore.installedApps, query)
       .map((app) => option({ kind: 'app', key: appKey(app.exe), label: app.name, app }, owners.get(normalizeExe(app.exe))));
-    // Before a search, lead with the apps nothing else uses yet.
-    if (!q) apps.sort((a, b) => Number(Boolean(a.owner)) - Number(Boolean(b.owner)));
+    // Before a search, lead with the apps nothing else uses yet. On a phone the list keeps its order, so a row never moves away under a finger.
+    if (!q && !phone.on) apps.sort((a, b) => Number(Boolean(a.owner)) - Number(Boolean(b.owner)));
     if (apps.length) out.push({ title: out.length ? 'Apps' : '', options: apps.slice(0, LIMIT) });
     return out;
   });
@@ -97,10 +100,15 @@
   $effect(() => { active = query.trim() ? 0 : -1; if (list) list.scrollTop = 0; });
 
   function choose(item: Option | undefined) {
-    if (!item || item.picked) return;
+    if (!item) return;
+    if (item.picked) {
+      if (phone.on) onunpick?.(item.pick);
+      return;
+    }
     onpick(item.pick);
     if (query) query = '';
-    input?.focus({ preventScroll: true });
+    // Tapping a row on a phone must not bring up the keyboard and hide half the list.
+    if (!phone.on || document.activeElement === input) input?.focus({ preventScroll: true });
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -134,7 +142,8 @@
       aria-expanded={open}
       aria-controls={open ? `${id}-list` : undefined}
       aria-activedescendant={open && active >= 0 && options.length ? `${id}-${active}` : undefined}
-      placeholder="Search apps, or type a website like mail.google.com"
+      placeholder={phone.on ? 'App or website' : 'Search apps, or type a website like mail.google.com'}
+      enterkeyhint={phone.on ? 'done' : undefined}
       autocomplete="off"
       autocapitalize="off"
       spellcheck="false"
@@ -151,14 +160,16 @@
           {@const index = start + i}
           <!-- The search field keeps focus and handles the keyboard for the whole list. -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <div id="{id}-{index}" class="picker-option" class:is-active={index === active} class:is-picked={item.picked} role="option" tabindex="-1" aria-selected={item.picked} aria-disabled={item.picked}
+          <div id="{id}-{index}" class="picker-option" class:is-active={index === active} class:is-picked={item.picked} role="option" tabindex="-1" aria-selected={item.picked} aria-disabled={item.picked && !(phone.on && onunpick)}
             onpointerdown={(event) => event.preventDefault()} onclick={() => choose(item)}>
-            {#if item.pick.kind === 'app'}<AppIcon exe={item.pick.app.exe} label={item.pick.label} size={18} />
-            {:else if item.pick.kind === 'website'}<SiteIcon domain={item.pick.domain} size={18} />
+            {#if item.pick.kind === 'app'}<AppIcon exe={item.pick.app.exe} label={item.pick.label} size={phone.on ? 32 : 18} />
+            {:else if item.pick.kind === 'website'}<SiteIcon domain={item.pick.domain} size={phone.on ? 32 : 18} />
             {:else}<SubAppIcon subApp={item.pick.subApp} label={item.pick.label} size={18} />{/if}
-            <span class="picker-name" title={item.pick.label}>{item.pick.label}</span>
+            <span class="picker-name" title={item.pick.label}>{item.pick.label}{#if phone.on && item.owner}<small>In {item.owner}</small>{/if}</span>
             {#if item.detail}<span class="picker-detail">{item.detail}</span>{/if}
-            {#if item.picked}<span class="picker-state"><Icon name="check" size={13} />Added</span>
+            {#if phone.on}
+              <span class="picker-check" class:on={item.picked} aria-hidden="true"><Icon name={item.picked ? 'check' : 'plus'} size={18} stroke={2.2} /></span>
+            {:else if item.picked}<span class="picker-state"><Icon name="check" size={13} />Added</span>
             {:else if item.owner}<span class="picker-state" title={`Moves here from ${item.owner}`}>Moves from <span class="picker-owner">{item.owner}</span></span>{/if}
           </div>
         {/each}
@@ -196,5 +207,21 @@
   .picker-empty, .picker-more { margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; text-wrap: balance; }
   .picker-empty { padding: 28px 24px; text-align: center; overflow-wrap: anywhere; }
   .picker-more { padding: 8px; }
-  :global(.app[data-android='true']) .picker-option, :global(:root:has(.app[data-android='true'])) .picker-option { min-height: 48px; font-size: 15px; }
+  :global(:root[data-android='true']) .picker-option { min-height: 48px; font-size: 15px; }
+  :global(:root[data-phone='true']) .picker { flex: 1; min-height: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  :global(:root[data-phone='true']) .picker-search { order: 2; flex: none; margin: 10px 0 0; border-radius: 14px; background: var(--s2); color: var(--ink-mute); }
+  :global(:root[data-phone='true']) .picker-search input { height: 52px; padding: 0 16px 0 46px; border-radius: 14px; background: none; }
+  :global(:root[data-phone='true']) .picker-search :global(svg) { left: 16px; width: 20px; height: 20px; }
+  :global(:root[data-phone='true']) .picker-list { flex: 0 1 auto; height: auto; max-height: 232px; padding: 0; border: 0; scrollbar-width: none; }
+  :global(:root[data-phone='true']) .picker-list::-webkit-scrollbar { display: none; }
+  :global(:root[data-phone='true']) .picker-title { padding: 12px 0 4px; font-size: 14px; }
+  :global(:root[data-phone='true']) .picker-option { gap: 14px; min-height: 58px; padding: 0; border-radius: 0; background: none; color: var(--ink); font-size: 17px; font-weight: 500; transition: opacity 140ms; }
+  :global(:root[data-phone='true']) .picker-option:active { opacity: 0.55; }
+  :global(:root[data-phone='true']) .picker-name { flex: 1; }
+  .picker-name small { display: block; color: var(--ink-mute); font-size: 14px; font-weight: 400; line-height: 1.3; }
+  .picker-check { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--s2); color: var(--ink); transition: background-color 160ms, color 160ms; }
+  .picker-check.on { background: var(--ink); color: var(--paper); }
+  :global(:root[data-phone='true']) :is(.picker-empty, .picker-more) { padding: 16px 0; font-size: 16px; text-align: left; }
+  /* In the add sheet the list fills the space and the field stays under a thumb, right above the keyboard. */
+  :global(:root[data-phone='true'] .add-targets-dialog) .picker-list { flex: 1 1 0; max-height: none; }
 </style>

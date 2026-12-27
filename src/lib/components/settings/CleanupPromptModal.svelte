@@ -12,6 +12,7 @@
   import { portal } from '../../portal';
   import { qualifiedModelLabel } from './models';
   import { modalFocusTrap } from '../../modalFocus';
+  import { phone } from '../../phone/phone.svelte';
   import {
     modalBackdrop,
     expandFromOrigin,
@@ -115,6 +116,8 @@
     if (!cleanupPromptEditor.open || loading) return;
     const textarea = modalEl?.querySelector<HTMLTextAreaElement>('textarea');
     if (!textarea) return;
+    // The keyboard would hide half of a prompt this long, so a phone waits for a tap on it.
+    if (phone.on) return;
     const active = document.activeElement;
     if (active === modalEl || active === document.body || active === textarea) {
       textarea.focus();

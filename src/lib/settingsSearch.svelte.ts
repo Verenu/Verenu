@@ -135,7 +135,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'about-updates', section: 'about', label: 'Updates', description: 'Check for a newer Verenu release', target: 'about-updates', keywords: ['upgrade', 'release'] },
   { id: 'about-beta', section: 'about', label: 'Beta updates', description: 'Receive early prerelease builds from master', target: 'about-beta', keywords: ['preview', 'development'] },
 
-  { id: 'permissions-macos', section: 'permissions', label: 'macOS permissions', description: 'Manage microphone, accessibility, and Keychain access', target: 'permissions', keywords: ['microphone', 'accessibility', 'keychain'] },
+  { id: 'permissions-macos', section: 'permissions', label: isAndroid ? 'Permissions' : 'macOS permissions', description: isAndroid ? 'Let Verenu hear you, type for you and show its button' : 'Manage microphone, accessibility, and Keychain access', target: 'permissions', keywords: ['microphone', 'accessibility', 'keychain'] },
   { id: 'apps-mappings', section: 'apps', label: 'App mappings', description: 'Configure per-app cleanup and tone overrides', target: 'apps-mappings', keywords: ['applications', 'tone', 'legacy'] },
 
   { id: 'sync-devices', section: 'sync', label: 'LAN device sync', description: 'Pair nearby devices and configure device sync', target: 'sync-paired', keywords: ['network', 'pairing'] },

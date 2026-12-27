@@ -246,7 +246,7 @@
   </div>
   {#if flow.loaded}
     <header>
-      {#if back}<button class="btn-quiet" onclick={() => flow.go(back, 'jumped')}>Back</button>{/if}
+      {#if back}<button class="btn-quiet" data-back onclick={() => flow.go(back, 'jumped')}>Back</button>{/if}
       {#if ['engine', 'key', 'microphone', 'try', 'typing'].includes(screen) && !flow.firstWords}
         <button class="btn-quiet later" onclick={() => flow.go('done', 'skipped')}>Finish later</button>
       {/if}

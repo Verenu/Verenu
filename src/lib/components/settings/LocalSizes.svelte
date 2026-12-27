@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isAndroid } from '../../platform';
   import { tick } from 'svelte';
   import { localLlmStore } from '../../localLlmStore.svelte';
   import { localSttStore } from '../../localSttStore.svelte';
@@ -61,9 +62,9 @@
   });
 
   const BLURB: Record<string, string> = {
-    fastest: 'Quick, and light on memory. Good for most computers.',
+    fastest: `Quick, and light on memory. Good for most ${isAndroid ? 'phones' : 'computers'}.`,
     balanced: 'Tidier wording and punctuation. A little slower.',
-    accurate: 'The most accurate. Slower, and wants a strong computer.',
+    accurate: `The most accurate. Slower, and wants a strong ${isAndroid ? 'phone' : 'computer'}.`,
     only: 'Writes down what you say, with no cleanup.',
   };
   const blurb = (preset: Preset) => BLURB[preset.id.slice(preset.id.lastIndexOf('-') + 1)] ?? preset.tagline;

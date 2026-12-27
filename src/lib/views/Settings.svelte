@@ -7,7 +7,7 @@
   import { isSettingsSectionId, settingsPage, visibleSettingsSections, type SettingsSectionId } from '../settingsSections';
   import { icons } from '../icons';
   import { scrollEdges, type ScrollEdgeCallback } from '../scrollFade';
-  import { clearSettingsSearchNavigation, requestSettingsSearchNavigation, searchSettings, settingsSearchNavigation, type SettingsSearchEntry } from '../settingsSearch.svelte';
+  import { clearSettingsSearchNavigation, settingsSearchNavigation } from '../settingsSearch.svelte';
 
   import Callout from '../components/Callout.svelte';
   import DeferredView from '../components/DeferredView.svelte';
@@ -16,6 +16,11 @@
   import { navigation } from '../navigation.svelte';
   import AboutSection from '../components/settings/AboutSection.svelte';
   import { isAndroid, isMac } from '../platform';
+  import Icon from '../components/Icon.svelte';
+  import { phone } from '../phone/phone.svelte';
+  import { haptic } from '../phone/native';
+  import PhoneSettings from '../phone/PhoneSettings.svelte';
+  import PhoneStack from '../phone/PhoneStack.svelte';
 
   const sections = {
     general: lazyComponent(() => import('../components/settings/GeneralSection.svelte')),
@@ -55,6 +60,9 @@
     previousSection = next;
   });
   const appVersion = $derived(appStore.appVersion);
+  /** The phone slides to a page at once and lets it fill in, instead of waiting for its code. */
+  const phonePage = $derived(settingsPage(appStore.settingsSection) as Page);
+  let list = $state<PhoneSettings | null>(null);
 
   const mobileGroups = $derived(
     visibleSettingsSections({
@@ -64,20 +72,7 @@
     })
   );
   const mobileSections = $derived(mobileGroups.flatMap((group) => group.items));
-  const activeSectionLabel = $derived(
-    mobileSections.find((entry) => entry.id === section)?.label ?? 'Settings'
-  );
-
-  let mobileQuery = $state('');
-  const mobileResults = $derived(
-    searchSettings(mobileQuery, mobileSections.map((entry) => entry.id), 12)
-  );
-
-  function openSearchResult(entry: SettingsSearchEntry) {
-    mobileQuery = '';
-    openSection(entry.section);
-    requestSettingsSearchNavigation(entry);
-  }
+  const labelOf = (id: SettingsSectionId) => mobileSections.find((entry) => entry.id === id)?.label ?? 'Settings';
 
   function openSection(next: (typeof mobileSections)[number]['id']) {
     appStore.settingsMobileList = false;
@@ -133,20 +128,9 @@
 
   function close() { externalSettingsChange = false; appStore.settingsOpen = false; }
 
-  let lastMobileList = appStore.settingsMobileList;
   $effect(() => {
-    const list = appStore.settingsMobileList;
-    if (list === lastMobileList) return;
-    lastMobileList = list;
-    if (!isAndroid || !appStore.mobileCompact || !appStore.settingsOpen) return;
-    requestAnimationFrame(() => {
-      if (list) settingsPageEl?.focus({ preventScroll: true });
-      else settingsPageEl?.querySelector<HTMLElement>('.m-bar-back')?.focus({ preventScroll: true });
-    });
-  });
-
-  $effect(() => {
-    if (!appStore.settingsOpen && isAndroid) appStore.settingsMobileList = true;
+    // On a phone Settings is a tab, so it keeps the page it was on.
+    if (!appStore.settingsOpen && isAndroid && !phone.on) appStore.settingsMobileList = true;
   });
 
   $effect(() => {
@@ -181,7 +165,7 @@
   });
 
   $effect(() => {
-    if (typeof document === 'undefined') return;
+    if (typeof document === 'undefined' || phone.on) return;
 
     if (!appStore.settingsOpen) {
       const target = previousFocusEl;
@@ -218,7 +202,7 @@
   $effect(() => {
     const currentSection = section;
     if (!appStore.settingsOpen || !settingsPanelEl || !currentSection || !sectionReady) return;
-    if (appStore.mobileCompact && appStore.settingsMobileList) return;
+    if (phone.on) return;
     const panel = settingsPanelEl;
     requestAnimationFrame(() => {
       if (!panel.isConnected) return;
@@ -316,7 +300,7 @@
   }
 
   function onWindowKeydown(e: KeyboardEvent) {
-    if (appStore.settingsOpen && e.key === 'Escape') {
+    if (appStore.settingsOpen && !phone.on && e.key === 'Escape') {
       if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) {
@@ -332,7 +316,46 @@
 
 <svelte:window onkeydown={onWindowKeydown} />
 
-{#if appStore.settingsOpen}
+{#snippet searchTool()}
+  <button type="button" class="dock-btn grow" aria-haspopup="dialog" onclick={() => { haptic('light'); list?.openSearch(); }}><Icon name="search" size={20} />Search settings</button>
+{/snippet}
+
+{#snippet reloadNote()}
+  {#if externalSettingsChange && section !== 'models'}
+    <div class="panel-reload">
+      <Callout
+        severity="warning"
+        role="alert"
+        action={{ label: 'Reload settings', onclick: () => { externalSettingsChange = false; settingsReload += 1; } }}
+      >Settings changed outside this screen. Reload to see the latest values; unsaved edits on this page will be discarded.</Callout>
+    </div>
+  {/if}
+{/snippet}
+
+{#if phone.on}
+  <PhoneStack tab="settings" page={phone.wide || !appStore.settingsMobileList ? phonePage : null} split={phone.wide} rootTools={searchTool} pageTools={searchTool} onclose={() => { appStore.settingsMobileList = true; }}>
+    {#snippet root()}
+      <PhoneSettings bind:this={list} groups={mobileGroups} section={phone.wide || !appStore.settingsMobileList ? phonePage : null} onopen={openSection}
+        onpreload={(id) => { const page = settingsPage(id) as Page; if (page !== 'about') void sections[page].load(); }} />
+    {/snippet}
+    {#snippet detail(id: Page)}
+      <div class="ph-page">
+        <header class="ph-head"><h1 class="ph-title">{labelOf(id)}</h1></header>
+        <div class="settings-body">
+          {#key settingsReload}
+            <div bind:this={settingsPanelEl} class="panel">
+              {@render reloadNote()}
+              <div class="panel-inner" inert={externalSettingsChange && id !== 'models'}>
+                {#if id === 'about'}<AboutSection {appVersion} /><p class="settings-foot">Verenu v{appVersion} · MIT</p>
+                {:else}<DeferredView view={sections[id]} />{/if}
+              </div>
+            </div>
+          {/key}
+        </div>
+      </div>
+    {/snippet}
+  </PhoneStack>
+{:else if appStore.settingsOpen}
   <div class="settings-overlay-wrap">
     <div class="settings-overlay" aria-hidden="true" onclick={close} in:modalBackdrop={{ duration: motionMs(MOTION_MS.panel) }} out:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }}></div>
     <div
@@ -341,7 +364,7 @@
       role="region"
       aria-label="Settings"
       tabindex="-1"
-      data-mobile-view={appStore.settingsMobileList ? 'list' : 'detail'}
+     
       in:pageSwap={{ axis: 'y', distance: motionPx(SETTINGS_SWAP_PX), duration: motionMs(SETTINGS_SWAP_MS) }}
       out:pageSwap={{ axis: 'y', distance: motionPx(SETTINGS_SWAP_PX), duration: motionMs(SETTINGS_SWAP_MS) }}
     >
@@ -351,59 +374,6 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
             Back to setup
           </button>
-        </div>
-      {/if}
-      {#if isAndroid}
-        <nav class="m-list" aria-label="Settings sections">
-          <h1 class="m-list-title">Settings</h1>
-          <label class="m-search">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input type="search" bind:value={mobileQuery} placeholder="Search settings" aria-label="Search settings" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
-          </label>
-          {#if mobileQuery.trim()}
-            <div class="m-list-group" role="group" aria-label="Search results">
-              {#each mobileResults as entry (entry.id)}
-                <button type="button" class="m-list-row m-result" onclick={() => openSearchResult(entry)}>
-                  <span class="m-list-label">
-                    {entry.label}
-                    <span class="m-result-desc">{entry.description}</span>
-                  </span>
-                  <svg class="m-list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-                </button>
-              {:else}
-                <p class="m-empty">No settings match “{mobileQuery.trim()}”.</p>
-              {/each}
-            </div>
-          {:else}
-          {#each mobileGroups as group (group.group)}
-            <div class="m-list-group" role="group" aria-label={group.group}>
-              {#each group.items as entry (entry.id)}
-                <button
-                  type="button"
-                  class="m-list-row"
-                  class:active={section === entry.id}
-                  aria-current={section === entry.id ? 'page' : undefined}
-                  onclick={() => openSection(entry.id)}
-                >
-                  <span class="m-list-icon" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
-                  </span>
-                  <span class="m-list-label">{entry.label}</span>
-                  {#if entry.id === 'models' && dictationProblem}
-                    <span class="ui-dot" class:ui-dot--bad={dictationProblem === 'blocked'} class:ui-dot--warn={dictationProblem === 'warning'} role="img" aria-label={dictationProblem === 'blocked' ? 'Dictation is not working' : 'Needs a look'}></span>
-                  {/if}
-                  <svg class="m-list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-                </button>
-              {/each}
-            </div>
-          {/each}
-          {/if}
-        </nav>
-        <div class="m-bar">
-          <button type="button" class="m-bar-back" aria-label="Back to settings" onclick={() => { appStore.settingsMobileList = true; }}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
-          </button>
-          <h1 class="m-bar-title">{activeSectionLabel}</h1>
         </div>
       {/if}
       <div class="settings-tabs" role="tablist" aria-label="Settings sections">
@@ -421,7 +391,7 @@
         {/each}
       </div>
 
-      <div class="settings-body" inert={appStore.mobileCompact && appStore.settingsMobileList}>
+      <div class="settings-body">
         {#if sectionNavigation.loading}
           <p class="section-loading" role="status">Loading settings…</p>
         {/if}
@@ -435,15 +405,7 @@
             in:pageSwap={{ axis: 'y', distance: animDir * motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.panel), delay: motionMs(SECTION_OUT_MS) }}
             out:pageSwap={{ axis: 'y', distance: 0, duration: motionMs(SECTION_OUT_MS) }}
           >
-            {#if externalSettingsChange && section !== 'models'}
-              <div class="panel-reload">
-                <Callout
-                  severity="warning"
-                  role="alert"
-                  action={{ label: 'Reload settings', onclick: () => { externalSettingsChange = false; settingsReload += 1; } }}
-                >Settings changed outside this screen. Reload to see the latest values; unsaved edits on this page will be discarded.</Callout>
-              </div>
-            {/if}
+            {@render reloadNote()}
             <div class="panel-inner" inert={sectionNavigation.pending || (externalSettingsChange && section !== 'models')} aria-busy={sectionNavigation.pending}>
               {#if section === 'about'}
                 <AboutSection {appVersion} />

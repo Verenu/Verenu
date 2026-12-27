@@ -18,6 +18,6 @@
   .target-chip button { display: grid; place-items: center; flex: 0 0 auto; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--ink-faint); cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out); }
   .target-chip button:hover { background: var(--control-active); color: var(--ink-strong); }
   .target-chip button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
-  :global(:root:has(.app[data-android='true'])) .target-chip { height: 40px; }
-  :global(:root:has(.app[data-android='true'])) .target-chip button { width: 32px; height: 32px; }
+  :global(:root[data-android='true']) .target-chip { height: 40px; }
+  :global(:root[data-android='true']) .target-chip button { width: 32px; height: 32px; }
 </style>

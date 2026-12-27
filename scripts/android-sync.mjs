@@ -159,6 +159,10 @@ function mergeManifest() {
   if (!manifest.includes('android:networkSecurityConfig=')) {
     appAttrs.push('android:networkSecurityConfig="@xml/verenu_network_security_config"');
   }
+  if (!manifest.includes('android:enableOnBackInvokedCallback=')) {
+    // Lets a page follow the back swipe on Android 13 to 15. Later versions do it by default.
+    appAttrs.push('android:enableOnBackInvokedCallback="true"');
+  }
   if (!manifest.includes('android:allowBackup=')) {
     appAttrs.push('android:allowBackup="false"');
   }

@@ -128,13 +128,8 @@ test('slow Context data fills the same tab panel without replaying its entrance'
   } finally { release(); }
 });
 
-for (const layout of ['desktop', 'phone app']) test(`page swaps in the ${layout} layout show one page in every frame and start at the top`, async ({ page }) => {
-  if (layout === 'phone app') {
-    await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile Safari/537.36' }));
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.reload();
-    await expect(page.locator('.mobile-nav')).toBeVisible();
-  }
+// The phone layout slides its pages side by side and keeps their place. See phone-layout.spec.mjs.
+test('page swaps show one page in every frame and start at the top', async ({ page }) => {
   await expect(page.locator('h1.page-h').filter({ hasText: 'Welcome back' })).toBeVisible();
   for (const target of ['insights', 'home', 'insights', 'style', 'home']) {
     await page.evaluate(() => {
@@ -154,7 +149,6 @@ for (const layout of ['desktop', 'phone app']) test(`page swaps in the ${layout}
     await page.waitForTimeout(700);
     const frames = await page.evaluate(() => { cancelAnimationFrame(window.__swapRaf); return window.__swapFrames; });
     expect(frames.length).toBeGreaterThan(2);
-    // The phone layout once overrode the hidden attribute, which drew both pages on top of each other.
     expect(frames.filter(visible => visible.length !== 1)).toEqual([]);
     expect(frames.at(-1)).toEqual([target]);
     await expect(page.locator('.content')).toHaveJSProperty('scrollTop', 0);

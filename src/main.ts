@@ -5,6 +5,7 @@ import './theme.css';
 import './app.css';
 import './ui.css';
 import './mobile.css';
+import './phone.css';
 import { initializeDevSession, isBrowserDevSession } from './lib/devSession';
 import { installFrontendLogForwardingIfTauri } from './lib/frontendLog';
 

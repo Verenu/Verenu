@@ -1,5 +1,8 @@
 <script lang="ts">
   import { popoverPop } from '../motion';
+  import { haptic } from '../phone/native';
+  import { phone } from '../phone/phone.svelte';
+  import Dialog from './Dialog.svelte';
   import Icon from './Icon.svelte';
 
   let { text, label = 'More information' }: { text: string; label?: string } = $props();
@@ -22,10 +25,15 @@
 </script>
 
 <svelte:window
-  onkeydowncapture={(event) => { if (open && event.key === 'Escape') { event.stopPropagation(); hide(); } }}
-  onscrollcapture={() => { if (!open) return; if (document.activeElement === button) show(); else hide(); }}
+  onkeydowncapture={(event) => { if (open && !phone.on && event.key === 'Escape') { event.stopPropagation(); hide(); } }}
+  onscrollcapture={() => { if (!open || phone.on) return; if (document.activeElement === button) show(); else hide(); }}
 />
 
+{#if phone.on}
+  <!-- A bubble next to a finger is hard to read and easy to lose, so a phone shows the same text in a sheet. -->
+  <button type="button" class="info-tip on-phone" aria-label={label} aria-haspopup="dialog" onclick={(event) => { event.stopPropagation(); haptic('light'); open = true; }}><Icon name="info" size={16} /></button>
+  {#if open}<Dialog title={label.replace(/^About /, '')} layer={90} onclose={hide}><p class="ph-info">{text}</p></Dialog>{/if}
+{:else}
 <button
   bind:this={button}
   type="button"
@@ -43,9 +51,12 @@
     <span class="info-tip-text" transition:popoverPop={{ origin: position.above ? 'bottom center' : 'top center' }}>{text}</span>
   </span>
 {/if}
+{/if}
 
 <style>
   .info-tip { display: inline-flex; padding: 3px; margin: -3px; border: 0; border-radius: 50%; background: transparent; color: var(--ink-faint); cursor: help; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
+  .on-phone { position: relative; color: var(--ink-mute); }
+  .on-phone::after { content: ''; position: absolute; inset: -13px; }
   .info-tip:hover, .info-tip:focus-visible { color: var(--ink-strong); }
   .info-tip:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
   .info-tip-bubble { position: fixed; z-index: 200; pointer-events: none; }

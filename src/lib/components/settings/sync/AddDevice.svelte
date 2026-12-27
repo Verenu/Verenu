@@ -5,9 +5,9 @@
   import Group from '../../Group.svelte';
   import Icon from '../../Icon.svelte';
   import { MOTION_MS, MOTION_PX, listItemCollapse, motionMs, motionPx } from '../../../motion';
-  import { isAndroid, isMac } from '../../../platform';
   import type { DiscoveredDevice } from '../../../syncStore.svelte';
   import { deviceIcon } from './deviceState';
+  import PairingTips from './PairingTips.svelte';
   import TailscalePair from './TailscalePair.svelte';
 
   let { nearby, first, thisName, busyUuid, pairing, detectedIp, port, uuid, onpair, onpaired }: {
@@ -64,13 +64,7 @@
 
   <div class="more">
     <Disclosure label="Not showing up?" id="sync-tips" bind:open={tipsOpen}>
-      <ul class="tips">
-        <li>Keep Verenu open on both devices.{isAndroid ? ' Android can pause it in the background.' : ' A phone can pause it in the background.'}</li>
-        <li>Guest and public networks often stop devices from seeing each other.</li>
-        <li>Allow Verenu through the firewall on both devices{port ? `, TCP port ${port} here` : ''}.</li>
-        {#if isMac}<li>On this Mac, allow Verenu in System Settings, Privacy & Security, Local Network.</li>{/if}
-        <li>You can also start from the other device. This one is named {thisName || 'This device'} there.</li>
-      </ul>
+      <PairingTips {port} {thisName} />
     </Disclosure>
     <div data-setting-target="sync-tailscale">
       <Disclosure label="Connect through Tailscale" id="sync-setup-panel" bind:open={tailscaleOpen}>
@@ -101,9 +95,6 @@
 
   .more { border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; padding: 8px var(--s-4); }
   .more :global(.disclosure-trigger) { font-size: var(--fs-small); min-height: 32px; }
-  .tips { color: var(--ink-soft); font-size: 13px; line-height: 1.5; margin: 0; padding: 2px 0 8px 18px; }
-  .tips li { padding: 2px 0; overflow-wrap: anywhere; }
-  .tips li::marker { color: var(--ink-faint); }
 
   @keyframes look { from { opacity: 1; transform: scale(1); } to { opacity: 0.35; transform: scale(0.7); } }
   @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }

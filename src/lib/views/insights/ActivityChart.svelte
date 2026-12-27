@@ -12,6 +12,8 @@
     kept = 1,
     github = null,
     rangeText,
+    plain = false,
+    onactive,
   }: {
     daily: InsightsDay[];
     metric: ChartMetric;
@@ -20,21 +22,25 @@
     github?: GithubSnapshot | null;
     /** "the last 30 days" */
     rangeText: string;
+    /** Bars across the whole width with only the top value named, for a phone. */
+    plain?: boolean;
+    onactive?: (index: number | null) => void;
   } = $props();
 
-  const HEIGHT = 200;
-  const TOP = 8;
+  const HEIGHT = $derived(plain ? 210 : 200);
+  const TOP = $derived(plain ? 4 : 8);
   const STRIP = 34;
   const TITLES: Record<ChartMetric, string> = { words: 'Words per', saved: 'Time saved per', pace: 'Pace per' };
 
   let active = $state<number | null>(null);
+  $effect(() => { onactive?.(active); });
 
   const unit = $derived(chartUnit(daily.length));
   const activity = $derived(alignActivity(daily, github));
   const buckets = $derived(bucketDays(daily, unit, activity));
   const values = $derived(buckets.map((bucket) => metricValue(bucket, metric, typing.wpm, kept)));
   const known = $derived(values.filter((value): value is number => value !== null));
-  const scale = $derived(metric === 'pace' ? niceBand(known) : { min: 0, max: niceCeiling(Math.max(0, ...known)) });
+  const scale = $derived(metric === 'pace' ? niceBand(known) : { min: 0, max: plain ? Math.max(1, ...known) : niceCeiling(Math.max(0, ...known)) });
   const y = (value: number) => TOP + (HEIGHT - TOP) * (1 - (value - scale.min) / (scale.max - scale.min));
   const ticks = $derived([scale.max, (scale.max + scale.min) / 2, ...(scale.min > 0 ? [scale.min] : [])]);
 
@@ -56,7 +62,7 @@
     const { value: short, suffix } = fmtCompact(value);
     return `${short.replace(/\.0$/, '')}${suffix}`;
   }
-  const gutter = $derived(Math.max(...ticks.map((tick) => axisText(tick).length)) * 6.6 + 14);
+  const gutter = $derived(plain ? 0 : Math.max(...ticks.map((tick) => axisText(tick).length)) * 6.6 + 14);
 
   function valueLabel(value: number | null): string {
     if (metric === 'pace') return value === null ? 'No speech measured' : `${fmtNumber(value)} words a minute`;
@@ -115,11 +121,11 @@
     bind:active
   >
     {#snippet children({ width, band, x, active })}
-      {@const bar = Math.min(24, Math.max(1.5, band * (band < 8 ? 0.78 : 0.64)))}
-      {#each ticks as tick (tick)}
+      {@const bar = plain ? Math.min(34, Math.max(1.5, band * 0.8)) : Math.min(24, Math.max(1.5, band * (band < 8 ? 0.78 : 0.64)))}
+      {#if plain}<text class="tick" x={width} y={-8}>{axisText(Math.max(0, ...known))}</text>{:else}{#each ticks as tick (tick)}
         <line class="grid" x1={gutter} x2={width} y1={y(tick)} y2={y(tick)} />
         <text class="tick" x={gutter - 10} y={y(tick)} dy="0.35em">{axisText(tick)}</text>
-      {/each}
+      {/each}{/if}
       {#if metric === 'pace'}
         <path class="pace-line" d={pacePath(x)} />
         {#if band >= 7}
@@ -130,11 +136,11 @@
       {:else}
         <g class:dim={active !== null}>
           {#each values as value, i}
-            {#if (value ?? 0) > 0}<path class="word-bar" class:on={active === i} d={barPath(x(i) - bar / 2, Math.min(y(value ?? 0), HEIGHT - 2), bar, Math.max(2, HEIGHT - y(value ?? 0)), Math.min(4, bar / 3))} />{/if}
+            {#if (value ?? 0) > 0}<path class="word-bar" class:on={active === i} d={barPath(x(i) - bar / 2, Math.min(y(value ?? 0), HEIGHT - 2), bar, Math.max(2, HEIGHT - y(value ?? 0)), plain ? bar / 2 : Math.min(4, bar / 3))} />{:else if plain}<circle class="none" cx={x(i)} cy={HEIGHT - 2} r={Math.min(2, bar / 2)} />{/if}
           {/each}
         </g>
       {/if}
-      <line class="base" x1={gutter} x2={width} y1={HEIGHT} y2={HEIGHT} />
+      {#if !plain}<line class="base" x1={gutter} x2={width} y1={HEIGHT} y2={HEIGHT} />{/if}
       {#if github}
         {@const floor = HEIGHT + 14 + STRIP}
         {#each buckets as bucket, i}
@@ -173,6 +179,7 @@
   .base { stroke: var(--line-strong); shape-rendering: crispEdges; }
   .tick { fill: var(--ink-mute); font-size: 11.5px; font-variant-numeric: tabular-nums; text-anchor: end; }
   .word-bar { fill: var(--voice); }
+  .none { fill: var(--ink-faint); opacity: 0.6; }
   .dim .word-bar:not(.on) { opacity: 0.4; }
   .pace-line { fill: none; stroke: var(--voice); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .pace-dot { fill: var(--voice); stroke: var(--card); stroke-width: 2; }

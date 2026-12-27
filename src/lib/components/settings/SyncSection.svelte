@@ -5,6 +5,8 @@
   import { cubicOut } from 'svelte/easing';
   import { formatSyncError } from '../../errors';
   import { MOTION_MS, MOTION_PX, listItemCollapse, motionMs, motionPx } from '../../motion';
+  import PhoneSync from '../../phone/PhoneSync.svelte';
+  import { phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
   import { openSetupSettings } from '../../settingsNavigation';
   import { SyncMutingSetting } from '../../syncMutingSetting.svelte';
@@ -84,18 +86,22 @@
     if (!failed) messageTimer = setTimeout(() => (message = null), 5000);
   }
 
-  async function saveName() {
+  /** False when the name was not saved. */
+  async function saveName(): Promise<boolean> {
     const name = deviceName.trim();
-    if (!name) { deviceName = nameSaved; return; }
-    if (name === nameSaved || nameBusy) return;
+    if (!name) { deviceName = nameSaved; return true; }
+    if (name === nameSaved) return true;
+    if (nameBusy) return false;
     nameBusy = true;
     try {
       await invoke('sync_set_device_name', { name });
       deviceName = nameSaved = name;
       await refreshSyncStatus();
+      return true;
     } catch (err) {
       deviceName = nameSaved;
       say(formatSyncError(err, 'Could not save this name'), true);
+      return false;
     } finally { nameBusy = false; }
   }
 
@@ -159,7 +165,17 @@
 
   async function copyDetails(): Promise<boolean> {
     try { await navigator.clipboard.writeText(ownDetails); return true; }
-    catch { say('Could not copy. Open Connect through Tailscale below and copy the details there.', true); return false; }
+    catch { say(`Could not copy. Open Connect through Tailscale${phone.on ? ' in Add a device' : ' below'} and copy the details there.`, true); return false; }
+  }
+
+  function addressSaved(device: PairedDevice) {
+    void refreshSyncStatus();
+    say(`Address saved. Verenu will try ${device.name} on its own.`);
+  }
+
+  /** Right after pairing by address, the other device still needs this one's details. */
+  function returnDetails(device: PairedDevice): boolean {
+    return !!freshPeers[device.uuid] && !!device.connection_address && !!ownDetails;
   }
 
   function dismissFresh(uuid: string) {
@@ -172,9 +188,7 @@
 
 <h2 class="settings-h">Sync</h2>
 
-<div class="top">
-  <SyncStatusCard {summary} count={peers.length} thisIcon={isAndroid ? 'phone' : 'monitor'} otherIcon={peers.length ? deviceIcon(peers[0].name) : 'plus'} />
-
+{#snippet notices()}
   {#if failedPairing}
     <div transition:slide={{ duration: base(), easing: cubicOut }}>
       <Callout
@@ -190,6 +204,52 @@
       <Callout severity={message.failed ? 'error' : 'info'} compact onDismiss={() => (message = null)}>{message.text}</Callout>
     </div>
   {/if}
+{/snippet}
+
+{#snippet mutingRow()}
+  <Row label="Mute my other devices while I dictate" target="sync-muting">
+    <Toggle checked={muting.enabled} onchange={(value) => muting.setEnabled(value)} disabled={muting.disabled} label="Synchronous muting" bind:error={muting.flashError} />
+    {#snippet below()}
+      {#if muting.loadFailed}
+        <div class="muting-error" role="alert">Could not load this setting. <button type="button" class="ui-link" onclick={() => muting.load()}>Try again</button></div>
+      {:else if muting.saveFailed}
+        <div class="muting-error" role="alert">Could not save this setting. Try again.</div>
+      {/if}
+    {/snippet}
+  </Row>
+{/snippet}
+
+{#if phone.on}
+  <PhoneSync
+    {status}
+    {summary}
+    {peers}
+    {nearby}
+    {now}
+    name={nameSaved}
+    {startingUuid}
+    {syncingUuid}
+    pairing={!!outgoing}
+    freshUuid={Object.keys(freshPeers).pop() ?? ''}
+    {returnDetails}
+    confirming={!!confirmRemove}
+    {notices}
+    muting={mutingRow}
+    onlook={() => { if (!message?.failed) message = null; }}
+    onname={(name) => { deviceName = name; return saveName(); }}
+    onpair={(device) => void startPairing(device)}
+    onpaired={() => void refreshSyncStatus()}
+    onsync={(device) => void syncNow(device)}
+    onstep={takeStep}
+    onsaved={addressSaved}
+    ondone={dismissFresh}
+    oncopy={copyDetails}
+  />
+{:else}
+<div class="top">
+  <SyncStatusCard {summary} count={peers.length} thisIcon={isAndroid ? 'phone' : 'monitor'} otherIcon={peers.length ? deviceIcon(peers[0].name) : 'plus'} />
+
+  {@render notices()}
 </div>
 
 {#if peers.length}
@@ -203,13 +263,13 @@
           blocked={!!syncingUuid}
           {removing}
           editing={editingUuid === device.uuid}
-          returnDetails={!!freshPeers[device.uuid] && !!device.connection_address && !!ownDetails}
+          returnDetails={returnDetails(device)}
           thisName={nameSaved}
           onsync={() => void syncNow(device)}
           onstep={(step) => takeStep(device, step)}
           onedit={(open) => (editingUuid = open ? device.uuid : '')}
           onremove={() => (confirmRemove = device)}
-          onsaved={() => { void refreshSyncStatus(); say(`Address saved. Verenu will try ${device.name} on its own.`); }}
+          onsaved={() => addressSaved(device)}
           ondone={() => dismissFresh(device.uuid)}
           oncopy={copyDetails}
         />
@@ -248,19 +308,11 @@
       onblur={() => void saveName()}
     />
   </Row>
-  <Row label="Mute my other devices while I dictate" target="sync-muting">
-    <Toggle checked={muting.enabled} onchange={(value) => muting.setEnabled(value)} disabled={muting.disabled} label="Synchronous muting" bind:error={muting.flashError} />
-    {#snippet below()}
-      {#if muting.loadFailed}
-        <div class="muting-error" role="alert">Could not load this setting. <button type="button" class="ui-link" onclick={() => muting.load()}>Try again</button></div>
-      {:else if muting.saveFailed}
-        <div class="muting-error" role="alert">Could not save this setting. Try again.</div>
-      {/if}
-    {/snippet}
-  </Row>
+  {@render mutingRow()}
 </Group>
 
 <WhatSyncs />
+{/if}
 
 {#if outgoing}<PairCodeDialog pairing={outgoing} oncancel={() => void cancelPairing()} />{/if}
 
@@ -270,6 +322,7 @@
     description="The two devices stop syncing. Everything already on them stays. To sync again, pair them again."
     closable={false}
     busy={removing}
+    layer={phone.on ? 80 : 70}
     initialFocus={() => cancelRemove}
     onclose={() => (confirmRemove = null)}
   >

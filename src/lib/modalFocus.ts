@@ -1,3 +1,5 @@
+import { phone } from './phone/phone.svelte';
+
 type ModalFocusOptions = {
   active: boolean;
   initialFocus?: () => HTMLElement | null;
@@ -26,7 +28,8 @@ export function modalFocusTrap(node: HTMLElement, options: ModalFocusOptions) {
   function tryFocusInside(): boolean {
     const preferred = current.initialFocus?.();
     const [first] = getFocusableElements(node);
-    const target = preferred ?? first ?? node;
+    // On a phone, focusing a field brings up the keyboard and hides half the sheet. Only one that asks for it gets it.
+    const target = phone.on ? (preferred?.matches('[data-autofocus]') ? preferred : node) : preferred ?? first ?? node;
     if (!target?.isConnected) {
       return false;
     }
@@ -38,6 +41,9 @@ export function modalFocusTrap(node: HTMLElement, options: ModalFocusOptions) {
   function restoreFocus() {
     const target = current.restoreFocus?.() ?? previousFocus;
     previousFocus = null;
+    // Another dialog may have opened while this one was still sliding away, and it has the focus now.
+    const open = document.activeElement?.closest('[aria-modal="true"]:not([inert])');
+    if (open && open !== node && !open.contains(target)) return;
     if (target?.isConnected) {
       target.focus({ preventScroll: true });
     }
