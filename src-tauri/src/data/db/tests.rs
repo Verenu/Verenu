@@ -3027,3 +3027,54 @@ fn failed_schema_refresh_rolls_back_and_the_next_launch_recovers() {
     assert_eq!(schema_objects(&path), fresh);
     std::fs::remove_file(path).unwrap();
 }
+
+/// CI runs in UTC, where a UTC day and a local day are the same, so this runs itself again in
+/// zones far enough from UTC that one of them is always on another date. Unix only: Windows
+/// reads its zone from the system, not from `TZ`.
+#[cfg(unix)]
+#[test]
+fn library_matches_count_on_the_local_day() {
+    const CHILD: &str = "VERENU_LOCAL_DAY_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        for zone in ["AAA12", "BBB-14"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "data::db::tests::library_matches_count_on_the_local_day"])
+                .env(CHILD, "1")
+                .env("TZ", zone)
+                .status()
+                .unwrap();
+            assert!(status.success(), "failed in TZ={zone}");
+        }
+        return;
+    }
+    let db = open(":memory:").unwrap();
+    let term = insert_dictionary_entry_returning(&db, "Kubernetes", Some("kubernetez"), None).unwrap();
+    let snippet = insert_snippet_returning(&db, "greeting", "Hello", "", None).unwrap();
+    record_dictionary_usage(&db, &[term.id]).unwrap();
+    increment_snippet_use_counts(&db, &[(snippet.id, 2)]).unwrap();
+
+    for days in [1, 7, 30, 0] {
+        let used = query_insights(&db, days, None).unwrap().detail.vocabulary.used;
+        let hits: Vec<_> = used.iter().map(|item| (item.text.as_str(), item.hits)).collect();
+        assert_eq!(hits, [("greeting", 2), ("Kubernetes", 1)], "range of {days} days");
+    }
+
+    // Retention removes whole local days: the cutoff's own day goes and the next one stays.
+    let day = |age: i64| (chrono::Local::now() - chrono::Duration::days(age)).format("%Y-%m-%d").to_string();
+    {
+        let conn = db.lock().unwrap();
+        conn.execute("UPDATE library_usage_daily SET day = ?1 WHERE kind = 'dictionary'", [day(30)]).unwrap();
+        conn.execute("UPDATE library_usage_daily SET day = ?1 WHERE kind = 'snippet'", [day(29)]).unwrap();
+        conn.execute("UPDATE library_usage_coverage SET started_at = '2000-01-01 00:00:00'", []).unwrap();
+    }
+    prune_transcriptions_older_than(&db, 30).unwrap();
+    let report = query_library_usage(&db).unwrap();
+    let kinds: Vec<_> = report["items"].as_array().unwrap().iter().map(|item| item["kind"].clone()).collect();
+    assert_eq!(kinds, ["snippet"]);
+    let started_local: String = db
+        .lock()
+        .unwrap()
+        .query_row("SELECT datetime(started_at, 'localtime') FROM library_usage_coverage", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(started_local, format!("{} 00:00:00", day(29)));
+}

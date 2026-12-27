@@ -16,7 +16,7 @@ pub(super) fn record_library_usage_conn(conn: &Connection, kind: &str, id: i64, 
     }
     conn.execute(
         &format!("INSERT INTO library_usage_daily(kind, item_uuid, day, hits, last_matched_at)
-                  SELECT ?1, uuid, date('now'), ?3, datetime('now') FROM {table} WHERE id = ?2 AND uuid IS NOT NULL
+                  SELECT ?1, uuid, date('now', 'localtime'), ?3, datetime('now') FROM {table} WHERE id = ?2 AND uuid IS NOT NULL
                   ON CONFLICT(kind, item_uuid, day) DO UPDATE SET
                     hits = hits + excluded.hits, last_matched_at = excluded.last_matched_at"),
         params![kind, id, hits],
