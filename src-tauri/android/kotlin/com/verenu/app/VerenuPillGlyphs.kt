@@ -72,14 +72,16 @@ internal object VerenuPillGlyphs {
         Glyph.BANG ->
             if (i < 9) piece(0.0, -5.6, 0.0, 1.1, 9, i, 2.1)
             else stroke(0.0, 5.2, PI / 2, 0.05, 2.4)
+        // The arc leaves its circle for a corner outside it, so the arrowhead does not run into it.
         Glyph.RETRY -> {
-            val end = -PI / 4
-            val x = cos(end) * 5.6
-            val y = sin(end) * 5.6
+            val end = -0.26 * PI
+            val x = 6.66
+            val y = -2.96
             when {
-                i < 10 -> arc(5.6, end - PI * 1.6, end, 10, i, 1.7)
-                i == 10 -> line(x, y, x, y - 4.0, 1.7)
-                else -> line(x, y, x - 4.0, y, 1.7)
+                i < 9 -> arc(6.66, -1.92 * PI, end, 9, i, 1.5)
+                i == 9 -> line(cos(end) * 6.66, sin(end) * 6.66, x, y, 1.5)
+                i == 10 -> line(x, y, x, y - 3.55, 1.5)
+                else -> line(x, y, x - 3.55, y, 1.5)
             }
         }
     }

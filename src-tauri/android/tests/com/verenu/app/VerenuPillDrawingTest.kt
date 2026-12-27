@@ -2,6 +2,7 @@ package com.verenu.app
 
 import com.verenu.app.VerenuPillGlyphs.Glyph
 import kotlin.math.abs
+import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,6 +19,14 @@ class VerenuPillDrawingTest {
                 assertTrue("$glyph stroke $i", mark.slice(o until o + VerenuPillGlyphs.FIELDS).all { it.isFinite() })
             }
         }
+    }
+
+    @Test fun theRetryArrowheadStaysClearOfItsCircle() {
+        val mark = VerenuPillGlyphs.of(Glyph.RETRY)
+        val leg = 11 * VerenuPillGlyphs.FIELDS
+        val radius = hypot(mark[0], mark[1])
+        val inner = hypot(mark[leg] - mark[leg + 3], mark[leg + 1])
+        assertTrue("gap ${radius - inner}", radius - inner > mark[leg + 4] * 1.3f)
     }
 
     @Test fun springsArriveAndStop() {
