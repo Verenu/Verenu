@@ -4,7 +4,7 @@ import { desktopShortcut, loadDesktopShortcuts } from './shortcutStatus.svelte';
 
 const harness = vi.hoisted(() => ({ handlers: new Map<string, unknown>() }));
 
-vi.mock('./platform', () => ({ isLinuxDesktop: true }));
+vi.mock('./platform', async (original) => ({ ...(await original<typeof import('./platform')>()), isLinuxDesktop: true }));
 vi.mock('./tauri', () => ({
   invoke: vi.fn(async () => null),
   listen: vi.fn(async (event: string, handler: unknown) => {

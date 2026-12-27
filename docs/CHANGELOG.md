@@ -17,6 +17,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Settings > Integrations lists each tool on one row with its state and one button. The approval window says who is asking and what it may do.
 - Focus outlines, legal links, and small labels stay readable with pale, dark, and custom accents, and there is a "Skip to content" link for the keyboard.
 - Menus, dialogs, and the terms in setup now stay fully on screen in small windows and on phones.
+- On Linux, when the desktop's shortcut service starts without Hyprland, Verenu says so once and can restart it for you with **Restart service**. Before, Settings > General repeated a technical error under every shortcut.
 - Fixed the Linux close button, which let the page show through it while scrolling. Verenu now draws its own window buttons.
 - On Linux, the sidebar no longer redraws the window several times a second while nothing happens. Checking saved provider keys no longer takes a quarter of a second, and opening Insights no longer blocks other database work.
 - The dictation pill is one shape that changes as you dictate, instead of two pills that swap. The voice bars turn into the busy mark, then the check. It is smaller, opens and closes faster, and keeps its frame rate when the computer is busy.

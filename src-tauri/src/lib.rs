@@ -821,6 +821,7 @@ pub fn run() {
             commands::save_hotkey,
             commands::save_hotkey_if_unchanged,
             core::hotkey::shortcut_status::get_shortcut_status,
+            core::hotkey::shortcut_status::restart_shortcut_portal,
             commands::check_hotkey,
             commands::set_hotkey_capture,
             commands::save_api_key,
