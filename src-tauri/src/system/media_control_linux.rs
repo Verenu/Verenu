@@ -46,7 +46,7 @@ impl Controller {
         let mut paused = self.paused.lock().await;
         let connection = tokio::time::timeout(
             CALL_TIMEOUT,
-            zbus::connection::Builder::session()?
+            zbus::connection::Builder::session()
                 .method_timeout(CALL_TIMEOUT)
                 .build(),
         )
@@ -98,9 +98,9 @@ async fn player<'a>(
     owner: &'a OwnedUniqueName,
 ) -> zbus::Result<Proxy<'a>> {
     zbus::proxy::Builder::new(connection)
-        .destination(owner.as_str())?
-        .path(PLAYER_PATH)?
-        .interface(PLAYER_INTERFACE)?
+        .destination(owner.as_str())
+        .path(PLAYER_PATH)
+        .interface(PLAYER_INTERFACE)
         .cache_properties(CacheProperties::No)
         .build()
         .await
@@ -242,11 +242,8 @@ mod tests {
             release_pause,
         });
         let connection = zbus::connection::Builder::session()
-            .unwrap()
             .name(name)
-            .unwrap()
             .serve_at(PLAYER_PATH, Service(state.clone()))
-            .unwrap()
             .build()
             .await
             .unwrap();

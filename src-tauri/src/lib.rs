@@ -57,6 +57,8 @@ mod model_performance;
 mod pipeline;
 #[cfg(target_os = "windows")]
 mod single_instance;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod instance_handoff;
 mod sync;
 mod system;
 #[cfg(target_os = "linux")]
@@ -268,9 +270,10 @@ pub fn run() {
             "Object.defineProperty(window, '__VERENU_ANDROID__', { value: true, configurable: false });",
         );
     }
-    #[cfg(desktop)]
+    // Windows decides this before Tauri starts, in `single_instance`.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if !is_dev_session() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        builder = builder.plugin(crate::instance_handoff::init(|app, _argv| {
             #[cfg(target_os = "linux")]
             if _argv.iter().any(|arg| arg == "--verenu-hotkey-release") {
                 crate::core::hotkey::notify_release();

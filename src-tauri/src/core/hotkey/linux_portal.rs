@@ -40,7 +40,7 @@ pub(super) async fn connect() -> Result<GlobalShortcuts, Failure> {
             ),
         )
         .await?;
-        let options = std::collections::HashMap::<&str, zbus::zvariant::Value<'_>>::new();
+        let options = std::collections::HashMap::<&str, zbus::Variant<'_>>::new();
         let result = request("Registering Verenu's app identity", async {
             registry
                 .call::<_, _, ()>("Register", &(desktop_id(), options))
