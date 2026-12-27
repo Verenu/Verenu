@@ -4,9 +4,7 @@
   import { startPolling } from '../polling';
   import { formatIpcError } from '../stores';
   import { normalizeExe } from '../appMappings';
-  import { MOTION_MS, MOTION_PX, motionMs, motionPx } from '../motion';
-  import { fly } from 'svelte/transition';
-  import { expoOut } from 'svelte/easing';
+  import { MOTION_MS, motionPx, pageSwap } from '../motion';
   import { isAndroid } from '../platform';
   import { contextsStore, loadContexts, orderedContexts } from '../contextsStore.svelte';
   import { githubState, refreshGithub } from '../githubStore.svelte';
@@ -116,6 +114,13 @@
     for (let node = page?.parentElement; node; node = node.parentElement) if (node.scrollTop > 0) node.scrollTop = 0;
   }
 
+  /**
+   * A detail screen comes in from the right, and going back comes in from the left. The screen that
+   * leaves is gone at once: two of them on screen together is what made Linux drop frames here.
+   */
+  const SCREEN_PX = 28;
+  const enter = (node: HTMLElement) => pageSwap(node, { axis: 'x', distance: (session.tab ? 1 : -1) * motionPx(SCREEN_PX), duration: MOTION_MS.panel });
+
   async function open(tab: InsightsTab) {
     session.tab = tab;
     await tick();
@@ -187,10 +192,12 @@
 <div class="insights" bind:this={page}>
   <header class="head">
     <div class="head-title">
-      {#if session.tab}
-        <button type="button" class="back" aria-label="Back to Insights" onclick={back}><Icon name="chevronLeft" size={18} /></button>
-      {/if}
-      <h1 class="ui-page-title page-h">{session.tab ? TAB_TITLES[session.tab] : 'Insights'}</h1>
+      {#key session.tab}
+        {#if session.tab}
+          <button type="button" class="back" aria-label="Back to Insights" onclick={back}><Icon name="chevronLeft" size={18} /></button>
+        {/if}
+        <h1 class="ui-page-title page-h" in:enter>{session.tab ? TAB_TITLES[session.tab] : 'Insights'}</h1>
+      {/key}
       {#if activeContext}
         <button type="button" class="filter" aria-label="Show every context group, not only {activeContext.name}" onclick={clearContext}><span>{activeContext.name}</span><Icon name="close" size={12} /></button>
       {/if}
@@ -230,7 +237,7 @@
   {:else}
     <div class="results" class:refreshing={status === 'loading'} aria-busy={status === 'loading'}>
       {#key session.tab}
-        <div class="screen" in:fly={{ y: motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.base), easing: expoOut }}>
+        <div class="screen" in:enter>
           {#if session.tab === 'habits'}<HabitsTab {data} />
           {:else if session.tab === 'places'}<PlacesTab {data} {contexts} {placeName} oncontext={pickContext} />
           {:else if session.tab === 'words'}<WordsTab {data} {contextName} onadded={() => void load({ silent: true })} />
@@ -273,8 +280,8 @@
   .insights :global(.block > h2 + .note) { margin: calc(-1 * var(--s-4)) 0 0; }
 
   /* Ranked bars, shared by every tab. */
-  .insights :global(.rank-track) { position: relative; display: block; height: 6px; overflow: hidden; border-radius: 0 3px 3px 0; }
-  .insights :global(.rank-track > span) { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 0 3px 3px 0; background: var(--line-strong); }
+  .insights :global(.rank-track) { position: relative; display: block; height: 6px; overflow: hidden; border-radius: 3px; }
+  .insights :global(.rank-track > span) { position: absolute; top: 0; bottom: 0; left: 0; min-width: 6px; border-radius: 3px; background: var(--line-strong); }
   .insights :global(.rank-track > .strong) { background: var(--voice); }
 
   .insights :global(.rank-table) { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--fs-body); }
