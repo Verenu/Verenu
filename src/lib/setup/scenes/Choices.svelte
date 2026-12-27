@@ -32,7 +32,7 @@
   };
   const rewrites = $derived(flow.canRewrite && !['none', 'rules'].includes(flow.cleanupLevel));
   const looks: { value: AppearanceMode; label: string }[] = [
-    { value: 'system', label: 'Auto' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' },
+    { value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' },
   ];
   const languages = [...transcriptionLanguages]
     .sort((a, b) => a.label.localeCompare(b.label))

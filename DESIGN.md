@@ -144,6 +144,8 @@ For a plain single-choice select, use [`CompactSelect.svelte`](src/lib/component
 
 `CompactSelect` also accepts a per-option `description`, a fixed trigger `width` (use it where the label changes with the value, so neighboring text never moves), `menuMinWidth`, and a `menuId`. Pass `second` for one more choice under its own heading in the same menu, as the Insights period menu does for the context group. Show that choice next to the page title while it is active, since the button keeps showing the first one.
 
+The menu opens toward the side with more room and never grows past the nearest scrolling area, so a page does not need its own placement rules. Typing jumps to the closest option, with the menu open or closed.
+
 When a dropdown needs more than a label per option (icons, search, descriptions), compose it from the structural classes with the same anatomy: `ui-dropdown-trigger ui-dropdown-trigger--compact` on the trigger, `ui-dropdown-menu ui-dropdown-menu--padded` on the menu, and the same fly transition. This centralizes visual treatment while allowing each feature to retain typed values, option descriptions, width constraints, and keyboard behavior.
 
 ```svelte

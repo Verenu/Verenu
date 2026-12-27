@@ -135,7 +135,8 @@ pub async fn start_setup_try_recording(
             false,
             pipeline::RecordingStartOptions {
                 show_recording_pill: true,
-                emit_globally: false,
+                // Setup draws the voice itself, also when there is no pill window to relay it.
+                emit_globally: true,
                 start_cue_delay_ms: if pipeline::start_stop_sounds_enabled(&app_clone) {
                     Some(0)
                 } else {

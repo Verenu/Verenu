@@ -44,7 +44,7 @@ const WINDOWS = [
       await check('terms');
       await setup.getByRole('button', { name: 'Skip' }).click();
       await check('engine');
-      await setup.getByRole('button', { name: 'Use my own API key' }).click();
+      await setup.getByRole('button', { name: 'Use an API key' }).click();
       await expect(page.locator('[data-screen="key"]')).toBeVisible();
       await page.waitForTimeout(500);
       await setup.getByRole('button', { name: 'Finish later' }).click();

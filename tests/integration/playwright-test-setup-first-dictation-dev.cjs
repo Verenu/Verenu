@@ -86,7 +86,7 @@ const STARTER = 'moonshine-small';
     async 'leaving without a key or a model says dictation will not work and offers both'() {
       const page = await open();
       await press(page, 'Get started');
-      await press(page, 'Use my own API key');
+      await press(page, 'Use an API key');
       await holdShortcut(page);
       await press(page, 'Finish later');
       await expect(page.getByTestId('setup-missing')).toContainText('API key');
@@ -109,7 +109,7 @@ const STARTER = 'moonshine-small';
     },
     async 'the test runs on the provider chosen in setup'() {
       const page = await open({ settings: at(STEP.engine) });
-      await press(page, 'Use my own API key');
+      await press(page, 'Use an API key');
       await page.waitForTimeout(400);
       await page.getByRole('radio', { name: /OpenAI/ }).check();
       await page.getByLabel('OpenAI API key').fill('dev-session-placeholder');
@@ -287,6 +287,9 @@ const STARTER = 'moonshine-small';
       await page.keyboard.press('Enter');
       await expect(heading(page, 'Verenu needs a speech model.')).toBeVisible();
       await page.waitForTimeout(400);
+      await page.keyboard.press('Tab');
+      await expect(button(page, 'Use an API key')).toBeFocused();
+      await page.keyboard.press('Tab');
       await page.keyboard.press('Enter');
       await askToTalk(page);
       await holdShortcut(page);
@@ -300,9 +303,40 @@ const STARTER = 'moonshine-small';
       await expect(setup(page)).toHaveCount(0);
       return page;
     },
+    async 'typing finds a language, and its menu stays below the logo'() {
+      const page = await open({ settings: { setup_progress: { version: 2, step: STEP.engine } } });
+      const language = button(page, 'Language you speak');
+      await language.focus();
+      await page.keyboard.type('gr');
+      const list = setup(page).getByRole('listbox', { name: 'Language you speak' });
+      await expect(list.getByRole('option', { name: 'Greek' })).toBeFocused();
+      const cut = await list.evaluate((menu) => menu.getBoundingClientRect().top < menu.closest('section').getBoundingClientRect().top);
+      assert(!cut, 'the menu is cut off by the logo above it');
+      await page.keyboard.press('Enter');
+      await expect(language).toHaveText('Greek');
+      return page;
+    },
+    async 'the voice moves the bars'() {
+      const page = await open({ motion: true, settings: { __provider_connected: { groq: true }, ...at(STEP.try, 'groq') } });
+      await askToTalk(page);
+      await page.getByTestId('hold-to-talk').hover();
+      await page.mouse.down();
+      await expect(heading(page, 'Listening.')).toBeVisible();
+      const tallest = () => page.evaluate(() => Math.max(...[...document.querySelectorAll('.bars .ink')].map((ink) => {
+        const box = ink.parentElement.getBoundingClientRect();
+        return box.bottom - Math.max(box.top, ink.getBoundingClientRect().top);
+      })));
+      await page.waitForTimeout(900);
+      const quiet = await tallest();
+      for (let i = 0; i < 10; i++) { await emit(page, 'audio-level', 0.9); await page.waitForTimeout(50); }
+      const loud = await tallest();
+      await page.mouse.up();
+      assert(loud > quiet * 2, `the bars did not follow the voice: ${quiet} then ${loud}`);
+      return page;
+    },
     async 'the keyboard alone also reaches the key field'() {
       const page = await open({ settings: { setup_progress: { version: 2, step: STEP.engine } } });
-      await button(page, 'Use my own API key').focus();
+      await button(page, 'Use an API key').focus();
       await page.waitForTimeout(400);
       await page.keyboard.press('Enter');
       await expect(page.getByLabel('Groq API key')).toBeFocused();
