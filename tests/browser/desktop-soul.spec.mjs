@@ -4,6 +4,8 @@ import { test, expect, countWords } from './fixtures.mjs';
 
 const near = (a, b, message) => expect(Math.abs(a - b), message).toBeLessThanOrEqual(0.6);
 const center = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+/** A page slides into place when it opens. Positions are only worth comparing once it has. */
+const settled = (page) => page.evaluate(() => Promise.allSettled(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
 
 test('an emoji group lines up with the groups that have a drawn icon', async ({ page, session }) => {
   // The narrow rail shows icons only.
@@ -236,8 +238,8 @@ test('Home keeps the shortcut in a banner that follows a dictation, and the new 
     await page.reload();
     const banner = page.locator('.dictate-banner');
     await expect(banner.getByRole('heading', { name: /^Hold .* to dictate$/ })).toBeVisible();
+    await settled(page);
     // The history heading once lay over the bottom edge of the banner.
-    // Both are read in one go, because the page may still be moving into place.
     const { gap, covered } = await page.evaluate(() => {
       const box = document.querySelector('.dictate-banner').getBoundingClientRect();
       return {
@@ -747,6 +749,7 @@ test('a filter folds the other dictations away, starts at the top, and opens the
       const head = document.querySelector('.history-head').getBoundingClientRect().bottom;
       return Math.round(document.querySelector('.history-list .day-row').getBoundingClientRect().top - head);
     });
+    await settled(page);
     // From the middle of the list, so the results also have to come to the top.
     await page.locator('.content').evaluate((node) => { node.scrollTop = 900; });
     await expect.poll(() => page.evaluate(() => document.querySelector('.history-head').getBoundingClientRect().top)).toBeLessThan(2);
