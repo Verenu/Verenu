@@ -169,7 +169,11 @@ pub(crate) fn restart_for_update() {
 /// The version an update should have brought, when this is still another one.
 #[tauri::command]
 pub(crate) fn get_failed_update() -> Option<String> {
-    lock(&NOT_INSTALLED).clone()
+    let failed = lock(&NOT_INSTALLED).clone();
+    if failed.is_some() {
+        forget();
+    }
+    failed
 }
 
 fn main_window_is_hidden(app: &AppHandle) -> bool {
@@ -254,7 +258,6 @@ pub(crate) fn open_normally() {
     let _ = write_marker(&marker);
 }
 
-#[cfg(any(windows, test))]
 fn without_window(bytes: &[u8]) -> Option<Marker> {
     let marker = serde_json::from_slice::<Marker>(bytes).ok()?;
     Some(Marker { window: WindowState::default(), ..marker })
@@ -265,13 +268,17 @@ pub(crate) fn forget() {
     let _ = std::fs::remove_file(marker_path());
 }
 
-/// Reads and removes the note the previous version left.
+/// Reads the note the previous version left. A failed update stays noted until
+/// the page has asked for it, as another launch may take over before that.
 pub(crate) fn take_marker() {
     let path = marker_path();
     let Ok(bytes) = std::fs::read(&path) else { return };
-    let _ = std::fs::remove_file(&path);
     let current = crate::api::updater::current_package_version();
     let (window, failed) = parse_marker(&bytes, &current, chrono::Utc::now().timestamp());
+    let kept = failed.as_ref().and_then(|_| without_window(&bytes)).is_some_and(|marker| write_marker(&marker).is_ok());
+    if !kept {
+        let _ = std::fs::remove_file(&path);
+    }
     if let Some(version) = &failed {
         log::warn!("update to {version} did not install; still running {current}");
     }

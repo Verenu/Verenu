@@ -34,8 +34,12 @@ impl Drop for Guard {
 }
 
 pub(crate) fn acquire() -> Guard {
-    let mutex_name = wide(MUTEX_NAME);
-    let event_name = wide(EVENT_NAME);
+    acquire_named(MUTEX_NAME, EVENT_NAME)
+}
+
+fn acquire_named(mutex_name: &str, event_name: &str) -> Guard {
+    let mutex_name = wide(mutex_name);
+    let event_name = wide(event_name);
 
     let event = unsafe {
         CreateEventW(None, false, false, PCWSTR(event_name.as_ptr()))
@@ -184,12 +188,14 @@ mod tests {
 
     #[test]
     fn a_waiting_launch_repeats_its_request_and_does_not_keep_it() {
-        let running = acquire();
-        let request = event(EVENT_NAME, false).unwrap();
+        // Not the real names, which would end a Verenu open on this computer.
+        let names = ["Mutex", "Takeover"].map(|name| format!("Local\\Verenu.Test.{name}.{}", std::process::id()));
+        let running = acquire_named(&names[0], &names[1]);
+        let request = event(&names[1], false).unwrap();
         let (started, has_started) = std::sync::mpsc::channel();
         let (finish, may_finish) = std::sync::mpsc::channel::<()>();
         let waiting = std::thread::spawn(move || {
-            let guard = acquire();
+            let guard = acquire_named(&names[0], &names[1]);
             started.send(()).unwrap();
             let _ = may_finish.recv();
             drop(guard);

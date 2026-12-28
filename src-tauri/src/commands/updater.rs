@@ -402,7 +402,8 @@ fn apply_downloaded_update(
         if let Some(status) = setup.try_wait().map_err(|e| format!("Could not follow the update: {e}"))? {
             break status;
         }
-        if started.elapsed() > INSTALL_LIMIT {
+        if started.elapsed() > INSTALL_LIMIT && !install.launches_are_allowed() {
+            crate::update_restart::open_normally();
             install.allow_launches();
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
