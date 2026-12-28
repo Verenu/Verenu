@@ -10,7 +10,7 @@ The format is under **More options**.
 | Anthropic compatible | Not supported | `/messages` |
 | xAI compatible | `/stt`, multipart audio | `/chat/completions` |
 
-Enter at least one model for each task. These IDs belong to your endpoint. Verenu does not discover or verify their capabilities. Choose them in **Settings > Models & providers > Advanced options**, where they appear under your provider's name, each with a **Backup** button. On a phone, use **More options > Change model**.
+Enter at least one speech or cleanup model. If only one of the two has a model, Verenu saves the provider for that task only. These IDs belong to your endpoint. Verenu does not discover or verify their capabilities. Choose them in **Settings > Models & providers > Advanced options**, where they appear under your provider's name, each with a **Backup** button. On a phone, use **More options > Change model**.
 
 Paste the API key while adding the provider, or edit the provider to add it later. A failed `/models` check can be inconclusive when the endpoint does not implement model listing. A definitive authentication rejection prevents saving the key, and a new provider is then not added. Keys remain in the operating system's credential store and are never returned to the UI. Leave the key empty for an address that needs none.
 
@@ -18,6 +18,6 @@ Paste the API key while adding the provider, or edit the provider to add it late
 
 For a provider from the list, the dialog names the host that receives your dictated audio and text. HTTPS is required for public endpoints. Plain HTTP is allowed for localhost and private network addresses. Requests never follow redirects and custom JSON responses are limited to 4 MB. Custom endpoint error bodies are discarded without logging their contents. When an OpenAI compatible endpoint rejects a transcription with HTTP 400 or 422, the log only says which of Verenu's own field names the error mentions.
 
-Renaming keeps the provider's identity and saved key. Changing the address, format, or key header requires entering the key again when one is already saved. Removing a provider clears its key, removes its selected models, and promotes the next fallback or the standard Groq model.
+Renaming keeps the provider's identity and saved key. If an edit removes a model that is in use, Verenu uses the first remaining model of that provider for the task. If there is none, it moves to the next fallback or the standard Groq model. Changing the address, format, or key header requires entering the key again when one is already saved. Removing a provider clears its key, removes its selected models, and promotes the next fallback or the standard Groq model.
 
 Provider definitions are included in settings backups without keys. They do not sync over LAN. This editor supports the three protocols above; arbitrary request templates and code-block import are separate future work.

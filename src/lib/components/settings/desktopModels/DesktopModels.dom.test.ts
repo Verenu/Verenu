@@ -222,6 +222,33 @@ describe('the desktop Models & providers page', () => {
     await screen.findByText('Groq is removed.');
   });
 
+  it('does not take the backup for a pick when an edit takes away the picked model', async () => {
+    const id = 'custom:12345678-1234-1234-8234-1234567890f1';
+    const own = {
+      id, name: 'My server', protocol: 'openai', base_url: 'http://127.0.0.1:1/v1', requires_key: false, supports_transcription: true, supports_cleanup: true,
+      auth_header: null, extra_headers: {}, body_overrides: null, transcription_models: ['own-speech'], cleanup_models: ['own-chat'],
+    };
+    Object.assign(app.settings, {
+      custom_providers: [own], transcription_default_model: `${id}/own-speech`, transcription_fallback_models: ['openai/gpt-transcribe', 'groq/whisper-large-v3'],
+      model_picker: { priority: 'balanced', picked: ['transcription'], saved: { transcription: [`${id}/own-speech`, 'openai/gpt-transcribe', 'groq/whisper-large-v3'], cleanup: [] }, on: { transcription: [], cleanup: [] }, off: { transcription: [], cleanup: [] } },
+    });
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command: string, args: { key: string; value: unknown }) => {
+      if (command !== 'save_setting' || args.key !== 'custom_providers') return answer(command, args);
+      Object.assign(app.settings, { custom_providers: args.value, transcription_default_model: 'openai/gpt-transcribe', transcription_fallback_models: ['groq/whisper-large-v3'] });
+      return null;
+    });
+    await open();
+    await fireEvent.click(row(/^My server/));
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Remove own-speech' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('My server saved.');
+    expect(app.settings.custom_providers).toMatchObject([{ supports_transcription: false, transcription_models: [] }]);
+    await waitFor(() => expect(last().model_picker.picked).not.toContain('transcription'));
+    expect(speech().some(model => String(model).startsWith(id))).toBe(false);
+  });
+
   const checked = () => invoke.mock.calls.filter(([command]) => command === 'validate_api_key').map(([, args]) => args.provider);
 
   it('sends a key nowhere until it is clear whose it is', async () => {

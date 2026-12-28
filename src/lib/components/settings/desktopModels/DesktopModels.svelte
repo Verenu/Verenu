@@ -341,7 +341,7 @@
   keyStatus={page.keys as Record<string, boolean>}
   connectBuiltin={() => () => {}}
   restoreFocus={() => rowOf(editing)}
-  onchange={() => page.load({ own: true })}
+  onchange={() => page.providerChanged()}
   onsaved={(id, notice) => page.providerAdded(id as ProviderId, notice, editing === null)}
 />
 
