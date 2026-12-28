@@ -26,6 +26,11 @@ pub struct AppState {
     pub pill_placement_stale: bool,
     pub recording_context: Option<ResolvedContextIdentity>,
     pub retry_capture: Option<RetryCapture>,
+    /// False once a newer recording began and until its audio is kept, so the pill
+    /// never retries an older dictation than the one it shows.
+    pub retry_is_newest: bool,
+    /// What the user was last told went wrong.
+    pub last_error: Option<String>,
     pub cancelled_capture: Option<CancelledCapture>,
     pub paste_failure: Option<PasteFailure>,
     pub adaptive_sensitivity_level: u8,
@@ -279,24 +284,47 @@ pub(super) fn reserve_provided_capture(state: &SharedState) -> Result<u64, Strin
 
 /// Returns a number that names the recording this start leads to.
 pub fn reserve_starting(state: &SharedState) -> Result<u64, String> {
-    reserve(state, None)
+    let reservation = reserve(state, None)?;
+    if let Ok(mut st) = lock_state(state) {
+        st.retry_is_newest = false;
+        st.last_error = None;
+    }
+    Ok(reservation)
 }
 
-/// Holds a start reservation and releases it on drop, unless another start replaced it.
-pub(super) struct RetryReservation<'a> {
-    state: &'a SharedState,
-    reservation: u64,
-}
-
-impl<'a> RetryReservation<'a> {
-    pub(super) fn new(state: &'a SharedState) -> Result<Self, String> {
-        Ok(Self { state, reservation: reserve(state, None)? })
+/// The recording to retry, or why there is none. The pill passes `newest_only`, because it
+/// stands for the latest dictation. The entry on Home stands for the last one that was kept.
+pub(super) fn retry_source(state: &SharedState, newest_only: bool) -> Result<RetryCapture, String> {
+    let mut st = lock_state(state).map_err(|e| e.to_string())?;
+    let nothing = || "There is no recording to retry. Dictate it again.".to_string();
+    if newest_only && !st.retry_is_newest {
+        return Err(st.last_error.clone().unwrap_or_else(nothing));
+    }
+    match &st.retry_capture {
+        Some(retry) if retry.captured_at.elapsed() <= RETRY_WINDOW => Ok(retry.clone()),
+        Some(_) => {
+            st.retry_capture = None;
+            Err("This recording is too old to retry. Dictate it again.".to_string())
+        }
+        None => Err(nothing()),
     }
 }
 
-impl Drop for RetryReservation<'_> {
+/// Holds a start reservation and releases it on drop, unless another start replaced it.
+pub(super) struct RetryReservation {
+    state: SharedState,
+    reservation: u64,
+}
+
+impl RetryReservation {
+    pub(super) fn new(state: &SharedState) -> Result<Self, String> {
+        Ok(Self { state: state.clone(), reservation: reserve(state, None)? })
+    }
+}
+
+impl Drop for RetryReservation {
     fn drop(&mut self) {
-        cancel_starting_reservation_with(self.state, Some(self.reservation), crate::media::sound::coordinated_unmute);
+        cancel_starting_reservation_with(&self.state, Some(self.reservation), crate::media::sound::coordinated_unmute);
     }
 }
 
@@ -403,6 +431,8 @@ pub fn take_active_pipeline_for_interrupt(state: &SharedState) -> Option<ActiveP
             );
             st.lifecycle = DictationLifecycle::Starting { prepend_audio };
             st.reservation += 1;
+            st.retry_is_newest = false;
+            st.last_error = None;
             Some(active)
         }
         other => {
@@ -982,6 +1012,8 @@ mod tests {
             pill_placement_stale: false,
             recording_context: None,
             retry_capture: None,
+            retry_is_newest: false,
+            last_error: None,
             cancelled_capture: None,
             paste_failure: None,
             adaptive_sensitivity_level: 0,
@@ -1053,6 +1085,48 @@ mod tests {
         drop(retry);
         assert!(!app.is_finished());
         assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { .. }));
+    }
+
+    fn keep_for_retry(state: &SharedState, captured_at: std::time::Instant) {
+        let mut st = lock_state(state).unwrap();
+        st.retry_capture = Some(RetryCapture {
+            speech_vocabulary: Default::default(),
+            audio: CapturedAudio::from_samples(vec![0.1; 16], 16_000, 1),
+            captured_at,
+            target: WindowTarget::default(),
+            process_name: String::new(),
+            context: ResolvedContextIdentity::everywhere(),
+            profile: String::new(),
+            caps_lock_on: false,
+            paste_in_chunks: false,
+        });
+        st.retry_is_newest = true;
+    }
+
+    #[test]
+    fn the_pill_repeats_why_a_recording_was_turned_away() {
+        let state = fresh_state();
+        keep_for_retry(&state, std::time::Instant::now());
+        assert!(retry_source(&state, true).is_ok());
+
+        // The next recording is silent, so its audio is never kept.
+        let start = reserve_starting(&state).unwrap();
+        lock_state(&state).unwrap().last_error = Some("Audio too quiet".into());
+        assert!(cancel_starting_reservation_with(&state, Some(start), || {}));
+        for _ in 0..2 {
+            let _retry = RetryReservation::new(&state).unwrap();
+            assert_eq!(retry_source(&state, true).err().unwrap(), "Audio too quiet");
+        }
+        assert!(retry_source(&state, false).is_ok(), "Home still offers the older one");
+    }
+
+    #[test]
+    fn a_retry_without_a_recording_says_so() {
+        let state = fresh_state();
+        assert!(retry_source(&state, true).err().unwrap().contains("no recording"));
+        assert!(retry_source(&state, false).err().unwrap().contains("no recording"));
+        keep_for_retry(&state, std::time::Instant::now() - RETRY_WINDOW - std::time::Duration::from_secs(1));
+        assert!(retry_source(&state, true).err().unwrap().contains("too old"));
     }
 
     #[test]
@@ -1584,8 +1658,10 @@ mod tests {
             active.context = context.clone();
             st.lifecycle = DictationLifecycle::Processing(active);
         }
+        keep_for_retry(&state, std::time::Instant::now());
         let taken = take_active_pipeline_for_interrupt(&state);
         assert!(taken.is_some());
+        assert!(retry_source(&state, true).is_err(), "the new recording is the newest now");
         assert_eq!(lock_state(&state).unwrap().recording_context, Some(context));
         let st = lock_state(&state).unwrap();
         match &st.lifecycle {

@@ -10,7 +10,9 @@
   import { classifyIpcError } from '../../errors';
   import { directionFromOrder, MOTION_MS, MOTION_PX, motionMs, motionPx, pageSwap, popoverPop } from '../../motion';
   import { portal } from '../../portal';
+  import Dialog from '../../components/Dialog.svelte';
   import Icon from '../../components/Icon.svelte';
+  import { phone } from '../../phone/phone.svelte';
   import Tabs from '../../components/Tabs.svelte';
   import DictionaryModal from '../dictionary/DictionaryModal.svelte';
   import SnippetModal from '../snippets/SnippetModal.svelte';
@@ -161,7 +163,7 @@
   async function showMove(on: boolean) {
     menuMove = on;
     await tick();
-    document.querySelector<HTMLElement>('.row-menu-fixed [role="menuitem"]')?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>('.row-menu-fixed [role="menuitem"], .row-actions .ph-option')?.focus({ preventScroll: true });
   }
 
   function onmenukeydown(event: KeyboardEvent) {
@@ -174,7 +176,8 @@
   }
 
   $effect(() => {
-    if (!menu) return;
+    // On a phone the actions are a sheet, which closes itself and does not depend on where the row is.
+    if (!menu || phone.on) return;
     const onpointerdown = (event: Event) => {
       if (event.target instanceof Element && event.target.closest('.item-kebab, .row-menu-fixed')) return;
       closeMenu();
@@ -237,7 +240,7 @@
   let editEntry = $state<DictionaryEntry | null>(null);
   let editSnippet = $state<Snippet | null>(null);
 
-  function openAdd() {
+  export function openAdd() {
     editEntry = null;
     editSnippet = null;
     modal = tab;
@@ -273,10 +276,10 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && menu) { event.preventDefault(); closeMenu(true); } }} onresize={() => closeMenu()} />
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && menu && !phone.on) { event.preventDefault(); closeMenu(true); } }} onresize={() => { if (!phone.on) closeMenu(); }} />
 
 {#snippet kebab(kind: Kind, id: number, label: string)}
-  <button type="button" class="icon-btn item-kebab" aria-label={`More actions for ${label}`} aria-haspopup="menu" aria-expanded={menu?.kind === kind && menu.id === id} onclick={(event) => toggleMenu(kind, id, event.currentTarget)}><Icon name="moreVertical" size={15} /></button>
+  <button type="button" class="icon-btn item-kebab" aria-label={`More actions for ${label}`} aria-haspopup={phone.on ? 'dialog' : 'menu'} aria-expanded={menu?.kind === kind && menu.id === id} onclick={(event) => toggleMenu(kind, id, event.currentTarget)}><Icon name="moreVertical" size={15} /></button>
 {/snippet}
 
 {#snippet termRow(entry: DictionaryEntry, fromEverywhere: boolean)}
@@ -362,7 +365,21 @@
   {/key}
 </section>
 
-{#if menu && (menuEntry || menuSnippet)}
+{#if phone.on && menu && (menuEntry || menuSnippet)}
+  <Dialog title={menuMove ? 'Move to' : menuEntry?.term ?? menuSnippet?.trigger ?? ''} onclose={() => { if (menuMove) void showMove(false); else closeMenu(true); }}>
+    <div class="ph-options row-actions">
+      {#if menuMove}
+        {#each moveTargets as target (target.id)}<button type="button" class="ph-option" onclick={() => void moveItem(target.id)}><span>{target.name}</span></button>{/each}
+      {:else}
+        <button type="button" class="ph-option" onclick={() => { if (menuEntry) openEntry(menuEntry); else if (menuSnippet) openSnippet(menuSnippet); }}><Icon name="pencil" size={22} /><span>Edit</span></button>
+        {#if moveTargets.length > 0}<button type="button" class="ph-option" onclick={() => { menuArmed = false; void showMove(true); }}><Icon name="layers" size={22} /><span>Move to another group</span><Icon name="chevronRight" size={18} /></button>{/if}
+        <button type="button" class="ph-option danger" class:armed={menuArmed} disabled={loading} onclick={() => void deleteItem()}>
+          <Icon name="trash" size={22} /><span>{menuArmed ? 'Tap again to delete it' : menuEntry?.inherited_from_everywhere ? 'Clear local override' : 'Delete'}</span>
+        </button>
+      {/if}
+    </div>
+  </Dialog>
+{:else if menu && (menuEntry || menuSnippet)}
   <div class="ui-dropdown-menu ui-dropdown-menu--padded row-menu-fixed" use:portal use:placeMenu={menu.above} role="menu" tabindex="-1" aria-label="Actions" style:right="{menu.right}px" onkeydown={onmenukeydown} transition:popoverPop>
     {#if menuMove}
       <button class="ui-dropdown-option" type="button" role="menuitem" onclick={() => void showMove(false)}><Icon name="chevronLeft" size={13} />Back</button>

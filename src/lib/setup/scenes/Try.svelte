@@ -73,6 +73,7 @@
       <button class="btn-quiet main" onclick={() => { flow.firstWords = ''; recorder.reset(); }}>Try again</button>
     </div>
     {#if upgrading && flow.plan}<p class="note">A more accurate speech model ({sizeLabel(flow.plan.main.sizeMb)}) is downloading. It takes over by itself.</p>{/if}
+    {#if flow.engine === 'device'}<p class="note">Cloud models are more accurate. <button class="ui-link" onclick={onkey}>Use a free API key</button></p>{/if}
   </div>
 {:else if view === 'listening' || view === 'practicing'}
   <h1 tabindex="-1">{view === 'practicing' ? 'Just like that.' : 'Listening.'}</h1>

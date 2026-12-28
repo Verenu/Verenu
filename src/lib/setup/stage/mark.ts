@@ -59,11 +59,9 @@ export class LivingMark {
   private waits = new Array(5).fill(0) as number[];
   private knocks: { bar: number; at: number; power: number }[] = [];
   private root?: HTMLElement;
-  private line?: HTMLElement;
 
-  attach(root: HTMLElement, line: HTMLElement) {
+  attach(root: HTMLElement) {
     this.root = root;
-    this.line = line;
     root.classList.toggle('live', ['listen', 'think', 'caret'].includes(this.pose.kind));
     this.wake();
     return () => { cancelAnimationFrame(this.raf); this.raf = 0; this.root = undefined; };
@@ -174,8 +172,7 @@ export class LivingMark {
     if (moving) this.raf = requestAnimationFrame(this.frame);
   };
   private draw() {
-    if (!this.root || !this.line) return;
-    this.line.style.transform = `translate3d(0,${this.floor.x}px,0)`;
+    if (!this.root) return;
     this.bars.forEach((b, i) => {
       const el = this.root!.children[i] as HTMLElement;
       const w = Math.max(1, b.w.x);

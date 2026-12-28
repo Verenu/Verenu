@@ -67,11 +67,14 @@
   import { localModelDownloads } from './localModelDownloads';
   import { choiceValues, isCloudModel, MODEL_KEYS, modelSnapshot, presetChoice, type ModelChoice, type ModelSelectionMode } from './modelChoice';
   import { isDownloading, isInstalled, presetDownload } from './presetDownload.svelte';
+  import { phone } from '../../phone/phone.svelte';
+  import { voiceSentence } from '../../phone/voice';
   import { openSetupSettings } from '../../settingsNavigation';
   import { settingsSearchNavigation } from '../../settingsSearch.svelte';
   import {
     buildPresets,
     getHardware,
+    distinctPresets,
     matchActivePreset,
     type ActiveConfig,
     type Hardware,
@@ -96,7 +99,7 @@
     recommendedModels,
     migrateCleanupModelId,
     migrateDeprecatedCleanupModel,
-    migrateDeprecatedGoogleModel,
+    migrateSpeechPicks,
     splitModelId,
     type TaskType,
     type UiProviderId,
@@ -533,33 +536,23 @@
     cleanupModelsByProvider = migratedCleanupModels;
     const cleanupModelMapChanged = JSON.stringify(cleanupModelsByProvider) !== JSON.stringify(rawCleanupModelsByProvider);
 
-    const rawLegacyTranscription = String(all.transcription_model ?? '');
     const rawLegacyCleanup = String(all.cleanup_model ?? '');
-    const legacyTranscription = rawLegacyTranscription
-      ? (rawLegacyTranscription.includes('/') ? rawLegacyTranscription : `groq/${rawLegacyTranscription}`)
-      : 'groq/whisper-large-v3-turbo';
     const legacyCleanup = rawLegacyCleanup
       ? (rawLegacyCleanup.includes('/') ? rawLegacyCleanup : `groq/${rawLegacyCleanup}`)
       : 'groq/qwen/qwen3.8-27b';
 
-    transcriptionDefaultModel = migrateDeprecatedGoogleModel(all.transcription_default_model ?? legacyTranscription);
+    const rawLegacySpeech = String(all.transcription_model ?? '');
+    const legacySpeech = rawLegacySpeech
+      ? (rawLegacySpeech.includes('/') ? rawLegacySpeech : `${all.transcription_provider || 'groq'}/${rawLegacySpeech}`)
+      : 'groq/whisper-large-v3-turbo';
+    const savedSpeech = all.transcription_default_model ?? legacySpeech;
+    const savedSpeechFallbacks = (all.transcription_fallback_models ?? transcriptionFallbackModels).filter((id) => !!splitModelId(id));
+    const speech = migrateSpeechPicks(savedSpeech, savedSpeechFallbacks, all.dual_transcription_enabled === true);
+    transcriptionDefaultModel = speech.main;
+    transcriptionFallbackModels = speech.fallbacks;
+    dualTranscriptionEnabled = speech.dual;
+    const speechPicksChanged = speech.main !== all.transcription_default_model || JSON.stringify(speech.fallbacks) !== JSON.stringify(savedSpeechFallbacks);
     cleanupDefaultModel = migrateCleanupModelId(all.cleanup_default_model ?? legacyCleanup);
-    const parsedTranscriptionDefault = splitModelId(transcriptionDefaultModel);
-    if (parsedTranscriptionDefault?.provider === 'google') {
-      transcriptionDefaultModel = modelId('google', migrateDeprecatedGoogleModel(parsedTranscriptionDefault.model));
-    }
-
-    if (Array.isArray(all.transcription_fallback_models)) {
-      transcriptionFallbackModels = all.transcription_fallback_models
-        .filter((id) => !!splitModelId(id))
-        .map((id) => {
-          const parsed = splitModelId(id);
-          return parsed?.provider === 'google'
-            ? modelId('google', migrateDeprecatedGoogleModel(parsed.model))
-            : id;
-        });
-    }
-    dualTranscriptionEnabled = all.dual_transcription_enabled === true;
     if (Array.isArray(all.cleanup_fallback_models)) {
       cleanupFallbackModels = [...new Set(all.cleanup_fallback_models
         .filter((id) => !!splitModelId(id))
@@ -602,7 +595,8 @@
       || transcriptionFallbackModels.length !== preTranscriptionFallbackCount
       || cleanupFallbackModels.length !== preCleanupFallbackCount
       || JSON.stringify(cleanupFallbackModels) !== JSON.stringify(preCleanupFallbackModels)
-      || cleanupModelMapChanged;
+      || cleanupModelMapChanged
+      || speechPicksChanged;
 
     if (changed && !readOnly) {
       await persistAll();
@@ -856,7 +850,7 @@
 
   const LEVELS = ['fastest', 'balanced', 'accurate'] as const;
   type Level = (typeof LEVELS)[number];
-  const levelOptions: { value: Level | 'custom'; label: string }[] = [
+  const levelOptions: { value: Level; label: string }[] = [
     { value: 'fastest', label: 'Fastest' }, { value: 'balanced', label: 'Balanced' }, { value: 'accurate', label: 'Quality' },
   ];
   const LEVEL_NOTE: Record<Level, string> = {
@@ -864,6 +858,9 @@
     balanced: 'Stronger speech recognition with quick cleanup.',
     accurate: 'Compares two speech models to catch mistakes. Slower, and uses about twice as much of your plan.',
   };
+
+  /** Quality with a single speech model has nothing to compare. */
+  const ONE_MODEL_QUALITY_NOTE = 'The strongest models for speech and cleanup.';
 
   function cloudPresets(prefer?: ProviderId): Preset[] {
     return buildPresets(apiKeyStatus, hardware, localModelsSupported, { ...presetOptions, preferProvider: prefer })
@@ -903,9 +900,15 @@
   /** Automatic modes put the cloud before this device, so turning one on must not send speech away that stays here now. */
   const offerFastest = $derived(automatic || (modelSelectionMode === 'manual' && canPickFastest && (isCloudModel(firstSpeech) || !speechChain.some(isCloudModel))));
 
+  /** Only levels that differ, so a choice never shows up as another one with the same models. */
+  function levelsFor(provider: ProviderId) {
+    const offered = distinctPresets(cloudPresets(provider)).map(preset => preset.id);
+    return levelOptions.filter(option => offered.includes(`cloud-${option.value}`));
+  }
+
   function levelOf(provider: ProviderId): Level | null {
     const match = matchActivePreset(cloudPresets(provider), activeConfig) ?? matchActivePreset(cloudPresets(), activeConfig);
-    return LEVELS.find(level => match === `cloud-${level}`) ?? null;
+    return levelsFor(provider).find(option => match === `cloud-${option.value}`)?.value ?? null;
   }
 
   let undo = $state<{ label: string; selection: ModelChoice } | null>(null);
@@ -1089,7 +1092,10 @@
 <div class="models-body" class:hydrating={!hydrated || !dictationHealth.checked} inert={modelConflict || !hydrated}>
 <div class="status" data-testid="dictation-status">
   <DictationProblems onchoose={showChoices} onconnected={() => (notice = 'Key saved. Try a dictation.')} />
-  {#if !blocked && (split || undo)}
+  {#if phone.on}
+    {#if !blocked}<p class="ph-say">{voiceSentence(dictationHealth.input, null, automatic ? 'fastest' : 'manual')}</p>{/if}
+    {#if undo && !blocked}<button type="button" class="btn-ghost phone-undo" onclick={undoSelection}><Icon name="undo" size={18} />Undo the change</button>{/if}
+  {:else if !blocked && (split || undo)}
     <div class="route">
       <span class="ui-dot ui-dot--ok" aria-hidden="true"></span>
       <div>
@@ -1189,11 +1195,12 @@
           onconnect={() => connectService(service, takesOver)}
         />
       {:else}
-        {#if use.transcription === 'main' && cloudPresets(service.id).length > 1}
+        {#if use.transcription === 'main' && levelsFor(service.id).length > 1}
+          {@const levels = levelsFor(service.id)}
           {@const current = levelOf(service.id)}
           <div class="level" data-setting-target="models-active">
-            <Segmented value={current ?? 'custom'} options={current ? levelOptions : [...levelOptions, { value: 'custom', label: 'Custom' }]} label="Speed or quality" onchange={(next) => { if (next !== 'custom') chooseLevel(service, next); }} />
-            {#if current}<p class="body-text level-note">{LEVEL_NOTE[current]}</p>{/if}
+            <Segmented value={current ?? 'custom'} options={current ? levels : [...levels, { value: 'custom', label: 'Custom' }]} label="Speed or quality" onchange={(next) => { if (next !== 'custom') chooseLevel(service, next); }} />
+            {#if current}<p class="body-text level-note">{current === 'accurate' && !(dualTranscriptionEnabled && speechChain.length > 1) ? ONE_MODEL_QUALITY_NOTE : LEVEL_NOTE[current]}</p>{/if}
           </div>
         {/if}
         <div class="body-actions">
@@ -1362,6 +1369,7 @@
 
   .route { display: flex; gap: var(--s-3); padding: 14px var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); }
   .route .ui-dot { margin-top: 7px; }
+  .phone-undo { margin-bottom: 8px; }
   .route-undo { align-self: center; margin-left: auto; }
   .route-title { margin: 0; color: var(--ink-strong); font-size: var(--fs-lead); font-weight: 600; line-height: 1.4; text-wrap: balance; }
   .route-detail { margin: 1px 0 0; color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.5; }

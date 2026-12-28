@@ -5,6 +5,7 @@
 
   /**
    * The edge of the person's own keyboard, so they find the shortcut by place and not by name.
+   * The other keys are only there for that, so they stay faint.
    * A mouse cannot hold two keys, so holding the drawing holds the whole shortcut.
    */
   let { held, down = false, disabled = false, nudge = 0, onpress, onrelease }: {
@@ -22,7 +23,7 @@
   const SPACE: Key = { label: 'space', code: 'Space', grow: 4.2 };
   const row: Key[] = isMac
     ? [{ label: 'fn', code: 'Fn' }, { label: 'control', glyph: '⌃', code: 'Control' }, { label: 'option', glyph: '⌥', code: 'Alt' }, { label: 'command', glyph: '⌘', code: 'Meta' }, SPACE]
-    : [{ label: 'Ctrl', code: 'Control' }, { label: isLinux ? 'Super' : 'Windows', logo: isWindows, code: 'Meta' }, { label: 'Alt', code: 'Alt' }, { ...SPACE, label: '' }];
+    : [{ label: 'Ctrl', code: 'Control' }, { label: isLinux ? 'Super' : 'Windows', logo: isWindows, code: 'Meta' }, { label: 'Alt', code: 'Alt' }, { ...SPACE, label: 'Space' }];
   const plain = (code: string) => code.replace(/^(Control|Meta|Alt)(Left|Right)$/, '$1');
 
   /** The desktop has not turned the shortcut on, so there is no key to show and this is a plain button. */
@@ -88,12 +89,12 @@
   .side, .cap { position: absolute; inset: 0; border-radius: var(--r-md); }
   .cap {
     display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 12px; box-sizing: border-box;
-    border: 1px solid var(--line); color: var(--ink-mute); font-size: 13.5px; font-weight: 500; white-space: nowrap;
+    border: 1px dashed var(--line); color: var(--ink-faint); font-size: 13px; font-weight: 500; white-space: nowrap;
     transition: transform 260ms var(--ui-ease-spring), background-color 200ms ease, border-color 200ms ease, color 200ms ease;
   }
   /* The cap travels over a wall that stays put, so pressing it looks like a real key. */
   .mine .side { background: var(--ink); transform: translateY(var(--travel)); }
-  .mine .cap { background: var(--card); border-color: var(--ink); color: var(--ink); font-size: 15.5px; }
+  .mine .cap { background: var(--card); border: 1px solid var(--ink); color: var(--ink); font-size: 15.5px; }
   .mine.down .cap { transform: translateY(var(--travel)); background: var(--voice); border-color: var(--voice); color: var(--on-accent); transition: transform 60ms ease-out, background-color 60ms ease-out, border-color 60ms ease-out; }
   .glyph { font-size: 18px; }
   .show .mine:not(.down) .cap { animation: hold 1.9s var(--ui-ease-out) 200ms; }

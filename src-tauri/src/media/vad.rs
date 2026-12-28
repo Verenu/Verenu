@@ -14,6 +14,11 @@ const MIN_SPEECH_MS_BASE: u64 = 300;
 const MIN_SPEECH_RATIO_BASE: f32 = 0.12;
 const MIN_LONGEST_RUN_MS_BASE: u64 = 250;
 
+/// Proof for writing text that a speech model did not find by itself. Key clicks pass
+/// the normal check, but only speech keeps scoring this high.
+const CLEAR_SPEECH_PROBABILITY: f32 = 0.9;
+const MIN_CLEAR_SPEECH_MS: u64 = 300;
+
 fn speech_evidence_passes(
     speech_ms: u64,
     total_ms: u64,
@@ -259,6 +264,35 @@ pub fn analyze_speech_with_sensitivity(
     })
 }
 
+/// Stricter than the check that starts transcription, and never relaxed for mic gain
+/// or repeated attempts.
+pub fn has_clear_speech(samples_16k: &[f32]) -> anyhow::Result<bool> {
+    let mut vad =
+        transcribe_rs::vad::SileroVad::new(&staged_model_path()?, CLEAR_SPEECH_PROBABILITY)
+            .map_err(|e| anyhow::anyhow!("failed to load Silero VAD model: {e}"))?;
+    scan_for_clear_speech(samples_16k, |frame| {
+        vad.speech_probability(frame)
+            .map_err(|e| anyhow::anyhow!("Silero VAD inference failed: {e}"))
+    })
+}
+
+#[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
+fn scan_for_clear_speech(
+    samples_16k: &[f32],
+    mut speech_probability: impl FnMut(&[f32]) -> anyhow::Result<f32>,
+) -> anyhow::Result<bool> {
+    let mut clear_ms = 0;
+    for frame in samples_16k.chunks_exact(FRAME_SAMPLES) {
+        if speech_probability(frame)? >= CLEAR_SPEECH_PROBABILITY {
+            clear_ms += FRAME_MS;
+            if clear_ms >= MIN_CLEAR_SPEECH_MS {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn speech_probability_threshold(sensitivity_level: u8) -> f32 {
     let adaptive_scale = crate::pipeline::adaptive_sensitivity_scale(sensitivity_level);
     (SPEECH_PROBABILITY_THRESHOLD * adaptive_scale).max(0.16)
@@ -373,6 +407,59 @@ mod tests {
         let result = analyze_speech_with_sensitivity(&silence, store::DEFAULT_MIC_GAIN, 0)
             .expect("model should load and run on staged path");
         assert!(!result.contains_speech);
+    }
+
+    #[test]
+    fn clicks_that_pass_the_normal_check_are_not_clear_speech() {
+        // 5 ms noise bursts, nine a second, like fast typing.
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let clicks: Vec<f32> = (0..5 * 16_000)
+            .map(|i| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let noise = (state >> 40) as f32 / (1u64 << 23) as f32 - 1.0;
+                if i % 1_760 < 80 {
+                    noise * 0.175
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let normal = analyze_speech_with_sensitivity(&clicks, store::DEFAULT_MIC_GAIN, 0)
+            .expect("normal check");
+        assert!(
+            normal.contains_speech,
+            "clicks must exercise the stricter check"
+        );
+        assert!(!has_clear_speech(&clicks).expect("clear speech check"));
+        assert!(!has_clear_speech(&vec![0.0; 16_000]).expect("clear speech check"));
+    }
+
+    #[test]
+    fn recorded_speech_is_clear_speech() {
+        let wav = include_bytes!("../../../resources/model-speed-sample.wav");
+        let speech: Vec<f32> = hound::WavReader::new(wav.as_slice())
+            .expect("sample")
+            .samples::<i16>()
+            .map(|sample| f32::from(sample.expect("sample")) / 32_768.0)
+            .collect();
+        assert!(has_clear_speech(&speech).expect("clear speech check"));
+    }
+
+    #[test]
+    fn clear_speech_needs_enough_high_scoring_frames() {
+        let scan = |clear_frames: usize, score: f32| {
+            let mut frame = 0;
+            scan_for_clear_speech(&vec![0.0; FRAME_SAMPLES * 100], |_| {
+                frame += 1;
+                Ok(if frame <= clear_frames { score } else { 0.5 })
+            })
+            .expect("scan")
+        };
+        assert!(scan(10, 0.9));
+        assert!(!scan(9, 1.0));
+        assert!(!scan(100, 0.89));
     }
 
     const GAINS: [f32; 4] = [1.0, store::DEFAULT_MIC_GAIN, 5.0, store::MAX_MIC_GAIN];

@@ -140,6 +140,17 @@ class VerenuPermissionPlugin(private val activity: Activity) : Plugin(activity) 
   }
 
   @Command
+  fun pillHidden(invoke: Invoke) {
+    invoke.resolve(JSObject().put("remainingMs", VerenuAccessibilityService.hiddenForMs()))
+  }
+
+  @Command
+  fun showPill(invoke: Invoke) {
+    VerenuAccessibilityService.showHiddenPill()
+    invoke.resolve(JSObject().put("remainingMs", 0L))
+  }
+
+  @Command
   fun request(invoke: Invoke) {
     val args = invoke.parseArgs(PermissionRequestArgs::class.java)
     when (args.permission) {

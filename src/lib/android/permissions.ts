@@ -29,7 +29,7 @@ export const FALLBACK_RATIONALE: Record<AndroidPermissionId, string> = {
 	microphone:
 		'Verenu needs microphone access to record your dictation. Audio is transcribed and then discarded.',
 	accessibility_service:
-		'Verenu uses an Accessibility Service to show the dictation pill above the keyboard and insert text into the focused field. It never runs when the keyboard is closed.',
+		'Verenu uses an Accessibility Service to show the dictation pill and insert text into the focused field. It never runs when the keyboard is closed.',
 	battery_exemption:
 		'Some manufacturers kill background audio aggressively. Exempting Verenu keeps recordings from being cut off mid-sentence.',
 	notifications:

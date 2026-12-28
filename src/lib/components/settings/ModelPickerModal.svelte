@@ -10,9 +10,10 @@
   import { portal } from '../../portal';
   import { isTrustworthy, CLOUD_PROVIDERS, modelCatalogStore, refreshCatalog, trackedIds } from '../../modelCatalogStore.svelte';
   import { expandFromOrigin, modalBackdrop, MOTION_MS, motionMs } from '../../motion';
+  import { phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
   import type { ProviderId } from '../../settings';
-  import { modelId, providerDisplayLabel, splitModelId, taskLabel, type TaskType } from './models';
+  import { migrateSpeechModelId, modelId, providerDisplayLabel, splitModelId, taskLabel, type TaskType } from './models';
   import {
     curatedRows,
     localModelOffered,
@@ -82,10 +83,10 @@
       : 'all',
   );
 
-  const cardMotion = (node: Element, params: { origin?: { x: number; y: number }; duration?: number }) =>
-    isAndroid
+  const cardMotion = (node: Element, params: { origin?: { x: number; y: number }; duration?: number }, options?: { direction: 'in' | 'out' | 'both' }) =>
+    isAndroid && !phone.on
       ? fly(node, { y: 36, duration: motionMs(params.duration ?? MOTION_MS.base), easing: cubicOut })
-      : expandFromOrigin(node, params);
+      : expandFromOrigin(node, params, options);
   let showUnverified = $state(false);
   let railEl = $state<HTMLElement | null>(null);
   let ink = $state({ x: 0, w: 0, ready: false });
@@ -112,7 +113,8 @@
       // Android: do not raise the keyboard on open; it resizes the whole page
       // while the dialog is still animating in.
       // The portal moves the card after it was focused, so focus it again.
-      if (modalEl?.isConnected) (isAndroid ? modalEl : modalEl.querySelector<HTMLElement>('.picker-search'))?.focus({ preventScroll: true });
+      // Someone who already moved to another field keeps it.
+      if (modalEl?.isConnected && !modalEl.contains(document.activeElement)) (isAndroid ? modalEl : modalEl.querySelector<HTMLElement>('.picker-search'))?.focus({ preventScroll: true });
     });
     return () => window.removeEventListener('resize', updatePanelLeft);
   });
@@ -267,7 +269,8 @@
     }
 
     customError = '';
-    const selected = modelId(customProvider, value);
+    const typed = modelId(customProvider, value);
+    const selected = context.task === 'transcription' ? migrateSpeechModelId(typed) : typed;
     if (mode === 'fallback') {
       onAddFallback(selected);
     } else {
@@ -391,6 +394,7 @@
     in:cardMotion={{ origin: origin ?? undefined, duration: MOTION_MS.base }}
     out:cardMotion={{ origin: origin ?? undefined, duration: MOTION_MS.fast }}
   >
+    {#if phone.on}<div class="ui-modal-head"><h2 class="ui-modal-title">{mode === 'fallback' ? `Add a ${taskLabel(task).toLowerCase()} fallback` : `Choose a ${taskLabel(task).toLowerCase()} model`}</h2></div>{/if}
     <div class="picker-search-row">
       <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
         <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />

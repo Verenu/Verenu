@@ -3,6 +3,7 @@
   import { fade, slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { MOTION_MS, motionMs } from '../../motion';
+  import { phone } from '../../phone/phone.svelte';
   import { presetLogoHtml } from '../../customProviderLogos';
   import { ACCOUNT_PLACEHOLDER, CUSTOM_PROVIDER_PRESETS, POPULAR_PRESET_IDS, displayHost, presetForUrl, type CustomProviderPreset } from '../../customProviderPresets';
   import { customProviderStore, refreshCustomProviders, type CustomProvider } from '../../customProviders.svelte';
@@ -292,6 +293,8 @@
   }
 
   function takeFocus(node: HTMLInputElement) {
+    // The keyboard would hide half the sheet before anyone has read it.
+    if (phone.on) return;
     // A frame later, so someone may already be typing in another field.
     requestAnimationFrame(() => { if (!node.form?.contains(document.activeElement)) node.focus({ preventScroll: true }); });
   }
@@ -473,7 +476,7 @@
       {@const item = builtin}
       <div class="step" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>
         <p class="body-text">{PROVIDER_FACTS[item.id].costDetail} {PROVIDER_FACTS[item.id].privacy}</p>
-        <ServiceConnect provider={item} autofocus formId={FORM} bind:busy bind:ready onconnect={() => { const saved = connectBuiltin(item.id); return (notice) => { close(); saved(notice); }; }} />
+        <ServiceConnect provider={item} autofocus={!phone.on} formId={FORM} bind:busy bind:ready onconnect={() => { const saved = connectBuiltin(item.id); return (notice) => { close(); saved(notice); }; }} />
       </div>
     {:else if draft}
       {#key draft.id}

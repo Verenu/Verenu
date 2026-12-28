@@ -1,7 +1,7 @@
 import { readinessModel } from '../../dictationReadiness';
 import type { ProviderId, ProviderModelMap, SettingsSnapshot } from '../../settings';
 import type { ActiveConfig, Preset, PresetTarget } from './modelPresets';
-import { mergeProviderModelMap, splitModelId } from './models';
+import { mergeProviderModelMap, migrateSpeechPicks, splitModelId } from './models';
 
 export type ModelSelectionMode = 'manual' | 'fastest' | 'balanced' | 'quality';
 /** Everything that decides which models a dictation uses. */
@@ -95,11 +95,15 @@ function withModels(map: ProviderModelMap, ids: string[]): ProviderModelMap {
 export function presetValues(preset: Preset, all: SettingsSnapshot, cleanupWas: boolean) {
   const list = (value: unknown) => Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
   const mode = all.model_selection_mode;
+  const speech = migrateSpeechPicks(
+    readinessModel('transcription', all.transcription_default_model ?? null, all.transcription_model ?? null, all.transcription_provider ?? null),
+    list(all.transcription_fallback_models), all.dual_transcription_enabled === true,
+  );
   const next = presetChoice(preset, {
     mode: mode === 'fastest' || mode === 'balanced' || mode === 'quality' ? mode : 'manual',
-    transcriptionDefaultModel: readinessModel('transcription', all.transcription_default_model ?? null, all.transcription_model ?? null, all.transcription_provider ?? null),
-    transcriptionFallbacks: list(all.transcription_fallback_models),
-    dualTranscription: all.dual_transcription_enabled === true,
+    transcriptionDefaultModel: speech.main,
+    transcriptionFallbacks: speech.fallbacks,
+    dualTranscription: speech.dual,
     cleanupDefaultModel: readinessModel('cleanup', all.cleanup_default_model ?? null, all.cleanup_model ?? null, all.cleanup_provider ?? null),
     cleanupFallbacks: list(all.cleanup_fallback_models),
     cleanupEnabled: all.cleanup_enabled !== false,

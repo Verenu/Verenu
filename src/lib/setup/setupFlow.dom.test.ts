@@ -465,6 +465,34 @@ describe('test dictation', () => {
     expect(recorder.phase).toBe('idle');
   });
 
+  it.each([['verenu:setup-try-ended', null], ['pill-snapshot', { state: 'idle' }]])('stops waiting when a try ends without text or an error (%s)', async (event, payload) => {
+    const { flow, recorder } = await ready();
+    await recorder.start();
+    await sentence();
+    await recorder.stop();
+    expect(recorder.phase).toBe('working');
+    say(event, payload);
+    expect(recorder.phase).toBe('failed');
+    expect(recorder.error?.kind).toBe('nothing-transcribed');
+    await recorder.start();
+    await sentence();
+    await recorder.stop();
+    say('verenu:transcribed', 'Second time lucky.');
+    say(event, payload);
+    expect(recorder.phase).toBe('done');
+    expect(flow.firstWords).toBe('Second time lucky.');
+  });
+
+  it('keeps the reason when an error comes before the end of a try', async () => {
+    const { recorder } = await ready();
+    await recorder.start();
+    await sentence();
+    await recorder.stop();
+    say('verenu:error', 'No speech detected');
+    say('verenu:setup-try-ended', null);
+    expect(recorder.error?.kind).toBe('no-speech');
+  });
+
   it('explains a failure and can start over', async () => {
     const { recorder } = await ready();
     await recorder.start();

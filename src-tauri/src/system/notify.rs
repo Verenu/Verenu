@@ -75,13 +75,17 @@ fn linux_notification(title: &str, body: &str) -> notify_rust::Notification {
 
 #[cfg(target_os = "linux")]
 fn show_linux(notification: notify_rust::Notification) -> Result<(), String> {
-    // notify-rust's blocking D-Bus API starts its own Tokio runtime. Calling it
-    // on a Tauri or model-download runtime worker panics. A separate thread
-    // also lets us return the daemon's acknowledgement instead of the plugin's
+    // notify-rust's blocking API shares one runtime between calls and leaves the
+    // connection open on it. This runtime closes it when it ends. It needs its
+    // own thread, because callers may already be on a Tokio worker. Waiting also
+    // lets us return the daemon's acknowledgement instead of the plugin's
     // fire-and-forget success, so failed update/service sends can retry.
     std::thread::spawn(move || {
-        notification
-            .show()
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|err| err.to_string())?
+            .block_on(notification.show_async())
             .map(|_| ())
             .map_err(|err| err.to_string())
     })
@@ -116,7 +120,7 @@ mod linux_tests {
             summary: String,
             body: String,
             _actions: Vec<String>,
-            hints: HashMap<String, zbus::zvariant::OwnedValue>,
+            hints: HashMap<String, zbus::OwnedVariant>,
             _expire_timeout: i32,
         ) -> zbus::fdo::Result<u32> {
             if self.reject.load(Ordering::SeqCst) {
@@ -142,10 +146,8 @@ mod linux_tests {
     async fn linux_notification_delivery_from_tokio() {
         let reject = Arc::new(AtomicBool::new(false));
         let received = Arc::new(Mutex::new(Vec::new()));
-        let _server = zbus::connection::Builder::session()
-            .unwrap()
+        let server = zbus::connection::Builder::session()
             .name("org.freedesktop.Notifications")
-            .unwrap()
             .serve_at(
                 "/org/freedesktop/Notifications",
                 NotificationServer {
@@ -153,16 +155,24 @@ mod linux_tests {
                     received: received.clone(),
                 },
             )
-            .unwrap()
             .build()
             .await
             .unwrap();
 
+        let bus = zbus::fdo::DBusProxy::new(&server).await.unwrap();
+        let connections = bus.list_names().await.unwrap().len();
         show_linux(linux_notification(
             "Model ready",
             "Synthetic model is ready.",
         ))
         .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while bus.list_names().await.unwrap().len() > connections {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a sent notification must close its connection");
         assert_eq!(
             *received.lock().unwrap(),
             vec![(
@@ -188,7 +198,8 @@ mod linux_tests {
         ))
         .unwrap();
         assert_eq!(received.lock().unwrap().len(), 2);
-        drop(_server);
+        drop(bus);
+        drop(server);
         assert!(show_linux(linux_notification(
             "Verenu update available",
             "Synthetic update."

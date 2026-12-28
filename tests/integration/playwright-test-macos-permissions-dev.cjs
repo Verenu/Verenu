@@ -41,7 +41,7 @@ const MAC_USER_AGENT =
 
     // The microphone is asked for right before the first test, and the screen moves on by itself.
     await press('Get started');
-    await press('Use my own API key');
+    await press('Use an API key');
     await setup.getByLabel('Groq API key').fill('dev-session-placeholder');
     await press('Use this key');
     await setup.getByRole('heading', { name: 'Let Verenu hear you.' }).waitFor({ state: 'visible', timeout: TIMEOUT });

@@ -50,8 +50,8 @@ describe('settings search', () => {
   });
 
   it('finds a specific model and routes it to the relevant model task', () => {
-    expect(searchSettings('gpt 4o mini transcribe', visibleSections)[0]).toMatchObject({
-      label: 'GPT-4o mini Transcribe',
+    expect(searchSettings('gpt transcribe', visibleSections)[0]).toMatchObject({
+      label: 'GPT Transcribe',
       section: 'models',
       target: 'models-transcription',
     });
@@ -134,10 +134,11 @@ describe('settings search', () => {
 
   it('finds the Android pill settings only on Android', () => {
     expect(searchSettings('pill', visibleSections, 24, true).map((entry) => entry.id)).toEqual(
-      expect.arrayContaining(['general-pill-position', 'general-cover-keyboard-mic']),
+      expect.arrayContaining(['general-pill-position', 'general-pill-dock-position']),
     );
     expect(searchSettings('pill', visibleSections, 24, false).map((entry) => entry.id)).toEqual(['appearance-pill-edge']);
     expect(searchSettings('pill', visibleSections, 24, true).map((entry) => entry.id)).not.toContain('appearance-pill-edge');
+    expect(searchSettings('gboard mic button', visibleSections, 24, true)[0].target).toBe('general-pill-position');
     expect(searchSettings('Pill position without a keyboard', visibleSections, 24, true)[0].target).toBe('general-pill-dock-position');
     for (const query of ['Open at startup', 'Open models folder', 'Add another service', 'Copy last dictation', 'Capitals while Caps Lock is on']) {
       expect(searchSettings(query, visibleSections, 24, true).map((entry) => entry.target)).not.toContain(searchSettings(query, visibleSections, 24, false)[0].target);

@@ -1,4 +1,5 @@
 import { cubicIn, cubicOut } from 'svelte/easing';
+import { dragSheet, sheetOffset } from './phone/sheet';
 
 export { SETTINGS_SECTION_ORDER } from './settingsSections';
 
@@ -38,6 +39,25 @@ export function motionPx(px: number): number {
   return reducedMotionEnabled() ? Math.max(2, Math.round(px * 0.5)) : px;
 }
 
+/** Set by the phone layout, where every popup is a sheet that comes up from the bottom. */
+let sheets = false;
+export function setSheetMotion(on: boolean): void { sheets = on; }
+
+const SHEET_IN_MS = 380;
+const SHEET_OUT_MS = 240;
+/** Settles like the spring the sheet uses under a finger. */
+const sheetIn = (t: number) => 1 - Math.pow(1 - t, 4);
+
+function sheetSlide(node: HTMLElement, options?: TransitionOptions) {
+  dragSheet(node);
+  if (reducedMotionEnabled()) return { duration: 120, css: (t: number) => `opacity:${t};` };
+  const height = Math.max(1, node.offsetHeight + 24);
+  if (options?.direction !== 'out') return { duration: SHEET_IN_MS, easing: sheetIn, css: (t: number) => `transform: translate3d(0, ${(1 - t) * height}px, 0);` };
+  // A sheet that was pulled down leaves from where the finger let go.
+  const from = sheetOffset(node);
+  return { duration: Math.max(120, SHEET_OUT_MS * (1 - from / height)), easing: cubicOut, css: (t: number) => `transform: translate3d(0, ${from + (height - from) * (1 - t)}px, 0);` };
+}
+
 export interface MotionTransitionParams {
   duration?: number;
   /** Already scaled for reduced motion. */
@@ -52,7 +72,7 @@ interface TransitionOptions {
 }
 
 export function modalBackdrop(_node: Element, params: MotionTransitionParams = {}) {
-  const duration = motionMs(params.duration ?? 180);
+  const duration = motionMs(sheets ? 260 : params.duration ?? 180);
   return {
     duration,
     easing: cubicOut,
@@ -60,7 +80,8 @@ export function modalBackdrop(_node: Element, params: MotionTransitionParams = {
   };
 }
 
-export function modalCard(_node: Element, params: MotionTransitionParams = {}) {
+export function modalCard(node: Element, params: MotionTransitionParams = {}, options: TransitionOptions = {}) {
+  if (sheets) return sheetSlide(node as HTMLElement, options);
   const duration = motionMs(params.duration ?? 220);
   const distance = params.distance ?? motionPx(MOTION_PX.panel);
   const scaleFrom = params.scaleFrom ?? 0.97;
@@ -160,7 +181,8 @@ export interface ExpandFromOriginParams {
   duration?: number;
 }
 
-export function expandFromOrigin(node: Element, params: ExpandFromOriginParams = {}) {
+export function expandFromOrigin(node: Element, params: ExpandFromOriginParams = {}, options?: TransitionOptions) {
+  if (sheets) return sheetSlide(node as HTMLElement, options);
   const duration = motionMs(params.duration ?? 240);
   const nodeRect = node.getBoundingClientRect();
   const originX = params.origin ? params.origin.x - nodeRect.left : nodeRect.width / 2;

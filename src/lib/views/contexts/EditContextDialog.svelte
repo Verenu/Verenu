@@ -3,6 +3,7 @@
   import type { Context } from '../../stores';
   import { deleteContext, saveContextChanges, type ContextPatch } from '../../contextsStore.svelte';
   import { classifyIpcError } from '../../errors';
+  import { phone } from '../../phone/phone.svelte';
   import Dialog from '../../components/Dialog.svelte';
   import IconEditor from './IconEditor.svelte';
 
@@ -39,7 +40,7 @@
   }
 </script>
 
-<Dialog title="Edit context group" width={440} {busy} class="modal-card context-modal" initialFocus={() => input} {onclose}>
+<Dialog title={phone.on ? 'Edit group' : 'Edit context group'} width={440} {busy} class="modal-card context-modal" initialFocus={() => input} {onclose}>
   <div class="field">
     <label for="context-name">Name</label>
     <input id="context-name" class="ui-input" bind:this={input} bind:value={name} aria-label="Context group name" maxlength={NAME_LIMIT} autocomplete="off" onkeydown={(event) => { if (event.key === 'Enter') save(); }} />
@@ -51,8 +52,8 @@
   {#if armed}<p class="confirm">Deleting {context.name} moves its words and snippets to Everywhere. Its apps and websites go back to using Everywhere too.</p>{/if}
   {#snippet footer()}
     {#if !context.is_everywhere}<button type="button" class={armed ? 'btn-danger delete' : 'btn-quiet delete'} disabled={busy} onclick={remove}>{armed ? 'Delete group' : 'Delete…'}</button>{/if}
-    <button type="button" class="btn-ghost" disabled={busy} onclick={onclose}>Cancel</button>
-    <button type="button" class="btn-primary" disabled={busy} onclick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
+    {#if !phone.on}<button type="button" class="btn-ghost" disabled={busy} onclick={onclose}>Cancel</button>{/if}
+    <button type="button" class="btn-primary" disabled={busy} onclick={save}>{busy ? 'Saving…' : phone.on ? 'Save' : 'Save changes'}</button>
   {/snippet}
 </Dialog>
 

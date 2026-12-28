@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { phone } from '../../phone/phone.svelte';
   import { onMount } from 'svelte';
   import { invoke, emit } from '../../tauri';
   import { formatIpcError } from '../../errors';
@@ -240,7 +241,7 @@
 </div>
 <div class="setting-row" data-setting-target="about-source">
   <div><div class="label">Source</div><div class="desc" data-setting-target="about-license">MIT license</div></div>
-  <button class="btn-ghost link-btn" onclick={() => openExternal(`https://github.com/${SOURCE_REPO}`)}>github.com/{SOURCE_REPO}{@render external()}</button>
+  <button class="btn-ghost link-btn" onclick={() => openExternal(`https://github.com/${SOURCE_REPO}`)}>{phone.on ? 'GitHub' : `github.com/${SOURCE_REPO}`}{@render external()}</button>
 </div>
 
 {#if confirmBetaUpdates}

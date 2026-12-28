@@ -48,7 +48,7 @@ holds a multicast lock while the activity is visible, and releases it on stop.
 | Audio capture | Rust `cpal` (AAudio); Kotlin foreground service (microphone type) holds priority/liveness |
 | Dictation for other apps | `VerenuDictateActivity`, exported, started for a result; see [below](#dictation-for-other-apps) |
 | Permissions onboarding | `AndroidPermissionsStep` + `android_*` commands; rationale matches Rust strings |
-| Adaptive shell | Width classes (600/840dp) in `src/lib/android/viewport.ts` + `App.svelte`; bottom nav on compact; safe-area edge-to-edge |
+| Adaptive shell | Width classes (600/840dp) in `src/lib/android/viewport.ts` + `App.svelte`; phone layout in `src/lib/phone/`; safe-area edge-to-edge |
 | Local AI | On-device speech and cleanup on Android 9+, with bundled inference runtimes and downloaded model weights |
 
 ## The overlay
@@ -58,32 +58,49 @@ holds a multicast lock while the activity is visible, and releases it on stop.
   closes, then returns to the keyboard when it reopens.
 - Never steals focus (`FLAG_NOT_FOCUSABLE` + `FLAG_NOT_TOUCH_MODAL`) and never
   replaces the keyboard — it is not an IME.
-- States mirror the desktop pill: idle → recording → transcribing → cleaning →
-  inserting, plus error (retry) and cancelled. The recording waveform uses the
-  recorder's peak envelope and redraws each display frame.
-- By default the pill covers the keyboard's own mic key (Settings -> General turns
-  this off) so it never sits over the text being typed.
-- The cancelled notice shows an X (dismiss, back to the idle pill) and a back
-  arrow (restart). It does not keep the pill alive after the keyboard closes.
-  Error notices carry a title, the reason, and a Retry button when retrying can
-  help.
-- Settings -> General -> Pill position selects above-keyboard center, left or
-  right, or any screen position (a three-by-three grid of top, middle and bottom
-  by left, center and right, or under the camera hole). Keyboard placement
-  follows the IME bounds. The pill waits for those bounds before appearing and
-  animates between positions.
+- The pill is one capsule drawn with twelve strokes that change shape: a
+  microphone at rest, voice bars, a busy mark, a check. It has no text. While
+  you dictate it opens to show a cancel cross and a check. On the left and right
+  edges it stands upright.
+- Tap to start and tap the check to finish. Or hold it still, talk, and let go.
+- Move it with a drag. If the thumb moves within 0.6 seconds of a hold, the drag
+  wins and that short recording is dropped. Later than that, the pill comes along
+  while you talk, letting go finishes the dictation, and the pill goes back.
+- Drag it into the bottom quarter of the screen and a gray area says "Release to
+  hide for 15 minutes". Letting go there during a dictation also cancels it. A
+  pill that already sits that low has to be pulled further down first. Home then
+  shows when the pill comes back, with a **Show pill** button.
+- Cancelling goes straight back to the microphone. The recording can still be
+  continued from Home.
+- An error is a red mark on the pill, then a retry arrow, and a notification with
+  the reason and **Try again**. Both leave after 6 seconds. Without notification
+  permission the reason is a toast.
+- Settings -> General -> Pill position has these choices:
+  - **On the keyboard's mic button** (`android_pill_cover_keyboard_mic`, the
+    default) for keyboards that have one. Other keyboards use the saved position.
+  - **Where I drop it**, saved as `free:<x>,<y>` with each value from 0 (left,
+    top) to 1, so it fits any screen size. One of them is always an edge.
+  - **Next to the text field** (`field`, the default position): above the field,
+    or below it when there is no room, and never over the keyboard. It stays at
+    the right side of the screen, or at the left for a field in the left half.
+  - Above the keyboard on either side, eight places along the edges of the
+    screen, or under the camera hole.
+- The pill never rests in the middle of the screen, where it would look like it
+  floats over the app. Letting go sends it to the nearest edge, and a throw sends
+  it to the edge it was thrown at. That saves **Where I drop it**. A move shorter
+  than 40 dp goes back, and dropping it on the keyboard's mic button puts it on
+  that button again. It saves through
+  `POST /v1/pill/position`, and Settings refreshes on the
+  `verenu:android-pill-position-changed` event and whenever the app returns to
+  the foreground.
 - Settings -> General -> Pill position without a keyboard (`android_pill_dock_position`,
-  default bottom center) is where the pill rests when a dictation outlives the
-  keyboard. Any screen position is valid.
-- Hold the idle pill still to dictate; release to stop. Drag it right away (or hold the recording pill) to move it. On drop it snaps to the nearest
-  position and saves it through `POST /v1/pill/position`, the same setting
-  Settings edits; Settings refreshes on the `verenu:android-pill-position-changed`
-  event and whenever the app returns to the foreground. The setting that
-  currently governs the pill is the one updated: the dock while docked, otherwise
-  the position (above-keyboard positions snap by thirds of the keyboard's width,
-  and a drop well above the keyboard switches to a screen position). A pill
-  covering the keyboard's mic key stays put; dropping it on the hide target
-  hides it for 15 minutes instead, except mid-dictation.
+  default bottom center) is where a pill that follows the keyboard rests when a
+  dictation outlives it.
+- The pill moves with springs that start from its current speed, so a throw, a new
+  text field, or a keyboard never makes it stop and start again. It comes in from
+  its edge and leaves as soon as the keyboard starts to slide away.
+- From Android 13 the pill's window keeps one size and only the capsule takes
+  touches. Older versions resize the window, which can show one wrong frame.
 - The service keeps the last reported placement in its own preferences, applies
   it before the first poll, and re-reads the backend whenever the keyboard
   opens, so a restart or a stale poll never places the pill with old settings.
@@ -281,12 +298,27 @@ is rejected by release builds and is absent from ordinary debug APKs.
 Width classes follow the *window*, not the device: phones, tall/narrow
 foldables, landscape, outer displays, unfolded Fold/Pixel Fold, tablets,
 split-screen, and freeform windows all reclassify live (no restart, no state
-loss). Compact → bottom nav + single column; expanded → rail + comfortable
+loss). Compact and medium → the phone layout; expanded → rail + comfortable
 multi-column (`shouldUseMultiPane` is available for list-detail views).
-On compact and medium windows Settings is a section list that drills into each
-section (list and section side by side on medium); expanded windows keep the
-sidebar rail. Mobile-only styling lives in `src/mobile.css`, scoped to
-`.app[data-android='true']` so desktop is untouched.
+Expanded windows keep the sidebar rail. Android styling that both layouts share
+lives in `src/mobile.css`, scoped to `.app[data-android='true']` so desktop is
+untouched.
+
+The phone layout lives in `src/lib/phone/` and `src/phone.css`, scoped to
+`:root[data-phone='true']`:
+
+- `PhoneShell` keeps one pane per tab mounted, so each tab keeps its place.
+  `PhoneStack` opens a page over its list, or beside it on medium windows.
+  `Dock` is the floating bar, and a page can put its main action above the tabs.
+- Every popup is a sheet from the bottom that a finger can pull down. Closing
+  goes through Escape, so one that is saving can still refuse.
+- `back.ts` runs one step per back gesture: popup, page, Home, then it leaves the
+  app. Popups are found by `aria-modal`, so a new one needs no extra code.
+- `VerenuShell.kt` is the page's bridge to Android for back, touch feedback,
+  sharing, the status bar color, and where the dictation pill is. Touch feedback
+  uses the system's own effects, so the phone's setting decides.
+- `scripts/touch-hover.mjs` limits every `:hover` rule to other layouts at build
+  time, because a finger leaves a hover behind on what it tapped.
 Safe-area insets, cutouts, gesture nav, and hinge half-open postures are
 handled; `android:configChanges` (set by the Tauri template) keeps rotation
 and folding from recreating the activity.

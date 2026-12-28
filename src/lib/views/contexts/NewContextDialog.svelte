@@ -9,6 +9,7 @@
   import { invoke } from '../../tauri';
   import type { Context } from '../../stores';
   import { MOTION_MS, motionMs } from '../../motion';
+  import { phone } from '../../phone/phone.svelte';
   import AppIcon from '../../components/AppIcon.svelte';
   import Dialog from '../../components/Dialog.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -100,7 +101,7 @@
   }
 </script>
 
-<Dialog title="New context group" width={560} {busy} class="modal-card context-modal" initialFocus={() => nameInput} {onclose}>
+<Dialog title={phone.on ? 'New group' : 'New context group'} width={560} {busy} class="modal-card context-modal" initialFocus={() => nameInput} {onclose}>
   <div class="part">
     <label class="part-title" for="context-name">Name</label>
     <input id="context-name" class="ui-input" bind:this={nameInput} value={name} oninput={(event) => { typedName = event.currentTarget.value; error = ''; }} aria-label="Context group name" maxlength={NAME_LIMIT} placeholder="Work email" autocomplete="off" aria-invalid={Boolean(error)} aria-describedby={error ? 'context-name-error' : undefined} onkeydown={(event) => { if (event.key === 'Enter') void create(); }} />
@@ -140,8 +141,8 @@
   </div>
 
   {#snippet footer()}
-    <button type="button" class="btn-ghost" disabled={busy} onclick={onclose}>Cancel</button>
-    <button type="button" class="btn-primary" disabled={busy} onclick={() => void create()}>{busy ? 'Creating…' : 'Create context group'}</button>
+    {#if !phone.on}<button type="button" class="btn-ghost" disabled={busy} onclick={onclose}>Cancel</button>{/if}
+    <button type="button" class="btn-primary" disabled={busy} onclick={() => void create()}>{busy ? 'Creating…' : phone.on ? 'Create group' : 'Create context group'}</button>
   {/snippet}
 </Dialog>
 

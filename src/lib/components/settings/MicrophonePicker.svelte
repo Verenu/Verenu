@@ -2,7 +2,9 @@
   import { onMount } from 'svelte';
   import { fly, fade } from 'svelte/transition';
   import { expoOut } from 'svelte/easing';
+  import CompactSelect from '../CompactSelect.svelte';
   import Dropdown from '../Dropdown.svelte';
+  import { phone } from '../../phone/phone.svelte';
   import { invoke } from '../../tauri';
   import { MOTION_MS, MOTION_PX, animateWidth, motionMs, motionPx } from '../../motion';
 
@@ -40,6 +42,9 @@
   <div>
     <div class="label">Input device</div>
   </div>
+  {#if phone.on}
+    <CompactSelect {value} options={[{ value: '', label: DEFAULT_DEVICE }, ...devices.map((device) => ({ value: device, label: device }))]} display={value || DEFAULT_DEVICE} label="Input device" onopen={() => void refresh()} onchange={pick} />
+  {:else}
   <Dropdown bind:open closeSelector=".mic-dropdown">
     <div class="ui-dropdown mic-dropdown">
       <button
@@ -73,6 +78,7 @@
       {/if}
     </div>
   </Dropdown>
+  {/if}
 </div>
 
 <style>

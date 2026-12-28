@@ -76,6 +76,7 @@ export class TryRecorder {
       window.addEventListener('blur', blur);
       this.on<string>('verenu:transcribed', (text) => this.transcribed(text));
       this.on<string>('verenu:error', (message) => { if (!this.ignores(true) && this.phase !== 'idle') this.fail(message); });
+      this.on('verenu:setup-try-ended', () => { if (!this.ignores(true)) this.ended(); });
       // The shortcut also reaches Verenu system-wide, where a tap records nothing.
       this.on('verenu:tap-hint', () => { if (this.phase === 'idle') this.tooQuick = true; });
       // The pill reports the same states when the shortcut was caught outside this window.
@@ -154,7 +155,14 @@ export class TryRecorder {
       // A tap too short to hold any speech ends without text or an error.
       this.tapped();
       this.setPhase('idle');
+    } else if (state === 'idle') {
+      this.ended();
     }
+  }
+
+  /** The try is over. Text or an error comes first, so without either nothing usable was heard. */
+  private ended() {
+    if (this.phase === 'working') this.fail('Nothing was transcribed');
   }
 
   /** Says the hold was too quick, unless a second tap follows and makes it a double-tap. */

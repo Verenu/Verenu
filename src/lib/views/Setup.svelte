@@ -49,23 +49,23 @@
   const awaited = $derived(flow.engine === 'device' && flow.downloading && !flow.engineReady && flow.plan ? nextDownload(flow.plan, localSttStore.models)?.id ?? null : null);
   const pace = new DownloadPace(() => awaited);
 
-  // The floor: a line the logo stands on. It holds the page together and shows how far along setup is.
+  // The floor is where the logo stands: the scene is above it, the words are below. Nothing is drawn there.
   let vw = $state(innerWidth);
   let vh = $state(innerHeight);
   const narrow = $derived(vw < 760);
   const FLOOR: Record<Screen, [wide: number, short: number, narrow: number]> = {
-    welcome: [0.6, 0.58, 0.6], terms: [0.27, 0.21, 0.15], engine: [0.52, 0.42, 0.4], key: [0.27, 0.21, 0.14], microphone: [0.54, 0.5, 0.46],
+    welcome: [0.6, 0.58, 0.6], terms: [0.27, 0.21, 0.15], engine: [0.35, 0.25, 0.22], key: [0.27, 0.21, 0.14], microphone: [0.54, 0.5, 0.46],
     try: [0.5, 0.47, 0.46], choices: [0.31, 0.3, 0.26], typing: [0.5, 0.42, 0.34], done: [0.5, 0.46, 0.38],
   };
-  const REACHED: Record<Screen, number> = { welcome: 0, terms: 0.12, engine: 0.28, key: 0.4, microphone: 0.5, try: 0.62, choices: 0.8, typing: 0.9, done: 1 };
+  const REACHED: Record<Screen, number> = { welcome: 0.05, terms: 0.12, engine: 0.28, key: 0.4, microphone: 0.5, try: 0.62, choices: 0.8, typing: 0.9, done: 1 };
   const floorOf = (which: Screen) => Math.round(vh * FLOOR[which][narrow ? 2 : vh < 700 ? 1 : 0]);
   const floor = $derived(floorOf(screen));
   const room = $derived(floor - 72);
   const size = $derived(Math.min(room * 0.8, 230, vw * 0.46));
+  const introSize = (own: number) => ({ size: Math.min((own - 72) * 0.5, 150, vw * 0.36), small: Math.min((own - 72) * 0.24, 88) });
   const beside = $derived(Math.max(44, Math.min(room - 170, 120)));
   const reached = $derived(screen === 'try' && flow.firstWords ? 0.72 : screen === 'done' && !(flow.engineReady && permissions.granted) ? REACHED.try : REACHED[screen]);
   let barsEl: HTMLElement;
-  let floorEl: HTMLElement;
   let wordsWritten = $state(false);
 
   $effect(() => { mark.setFloor(floor); });
@@ -212,7 +212,7 @@
   onMount(() => {
     void flow.load();
     const stopWatching = permissions.watch();
-    const detach = mark.attach(barsEl, floorEl);
+    const detach = mark.attach(barsEl);
     const resize = () => { vw = innerWidth; vh = innerHeight; };
     addEventListener('resize', resize);
     return () => { if (hiddenLogo) hiddenLogo.style.opacity = ''; stopWatching(); detach(); removeEventListener('resize', resize); };
@@ -241,9 +241,12 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
 <main class="setup" class:narrow class:phone={isAndroid} data-testid="setup" aria-label="Set up Verenu" onclickcapture={guardClick} out:leave|global>
   <div class="drag" data-tauri-drag-region aria-hidden="true"></div>
+  <div class="progress" role="progressbar" aria-label="Setup progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(reached * 100)}>
+    <div style:transform="translateX({((flow.loaded ? reached : 0) - 1) * 100}%)"></div>
+  </div>
   {#if flow.loaded}
     <header>
-      {#if back}<button class="btn-quiet" onclick={() => flow.go(back, 'jumped')}>Back</button>{/if}
+      {#if back}<button class="btn-quiet" data-back onclick={() => flow.go(back, 'jumped')}>Back</button>{/if}
       {#if ['engine', 'key', 'microphone', 'try', 'typing'].includes(screen) && !flow.firstWords}
         <button class="btn-quiet later" onclick={() => flow.go('done', 'skipped')}>Finish later</button>
       {/if}
@@ -254,7 +257,7 @@
   <div class="stage">
     {#if flow.loaded && screen === 'welcome'}
       {@const own = floorOf('welcome')}
-      <div class="fill" style:height="{own}px" out:swapOut><Intro {mark} size={Math.min((own - 72) * 0.8, 230, vw * 0.46)} small={Math.min((own - 72) * 0.32, 120)} /></div>
+      <div class="fill" style:height="{own}px" out:swapOut><Intro {mark} {...introSize(own)} /></div>
     {:else if screen === 'try'}
       {@const own = floorOf('try')}
       <div class="fill chat" style:height="{own}px" style:padding-bottom="{Math.max(44, Math.min(own - 242, 120)) * 1.2 + 22}px" in:swapIn out:swapOut>
@@ -268,7 +271,6 @@
     {/if}
   </div>
 
-  <div class="floor" bind:this={floorEl} aria-hidden="true"><div style:transform="scaleX({flow.loaded ? reached : 0})"></div><div class="hum" class:on={recorder.phase === 'listening'}></div></div>
   <div class="bars" bind:this={barsEl} aria-hidden="true">
     {#each { length: 5 } as _, i (i)}<div><div class="hollow"></div><div class="ink"><b></b></div></div>{/each}
   </div>
@@ -317,7 +319,7 @@
     user-select: none; -webkit-user-select: none;
   }
   .drag { position: absolute; z-index: 3; inset: 0 0 auto; height: 32px; }
-  header { position: absolute; z-index: 3; inset: calc(34px + var(--safe-top)) calc(var(--side) - 10px) auto; display: flex; justify-content: space-between; }
+  header { position: absolute; z-index: 3; inset: calc(46px + var(--safe-top)) calc(var(--side) - 10px) auto; display: flex; justify-content: space-between; }
   header .btn-quiet { min-height: 40px; font-size: 14px; }
   header button { animation: setup-appear 320ms ease 120ms backwards; }
   .later { margin-left: auto; }
@@ -325,11 +327,8 @@
   .stage { position: absolute; inset: 0 0 auto; }
   .fill { position: absolute; inset: 0 0 auto; }
   .chat { display: flex; flex-direction: column; justify-content: center; padding: 72px var(--side) 0; box-sizing: border-box; }
-  .floor { position: absolute; inset: 0 0 auto; height: 1px; background: var(--line-strong); will-change: transform; }
-  .floor div { height: 2px; background: var(--ink); transform-origin: 0 0; transition: transform 700ms var(--ui-ease-out); }
-  /* While a voice is heard, the line hums outwards from the bars. */
-  .floor .hum { position: absolute; inset: 0 0 auto; background: var(--voice); transform: scaleX(0); transform-origin: 50% 0; transition: transform 380ms var(--ui-ease-in-out); }
-  .floor .hum.on { transform: scaleX(1); transition: transform 760ms var(--ui-ease-out); }
+  .progress { position: absolute; z-index: 3; top: calc(24px + var(--safe-top)); left: 25%; width: 50%; height: 6px; overflow: hidden; border-radius: var(--r-full); background: var(--line); pointer-events: none; }
+  .progress div { height: 100%; border-radius: inherit; background: var(--ink); transition: transform 700ms var(--ui-ease-out); }
   .bars { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
   .bars > div { position: absolute; top: 0; left: 0; width: 40px; height: 900px; border-radius: 20px; overflow: hidden; transform-origin: 0 0; will-change: transform; }
   .bars > div > div { position: absolute; inset: 0; border-radius: 20px; background: var(--ink); will-change: transform; }
@@ -383,7 +382,8 @@
 
   @media (max-width: 759px) {
     .setup { --side: 24px; }
-    header { top: calc(8px + var(--safe-top)); }
+    .progress { top: calc(12px + var(--safe-top)); }
+    header { top: calc(22px + var(--safe-top)); }
     .chat { padding-top: 56px; }
     section { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 12px; padding-top: 22px; }
     section > :global(:not(h1)) { font-size: 16px; }

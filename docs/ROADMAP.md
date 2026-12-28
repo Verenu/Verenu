@@ -61,14 +61,14 @@ These bugs only surface in the fully installed `.app` bundle. All three are susp
 - `src-tauri/target/x86_64-apple-darwin/release/bundle/macos/Open Flow.app` (Intel cross-compile)
 - Any `.dmg` volumes previously mounted
 
-LaunchServices caches these and keeps them visible even after the bundles are moved or deleted, until the database is explicitly refreshed. The `tauri-plugin-single-instance` plugin (registered in `main.rs:136`) correctly prevents two *processes* from running simultaneously, but it does nothing about the visual duplication in the Launchpad/Spotlight index.
+LaunchServices caches these and keeps them visible even after the bundles are moved or deleted, until the database is explicitly refreshed. The single-instance handoff (`src-tauri/src/instance_handoff.rs`) correctly prevents two *processes* from running simultaneously, but it does nothing about the visual duplication in the Launchpad/Spotlight index.
 
 **Note**: This may partially be a developer environment artifact — installing from a clean DMG on a machine that has never run `npm run tauri dev` may not reproduce it.
 
 **Relevant Files**:
 - `src-tauri/tauri.conf.json` — bundle identifier (`bundle.identifier`); LaunchServices keys off this
 - `src-tauri/target/` — dev build artifacts that get indexed
-- `src-tauri/src/main.rs:136` — single-instance plugin registration (runtime-only, not LaunchServices)
+- `src-tauri/src/instance_handoff.rs` — single-instance handoff (runtime-only, not LaunchServices)
 
 ---
 

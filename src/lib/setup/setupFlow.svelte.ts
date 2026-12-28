@@ -12,7 +12,7 @@ import { loadHotkey } from '../hotkey.svelte';
 import { downloadLocalModel, localSttStore, refreshLocalModels, refreshLocalState } from '../localSttStore.svelte';
 import { localLlmStore, refreshLocalLlmModels } from '../localLlmStore.svelte';
 import { setAppearanceMode } from '../appearanceActions';
-import { splitModelId } from '../components/settings/models';
+import { migrateSpeechPicks, splitModelId } from '../components/settings/models';
 import { getHardware, type Hardware } from '../components/settings/modelPresets';
 import { customProviderStore } from '../customProviders.svelte';
 import { appleIntelligence, refreshAppleIntelligence } from '../appleIntelligence.svelte';
@@ -52,7 +52,7 @@ const MODEL_KEYS = [
 
 const SPEECH_MODELS: ProviderModelMap = {
   groq: ['whisper-large-v3-turbo', 'whisper-large-v3'],
-  openai: ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe'],
+  openai: ['gpt-transcribe'],
   google: ['gemini-3.5-flash-lite', 'gemini-3.5-transcribe'],
   assemblyai: [], openrouter: [], xai: [],
   local: ['parakeet-v3'], 'apple-intelligence': [],
@@ -141,10 +141,14 @@ export class SetupFlow {
     return speechPlan({ language: this.language, hardware: this.hardware, models: localSttStore.models, localSupported: this.localSupported });
   });
 
+  private readonly savedSpeech = $derived(migrateSpeechPicks(
+    firstModel([this.baseline?.transcription_default_model, this.baseline?.transcription_model], 'groq/whisper-large-v3-turbo'),
+    (this.baseline?.transcription_fallback_models as string[] | null | undefined) ?? [], false,
+  ));
   private readonly savedModels = $derived({
-    speech: firstModel([this.baseline?.transcription_default_model, this.baseline?.transcription_model], 'groq/whisper-large-v3-turbo'),
+    speech: this.savedSpeech.main,
     cleanup: firstModel([this.baseline?.cleanup_default_model, this.baseline?.cleanup_model], 'groq/qwen/qwen3.8-27b'),
-    fallbacks: (this.baseline?.transcription_fallback_models as string[] | null | undefined) ?? [],
+    fallbacks: this.savedSpeech.fallbacks,
   });
 
   /** The speech model setup would save, or null before the person has chosen one. */

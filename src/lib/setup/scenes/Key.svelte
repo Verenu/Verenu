@@ -12,7 +12,7 @@
   let { flow, onnext, ondevice }: { flow: SetupFlow; onnext: () => void; ondevice: () => void } = $props();
 
   const providers: { id: KeyProvider; name: string; cost: string; prefix: string }[] = [
-    { id: 'groq', name: 'Groq', cost: 'Free', prefix: 'gsk_' },
+    { id: 'groq', name: 'Groq', cost: 'Generous free quota', prefix: 'gsk_' },
     { id: 'google', name: 'Google Gemini', cost: 'Free, with a daily limit', prefix: 'AIza' },
     { id: 'openai', name: 'OpenAI', cost: 'Paid, billed by OpenAI', prefix: 'sk-' },
   ];
@@ -61,6 +61,7 @@
       <label>
         <input type="radio" name="provider" value={provider.id} checked={flow.keyProvider === provider.id} disabled={checking} onchange={() => flow.chooseKey(provider.id)} />
         <span class="name">{provider.name}</span>
+        {#if provider.id === 'groq'}<span class="ui-badge ui-badge--voice">Recommended</span>{/if}
         <span class="cost">{flow.keys[provider.id] ? 'Key saved' : provider.cost}</span>
       </label>
     {/each}

@@ -135,7 +135,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'about-updates', section: 'about', label: 'Updates', description: 'Check for a newer Verenu release', target: 'about-updates', keywords: ['upgrade', 'release'] },
   { id: 'about-beta', section: 'about', label: 'Beta updates', description: 'Receive early prerelease builds from master', target: 'about-beta', keywords: ['preview', 'development'] },
 
-  { id: 'permissions-macos', section: 'permissions', label: 'macOS permissions', description: 'Manage microphone, accessibility, and Keychain access', target: 'permissions', keywords: ['microphone', 'accessibility', 'keychain'] },
+  { id: 'permissions-macos', section: 'permissions', label: isAndroid ? 'Permissions' : 'macOS permissions', description: isAndroid ? 'Let Verenu hear you, type for you and show its button' : 'Manage microphone, accessibility, and Keychain access', target: 'permissions', keywords: ['microphone', 'accessibility', 'keychain'] },
   { id: 'apps-mappings', section: 'apps', label: 'App mappings', description: 'Configure per-app cleanup and tone overrides', target: 'apps-mappings', keywords: ['applications', 'tone', 'legacy'] },
 
   { id: 'sync-devices', section: 'sync', label: 'LAN device sync', description: 'Pair nearby devices and configure device sync', target: 'sync-paired', keywords: ['network', 'pairing'] },
@@ -165,9 +165,8 @@ const MODEL_ENTRIES: SettingsSearchEntry[] = CATALOG.flatMap((model) =>
 );
 
 const ANDROID_ENTRIES: SettingsSearchEntry[] = [
-  { id: 'general-pill-position', section: 'general', label: 'Pill position', description: 'Choose where the dictation pill appears around the keyboard', target: 'general-pill-position', keywords: ['pill', 'overlay', 'button', 'keyboard', 'top', 'left', 'right', 'camera', 'punch hole'], androidOnly: true },
+  { id: 'general-pill-position', section: 'general', label: 'Pill position', description: "Choose where the dictation pill sits: on the keyboard's mic button, next to the text field, or where you drop it", target: 'general-pill-position', keywords: ['pill', 'overlay', 'button', 'keyboard', 'top', 'left', 'right', 'camera', 'punch hole', 'drag', 'move', 'free', 'text field', 'cover', 'gboard', 'voice typing', 'dictation key', 'microphone'], androidOnly: true },
   { id: 'general-pill-dock-position', section: 'general', label: 'Pill position without a keyboard', description: 'Choose where the dictation pill waits when no keyboard is open', target: 'general-pill-dock-position', keywords: ['pill', 'overlay', 'button', 'hidden keyboard', 'dock'], androidOnly: true },
-  { id: 'general-cover-keyboard-mic', section: 'general', label: "Cover the keyboard's mic button", description: "Sit the pill over the keyboard's own voice-typing button", target: 'general-cover-keyboard-mic', keywords: ['pill', 'overlay', 'gboard', 'voice typing', 'dictation key', 'microphone'], androidOnly: true },
 ];
 
 export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [

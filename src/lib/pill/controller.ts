@@ -71,6 +71,8 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
   };
   /** The state the backend is in, which is what it checks replies against. */
   let backendState = 'idle';
+  /** Counts what the backend sent, to tell a new error from the one being retried. */
+  let updates = 0;
   let stageShownAt = 0;
   let nextStage: Stage | null = null;
   /** What the backend is working on, which a model load only interrupts. */
@@ -147,6 +149,7 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
     // appears is missed.
     const listened = isListening(backendState as PillState);
     backendState = incoming;
+    updates += 1;
     if (!isListening(incoming as PillState)) audio.stop();
     else if (!listened) {
       // The preview in Settings only pretends to hear a voice.
@@ -250,10 +253,14 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
     },
     async act() {
       switch (view.state) {
-        case 'error':
+        case 'error': {
           timers.clear('leave');
-          await invoke('retry_transcription').catch(() => { if (view.state === 'error') dismiss(); });
+          const before = updates;
+          // A retry that fails shows its own reason, which has to stay.
+          await invoke('retry_transcription', { newestOnly: true })
+            .catch(() => { if (view.state === 'error' && updates === before) dismiss(); });
           return;
+        }
         case 'cancelled': case 'interrupted':
           timers.clear('leave');
           await invoke('resume_cancelled_capture').catch(() => { if (isCancelled(view.state)) dismiss(); });

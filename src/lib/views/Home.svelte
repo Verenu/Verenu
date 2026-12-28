@@ -29,6 +29,7 @@
   import DictateHint from './home/DictateHint.svelte';
   import FirstDictation from './home/FirstDictation.svelte';
   import UpdateBanner from './home/UpdateBanner.svelte';
+  import HiddenPillBanner from './home/HiddenPillBanner.svelte';
   import ProviderStatusBanner from './home/ProviderStatusBanner.svelte';
   import GlobalMessageBanner from './home/GlobalMessageBanner.svelte';
   import HistoryList from './home/HistoryList.svelte';
@@ -45,6 +46,8 @@
   import ShortcutRecovery from '../components/ShortcutRecovery.svelte';
   import DictationReadiness from './home/DictationReadiness.svelte';
   import type { InstalledApp } from '../appMappings';
+  import { phone } from '../phone/phone.svelte';
+  import PhoneHome from '../phone/PhoneHome.svelte';
 
   // Remember whether someone has dictated, so a returning user's first paint has no teaching
   // card that disappears once the readiness check and history arrive.
@@ -485,11 +488,41 @@
     };
   });
 
-  $: if (appStore.settingsOpen) {
+  $: if (appStore.settingsOpen && !phone.on) {
     if (resetHistoryFilters()) load(true, false);
   }
 </script>
 
+{#snippet notices()}
+  <ShortcutRecovery />
+  <DictationReadiness suspended={shortcutUnavailable} onchange={(blocked) => { setupIncomplete = blocked; readinessKnown = true; }} />
+  {#if isAndroid}<HiddenPillBanner />{/if}
+  {#if appStore.recoveryStorageWarning}
+    <GlobalMessageBanner severity="warning" title="Your drive is full" message="Free some space so Verenu can keep working properly." />
+  {/if}
+  {#if appStore.globalMessage}
+    <GlobalMessageBanner message={appStore.globalMessage.message} />
+  {/if}
+  {#if appStore.providerStatusAlerts.length > 0}
+    <ProviderStatusBanner alerts={appStore.providerStatusAlerts} />
+  {:else if appStore.updateInfo}
+    <UpdateBanner
+      {currentVersion}
+      updateInfo={appStore.updateInfo}
+      installing={appStore.updateInstalling}
+      onInstall={handleInstall}
+      onDismiss={dismissUpdate}
+    />
+  {/if}
+  {#if showLesson}<FirstDictation {keyLabels} android={isAndroid} done={hasDictated} />{/if}
+{/snippet}
+
+{#if phone.on}
+  <PhoneHome {recents} {stats} {statsLoaded} {failedEntry} {cancelledEntry} {loading} {historyError} {hasMoreHistory} {loadingMore} {retrying}
+    {resumingCancelled} {copiedId} {apps} {installedApps} {appFilter} {notices}
+    onRetryHistory={() => load()} onAppFilterChange={handleAppFilterChange} onRetry={retryTranscription} onContinueCancelled={continueCancelled}
+    onDismissCancelled={dismissCancelled} onLoadOlder={loadOlder} onCopy={copyText} onViewLogs={viewLogs} onDelete={deleteEntry} />
+{:else}
 <div class="content-inner">
   <header class="ui-page-head home-head">
     <div>
@@ -505,28 +538,7 @@
   </header>
 
   <!-- What stops dictation comes first, then news. -->
-  <div class="home-notices">
-    <ShortcutRecovery />
-    <DictationReadiness suspended={shortcutUnavailable} onchange={(blocked) => { setupIncomplete = blocked; readinessKnown = true; }} />
-    {#if appStore.recoveryStorageWarning}
-      <GlobalMessageBanner severity="warning" title="Your drive is full" message="Free some space so Verenu can keep working properly." />
-    {/if}
-    {#if appStore.globalMessage}
-      <GlobalMessageBanner message={appStore.globalMessage.message} />
-    {/if}
-    {#if appStore.providerStatusAlerts.length > 0}
-      <ProviderStatusBanner alerts={appStore.providerStatusAlerts} />
-    {:else if appStore.updateInfo}
-      <UpdateBanner
-        {currentVersion}
-        updateInfo={appStore.updateInfo}
-        installing={appStore.updateInstalling}
-        onInstall={handleInstall}
-        onDismiss={dismissUpdate}
-      />
-    {/if}
-    {#if showLesson}<FirstDictation {keyLabels} android={isAndroid} done={hasDictated} />{/if}
-  </div>
+  <div class="home-notices">{@render notices()}</div>
 
   <HistoryList
     {recents}
@@ -556,6 +568,7 @@
     onDelete={deleteEntry}
   />
 </div>
+{/if}
 
 {#if logEntry}
   <DictationLogDialog

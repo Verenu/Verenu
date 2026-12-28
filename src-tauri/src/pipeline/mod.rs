@@ -400,7 +400,17 @@ pub async fn run_pipeline(app: AppHandle, state: SharedState) {
 }
 
 pub async fn run_pipeline_event_only(app: AppHandle, state: SharedState) {
-    run_pipeline_with_delivery(app, state, true, None, None).await;
+    run_pipeline_with_delivery(app.clone(), state.clone(), true, None, None).await;
+    announce_setup_try_ended(&app, &state);
+}
+
+/// Tells setup that its test is over. Some endings send no text and no error, for example when
+/// only a filler word or a breath was heard, and setup would wait for them forever.
+/// Says nothing while a recording is still being worked on, whose own end follows.
+pub(crate) fn announce_setup_try_ended(app: &AppHandle, state: &SharedState) {
+    if lock_state(state).is_ok_and(|st| st.lifecycle.is_idle()) {
+        app.emit("verenu:setup-try-ended", ()).ok();
+    }
 }
 
 /// Finishes the recording that owns `ended_early`, if it is still the current one.
@@ -410,7 +420,11 @@ pub(crate) async fn run_pipeline_for_ended_capture(
     event_only: bool,
     ended_early: Arc<std::sync::atomic::AtomicBool>,
 ) {
-    run_pipeline_with_delivery(app, state, event_only, None, Some(ended_early)).await;
+    let for_setup = event_only && !is_for_app(&app);
+    run_pipeline_with_delivery(app.clone(), state.clone(), event_only, None, Some(ended_early)).await;
+    if for_setup {
+        announce_setup_try_ended(&app, &state);
+    }
 }
 
 struct ProvidedCapture {
@@ -889,6 +903,7 @@ async fn run_pipeline_with_delivery(
             paste_in_chunks: cfg.paste_in_chunks,
             caps_lock_on,
         });
+        st.retry_is_newest = true;
     }
 
     let vad_span = diagnostics::start_span(trace_guard.trace_id(), "vad_gate", Some("vad"), None);
@@ -967,7 +982,7 @@ async fn run_pipeline_with_delivery(
         state::leave_processing_if_owned(&state, generation);
         return;
     };
-    let Some((raw_unorm, api_used, alternate)) = transcribe_outcome else {
+    let Ok((raw_unorm, api_used, alternate)) = transcribe_outcome else {
         telemetry.transcription_failed();
         if state::leave_processing_if_owned(&state, generation) {
             emit_pipeline_failed(&app);
@@ -1098,7 +1113,7 @@ async fn run_pipeline_with_delivery(
         state::leave_processing_if_owned(&state, generation);
         return;
     };
-    let Some((final_text, dict_entries, cleanup_cache_key, cleanup_cache_result_hash, cleanup_api_used, snippet_expansions)) = cleanup_outcome
+    let Ok((final_text, dict_entries, cleanup_cache_key, cleanup_cache_result_hash, cleanup_api_used, snippet_expansions)) = cleanup_outcome
     else {
         telemetry.failed(FailureCategory::Internal);
         if state::leave_processing_if_owned(&state, generation) {
@@ -1373,6 +1388,11 @@ fn is_for_app(app: &AppHandle) -> bool {
 /// that app and the pill, so setup does not take it for the user's own try.
 fn emit_error(app: &AppHandle, message: &str) {
     if !is_for_app(app) {
+        if let Some(state) = app.try_state::<SharedState>() {
+            if let Ok(mut st) = lock_state(&state) {
+                st.last_error = Some(message.to_string());
+            }
+        }
         app.emit("verenu:error", message).ok();
     }
 }
@@ -1395,31 +1415,42 @@ fn append_cleanup_api_used(api_used: String, cleanup_api_used: &str) -> String {
 pub async fn retry_transcription_impl(
     app: &AppHandle,
     state: &SharedState,
+    newest_only: bool,
 ) -> anyhow::Result<db::RecentEntry> {
-    let _retry_reservation = state::RetryReservation::new(state).map_err(anyhow::Error::msg)?;
-    let mut retry_expired = false;
-    let capture = {
-        let mut st = lock_state(state)?;
-        match &st.retry_capture {
-            Some(retry) => {
-                if retry.captured_at.elapsed() > RETRY_WINDOW {
-                    st.retry_capture = None;
-                    retry_expired = true;
-                    None
-                } else {
-                    Some(retry.clone())
-                }
-            }
-            None => None,
+    let reservation = state::RetryReservation::new(state).map_err(anyhow::Error::msg)?;
+    run_retry(app, state, reservation, newest_only).await
+}
+
+/// Starts a retry for the Android pill, which cannot wait for the result. The pill then
+/// follows the dictation state, like after a recording, and gets a failure from there.
+pub(crate) fn start_retry(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<SharedState>().inner().clone();
+    let reservation = state::RetryReservation::new(&state)?;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = run_retry(&app, &state, reservation, true).await {
+            log::warn!("pipeline: retry failed error={}", trim_err(&error.to_string()));
         }
-    };
-    if retry_expired {
-        show_error_pill(app, "Retry window expired").await;
-        anyhow::bail!("Retry window expired");
-    }
-    let Some(mut capture) = capture else {
-        hide_pill(app);
-        anyhow::bail!("No retry available");
+    });
+    Ok(())
+}
+
+/// Shows why a retry failed, and returns the same reason to whoever asked for it.
+async fn retry_failure(app: &AppHandle, message: &str) -> anyhow::Error {
+    show_error_pill(app, message).await;
+    anyhow::Error::msg(message.to_string())
+}
+
+/// Every failure here has told the user why by the time it returns.
+async fn run_retry(
+    app: &AppHandle,
+    state: &SharedState,
+    _reservation: state::RetryReservation,
+    newest_only: bool,
+) -> anyhow::Result<db::RecentEntry> {
+    let mut capture = match state::retry_source(state, newest_only) {
+        Ok(capture) => capture,
+        Err(reason) => return Err(retry_failure(app, &reason).await),
     };
     state::note_sensitivity_retry(state);
     let analytics = app
@@ -1450,16 +1481,15 @@ pub async fn retry_transcription_impl(
         Ok(settings) => settings,
         Err(error) => {
             telemetry.failed_at(Stage::Preprocessing, FailureCategory::StorageFailed);
-            hide_pill(app);
-            return Err(anyhow::Error::msg(error));
+            log::error!("store: {error}");
+            return Err(retry_failure(app, "Verenu could not read its settings. Try again.").await);
         }
     };
     let mut cfg = store::load_pipeline_config(&settings_store);
 
     if let Err(ChainProblem { category, message }) = validate_transcription_chain(&cfg, None) {
         telemetry.failed_at(Stage::Preprocessing, category);
-        show_error_pill(app, &message).await;
-        anyhow::bail!(message);
+        return Err(retry_failure(app, &message).await);
     }
 
     let mapping = resolve_app_mapping(Some(&settings_store), &capture.process_name);
@@ -1476,13 +1506,14 @@ pub async fn retry_transcription_impl(
 
     emit_pill_stage(app, "transcribing");
     telemetry.start_stage(Stage::Transcription);
-    let Some((raw_unorm, api_used, alternate)) =
-        run_transcription(app, &capture.audio, &cfg, 0, &telemetry).await
-    else {
-        telemetry.transcription_failed();
-        hide_pill(app);
-        anyhow::bail!("Retry transcription failed");
-    };
+    let (raw_unorm, api_used, alternate) =
+        match run_transcription(app, &capture.audio, &cfg, 0, &telemetry).await {
+            Ok(transcript) => transcript,
+            Err(shown) => {
+                telemetry.transcription_failed();
+                return Err(anyhow::Error::msg(shown));
+            }
+        };
     telemetry.complete_stage(Some(&api_used));
     let raw = normalize_transcription_math_artifacts(&raw_unorm);
     let raw = if alternate
@@ -1502,8 +1533,7 @@ pub async fn retry_transcription_impl(
             "pipeline: retry transcription had no spoken content or matched a hallucination pattern, dropping raw_chars={}",
             raw.chars().count()
         );
-        hide_pill(app);
-        anyhow::bail!("Recording was too quiet — nothing was transcribed");
+        return Err(retry_failure(app, "No speech was found in this recording").await);
     }
     if should_run_cleanup_llm(
         cfg.cleanup_enabled,
@@ -1521,8 +1551,8 @@ pub async fn retry_transcription_impl(
     let clipboard_instruction = clipboard_plan
         .as_ref()
         .map(clipboard_phrase::cleanup_instruction);
-    let Some((final_text, dict_entries, cleanup_cache_key, cleanup_cache_result_hash, cleanup_api_used, snippet_expansions)) =
-        run_cleanup_and_snippets(
+    let (final_text, dict_entries, cleanup_cache_key, cleanup_cache_result_hash, cleanup_api_used, snippet_expansions) =
+        match run_cleanup_and_snippets(
             app,
             &raw_for_cleanup,
             alternate.as_ref(),
@@ -1535,15 +1565,14 @@ pub async fn retry_transcription_impl(
             &telemetry,
         )
         .await
-    else {
-        hide_pill(app);
-        anyhow::bail!("Retry cleanup failed");
-    };
+        {
+            Ok(cleaned) => cleaned,
+            Err(shown) => return Err(anyhow::Error::msg(shown)),
+        };
     telemetry.complete_stage((!cleanup_api_used.is_empty()).then_some(cleanup_api_used.as_str()));
     if !has_deliverable_cleanup(&final_text, &cfg, &cleanup_api_used) {
         telemetry.discarded(FailureCategory::EmptyResponse);
-        hide_pill(app);
-        anyhow::bail!("No spoken content remained after cleanup");
+        return Err(retry_failure(app, "No text was left after cleanup").await);
     }
     let api_used = append_cleanup_api_used(api_used, &cleanup_api_used);
 

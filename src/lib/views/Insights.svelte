@@ -4,9 +4,7 @@
   import { startPolling } from '../polling';
   import { formatIpcError } from '../stores';
   import { normalizeExe } from '../appMappings';
-  import { MOTION_MS, MOTION_PX, motionMs, motionPx } from '../motion';
-  import { fly } from 'svelte/transition';
-  import { expoOut } from 'svelte/easing';
+  import { MOTION_MS, motionPx, pageSwap } from '../motion';
   import { isAndroid } from '../platform';
   import { contextsStore, loadContexts, orderedContexts } from '../contextsStore.svelte';
   import { githubState, refreshGithub } from '../githubStore.svelte';
@@ -15,6 +13,11 @@
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import { formatAppLabel } from './home/helpers';
+  import { haptic } from '../phone/native';
+  import { currentTab, phone, phoneAppLabel } from '../phone/phone.svelte';
+  import PhoneInsights from '../phone/PhoneInsights.svelte';
+  import PhoneStack from '../phone/PhoneStack.svelte';
+  import Segmented from '../components/Segmented.svelte';
   import HabitsTab from './insights/HabitsTab.svelte';
   import Overview from './insights/Overview.svelte';
   import PlacesTab from './insights/PlacesTab.svelte';
@@ -45,7 +48,7 @@
   const appNames = $derived(new Map(contextsStore.targets.map((target) => [normalizeExe(target.executable).replace(/\.exe$/, ''), target.app_name])));
   function placeName(name: string, kind: InsightsPlace['kind']): string {
     if (kind === 'site') return name;
-    return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || formatAppLabel(name);
+    return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || (phone.on ? phoneAppLabel(name, contextsStore.installedApps) : formatAppLabel(name));
   }
 
   /** Zero stands for every group, since no group has that id. */
@@ -116,6 +119,13 @@
     for (let node = page?.parentElement; node; node = node.parentElement) if (node.scrollTop > 0) node.scrollTop = 0;
   }
 
+  /**
+   * A detail screen comes in from the right, and going back comes in from the left. The screen that
+   * leaves is gone at once: two of them on screen together is what made Linux drop frames here.
+   */
+  const SCREEN_PX = 28;
+  const enter = (node: HTMLElement) => pageSwap(node, { axis: 'x', distance: (session.tab ? 1 : -1) * motionPx(SCREEN_PX), duration: MOTION_MS.panel });
+
   async function open(tab: InsightsTab) {
     session.tab = tab;
     await tick();
@@ -131,8 +141,18 @@
 
   $effect(() => {
     void session.tab;
-    void tick().then(scrollTop);
+    if (!phone.on) void tick().then(scrollTop);
   });
+
+  // The phone layout keeps this page mounted, so it catches up when someone comes back to it.
+  const onScreen = $derived(!phone.on || currentTab() === 'insights');
+  let wasOnScreen = true;
+  $effect(() => {
+    const now = onScreen;
+    if (now && !wasOnScreen) untrack(() => void load({ silent: data !== null }));
+    wasOnScreen = now;
+  });
+  const PHONE_RANGES: { value: InsightsRange; label: string }[] = [{ value: 7, label: 'Week' }, { value: 30, label: 'Month' }, { value: 90, label: '90 days' }, { value: 0, label: 'All' }];
 
   const contextName = (id: number) => {
     const context = contexts.find((entry) => entry.id === id);
@@ -165,7 +185,7 @@
     void loadContexts();
     void load({ silent: data !== null });
     void loadPricing();
-    const poll = startPolling(() => load({ silent: true }), 60_000, { immediate: false });
+    const poll = startPolling(async () => { if (onScreen) await load({ silent: true }); }, 60_000, { immediate: false });
     let unlisten: (() => void) | undefined;
     listen('verenu:transcribed', () => { if (!document.hidden) poll.request(); })
       .then((cleanup) => {
@@ -182,23 +202,13 @@
   });
 </script>
 
-<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && session.tab && !event.defaultPrevented && !document.querySelector('[aria-modal="true"]')) void back(); }} />
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && !phone.on && session.tab && !event.defaultPrevented && !document.querySelector('[aria-modal="true"]')) void back(); }} />
 
-<div class="insights" bind:this={page}>
-  <header class="head">
-    <div class="head-title">
-      {#if session.tab}
-        <button type="button" class="back" aria-label="Back to Insights" onclick={back}><Icon name="chevronLeft" size={18} /></button>
-      {/if}
-      <h1 class="ui-page-title page-h">{session.tab ? TAB_TITLES[session.tab] : 'Insights'}</h1>
-      {#if activeContext}
-        <button type="button" class="filter" aria-label="Show every context group, not only {activeContext.name}" onclick={clearContext}><span>{activeContext.name}</span><Icon name="close" size={12} /></button>
-      {/if}
-    </div>
-    <CompactSelect value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange}
-      second={contexts.length > 1 ? { label: 'Context group', value: session.contextId ?? 0, options: groupOptions, onchange: (id) => pickContext(id || null) } : undefined} />
-  </header>
+{#snippet ranges()}
+  <div class="dock-seg"><Segmented value={session.range} options={PHONE_RANGES} label="Date range" onchange={(range) => { haptic('tick'); pickRange(range); }} /></div>
+{/snippet}
 
+{#snippet notes()}
   {#if githubState.username && (github?.warning || githubState.error)}
     <p class="github-warning" role="status">{github?.warning || githubState.error}</p>
   {/if}
@@ -210,6 +220,60 @@
       </Callout>
     </div>
   {/if}
+{/snippet}
+
+{#snippet screen(tab: InsightsTab, loaded: InsightsPayload)}
+  {#if tab === 'habits'}<HabitsTab data={loaded} />
+  {:else if tab === 'places'}<PlacesTab data={loaded} {contexts} {placeName} oncontext={pickContext} />
+  {:else if tab === 'words'}<WordsTab data={loaded} {contextName} onadded={() => void load({ silent: true })} />
+  {:else}<SpeedTab data={loaded} {pricing} />{/if}
+{/snippet}
+
+{#if phone.on}
+  <PhoneStack tab="insights" page={session.tab} rootTools={ranges} pageTools={ranges} onclose={() => { session.tab = null; }}>
+    {#snippet root()}
+      <div class="insights ph-page">
+        <h1 class="sr-only">Insights</h1>
+        {@render notes()}
+        {#if data && !(never && !github)}
+          <div class="results" class:refreshing={status === 'loading'} aria-busy={status === 'loading'}>
+            <PhoneInsights {data} {pricing} metric={session.metric} {github} {rangeText} {placeName} {contexts} {activeContext}
+              onmetric={(metric) => (session.metric = metric)} onopen={(tab) => { haptic('light'); session.tab = tab; }} oncontext={pickContext} />
+          </div>
+        {:else if data}
+          <p class="ph-title">Insights</p>
+          <p class="ph-empty">{activeContext ? `Nothing dictated in ${activeContext.name} yet.` : 'Your first dictation starts this page. Tap the Verenu pill above your keyboard and say something.'}</p>
+          {#if activeContext}<button type="button" class="ph-btn" onclick={clearContext}>Show all context groups</button>{/if}
+        {/if}
+      </div>
+    {/snippet}
+    {#snippet detail(tab: InsightsTab)}
+      <div class="insights ph-page">
+        <header class="ph-head"><h1 class="ph-title">{TAB_TITLES[tab]}</h1></header>
+        {@render notes()}
+        {#if data}<div class="results" class:refreshing={status === 'loading'} aria-busy={status === 'loading'}>{@render screen(tab, data)}</div>{/if}
+      </div>
+    {/snippet}
+  </PhoneStack>
+{:else}
+<div class="insights" bind:this={page}>
+  <header class="head">
+    <div class="head-title">
+      {#key session.tab}
+        {#if session.tab}
+          <button type="button" class="back" aria-label="Back to Insights" onclick={back}><Icon name="chevronLeft" size={18} /></button>
+        {/if}
+        <h1 class="ui-page-title page-h" in:enter>{session.tab ? TAB_TITLES[session.tab] : 'Insights'}</h1>
+      {/key}
+      {#if activeContext}
+        <button type="button" class="filter" aria-label="Show every context group, not only {activeContext.name}" onclick={clearContext}><span>{activeContext.name}</span><Icon name="close" size={12} /></button>
+      {/if}
+    </div>
+    <CompactSelect value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange}
+      second={contexts.length > 1 ? { label: 'Context group', value: session.contextId ?? 0, options: groupOptions, onchange: (id) => pickContext(id || null) } : undefined} />
+  </header>
+
+  {@render notes()}
 
   {#if !data}
     {#if status === 'loading'}
@@ -230,17 +294,15 @@
   {:else}
     <div class="results" class:refreshing={status === 'loading'} aria-busy={status === 'loading'}>
       {#key session.tab}
-        <div class="screen" in:fly={{ y: motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.base), easing: expoOut }}>
-          {#if session.tab === 'habits'}<HabitsTab {data} />
-          {:else if session.tab === 'places'}<PlacesTab {data} {contexts} {placeName} oncontext={pickContext} />
-          {:else if session.tab === 'words'}<WordsTab {data} {contextName} onadded={() => void load({ silent: true })} />
-          {:else if session.tab === 'speed'}<SpeedTab {data} {pricing} />
+        <div class="screen" in:enter>
+          {#if session.tab}{@render screen(session.tab, data)}
           {:else}<Overview {data} {rows} metric={session.metric} {github} {rangeText} onmetric={(metric) => (session.metric = metric)} onopen={open} />{/if}
         </div>
       {/key}
     </div>
   {/if}
 </div>
+{/if}
 
 <style>
   .insights { position: relative; width: min(100%, var(--page-column)); min-width: 0; margin-inline: auto; padding: var(--page-pad-y) var(--page-pad-x) 48px; container: insights / inline-size; }
@@ -273,8 +335,8 @@
   .insights :global(.block > h2 + .note) { margin: calc(-1 * var(--s-4)) 0 0; }
 
   /* Ranked bars, shared by every tab. */
-  .insights :global(.rank-track) { position: relative; display: block; height: 6px; overflow: hidden; border-radius: 0 3px 3px 0; }
-  .insights :global(.rank-track > span) { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 0 3px 3px 0; background: var(--line-strong); }
+  .insights :global(.rank-track) { position: relative; display: block; height: 6px; overflow: hidden; border-radius: 3px; }
+  .insights :global(.rank-track > span) { position: absolute; top: 0; bottom: 0; left: 0; min-width: 6px; border-radius: 3px; background: var(--line-strong); }
   .insights :global(.rank-track > .strong) { background: var(--voice); }
 
   .insights :global(.rank-table) { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--fs-body); }

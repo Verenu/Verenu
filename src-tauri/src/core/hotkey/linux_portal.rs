@@ -40,7 +40,7 @@ pub(super) async fn connect() -> Result<GlobalShortcuts, Failure> {
             ),
         )
         .await?;
-        let options = std::collections::HashMap::<&str, zbus::zvariant::Value<'_>>::new();
+        let options = std::collections::HashMap::<&str, zbus::Variant<'_>>::new();
         let result = request("Registering Verenu's app identity", async {
             registry
                 .call::<_, _, ()>("Register", &(desktop_id(), options))
@@ -57,17 +57,36 @@ pub(super) async fn connect() -> Result<GlobalShortcuts, Failure> {
             log::info!("linux hotkey: desktop portal uses legacy app identity discovery");
         }
     }
-    request(
-        "Opening global shortcuts",
-        GlobalShortcuts::with_connection(connection),
-    )
-    .await
+    match request("Opening global shortcuts", async {
+        Ok::<_, std::convert::Infallible>(GlobalShortcuts::with_connection(connection).await)
+    })
+    .await?
+    {
+        Ok(shortcuts) => Ok(shortcuts),
+        Err(error) => {
+            let missing = matches!(error, ashpd::Error::PortalNotFound(_));
+            let mut failure = Failure::new("Opening global shortcuts", error.to_string());
+            failure.stale_portal = missing && hyprland_backend_installed();
+            Err(failure)
+        }
+    }
+}
+
+/// A portal that starts while no desktop is running leaves the Hyprland backend out, and keeps
+/// running that way after the next login. With the backend installed, a restart picks it up.
+fn hyprland_backend_installed() -> bool {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+        && gtk::glib::system_data_dirs().iter().any(|dir| {
+            dir.join("xdg-desktop-portal/portals/hyprland.portal")
+                .is_file()
+        })
 }
 
 #[derive(Debug)]
 pub(super) struct Failure {
     pub stage: &'static str,
     pub reason: String,
+    pub stale_portal: bool,
 }
 
 impl Failure {
@@ -75,6 +94,7 @@ impl Failure {
         Self {
             stage,
             reason: reason.into(),
+            stale_portal: false,
         }
     }
 
@@ -87,6 +107,9 @@ impl Failure {
     }
 
     pub fn note(&self) -> String {
+        if self.stale_portal {
+            return "Shortcuts are off because the desktop's shortcut service started without Hyprland.".into();
+        }
         let action = if matches!(
             self.stage,
             "Reading dictation shortcut" | "Finding available shortcut"
@@ -128,6 +151,15 @@ mod tests {
         assert!(note.contains("An app id is required"));
         assert!(note.contains("retry automatically"));
         assert!(!note.contains("choose another shortcut"));
+    }
+
+    #[test]
+    fn a_stale_portal_is_explained_without_technical_details() {
+        let mut failure = Failure::new("Opening global shortcuts", "portal not found: x.y.Z");
+        assert!(failure.note().contains("x.y.Z"));
+        failure.stale_portal = true;
+        assert!(failure.note().contains("started without Hyprland"));
+        assert!(!failure.note().contains("x.y.Z"));
     }
 
     #[test]

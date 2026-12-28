@@ -117,7 +117,7 @@ function ctx(overrides: Partial<PickerContext> = {}): PickerContext {
 describe('curatedRows', () => {
   it('marks a keyless provider as needing setup, not as gone', () => {
     const rows = curatedRows(ctx({ apiKeyStatus: { ...ALL_KEYS, openai: false } }));
-    const row = rows.find((r) => r.key === 'openai/gpt-4o-transcribe')!;
+    const row = rows.find((r) => r.key === 'openai/gpt-transcribe')!;
     expect(row.state).toBe('needs-setup');
     expect(row.remedy).toBe('add-key');
   });
@@ -247,6 +247,12 @@ describe('unverifiedRows', () => {
     const cache: ModelCatalogCache = { groq: providerCache({ ids: ['whisper-large-v3'], missing: { 'groq/whisper-large-v3-turbo': { count: 1, lastCountedAt: T0 } } }) };
     expect(curatedRows(ctx({ cache })).find((row) => row.id === 'whisper-large-v3-turbo')?.state).toBe('ready');
   });
+  it('does not offer retired OpenAI speech models that OpenAI still lists', () => {
+    const ids = ['gpt-4o-transcribe', 'gpt-4o-mini-transcribe-2025-12-15', 'whisper-1'];
+    const metadata = { 'whisper-1': { label: 'Whisper', tasks: ['transcription' as const] } };
+    const context = ctx({ cache: { openai: providerCache({ ids, metadata }) } });
+    expect([...discoveredRows(context), ...unverifiedRows(context)]).toEqual([]);
+  });
   it('only surfaces ids the catalog does not know', () => {
     const cache: ModelCatalogCache = {
       groq: providerCache({ ids: ['whisper-large-v3', 'distil-whisper-large-v3-en'] }),
@@ -301,7 +307,7 @@ describe('rowForSelection', () => {
 });
 
 describe('unavailableSelections', () => {
-  const selected = ['groq/whisper-large-v3', 'openai/gpt-4o-transcribe'];
+  const selected = ['groq/whisper-large-v3', 'openai/gpt-transcribe'];
 
   it('stays silent when the last fetch failed', () => {
     const cache: ModelCatalogCache = {
@@ -355,8 +361,8 @@ describe('unavailableSelections', () => {
     const cache: ModelCatalogCache = {
       openai: providerCache({
         ids: [],
-        everSeen: ['gpt-4o-transcribe'],
-        missing: missed('openai/gpt-4o-transcribe'),
+        everSeen: ['gpt-transcribe'],
+        missing: missed('openai/gpt-transcribe'),
       }),
     };
     const [found] = unavailableSelections('transcription', selected, ctx({ cache }));
@@ -389,15 +395,15 @@ describe('unavailableMessages', () => {
   });
 
   it('names the fallback that will pick up the work', () => {
-    const cache = { ...goneGroq(), openai: providerCache({ ids: ['gpt-4o-transcribe'] }) };
+    const cache = { ...goneGroq(), openai: providerCache({ ids: ['gpt-transcribe'] }) };
     const [message] = unavailableMessages(
       'transcription',
       'groq/whisper-large-v3',
-      ['openai/gpt-4o-transcribe'],
+      ['openai/gpt-transcribe'],
       ctx({ cache }),
     );
     expect(message).toContain('no longer offered by Groq');
-    expect(message).toContain('OpenAI GPT-4o Transcribe');
+    expect(message).toContain('OpenAI GPT Transcribe');
   });
 
   it('warns outright when nothing in the chain can run', () => {
@@ -412,10 +418,10 @@ describe('unavailableMessages', () => {
   });
 
   it('says a dead fallback will be skipped, not that the task changes model', () => {
-    const cache = { ...goneGroq(), openai: providerCache({ ids: ['gpt-4o-transcribe'] }) };
+    const cache = { ...goneGroq(), openai: providerCache({ ids: ['gpt-transcribe'] }) };
     const [message] = unavailableMessages(
       'transcription',
-      'openai/gpt-4o-transcribe',
+      'openai/gpt-transcribe',
       ['groq/whisper-large-v3'],
       ctx({ cache }),
     );
@@ -445,10 +451,10 @@ describe('firstRunnable', () => {
   it('skips over models that cannot run right now', () => {
     const cache: ModelCatalogCache = {
       groq: providerCache({ ids: [], missing: missed('groq/whisper-large-v3') }),
-      openai: providerCache({ ids: ['gpt-4o-transcribe'] }),
+      openai: providerCache({ ids: ['gpt-transcribe'] }),
     };
-    const chain = ['groq/whisper-large-v3', 'openai/gpt-4o-transcribe'];
-    expect(firstRunnable(chain, ctx({ cache }))).toBe('openai/gpt-4o-transcribe');
+    const chain = ['groq/whisper-large-v3', 'openai/gpt-transcribe'];
+    expect(firstRunnable(chain, ctx({ cache }))).toBe('openai/gpt-transcribe');
   });
 
   it('returns null when nothing in the chain is usable', () => {

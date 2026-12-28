@@ -6,16 +6,17 @@
   /** Three short scenes of the product happening. Nothing waits for them: the button below works throughout. */
   let { mark, size, small }: { mark: LivingMark; size: number; small: number } = $props();
 
-  // A tilde marks the "um"s. Only those go, because that is all every speech model setup removes.
+  // A tilde marks what clean-up takes out: the "um"s, and what the speaker took back.
   const scenes = [
     { place: 'chat', said: "~um hey I'm ~uh ten minutes late ~um just order without me", written: "Hey, I'm ten minutes late. Just order without me." },
-    { place: 'mail', said: 'hi Dana ~uh Thursday works but ~um can we make it two', written: 'Hi Dana, Thursday works, but can we make it two?' },
+    { place: 'mail', said: 'hi Dana ~uh does ~Tuesday ~sorry Thursday work for you', written: 'Hi Dana, does Thursday work for you?' },
     { place: 'note', said: '~um eggs the good bread ~uh and coffee', written: 'Eggs, the good bread, and coffee.' },
   ];
   let at = $state(0);
   // svelte-ignore state_referenced_locally
   let open = $state(mark.reduced);
   let spoken = $state(0);
+  let struck = $state(false);
   let taken = $state(false);
   let writer = $state<Writer>();
   let wordEls: HTMLElement[] = $state([]);
@@ -34,7 +35,7 @@
     async function play() {
       await wait(1100);
       for (at = 0; ; at++) {
-        spoken = 0; taken = false; wordEls = []; open = true;
+        spoken = 0; struck = false; taken = false; wordEls = []; open = true;
         resting = '';
         mark.level = 0.1;
         pose('listen');
@@ -49,8 +50,11 @@
           await wait(w.stray ? 150 : 60);
         }
         mark.level = 0;
-        await wait(420);
-        // Let go. Real words fall into the bars, the strays drift off.
+        await wait(300);
+        // Let go. What does not belong is crossed out first, then the rest falls into the bars.
+        struck = true;
+        pose('think');
+        await wait(620);
         wordEls.forEach((el, i) => {
           if (!el) return;
           const r = el.getBoundingClientRect();
@@ -60,7 +64,6 @@
           if (!said[i].stray) setTimeout(() => alive && mark.kick(b, 420), 170 + i * 22);
         });
         taken = true;
-        pose('think');
         await wait(760);
         await writer?.write();
         await wait(1700);
@@ -91,7 +94,7 @@
       </div>
     </div>
     <p class="said" aria-hidden="true">
-      {#if !mark.reduced}{#each said as w, i (i)}<span class:on={i < spoken} class:stray={w.stray} class:taken style:--i={i} bind:this={wordEls[i]}>{w.text}</span>{' '}{/each}{/if}
+      {#if !mark.reduced}{#each said as w, i (i)}<span class:on={i < spoken} class:stray={w.stray} class:struck class:taken style:--i={i} bind:this={wordEls[i]}>{w.text}</span>{' '}{/each}{/if}
     </p>
   {/key}
   <div style:height="{small * 1.2}px"></div>
@@ -99,8 +102,8 @@
 
 <style>
   p { margin: 0; }
-  .scene { position: absolute; inset: 56px 0 0; display: grid; grid-template: 1fr auto auto / minmax(0, clamp(480px, 38vw, 620px)); justify-content: center; padding-inline: 24px; }
-  .place { grid-area: 1 / 1; align-self: center; min-height: 100px; font-size: clamp(16px, 1.3vw, 20px); line-height: 1.45; color: var(--ink); opacity: 0; transform: translate3d(0, 12px, 0); transition: opacity 280ms ease, transform 520ms var(--ui-ease-out); }
+  .scene { position: absolute; inset: 56px 0 0; display: grid; grid-template: 1fr auto auto / minmax(0, clamp(400px, 32vw, 520px)); justify-content: center; padding-inline: 24px; }
+  .place { grid-area: 1 / 1; align-self: center; min-height: 100px; font-size: clamp(15px, 1.05vw, 17px); line-height: 1.45; color: var(--ink); opacity: 0; transform: translate3d(0, 12px, 0); transition: opacity 280ms ease, transform 520ms var(--ui-ease-out); }
   .place.open { opacity: 1; transform: none; }
   .field { min-height: 1.45em; }
   .them { width: fit-content; background: var(--paper-3); border-radius: 18px 18px 18px 5px; padding: 8px 14px; margin-bottom: 12px; }
@@ -110,10 +113,12 @@
   .mail .field { padding-top: 12px; }
   .title { font-weight: 600; font-size: 21px; margin-bottom: 6px; }
   .note .field { border-top: 1px solid var(--line); padding-top: 10px; }
-  .said { grid-area: 2 / 1; align-self: end; padding-inline: 19px; font-size: clamp(17px, 1.7vw, 24px); letter-spacing: -0.015em; line-height: 1.35; min-height: 2.7em; padding-bottom: 14px; color: var(--ink-soft); text-wrap: balance; }
+  .said { grid-area: 2 / 1; align-self: end; padding-inline: 19px; font-size: clamp(16px, 1.35vw, 20px); letter-spacing: -0.015em; line-height: 1.35; min-height: 2.7em; padding-bottom: 14px; color: var(--ink-soft); text-wrap: balance; }
   .said span { display: inline-block; opacity: 0; transform: translateY(6px); transition: opacity 160ms ease, transform 260ms var(--ui-ease-out); }
   .said span.on { opacity: 1; transform: none; }
-  .said span.stray { color: var(--ink-mute); }
+  .said span.stray { position: relative; color: var(--ink-mute); }
+  .said span.stray::after { content: ''; position: absolute; left: -1px; right: -1px; top: 54%; height: 2px; border-radius: 1px; background: var(--danger); transform: scaleX(0); transform-origin: 0 50%; transition: transform 240ms var(--ui-ease-out) calc(var(--i) * 22ms); }
+  .said span.stray.struck::after { transform: none; }
   .said span.on.taken { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.5); transition: opacity 300ms ease calc(80ms + var(--i) * 22ms), transform 420ms cubic-bezier(0.77, 0, 0.175, 1) calc(var(--i) * 22ms); }
   .said span.on.stray.taken { transform: translateY(-14px); transition: opacity 260ms ease, transform 420ms var(--ui-ease-out); }
   @media (max-width: 720px) { .place { font-size: 15px; } .field { min-height: 2.9em; } .chat .field { min-height: calc(2.9em + 20px); } .row { padding: 5px 0; } }

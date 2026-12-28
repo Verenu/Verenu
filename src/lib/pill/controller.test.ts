@@ -112,7 +112,7 @@ it('runs each action once and falls back to leaving when it fails', async () => 
   send({ state: 'error', message: 'Nope' });
   expect(pill.view.message).toBe('Nope');
   await pill.act();
-  expect(invoke).toHaveBeenLastCalledWith('retry_transcription');
+  expect(invoke).toHaveBeenLastCalledWith('retry_transcription', { newestOnly: true });
   send({ state: 'cancelled' });
   invoke.mockRejectedValueOnce(new Error('gone'));
   await pill.act();
@@ -121,6 +121,21 @@ it('runs each action once and falls back to leaving when it fails', async () => 
   pill.dismiss();
   expect(invoke).toHaveBeenCalledWith('hide_dictation_pill', { expectedState: 'interrupted' });
   expect(invoke).toHaveBeenLastCalledWith('dismiss_cancelled_capture');
+});
+
+it('keeps the reason a retry failed', async () => {
+  const { pill, invoke, send } = setup();
+  send({ state: 'error', message: 'No speech detected' });
+  invoke.mockImplementationOnce(async () => {
+    send({ state: 'processing' });
+    send({ state: 'error', message: 'Nothing transcribed' });
+    throw new Error('Nothing transcribed');
+  });
+  await pill.act();
+  expect(pill.view).toMatchObject({ state: 'error', message: 'Nothing transcribed' });
+  invoke.mockRejectedValueOnce(new Error('Already recording'));
+  await pill.act();
+  expect(pill.view.state).toBe('idle');
 });
 
 it('confirms a copy and then leaves', async () => {

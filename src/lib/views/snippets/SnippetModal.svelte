@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { phone } from '../../phone/phone.svelte';
   import { untrack } from 'svelte';
   import { invoke } from '../../tauri';
   import { formatIpcError, type Snippet } from '../../stores';
@@ -193,7 +194,7 @@
   {/if}
 
   {#snippet footer()}
-    <button type="button" class="btn-ghost" onclick={onClose}>Cancel</button>
+    {#if !phone.on}<button type="button" class="btn-ghost" onclick={onClose}>Cancel</button>{/if}
     <button type="button" class="btn-primary" onclick={() => void saveModal()} disabled={saving}>{mode === 'add' ? 'Add snippet' : 'Save changes'}</button>
   {/snippet}
 </Dialog>

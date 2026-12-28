@@ -37,6 +37,46 @@ for (const preference of ['no-preference', 'reduce']) {
   });
 }
 
+test('Insights details come in from the right and the overview from the left, one screen at a time', async ({ page }) => {
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,app_name) VALUES(?,?,200,200,40000,?,?) RETURNING id')
+    .get('Public synthetic motion sample.', 'Public synthetic motion sample.', 'fixture-model', 'Synthetic app');
+  try {
+    await page.reload();
+    await page.locator('[data-debug-id="nav.insights"]').click();
+    const habits = page.locator('[data-insight="habits"]');
+    await expect(habits).toBeVisible();
+    await page.evaluate(() => {
+      window.__entries = [];
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (keyframes, ...rest) {
+        const x = this.matches('.insights .screen, .insights h1') && /translate3d\((-?[\d.]+)px/.exec(keyframes?.[0]?.transform ?? '');
+        if (x) window.__entries.push({ part: this.tagName, from: Math.sign(Number(x[1])), screens: document.querySelectorAll('.insights .screen').length });
+        return animate.call(this, keyframes, ...rest);
+      };
+    });
+    // Svelte starts each entrance with an extra animation for its delay, so one entrance is recorded more than once.
+    const entries = async () => {
+      await expect.poll(() => page.evaluate(() => new Set(window.__entries.map(entry => entry.part)).size)).toBe(2);
+      await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.insights .screen, .insights h1')]
+        .flatMap(element => element.getAnimations()).filter(animation => animation.playState === 'running').length)).toBe(0);
+      const seen = await page.evaluate(() => window.__entries.splice(0).map(entry => JSON.stringify(entry)));
+      return [...new Set(seen)].map(entry => JSON.parse(entry)).sort((a, b) => a.part.localeCompare(b.part));
+    };
+    await habits.click();
+    expect(await entries()).toEqual([{ part: 'DIV', from: 1, screens: 1 }, { part: 'H1', from: 1, screens: 1 }]);
+    const back = page.getByRole('button', { name: 'Back to Insights', exact: true });
+    await expect(back).toBeFocused();
+    await back.click();
+    expect(await entries()).toEqual([{ part: 'DIV', from: -1, screens: 1 }, { part: 'H1', from: -1, screens: 1 }]);
+    await expect(habits).toBeFocused();
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    db.close();
+  }
+});
+
 // Records, once per frame, the things that used to jump: window scroll, the rail lists, and the Home header.
 async function watchFrames(page) {
   await page.evaluate(() => {
