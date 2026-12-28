@@ -328,13 +328,15 @@ export function createPillEngine(
 
   /* ---------- the card's rows ---------- */
   const slots = Array.from({ length: ROWS }, () => ({
-    key: '', row: null as Row | null, waits: false, text: '', next: '', time: '',
+    key: '', row: null as Row | null, waits: false, text: '', next: '', time: '', tone: 'ink' as Row['tone'],
   }));
   const at = (slot: number) => ROW + slot * PER_ROW;
 
   function setText(i: number, text: string) {
     slots[i].text = slots[i].next = text;
     el.rows[i].text.textContent = text;
+    // The color belongs to the words, so it never reaches the ones that are fading out.
+    el.rows[i].row.dataset.tone = slots[i].tone;
   }
 
   function aimRows(rows: Row[], l: Layout, ox: number, oy: number, jump: boolean) {
@@ -360,6 +362,7 @@ export function createPillEngine(
         if (i < 0) return;
         slots[i].key = row.key;
         slots[i].time = el.rows[i].time.textContent = '';
+        slots[i].tone = row.tone;
         setText(i, text);
         snap(at(i), 0);
         snap(at(i) + 1, x);
@@ -371,11 +374,11 @@ export function createPillEngine(
       slot.row = row;
       const node = el.rows[i].row;
       node.style.width = `${place.w}px`;
-      node.dataset.tone = row.tone;
+      slot.tone = row.tone;
       // The words change in place, so the row and its time never blink. They can
       // change back while the old ones fade, so this looks at what is on screen.
       slot.next = text;
-      if (slot.text !== text && (jump || slot.waits)) setText(i, text);
+      if (slot.text === text || jump || slot.waits) setText(i, text);
       aim(at(i) + 3, slot.text === text ? 1 : 0, slot.text === text ? 'fadeIn' : 'fadeOut');
       if (!slot.waits) aim(at(i), 1, 'fadeIn');
       aim(at(i) + 1, x, 'move');
@@ -414,6 +417,9 @@ export function createPillEngine(
     const [offX, offY] = offset();
     const left = held(p[AX], CANVAS_W, p[W], gap) - offX;
     const top = held(p[AY], CANVAS_H, p[H], gap) - offY;
+    const crossing = (o: number) => Math.abs(p[o] - t[o]) > 18 || Math.abs(p[o + 1] - t[o + 1]) > 18;
+    // Nothing is written where the mark or a button still has to pass.
+    const passing = crossing(CX) || BUTTONS.some((_, i) => p[BUTTON + i * 3] > CLEAR && crossing(BUTTON + i * 3 + 1));
     const inside = (y: number, h: number) => y > top - 6 && y + h < top + p[H] + 6;
     for (let i = 0; i < ROWS; i++) {
       const slot = slots[i];
@@ -424,7 +430,7 @@ export function createPillEngine(
       }
       if (!slot.waits) continue;
       // Not over words that are still on their way out of the same place.
-      const taken = leaving || slots.some((_, k) => k !== i && p[at(k)] > CLEAR && Math.abs(p[at(k) + 2] - t[o + 2]) < ROW_H - 4);
+      const taken = leaving || passing || slots.some((_, k) => k !== i && p[at(k)] > CLEAR && Math.abs(p[at(k) + 2] - t[o + 2]) < ROW_H - 4);
       if (now < (slot.row?.notBefore ?? 0) || taken || p[W] < layout.w - 40 || !inside(t[o + 2], ROW_H)) waiting = true;
       else { slot.waits = false; aim(o, 1, 'fadeIn'); }
     }
@@ -433,8 +439,7 @@ export function createPillEngine(
     if (wordWaits) {
       const at = t[WORD + word * 3 + 1];
       const fits = at > left - 20 && at + layout.tw < left + p[W] + 20 && p[H] > layout.h - 14;
-      const far = Math.abs(p[CX] - t[CX]) > 18 || Math.abs(p[CY] - t[CY]) > 18;
-      if (leaving || far || !fits) waiting = true;
+      if (leaving || passing || !fits) waiting = true;
       else { wordWaits = false; aim(WORD + word * 3, 1, 'fadeIn'); }
     }
     for (let i = 0; i < BUTTONS.length; i++) {
@@ -607,6 +612,8 @@ export function createPillEngine(
    */
   function rotate(from: Layout, to: Layout) {
     if (from.w !== to.h || from.h !== to.w || from.text || to.text || from.rows || to.rows) return false;
+    // A card that is still folding up has a shape of its own.
+    if (Math.abs(p[W] - from.w) > 6 || Math.abs(p[H] - from.h) > 6) return false;
     const way = isUpright(edge) ? 1 : -1;
     const [offX, offY] = offset();
     const x0 = middle(AX, CANVAS_W, frame.w) - offX;
@@ -662,6 +669,8 @@ export function createPillEngine(
     aim(TURN, isUpright(edge) ? Math.PI / 2 : 0, 'fly');
     p[TURN] = visible ? t[TURN] + left : t[TURN];
     if (!visible) v[TURN] = 0;
+    // It comes back away from the pointer, so nobody points at it any more.
+    if (swapped) view = { ...view, open: false };
     if (visible || swapped) onEdge?.(visible);
     swapped = false;
     layout = null;

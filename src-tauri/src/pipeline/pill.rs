@@ -562,9 +562,23 @@ fn show_native_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
     if created {
         wait_for_pill_frontend(app);
     }
+    let from = edge_on_screen(app);
     let generation = next_reveal();
-    let moved = next_pill_placement(app, &pill, None);
+    let moved = next_pill_placement(app, &pill, from);
     reveal_pill(app, &pill, state, message, moved, generation);
+    if from.is_some() {
+        replay_pill_state(app);
+    }
+}
+
+/// The edge a visible pill is on, if another one is chosen by now. It is shown
+/// there first, and then makes the same trip as for a choice in Settings.
+fn edge_on_screen(app: &AppHandle) -> Option<PillEdge> {
+    if !is_on_screen() {
+        return None;
+    }
+    let shown = CURRENT_PILL_SNAPSHOT.lock().map_or("", |snapshot| snapshot.edge);
+    super::pill_flight::starting_edge(shown, configured_edge(app))
 }
 
 fn wait_for_pill_frontend(app: &AppHandle) {
@@ -739,6 +753,7 @@ fn reveal_pill(
             // Already on screen and in place or on its way: the state is all that changes.
             announce(app);
         } else {
+            super::pill_flight::cancel();
             if let Some(moved) = &moved {
                 pill_position::apply_pill_placement(pill, moved.placement);
             }
@@ -1185,6 +1200,16 @@ pub(super) fn reject_with_pill(app: &AppHandle, msg: &str) {
         crate::media::sound::play(crate::media::sound::SoundCue::Error);
     }
     show_pill_msg(app, error_state(app), Some(msg));
+}
+
+/// A dictation that never started. There is no recording to retry, so this is a
+/// notice and not the error pill.
+pub(super) fn show_start_failure(app: &AppHandle, msg: &str) {
+    super::emit_error(app, msg);
+    if super::start_stop_sounds_enabled(app) {
+        crate::media::sound::play(crate::media::sound::SoundCue::Error);
+    }
+    show_pill_msg(app, "clipboard_warning", Some(msg));
 }
 
 #[cfg(test)]

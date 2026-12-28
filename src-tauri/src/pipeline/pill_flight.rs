@@ -3,6 +3,7 @@
 //! The window is one more spring, with the same feel as the page's `fly`. A new
 //! destination in mid air only changes where it is heading.
 use super::pill_position::{PillEdge, PillPlacement};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, WebviewWindow};
@@ -39,9 +40,12 @@ impl Spring {
 
 struct Flight {
     to: PillPlacement,
+    /// Tells the thread that flies it apart from one whose flight was cancelled.
+    id: u64,
 }
 
 static FLIGHT: Mutex<Option<Flight>> = Mutex::new(None);
+static FLIGHTS: AtomicU64 = AtomicU64::new(0);
 
 /// While the window is in the air, nothing else may place it.
 pub(super) fn in_progress() -> bool {
@@ -71,13 +75,17 @@ pub(super) fn fly(app: &AppHandle, pill: &WebviewWindow, to: PillPlacement) {
         super::pill::put_pill_at(app, pill, to);
         return;
     };
-    {
+    let id = {
         let Ok(mut flight) = FLIGHT.lock() else { return };
         // Whoever flies it already looks here before every step.
-        if flight.replace(Flight { to }).is_some() {
+        if let Some(flight) = flight.as_mut() {
+            flight.to = to;
             return;
         }
-    }
+        let id = FLIGHTS.fetch_add(1, Ordering::Relaxed);
+        *flight = Some(Flight { to, id });
+        id
+    };
     let (app, pill) = (app.clone(), pill.clone());
     tauri::async_runtime::spawn_blocking(move || {
         let mut clock = FrameClock::new(to);
@@ -92,7 +100,7 @@ pub(super) fn fly(app: &AppHandle, pill: &WebviewWindow, to: PillPlacement) {
             before = now;
             let to = {
                 let Ok(mut flight) = FLIGHT.lock() else { return };
-                let Some(target) = flight.as_ref().map(|flight| flight.to) else { return };
+                let Some(target) = flight.as_ref().filter(|flight| flight.id == id).map(|flight| flight.to) else { return };
                 x.advance(f64::from(target.x), dt);
                 y.advance(f64::from(target.y), dt);
                 if x.arrived(f64::from(target.x)) && y.arrived(f64::from(target.y)) {

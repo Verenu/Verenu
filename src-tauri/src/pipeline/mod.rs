@@ -86,6 +86,10 @@ mod pill {
         super::emit_error(app, msg);
     }
 
+    pub(crate) fn show_start_failure(app: &AppHandle, msg: &str) {
+        app.emit("verenu:error", msg).ok();
+    }
+
     pub(crate) fn show_cancelled_pill(_app: &AppHandle) {}
 
     pub(crate) fn show_interrupted_pill(_app: &AppHandle) {}
@@ -1485,7 +1489,11 @@ async fn run_retry(
 ) -> anyhow::Result<db::RecentEntry> {
     let mut capture = match state::retry_source(state, newest_only) {
         Ok(capture) => capture,
-        Err(reason) => return Err(retry_failure(app, &reason).await),
+        Err(reason) => {
+            // This reason counts, not the services that failed before.
+            steps::StepFeed::start(app);
+            return Err(retry_failure(app, &reason).await);
+        }
     };
     state::note_sensitivity_retry(state);
     let analytics = app

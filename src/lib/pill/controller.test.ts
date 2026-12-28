@@ -282,6 +282,20 @@ it('leaves time to read an error after the pointer has gone', () => {
   expect(pill.view.state).toBe('idle');
 });
 
+it('folds up at once, and still leaves in time, once it comes back away from the pointer', () => {
+  const { pill, send } = setup();
+  send({ state: 'error', message: 'No speech detected' });
+  pill.point(true);
+  vi.advanceTimersByTime(200);
+  expect(pill.view.open).toBe(true);
+  pill.leftPointer();
+  expect(pill.view.open).toBe(false);
+  vi.advanceTimersByTime(4000);
+  expect(pill.view.state).toBe('error');
+  vi.advanceTimersByTime(2000);
+  expect(pill.view.state).toBe('idle');
+});
+
 it('goes on counting where Undo brings a recording back', async () => {
   const { pill, send } = setup();
   send({ state: 'handsfree' });

@@ -297,6 +297,51 @@ test('rotates as one object to another edge, also when it is sent back halfway',
   expect([box.width, box.height]).toEqual([32, 126]);
 });
 
+test('writes nothing where a button still passes, also when an open error is sent back', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  await pill.send({ state: 'error', message: 'No microphone detected' });
+  await settle(pill);
+  await page.evaluate(() => window.native.emit('pill-hover', true));
+  await expect.poll(async () => (await pill.box()).height).toBeGreaterThan(60);
+  await settle(pill);
+  const crossings = await page.evaluate(async () => {
+    const found = [];
+    const strength = new Map();
+    const opacity = node => Number(getComputedStyle(node).opacity);
+    // Words that are on their way out are fine. New ones have to wait.
+    const arriving = node => {
+      const before = strength.get(node) ?? 0;
+      strength.set(node, opacity(node));
+      return opacity(node) > 0.2 && opacity(node) >= before;
+    };
+    const watch = async (count) => {
+      for (let i = 0; i < count; i++) {
+        await new Promise(done => requestAnimationFrame(done));
+        const texts = [...document.querySelectorAll('.word, .row')].filter(arriving).flatMap(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return node.textContent ? [...range.getClientRects()].map(rect => [node.textContent, rect]) : [];
+        });
+        for (const button of [...document.querySelectorAll('.control:enabled')].filter(node => opacity(node) > 0.2)) {
+          const at = button.getBoundingClientRect();
+          for (const [text, rect] of texts) {
+            const over = Math.min(at.right, rect.right) - Math.max(at.left, rect.left) > 6 && Math.min(at.bottom, rect.bottom) - Math.max(at.top, rect.top) > 6;
+            if (over) found.push(`${button.ariaLabel} over ${text}`);
+          }
+        }
+      }
+    };
+    window.native.send({ edge: 'left' });
+    await watch(4);
+    window.native.send({ edge: 'bottom' });
+    await watch(60);
+    window.native.send({ edge: 'right' });
+    await watch(90);
+    return found;
+  });
+  expect(crossings).toEqual([]);
+});
+
 test('takes clicks only where the capsule rests, tied to the state on screen', async ({ page, session }) => {
   const pill = await openPill(page, session);
   await pill.send({ state: 'recording' });
@@ -351,7 +396,11 @@ test('a loading model closes a ring, says which model, and never finishes on its
   await expect(page.getByRole('status')).toHaveText('');
   await expect(page.getByRole('status')).toHaveText('Loading speech model');
   await page.waitForTimeout(4500);
-  expect(await lit()).toBe(11);
+  // The last piece keeps pulsing, so it counts in some frames. All twelve would mean it is done.
+  for (let i = 0; i < 8; i++) {
+    expect([10, 11]).toContain(await lit());
+    await page.waitForTimeout(150);
+  }
   await pill.send({ state: 'processing' });
   await expect(page.getByRole('status')).toHaveText('Transcribing');
   await pill.send({ stage: 'cleaning' });
@@ -390,6 +439,33 @@ test.describe('with reduced motion', () => {
     });
     await pill.send({ state: 'error', message: 'Connection failed' });
     expect(await seen).toHaveLength(2);
+  });
+
+  test('an open card fades out once and comes back closed on another edge', async ({ page, session }) => {
+    const pill = await openPill(page, session);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await pill.send({ state: 'handsfree' });
+    await settle(pill);
+    await page.evaluate(() => window.native.emit('pill-hover', true));
+    await expect.poll(async () => (await pill.box()).height).toBeGreaterThan(60);
+    await settle(pill);
+    const blinks = await page.evaluate(async () => {
+      let count = 0;
+      let visible = true;
+      window.native.send({ edge: 'left' });
+      setTimeout(() => window.native.emit('pill-hover', false), 150);
+      const end = performance.now() + 1400;
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame);
+        const now = Number(document.querySelector('.stage').style.opacity) > 0.5;
+        if (visible && !now) count++;
+        visible = now;
+      }
+      return visible ? count : -1;
+    });
+    expect(blinks).toBe(1);
+    const box = await pill.box();
+    expect([box.width, box.height]).toEqual([32, 126]);
   });
 
   test('keeps the capsule on screen when only the mark inside changes', async ({ page, session }) => {

@@ -278,6 +278,13 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
       if (view.state === 'idle') return;
       timers.set('point', () => { view.open = on; change(view); }, on ? OPEN_MS : CLOSE_MS);
     },
+    /** The pill came back somewhere else, away from whoever was pointing at it. */
+    leftPointer() {
+      if (held && timers.has('leave')) leaveAfter(Math.min(leaveMs, view.state === 'done' ? 900 : NOTICE_MS));
+      timers.clear('point');
+      held = false;
+      view.open = false;
+    },
     toggleAll() {
       view.all = !view.all;
       savedAll.set(view.all);

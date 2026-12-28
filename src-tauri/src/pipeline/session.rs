@@ -320,15 +320,10 @@ pub fn start_recording_session(
             }),
             ..Default::default()
         });
-        hide_pill(app);
-        app.emit(
-            "verenu:error",
-            format!(
-                "Failed to start recording: {}",
-                crate::api::user_facing_message(&e)
-            ),
-        )
-        .ok();
+        super::pill::show_start_failure(
+            app,
+            &format!("Failed to start recording: {}", crate::api::user_facing_message(&e)),
+        );
     }
 }
 
