@@ -428,6 +428,7 @@ fn allowed(command: &str) -> bool {
         command,
         "frontend_ready"
             | "check_for_update"
+            | "stable_updates_available"
             | "get_all_settings"
             | "nvidia_reuse_status"
             | "nvidia_reuse_check"
@@ -443,6 +444,9 @@ fn allowed(command: &str) -> bool {
             | "skip_legal"
             | "delete_my_data"
             | "get_install_id"
+            | "get_update_restart"
+            | "get_failed_update"
+            | "set_unsaved_text"
             | "check_hotkey"
             | "set_hotkey_capture"
             | "save_hotkey"

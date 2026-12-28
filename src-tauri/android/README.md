@@ -16,6 +16,7 @@ documented in `docs/ANDROID.md` — this directory is ONLY what the OS requires:
 | `kotlin/com/verenu/app/VerenuDictateContract.kt` | Actions, extras and result codes that other apps rely on |
 | `kotlin/com/verenu/app/VerenuKeystore.kt` | `EncryptedSharedPreferences` (Android Keystore) credential store |
 | `kotlin/com/verenu/app/VerenuUpdatePolicy.kt` | Package, signer, and version-code checks for update APKs |
+| `kotlin/com/verenu/app/VerenuUpdateJob.kt` | Daily update check while the app is closed, its notification, and cleanup after an update |
 | `kotlin/com/verenu/app/VerenuUpdaterPlugin.kt` | Tauri commands for install permission and Android installer handoff |
 | `res/xml/accessibility_service_config.xml` | Accessibility-service declaration |
 | `res/values/verenu_strings.xml` | Service, notification and dictation sheet strings |

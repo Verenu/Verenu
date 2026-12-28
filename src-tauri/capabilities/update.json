@@ -1,0 +1,11 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/schema/capabilities.schema.json",
+  "identifier": "update",
+  "description": "Permissions for the page shown while an update changes the database",
+  "windows": ["update"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "shell:default"
+  ]
+}

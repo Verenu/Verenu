@@ -17,7 +17,7 @@
       <p>Talk, then let go. Your words appear where the cursor is, in any app.</p>
     {/if}
   </div>
-  <textarea class="ui-input" rows="3" aria-label="Try dictation here" placeholder={android ? 'Tap here to try it' : 'Click here to try it'}></textarea>
+  <textarea class="ui-input" rows="3" data-throwaway-text aria-label="Try dictation here" placeholder={android ? 'Tap here to try it' : 'Click here to try it'}></textarea>
 </section>
 
 <style>

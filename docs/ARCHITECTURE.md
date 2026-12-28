@@ -72,6 +72,8 @@ never falls back to mocks when authentication or backend calls fail.
 - `src/` contains the Svelte application, settings registry, stores, setup wizard, views, and shared components.
 - `src-tauri/src/pipeline/` contains pipeline orchestration and its transcription, cleanup, style, injection, persistence, and repair stages.
 - `src-tauri/src/api/` contains cloud provider clients, prompt assembly, status checks, and update logic.
+- `src-tauri/src/update_restart.rs` decides when an installed update may restart Verenu and restores the window. `src-tauri/src/relaunch.rs` starts the new version.
+- `src-tauri/src/data/db_upgrade.rs` copies the database before a format change and can put the copy back. `src-tauri/src/update_status.rs` runs that change in its own small window (`update.html`), before the main window or its data exist. A new schema step must be safe to run again after a crash.
 - `src-tauri/src/local_stt/` and `src-tauri/src/local_llm/` manage local model manifests, downloads, verification, runtimes, and inference.
 - `src-tauri/src/core/` contains hotkeys, injection, Context resolution, browser probing, and contextual formatting.
 - `src-tauri/src/data/` contains SQLite access, the settings store, credentials, vocabulary, and snippets.

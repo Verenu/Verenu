@@ -13,7 +13,11 @@ pub async fn delete_history_entry(app: AppHandle, id: i64) -> Result<(), String>
         if let Some(uuid) = &uuid {
             archive::delete_history_copy(&archive::root(), uuid)?;
         }
-        db::delete_history_entry(db, id)
+        db::delete_history_entry(db, id)?;
+        // The copy from before an update still holds the entry.
+        #[cfg(desktop)]
+        crate::data::db_upgrade::prune(&crate::app_db_path(), 0);
+        Ok(())
     })
     .await
 }

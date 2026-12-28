@@ -1195,7 +1195,10 @@ pub fn get_dev_logging_enabled() -> bool {
 }
 
 #[tauri::command]
-pub fn notify_update_available(app: AppHandle, version: String) -> Result<(), String> {
+pub async fn notify_update_available(app: AppHandle, version: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return crate::android::updater::notify(&app, &version).await;
+    #[cfg(not(target_os = "android"))]
     crate::system::notify::notify_update_available(&app, &version)
 }
 

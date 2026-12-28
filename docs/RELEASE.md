@@ -1,60 +1,5 @@
 # Release Process
 
-## Android update publication contract
-
-Android uses the existing startup, six-hour, and reconnect update checks and
-stable/beta preference. No APK job is enabled in the nightly workflow yet.
-Until a compatible APK is published, Android receives no update offer.
-
-Publish signed, standalone APKs on the same GitHub Release as the desktop
-assets, using these exact, case-sensitive names:
-
-- `Verenu_<version>_android_arm64-v8a.apk` for ARM64 phones.
-- `Verenu_<version>_android_x86_64.apk` for x86_64 devices.
-- `Verenu_<version>_android_universal.apk` as an optional fallback containing
-  every supported ABI and its native inference runtimes.
-
-For example, `Verenu_0.21.0-nightly.20261006_android_arm64-v8a.apk` belongs
-on a prerelease from `master`. A stable APK uses `Verenu_0.21.0_android_arm64-v8a.apk`
-on a normal release. The filename version must match the app's semantic version.
-Each device prefers its ABI-specific APK, then universal. Debug APKs, split APKs,
-AABs, other ABIs, and desktop assets are not update candidates.
-
-Include GitHub's `sha256:` asset digest or an entry for the exact filename in
-`SHA256SUMS.txt`. The updater refreshes release metadata before downloading and
-blocks stale offers, missing verification metadata, checksum mismatches, empty
-downloads, and downloads over 1 GiB. Downloads stay in private cache storage;
-the FileProvider exposes only the update subdirectory to Android's installer.
-
-When enabling Android release CI later:
-
-1. Build release APKs with the existing application ID and the same persistent
-   signing key across stable and nightly builds. Keep signing secrets in CI.
-   Debug builds signed with a development key cannot receive production updates.
-   The current native preflight requires the same signer set; signing-key rotation
-   requires a separate migration before publishing rotated APKs.
-2. Assign a monotonically increasing Android `versionCode` across both channels.
-   Use one persisted build counter, not a counter that resets per workflow or
-   semantic version. Store-safe values must stay at or below 2,100,000,000.
-   Verify the packaged `versionName` matches the filename and Rust version.
-3. Verify the APK and bundled native runtimes on a device, rename it according
-   to the contract, and upload the APK and checksum with the desktop assets.
-4. Test the installed older release updating to the new release, source-permission
-   denial and approval, cancellation/retry, offline recovery, and preserved data.
-
-Users tap **Update Verenu** inside the app. If Android has not allowed Verenu
-to install updates, Verenu opens the per-app source settings and asks the user
-to return and retry. After download, native preflight checks the package ID,
-signer set, and nondecreasing version code, then opens Android's installer.
-Android owns signature verification and final installation approval. Opening
-the installer does not mark the update installed; cancellation allows retry.
-The staged APK remains available until the next attempt or Android clears cache.
-No GitHub page or manual file handling is needed.
-
-This path is for directly distributed Android APKs. A future Play Store build
-must use Play-managed updates and omit the self-install permission. iOS would
-need its own App Store/TestFlight update path.
-
 This document is the practical release checklist for Verenu. For release note wording, use [`../Agent-Skills/Release_Description_Writing.md`](../Agent-Skills/Release_Description_Writing.md).
 
 ## Branch Flow
@@ -82,9 +27,7 @@ not use a personal or admin API key. The optional Actions variable
 
 Local builds may omit analytics configuration and remain analytics-off at the
 transport layer. The app's analytics opt-out remains available in all builds.
-The automated release workflows currently build Windows, macOS, and Linux.
-There is no Android release build job yet; when one is added, it must use the
-same preflight and required-build setting.
+The nightly's Android job uses the same preflight and required-build setting.
 
 ## Version Bump
 
@@ -135,7 +78,8 @@ AUR packages with other names remain under their package manager's control.
 
 Portable AppImages update in their current folder with an atomic replacement and
 retain `<image>.previous` for manual rollback. The folder must be writable and
-support hard links. Restart Verenu after either installation succeeds. Download,
+support hard links. Verenu restarts by itself after either installation succeeds,
+once no dictation is running and nothing typed in Verenu is unsaved. Download,
 checksum, backup, or authorization failures keep the running app open and allow
 another attempt. Releases without a GitHub SHA256 digest or a matching checksum
 entry cannot be installed automatically. Other Linux installs offer a download.
@@ -151,6 +95,77 @@ The release folder should contain:
 - `SHA256SUMS.txt`
 
 Installer artifacts are committed under [`../installers/`](../installers/) with a versioned subfolder and also attached to the GitHub Release.
+
+## Android APKs
+
+The nightly release publishes `Verenu_<version>_android_arm64-v8a.apk`. The manual
+installer workflow for stable releases does not build Android yet. Phones use the
+same updater, channel setting, and checksum rules as the desktop app. See
+[Updates](ANDROID.md#updates) for what the user sees.
+
+### Signing key
+
+Android only installs an update signed with the same key as the installed app.
+Losing the key, or replacing it, means every user must uninstall Verenu and lose
+their data. Use one key for nightly and stable builds, and keep an offline backup.
+
+Create it once, on a trusted machine:
+
+```bash
+keytool -genkeypair -keystore verenu-release.jks -storetype PKCS12 \
+  -alias verenu -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Verenu"
+base64 -w0 verenu-release.jks | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEYSTORE_PASSWORD
+gh secret set ANDROID_KEY_ALIAS --body verenu
+```
+
+Without `ANDROID_KEYSTORE_BASE64`, the nightly skips Android with a warning and
+publishes the desktop files as before. With it, a failed Android build stops the
+whole nightly, like any other platform.
+
+### Build one locally
+
+`scripts/android-release.mjs` is what the nightly runs. `build` needs no secrets.
+`sign` aligns, signs, and names the APK, then refuses one with the wrong package,
+version, ABI, or missing inference runtimes.
+
+```bash
+node scripts/android-release.mjs build
+node scripts/android-release.mjs sign release-assets
+```
+
+### Version code
+
+Every build of one version has the same Android `versionCode`, which is Tauri's
+default (`0.21.3` is `21003`). Android accepts an equal code, so a nightly updates
+to the next nightly, and `0.21.0-nightly.*` updates to a stable `0.21.0` no matter
+which was built first. A build counter would block that second move. Android refuses
+a lower code, so someone on a `0.22.0` nightly who picks stable waits for `0.22.0`.
+
+### File names
+
+The updater only accepts these exact names, on a release from `master`:
+
+- `Verenu_<version>_android_arm64-v8a.apk` for ARM64 phones.
+- `Verenu_<version>_android_x86_64.apk` for x86_64 devices. Not published.
+- `Verenu_<version>_android_universal.apk` as a fallback for both. Not published.
+
+The version must match the app's version. The release needs GitHub's `sha256:`
+asset digest or an entry in `SHA256SUMS.txt`.
+
+### Add Android to stable releases
+
+Build the APK in the stable workflow with the same script and key, then attach it
+to the release. Nothing changes in the app. While no stable release has an APK,
+Verenu for Android stays on beta and locks the **Beta updates** switch. Once one
+does, installed nightlies unlock the switch by themselves. Beta stays on until the
+user turns it off. Someone who turned it off earlier moves to the stable build.
+
+### Google Play
+
+This is for APKs installed outside a store. Google Play does not let an app update
+itself, and restricts `REQUEST_INSTALL_PACKAGES`. A Play build would have to leave
+out that permission, the daily check, and the in-app installer.
 
 ## Hashes
 

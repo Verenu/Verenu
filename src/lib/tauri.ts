@@ -2,6 +2,7 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { emit as tauriEmit, listen as tauriListen } from '@tauri-apps/api/event';
 import { frontendIpcActivity } from './diagnostics';
 import { extractIpcErrorMessage } from './errors';
+import { noteSavedText } from './unsavedText';
 import { isBrowserDevSession, sessionEmit, sessionInvoke, sessionListen } from './devSession';
 
 import type { CommandArgs, EventHandler, UnlistenFn } from './tauri.types';
@@ -62,7 +63,7 @@ export function invoke<T = unknown>(command: string, args?: CommandArgs): Promis
   else if (mockRuntime) request = mockRuntime.devInvoke<T>(command, args);
   else request = loadMockRuntime().then((mock) => mock.devInvoke<T>(command, args));
   return request.then(
-    (value) => { frontendIpcActivity.finish(command, started, true); return value; },
+    (value) => { frontendIpcActivity.finish(command, started, true); noteSavedText(command, args); return value; },
     (error) => {
       frontendIpcActivity.finish(command, started, false, extractIpcErrorMessage(error));
       noteConsentRejection(command, error);

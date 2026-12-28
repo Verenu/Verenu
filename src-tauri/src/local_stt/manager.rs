@@ -331,6 +331,11 @@ impl LocalTranscriptionManager {
         Ok(())
     }
 
+    #[cfg_attr(not(desktop), allow(dead_code))]
+    pub(crate) fn is_downloading(&self) -> bool {
+        self.download_task.lock().is_ok_and(|task| task.is_some())
+    }
+
     pub fn cancel_download(&self, model_id: Option<&str>) -> anyhow::Result<()> {
         let guard = self
             .download_task

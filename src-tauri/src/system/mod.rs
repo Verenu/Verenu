@@ -17,6 +17,10 @@ pub mod linux_proc;
 pub mod linux_titlebar;
 #[cfg(target_os = "linux")]
 pub mod linux_webview;
+#[cfg(desktop)]
+pub(crate) mod update_download;
+#[cfg(target_os = "macos")]
+pub(crate) mod mac_updater;
 #[cfg(target_os = "linux")]
 pub mod linux_updater;
 mod log_files;
@@ -69,6 +73,14 @@ pub mod windows_titlebar {
         _sidebar_width: Option<String>,
     ) {
     }
+}
+
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn local_model_download_running(app: &tauri::AppHandle) -> bool {
+    use tauri::Manager;
+
+    app.state::<crate::local_stt::LocalTranscriptionManager>().is_downloading()
+        || app.state::<crate::local_llm::LocalLlmManager>().is_downloading()
 }
 
 pub(crate) fn shutdown_local_models(app: &tauri::AppHandle) {

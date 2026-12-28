@@ -55,12 +55,18 @@ mod legal_versions;
 mod media;
 mod model_performance;
 mod pipeline;
+#[cfg(desktop)]
+mod relaunch;
 #[cfg(target_os = "windows")]
 mod single_instance;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod instance_handoff;
 mod sync;
 mod system;
+#[cfg(desktop)]
+mod update_restart;
+#[cfg(desktop)]
+mod update_status;
 #[cfg(target_os = "linux")]
 pub fn run_internal_output_guardian() -> bool {
     system::output_duck::internal_entry()
@@ -143,6 +149,8 @@ fn start_storage_maintenance(
                         days,
                     ) {
                         Ok(deleted) if deleted > 0 => {
+                            #[cfg(desktop)]
+                            crate::data::db_upgrade::drop_copies_soon();
                             let _ = app_for_work.emit("verenu:history-pruned", ());
                         }
                         Ok(_) => {}
@@ -154,6 +162,11 @@ fn start_storage_maintenance(
                         log::warn!("maintenance: sync-log compaction failed: {err}");
                     }
                 }
+                #[cfg(desktop)]
+                crate::data::db_upgrade::tidy(
+                    &app_db_path(),
+                    retention_days.map_or(crate::data::db_upgrade::COPY_DAYS, |days| days.min(crate::data::db_upgrade::COPY_DAYS)),
+                );
                 if let Err(err) = db::sqlite_disk_maintenance(&db_for_work) {
                     log::warn!("maintenance: SQLite disk reclamation failed: {err}");
                 }
@@ -188,8 +201,23 @@ fn init_android_audio_context() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The one place that embeds the page files, shared by the app and the update page.
+fn app_context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+/// Shortcut helpers only talk to a running Verenu. Without one there is nothing to do.
+#[cfg(target_os = "linux")]
+fn is_shortcut_helper() -> bool {
+    std::env::args().any(|arg| {
+        arg == "--verenu-hotkey-release" || arg == "--verenu-hotkey-handsfree" || arg == "--verenu-capture-sub-app"
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    relaunch::reap_previous_children();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     crate::system::memory::limit_allocator_arenas();
     #[cfg(target_os = "linux")]
@@ -219,6 +247,11 @@ pub fn run() {
 
     #[cfg(target_os = "windows")]
     let single_instance = (!is_dev_session()).then(crate::single_instance::acquire);
+    // Setup is replacing the program and would end or trip over this process.
+    #[cfg(target_os = "windows")]
+    if single_instance.is_some() && crate::single_instance::open_after_install() {
+        return;
+    }
 
     let shared: SharedState = Arc::new(Mutex::new(AppState {
         lifecycle: pipeline::DictationLifecycle::Idle,
@@ -240,10 +273,33 @@ pub fn run() {
         failover_reuse_id: false,
         failover_started_at_unix: 0,
         reservation: 0,
+        restarting: false,
         app_session: None,
     }));
 
     crate::system::logger::init_early();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let instance = (!is_dev_session()).then(crate::instance_handoff::claim).flatten();
+    #[cfg(target_os = "linux")]
+    if is_shortcut_helper() {
+        return;
+    }
+    // Before anything needs the database. May show its own page and start again.
+    #[cfg(desktop)]
+    let mut prepared_database = if is_dev_session() {
+        None
+    } else {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let prepared = update_status::prepare_database(&instance);
+        #[cfg(target_os = "windows")]
+        let prepared = update_status::prepare_database(&single_instance);
+        #[cfg(windows)]
+        std::thread::spawn(crate::commands::remove_update_folders);
+        update_restart::take_marker();
+        #[cfg(target_os = "macos")]
+        std::thread::spawn(crate::system::mac_updater::remove_previous_app);
+        prepared
+    };
     if matches!(crate::legal_deletion::marker_path(&app_data_dir()).try_exists(), Ok(false)) {
         pipeline::failover::restore_into_state(&shared);
     }
@@ -273,7 +329,7 @@ pub fn run() {
     // Windows decides this before Tauri starts, in `single_instance`.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if !is_dev_session() {
-        builder = builder.plugin(crate::instance_handoff::init(|app, _argv| {
+        builder = builder.plugin(crate::instance_handoff::init(instance, |app, _argv| {
             #[cfg(target_os = "linux")]
             if _argv.iter().any(|arg| arg == "--verenu-hotkey-release") {
                 crate::core::hotkey::notify_release();
@@ -306,15 +362,6 @@ pub fn run() {
 
     builder
         .setup(move |app| {
-            #[cfg(target_os = "linux")]
-            if std::env::args().any(|arg| {
-                arg == "--verenu-hotkey-release"
-                    || arg == "--verenu-hotkey-handsfree"
-                    || arg == "--verenu-capture-sub-app"
-            }) {
-                app.handle().exit(0);
-                return Ok(());
-            }
             #[cfg(target_os = "windows")]
             if !is_dev_session() {
                 crate::single_instance::listen_for_takeover(app.handle());
@@ -355,7 +402,11 @@ pub fn run() {
             }
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             tauri::async_runtime::spawn(async { let _ = crate::media::nvidia_reuse::nvidia_reuse_check().await; });
-            let db_handle: DbHandle = match db::open_with_recovery(app_db_path()) {
+            #[cfg(desktop)]
+            let prepared = prepared_database.take();
+            #[cfg(not(desktop))]
+            let prepared = None;
+            let db_handle: DbHandle = match prepared.map_or_else(|| db::open_with_recovery(app_db_path()), Ok) {
                 Ok(db) => db,
                 Err(err) => fatal_startup_error(&format!("failed to open database: {err}")),
             };
@@ -1004,8 +1055,14 @@ pub fn run() {
             commands::get_recent_auto_learn_activity,
             commands::retry_transcription,
             commands::check_for_update,
+            commands::stable_updates_available,
             commands::reinstall_latest_update,
             commands::install_update,
+            #[cfg(desktop)] update_restart::get_update_restart,
+            #[cfg(desktop)] update_restart::set_unsaved_text,
+            #[cfg(desktop)] update_restart::restart_for_update,
+            #[cfg(desktop)] update_restart::get_failed_update,
+            commands::get_release_highlights,
             commands::check_provider_status,
             commands::check_provider_status_raw,
             commands::check_global_message,
@@ -1055,7 +1112,14 @@ pub fn run() {
         ])
         .build({
             #[allow(unused_mut)]
-            let mut context = tauri::generate_context!();
+            let mut context = app_context();
+            // Decided when the window is made: Windows gives focus on the first show.
+            #[cfg(windows)]
+            if update_restart::starts_without_focus() {
+                for window in context.config_mut().app.windows.iter_mut().filter(|window| window.label == "main") {
+                    window.focus = false;
+                }
+            }
             #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
             dev_session::apply_config(context.config_mut())
                 .expect("failed to apply dev session config");
@@ -1084,6 +1148,11 @@ pub fn run() {
                 app_tray::cleanup_runtime_icon_files();
                 log::info!("app shutdown complete");
                 log::logger().flush();
+                #[cfg(desktop)]
+                {
+                    crate::data::db_upgrade::tidy_before_exit(&app_db_path());
+                    relaunch::finish(_app);
+                }
             }
         });
 }

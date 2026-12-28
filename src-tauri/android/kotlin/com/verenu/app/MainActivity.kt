@@ -87,6 +87,10 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     if (!shown && intent.getBooleanExtra(EXTRA_BACKGROUND_START, false)) moveTaskToBack(true)
+    // A page that is still loading checks for updates by itself.
+    if (intent.getBooleanExtra(EXTRA_SHOW_UPDATE, false)) {
+      webView?.evaluateJavascript("window.dispatchEvent(new Event('verenu-show-update'))", null)
+    }
   }
 
   override fun onResume() {
@@ -96,6 +100,7 @@ class MainActivity : TauriActivity() {
 
   companion object {
     const val EXTRA_BACKGROUND_START = "verenu_background_start"
+    const val EXTRA_SHOW_UPDATE = "verenu_show_update"
   }
 
   private fun installSystemBarInsets() {

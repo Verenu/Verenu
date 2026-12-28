@@ -14,6 +14,7 @@
   import Settings from './lib/views/Settings.svelte';
   import SubAppSheet from './lib/components/SubAppSheet.svelte';
   import Callout from './lib/components/Callout.svelte';
+  import UpdateNotices from './lib/components/UpdateNotices.svelte';
   import LegalConsentScreen from './lib/legal/LegalConsentScreen.svelte';
   import { consentStore, handleConsentError, loadConsent, startConsentListener } from './lib/legal/consentStore.svelte';
   import ConsentFlowDialog from './lib/legal/ConsentFlowDialog.svelte';
@@ -787,6 +788,7 @@
   {/if}
 
   <div class="notices" class:notices-full={appStore.setupComplete === false || consentPrompt || deletionPending}>
+    {#if !isAndroid}<UpdateNotices />{/if}
     {#if modelNotice}
       <div class="notice model-notice" transition:fly={noticeMotion}>
         <Callout severity="info" onDismiss={() => { modelNotice = ''; clearTimeout(modelNoticeTimer); }} dismissLabel="Dismiss model notice">{modelNotice}</Callout>

@@ -1728,7 +1728,10 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       } as T;
     case 'check_for_update':
       return null as T;
+    case 'stable_updates_available':
+      return false as T;
     case 'notify_update_available':
+    case 'set_unsaved_text':
     case 'notify_provider_and_global_message':
     case 'test_notifications':
       return undefined as T;
@@ -1737,6 +1740,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'check_provider_status_raw':
       return { dev: true, note: 'Not running in Tauri — no real fetch performed.' } as T;
     case 'check_global_message':
+    case 'get_update_restart':
+    case 'get_failed_update':
       return null as T;
     case 'check_verenu_api_health':
       return true as T;

@@ -4,6 +4,15 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Updating is one press. Verenu downloads the update, checks it, installs it, and restarts into the new version by itself. On Arch it still asks for your password. This works for the Arch package, the AppImage, and the Windows setup program, and on a Mac when the new app is signed by the same developer. Other installs still open a download. The first update to this version still runs in the old version, so you have to reopen Verenu yourself that one time.
+- An update never cuts off a dictation. It waits until your words are pasted. It also waits while something you typed in Verenu is not saved, and offers **Restart without saving**.
+- After an update, Verenu comes back the way you left it: in the tray, on the same workspace, and at the same place, without taking focus from the app you are using.
+- When a new version has to change how your data is stored, Verenu first makes a copy and shows a small page with the progress. If the change is quick, the page does not appear. A crash or power cut halfway is picked up on the next start. If the change fails, you can try again, restore the copy, or send a report.
+- An older Verenu no longer opens data that a newer version saved. It says so and leaves the data alone.
+- After an update, Verenu says once which version you are on and what is new. If an update fails or you cancel the password, it says what happened in plain words and keeps running.
+- Nightly releases now include an Android APK for ARM64 phones. Stable releases do not yet.
+- Verenu for Android checks for a new nightly about once a day, even when it is closed, and shows a notification. Tapping it opens Verenu, which downloads the update and hands it to Android to install.
+- Verenu for Android stays on beta updates until a stable Android build exists. The switch then unlocks by itself.
 - Setup no longer switches you from on-device speech to Groq when you pick a language that no speech model on your device understands. It stays on that step and says so, and you pick another language or a cloud service.
 - Setup asks before it downloads a speech model for another language. Before, changing the language could start one at once.
 - Leaving the speech test in setup no longer throws away a recording that another app is making through Verenu, and it no longer leaves the microphone on if you had just pressed the shortcut.

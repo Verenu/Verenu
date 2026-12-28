@@ -76,6 +76,7 @@ export default defineConfig({
       input: {
         main: 'index.html',
         pill: 'pill.html',
+        update: 'update.html',
       },
     },
   },
