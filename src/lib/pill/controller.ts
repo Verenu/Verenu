@@ -96,6 +96,9 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
   /** What the backend is working on, which a model load only interrupts. */
   let backendStage: Stage = 'transcribing';
   let loadingSince = 0;
+  /** How long the recording lasted that Undo would bring back, and whether it was asked to. */
+  let recordedMs = 0;
+  let resuming = false;
   let held = false;
   let leaveMs = 0;
 
@@ -171,11 +174,15 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
     const listened = isListening(backendState as PillState);
     backendState = incoming;
     updates += 1;
-    if (!isListening(incoming as PillState)) audio.stop();
+    if (!isListening(incoming as PillState)) {
+      if (listened) recordedMs = performance.now() - view.listeningSince;
+      audio.stop();
+    }
     else if (!listened) {
       // The preview in Settings only pretends to hear a voice.
       view.audio = 'starting';
-      view.listeningSince = performance.now();
+      view.listeningSince = performance.now() - (resuming ? recordedMs : 0);
+      resuming = false;
       audio.start();
       listen?.();
     }
@@ -296,7 +303,11 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
         }
         case 'cancelled': case 'interrupted':
           timers.clear('leave');
-          await invoke('resume_cancelled_capture').catch(() => { if (isCancelled(view.state)) dismiss(); });
+          resuming = true;
+          await invoke('resume_cancelled_capture').catch(() => {
+            resuming = false;
+            if (isCancelled(view.state)) dismiss();
+          });
           return;
         case 'paste_failed':
           await invoke('copy_paste_failure_to_clipboard').then(() => {

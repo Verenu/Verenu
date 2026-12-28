@@ -82,7 +82,7 @@ impl PillSnapshot {
             self.stage_revision = self.revision;
         }
         // The steps belong to one dictation, up to and including how it ended.
-        if !matches!(state, "processing" | "loading_local_model" | "done" | "paste_failed" | "copied" | "clipboard_warning") {
+        if !matches!(state, "processing" | "loading_local_model" | "done" | "error" | "paste_failed" | "copied" | "clipboard_warning") {
             self.steps.close();
         }
         if matches!(
@@ -709,7 +709,13 @@ fn reveal_pill(
         context: app_label.map(|label| (label, true)).or(queued.map(|context| (context, false))),
     };
     let clickable = clickable_rect().is_some();
-    if moved.is_some() {
+    // A pill already on its way to a new edge keeps flying. It only learns where to.
+    #[cfg(target_os = "linux")]
+    let visible = LINUX_PILL_MAPPED.load(Ordering::SeqCst);
+    #[cfg(not(target_os = "linux"))]
+    let visible = true;
+    let flying = visible && moved.as_ref().is_some_and(|moved| super::pill_flight::head_for(moved.placement));
+    if moved.is_some() && !flying {
         super::pill_flight::cancel();
     }
     if state != "preview" {
@@ -729,8 +735,8 @@ fn reveal_pill(
         if mapped && clickable {
             apply_pill_hit_testing(pill, false);
         }
-        if mapped && moved.is_none() {
-            // Already on screen and in place: the state is all that changes.
+        if mapped && (moved.is_none() || flying) {
+            // Already on screen and in place or on its way: the state is all that changes.
             announce(app);
         } else {
             if let Some(moved) = &moved {
@@ -748,7 +754,7 @@ fn reveal_pill(
 
     #[cfg(not(target_os = "linux"))]
     {
-        if let Some(moved) = &moved {
+        if let Some(moved) = moved.as_ref().filter(|_| !flying) {
             pill_position::apply_pill_placement(pill, moved.placement);
         }
         if clickable || moved.is_some() {

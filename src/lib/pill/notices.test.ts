@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { noticeOf, type Notice } from './notices';
 import type { PillView } from './controller';
+import type { Step } from './steps';
 
-const say = (state: PillView['state'], message = '', copied = false) => noticeOf({ state, message, copied })!;
+const say = (state: PillView['state'], message = '', copied = false, steps: Step[] = []) => noticeOf({ state, message, copied, steps })!;
 
 /** Sentences the backend really sends, with the words the pill should show. */
 const ERRORS: [raw: string, text: string][] = [
@@ -92,6 +93,21 @@ it('keeps notices short', () => {
 
 it('has nothing to say while all is well', () => {
   for (const state of ['idle', 'recording', 'handsfree', 'transcribing', 'done'] as const) {
-    expect(noticeOf({ state, message: '', copied: false })).toBeNull();
+    expect(noticeOf({ state, message: '', copied: false, steps: [] })).toBeNull();
   }
+});
+
+it('names every service that failed, but only when more than one did', () => {
+  const failed = (service: string, reason: string, state: Step['state'] = 'failed'): Step =>
+    ({ id: 1, kind: 'transcribe', service, local: false, state, reason, startedAt: 0, took: 1 });
+  const both = say('error', 'Request limit reached', false, [failed('Groq', 'auth_failed'), failed('Gemini', 'rate_limited')]);
+  expect(both.text).toBe('Couldn’t get the text');
+  expect(both.detail).toContain('Groq did not accept the key. Gemini is over its limit.');
+  expect(say('error', 'Request limit reached', false, [failed('Groq', 'rate_limited')]).text).toBe('Request limit reached');
+  expect(say('error', 'No speech detected', false, [failed('Groq', 'timeout'), failed('Gemini', 'x', 'done')]).text).toBe('Didn’t hear anything');
+});
+
+it('explains a limit in whole sentences', () => {
+  expect(say('error', 'Request limit reached').detail).toBe('The service has reached its request limit. Wait a while, or choose another service in Settings.');
+  expect(say('error', 'Groq request limit reached').detail).toMatch(/^Groq has reached/);
 });

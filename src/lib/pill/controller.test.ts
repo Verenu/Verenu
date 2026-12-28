@@ -281,3 +281,18 @@ it('leaves time to read an error after the pointer has gone', () => {
   vi.advanceTimersByTime(2000);
   expect(pill.view.state).toBe('idle');
 });
+
+it('goes on counting where Undo brings a recording back', async () => {
+  const { pill, send } = setup();
+  send({ state: 'handsfree' });
+  vi.advanceTimersByTime(7000);
+  send({ state: 'cancelled' });
+  vi.advanceTimersByTime(3000);
+  void pill.act();
+  send({ state: 'handsfree' });
+  expect(performance.now() - pill.view.listeningSince).toBe(7000);
+  // A new dictation starts from zero, also right after a cancelled one.
+  send({ state: 'cancelled' });
+  send({ state: 'handsfree' });
+  expect(performance.now() - pill.view.listeningSince).toBe(0);
+});

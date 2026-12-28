@@ -206,6 +206,41 @@ test('tells each step as the backend reports it, and lists them all on request',
   await expect.poll(async () => (await pill.box()).height).toBeLessThan(40);
 });
 
+for (const reduced of [false, true]) {
+  test(`the open list always ends on the newest words${reduced ? ' with reduced motion' : ''}`, async ({ page, session }) => {
+    const pill = await openPill(page, session);
+    await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
+    const step = (id, kind, service, state, reason = null) => ({ id, kind, service, local: false, state, reason, age: 900, took: state === 'running' ? null : 400 });
+    const send = (state, stage, ...steps) => pill.send({ state, stage, steps: [step(1, 'record', null, 'done'), ...steps] });
+    const row = text => page.locator('.row .what', { hasText: text });
+    await send('processing', 'transcribing', step(2, 'transcribe', 'Groq', 'running'));
+    await page.evaluate(() => window.native.emit('pill-hover', true));
+    await expect(row('Sent to Groq')).toHaveCSS('opacity', '1');
+    // The words change and change back before the first ones have faded.
+    await page.evaluate(async () => {
+      const say = (service) => window.native.send({ steps: [{ id: 2, kind: 'transcribe', service, local: false, state: 'running', reason: null, age: 900, took: null }] });
+      say('Gemini');
+      await new Promise(requestAnimationFrame);
+      say('Groq');
+    });
+    await page.waitForTimeout(500);
+    await expect(row('Sent to Groq')).toHaveCSS('opacity', '1');
+    await page.getByRole('button', { name: 'Show every step' }).click();
+    const first = [step(2, 'transcribe', 'Groq', 'done')];
+    await send('processing', 'cleaning', ...first, step(3, 'clean', 'Gemini', 'running'));
+    await page.waitForTimeout(100);
+    await send('processing', 'cleaning', ...first, step(3, 'clean', 'Gemini', 'failed', 'timeout'), step(4, 'clean', 'Groq', 'running'));
+    await page.waitForTimeout(500);
+    await expect(row('Gemini took too long')).toHaveCSS('opacity', '1');
+    const rest = [step(3, 'clean', 'Gemini', 'failed', 'timeout'), step(4, 'clean', 'Groq', 'done')];
+    await send('processing', 'pasting', ...first, ...rest, step(5, 'paste', 'Foot', 'running'));
+    await page.waitForTimeout(40);
+    await send('done', null, ...first, ...rest, step(5, 'paste', 'Foot', 'done'));
+    await expect(row('Pasted into Foot')).toHaveCSS('opacity', '1');
+    await expect(row('Pasting into Foot')).toHaveCount(0);
+  });
+}
+
 test('shows a muted microphone in place of the check, which still finishes', async ({ page, session }) => {
   const pill = await openPill(page, session);
   await pill.send({ state: 'handsfree' });

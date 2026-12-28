@@ -55,6 +55,17 @@ pub(super) fn cancel() {
     }
 }
 
+/// Changes where a flight is going. Returns false if there is none.
+pub(super) fn head_for(to: PillPlacement) -> bool {
+    FLIGHT.lock().is_ok_and(|mut flight| match flight.as_mut() {
+        Some(flight) => {
+            flight.to = to;
+            true
+        }
+        None => false,
+    })
+}
+
 pub(super) fn fly(app: &AppHandle, pill: &WebviewWindow, to: PillPlacement) {
     let Some(from) = current_position(pill) else {
         super::pill::put_pill_at(app, pill, to);
@@ -62,11 +73,10 @@ pub(super) fn fly(app: &AppHandle, pill: &WebviewWindow, to: PillPlacement) {
     };
     {
         let Ok(mut flight) = FLIGHT.lock() else { return };
-        if let Some(flight) = flight.as_mut() {
-            flight.to = to;
+        // Whoever flies it already looks here before every step.
+        if flight.replace(Flight { to }).is_some() {
             return;
         }
-        *flight = Some(Flight { to });
     }
     let (app, pill) = (app.clone(), pill.clone());
     tauri::async_runtime::spawn_blocking(move || {

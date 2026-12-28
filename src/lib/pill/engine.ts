@@ -221,8 +221,9 @@ export function createPillEngine(
     const row = l.glyph === 'row';
     const dx = row ? onGrid(ox + l.gx) : bars ? grid(ox + l.gx) : ox + l.gx;
     const dy = row ? grid(oy + l.gy) : bars ? onGrid(oy + l.gy) : oy + l.gy;
-    aim(CX, dx, 'grow');
-    aim(CY, dy, 'grow');
+    // A sign beside words keeps its distance to them.
+    aim(CX, dx, l.text ? 'move' : 'grow');
+    aim(CY, dy, l.text ? 'move' : 'grow');
     if (jump) { snap(CX, dx); snap(CY, dy); }
     for (let i = 0; i < STROKES; i++) {
       const o = i * FIELDS;
@@ -345,7 +346,7 @@ export function createPillEngine(
       slot.row = null;
       slot.waits = false;
       aim(at(i), 0, 'fadeOut');
-      if (place && !jump) aim(at(i) + 2, t[at(i) + 2] - 6, 'move');
+      if (place && !jump && !reduced) aim(at(i) + 2, t[at(i) + 2] - 6, 'move');
       if (jump) snap(at(i), 0);
     });
     if (!place) return;
@@ -371,19 +372,17 @@ export function createPillEngine(
       const node = el.rows[i].row;
       node.style.width = `${place.w}px`;
       node.dataset.tone = row.tone;
-      if (slot.next !== text) {
-        // The words change in place, so the row and its time never blink.
-        slot.next = text;
-        if (jump || slot.waits) setText(i, text);
-        else aim(at(i) + 3, 0, 'fadeOut');
-      }
+      // The words change in place, so the row and its time never blink. They can
+      // change back while the old ones fade, so this looks at what is on screen.
+      slot.next = text;
+      if (slot.text !== text && (jump || slot.waits)) setText(i, text);
+      aim(at(i) + 3, slot.text === text ? 1 : 0, slot.text === text ? 'fadeIn' : 'fadeOut');
       if (!slot.waits) aim(at(i), 1, 'fadeIn');
       aim(at(i) + 1, x, 'move');
       aim(at(i) + 2, y, 'move');
-      if (jump) {
-        slot.waits = false;
-        snap(at(i), 1); snap(at(i) + 1, x); snap(at(i) + 2, y); snap(at(i) + 3, 1);
-      }
+      // With reduced motion, rows fade but never slide.
+      if (jump || reduced) { snap(at(i) + 1, x); snap(at(i) + 2, y); }
+      if (jump) { slot.waits = false; snap(at(i), 1); snap(at(i) + 3, 1); }
     });
   }
 
@@ -425,7 +424,7 @@ export function createPillEngine(
       }
       if (!slot.waits) continue;
       // Not over words that are still on their way out of the same place.
-      const taken = leaving || slots.some((other, k) => !other.row && p[at(k)] > CLEAR && Math.abs(p[at(k) + 2] - t[o + 2]) < ROW_H - 2);
+      const taken = leaving || slots.some((_, k) => k !== i && p[at(k)] > CLEAR && Math.abs(p[at(k) + 2] - t[o + 2]) < ROW_H - 4);
       if (now < (slot.row?.notBefore ?? 0) || taken || p[W] < layout.w - 40 || !inside(t[o + 2], ROW_H)) waiting = true;
       else { slot.waits = false; aim(o, 1, 'fadeIn'); }
     }
@@ -513,14 +512,14 @@ export function createPillEngine(
     }
     const moved = !layout || layout.w !== next.w || layout.h !== next.h || layout.glyph !== next.glyph || layout.text !== next.text || layout.rows?.n !== next.rows?.n;
     // The capsule stays if only the mark inside it changes.
-    const markOnly = layout && layout.w === next.w && layout.h === next.h && !layout.text && !next.text && !layout.rows && !next.rows;
-    if (reduced && !entering && moved && !(markFaded && markOnly)) {
+    const markOnly = layout && layout.w === next.w && layout.h === next.h && layout.text === next.text;
+    if (reduced && !entering && moved && !(markOnly && (markFaded || layout!.glyph === next.glyph))) {
       swapping = markOnly ? VEIL : SHOWN;
       aim(swapping, 0, 'fadeOut');
       return wake();
     }
     layout = next;
-    if (from && isUpright(leaves) !== isUpright(edge)) rotate(from, next);
+    if (from && isUpright(leaves) !== isUpright(edge) && !rotate(from, next)) clearWords();
     recount(() => { frame.w = next.w; frame.h = next.h; });
     const ox = home(0);
     const oy = home(1);
@@ -532,7 +531,7 @@ export function createPillEngine(
     aimInk(next, ox, oy, jump);
     aimWords(next, ox, oy, jump, roll);
     aimButtons(next, ox, oy, jump);
-    aimRows(card.rows, next, ox, oy, jump);
+    aimRows(card.rows, next, ox, oy, entering);
     if (next.face !== 'check') el.stage.dataset.sign = next.face;
     aim(FACE, next.face === 'check' ? 0 : 1, next.face === 'check' ? 'fadeIn' : 'flip');
     // The arrow points the way the card would grow, or back.
@@ -603,10 +602,11 @@ export function createPillEngine(
    * Between a lying and a standing edge, the whole pill rotates like one object.
    * The new layout is the old one a quarter turn on, so everything is counted from
    * the turned axes, at the same place on screen, and TURN takes it from there.
-   * Words stay level, so a pill with words changes its shape instead.
+   * Words stay level, so a pill with words changes its shape instead. Returns
+   * whether it rotates.
    */
   function rotate(from: Layout, to: Layout) {
-    if (from.w !== to.h || from.h !== to.w || from.text || to.text || from.rows || to.rows) return;
+    if (from.w !== to.h || from.h !== to.w || from.text || to.text || from.rows || to.rows) return false;
     const way = isUpright(edge) ? 1 : -1;
     const [offX, offY] = offset();
     const x0 = middle(AX, CANVAS_W, frame.w) - offX;
@@ -633,6 +633,21 @@ export function createPillEngine(
     }
     for (const field of [p, v]) [field[W], field[H]] = [field[H], field[W]];
     p[TURN] -= way * Math.PI / 2;
+    return true;
+  }
+
+  /** Words come back once the pill has its new shape, so nothing slides across them. */
+  function clearWords() {
+    if (word >= 0) aim(WORD + word * 3, 0, 'fadeOut');
+    texts.fill('');
+    word = -1;
+    wordWaits = false;
+    slots.forEach((slot, i) => {
+      slot.row = null;
+      slot.key = '';
+      slot.waits = false;
+      aim(at(i), 0, 'fadeOut');
+    });
   }
 
   function turnTo(next: PillEdge, visible: boolean) {

@@ -3,6 +3,7 @@
  * longer explanation the pill shows when someone points at it. Pure.
  */
 import { classifyIpcError, severityForKind, type ErrorKind } from '../errors';
+import { whyNoText } from './card';
 import type { PillView } from './controller';
 import type { GlyphName } from './glyphs';
 
@@ -86,6 +87,11 @@ const KNOWN: Known[] = [
 
 const UNKNOWN = 'Verenu could not complete this action. Try again. If it keeps happening, restart Verenu.';
 
+const quotaOf = (raw: string) => {
+  const service = raw.match(/\b(Groq|OpenAI|Google|Gemini|AssemblyAI|OpenRouter|xAI)\b/i)?.[0];
+  return `${service ?? 'The service'} has reached its request limit.`;
+};
+
 function explain(raw: string): Pick<Notice, 'text' | 'detail' | 'sign' | 'tone'> {
   const { kind, message: full } = classifyIpcError(raw || UNKNOWN);
   const message = full.replace(/\bprovider\b/g, 'service');
@@ -95,15 +101,19 @@ function explain(raw: string): Pick<Notice, 'text' | 'detail' | 'sign' | 'tone'>
     const [, text, detail = message, look] = known;
     return { text, detail, sign: 'bang', tone, ...look };
   }
+  if (kind === 'quota') return { text: WORDS.quota!, detail: `${quotaOf(raw)} Wait a while, or choose another service in Settings.`, sign: 'bang', tone };
   const text = WORDS[kind] ?? (/^cleanup failed/i.test(raw) ? 'Cleanup didn’t work' : 'Something went wrong');
   return { text, detail: message, sign: MIC_KINDS.has(kind) ? 'micoff' : 'bang', tone };
 }
 
 /** What the pill has to say in this state, or null while everything is going well. */
-export function noticeOf(view: Pick<PillView, 'state' | 'message' | 'copied'>): Notice | null {
+export function noticeOf(view: Pick<PillView, 'state' | 'message' | 'copied' | 'steps'>): Notice | null {
   switch (view.state) {
-    case 'error':
+    case 'error': {
+      const why = whyNoText(view.steps);
+      if (why) return { text: 'Couldn’t get the text', detail: `${why} Try again, or check your services in Settings.`, sign: 'bang', tone: 'warning', action: 'retry' };
       return { ...explain(view.message), action: 'retry' };
+    }
     case 'clipboard_warning': {
       const notice = explain(view.message);
       return { ...notice, tone: notice.tone === 'ink' ? 'ink' : 'warning', action: null };

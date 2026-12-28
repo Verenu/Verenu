@@ -87,6 +87,8 @@ describe('the full list', () => {
       'Recorded', 'Groq took too long', 'Text from Gemini', 'Pasted into Foot', 'Waited in total',
     ]);
     expect(rows[4].took).toBe(1600);
+    // The short card gives the paste its own time too.
+    expect(cardRows(view({ state: 'done', steps }), false).rows[0]).toMatchObject({ text: 'Pasted into Foot', took: 100 });
   });
   it('folds the oldest steps when they do not fit', () => {
     const steps = Array.from({ length: 12 }, () => step({ service: 'Groq' }));

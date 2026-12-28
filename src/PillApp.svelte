@@ -44,6 +44,7 @@
   }
 
   let controller: ReturnType<typeof createPillController>;
+  const report = createClickAreaReporter(invoke, () => controller.backendState);
   const act = () => void controller.act();
   const press: Record<ButtonName, () => void> = {
     dismiss: () => controller.dismiss(),
@@ -60,8 +61,6 @@
     const listeners = createListenerScope();
     let mounted = true;
     let shown: PillView['state'] = 'idle';
-
-    const report = createClickAreaReporter(invoke, () => controller.backendState);
 
     const engine = createPillEngine(
       {
@@ -158,6 +157,7 @@
       pill.removeEventListener('pointermove', onMove);
       pill.removeEventListener('pointerleave', onLeave);
       engine.destroy();
+      report.stop();
       controller.destroy();
       listeners.dispose();
     };
@@ -194,7 +194,7 @@
           aria-expanded={name === 'more' ? allShown : undefined}
           bind:this={buttons[name]}
           onmousedown={(event) => event.preventDefault()}
-          onclick={press[name]}
+          onclick={() => { report.press(); press[name](); }}
         >{#if name !== 'sign'}<span class="face">{#if iconOf(name)}{@render icon(iconOf(name))}{:else}<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
             >{#if name === 'confirm'}<path d="M4 8.4l2.7 2.7 5.3-6" />{:else}<path d="M4.9 4.9l6.2 6.2M11.1 4.9l-6.2 6.2" />{/if}</svg>{/if}</span>{/if}{#if name === 'sign' || name === 'confirm'}<span
             class="signs" aria-hidden="true"><i class="micoff">{@render icon('micOff')}</i><i class="warning">{@render icon('warning')}</i></span>{/if}</button>

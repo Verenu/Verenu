@@ -83,6 +83,14 @@ function loadedFor(steps: Step[], step: Step) {
   return asked?.kind === 'clean' ? 'cleanup' : 'speech';
 }
 
+/** Who failed and why, when more than one service was asked for the text and none gave it. */
+export function whyNoText(steps: Step[]): string {
+  const asked = steps.filter((step) => step.kind === 'transcribe');
+  if (asked.some((step) => step.state === 'done')) return '';
+  const last = new Map(asked.filter((step) => step.state === 'failed').map((step) => [step.service ?? 'local', step]));
+  return last.size > 1 ? `${[...last.values()].map(whatFailed).join('. ')}.` : '';
+}
+
 export function sentence(steps: Step[], step: Step, app = false): string {
   const { kind, state, service } = step;
   if (state === 'failed') return kind === 'paste' ? 'Could not paste' : whatFailed(step);
@@ -195,8 +203,7 @@ export function cardRows(view: Readonly<PillView>, all: boolean): { rows: Row[];
     head.text = `Sent to ${running.map((step) => step.service ?? 'this computer').join(' and ')}`;
     head.since = Math.min(...running.map((step) => step.startedAt));
   }
-  if (view.state === 'done') Object.assign(head, { took: waited(steps), since: undefined, tone: 'ink' });
-  else if (current.state === 'done') head.tone = 'ink';
+  if (current.state === 'done') head.tone = 'ink';
   const failed = follows(steps, current) && newest(steps.filter((step) => step.kind === current.kind && step.state === 'failed'));
   return {
     rows: [head, sub(current.state === 'running' && failed ? whatFailed(failed) : soFar(steps, current))],

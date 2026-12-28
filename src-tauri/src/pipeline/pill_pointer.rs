@@ -22,6 +22,9 @@ const REACH: f64 = 4.0;
 /// so a pointer resting on the edge cannot make the pill open and close.
 const LEAVE: f64 = 12.0;
 
+/// About half a second.
+const PATIENCE: u32 = 12;
+
 static WATCHING: AtomicBool = AtomicBool::new(false);
 /// Whether the window accepts the pointer. Locked while it is being switched.
 static OPEN: Mutex<bool> = Mutex::new(false);
@@ -40,12 +43,21 @@ fn distance(rect: [i32; 4], x: f64, y: f64) -> f64 {
 struct Hover {
     on: bool,
     last: Option<(f64, f64)>,
+    /// How many looks in a row did not find the pointer.
+    lost: u32,
 }
 
 impl Hover {
     /// A pill that appears or grows under a resting pointer was not pointed at,
     /// so only a pointer that moves can arrive.
+    ///
+    /// While the window is being placed again, nobody can say where the pointer is
+    /// on it. That does not mean it left.
     fn update(&mut self, rect: Option<[i32; 4]>, pointer: Option<(f64, f64)>) -> bool {
+        self.lost = if pointer.is_some() { 0 } else { self.lost + 1 };
+        if self.lost > 0 && self.lost < PATIENCE && rect.is_some() {
+            return self.on;
+        }
         let moved = match (self.last, pointer) {
             (Some(before), Some(now)) => before != now,
             _ => false,
@@ -290,7 +302,7 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
-    use super::{distance, Hover, LEAVE, REACH};
+    use super::{distance, Hover, LEAVE, PATIENCE, REACH};
 
     const SMALL: [i32; 4] = [150, 150, 100, 36];
     const CARD: [i32; 4] = [70, 110, 260, 76];
@@ -336,6 +348,11 @@ mod tests {
         hover.update(Some(SMALL), Some((0.0, 0.0)));
         assert!(hover.update(Some(SMALL), Some((200.0, 168.0))));
         assert!(!hover.update(None, Some((200.0, 168.0))));
-        assert!(!hover.update(Some(SMALL), None));
+        // Not knowing for a moment changes nothing. Not knowing for long does.
+        hover.update(Some(SMALL), Some((201.0, 168.0)));
+        assert!(hover.update(Some(SMALL), Some((202.0, 168.0))));
+        assert!(hover.update(Some(SMALL), None));
+        assert!(hover.update(Some(SMALL), Some((202.0, 168.0))));
+        assert!(!(0..PATIENCE).map(|_| hover.update(Some(SMALL), None)).last().unwrap());
     }
 }
