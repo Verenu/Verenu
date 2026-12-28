@@ -46,7 +46,7 @@ test('an older Models snapshot cannot restore a renamed provider', async ({ page
     });
     await page.locator('[data-debug-id="settings.models"]').click();
     await started;
-    expect(initiators[0]?.some(path => path.endsWith('/ModelsSection.svelte'))).toBe(true);
+    expect(initiators[0]?.some(path => path.endsWith('/modelSettings.svelte.ts'))).toBe(true);
     // The page stays empty until its settings arrive, so the rename comes from outside it, as an agent or sync would.
     await session.invoke('save_setting', { key: 'custom_providers', value: [{ ...provider, name: 'Synthetic new' }] });
     await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', ['custom_providers']));

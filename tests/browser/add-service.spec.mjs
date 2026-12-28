@@ -1,13 +1,22 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openModels } from './fixtures.mjs';
 
+const addProvider = async (page, entry) => {
+  await openModels(page);
+  await page.locator('[data-row="add"]').click();
+  await page.getByRole('dialog', { name: 'Add provider' }).getByRole('button', { name: entry }).click();
+};
 const openPicker = async (page) => {
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.models"]').click();
-  await page.locator('.models-body:not(.hydrating)').waitFor();
-  await page.getByRole('button', { name: 'Add another service', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('searchbox', { name: 'Search services' })).toBeFocused();
-  return dialog;
+  await addProvider(page, 'More providers');
+  await expect(page.getByRole('dialog', { name: 'More providers' }).getByRole('searchbox', { name: 'Search providers' })).toBeFocused();
+  // The heading changes with every step, so the rest goes by the one dialog that is left.
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  return page.getByRole('dialog');
+};
+const openOwn = async (page) => {
+  await addProvider(page, 'My own server');
+  await expect(page.getByRole('dialog', { name: 'My own server' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  return page.getByRole('dialog');
 };
 const overflows = (page) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
 
@@ -23,12 +32,12 @@ async function answerKeys(page, result) {
   return asked;
 }
 
-test.describe('Add a service', () => {
+test.describe('More providers and servers of your own', () => {
   let before;
   test.beforeEach(async ({ session }) => { before = (await session.invoke('get_all_settings')).custom_providers ?? []; });
   test.afterEach(async ({ session }) => { await session.invoke('save_setting', { key: 'custom_providers', value: before }); });
 
-  test('lists services by what they do, and search finds one', async ({ page }) => {
+  test('lists providers by what they do, and search finds one', async ({ page }) => {
     const dialog = await openPicker(page);
     for (const heading of ['Speech', 'On your own computer', 'Cleanup only']) await expect(dialog.getByRole('heading', { name: heading, exact: true })).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Groq', exact: true })).toHaveCount(0);
@@ -45,7 +54,7 @@ test.describe('Add a service', () => {
     await expect(dialog).toHaveCount(0);
   });
 
-  test('adds a local app without a key and opens its row', async ({ page, session }) => {
+  test('adds a local app without a key', async ({ page, session }) => {
     const dialog = await openPicker(page);
     await dialog.getByRole('button', { name: 'Ollama', exact: true }).click();
     await expect(dialog.getByLabel('Address')).toHaveValue('http://localhost:11434/v1');
@@ -55,7 +64,8 @@ test.describe('Add a service', () => {
     await expect(page.getByRole('status').filter({ hasText: 'Ollama added.' })).toBeVisible();
     const saved = (await session.invoke('get_all_settings')).custom_providers.find(item => item.name === 'Ollama');
     expect(saved).toMatchObject({ requires_key: false, supports_transcription: false, supports_cleanup: true, cleanup_models: ['llama3.2'] });
-    await expect(page.locator(`[data-setting-target="api-key-${saved.id}"]`).getByRole('button', { name: 'Edit Ollama' })).toBeVisible();
+    await page.locator(`[data-row="${saved.id}"] .hit`).click();
+    await expect(page.getByRole('dialog', { name: 'Ollama', exact: true }).getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
   });
 
   test('a rejected key adds nothing, and the reason sits under the key', async ({ page, session }) => {
@@ -92,10 +102,9 @@ test.describe('Add a service', () => {
     expect(asked).toEqual([{ command: 'validate_api_key', provider: saved.id }, { command: 'save_api_key', provider: saved.id }]);
   });
 
-  test('your own address points at the field that needs attention', async ({ page, session }) => {
-    const dialog = await openPicker(page);
-    await dialog.getByRole('button', { name: 'Use your own address' }).click();
-    const add = dialog.getByRole('button', { name: 'Add service' });
+  test('a server of your own points at the field that needs attention', async ({ page, session }) => {
+    const dialog = await openOwn(page);
+    const add = dialog.getByRole('button', { name: 'Add provider' });
     await add.click();
     await expect(dialog.getByLabel('Name', { exact: true })).toBeFocused();
     await dialog.getByLabel('Name', { exact: true }).fill('Test server');
@@ -117,12 +126,15 @@ test.describe('Add a service', () => {
     const saved = (await session.invoke('get_all_settings')).custom_providers.find(item => item.name === 'Test server');
     expect(saved).toMatchObject({ base_url: 'http://localhost:9/v1', requires_key: false, supports_cleanup: false, transcription_models: ['test-speech'] });
 
-    await page.getByRole('button', { name: 'Edit Test server' }).click();
+    const row = page.locator(`[data-row="${saved.id}"] .hit`);
+    await row.click();
+    await page.getByRole('dialog', { name: 'Test server', exact: true }).getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(dialog.getByRole('heading', { name: 'Edit Test server' })).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Back to the list' })).toHaveCount(0);
     await dialog.getByLabel('Name', { exact: true }).fill('Renamed server');
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Renamed server saved.' })).toBeVisible();
+    await expect(row).toBeFocused();
   });
 
   test('the first field does not take focus from one already in use', async ({ page }) => {
@@ -138,8 +150,7 @@ test.describe('Add a service', () => {
   });
 
   test('Escape closes an open menu before the dialog', async ({ page }) => {
-    const dialog = await openPicker(page);
-    await dialog.getByRole('button', { name: 'Use your own address' }).click();
+    const dialog = await openOwn(page);
     await dialog.getByRole('button', { name: 'More options' }).click();
     const format = dialog.getByRole('button', { name: /Format/ }).or(dialog.getByRole('combobox', { name: /Format/ }));
     await format.click();
@@ -155,8 +166,8 @@ test.describe('Add a service', () => {
     await page.setViewportSize({ width: 360, height: 640 });
     const dialog = await openPicker(page);
     expect(await overflows(page)).toBe(false);
-    await dialog.getByRole('button', { name: 'Use your own address' }).click();
-    await expect(dialog.getByRole('button', { name: 'Add service' })).toBeInViewport();
+    await dialog.getByRole('button', { name: 'My own server' }).click();
+    await expect(dialog.getByRole('button', { name: 'Add provider' })).toBeInViewport();
     expect(await overflows(page)).toBe(false);
   });
 });

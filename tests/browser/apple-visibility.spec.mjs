@@ -1,4 +1,6 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, androidPhone, openModels } from './fixtures.mjs';
+
+test.use(androidPhone);
 
 test('native device eligibility controls Apple picker options without replacing saved selection', async ({ page, session }) => {
   const availability = await session.invoke('get_apple_intelligence_availability');
@@ -8,8 +10,7 @@ test('native device eligibility controls Apple picker options without replacing 
     await session.invoke('save_setting', { key: 'advanced_model_ui', value: true });
     await session.invoke('save_setting', { key: 'cleanup_default_model', value: 'apple-intelligence/system' });
     await page.reload();
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.models"]').click();
+    await openModels(page, { phone: true });
     await page.getByRole('button', { name: 'Change model', exact: true }).last().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();

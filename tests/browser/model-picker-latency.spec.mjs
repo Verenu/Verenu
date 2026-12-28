@@ -1,4 +1,7 @@
-import { test, expect, keyProviders } from './fixtures.mjs';
+import { test, expect, androidPhone, keyProviders, openModels, phoneBack } from './fixtures.mjs';
+
+/** On a phone each task opens a picker over the page. */
+test.use(androidPhone);
 
 for (const task of ['transcription', 'cleanup']) {
   test(`${task} picker stays usable with a large catalog and a pending refresh`, async ({ page, session }) => {
@@ -69,8 +72,7 @@ for (const task of ['transcription', 'cleanup']) {
       await session.invoke('save_setting', { key: `${task}_fallback_models`, value: fallbacks });
       await session.invoke('save_setting', { key: `${task}_default_model`, value: `${provider.id}/${model}` });
       await page.reload();
-      await page.locator('[data-debug-id="nav.settings"]').click();
-      await page.locator('[data-debug-id="settings.models"]').click();
+      await openModels(page, { phone: true });
       const trigger = page.getByRole('button', { name: 'Change model', exact: true }).nth(task === 'transcription' ? 0 : 1);
       await trigger.click();
       const dialog = page.getByRole('dialog');
@@ -106,12 +108,12 @@ for (const task of ['transcription', 'cleanup']) {
       await expect(dialog).toHaveCount(0);
       await expect.poll(() => session.invoke('get_setting', { key: `${task}_default_model` })).toBe(`${provider.id}/${nextModel}`);
       await page.reload();
-      await page.locator('[data-debug-id="nav.settings"]').click();
-      await page.locator('[data-debug-id="settings.models"]').click();
+      await openModels(page, { phone: true });
       await expect(page.locator(`[data-setting-target="models-${task}"]`)).toContainText(nextModel);
       await trigger.click();
       await expect(dialog.locator('.row-main[aria-current="true"]')).toContainText(nextModel);
-      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await phoneBack(page);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       await page.locator(`[data-setting-target="models-${task}"]`).getByRole('button', { name: /Add backup/ }).click();
       await dialog.getByRole('navigation', { name: 'Filter by provider' }).getByRole('button', { name: /Synthetic picker provider/ }).click();
       const fallback = model;

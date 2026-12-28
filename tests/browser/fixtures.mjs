@@ -110,6 +110,25 @@ export const test = base.extend({
 });
 export { expect };
 
+/** What makes Verenu show its phone layout. */
+export const androidPhone = { userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+
+/** The phone's own way back, which is also how its sheets close. */
+export const phoneBack = page => page.evaluate(() => window.__verenuBack('back', 0));
+
+/** Models & providers, wherever the layout keeps it. */
+export async function openModels(page, { phone = false } = {}) {
+  if (phone) {
+    await page.locator('.mobile-nav').getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.locator('.pane.active').getByRole('button', { name: /^Models/ }).click();
+  } else {
+    await page.locator('[data-debug-id="nav.settings"]').click();
+    await page.locator('[data-debug-id="settings.models"]').click();
+  }
+  // The page saves settings it had to tidy up while it loads, and its controls work after that.
+  await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
+}
+
 /** Style is a page of Settings on a computer. */
 export async function openStyle(page) {
   if (!(await page.locator('.settings-page').isVisible())) await page.locator('[data-debug-id="nav.settings"]').click();

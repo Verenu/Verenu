@@ -1,12 +1,12 @@
 import { readinessModel } from '../../dictationReadiness';
 import type { ProviderId, ProviderModelMap, SettingsSnapshot } from '../../settings';
 import type { ActiveConfig, Preset, PresetTarget } from './modelPresets';
-import { mergeProviderModelMap, migrateSpeechPicks, splitModelId } from './models';
+import { mergeProviderModelMap, migrateCleanupModelId, migrateDeprecatedCleanupModel, migrateSpeechPicks, splitModelId } from './models';
 
 export type ModelSelectionMode = 'manual' | 'fastest' | 'balanced' | 'quality';
 /** Everything that decides which models a dictation uses. */
 export type ModelChoice = ActiveConfig & { mode: ModelSelectionMode };
-type ModelMaps = { transcription: ProviderModelMap; cleanup: ProviderModelMap };
+export type ModelMaps = { transcription: ProviderModelMap; cleanup: ProviderModelMap };
 
 /** Anything that is not on-device calls a provider over the network. */
 export function isCloudModel(id: string): boolean {
@@ -19,7 +19,7 @@ function withOfflineBackup(target: PresetTarget, current: ModelChoice): ModelCho
   const others = (ids: string[]) => ids.filter(id => !id.startsWith('local/'));
   return {
     ...current,
-    transcriptionFallbacks: [...others(current.transcriptionFallbacks), target.transcriptionDefaultModel, ...target.transcriptionFallbacks],
+    transcriptionFallbacks: [...others(current.transcriptionFallbacks), target.transcriptionDefaultModel, ...target.transcriptionFallbacks].filter(id => id && id !== current.transcriptionDefaultModel),
     cleanupFallbacks: [...others(current.cleanupFallbacks), ...(target.cleanupDefaultModel && current.cleanupDefaultModel !== target.cleanupDefaultModel ? [target.cleanupDefaultModel] : [])],
   };
 }
@@ -82,7 +82,42 @@ export function choiceValues(choice: ModelChoice, maps: ModelMaps) {
   } satisfies Record<(typeof modelKeys)[number], unknown>;
 }
 
-function withModels(map: ProviderModelMap, ids: string[]): ProviderModelMap {
+/** The saved models with old names replaced. `changed` says whether anything should be saved again because of that. */
+export function readChoice(all: SettingsSnapshot): { choice: ModelChoice; maps: ModelMaps; changed: boolean } {
+  const mode = all.model_selection_mode;
+  const valid = (ids: string[] | null | undefined) => (ids ?? []).filter(id => !!splitModelId(id));
+  const savedMaps = { transcription: mergeProviderModelMap(all.transcription_models_by_provider), cleanup: mergeProviderModelMap(all.cleanup_models_by_provider) };
+  const cleanupMap = { ...savedMaps.cleanup };
+  for (const provider of Object.keys(cleanupMap) as ProviderId[]) {
+    cleanupMap[provider] = [...new Set(cleanupMap[provider].map(id => migrateDeprecatedCleanupModel(provider, id)))];
+  }
+
+  const legacy = (model: string | null | undefined, provider: string, fallback: string) => (!model ? fallback : model.includes('/') ? model : `${provider}/${model}`);
+  const speech = migrateSpeechPicks(
+    all.transcription_default_model ?? legacy(all.transcription_model, all.transcription_provider || 'groq', 'groq/whisper-large-v3-turbo'),
+    valid(all.transcription_fallback_models), all.dual_transcription_enabled === true,
+  );
+  const cleanupDefaultModel = migrateCleanupModelId(all.cleanup_default_model ?? legacy(all.cleanup_model, 'groq', 'groq/qwen/qwen3.8-27b'));
+  const cleanupFallbacks = [...new Set(valid(all.cleanup_fallback_models).map(migrateCleanupModelId))].filter(id => id !== cleanupDefaultModel);
+  const choice: ModelChoice = {
+    mode: mode === 'fastest' || mode === 'balanced' || mode === 'quality' ? mode : 'manual',
+    transcriptionDefaultModel: speech.main, transcriptionFallbacks: speech.fallbacks, dualTranscription: speech.dual,
+    cleanupDefaultModel, cleanupFallbacks, cleanupEnabled: all.cleanup_enabled !== false,
+  };
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  return {
+    choice,
+    maps: {
+      transcription: withModels(savedMaps.transcription, [speech.main, ...speech.fallbacks]),
+      cleanup: withModels(cleanupMap, [cleanupDefaultModel, ...cleanupFallbacks]),
+    },
+    changed: speech.main !== all.transcription_default_model || cleanupDefaultModel !== all.cleanup_default_model
+      || !same(speech.fallbacks, all.transcription_fallback_models ?? []) || !same(cleanupFallbacks, all.cleanup_fallback_models ?? [])
+      || !same(cleanupMap, savedMaps.cleanup),
+  };
+}
+
+export function withModels(map: ProviderModelMap, ids: string[]): ProviderModelMap {
   const next = { ...map };
   for (const id of ids) {
     const parsed = splitModelId(id);

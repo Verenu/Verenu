@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingsSnapshot } from '../../settings';
-import { modelSnapshot, presetChoice, presetValues, type ModelChoice } from './modelChoice';
+import { modelSnapshot, presetChoice, presetValues, readChoice, type ModelChoice } from './modelChoice';
 import type { Preset } from './modelPresets';
 
 const current: ModelChoice = {
@@ -59,5 +59,29 @@ describe('using a preset', () => {
     });
     // The backend only accepts a save that names exactly the settings it compares with.
     expect(Object.keys(values).sort()).toEqual(Object.keys(modelSnapshot(all)).sort());
+  });
+});
+
+describe('reading the saved models', () => {
+  const saved = (values: Record<string, unknown>) => readChoice(values as unknown as SettingsSnapshot);
+
+  it('has nothing to save again when every name is current', () => {
+    const { choice, changed } = saved({ transcription_default_model: 'groq/whisper-large-v3', transcription_fallback_models: ['openai/gpt-transcribe'], cleanup_default_model: 'openai/gpt-6-luna', model_selection_mode: 'fastest', cleanup_enabled: false });
+    expect(choice).toMatchObject({ mode: 'fastest', transcriptionDefaultModel: 'groq/whisper-large-v3', transcriptionFallbacks: ['openai/gpt-transcribe'], cleanupDefaultModel: 'openai/gpt-6-luna', cleanupEnabled: false });
+    expect(changed).toBe(false);
+  });
+
+  it('understands settings from before models had a provider in their name', () => {
+    const { choice, maps, changed } = saved({ transcription_model: 'whisper-large-v3', transcription_provider: 'groq', model_selection_mode: 'other' });
+    expect(choice).toMatchObject({ mode: 'manual', transcriptionDefaultModel: 'groq/whisper-large-v3', cleanupEnabled: true });
+    expect(maps.transcription.groq).toContain('whisper-large-v3');
+    expect(changed).toBe(true);
+  });
+
+  it('leaves out backups that are not a model of any provider', () => {
+    const { choice, changed } = saved({ transcription_default_model: 'groq/whisper-large-v3', transcription_fallback_models: ['nonsense', 'openai/gpt-transcribe'], cleanup_default_model: 'openai/gpt-6-luna', cleanup_fallback_models: ['openai/gpt-6-luna'] });
+    expect(choice.transcriptionFallbacks).toEqual(['openai/gpt-transcribe']);
+    expect(choice.cleanupFallbacks).toEqual([]);
+    expect(changed).toBe(true);
   });
 });

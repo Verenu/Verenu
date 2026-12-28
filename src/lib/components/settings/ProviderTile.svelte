@@ -9,10 +9,11 @@
     mark,
     big = false,
     small = false,
-  }: { name: string; logo?: string | null; plate?: 'bleed' | 'none'; color?: string; mark?: string; big?: boolean; small?: boolean } = $props();
+    size,
+  }: { name: string; logo?: string | null; plate?: 'bleed' | 'none'; color?: string; mark?: string; big?: boolean; small?: boolean; /** In px, for a place none of the named sizes fits. */ size?: number } = $props();
 </script>
 
-<span class="tile" class:big class:small class:bleed={!!logo && plate === 'bleed'} class:logo={!!logo} style:--tile={color} aria-hidden="true">
+<span class="tile" class:big class:small class:bleed={!!logo && plate === 'bleed'} class:logo={!!logo} style:--tile={color} style:width={size && `${size}px`} style:height={size && `${size}px`} style:border-radius={size && `${Math.round(size * 0.26)}px`} style:font-size={size && `${Math.round(size * 0.38)}px`} aria-hidden="true">
   {#if logo}{@html logo}{:else}{mark ?? monogram(name)}{/if}
 </span>
 

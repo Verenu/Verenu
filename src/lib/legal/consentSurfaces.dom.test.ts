@@ -53,7 +53,9 @@ function backend(status: ConsentStatus) {
       case 'get_local_llm_state': return { is_downloading: false, downloading_model_id: null, loaded_model_id: null, loading: false };
       case 'get_local_llm_runtime_info': return { installed: false, is_downloading: false, downloading_model_id: null };
       case 'get_model_performance':
+        return [];
       case 'list_local_stt_models':
+        return [{ id: 'parakeet-v3', name: 'Parakeet V3', size_mb: 456, engine_type: 'parakeet', is_downloaded: false, is_downloading: false }];
       case 'list_local_llm_models':
       case 'get_microphones':
       case 'lint_cleanup_prompt': return [];
@@ -99,18 +101,15 @@ const SURFACES: Surface[] = [
     enabled: () => called('sync_start_pairing'),
   },
   {
-    name: 'cloud service in Models & providers',
+    name: 'online models in Models & providers',
     mount: () => { render(ModelsSection); },
-    control: () => screen.getByRole('button', { name: 'Use OpenAI' }),
+    control: () => screen.getByRole('radio', { name: 'Accuracy' }),
     enabled: () => called('save_model_settings_if_unchanged'),
   },
   {
     name: 'local model download in Models & providers',
-    mount: async () => {
-      render(ModelsSection);
-      (await screen.findByRole('button', { name: /^Set up / })).click();
-    },
-    control: () => screen.getAllByRole('button', { name: /^Download and use / })[0],
+    mount: () => { render(ModelsSection); },
+    control: () => screen.getByRole('button', { name: 'Download models for this computer' }),
     enabled: () => called('download_local_stt_model'),
   },
   {

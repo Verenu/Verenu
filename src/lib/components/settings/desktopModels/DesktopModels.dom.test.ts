@@ -1,0 +1,158 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock('../../../tauri', async (original) => ({ ...(await original<object>()), invoke: (...args: unknown[]) => invoke(...args), listen: async () => () => {}, isTauriRuntime: () => true }));
+vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));
+
+import { dictationHealth } from '../../../dictationHealthStore.svelte';
+import { localLlmStore } from '../../../localLlmStore.svelte';
+import { localSttStore } from '../../../localSttStore.svelte';
+import { appStore } from '../../../stores.svelte';
+import { presetDownload } from '../presetDownload.svelte';
+import DesktopModels from './DesktopModels.svelte';
+
+type Values = Record<string, unknown> & { model_picker: { priority: string; picked: string[] } };
+const app = { keys: {} as Record<string, boolean>, settings: {} as Record<string, unknown>, files: new Set<string>(), save: (() => null) as (values: Values) => unknown };
+const saves = (): Values[] => invoke.mock.calls.filter(([command]) => command === 'save_model_settings_if_unchanged').map(([, args]) => args.values);
+const last = () => saves().slice(-1)[0]!;
+const speech = (values = last()) => [values.transcription_default_model, ...values.transcription_fallback_models as string[]];
+
+beforeEach(() => {
+  Element.prototype.animate = function () {
+    return { cancel() {}, effect: null as unknown, set onfinish(done: () => void) { queueMicrotask(done); } } as unknown as Animation;
+  };
+  Object.assign(app, {
+    keys: { groq: true, openai: true }, files: new Set(), save: () => null,
+    settings: { transcription_default_model: 'groq/whisper-large-v3', cleanup_default_model: 'openai/gpt-6-luna', transcription_fallback_models: ['openai/gpt-transcribe'], cleanup_fallback_models: ['groq/qwen/qwen3.8-27b'], cleanup_enabled: true, advanced_model_ui: true },
+  });
+  Object.assign(dictationHealth, { input: null, failure: null, refused: [] });
+  Object.assign(appStore, { isOnline: true, providerStatusAlerts: [] });
+  localSttStore.models = [];
+  localLlmStore.models = [];
+  presetDownload.clear();
+  invoke.mockReset().mockImplementation(async (command: string, args: { values: Values; modelId: string; provider: string; key: string }) => {
+    switch (command) {
+      case 'get_all_settings': return structuredClone(app.settings);
+      case 'get_api_key_status': return { ...app.keys };
+      case 'validate_api_key': return args.key.includes('wrong') ? { status: 'invalid', message: 'This key was not accepted.' } : { status: 'valid', message: '' };
+      case 'save_api_key': app.keys[args.provider] = true; return null;
+      case 'delete_api_key': app.keys[args.provider] = false; return null;
+      case 'save_model_settings_if_unchanged': return app.save(args.values);
+      case 'local_models_supported_on_this_platform': return true;
+      case 'list_local_stt_models': return [{ id: 'parakeet-v3', name: 'Parakeet V3', size_mb: 456, engine_type: 'parakeet', is_downloaded: app.files.has('parakeet-v3'), is_downloading: false, supported_languages: ['English'] }];
+      case 'download_local_stt_model': app.files.add(args.modelId); return null;
+      case 'list_local_llm_models': return [];
+      case 'get_apple_intelligence_availability': return { state: 'unsupported', available: false, message: '' };
+      case 'get_local_llm_runtime_info': return { installed: false, is_downloading: false };
+      case 'get_local_transcription_state':
+      case 'get_local_llm_state': return { is_downloading: false, downloading_model_id: null };
+      default: return null;
+    }
+  });
+});
+afterEach(cleanup);
+
+const open = async () => {
+  const { container } = render(DesktopModels);
+  await waitFor(() => expect(container.querySelector('.models-body:not(.hydrating)')).toBeTruthy());
+  return container;
+};
+const row = (name: RegExp) => screen.getByRole('button', { name });
+
+describe('the desktop Models & providers page', () => {
+  it('changes nothing for someone whose order the picker would not have made', async () => {
+    app.settings.transcription_default_model = 'openai/gpt-transcribe';
+    app.settings.transcription_fallback_models = app.settings.cleanup_fallback_models = [];
+    await open();
+    row(/^OpenAI\. Speech, GPT Transcribe\. Cleanup, GPT-6 Luna$/);
+    expect(row(/^Groq/).getAttribute('aria-label')).toBe('Groq');
+    expect(screen.getByRole('radio', { name: 'Balanced' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Back to automatic' })).toBeTruthy();
+    expect(saves()).toEqual([]);
+  });
+
+  it('picks another speech model for each priority, and saves how it was picked', async () => {
+    await open();
+    await fireEvent.click(screen.getByRole('radio', { name: 'Price' }));
+    await waitFor(() => expect(speech()).toEqual(['groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'openai/gpt-transcribe']));
+    await fireEvent.click(screen.getByRole('radio', { name: 'Accuracy' }));
+    await waitFor(() => expect(speech()[0]).toBe('groq/whisper-large-v3'));
+    expect(last().model_picker).toMatchObject({ priority: 'accuracy', picked: [] });
+    expect(last().cleanup_default_model).toBe('openai/gpt-6-luna');
+  });
+
+  it('goes back to what was saved when saving fails', async () => {
+    await open();
+    app.save = () => { throw new Error('disk full'); };
+    await fireEvent.click(screen.getByRole('radio', { name: 'Price' }));
+    await screen.findByText('Could not save this choice. Try again.');
+    row(/^Groq\. Speech, Whisper Large v3$/);
+  });
+
+  it('stops saving once the models were changed somewhere else', async () => {
+    const container = await open();
+    app.save = () => { throw 'Settings changed while you were editing. Reload them before saving.'; };
+    await fireEvent.click(screen.getByRole('radio', { name: 'Price' }));
+    const reload = await screen.findByRole('button', { name: 'Reload model settings' });
+    expect(container.querySelector('.models-body')?.hasAttribute('inert')).toBe(true);
+    app.save = () => null;
+    await fireEvent.click(reload);
+    await waitFor(() => expect(container.querySelector('.models-body')?.hasAttribute('inert')).toBe(false));
+  });
+
+  it('shows who takes over when a provider turns its key down', async () => {
+    await open();
+    dictationHealth.refused = ['groq'];
+    await waitFor(() => row(/^OpenAI\. Speech, GPT Transcribe\. Cleanup, GPT-6 Luna$/));
+    row(/^Groq\. Key not accepted$/);
+    expect(screen.getByRole('button', { name: 'Replace key for Groq' })).toBeTruthy();
+    expect(saves()).toEqual([]);
+  });
+
+  it('moves on to another provider when one is removed', async () => {
+    await open();
+    await fireEvent.click(row(/^Groq/));
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await fireEvent.click(within(await screen.findByRole('dialog', { name: 'Remove Groq?' })).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(speech()).toEqual(['openai/gpt-transcribe']));
+    row(/^OpenAI\. Speech, GPT Transcribe/);
+    await screen.findByText('Groq is removed.');
+  });
+
+  it('connects a key that is pasted over one that did not work', async () => {
+    await open();
+    await fireEvent.click(screen.getByRole('button', { name: /^Add provider/ }));
+    const paste = (value: string) => {
+      const input = screen.getByLabelText<HTMLInputElement>(/API key/);
+      input.value = value;
+      return fireEvent(input, new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+    };
+    await paste('AIza-wrong-made-up-key');
+    await screen.findByText('This key was not accepted.');
+    await paste('AIza-other-made-up-key');
+    await waitFor(() => expect(row(/^Gemini/)).toBeTruthy());
+    expect(speech()).toContain('google/gemini-3.5-flash-lite');
+  });
+
+  it('puts a downloaded model behind the online ones', async () => {
+    await open();
+    await fireEvent.click(await screen.findByRole('button', { name: 'Download models for this computer' }));
+    await waitFor(() => expect(speech()).toEqual(['groq/whisper-large-v3', 'groq/whisper-large-v3-turbo', 'openai/gpt-transcribe', 'local/parakeet-v3']), { timeout: 5000 });
+    const backup = await screen.findByRole('switch', { name: 'Use this computer as a backup' });
+    expect(backup.getAttribute('aria-checked')).toBe('true');
+    await fireEvent.click(backup);
+    await waitFor(() => expect(speech()).not.toContain('local/parakeet-v3'));
+  });
+
+  it('keeps the pick for a step when backups of it are changed', async () => {
+    await open();
+    await fireEvent.click(screen.getByRole('button', { name: /^Speech model:/ }));
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'GPT Transcribe' }));
+    await waitFor(() => expect(speech()[0]).toBe('openai/gpt-transcribe'));
+    await fireEvent.click(screen.getByRole('button', { name: /^Speech model:/ }));
+    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Use Whisper Large v3 as a backup' }));
+    await waitFor(() => expect(speech()).toEqual(['openai/gpt-transcribe', 'groq/whisper-large-v3-turbo']));
+    expect(last().model_picker.picked).toEqual(['transcription']);
+  });
+});

@@ -72,6 +72,12 @@ test('long spoken language menu keeps options readable and scrollable', async ({
 test('privacy and model choice menus use compact styling and stay in the viewport', async ({ page, session }) => {
   const initialAdvanced = await session.invoke('get_setting', { key: 'advanced_model_ui' });
   await session.invoke('save_setting', { key: 'advanced_model_ui', value: true });
+  // What is set for this computer only shows once there is a model on it.
+  await page.route('**/__verenu_dev/invoke', async route => {
+    if (route.request().postDataJSON()?.command !== 'list_local_stt_models') return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: (await response.json()).map(model => ({ ...model, is_downloaded: model.id === 'parakeet-v3' })) });
+  });
 
   try {
     await page.reload();

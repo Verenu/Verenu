@@ -98,7 +98,8 @@ export function supportsLocalLanguage(id: string, options: PresetOptions): boole
   return languages.some(language => language.toLowerCase() === getTranscriptionLanguageLabel(options.language!).toLowerCase());
 }
 
-function usableRecommendation(id: string, task: TaskType, options: PresetOptions): boolean {
+/** Whether a cloud model understands the spoken language and its provider still offers it. */
+export function usableRecommendation(id: string, task: TaskType, options: PresetOptions): boolean {
   const parsed = splitModelId(id);
   if (!parsed) return false;
   if (task === 'transcription' && options.language && options.language !== 'auto') {

@@ -17,9 +17,9 @@ Verenu does not require an account or subscription. Cloud providers use API keys
 These are the defaults on `master`. In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI. The OpenAI transcription default is `gpt-4o-transcribe`.
 
 Setup offers Groq, Gemini, OpenAI, and the on-device option. Add the other
-providers in **Settings -> Models & providers**. Each one shows what it costs and
-where your voice goes. [Model lists refresh](MODEL_DISCOVERY.md) from most
-providers, and **More options** on the same page accepts other model IDs. Eligible Macs on
+providers in **Settings -> Models & providers**. [Model lists refresh](MODEL_DISCOVERY.md)
+from most providers. Open a provider to add any other model it offers, or type a
+model ID under **Advanced options** (**More options** on a phone). Eligible Macs on
 macOS 26 or newer can also use Apple Intelligence for cleanup. For other
 endpoints, see [Custom providers](CUSTOM_PROVIDERS.md).
 
@@ -60,7 +60,7 @@ The optional **Compare two speech models** setting uses the existing transcripti
 ## Where to enter it
 
 - **First run**: setup lets you choose a cloud provider and paste its key, or choose a local model path.
-- **Later**: open **Settings -> Models & providers**, choose **Connect** beside a service, follow the steps to get a key, and paste it. Verenu checks the key before saving it. Saved keys are never shown again. Open the service to replace or remove its key.
+- **Later**: open **Settings -> Models & providers**, choose **Add provider**, and paste a key. Verenu recognizes which provider it is from, checks it, and saves it. The list below the field opens the page where each provider gives you a key. On a phone, choose **Connect** beside a service. Saved keys are never shown again. Open the provider to replace or remove its key.
 
 ## How keys are stored
 

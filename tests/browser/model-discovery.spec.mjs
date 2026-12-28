@@ -1,8 +1,10 @@
-import { test, expect, keyProviders } from './fixtures.mjs';
+import { test, expect, androidPhone, keyProviders, openModels, phoneBack } from './fixtures.mjs';
+
+/** On a phone each task opens a picker over the page. */
+test.use(androidPhone);
 
 test('capability discoveries survive reload without changing selected models', async ({ page, session, cachedCatalogs }) => {
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.models"]').click();
+  await openModels(page, { phone: true });
   await expect.poll(async () => {
     const stored = await session.invoke('get_all_settings');
     const sameModel = (task) => stored[`${task}_model`] === stored[`${task}_default_model`] ||
@@ -28,8 +30,7 @@ test('capability discoveries survive reload without changing selected models', a
     await keyProviders(page, session, ['openrouter']);
     await page.reload();
     for (let pass = 0; pass < 2; pass++) {
-      await page.locator('[data-debug-id="nav.settings"]').click();
-      await page.locator('[data-debug-id="settings.models"]').click();
+      await openModels(page, { phone: true });
       await page.getByRole('button', { name: 'Change model', exact: true }).nth(1).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('navigation', { name: 'Filter by provider' }).getByRole('button', { name: /OpenRouter/ }).click();
@@ -37,7 +38,8 @@ test('capability discoveries survive reload without changing selected models', a
       await expect(dialog.getByText('Synthetic incompatible model', { exact: true })).toHaveCount(0);
       await expect(dialog.getByRole('button', { name: 'Refresh models', exact: true })).toBeVisible();
       await page.screenshot({ path: test.info().outputPath(`model-discovery-${pass}.png`) });
-      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await phoneBack(page);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       const stored = await session.invoke('get_all_settings');
       expect(stored.cleanup_model).toEqual(settings.cleanup_model);
       expect(stored.transcription_model).toEqual(settings.transcription_model);

@@ -1,9 +1,11 @@
-import { test, expect, keyProviders } from './fixtures.mjs';
+import { test, expect, androidPhone, keyProviders, openModels, phoneBack } from './fixtures.mjs';
+
+/** On a phone each task opens a picker over the page. */
+test.use(androidPhone);
 
 for (const [index, task] of ['transcription', 'cleanup'].entries()) {
   test(`${task} picker opens promptly and stays usable during slow and failed refreshes`, async ({ page, session, cachedCatalogs }) => {
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.models"]').click();
+    await openModels(page, { phone: true });
     await expect.poll(async () => {
       const settings = await session.invoke('get_all_settings');
       return Boolean(settings.transcription_default_model && settings.cleanup_default_model);
@@ -37,8 +39,7 @@ for (const [index, task] of ['transcription', 'cleanup'].entries()) {
       await keyProviders(page, session, ['openrouter']);
       await session.invoke('save_setting', { key: `${task}_default_model`, value: `${provider.id}/synthetic-primary` });
       await page.reload();
-      await page.locator('[data-debug-id="nav.settings"]').click();
-      await page.locator('[data-debug-id="settings.models"]').click();
+      await openModels(page, { phone: true });
       const trigger = page.getByRole('button', { name: 'Change model', exact: true }).nth(index);
       await trigger.waitFor();
       const dialog = page.getByRole('dialog');
@@ -69,9 +70,12 @@ for (const [index, task] of ['transcription', 'cleanup'].entries()) {
       await page.route('**/__verenu_dev/invoke', route);
       await dialog.getByRole('button', { name: 'Refresh models', exact: true }).click();
       await expect.poll(() => requests).toBe(1);
-      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await phoneBack(page);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       await dialog.waitFor({ state: 'detached' });
       await openPromptly();
+      // On a phone the picker opens at the provider in use, which is not the one being refreshed.
+      await rail.getByRole('button', { name: 'All', exact: true }).click();
       await expect(dialog.getByRole('status')).toContainText('You can still choose a model');
       const search = dialog.getByRole('searchbox', { name: 'Search models' });
       await search.fill('synthetic/model-499');

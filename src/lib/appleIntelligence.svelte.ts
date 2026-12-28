@@ -11,8 +11,8 @@ export const appleIntelligence = $state<{ status: AppleIntelligenceAvailability 
 });
 
 const SUPPORTED_MAC_STATES = new Set(['available', 'intelligence-disabled', 'model-not-ready']);
-export function appleIntelligenceSupported(status: AppleIntelligenceAvailability): boolean {
-  return SUPPORTED_MAC_STATES.has(status.state);
+export function appleIntelligenceSupported(status: AppleIntelligenceAvailability | null): boolean {
+  return !!status && SUPPORTED_MAC_STATES.has(status.state);
 }
 
 let pending: Promise<AppleIntelligenceAvailability> | undefined;
