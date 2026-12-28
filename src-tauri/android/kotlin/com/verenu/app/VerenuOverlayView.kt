@@ -521,6 +521,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     fun animateIn() {
         springs.aim(SHOWN, 1f, if (reduced) ENTER else POP)
         wake()
+        drawnShown = 0f
         removeCallbacks(finishEntering)
         postDelayed(finishEntering, ENTRANCE_TIMEOUT_MS)
     }
@@ -530,11 +531,17 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
      * delivers none to the overlay, so put it in place without them.
      */
     private val finishEntering = Runnable {
-        if (p[SHOWN] >= 0.5f) return@Runnable
-        springs.snapAll()
-        fitWindow(atRest = true)
+        if (drawnShown >= 0.5f) return@Runnable
+        // A palette change can move it to shown without drawing it.
+        if (p[SHOWN] < 0.5f) {
+            springs.snapAll()
+            fitWindow(atRest = true)
+        }
         invalidate()
     }
+
+    /** How far in the pill was the last time it was drawn. */
+    private var drawnShown = 0f
 
     fun animateOut(sink: Boolean = false, onEnd: () -> Unit) {
         removeCallbacks(finishEntering)
@@ -642,6 +649,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
 
     override fun onDraw(canvas: Canvas) {
         val here = p[SHOWN].coerceAtLeast(0f)
+        drawnShown = here
         if (here <= 0f) return
         // It is solid well before it settles, so the spring shows as movement and not as a flicker.
         val shown = if (reduced) here.coerceAtMost(1f) else (here * 1.6f).coerceAtMost(1f)
