@@ -355,7 +355,8 @@ test('clears its words before anything passes them on the way to the opposite ed
     for (const edge of ['right', 'left', 'top', 'bottom']) {
       window.native.send({ edge });
       const start = performance.now();
-      for (let i = 0; i < 75; i++) {
+      // Four trips have to fit in the five seconds an error stays after the pointer has gone.
+      for (let i = 0; i < 45; i++) {
         await new Promise(done => requestAnimationFrame(done));
         // The old words need a few frames to fade out.
         if (performance.now() - start < 50) continue;
