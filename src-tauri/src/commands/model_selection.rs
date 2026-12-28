@@ -67,6 +67,7 @@ pub async fn benchmark_local_models(
             rate,
             "en".into(),
             Default::default(),
+            false,
             || {},
         )
         .await

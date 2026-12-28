@@ -438,6 +438,7 @@ impl LocalTranscriptionManager {
         sample_rate: u32,
         language: &str,
         vocabulary: &super::vocabulary::Vocabulary,
+        force_text: bool,
         cancellation: &std::sync::atomic::AtomicBool,
         on_ready: impl FnOnce(),
     ) -> anyhow::Result<String> {
@@ -452,7 +453,11 @@ impl LocalTranscriptionManager {
         let engine = guard
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("local model is not loaded"))?;
-        let result = engine.transcribe(samples, sample_rate, language, vocabulary, cancellation);
+        let result = if force_text {
+            engine.transcribe_forced(samples, sample_rate, cancellation)
+        } else {
+            engine.transcribe(samples, sample_rate, language, vocabulary, cancellation)
+        };
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if result.is_err() && matches!(engine, super::engine::LoadedLocalSttEngine::FluidAudio(_)) {
             *guard = None;

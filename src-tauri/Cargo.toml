@@ -192,3 +192,5 @@ codegen-units = 1
 tauri-runtime = { git = "https://github.com/tauri-apps/tauri.git", rev = "5a882eccfda53a189ec076c79c4ad186f50db5ff" }
 tauri-runtime-wry = { path = "vendor/tauri-runtime-wry-2.11.4" }
 tauri-utils = { git = "https://github.com/tauri-apps/tauri.git", rev = "5a882eccfda53a189ec076c79c4ad186f50db5ff" }
+# Lets Moonshine streaming skip end-of-text as its first token. See vendor/README.md.
+transcribe-rs = { path = "vendor/transcribe-rs-0.3.11" }
