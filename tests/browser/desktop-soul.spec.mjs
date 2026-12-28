@@ -862,6 +862,27 @@ test('a search closes the menu of a dictation, and Escape closes one thing at a 
   }
 });
 
+test('Escape closes the custom accent editor before Settings, and Default follows the system', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 820 });
+  try {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.locator('[data-debug-id="nav.settings"]').click();
+    await page.locator('[data-debug-id="settings.appearance"]').click();
+    const custom = page.getByRole('button', { name: /^Custom accent color/ });
+    await custom.click();
+    await page.getByLabel('Accent color hex value').press('Escape');
+    await expect(page.getByLabel('Accent color hex value')).toHaveCount(0);
+    await expect(custom).toBeFocused();
+    await expect(page.locator('.settings-page')).toBeVisible();
+    const swatch = page.getByRole('radio', { name: 'Default', exact: true });
+    await expect(swatch).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(swatch).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  } finally {
+    await page.emulateMedia({ colorScheme: null });
+  }
+});
+
 test('the figures on Home open the part of Insights they come from, and the page name leads back', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));

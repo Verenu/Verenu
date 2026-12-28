@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { isAndroid, isLinux, isMac } from '../../platform';
   import { appStore } from '../../stores';
   import { unfold } from '../../motion';
@@ -67,10 +68,11 @@
     appStore.appearanceMode === 'system' && appStore.accentColor === null && appStore.interfaceFont === DEFAULT_INTERFACE_FONT,
   );
   const currentPalette = $derived(resolvePalette(appStore.appearanceMode, appStore.omarchyTheme, appStore.customTheme));
+  const systemDark = new MediaQuery('(prefers-color-scheme: dark)');
   const themeDefaultAccent = $derived.by(() => {
     if (currentPalette) return effectiveAccent(null, currentPalette) ?? (currentPalette.mode === 'dark' ? '#FFFFFF' : '#000000');
     const dark = appStore.appearanceMode === 'dark'
-      || (appStore.appearanceMode === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+      || (appStore.appearanceMode === 'system' && systemDark.current);
     return dark ? '#FFFFFF' : '#000000';
   });
 

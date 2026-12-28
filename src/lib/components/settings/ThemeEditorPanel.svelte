@@ -289,7 +289,7 @@
   h3 { color: var(--ink); flex: 1; font-size: var(--fs-body); font-weight: 600; margin: 0; }
   .line { align-items: center; display: flex; gap: 8px; }
   .name { background: var(--paper); border: 1px solid var(--line-strong); border-radius: var(--r-sm); color: var(--ink); flex: 1; font: 500 13px var(--sans); height: 32px; min-width: 0; outline: 0; padding: 0 10px; }
-  .name:focus { border-color: var(--accent); box-shadow: var(--ui-focus-ring); }
+  .name:focus { border-color: var(--focus); box-shadow: var(--ui-focus-ring); }
   .name.invalid { border-color: var(--danger); }
 
   .fields { display: flex; flex-direction: column; }
@@ -302,7 +302,7 @@
   .hex { align-items: center; color: var(--ink-mute); display: flex; font: var(--fs-small) var(--mono); justify-content: flex-end; width: 74px; }
   .hex input { background: transparent; border: 0; border-radius: 3px; color: var(--ink-soft); font: inherit; min-width: 0; outline: 0; padding: 4px 0 4px 1px; text-align: right; width: 6.4ch; }
   .hex input:focus { color: var(--ink); }
-  .hex:focus-within { box-shadow: 0 1.5px 0 var(--accent); }
+  .hex:focus-within { box-shadow: 0 1.5px 0 var(--focus); }
   .hex input::placeholder { color: var(--ink-mute); font-family: var(--sans); opacity: 1; }
   .invalid .hex input { color: var(--danger); }
   .auto { align-items: center; background: transparent; border: 0; border-radius: var(--r-xs); color: var(--ink-mute); cursor: pointer; display: flex; height: 24px; justify-content: center; padding: 0; width: 24px; }
