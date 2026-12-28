@@ -80,21 +80,6 @@ export function modalBackdrop(_node: Element, params: MotionTransitionParams = {
   };
 }
 
-export function drawerSlide(node: Element, params: MotionTransitionParams = {}, options: TransitionOptions = {}) {
-  if (sheets) return sheetSlide(node as HTMLElement, options);
-  const duration = motionMs(params.duration ?? MOTION_MS.panel);
-  const width = node.getBoundingClientRect().width || 480;
-  const distance = params.distance ?? (reducedMotionEnabled() ? motionPx(MOTION_PX.panel) : width);
-  return {
-    duration,
-    easing: cubicOut,
-    css: (t: number) => {
-      const x = (1 - t) * distance;
-      return `opacity:${reducedMotionEnabled() ? t : 0.4 + t * 0.6}; -webkit-transform: translate3d(${x}px, 0, 0); transform: translate3d(${x}px, 0, 0);`;
-    },
-  };
-}
-
 export function modalCard(node: Element, params: MotionTransitionParams = {}, options: TransitionOptions = {}) {
   if (sheets) return sheetSlide(node as HTMLElement, options);
   const duration = motionMs(params.duration ?? 220);

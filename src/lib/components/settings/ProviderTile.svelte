@@ -8,10 +8,11 @@
     color = '#6B7280',
     mark,
     big = false,
-  }: { name: string; logo?: string | null; plate?: 'bleed' | 'none'; color?: string; mark?: string; big?: boolean } = $props();
+    small = false,
+  }: { name: string; logo?: string | null; plate?: 'bleed' | 'none'; color?: string; mark?: string; big?: boolean; small?: boolean } = $props();
 </script>
 
-<span class="tile" class:big class:bleed={!!logo && plate === 'bleed'} class:logo={!!logo} style:--tile={color} aria-hidden="true">
+<span class="tile" class:big class:small class:bleed={!!logo && plate === 'bleed'} class:logo={!!logo} style:--tile={color} aria-hidden="true">
   {#if logo}{@html logo}{:else}{mark ?? monogram(name)}{/if}
 </span>
 
@@ -23,5 +24,6 @@
   .tile.bleed :global(svg) { width: 100%; height: 100%; }
   .tile :global(.mark-dark) { display: none !important; }
   .tile :global(.mark-light) { display: block !important; }
+  .tile.small { width: 28px; height: 28px; border-radius: 8px; font-size: 10.5px; }
   .tile.big { width: 44px; height: 44px; border-radius: 12px; font-size: 14px; }
 </style>

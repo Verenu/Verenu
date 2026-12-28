@@ -128,7 +128,7 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
 
 /* ---------- Sheets ---------- */
 
-:root[data-phone='true'][data-android] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card, .drawer) {
+:root[data-phone='true'][data-android] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card) {
   position: fixed;
   inset: auto 0 0;
   display: flex;
@@ -150,20 +150,19 @@ button.ph-row > svg:last-child { margin-left: -6px; color: var(--ink-mute); }
   translate: none;
 }
 :root[data-phone='true'] { --sheet: var(--bg-elev); }
-:root[data-phone='true'][data-keyboard='open'] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card, .drawer) { max-height: calc(100dvh - 44px); padding-bottom: 4px; }
+:root[data-phone='true'][data-keyboard='open'] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card) { max-height: calc(100dvh - 44px); padding-bottom: 4px; }
 /* Covers the gap a spring leaves below the sheet. */
-:root[data-phone='true'] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card, .drawer)::after { content: ''; position: absolute; inset: 100% 0 auto; display: block; height: 80px; background: inherit; }
-:root[data-phone='true'][data-android] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card, .drawer)::before { content: ''; display: block; flex: none; align-self: center; width: 40px; height: 4px; margin: 10px auto 6px; border-radius: 9px; background: var(--s3); }
+:root[data-phone='true'] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card)::after { content: ''; position: absolute; inset: 100% 0 auto; display: block; height: 80px; background: inherit; }
+:root[data-phone='true'][data-android] :is(.ui-modal-card, .modal-card, .snippet-modal-card, .picker-card, .prompt-modal-card)::before { content: ''; display: block; flex: none; align-self: center; width: 40px; height: 4px; margin: 10px auto 6px; border-radius: 9px; background: var(--s3); }
 :root[data-phone='true'][data-android] :is(.sheet-tall, .picker-card, .prompt-modal-card) { height: calc(100dvh - 72px); }
 :root[data-phone='true'][data-android][data-keyboard='open'] :is(.sheet-tall, .picker-card, .prompt-modal-card) { height: calc(100dvh - 44px); }
 
 :root[data-phone='true'] :is(.ui-modal-head, .modal-header, .context-modal .ui-modal-head) { flex: none; align-items: baseline; padding: 6px 20px 10px; border: 0; touch-action: none; }
 :root[data-phone='true'] :is(.ui-modal-title, .modal-title, .context-modal .ui-modal-title) { font-size: 22px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; overflow-wrap: anywhere; }
 :root[data-phone='true'] .dialog-desc { margin-top: 2px; text-wrap: pretty; color: var(--ink-mute); font-size: 14px; }
-/* The handle, the dimmed page and the back gesture all close a sheet. The button stays for screen readers. */
-:root[data-phone='true'] :is(.ui-modal-head, .modal-header, .drawer-head) > .icon-btn,
-:root[data-phone='true'] :is(.prompt-modal-close, .picker-close, .dlog-close),
-:root[data-phone='true'] .drawer-head > .drawer-close { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+/* The handle, the dimmed page and the back gesture all close a sheet. The button stays for screen readers. A step back stays visible. */
+:root[data-phone='true'] :is(.ui-modal-head, .modal-header) > .icon-btn:not(.dialog-back),
+:root[data-phone='true'] :is(.prompt-modal-close, .picker-close, .dlog-close) { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
 :root[data-phone='true'] :is(.ui-modal-body, .modal-body, .dialog-body) { flex: 1 1 auto; min-height: 0; padding: 0 20px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 :root[data-phone='true'] :is(.ui-modal-body, .modal-body)::-webkit-scrollbar { display: none; }
 :root[data-phone='true'] :is(.ui-modal-copy) { font-size: 16px; line-height: 1.5; }

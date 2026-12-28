@@ -208,9 +208,10 @@ test('back in a provider closes the choices first and the provider after', async
   await expect(row).toBeVisible();
   if (await row.getAttribute('aria-expanded') !== 'true') await row.click();
   await edit.click();
-  const editor = page.getByRole('dialog', { name: 'Edit provider', exact: true });
-  await editor.getByRole('button', { name: 'Provider protocol', exact: true }).click();
-  const choices = page.getByRole('dialog', { name: 'Provider protocol', exact: true });
+  const editor = page.getByRole('dialog', { name: 'Edit Readiness test endpoint', exact: true });
+  await editor.getByRole('button', { name: 'More options', exact: true }).click();
+  await editor.getByRole('button', { name: 'Format', exact: true }).click();
+  const choices = page.getByRole('dialog', { name: 'Format', exact: true });
   await expect(choices).toBeVisible();
   await back(page);
   await expect(choices).toHaveCount(0);

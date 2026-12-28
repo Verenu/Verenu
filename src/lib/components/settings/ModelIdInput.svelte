@@ -12,6 +12,7 @@
     placeholder = '',
     suggestions = [],
     disabled = false,
+    invalid = false,
   }: {
     id: string;
     label: string;
@@ -20,6 +21,7 @@
     placeholder?: string;
     suggestions?: string[];
     disabled?: boolean;
+    invalid?: boolean;
   } = $props();
 
   let input: HTMLInputElement | undefined;
@@ -54,7 +56,7 @@
 
 <div class="mid">
   <label for={id}>{label}</label>
-  <div class="box" role="presentation" class:disabled onclick={() => input?.focus()}>
+  <div class="box" role="presentation" class:disabled class:invalid onclick={() => input?.focus()}>
     {#each values as v (v)}
       <span class="tag" animate:flip={{ duration: dur(), easing: cubicOut }} in:scale={{ start: 0.85, duration: dur(), easing: cubicOut }} out:scale={{ start: 0.85, duration: motionMs(100) }}>
         <span class="tag-text">{v}</span>
@@ -63,7 +65,7 @@
         </button>
       </span>
     {/each}
-    <input {id} bind:this={input} bind:value={draft} {onkeydown} {onpaste} onblur={commit} {disabled} autocomplete="off" spellcheck="false" autocapitalize="off"
+    <input {id} bind:this={input} bind:value={draft} {onkeydown} {onpaste} onblur={commit} {disabled} autocomplete="off" spellcheck="false" autocapitalize="off" aria-invalid={invalid ? 'true' : undefined}
       placeholder={values.length ? 'Add another' : placeholder} />
   </div>
   {#if open.length}
@@ -79,9 +81,11 @@
 </div>
 
 <style>
-  .mid { display: flex; flex-direction: column; gap: 7px; min-width: 0; font-size: 12px; color: var(--ink-soft); }
-  .box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 38px; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; cursor: text; transition: border-color 120ms ease; }
-  .box:focus-within { border-color: var(--line-strong); }
+  .mid { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: var(--fs-small); color: var(--ink-soft); }
+  .mid > label { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; }
+  .box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 36px; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--card); cursor: text; transition: border-color 120ms ease; }
+  .box:has(input:focus-visible) { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong)); box-shadow: var(--ui-focus-ring); }
+  .box.invalid { border-color: var(--danger); }
   .box.disabled { opacity: 0.6; cursor: default; }
   .tag { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 4px 3px 9px; border-radius: 6px; background: var(--paper-2); color: var(--ink); font-family: var(--mono); font-size: var(--fs-caption); }
   .tag-text { overflow-wrap: anywhere; }

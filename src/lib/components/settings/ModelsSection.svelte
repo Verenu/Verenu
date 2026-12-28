@@ -41,14 +41,14 @@
   import { refreshCustomProviders, type CustomProvider } from '../../customProviders.svelte';
   import { isAndroid } from '../../platform';
   import { getProviderLogo, getProviderPlate } from '../../setup/ProviderLogos';
+  import AddServiceDialog from './AddServiceDialog.svelte';
   import { BUILTIN_PROVIDERS, type BuiltinProvider } from './builtinProviders';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import DictationProblems from './DictationProblems.svelte';
   import { alsoHeardBy, dictationRoute, isLoopback, runsHere, THIS_DEVICE, type SharedSpeech } from './dictationRoute';
   import LocalSizes from './LocalSizes.svelte';
-  import ProviderDrawer from './ProviderDrawer.svelte';
   import { formatModelSize, PROVIDER_FACTS, PROVIDER_ORDER } from './providerFacts';
-  import { loadKeyStatus, removeProviderKey, saveProviderKey } from './providerKeys';
+  import { loadKeyStatus, removeProviderKey } from './providerKeys';
   import ProviderTile from './ProviderTile.svelte';
   import { providerUse, usageLevel, type ProviderUse } from './providerUsage';
   import ServiceConnect from './ServiceConnect.svelte';
@@ -1022,7 +1022,7 @@
   let notice = $state('');
   let pageError = $state('');
   const statusShown = $derived(split || !!undo || !!notice || !!pageError || problems.length > 0);
-  let drawer = $state<ProviderDrawer | null>(null);
+  let adding = $state<AddServiceDialog | null>(null);
 
   async function refreshServices() {
     if (!isAndroid) await refreshCustomProviders();
@@ -1046,7 +1046,11 @@
     replacingKey = false;
     notice = message;
     if (use) useService(service);
-    void tick().then(() => listEl?.querySelector<HTMLElement>(`[data-setting-target="api-key-${service.id}"] .hit`)?.focus({ preventScroll: true }));
+    focusRow(service.id);
+  }
+
+  function focusRow(id: string) {
+    void tick().then(() => listEl?.querySelector<HTMLElement>(`[data-setting-target="api-key-${id}"] .hit`)?.focus({ preventScroll: true }));
   }
 
   async function removeService(service: Service) {
@@ -1212,7 +1216,7 @@
             <button type="button" class="btn-ghost btn-compact" aria-label={`Replace ${service.name} key`} onclick={() => { replacingKey = true; typingKeyFor = service.id; }}>Replace key</button>
           {:else if service.custom}
             {@const custom = service.custom}
-            <button type="button" class="btn-ghost btn-compact" aria-label={`Edit ${service.name}`} onclick={() => drawer?.edit({ kind: 'custom', provider: custom })}>{service.connected ? 'Edit' : 'Add its key'}</button>
+            <button type="button" class="btn-ghost btn-compact" aria-label={`Edit ${service.name}`} onclick={() => adding?.edit(custom)}>{service.connected ? 'Edit' : 'Add its key'}</button>
           {/if}
           <button type="button" class="btn-quiet btn-compact" aria-label={`Remove ${service.name}`} onclick={() => (removing = service)}>{service.builtin ? 'Remove key' : 'Remove'}</button>
         </div>
@@ -1222,7 +1226,7 @@
 
   <li class="more-row" data-setting-target="custom-providers">
     {#if hiddenCount}<button type="button" class="btn-quiet btn-compact" onclick={() => (showAll = true)}>Show {hiddenCount} more</button>{/if}
-    {#if !isAndroid}<button type="button" class="btn-quiet btn-compact" onclick={() => drawer?.openPicker()}>Add another service</button>{/if}
+    {#if !isAndroid}<button type="button" class="btn-quiet btn-compact" onclick={() => adding?.openPicker()}>Add another service</button>{/if}
   </li>
 </ul>
 
@@ -1329,14 +1333,19 @@
 </div>
 </div>
 
-<ProviderDrawer
-  bind:this={drawer}
-  builtins={BUILTIN_PROVIDERS}
+<AddServiceDialog
+  bind:this={adding}
+  builtins={BUILTIN_PROVIDERS.filter(item => !apiKeyStatus[item.id])}
+  listed={FIRST_LOOK}
   keyStatus={apiKeyStatus}
   allowCustom={!isAndroid && customProviderStore.providers.length < 12}
-  saveBuiltinKey={saveProviderKey}
+  connectBuiltin={(id) => {
+    const service = services.find(item => item.id === id)!;
+    const saved = connectService(service, false);
+    return (message) => { openRow = id; saved(message); };
+  }}
   onchange={async () => { await refreshServices(); if (modelBaseline) await migrateAndLoad(true); }}
-  onnotice={(message) => (notice = message)}
+  onsaved={(id, message) => { notice = message; openRow = id; focusRow(id); }}
 />
 
 {#if removing}

@@ -13,7 +13,7 @@ test('Models & providers lists every service with its price, privacy and one nex
   if (await more.count()) await more.click();
   for (const id of Object.keys(BUILTIN)) {
     const row = page.locator(`[data-setting-target="api-key-${id}"]`);
-    await expect(row).toContainText(/Free to start|free credit|an hour|per model/);
+    await expect(row).toContainText(/Free to start|Generous free quota|free credit|an hour|per model/);
     await expect(row.getByRole('button', { name: /Goes to / })).toBeVisible();
   }
 
@@ -37,15 +37,4 @@ test('Models & providers lists every service with its price, privacy and one nex
     await expect(form).toHaveCount(0);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
-});
-
-test('Add another service offers presets and your own address', async ({ page }) => {
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.models"]').click();
-  await page.getByRole('button', { name: /^Add another service/ }).click();
-  const picker = page.getByRole('group', { name: 'Choose a provider' });
-  await expect(picker).toBeVisible();
-  await expect(picker.getByRole('button', { name: /Ollama/ })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
 });

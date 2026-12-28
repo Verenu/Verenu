@@ -20,9 +20,9 @@ const SHOWN_ONCE = 'Copy the key. It is shown only once.';
 /** Prices were checked in December 2026. Services change them, so the text says "about". */
 export const PROVIDER_FACTS: Record<BuiltinProviderId, ProviderFacts> = {
   groq: {
-    cost: 'Free to start',
+    cost: 'Generous free quota',
     billing: 'free',
-    costDetail: 'The free plan needs no payment card. After that, about $0.04 per hour of speech.',
+    costDetail: 'The free plan needs no payment card and has a daily limit. After that, about $0.04 per hour of speech.',
     privacy: 'Your recordings and text go to Groq.',
     site: 'console.groq.com',
     steps: ['Sign in or make a free account', 'Choose "Create API Key" and give it any name', SHOWN_ONCE],
@@ -78,6 +78,7 @@ export function providerFacts(id: ProviderId | string): ProviderFacts | null {
 
 /** One plain sentence for a word most people have never needed. */
 export const API_KEY_EXPLAINED = 'An API key is a long password that lets Verenu use your account with that company.';
+export const KEY_NOTE = `${API_KEY_EXPLAINED} It is kept in this device's secure storage and never shown again.`;
 
 export function formatModelSize(mb: number): string {
   return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.round(mb)} MB`;

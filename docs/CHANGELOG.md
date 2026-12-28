@@ -20,6 +20,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Settings > Appearance shows modes and themes as small pictures in their own colors, applies a choice at once, and can undo up to 20 changes. The theme editor says in plain words when something is hard to read and can fix it.
 - Settings > Sync says whether sync works, which devices are connected, and what to do when something is wrong. Pairing is a couple of short steps.
 - Settings opens in the main window with its own sidebar and a search that reads whole sentences. Each row is a name and its control, and rarely used ones sit under **More options**. Models and Providers are one page that says which service is in use, what each one costs, and what is wrong.
+- **Add another service** opens a dialog instead of a side panel. Pick a service by name, paste its key, and it is ready. A key the service rejects no longer leaves a half-connected service behind.
 - **Use microphone mute button for dictation** moved from Settings > General to Settings > Microphone & sound > More options.
 - Settings > Developer opens with what is failing and how often, and shows every recent dictation step by step: recording, transcription, cleanup, and insertion. **Copy report** copies all of it with keys, file paths, and quoted text removed.
 - Settings > Integrations lists each tool on one row with its state and one button. The approval window says who is asking and what it may do.
