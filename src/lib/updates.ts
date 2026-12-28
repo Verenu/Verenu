@@ -82,10 +82,18 @@ export function startAutomaticUpdateChecks(): () => void {
     check();
   }, UPDATE_CHECK_INTERVAL_MS);
   window.addEventListener('online', check);
+  // Sent by MainActivity.kt when the user taps the update notification of the daily background check.
+  const show = () => {
+    appStore.settingsOpen = false;
+    appStore.currentPage = 'home';
+    check();
+  };
+  window.addEventListener('verenu-show-update', show);
 
   return () => {
     active = false;
     window.removeEventListener('online', check);
+    window.removeEventListener('verenu-show-update', show);
     window.clearInterval(timer);
   };
 }

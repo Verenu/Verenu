@@ -428,6 +428,7 @@ fn allowed(command: &str) -> bool {
         command,
         "frontend_ready"
             | "check_for_update"
+            | "stable_updates_available"
             | "get_all_settings"
             | "nvidia_reuse_status"
             | "nvidia_reuse_check"

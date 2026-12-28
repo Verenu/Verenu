@@ -1054,6 +1054,7 @@ pub fn run() {
             commands::get_recent_auto_learn_activity,
             commands::retry_transcription,
             commands::check_for_update,
+            commands::stable_updates_available,
             commands::reinstall_latest_update,
             commands::install_update,
             #[cfg(desktop)] update_restart::get_update_restart,

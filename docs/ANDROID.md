@@ -112,7 +112,8 @@ holds a multicast lock while the activity is visible, and releases it on stop.
 | Microphone (`RECORD_AUDIO`) | Capture dictation audio | Cannot dictate (onboarding blocks) |
 | Accessibility service | See keyboard state, show the pill, insert text, per-app Context labels | Cannot dictate (onboarding blocks) |
 | Battery exemption | OEM killers cut background audio | Recordings may stop mid-sentence (warned, not blocked) |
-| Notifications (`POST_NOTIFICATIONS`, 33+) | Recording indicator + shade Stop | Indicator hidden (warned, not blocked) |
+| Notifications (`POST_NOTIFICATIONS`, 33+) | Recording indicator + shade Stop, update notice | Indicator hidden (warned, not blocked), and updates only show inside the app |
+| Install unknown apps (`REQUEST_INSTALL_PACKAGES`) | Open Android's installer with a downloaded update | Verenu cannot update itself |
 
 Revocation at runtime clears in-memory keys and re-opens onboarding recovery
 (`android_on_permission_revoked` → `verenu:android-permission-revoked`).
@@ -322,6 +323,28 @@ The phone layout lives in `src/lib/phone/` and `src/phone.css`, scoped to
 Safe-area insets, cutouts, gesture nav, and hinge half-open postures are
 handled; `android:configChanges` (set by the Tauri template) keeps rotation
 and folding from recreating the activity.
+
+## Updates
+
+Android uses the desktop updater: the same GitHub releases, channel setting, version
+comparison, and checksum check in `src-tauri/src/api/updater.rs`.
+
+- **Checks.** The app checks when it opens, every six hours while it is open, and when
+  the network returns. `VerenuUpdateJob` also runs that check about once a day while the
+  app is closed. Android picks the time and waits for a network. The job works without
+  the accessibility service.
+- **Notification.** A new version is announced once. Tapping the notification opens Home,
+  where **Update Verenu** is waiting. A version the user dismissed is not announced.
+- **Install.** Verenu downloads the APK, checks its SHA-256, and compares its package,
+  signing key, and version code with the installed app. Then Android's installer asks the
+  user to confirm. The first time, Android also asks to allow installs from Verenu. Verenu
+  opens that settings page, and the user returns and taps **Update Verenu** again.
+- **Channel.** There is no stable Android build yet, so Verenu stays on beta and the
+  **Beta updates** switch is locked. It unlocks once a stable release includes an APK.
+
+A debug build, or any APK signed with another key, cannot update to a published build.
+Uninstall it first, which deletes its data. Publishing and signing are described in
+[RELEASE.md](RELEASE.md#android-apks).
 
 ## Building
 

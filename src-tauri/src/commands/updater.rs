@@ -61,6 +61,42 @@ pub async fn check_for_update(
 }
 
 #[tauri::command]
+pub async fn stable_updates_available() -> Result<bool, String> {
+    crate::api::updater::stable_available()
+        .await
+        .map_err(|e| crate::api::user_facing_error(&e))
+}
+
+/// The version the daily Android check should announce. Marks it as announced,
+/// so neither that check nor the in-app one announces it again.
+#[cfg(target_os = "android")]
+pub(crate) async fn update_to_announce(
+    settings: &store::SettingsHandle,
+) -> anyhow::Result<Option<String>> {
+    let Some(update) = crate::api::updater::check(channel_from_settings(settings)).await? else {
+        return Ok(None);
+    };
+    let saved = |key| settings.get(key).and_then(|value| value.as_str().map(str::to_owned));
+    if !should_announce(
+        &update.version,
+        saved(store::UPDATE_DISMISSED_VERSION).as_deref(),
+        saved(store::UPDATE_NOTIFIED_VERSION).as_deref(),
+    ) {
+        return Ok(None);
+    }
+    settings
+        .save_value(store::UPDATE_NOTIFIED_VERSION, serde_json::json!(update.version))
+        .map_err(anyhow::Error::msg)?;
+    Ok(Some(update.version))
+}
+
+/// Same rule as the in-app check in `src/lib/updates.ts`.
+#[cfg(any(target_os = "android", test))]
+fn should_announce(version: &str, dismissed: Option<&str>, notified: Option<&str>) -> bool {
+    dismissed != Some(version) && notified != Some(version)
+}
+
+#[tauri::command]
 pub async fn reinstall_latest_update(app: AppHandle) -> Result<ReinstallResult, String> {
     crate::legal_consent::require_network().map_err(|e| e.to_string())?;
     let channel = selected_update_channel(&app)?;
@@ -88,14 +124,17 @@ pub async fn get_release_highlights() -> Option<crate::api::updater::ReleaseHigh
 }
 
 fn selected_update_channel(app: &AppHandle) -> Result<crate::api::updater::UpdateChannel, String> {
-    let handle = store::settings_handle(app)?;
-    let preference = handle
+    Ok(channel_from_settings(&store::settings_handle(app)?))
+}
+
+fn channel_from_settings(settings: &store::SettingsHandle) -> crate::api::updater::UpdateChannel {
+    let preference = settings
         .get(store::BETA_UPDATES_ENABLED)
         .and_then(|v| v.as_bool());
-    Ok(update_channel(
+    update_channel(
         preference,
         &crate::api::updater::current_package_version(),
-    ))
+    )
 }
 
 fn update_channel(preference: Option<bool>, version: &str) -> crate::api::updater::UpdateChannel {
@@ -605,6 +644,14 @@ mod tests {
         assert_eq!(super::update_channel(Some(true), "0.20.0"), Beta);
         assert_eq!(super::update_channel(None, "0.20.0-beta.1"), Beta);
         assert_eq!(super::update_channel(None, "0.20.0"), Stable);
+    }
+
+    #[test]
+    fn an_update_is_announced_once_and_not_after_a_dismissal() {
+        assert!(super::should_announce("0.21.0", None, None));
+        assert!(super::should_announce("0.21.0", Some("0.20.0"), Some("0.20.0")));
+        assert!(!super::should_announce("0.21.0", None, Some("0.21.0")));
+        assert!(!super::should_announce("0.21.0", Some("0.21.0"), None));
     }
 
     #[test]

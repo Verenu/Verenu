@@ -183,6 +183,34 @@ pub async fn latest_installable(channel: UpdateChannel) -> anyhow::Result<Option
     check_repo(RELEASE_REPO, channel, false).await
 }
 
+/// Whether the stable channel has a build for this device. Desktop always does.
+/// Android starts with nightly builds only, so it asks GitHub.
+pub async fn stable_available() -> anyhow::Result<bool> {
+    let target = tokio::task::spawn_blocking(current_update_target).await?;
+    if !is_android(target) {
+        return Ok(true);
+    }
+    let releases = fetch_releases(RELEASE_REPO, UpdateChannel::Stable).await?;
+    Ok(select_compatible_release(&releases, UpdateChannel::Stable, target).is_some())
+}
+
+fn is_android(target: UpdateTarget) -> bool {
+    matches!(target, UpdateTarget::AndroidArm64 | UpdateTarget::AndroidX86_64)
+}
+
+/// Keeps Android on beta until the first stable APK is published. From then on,
+/// installed builds follow the user's choice without needing an update first.
+fn effective_channel(
+    releases: &[GhRelease],
+    channel: UpdateChannel,
+    target: UpdateTarget,
+) -> UpdateChannel {
+    if is_android(target) && select_compatible_release(releases, channel, target).is_none() {
+        return UpdateChannel::Beta;
+    }
+    channel
+}
+
 async fn check_repo(
     repo: &str,
     channel: UpdateChannel,
@@ -190,9 +218,10 @@ async fn check_repo(
 ) -> anyhow::Result<Option<UpdateInfo>> {
     let releases = fetch_releases(repo, channel).await?;
     let target = tokio::task::spawn_blocking(current_update_target).await?;
+    let channel = effective_channel(&releases, channel, target);
     let Some((_, asset, install_mode)) = select_compatible_release(&releases, channel, target)
     else {
-        if matches!(target, UpdateTarget::AndroidArm64 | UpdateTarget::AndroidX86_64) {
+        if is_android(target) {
             return Ok(None);
         }
         return Err(anyhow::anyhow!("No compatible Verenu installer is published for this device on the selected update channel. Try again later or check the release page."));
@@ -316,6 +345,7 @@ pub async fn resolve_verified_download(
 ) -> anyhow::Result<(String, String)> {
     let releases = fetch_releases(RELEASE_REPO, channel).await?;
     let target = tokio::task::spawn_blocking(current_update_target).await?;
+    let channel = effective_channel(&releases, channel, target);
     let (release, asset, _) =
         select_compatible_release(&releases, channel, target).ok_or_else(|| {
             anyhow::anyhow!("No compatible release is available. Check for updates again.")
@@ -871,7 +901,7 @@ mod tests {
     use super::{highlights, is_older_release, same_version};
     use super::{checksum_for_asset, select_compatible_release, update_status_error_message};
     use super::{
-        find_asset_with_suffix, installer_version,
+        effective_channel, find_asset_with_suffix, installer_version,
         is_authorized_release_asset_url, is_beta_version, is_newer, normalize_version,
         parse_prerelease_parts, release_version, select_release, select_release_asset_for_target,
         should_offer_release, GhAsset, GhRelease, InstallMode, UpdateChannel, UpdateTarget,
@@ -979,6 +1009,33 @@ mod tests {
         ];
         assert_eq!(select_compatible_release(&releases, UpdateChannel::Beta, UpdateTarget::AndroidArm64).unwrap().1.name, releases[0].assets[0].name);
         assert_eq!(select_compatible_release(&releases, UpdateChannel::Stable, UpdateTarget::AndroidArm64).unwrap().1.name, releases[1].assets[0].name);
+    }
+
+    #[test]
+    fn android_stays_on_beta_until_a_stable_apk_exists() {
+        let release = |version: &str, prerelease, name: &str| GhRelease {
+            tag_name: format!("Verenu-{version}"),
+            name: Some(format!("Verenu {version}")), target_commitish: "a".repeat(40), draft: false,
+            prerelease, body: None,
+            assets: vec![official_asset(name)],
+        };
+        let nightly = "Verenu_0.21.0-nightly.20261228_android_arm64-v8a.apk";
+        let stable = "Verenu_0.21.0_android_arm64-v8a.apk";
+        let mut releases = vec![
+            release("0.21.0-nightly.20261228", true, nightly),
+            release("0.20.0", false, "Verenu_0.20.0_x64-setup.exe"),
+        ];
+        let picked = |releases: &[GhRelease], wanted, target| {
+            let channel = effective_channel(releases, wanted, target);
+            select_compatible_release(releases, channel, target).map(|(_, asset, _)| asset.name.clone())
+        };
+        assert_eq!(picked(&releases, UpdateChannel::Stable, UpdateTarget::AndroidArm64).as_deref(), Some(nightly));
+        assert_eq!(effective_channel(&releases, UpdateChannel::Stable, UpdateTarget::LinuxAppImage), UpdateChannel::Stable);
+
+        releases.insert(0, release("0.21.0", false, stable));
+        assert_eq!(picked(&releases, UpdateChannel::Stable, UpdateTarget::AndroidArm64).as_deref(), Some(stable));
+        assert_eq!(picked(&releases, UpdateChannel::Beta, UpdateTarget::AndroidArm64).as_deref(), Some(nightly));
+        assert!(is_newer("0.21.0", "0.21.0-nightly.20261228"), "a nightly is offered the stable build of its version");
     }
 
     #[test]

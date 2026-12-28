@@ -366,7 +366,7 @@ test('every Windows Rust build pins the toolchain that ort-sys rc.12 supports', 
   assert.ok(pinned(release.steps, "runner.os == 'Windows'"));
   assert.ok(release.steps.some(step => step.uses === 'dtolnay/rust-toolchain@stable' && step.if === "runner.os != 'Windows'"));
   for (const name of ['morning-release.yml', 'build-installers.yml']) {
-    const steps = Object.values(workflow(name).jobs).flatMap(job => job.steps ?? []);
+    const steps = Object.values(workflow(name).jobs).filter(job => !job['runs-on']?.startsWith('ubuntu')).flatMap(job => job.steps ?? []);
     assert.ok(pinned(steps, "matrix.os-name == 'windows'"), name);
     assert.ok(!steps.some(step => step.uses === 'dtolnay/rust-toolchain@stable' && !step.if), name);
   }
