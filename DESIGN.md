@@ -28,7 +28,7 @@ Do not define `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.ui-dropdown-*`, or 
 - **Type.** Use the steps in `theme.css`: `--fs-caption` 11.5, `--fs-small` 12.5, `--fs-body` 13.5, `--fs-lead` 15, `--fs-heading` 17, `--fs-title` 24, `--fs-display` 32. Nothing is smaller than 11.5px. Weights are 400, 500, 600. Leave letter spacing alone below 17px. Figures use `ui-num`.
 - **Space.** `--s-1` to `--s-10` on a 4px grid. Rows are at least 52px tall, groups are 28px apart, a page header is followed by 24px.
 - **Corners.** `--r-xs` 6 for chips and menu options, `--r-sm` 8 for controls, `--r-md` 12 for cards, `--r-lg` 16 for dialogs. Inner corners are concentric.
-- **Color.** Ink does the work. `--voice` is only for live and measured things. Status colors always come with a word or icon. Never write a hex value in a component; custom and Omarchy themes replace the tokens.
+- **Color.** Ink does the work. `--voice` is only for live and measured things in the window. The pill shows a voice in the accent instead. Status colors always come with a word or icon. Never write a hex value in a component; custom and Omarchy themes replace the tokens.
 - **Copy.** A label, then at most one short sentence. Anything longer goes in `help` on a `Row`, which shows an info button. Delete text that repeats the label.
 - **Motion.** Things respond on press, move a few pixels, and settle in under 260ms. Animate only `transform` and `opacity`. No blur, backdrop filters, or animated shadows: WebKitGTK repaints them in software. The phone dock is the one exception, see [Phone layout](#phone-layout). Exits are faster than entrances. `--ui-ease-spring` is for thumbs, checks, and the pill. Under reduced motion, movement becomes a short fade.
 
@@ -102,7 +102,7 @@ One capsule covers every state. Its twelve strokes are the only ink: they are vo
 - When the microphone is muted, silent, or too quiet, its sign takes the check's place inside the Finish button, which still finishes. The words are in the hover view.
 - No shadow, glow, or colored outline in any state. One hairline, `--pill-line`, separates the pill from what is behind it, and must show on black and on white.
 - The voice bars follow `pillVisualizer.ts`. Score a change with `scripts/pill-motion/` before keeping it, and watch it against a clip; see [TESTING.md](docs/TESTING.md#the-voice-bars).
-- Colors come from the `--pill-*` tokens, plus `--voice` while speech is heard and `--danger` or `--warning` on a sign.
+- Colors come from the `--pill-*` tokens, plus the accent while speech is heard and `--danger` or `--warning` on a sign.
 
 ### Appearance
 

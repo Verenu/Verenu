@@ -211,7 +211,7 @@
   <i bind:this={tones.body} style:color="var(--pill-bg)"></i>
   <i bind:this={tones.line} style:color="var(--pill-line)"></i>
   <i bind:this={tones.ink} style:color="var(--pill-bar)"></i>
-  <i bind:this={tones.voice} style:color="var(--voice)"></i>
+  <i bind:this={tones.voice} style:color="var(--pill-voice, var(--accent))"></i>
   <i bind:this={tones.danger} style:color="var(--danger)"></i>
   <i bind:this={tones.warning} style:color="var(--warning)"></i>
 </div>

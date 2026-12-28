@@ -68,6 +68,37 @@ async function settle(pill) {
   return pill.box();
 }
 
+test('shows a voice in the accent color', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  const voice = () => page.evaluate(() => getComputedStyle(document.querySelector('.tones').children[3]).color);
+  const wear = accent => page.evaluate(accent => window.native.emit('verenu:accent-color-changed', accent), accent);
+  await page.emulateMedia({ colorScheme: 'light' });
+  expect(await voice()).toBe('rgb(0, 0, 0)');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(voice).toBe('rgb(255, 255, 255)');
+  await wear('#B0413E');
+  const [red, , blue] = (await voice()).match(/[\d.]+/g).map(Number);
+  expect(red).toBeGreaterThan(blue);
+  await wear(null);
+  await expect.poll(voice).toBe('rgb(255, 255, 255)');
+  // The picture on screen has the color too, not only the token.
+  await wear('#2F9E58');
+  await pill.send({ state: 'handsfree' });
+  await settle(pill);
+  const green = await page.evaluate(async () => {
+    for (let frame = 0; frame < 60; frame++) {
+      window.native.emit('audio-envelope', { levels: [0.2, 0.3, 0.2, 0.3, 0.2], voice: true, raw: 0.1 });
+      await new Promise(done => requestAnimationFrame(done));
+    }
+    const canvas = document.querySelector('canvas');
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200 && data[i + 1] > data[i] + 40 && data[i + 1] > data[i + 2] + 20) count++;
+    return count;
+  });
+  expect(green).toBeGreaterThan(50);
+});
+
 for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
   test.describe(`at ${scale}x`, () => {
     test.use({ deviceScaleFactor: scale });
