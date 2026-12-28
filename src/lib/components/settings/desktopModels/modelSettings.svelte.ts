@@ -165,9 +165,13 @@ export class ModelSettings {
   #online(step: TaskType): string[] {
     return this.chain(step)[0]?.startsWith('apple-intelligence/') ? [] : this.chain(step).filter(id => isCloudModel(id) && this.#exists(step, id));
   }
-  /** Those that can start a step, because the fastest one lately does. Quality keeps the order of its speech models. */
+  /** Whether the fastest one lately starts a step. Quality keeps the order of its speech models. */
+  #races(step: TaskType): boolean {
+    return this.choice.mode !== 'manual' && !(this.choice.mode === 'quality' && step === 'transcription') && this.#online(step).length > 1;
+  }
+  /** The models that can start a step for that reason now. */
   #racing(step: TaskType): string[] {
-    const ready = this.choice.mode === 'manual' || (this.choice.mode === 'quality' && step === 'transcription') ? [] : this.#online(step).filter(id => this.#answers(step, id));
+    const ready = this.#races(step) ? this.#online(step).filter(id => this.#answers(step, id)) : [];
     return ready.length > 1 ? ready : [];
   }
   /** Any mode but the manual one would move this step from this computer to the internet. */
@@ -176,7 +180,7 @@ export class ModelSettings {
   /** Offered where all it decides is which provider starts. */
   readonly canRace = $derived(!STEPS.some(step => this.#leavesHome(step)) && this.#onSteps.some(step => new Set(this.#online(step).map(id => splitModelId(id)!.provider)).size > 1));
   /** Whether the saved order is not the one that is used. An older Verenu could save that for any order. */
-  readonly fastest = $derived(this.choice.mode !== 'manual' && this.#onSteps.some(step => this.#online(step).length > 1 || this.#leavesHome(step)));
+  readonly fastest = $derived(this.choice.mode !== 'manual' && this.#onSteps.some(step => this.#races(step) || this.#leavesHome(step)));
 
   /** The models that do a step now, backups included. More than one when two are compared or the fastest one starts. */
   now(step: TaskType): string[] {

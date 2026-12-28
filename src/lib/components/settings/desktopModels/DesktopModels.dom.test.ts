@@ -146,6 +146,13 @@ describe('the desktop Models & providers page', () => {
     await waitFor(() => expect(last()).toMatchObject({ model_selection_mode: 'quality', transcription_default_model: 'groq/made-up' }));
   });
 
+  it('does not call an older quality setting the fastest provider while it keeps its order', async () => {
+    Object.assign(app.settings, { model_selection_mode: 'quality', cleanup_fallback_models: [] });
+    await open();
+    row(/^Groq\. Speech, Whisper Large v3$/);
+    expect(screen.getByRole('switch', { name: 'Use the fastest provider' }).getAttribute('aria-checked')).toBe('false');
+  });
+
   it('does not start with the fastest provider because one was added', async () => {
     app.keys = { groq: true };
     Object.assign(app.settings, { model_selection_mode: 'fastest', transcription_fallback_models: [], cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: [] });
