@@ -776,6 +776,7 @@ test('a filter folds the other dictations away, starts at the top, and opens the
     await expect(rows.first()).toBeVisible();
     expect(await page.evaluate(() => window.__blank)).toBe(false);
     // Without motion the list only fades.
+    await settled(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await moves();
     await search.fill('quokka');

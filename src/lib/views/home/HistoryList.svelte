@@ -436,13 +436,13 @@
       menu = null;
       // Results start at the top of the list, wherever someone was in the old one.
       const scrollTop = scroller.scrollTop - Math.max(0, ceiling - bodyEl.getBoundingClientRect().top);
+      playing?.end();
       void tick().then(() => rearrange(before, nodes, looks, scrollTop));
     });
   });
 
   /** The rows that match move up to the top of the list while the others fold away, and the other way around. */
   function rearrange(before: Box[], old: Map<string, HTMLElement>, looks: Map<string, Look>, scrollTop: number) {
-    playing?.end();
     if (!scroller || !bodyEl) return;
     const body = bodyEl;
     const { style } = body;
