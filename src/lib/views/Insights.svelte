@@ -145,6 +145,12 @@
     if (!phone.on) void tick().then(scrollTop);
   });
 
+  $effect(() => {
+    if (!session.fromHome || (!session.tab && !data)) return;
+    session.fromHome = false;
+    void tick().then(() => page?.querySelector<HTMLElement>(session.tab ? '.back' : '.figure[aria-pressed="true"]')?.focus({ preventScroll: true }));
+  });
+
   // The phone layout keeps this page mounted, so it catches up when someone comes back to it.
   const onScreen = $derived(!phone.on || currentTab() === 'insights');
   let wasOnScreen = true;

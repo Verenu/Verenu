@@ -44,7 +44,7 @@
 
   /** Opens the part of Insights that explains a figure. These cover all time and every group, so Insights does too. */
   function openInsight(figure: 'words' | 'pace' | 'streak') {
-    Object.assign(insightsSession, figure === 'streak' ? { tab: 'habits' } : { tab: null, metric: figure }, { range: 0, contextId: null, showStreak: figure === 'streak' });
+    Object.assign(insightsSession, figure === 'streak' ? { tab: 'habits' } : { tab: null, metric: figure }, { range: 0, contextId: null, showStreak: figure === 'streak', fromHome: true });
     appStore.currentPage = 'insights';
   }
 </script>

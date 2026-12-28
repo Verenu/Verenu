@@ -338,6 +338,7 @@
   function measured(node: HTMLElement, item: RenderItem) {
     const id = item.type === 'row' && (item.entry.clean_text.length > MAYBE_LONG || item.entry.clean_text.includes('\n')) ? item.entry.id : null;
     keyOf.set(node, { key: item.key, id, order: itemOrder(item) });
+    playing?.join(node);
     rowObserver.observe(node);
     return { destroy: () => rowObserver.unobserve(node) };
   }
@@ -389,7 +390,7 @@
 
   let bodyEl = $state<HTMLElement | null>(null);
   let shownFor = untrack(() => resultsFor);
-  let endMoves = () => {};
+  let playing: ReturnType<typeof playMoves> | null = null;
   /** Where the rows on their way out belong, in case the next filter wants them back. */
   let leaving = new Map<string, Order>();
 
@@ -441,7 +442,7 @@
 
   /** The rows that match move up to the top of the list while the others fold away, and the other way around. */
   function rearrange(before: Box[], old: Map<string, HTMLElement>, looks: Map<string, Look>, scrollTop: number) {
-    endMoves();
+    playing?.end();
     if (!scroller || !bodyEl) return;
     const body = bodyEl;
     const { style } = body;
@@ -474,7 +475,8 @@
     fill(0);
     style.marginBottom = `${-padding}px`;
     style.overflowY = 'clip';
-    endMoves = playMoves(body, planMoves(before, after, (key) => listed.has(key)), new Map([...old, ...nodes]), looks, floor, () => {
+    playing = playMoves(body, planMoves(before, after, (key) => listed.has(key)), new Map([...old, ...nodes]), looks, () => {
+      playing = null;
       style.marginBottom = style.overflowY = '';
       if (scrollTop > 0) fill(padding);
       else style.minHeight = '';
@@ -511,7 +513,7 @@
       for (const name of intents) target.removeEventListener(name, markScrolled);
       rowObserver.disconnect();
       cancelAnimationFrame(settleFrame);
-      endMoves();
+      playing?.end();
       scroller = null;
     };
   });

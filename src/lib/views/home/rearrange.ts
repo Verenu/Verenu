@@ -74,18 +74,23 @@ export function lookOf(row: Element): Look | null {
 }
 
 /**
- * Plays the moves on `body`, the element around the list. Calls `onend` once they are over, and returns a function that ends
- * them at once. `looks` are rows that were caught in the middle of an earlier move. They go on from there.
+ * Plays the moves on `body`, the element around the list. Calls `onend` once they are over. `looks` are rows that were
+ * caught in the middle of an earlier move. They go on from there.
+ *
+ * @returns `end` ends them at once. `join` is for a row that is only drawn now, because someone scrolls meanwhile. It
+ * moves along with the row above it. When the list is opening up instead, scrolling that far ends the moves.
  */
-export function playMoves(body: HTMLElement, moves: readonly Move[], rows: Map<string, HTMLElement>, looks: ReadonlyMap<string, Look>, floor: number, onend: () => void): () => void {
+export function playMoves(body: HTMLElement, moves: readonly Move[], rows: Map<string, HTMLElement>, looks: ReadonlyMap<string, Look>, onend: () => void): { end: () => void; join: (row: HTMLElement) => void } {
   const bodyTop = body.getBoundingClientRect().top;
-  const seen = moves.filter((move) => Math.min(move.from, move.to) < floor && Math.max(move.from, move.to) + move.height > bodyTop);
   const layer = document.createElement('div');
   layer.className = 'leaving-rows';
   layer.setAttribute('aria-hidden', 'true');
   layer.inert = true;
   const running: Animation[] = [];
-  for (const { key, kind, from, to, height, fade } of seen) {
+  const pushing = moves.some((move) => move.kind === 'leave');
+  /** How far each row starts from where it ends. */
+  const shifts = new WeakMap<Element, number>();
+  for (const { key, kind, from, to, height, fade } of moves) {
     const row = rows.get(key);
     if (!row) continue;
     const gone = kind === 'fold' || kind === 'leave';
@@ -96,7 +101,8 @@ export function playMoves(body: HTMLElement, moves: readonly Move[], rows: Map<s
       node.style.cssText = `position:absolute; inset:${from - bodyTop}px 0 auto; height:${height}px;`;
       node.dataset.key = key;
       layer.append(node);
-    } else if (from === to && kind === 'glide' && !fade && !look) continue;
+    } else shifts.set(row, from - to);
+    if (!gone && from === to && kind === 'glide' && !fade && !look) continue;
     const start: Keyframe = { transform: `translateY(${gone ? 0 : from - to}px)` };
     const end: Keyframe = { transform: `translateY(${gone ? to - from : 0}px)` };
     if (kind === 'fold' || kind === 'unfold' || look) {
@@ -111,6 +117,19 @@ export function playMoves(body: HTMLElement, moves: readonly Move[], rows: Map<s
   }
   if (layer.childElementCount) body.append(layer);
 
+  const join = (row: HTMLElement) => {
+    const { currentTime } = running[0] ?? {};
+    if (over || currentTime == null) return;
+    // Rows that were being pushed out are about to be seen a second time.
+    // Only known once the rest of the list is drawn.
+    if (pushing) return queueMicrotask(() => { if (row.getBoundingClientRect().top < window.innerHeight) finish(); });
+    const shift = shifts.get(row.previousElementSibling ?? row) ?? 0;
+    shifts.set(row, shift);
+    const animation = row.animate([{ transform: `translateY(${shift}px)` }, { transform: 'none' }], { duration: DURATION, easing: EASING });
+    animation.currentTime = currentTime;
+    running.push(animation);
+  };
+
   let over = false;
   const finish = () => {
     if (over) return;
@@ -120,5 +139,5 @@ export function playMoves(body: HTMLElement, moves: readonly Move[], rows: Map<s
     onend();
   };
   void Promise.allSettled(running.map((animation) => animation.finished)).then(finish);
-  return finish;
+  return { end: finish, join };
 }

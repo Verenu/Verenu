@@ -873,6 +873,7 @@ test('the figures on Home open the part of Insights they come from, and the page
     for (const [name, label] of [['wpm', 'Pace'], ['total all-time words', 'Words']]) {
       await figure(name).click();
       await expect(page.locator('.figure', { hasText: label })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('.figure', { hasText: label })).toBeFocused();
       await expect(page.getByRole('button', { name: 'Date range' })).toContainText('All time');
       await page.locator('[data-debug-id="nav.home"]').click();
     }
