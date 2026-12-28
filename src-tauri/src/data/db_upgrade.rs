@@ -220,7 +220,7 @@ pub fn run(db_path: &Path, report: impl Fn(Progress) + Clone + 'static) -> Resul
     };
     let existing = read_record(db_path);
     // Until the first step is saved the copy may be older than the database.
-    let keep_copy = existing.is_some_and(|record| version != Some(record.from_version));
+    let keep_copy = existing.as_ref().is_some_and(|record| version != Some(record.from_version));
     // Half a copy from a start that was cut off takes space too.
     remove_leftovers(&folder(db_path));
     if version.is_some_and(|version| version < SCHEMA_VERSION) {
@@ -229,10 +229,11 @@ pub fn run(db_path: &Path, report: impl Fn(Progress) + Clone + 'static) -> Resul
         let space = || fs2::available_space(db_path.parent().unwrap_or(db_path)).unwrap_or(u64::MAX);
         let mut free = space();
         if free < needed && !keep_copy {
-            // An earlier try changed nothing, so its copy can make room for the new one.
+            // Older copies can make room for the new one, but not when they may
+            // be the only good ones left.
             let copies = finished_copies(db_path);
             let held: u64 = copies.iter().filter_map(|path| std::fs::metadata(path).ok()).map(|metadata| metadata.len()).sum();
-            if free.saturating_add(held) >= needed {
+            if free.saturating_add(held) >= needed && is_intact(db_path) {
                 for path in copies {
                     let _ = std::fs::remove_file(path);
                 }
@@ -253,9 +254,19 @@ pub fn run(db_path: &Path, report: impl Fn(Progress) + Clone + 'static) -> Resul
     let from = version.unwrap_or(0);
     if let (Some(from), false) = (version, keep_copy) {
         let (copy, intact) = make_copy(db_path, from, &report).map_err(fail)?;
-        write_record(db_path, &Record { from_version: from, copy: copy.clone(), intact, restoring: false }).map_err(|error| fail(error.into()))?;
-        // A failed try left the data unchanged, so its copy says the same.
-        remove_other_copies(db_path, &copy);
+        let earlier = existing.filter(|record| record.copy != copy);
+        if !intact && earlier.as_ref().is_some_and(|record| record.intact) {
+            // The damage came after an earlier try, whose copy is still good.
+            let _ = std::fs::remove_file(folder(db_path).join(&copy));
+        } else {
+            write_record(db_path, &Record { from_version: from, copy: copy.clone(), intact, restoring: false }).map_err(|error| fail(error.into()))?;
+            if intact {
+                // A failed try left the data unchanged, so its copy says the same.
+                remove_other_copies(db_path, &copy);
+            } else if let Some(record) = earlier {
+                let _ = std::fs::remove_file(folder(db_path).join(record.copy));
+            }
+        }
     }
 
     report(Progress { phase: Phase::Updating, done: 0, total: (SCHEMA_VERSION - from).max(0) });
@@ -323,9 +334,7 @@ fn make_copy(db_path: &Path, version: i64, report: &impl Fn(Progress)) -> anyhow
             let read = |conn: &Connection| conn.query_row(check, [], |row| row.get::<_, i64>(0));
             anyhow::ensure!(read(&source)? == read(&target)?, "The safety copy does not match the database");
         }
-        let intact = target
-            .query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))
-            .is_ok_and(|answer| answer == "ok");
+        let intact = passes_check(&target);
         if !intact {
             log::warn!("database change: the database has damaged parts, and so does its copy");
         }
@@ -339,6 +348,14 @@ fn make_copy(db_path: &Path, version: i64, report: &impl Fn(Progress)) -> anyhow
         remove_leftovers(&folder);
     }
     result.map(|intact| (name, intact))
+}
+
+fn passes_check(conn: &Connection) -> bool {
+    conn.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)).is_ok_and(|answer| answer == "ok")
+}
+
+fn is_intact(db_path: &Path) -> bool {
+    Connection::open(db_path).is_ok_and(|conn| passes_check(&conn))
 }
 
 fn remove_leftovers(folder: &Path) {
@@ -401,6 +418,13 @@ pub fn tidy(db_path: &Path, days: i64) {
     prune(db_path, if deleted { 0 } else { days });
 }
 
+/// Deletions made since the last clean-up must not wait for the next start.
+pub fn tidy_before_exit(db_path: &Path) {
+    if ENTRY_DELETED.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        prune(db_path, 0);
+    }
+}
+
 /// Removes kept copies older than `days`. A change in progress keeps its own.
 pub fn prune(db_path: &Path, days: i64) {
     let folder = folder(db_path);
@@ -410,7 +434,8 @@ pub fn prune(db_path: &Path, days: i64) {
     let limit = std::time::Duration::from_secs(days.max(0) as u64 * 24 * 60 * 60);
     for path in listed(&folder, is_kept_database) {
         let age = std::fs::metadata(&path).and_then(|metadata| metadata.modified()).ok().and_then(|at| at.elapsed().ok());
-        if age.is_some_and(|age| age >= limit) {
+        // A file can look newer than now after the clock was set back.
+        if days <= 0 || age.is_some_and(|age| age >= limit) {
             if let Err(error) = std::fs::remove_file(&path) {
                 log::warn!("database change: could not remove an old copy: {error}");
             }

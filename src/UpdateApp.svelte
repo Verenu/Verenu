@@ -130,6 +130,9 @@
             {:else if failure?.kind === 'damaged' && !failure.copyIsIntact}
               <button type="button" class="btn-primary" disabled={busy} onclick={() => void act('update_status_start_empty')}>Start empty</button>
               <button type="button" class="btn-ghost" disabled={busy} onclick={() => void act('update_status_retry')}>Try again</button>
+            {:else if failure?.kind === 'damaged'}
+              <button type="button" class="btn-primary" disabled={busy} onclick={() => void act('update_status_restore')}>Restore my data</button>
+              <button type="button" class="btn-ghost" disabled={busy} onclick={() => void act('update_status_start_empty')}>Start empty</button>
             {:else}
               <button type="button" class="btn-primary" disabled={busy} onclick={() => void act('update_status_retry')}>Try again</button>
               {#if failure?.canRestore}

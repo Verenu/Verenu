@@ -369,12 +369,10 @@ pub async fn resolve_verified_download(
     Ok((asset.name.clone(), hash))
 }
 
-#[cfg(any(target_os = "linux", target_os = "android", test))]
 fn valid_sha256(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-#[cfg(any(target_os = "linux", target_os = "android", test))]
 fn checksum_for_asset(sums: &str, name: &str) -> Option<String> {
     let matches: Vec<_> = sums
         .lines()

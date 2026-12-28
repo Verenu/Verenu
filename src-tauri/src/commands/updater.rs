@@ -255,6 +255,7 @@ pub(crate) fn spawn_update_helper(installer: &crate::relaunch::StagedInstaller, 
     // trying to replace Verenu.exe. Run a temporary copy instead and
     // pass the real executable path back for the final relaunch.
     let helper_exe = installer.path.with_file_name("Verenu-update.exe");
+    let handover = crate::single_instance::InstallHandover::begin();
     let started = std::fs::copy(&current_exe, &helper_exe).and_then(|_| {
         std::process::Command::new(&helper_exe)
             .arg("--apply-update")
@@ -277,9 +278,15 @@ pub(crate) fn spawn_update_helper(installer: &crate::relaunch::StagedInstaller, 
         installer.discard();
         return Err(error.to_string());
     }
+    if let Some(handover) = handover {
+        handover.wait_for_helper();
+    }
     Ok(())
 }
 
+/// Setup takes seconds. Past this, one that hangs must not keep Verenu shut.
+#[cfg(windows)]
+const INSTALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
@@ -292,10 +299,15 @@ pub(crate) fn run_update_helper_if_requested() -> bool {
     };
     let helper_exe = std::env::current_exe().ok();
 
-    if let Err(err) = apply_downloaded_update(&args, helper_exe.as_deref()) {
+    let mut install = crate::single_instance::Install::announce();
+    if let Err(err) = apply_downloaded_update(&args, &mut install) {
         early_update_helper_warn(&err);
-        if !args.stay_closed && !process_is_running(args.parent_pid) {
-            let _ = relaunch_installed_app(&args.target, helper_exe.as_deref());
+    }
+    install.allow_launches();
+    let open = !args.stay_closed || install.launch_was_asked_for();
+    if open && !process_is_running(args.parent_pid) {
+        if let Err(err) = relaunch_installed_app(&args.target, helper_exe.as_deref()) {
+            early_update_helper_warn(&err);
         }
     }
     true
@@ -353,7 +365,7 @@ where
 #[cfg(windows)]
 fn apply_downloaded_update(
     args: &UpdateHelperArgs,
-    helper_exe: Option<&std::path::Path>,
+    install: &mut crate::single_instance::Install,
 ) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
 
@@ -371,23 +383,29 @@ fn apply_downloaded_update(
         let _ = std::fs::remove_file(&args.installer);
         return Err("The downloaded update changed after it was checked, so it was not installed.".into());
     }
-    let status = std::process::Command::new(&args.installer)
+    let mut setup = std::process::Command::new(&args.installer)
         .arg("/S")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
-        .status();
+        .spawn()
+        .map_err(|e| format!("Could not start the downloaded update: {e}"))?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = setup.try_wait().map_err(|e| format!("Could not follow the update: {e}"))? {
+            break status;
+        }
+        if started.elapsed() > INSTALL_LIMIT {
+            install.allow_launches();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
     let _ = std::fs::remove_file(&args.installer);
-    let status = status.map_err(|e| format!("Could not start the downloaded update: {e}"))?;
     if !status.success() {
         return Err(format!("Update installer exited with status {status}."));
     }
-
-    if args.stay_closed {
-        return Ok(());
-    }
-    relaunch_installed_app(&args.target, helper_exe)
+    Ok(())
 }
 
 #[cfg(windows)]

@@ -63,7 +63,7 @@ export function failureText(failure: Failure, version: string): { title: string;
     case 'damaged': return {
       title: 'Part of your saved data cannot be read',
       text: failure.copyIsIntact
-        ? 'You can go back to the copy made before the update, or try again.'
+        ? 'You can go back to the copy made before the update. If that does not help either, start with an empty history. Verenu keeps the damaged file.'
         : 'It was already damaged before the update. You can start with an empty history. Verenu keeps the damaged file, so it can still be looked at.',
       safe: failure.copyIsIntact ? kept : 'Nothing was deleted.',
     };

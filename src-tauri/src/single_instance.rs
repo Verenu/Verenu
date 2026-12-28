@@ -5,11 +5,16 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::Foundation::{HANDLE, WAIT_ABANDONED_0, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, SetEvent, WaitForSingleObject,
+    CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
 };
 
 const MUTEX_NAME: &str = "Local\\Verenu.SingleInstance.v1";
 const EVENT_NAME: &str = "Local\\Verenu.SingleInstance.Takeover.v1";
+
+/// Exists for as long as an update is being installed.
+const INSTALLING_NAME: &str = "Local\\Verenu.Installing.v1";
+/// Set by a launch that came during the install.
+const OPEN_AFTER_NAME: &str = "Local\\Verenu.OpenAfterInstall.v1";
 
 pub(crate) struct Guard {
     mutex: OwnedHandle,
@@ -70,6 +75,74 @@ pub(crate) fn acquire() -> Guard {
     }
 }
 
+fn event(name: &str, manual: bool) -> windows::core::Result<OwnedHandle> {
+    let name = wide(name);
+    unsafe { CreateEventW(None, manual, false, PCWSTR(name.as_ptr())).map(|event| OwnedHandle::from_raw_handle(event.0)) }
+}
+
+fn wait(event: &OwnedHandle, milliseconds: u32) -> bool {
+    unsafe { WaitForSingleObject(HANDLE(event.as_raw_handle()), milliseconds) == WAIT_OBJECT_0 }
+}
+
+/// Held by the closing app until the helper has announced the install itself,
+/// so no launch can slip in between the two.
+pub(crate) struct InstallHandover(OwnedHandle);
+
+impl InstallHandover {
+    pub(crate) fn begin() -> Option<Self> {
+        event(INSTALLING_NAME, true).ok().map(Self)
+    }
+
+    pub(crate) fn wait_for_helper(&self) {
+        if !wait(&self.0, 10_000) {
+            log::warn!("the update helper did not report back");
+        }
+    }
+}
+
+/// Held by the helper while setup replaces the program.
+pub(crate) struct Install {
+    installing: Option<OwnedHandle>,
+    open_after: Option<OwnedHandle>,
+}
+
+impl Install {
+    pub(crate) fn announce() -> Self {
+        let install = Self { installing: event(INSTALLING_NAME, true).ok(), open_after: event(OPEN_AFTER_NAME, true).ok() };
+        if let Some(installing) = &install.installing {
+            unsafe {
+                let _ = SetEvent(HANDLE(installing.as_raw_handle()));
+            }
+        }
+        install
+    }
+
+    /// From here on Verenu can start again.
+    pub(crate) fn allow_launches(&mut self) {
+        self.installing = None;
+    }
+
+    /// Someone tried to open Verenu meanwhile. The short wait covers a launch
+    /// that saw the install just before it ended.
+    pub(crate) fn launch_was_asked_for(&self) -> bool {
+        self.open_after.as_ref().is_some_and(|event| wait(event, 500))
+    }
+}
+
+/// True when an update is being installed. The helper then opens Verenu as
+/// soon as it is done, and this launch has to end.
+pub(crate) fn open_after_install() -> bool {
+    let installing = wide(INSTALLING_NAME);
+    let open_after = wide(OPEN_AFTER_NAME);
+    unsafe {
+        let Ok(installing) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(installing.as_ptr())) else { return false };
+        let _installing = OwnedHandle::from_raw_handle(installing.0);
+        let Ok(open_after) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(open_after.as_ptr())) else { return false };
+        let open_after = OwnedHandle::from_raw_handle(open_after.0);
+        SetEvent(HANDLE(open_after.as_raw_handle())).is_ok()
+    }
+}
+
 pub(crate) fn listen_for_takeover(app: &tauri::AppHandle) {
     let event_name = wide(EVENT_NAME);
     let app = app.clone();
@@ -93,4 +166,24 @@ pub(crate) fn listen_for_takeover(app: &tauri::AppHandle) {
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_launch_during_an_install_ends_and_is_made_up_for() {
+        assert!(!open_after_install());
+        let handover = InstallHandover::begin().unwrap();
+        let mut install = Install::announce();
+        handover.wait_for_helper();
+        assert!(wait(&handover.0, 0));
+        drop(handover);
+        assert!(!install.launch_was_asked_for());
+        assert!(open_after_install());
+        install.allow_launches();
+        assert!(!open_after_install());
+        assert!(install.launch_was_asked_for());
+    }
 }

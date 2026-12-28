@@ -247,6 +247,11 @@ pub fn run() {
 
     #[cfg(target_os = "windows")]
     let single_instance = (!is_dev_session()).then(crate::single_instance::acquire);
+    // Setup is replacing the program and would end or trip over this process.
+    #[cfg(target_os = "windows")]
+    if single_instance.is_some() && crate::single_instance::open_after_install() {
+        return;
+    }
 
     let shared: SharedState = Arc::new(Mutex::new(AppState {
         lifecycle: pipeline::DictationLifecycle::Idle,
@@ -1142,7 +1147,10 @@ pub fn run() {
                 log::info!("app shutdown complete");
                 log::logger().flush();
                 #[cfg(desktop)]
-                relaunch::finish(_app);
+                {
+                    crate::data::db_upgrade::tidy_before_exit(&app_db_path());
+                    relaunch::finish(_app);
+                }
             }
         });
 }

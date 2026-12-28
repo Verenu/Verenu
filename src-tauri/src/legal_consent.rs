@@ -321,6 +321,8 @@ pub(crate) async fn delete_my_data(app: AppHandle) -> Result<ConsentState, Strin
     #[cfg(not(target_os = "android"))]
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        #[cfg(windows)]
+        crate::relaunch::discard_installer();
         app.restart();
     });
     Ok(state)
@@ -376,6 +378,8 @@ pub(crate) async fn retry_pending_deletion(app: AppHandle) -> Result<(), String>
     #[cfg(target_os = "android")]
     crate::android::security_plugin::restart_for_deletion(&app).await?;
     crate::legal_deletion::clear_markers(&data_dir)?;
+    #[cfg(windows)]
+    crate::relaunch::discard_installer();
     #[cfg(not(target_os = "android"))]
     app.restart();
     #[cfg(target_os = "android")]

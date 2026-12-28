@@ -41,6 +41,14 @@ pub(crate) fn install_after_exit(installer: StagedInstaller) {
     }
 }
 
+/// For a restart that starts the app itself, which must not meet the installer.
+#[cfg(windows)]
+pub(crate) fn discard_installer() {
+    if let Some(installer) = INSTALLER.lock().unwrap_or_else(|error| error.into_inner()).take() {
+        installer.discard();
+    }
+}
+
 #[cfg(windows)]
 pub(crate) fn installer_is_waiting() -> bool {
     INSTALLER.lock().unwrap_or_else(|error| error.into_inner()).is_some()

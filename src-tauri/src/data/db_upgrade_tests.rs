@@ -179,20 +179,24 @@ fn a_restore_cut_off_halfway_is_finished_on_the_next_launch() {
     }
 }
 
-#[test]
-fn a_damaged_older_database_can_be_set_aside() {
+/// Overwrites one page, which only a full check notices.
+fn damage(path: &Path) {
     use std::io::{Seek, SeekFrom, Write};
-    let dir = TestDir::new();
-    older_database(&dir, 39);
     let root: i64 = {
-        let conn = Connection::open(dir.db()).unwrap();
+        let conn = Connection::open(path).unwrap();
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
         conn.query_row("SELECT (rootpage - 1) * (SELECT page_size FROM pragma_page_size) FROM sqlite_master WHERE name = 'transcriptions'", [], |row| row.get(0)).unwrap()
     };
-    let mut file = std::fs::OpenOptions::new().write(true).open(dir.db()).unwrap();
+    let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
     file.seek(SeekFrom::Start(root as u64)).unwrap();
     file.write_all(&[0xff; 512]).unwrap();
-    drop(file);
+}
+
+#[test]
+fn a_damaged_older_database_can_be_set_aside() {
+    let dir = TestDir::new();
+    older_database(&dir, 39);
+    damage(&dir.db());
 
     let failure = run(&dir.db(), |_| {}).unwrap_err();
     assert!(failure.is_damage(), "{failure:?}");
@@ -202,6 +206,40 @@ fn a_damaged_older_database_can_be_set_aside() {
     assert!(std::fs::read_dir(&dir.0).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().contains(".corrupt-")));
     drop(db::open(dir.db()).unwrap());
     assert_eq!(rows(&dir.db()), 0);
+}
+
+#[test]
+fn damage_after_a_failed_try_leaves_the_good_copy_to_go_back_to() {
+    let dir = TestDir::new();
+    older_database(&dir, 41);
+    block_last_step(&dir.db());
+    assert!(run(&dir.db(), |_| {}).unwrap_err().copy_is_intact);
+    let good = copies(&dir);
+    damage(&dir.db());
+    let failure = run(&dir.db(), |_| {}).unwrap_err();
+    assert!(failure.can_restore && failure.copy_is_intact, "{failure:?}");
+    assert_eq!(copies(&dir), good);
+    restore(&dir.db()).unwrap();
+    assert_eq!(rows(&dir.db()), 1);
+    assert!(is_intact(&dir.db()));
+}
+
+#[test]
+fn a_damaged_database_never_costs_the_copy_of_an_earlier_update() {
+    let dir = TestDir::new();
+    older_database(&dir, 40);
+    drop(run(&dir.db(), |_| {}).unwrap());
+    let good = copies(&dir).remove(0);
+    Connection::open(dir.db()).unwrap().execute_batch("PRAGMA user_version = 39;").unwrap();
+    block_last_step(&dir.db());
+    damage(&dir.db());
+    for _ in 0..2 {
+        let failure = run(&dir.db(), |_| {}).unwrap_err();
+        assert!(!failure.copy_is_intact, "{failure:?}");
+    }
+    // The good one and one damaged one, however often it is tried.
+    assert_eq!(copies(&dir).len(), 2);
+    assert_eq!(rows(&good), 1);
 }
 
 #[test]
