@@ -223,8 +223,10 @@ pub fn run(db_path: &Path, report: impl Fn(Progress) + Clone + 'static) -> Resul
     }
     let from = version.unwrap_or(0);
     if let (Some(from), false) = (version, keep_copy) {
-        let copy = make_copy(db_path, from, &report).map_err(&fail)?;
+        let copy = make_copy(db_path, from, &report).map_err(fail)?;
         write_record(db_path, &Record { from_version: from, copy, restoring: false }).map_err(|error| fail(error.into()))?;
+        // A failed try left the data unchanged, so its copy says the same.
+        keep_newest_copy(db_path);
     }
 
     report(Progress { phase: Phase::Updating, done: 0, total: (SCHEMA_VERSION - from).max(0) });
@@ -238,7 +240,7 @@ pub fn run(db_path: &Path, report: impl Fn(Progress) + Clone + 'static) -> Resul
             });
         }
     };
-    let opened = db::observe_migration(observer, || db::open(db_path)).map_err(&fail)?;
+    let opened = db::observe_migration(observer, || db::open(db_path)).map_err(fail)?;
     report(Progress { phase: Phase::Finishing, done: 0, total: 0 });
     std::fs::remove_file(folder(db_path).join(RECORD))
         .or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error) })

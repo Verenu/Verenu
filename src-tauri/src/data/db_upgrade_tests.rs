@@ -115,6 +115,19 @@ fn a_failed_change_keeps_the_data_and_can_be_retried() {
 }
 
 #[test]
+fn failed_tries_do_not_pile_up_copies() {
+    let dir = TestDir::new();
+    older_database(&dir, 41);
+    block_last_step(&dir.db());
+    for _ in 0..3 {
+        run(&dir.db(), |_| {}).unwrap_err();
+        assert_eq!((copies(&dir).len(), version(&dir.db())), (1, 41));
+    }
+    restore(&dir.db()).unwrap();
+    assert_eq!((version(&dir.db()), rows(&dir.db())), (41, 1));
+}
+
+#[test]
 fn restore_brings_back_the_database_from_before_and_keeps_the_unfinished_one() {
     let dir = TestDir::new();
     older_database(&dir, 39);

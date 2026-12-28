@@ -47,18 +47,19 @@ test('browser session cannot invoke native updater installation', async ({ sessi
   expect(response.status).toBe(403);
 });
 
-test('an installed update asks the user to quit and reopen', async ({ page }) => {
+test('an installed update says that Verenu restarts by itself', async ({ page }) => {
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.about"]:visible, button.settings-tab:visible').filter({ hasText: 'About' }).click();
   await page.evaluate(async () => {
     const { appStore } = await import('/src/lib/stores.svelte.ts');
     appStore.updateInfo = { version: '99.0.0', assetName: 'Verenu_99.0.0_amd64.AppImage', downloadUrl: 'https://example.invalid/synthetic.AppImage', installMode: 'install' };
     appStore.updateInstalled = true;
-    appStore.updateProgress = 'Update installed. Quit and reopen Verenu to finish.';
+    appStore.updateProgress = 'Update installed. Restarting Verenu…';
   });
   const row = page.locator('[data-setting-target="about-updates"]');
-  await expect(row.getByText('Update installed. Quit and reopen Verenu to finish.')).toBeVisible();
+  await expect(row.getByText('Update installed. Restarting Verenu…')).toBeVisible();
   await expect(row.getByRole('button', { name: 'Installed', exact: true })).toBeDisabled();
+  await expect(page.locator('[data-update-card]')).toContainText('It comes back the way you left it.');
 });
 
 test('a late update check cannot hide the installed update', async ({ page }) => {
@@ -95,9 +96,8 @@ test('a late update check cannot hide the installed update', async ({ page }) =>
   releaseCheck();
   await checkReturned;
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(page.locator('.update-banner .callout-action')).toHaveText('Installed');
-  await expect(page.locator('.update-banner .callout-action')).toBeDisabled();
-  await expect(page.locator('.update-banner')).toContainText('Quit and reopen');
+  await expect(page.locator('[data-update-card]')).toContainText('Restarting into Verenu 99.0.0');
+  await expect(page.locator('.update-banner')).toHaveCount(0);
 });
 
 test('a late dismissal cannot hide the installed update', async ({ page }) => {
@@ -131,8 +131,8 @@ test('a late dismissal cannot hide the installed update', async ({ page }) => {
   releaseDismissal();
   await dismissalReturned;
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(banner.getByRole('button', { name: 'Installed', exact: true })).toBeDisabled();
-  await expect(banner).toContainText('Quit and reopen');
+  await expect(page.locator('[data-update-card]')).toContainText('Restarting into Verenu 99.0.0');
+  await expect(page.locator('.update-banner')).toHaveCount(0);
 });
 
 test('a pending beta setting change blocks installation until the offer is refreshed', async ({ page }) => {
@@ -227,7 +227,7 @@ test('a failed beta save restores the toggle after navigating away and back', as
   }
 });
 
-test('developer reinstall survives navigation and asks the user to reopen', async ({ page }) => {
+test('developer reinstall survives navigation and restarts by itself', async ({ page }) => {
   let installs = 0;
   let restarts = 0;
   let completeInstall;
@@ -264,15 +264,57 @@ test('developer reinstall survives navigation and asks the user to reopen', asyn
   await expect(button).toBeDisabled();
   completeInstall();
   await expect(button).toBeDisabled();
-  await expect(page.getByRole('status').filter({ hasText: 'installed' })).toContainText('Quit and reopen');
+  await expect(page.getByRole('status').filter({ hasText: 'v0.21.0 installed' })).toContainText('restarts by itself');
   await page.getByRole('tab', { name: 'Overview', exact: true }).click();
   await page.getByRole('tab', { name: 'Developer Settings' }).click();
   await expect(button).toHaveText('Reinstall latest');
   await expect(button).toBeDisabled();
-  await expect(page.getByRole('status').filter({ hasText: 'installed' })).toContainText('Quit and reopen');
+  await expect(page.getByRole('status').filter({ hasText: 'v0.21.0 installed' })).toContainText('restarts by itself');
   await page.locator('[data-debug-id="nav.back"]').click();
-  await expect(page.locator('.update-banner .callout-action')).toHaveText('Installed');
-  await expect(page.locator('.update-banner .callout-action')).toBeDisabled();
+  await expect(page.locator('[data-update-card]')).toContainText('Restarting into Verenu 99.0.0');
+  await expect(page.locator('.update-banner')).toHaveCount(0);
   expect(restarts).toBe(0);
   expect(installs).toBe(1);
+});
+
+test('a failed update says so once and can be tried again', async ({ page }) => {
+  let installs = 0;
+  await page.route('**/__verenu_dev/invoke', async route => {
+    if (route.request().postDataJSON()?.command !== 'install_update') return route.fallback();
+    installs++;
+    if (installs > 1) return route.fulfill({ status: 200, json: 'installed' });
+    return route.fulfill({ status: 500, json: { error: 'The update was cancelled at the password prompt. Nothing changed, and you can try again.' } });
+  });
+  await page.evaluate(async () => {
+    const { appStore } = await import('/src/lib/stores.svelte.ts');
+    appStore.updateInfo = { version: '99.0.0', assetName: 'verenu-99.0.0-1-x86_64.pkg.tar.zst', downloadUrl: 'https://example.invalid/synthetic.pkg.tar.zst', installMode: 'install' };
+  });
+  await page.locator('.update-banner .callout-action').click();
+  const card = page.locator('[data-update-card]');
+  await expect(card).toContainText('Verenu was not updated');
+  await expect(card).toContainText('cancelled at the password prompt');
+  await expect(page.getByText('cancelled at the password prompt')).toHaveCount(1);
+  await expect(page.locator('.update-banner')).toHaveCount(0);
+  await card.getByRole('button', { name: 'Try again' }).click();
+  await expect(card).toContainText('Restarting into Verenu 99.0.0');
+  expect(installs).toBe(2);
+});
+
+test('the update card names what a restart waits for', async ({ page }) => {
+  const show = phase => page.evaluate(async next => {
+    const { appStore } = await import('/src/lib/stores.svelte.ts');
+    const { updateFlow } = await import('/src/lib/updateFlow.svelte.ts');
+    appStore.updateInstalled = true;
+    updateFlow.version = '99.0.0';
+    updateFlow.restart = next;
+  }, phase);
+  const card = page.locator('[data-update-card]');
+  await show('dictation');
+  await expect(card).toContainText('as soon as your dictation is finished');
+  await expect(card.getByRole('button')).toHaveCount(0);
+  await show('unsaved');
+  await expect(card.getByRole('button', { name: 'Restart without saving' })).toBeVisible();
+  const box = await card.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
 });

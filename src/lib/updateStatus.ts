@@ -28,9 +28,12 @@ export function currentStep(progress: Progress | null): number {
   }
 }
 
-/** 0 to 1, or null for work that cannot be measured. */
+/**
+ * 0 to 1, or null for work that cannot be measured. The number of format
+ * changes says nothing about how long they take, so it is not shown.
+ */
 export function stepShare(progress: Progress | null): number | null {
-  if (!progress || progress.total <= 0) return null;
+  if (!progress || progress.total <= 0 || progress.phase === 'updating') return null;
   return Math.min(1, Math.max(0, progress.done / progress.total));
 }
 

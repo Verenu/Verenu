@@ -10,7 +10,7 @@ This document explains what Verenu keeps on device, what it sends off device, an
   token; this is limited to explicit
   aggregate events and is described below.
 - Your dictated audio and text either stay on your machine or go directly to the AI providers you configure — never through a Verenu server.
-- Safety defaults beat convenience. On Windows, updates download or open the published installer instead of auto-executing downloaded bytes.
+- Safety defaults beat convenience. An update is installed only after its download matches the published SHA256 checksum.
 
 ## What Stays On Device
 
@@ -40,6 +40,7 @@ Stored locally in app storage and SQLite:
   promise secure erasure of backups or disk blocks. See [Agent control](AGENT_CONTROL.md).
 - Auto-learn events and candidate data
 - Update-dismiss state
+- Safety copies of the database (`update-backups/` under the app data directory): a full copy, including your dictations, made before a new version changes how data is stored. Only your user account can read the folder on macOS and Linux. The newest copy is kept for 7 days, or as long as your history if that is shorter. Deleting a dictation from history also deletes these copies. A database set aside by **Restore my data** is kept there for the same time.
 - A short-lived dictation failover spool (`dictation-failover/` under the app data directory): in-progress audio so a crash or reboot can offer Continue. Deleted after history is saved, on dismiss, or after 24 hours. Not included in backups.
 
 ### Cleanup cache
@@ -278,7 +279,9 @@ Verenu checks GitHub release metadata for updates.
 
 That request does not include your dictated text, history, snippets, or API keys.
 
-On Windows and macOS, installing an update opens the published GitHub asset so the platform installer flow can take over. Verenu does not auto-run a downloaded Windows executable from a fixed temp path.
+Verenu installs an update only after you press **Update Verenu** and only when the download matches the SHA256 checksum of the official release. On Windows it runs the checked setup program from a new private folder. On macOS it replaces the app only when the new one meets the signing requirement of the one that is running. In all other cases it opens the published GitHub asset for you to install.
+
+After an update, the app reads the release notes from GitHub once to show what is new.
 
 ### T3 Code skills
 

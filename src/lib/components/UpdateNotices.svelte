@@ -169,7 +169,7 @@
 
 <style>
   .update-card {
-    width: min(440px, 100%);
+    width: min(480px, 100%);
     border-radius: var(--r-md);
     background: var(--bg-elev);
     box-shadow: var(--shadow-popover);

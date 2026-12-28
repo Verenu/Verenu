@@ -78,7 +78,8 @@
     };
     void poll().then(() => {
       // Shown once there is something to look at, so the window never opens blank.
-      requestAnimationFrame(() => requestAnimationFrame(() => { void invoke('update_status_ready').catch(() => {}); }));
+      // Not requestAnimationFrame: a hidden window gets no frames.
+      setTimeout(() => { void invoke('update_status_ready').catch(() => {}); }, 30);
     });
     return () => { stopped = true; clearTimeout(timer); };
   });

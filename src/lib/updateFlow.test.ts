@@ -24,6 +24,7 @@ describe('update status page', () => {
     expect(currentStep(null)).toBe(0);
     expect(currentStep({ phase: 'words', done: 1, total: 4 })).toBe(1);
     expect(stepShare({ phase: 'words', done: 1, total: 4 })).toBe(0.25);
+    expect(stepShare({ phase: 'updating', done: 5, total: 10 })).toBeNull();
     expect(stepShare({ phase: 'search', done: 0, total: 0 })).toBeNull();
   });
   it('says how much space is missing', () => {

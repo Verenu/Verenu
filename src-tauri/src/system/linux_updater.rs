@@ -533,6 +533,7 @@ mod tests {
 
     #[tokio::test]
     async fn download_streams_and_verifies_real_http_bytes() {
+        crate::legal_consent::enable_test_consent();
         let dir = StagingDirectory::new(&std::env::temp_dir()).unwrap();
         let body = b"synthetic public update bytes";
         let hash = format!("{:x}", Sha256::digest(body));
@@ -563,6 +564,7 @@ mod tests {
 
     #[tokio::test]
     async fn interrupted_and_oversized_downloads_fail_before_installation() {
+        crate::legal_consent::enable_test_consent();
         let dir = StagingDirectory::new(&std::env::temp_dir()).unwrap();
         for (name, response) in [
             (

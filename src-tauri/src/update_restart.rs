@@ -236,6 +236,11 @@ pub(crate) fn should_start_quietly() -> bool {
     parse_marker(&bytes, "", chrono::Utc::now().timestamp()).0.is_some_and(|window| window.hidden || !window.focused)
 }
 
+/// Drops the note, so the next start is an ordinary one.
+pub(crate) fn forget() {
+    let _ = std::fs::remove_file(marker_path());
+}
+
 /// Reads and removes the note the previous version left.
 pub(crate) fn take_marker() {
     let path = marker_path();

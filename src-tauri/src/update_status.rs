@@ -204,6 +204,8 @@ fn update_status_open_previous(app: tauri::AppHandle, work: State<'_, Work>) -> 
     }
     let (image, previous) = previous_appimage().ok_or("The previous version is no longer there.")?;
     std::fs::rename(previous, image).map_err(|error| format!("Could not put the previous version back: {error}"))?;
+    // Going back was a choice, so the older version must not call it a failure.
+    crate::update_restart::forget();
     relaunch::request(&app, false);
     Ok(())
 }
@@ -260,7 +262,7 @@ fn show_page(work: Work) {
             }
             let window = tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App("update.html".into()))
                 .title(TITLE)
-                .inner_size(460.0, 380.0)
+                .inner_size(480.0, 400.0)
                 .resizable(false)
                 .maximizable(false)
                 .decorations(false)

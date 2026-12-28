@@ -661,10 +661,10 @@ fn highlights(body: &str) -> Vec<String> {
     body[start..]
         .lines()
         .filter_map(|line| line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")))
-        .filter_map(|line| {
+        .map(|line| {
             let line = line.trim();
             if let Some((title, _)) = line.strip_prefix("**").and_then(|rest| rest.split_once("**")) {
-                return Some(title.trim_end_matches(['.', ':']).to_owned());
+                return title.trim_end_matches(['.', ':']).to_owned();
             }
             let text = match line.split_once(' ') {
                 Some((sha, rest)) if (7..=40).contains(&sha.len()) && sha.bytes().all(|byte| byte.is_ascii_hexdigit()) => rest,
@@ -674,7 +674,7 @@ fn highlights(body: &str) -> Vec<String> {
                 Some((text, number)) if number.strip_suffix(')').is_some_and(|number| number.bytes().all(|byte| byte.is_ascii_digit())) => text,
                 _ => text,
             };
-            Some(text.replace(['`', '*'], ""))
+            text.replace(['`', '*'], "")
         })
         .filter(|item| !item.is_empty() && item.chars().count() <= 120)
         .take(HIGHLIGHTS)
