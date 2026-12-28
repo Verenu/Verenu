@@ -73,6 +73,10 @@ impl PillSnapshot {
     fn set_state(&mut self, state: &str, message: Option<&str>) {
         self.revision += 1;
         self.state_revision = self.revision;
+        // Whatever follows an error has its own story, or none.
+        if self.state == "error" {
+            self.steps.close();
+        }
         self.state = state.to_string();
         if !matches!(state, "processing" | "loading_local_model" | "handsfree" | "done") {
             self.context = None;
@@ -539,7 +543,7 @@ pub(crate) fn update_pill_state(app: &AppHandle, state: &str) {
         return;
     };
     let generation = next_reveal();
-    reveal_pill(app, &pill, state, None, None, generation);
+    reveal_pill(app, &pill, state, None, None, shown_edge(), generation);
 }
 
 fn show_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
@@ -565,23 +569,26 @@ fn show_native_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
     if created {
         wait_for_pill_frontend(app);
     }
-    let from = edge_on_screen(app);
+    let on_screen = is_on_screen();
+    let shown = shown_edge();
     let generation = next_reveal();
+    // A visible pill is shown on the edge it is on first. If another one is chosen
+    // by now, it then makes the same trip as for a choice in Settings.
+    let from = on_screen
+        .then(|| super::pill_flight::starting_edge(shown, configured_edge(app)))
+        .flatten();
     let moved = next_pill_placement(app, &pill, from);
-    reveal_pill(app, &pill, state, message, moved, generation);
-    if from.is_some() {
+    reveal_pill(app, &pill, state, message, moved, shown, generation);
+    // Settings leaves a choice made meanwhile to this. It saves before it looks for
+    // a pill, and the state is out by now, so one of the two always sees the other.
+    if shown_edge() != configured_edge(app).as_str() {
         replay_pill_state(app);
     }
 }
 
-/// The edge a visible pill is on, if another one is chosen by now. It is shown
-/// there first, and then makes the same trip as for a choice in Settings.
-fn edge_on_screen(app: &AppHandle) -> Option<PillEdge> {
-    if !is_on_screen() {
-        return None;
-    }
-    let shown = CURRENT_PILL_SNAPSHOT.lock().map_or("", |snapshot| snapshot.edge);
-    super::pill_flight::starting_edge(shown, configured_edge(app))
+/// The edge the page was last told about.
+fn shown_edge() -> &'static str {
+    CURRENT_PILL_SNAPSHOT.lock().map_or("", |snapshot| snapshot.edge)
 }
 
 fn wait_for_pill_frontend(app: &AppHandle) {
@@ -689,26 +696,35 @@ fn next_reveal() -> u64 {
 /// What a reveal adds to the snapshot besides its state.
 struct Reveal {
     edge: Option<(&'static str, Option<f64>)>,
+    /// The page's edge when `edge` was decided.
+    shown: &'static str,
     context: Option<(String, bool)>,
     carried_ms: u64,
 }
 
 impl Reveal {
     /// `state` is `None` when a newer reveal or a hide overtook this one while the window opened.
-    fn apply(&self, snapshot: &mut PillSnapshot, state: Option<(&str, Option<&str>)>) {
+    /// Returns false if the pill was sent to another edge meanwhile. That choice stands, and
+    /// the window has to follow it.
+    fn apply(&self, snapshot: &mut PillSnapshot, state: Option<(&str, Option<&str>)>) -> bool {
+        let mut in_place = true;
         if let Some((edge, scale)) = self.edge {
-            snapshot.edge = edge;
+            in_place = snapshot.edge == self.shown || snapshot.edge == edge;
+            if in_place {
+                snapshot.edge = edge;
+            }
             snapshot.monitor_scale = scale;
         }
         if let Some((state, message)) = state {
             snapshot.carried_ms = self.carried_ms;
             snapshot.set_state(state, message);
         } else if snapshot.state == "idle" || snapshot.context.is_some() {
-            return;
+            return in_place;
         }
         if let Some((context, is_app)) = &self.context {
             snapshot.set_context(context, *is_app);
         }
+        in_place
     }
 }
 
@@ -732,6 +748,7 @@ fn reveal_pill(
     state: &str,
     message: Option<&str>,
     moved: Option<PillMove>,
+    shown: &'static str,
     generation: u64,
 ) {
     let queued = PENDING_PILL_CONTEXT.lock().ok().and_then(|mut slot| slot.take());
@@ -739,6 +756,7 @@ fn reveal_pill(
     let app_label = (state == APP_RECORDING).then(|| current_app(app)).flatten();
     let reveal = Reveal {
         edge: moved.as_ref().map(|moved| (moved.edge.as_str(), moved.scale)),
+        shown,
         context: app_label.map(|label| (label, true)).or(queued.map(|context| (context, false))),
         carried_ms: carried_ms(app),
     };
@@ -757,10 +775,14 @@ fn reveal_pill(
     }
     let announce = |app: &AppHandle| {
         // Checked under the snapshot lock: whatever comes later publishes after this.
+        let mut in_place = true;
         publish_to_pill(app, |snapshot| {
             let latest = REVEAL_GEN.load(Ordering::SeqCst) == generation;
-            reveal.apply(snapshot, latest.then_some((state, message)));
+            in_place = reveal.apply(snapshot, latest.then_some((state, message)));
         });
+        if !in_place {
+            move_pill(app, true);
+        }
     };
 
     #[cfg(target_os = "linux")]
@@ -998,13 +1020,19 @@ pub(crate) fn preview_pill_edge(app: &AppHandle) {
         replay_pill_state(app);
         return;
     }
-    let idle = app.try_state::<SharedState>().is_some_and(|state| {
-        state.lock().is_ok_and(|mut guard| {
-            guard.pill_placement_stale = true;
-            guard.lifecycle.is_idle()
+    let idle = |then: &dyn Fn()| {
+        app.try_state::<SharedState>().is_some_and(|state| {
+            state.lock().is_ok_and(|mut guard| {
+                guard.pill_placement_stale = true;
+                let idle = guard.lifecycle.is_idle();
+                if idle {
+                    then();
+                }
+                idle
+            })
         })
-    });
-    if !idle || busy {
+    };
+    if busy || !idle(&|| ()) {
         return;
     }
     let created = create_pill_if_needed(app);
@@ -1018,16 +1046,24 @@ pub(crate) fn preview_pill_edge(app: &AppHandle) {
     if state == "preview" && is_on_screen() {
         // Already out from an earlier choice: it turns around and stays longer.
         publish_to_pill(app, |snapshot| {
-            snapshot.edge = chosen.as_str();
-            snapshot.set_state("preview", None);
+            snapshot.set_edge(chosen.as_str());
+            // Unless a dictation has just taken over the pill.
+            if snapshot.state == "preview" {
+                snapshot.set_state("preview", None);
+            }
         });
         return;
     }
-    let shown = CURRENT_PILL_SNAPSHOT.lock().map_or("", |snapshot| snapshot.edge);
+    let shown = shown_edge();
     let from = super::pill_flight::starting_edge(shown, chosen);
-    let generation = next_reveal();
+    // Counted under the same lock that starts a dictation, so a dictation that starts
+    // now always comes after the preview and keeps the pill.
+    let generation = std::cell::Cell::new(0);
+    if !idle(&|| generation.set(next_reveal())) {
+        return;
+    }
     let moved = next_pill_placement(app, &pill, from);
-    reveal_pill(app, &pill, "preview", None, moved, generation);
+    reveal_pill(app, &pill, "preview", None, moved, shown, generation.get());
     if from.is_some() {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -1270,7 +1306,7 @@ mod context_replay_tests {
 
     #[test]
     fn a_reveal_that_was_overtaken_keeps_the_newer_state() {
-        let late = super::Reveal { edge: Some(("left", Some(2.0))), context: Some(("Synthetic app".into(), true)), carried_ms: 7000 };
+        let late = super::Reveal { edge: Some(("left", Some(2.0))), context: Some(("Synthetic app".into(), true)), carried_ms: 7000, shown: "" };
         let mut hidden = PillSnapshot::default();
         hidden.set_state("idle", None);
         late.apply(&mut hidden, None);
@@ -1286,6 +1322,33 @@ mod context_replay_tests {
         let mut current = PillSnapshot::default();
         late.apply(&mut current, Some(("handsfree", None)));
         assert_eq!((current.state.as_str(), current.context_is_app), ("handsfree", true));
+    }
+
+    #[test]
+    fn a_choice_made_while_the_pill_opens_is_not_taken_back() {
+        let opening = super::Reveal { edge: Some(("bottom", None)), shown: "bottom", context: None, carried_ms: 0 };
+        let mut snapshot = PillSnapshot::new();
+        snapshot.set_edge("left");
+        assert!(!opening.apply(&mut snapshot, Some(("recording", None))), "the window has to follow");
+        assert_eq!((snapshot.edge, snapshot.state.as_str()), ("left", "recording"));
+
+        // With no other choice, the pill opens where it was meant to.
+        let elsewhere = super::Reveal { edge: Some(("top", None)), shown: "left", context: None, carried_ms: 0 };
+        assert!(elsewhere.apply(&mut snapshot, Some(("recording", None))));
+        assert_eq!(snapshot.edge, "top");
+    }
+
+    #[test]
+    fn a_retry_does_not_begin_with_the_steps_that_failed() {
+        let mut snapshot = PillSnapshot::new();
+        let steps = |snapshot: &PillSnapshot| serde_json::to_value(&snapshot.steps).unwrap().as_array().unwrap().len();
+        snapshot.set_state("processing", None);
+        snapshot.steps.open(1);
+        snapshot.swap_state("processing", "loading_local_model");
+        snapshot.set_state("error", Some("Synthetic failure"));
+        assert_eq!(steps(&snapshot), 1, "the error explains itself with them");
+        snapshot.set_state("processing", None);
+        assert_eq!(steps(&snapshot), 0);
     }
 
     #[test]

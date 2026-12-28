@@ -91,7 +91,7 @@ impl Steps {
         self.list.clear();
     }
 
-    fn open(&mut self, run: u64) {
+    pub(super) fn open(&mut self, run: u64) {
         self.run = run;
         self.list.clear();
     }

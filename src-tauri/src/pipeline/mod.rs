@@ -1490,8 +1490,6 @@ async fn run_retry(
     let mut capture = match state::retry_source(state, newest_only) {
         Ok(capture) => capture,
         Err(reason) => {
-            // This reason counts, not the services that failed before.
-            steps::StepFeed::start(app);
             return Err(retry_failure(app, &reason).await);
         }
     };
@@ -1509,17 +1507,18 @@ async fn run_retry(
         st.analytics_run_id = run_id.clone();
     }
     let telemetry = PipelineTelemetry::new(analytics, run_id)
-        .with_archive(crate::data::archive::Draft::start(app))
-        .with_steps(app);
-    telemetry.recording_finished(capture.audio.duration_ms);
-    archive_audio(&telemetry, &capture.audio);
-    telemetry.context(capture.context.id != db::EVERYWHERE_CONTEXT_ID, false);
+        .with_archive(crate::data::archive::Draft::start(app));
     capture.target = capture.target.refreshed();
     if let Ok(mut st) = lock_state(state) {
         st.target = capture.target.clone();
         st.pill_placement_stale = true;
     }
     show_pill(app, "processing");
+    // After the error has left, or its words would change on the way out.
+    let telemetry = telemetry.with_steps(app);
+    telemetry.recording_finished(capture.audio.duration_ms);
+    archive_audio(&telemetry, &capture.audio);
+    telemetry.context(capture.context.id != db::EVERYWHERE_CONTEXT_ID, false);
 
     let settings_store = match store::settings_snapshot(app) {
         Ok(settings) => settings,
