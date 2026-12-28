@@ -596,6 +596,8 @@ pub const CLEANUP_PROMPT_OVERRIDES: &str = "cleanup_prompt_overrides";
 pub const PROVIDER_MODEL_CACHE: &str = "provider_model_cache";
 pub const CREDENTIALS_MIGRATED: &str = "credentials_migrated_v1";
 pub const UPDATE_DISMISSED_VERSION: &str = "update_dismissed_version";
+/// The version whose changes the user has already been shown.
+pub const LAST_SEEN_VERSION: &str = "last_seen_version";
 pub const UPDATE_NOTIFIED_VERSION: &str = "update_notified_version";
 pub const BETA_UPDATES_ENABLED: &str = "beta_updates_enabled";
 pub const VERENU_SERVICE_CHECKS_ENABLED: &str = "verenu_service_checks_enabled";

@@ -194,6 +194,14 @@ fn spawn_relaunch_and_exit(app: &AppHandle) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn spawn_relaunch_and_exit_with_args(app: &AppHandle, extra_args: &[&str]) -> Result<(), String> {
+    spawn_relaunch(extra_args)?;
+    app.exit(0);
+    Ok(())
+}
+
+/// The new process waits for this one to end.
+#[cfg(target_os = "windows")]
+pub(crate) fn spawn_relaunch(extra_args: &[&str]) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
 
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -212,8 +220,6 @@ fn spawn_relaunch_and_exit_with_args(app: &AppHandle, extra_args: &[&str]) -> Re
         .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
         .spawn()
         .map_err(|err| format!("could not start replacement process: {err}"))?;
-
-    app.exit(0);
     Ok(())
 }
 

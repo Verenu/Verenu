@@ -655,33 +655,41 @@ pub fn open_notifications_settings() -> Result<(), String> {
     ])
 }
 
+/// Opens the app bundle once this process has ended, so macOS starts it like a
+/// normal launch. False when this is not running from a bundle.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_bundle_after_exit(background: bool) -> Result<bool, String> {
+    let Some(bundle) = crate::system::mac_app::bundle_path()
+        .map(canonical_relaunch_bundle)
+        .filter(|path| {
+            Path::new(path.trim_end_matches('/'))
+                .extension()
+                .map(|extension| extension == "app")
+                .unwrap_or(false)
+        })
+    else {
+        return Ok(false);
+    };
+    let script = if background {
+        "while kill -0 \"$2\" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open -g -n \"$1\""
+    } else {
+        "while kill -0 \"$2\" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open -n \"$1\""
+    };
+    std::process::Command::new("/bin/sh")
+        .args(["-c", script, "verenu-relaunch", &bundle, &std::process::id().to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Could not schedule LaunchServices relaunch: {error}"))?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub fn restart_app(handle: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        if let Some(bundle) = crate::system::mac_app::bundle_path()
-            .map(canonical_relaunch_bundle)
-            .filter(|path| {
-                Path::new(path.trim_end_matches('/'))
-                    .extension()
-                    .map(|extension| extension == "app")
-                    .unwrap_or(false)
-            })
-        {
-            let pid = std::process::id().to_string();
-            std::process::Command::new("/bin/sh")
-                .args([
-                    "-c",
-                    "while kill -0 \"$2\" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open -n \"$1\"",
-                    "verenu-relaunch",
-                    &bundle,
-                    &pid,
-                ])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .map_err(|error| format!("Could not schedule LaunchServices relaunch: {error}"))?;
+        if open_bundle_after_exit(false)? {
             handle.exit(0);
         } else {
             handle.restart();

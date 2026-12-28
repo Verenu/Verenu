@@ -241,6 +241,20 @@ pub fn notify_model_download_complete(app: &AppHandle, model_name: &str) {
     );
 }
 
+/// The window is hidden, so the question it asks would go unseen.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub fn notify_update_waiting(app: &AppHandle) {
+    let shown = show(
+        app,
+        "Verenu is ready to restart",
+        "An update is installed, but something you typed is not saved. Open Verenu to save it.".to_string(),
+        NotificationDestination::Home,
+    );
+    if let Err(error) = shown {
+        log::warn!("Update restart notification failed: {error}");
+    }
+}
+
 pub fn notify_update_available(app: &AppHandle, version: &str) -> Result<(), String> {
     show(
         app,

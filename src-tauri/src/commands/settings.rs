@@ -191,6 +191,7 @@ setting_specs! {
     STYLE_PROMPT_INSTRUCTIONS: StylePromptInstructions = true,
     UPDATE_DISMISSED_VERSION: StringOrNull = false,
     UPDATE_NOTIFIED_VERSION: StringOrNull = false,
+    LAST_SEEN_VERSION: StringOrNull = false,
     BETA_UPDATES_ENABLED: Bool = true,
     ANALYTICS_ENABLED: Bool = true,
     VERENU_SERVICE_CHECKS_ENABLED: Bool = true,

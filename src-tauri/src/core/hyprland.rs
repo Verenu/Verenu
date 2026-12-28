@@ -37,6 +37,8 @@ pub(crate) struct ActiveWindow {
     pub monitor: i32,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub floating: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -363,16 +365,82 @@ pub(crate) fn raise_window(address: &str) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 pub(crate) fn pill_window() -> Option<ActiveWindow> {
     let clients: serde_json::Value = hyprctl_json(&["-j", "clients"])?;
-    owned_pill_window(&clients, std::process::id())
+    owned_window(&clients, std::process::id(), "Verenu Dictation Pill")
 }
 
 #[cfg(target_os = "linux")]
-fn owned_pill_window(clients: &serde_json::Value, pid: u32) -> Option<ActiveWindow> {
+pub(crate) fn main_window() -> Option<ActiveWindow> {
+    let clients: serde_json::Value = hyprctl_json(&["-j", "clients"])?;
+    owned_window(&clients, std::process::id(), "Verenu")
+}
+
+/// Hyprland focuses every new window and opens it on the current workspace.
+/// This rule holds one window back from both until `release_quiet_window`.
+#[cfg(target_os = "linux")]
+pub(crate) fn hold_quiet_window(title: &str, workspace: Option<i32>) {
+    let place = workspace.filter(|id| *id > 0).map(|id| format!(r#", workspace = "{id} silent""#)).unwrap_or_default();
+    run_lua(&format!(
+        r#"verenu_quiet_window = hl.window_rule({{ match = {{ class = "^(com\\.verenu\\.app|[Vv]erenu)$", title = "^{title}$" }}, no_initial_focus = true{place} }})"#
+    ));
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn release_quiet_window() {
+    run_lua("if verenu_quiet_window then verenu_quiet_window:set_enabled(false) verenu_quiet_window = nil end");
+}
+
+#[cfg(target_os = "linux")]
+fn run_lua(code: &str) {
+    match socket_request(&format!("/eval {code}")) {
+        Some(Ok(reply)) if reply.starts_with(b"ok") => {}
+        Some(Ok(reply)) => log::warn!("Hyprland refused a window rule: {}", String::from_utf8_lossy(&reply)),
+        Some(Err(error)) => log::warn!("Hyprland did not answer: {error}"),
+        None => {}
+    }
+}
+
+/// Opens the main window on the workspace and at the place it had, and gives it
+/// focus only if it had that too and the user is still there.
+#[cfg(target_os = "linux")]
+pub(crate) fn show_where_it_was(window: &tauri::WebviewWindow, state: &crate::update_restart::WindowState) {
+    hold_quiet_window("Verenu", state.workspace);
+    window.show().ok();
+    let state = state.clone();
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let shown = loop {
+            if let Some(shown) = main_window() {
+                break Some(shown);
+            }
+            if std::time::Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        release_quiet_window();
+        let Some(shown) = shown else { return };
+        if let Some([x, y, width, height]) = state.area.filter(|_| shown.floating) {
+            let _ = resize_window(&shown.address, width, height);
+            let _ = move_window(&shown.address, x, y);
+        }
+        if state.focused && active_workspace() == Some(shown.workspace.id) {
+            let _ = focus(&shown.address);
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn active_workspace() -> Option<i32> {
+    hyprctl_json::<Workspace>(&["-j", "activeworkspace"]).map(|workspace| workspace.id)
+}
+
+#[cfg(target_os = "linux")]
+fn owned_window(clients: &serde_json::Value, pid: u32, title: &str) -> Option<ActiveWindow> {
     clients
         .as_array()?
         .iter()
         .find(|w| {
-            w.get("title").and_then(|v| v.as_str()) == Some("Verenu Dictation Pill")
+            w.get("title").and_then(|v| v.as_str()) == Some(title)
                 && w.get("pid").and_then(|v| v.as_u64()) == Some(u64::from(pid))
         })
         .cloned()
@@ -1037,8 +1105,8 @@ mod tests {
                 { "class": class, "title": "Verenu", "pid": 42, "address": "main" },
                 { "class": class, "title": "Verenu Dictation Pill", "pid": 42, "address": "pill" }
             ]);
-            assert_eq!(super::owned_pill_window(&clients, 42).unwrap().address, "pill");
-            assert!(super::owned_pill_window(&clients, 43).is_none());
+            assert_eq!(super::owned_window(&clients, 42, "Verenu Dictation Pill").unwrap().address, "pill");
+            assert!(super::owned_window(&clients, 43, "Verenu Dictation Pill").is_none());
         }
     }
 

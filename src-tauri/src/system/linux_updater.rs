@@ -1,12 +1,10 @@
-use sha2::{Digest, Sha256};
+use super::update_download::{download_file, progress};
 use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use tauri::{AppHandle, Emitter, Manager};
-use tokio::io::AsyncWriteExt;
+use tauri::{AppHandle, Manager};
 
-const MAX_DOWNLOAD: u64 = 1024 * 1024 * 1024;
 const PACMAN: &str = "/usr/bin/pacman";
 const PKEXEC: &str = "/usr/bin/pkexec";
 
@@ -18,7 +16,7 @@ pub enum Installation {
 }
 
 pub fn installation() -> Installation {
-    let Ok(executable) = std::env::current_exe() else {
+    let Ok(executable) = running_executable() else {
         return Installation::Manual;
     };
     detect_installation(
@@ -26,6 +24,18 @@ pub fn installation() -> Installation {
         std::env::var_os("APPIMAGE").as_deref().map(Path::new),
         package_owner,
     )
+}
+
+/// Where this program is installed. After an update replaced the file, Linux
+/// adds a note to the path of the one still running.
+pub fn running_executable() -> std::io::Result<PathBuf> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let path = std::env::current_exe()?;
+    let bytes = path.as_os_str().as_bytes();
+    Ok(match bytes.strip_suffix(b" (deleted)") {
+        Some(original) if !path.exists() => std::ffi::OsString::from_vec(original.to_vec()).into(),
+        _ => path,
+    })
 }
 
 fn package_owner(path: &Path) -> Option<String> {
@@ -76,25 +86,6 @@ fn detect_installation(
     Installation::Manual
 }
 
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Progress {
-    phase: &'static str,
-    downloaded: u64,
-    total: Option<u64>,
-}
-
-fn progress(app: &AppHandle, phase: &'static str, downloaded: u64, total: Option<u64>) {
-    let _ = app.emit(
-        "verenu:update-progress",
-        Progress {
-            phase,
-            downloaded,
-            total,
-        },
-    );
-}
-
 struct StagingDirectory(PathBuf);
 impl StagingDirectory {
     fn new(parent: &Path) -> Result<Self, String> {
@@ -111,70 +102,6 @@ impl Drop for StagingDirectory {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-async fn download_file(
-    url: &str,
-    destination: &Path,
-    expected: &str,
-    mut report: impl FnMut(&'static str, u64, Option<u64>),
-) -> Result<(), String> {
-    let _consent = crate::legal_consent::network_permit().await.map_err(|e| e.to_string())?;
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .read_timeout(std::time::Duration::from_secs(60))
-        .timeout(std::time::Duration::from_secs(30 * 60))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let request = client
-        .get(url)
-        .header("User-Agent", "verenu")
-        .send();
-    let mut response = crate::legal_consent::while_network_allowed(request).await.map_err(|error| error.to_string())?
-        .map_err(|error| crate::api::updater::request_error_message(&error))?
-        .error_for_status()
-        .map_err(|error| crate::api::updater::request_error_message(&error))?;
-    let total = response.content_length();
-    if total.is_some_and(|size| size > MAX_DOWNLOAD) {
-        return Err("The update exceeds the 1 GiB download limit.".into());
-    }
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(destination)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
-    let mut downloaded = 0;
-    let mut last_event = std::time::Instant::now();
-    report("downloading", 0, total);
-    while let Some(chunk) = crate::legal_consent::while_network_allowed(response.chunk())
-        .await.map_err(|error| error.to_string())?
-        .map_err(|error| crate::api::updater::request_error_message(&error))?
-    {
-        downloaded += chunk.len() as u64;
-        if downloaded > MAX_DOWNLOAD {
-            return Err("The update exceeds the 1 GiB download limit.".into());
-        }
-        hash.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Could not save the update. Check free disk space: {e}"))?;
-        if last_event.elapsed() >= std::time::Duration::from_millis(250) {
-            report("downloading", downloaded, total);
-            last_event = std::time::Instant::now();
-        }
-    }
-    report("verifying", downloaded, total);
-    if downloaded == 0
-        || total.is_some_and(|size| size != downloaded)
-        || format!("{:x}", hash.finalize()) != expected
-    {
-        return Err("The downloaded update failed SHA256 verification. Your installation has not changed. Check for updates and try again.".into());
-    }
-    file.sync_all().await.map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 pub async fn install(
@@ -293,7 +220,7 @@ fn apply_arch_package(path: &Path) -> Result<(), String> {
         .args(pkexec_pacman_args(path))
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("Could not start administrator authorization: {e}. Install polkit and a desktop authentication agent, or update with your package manager."))?;
+        .map_err(|e| format!("Could not ask for your password: {e}. Nothing changed. Install polkit and a password prompt for your desktop, or update with your package manager."))?;
     package_result(
         output.status.code(),
         &String::from_utf8_lossy(&output.stderr),
@@ -320,12 +247,12 @@ fn pkexec_pacman_args(path: &Path) -> Vec<std::ffi::OsString> {
 fn package_result(code: Option<i32>, stderr: &str) -> Result<(), String> {
     match code {
         Some(0) => Ok(()),
-        Some(126) => Err("Update authorization was cancelled. Verenu is still running; you can try again.".into()),
-        Some(127) => Err("Administrator authorization was unavailable. Make sure a polkit authentication agent is running, or update Verenu with your package manager.".into()),
-        _ if stderr.contains("unable to lock database") => Err("Pacman is busy with another installation. Wait for it to finish, then try again. Do not remove its lock file.".into()),
-        _ if stderr.contains("signature") => Err("Pacman rejected the package signature. Update Verenu with your usual package manager; Verenu will not bypass signature policy.".into()),
-        _ if stderr.contains("dependencies") || stderr.contains("could not satisfy") => Err("Pacman could not satisfy the update's dependencies. Complete a full system update with your package manager, then try again.".into()),
-        _ => Err("Pacman could not install the update. Check disk space and update Verenu with your package manager. The running app has not been restarted.".into()),
+        Some(126) => Err("The update was cancelled at the password prompt. Nothing changed, and you can try again.".into()),
+        Some(127) => Err("The password was not accepted, or no password prompt could open. Nothing changed. Try again, or update Verenu with your package manager.".into()),
+        _ if stderr.contains("unable to lock database") => Err("Another package is being installed right now. Nothing changed. Wait for it to finish, then try again.".into()),
+        _ if stderr.contains("signature") => Err("Pacman did not accept the package signature, so nothing was installed. Update Verenu with your usual package manager.".into()),
+        _ if stderr.contains("dependencies") || stderr.contains("could not satisfy") => Err("This update needs newer system packages. Nothing changed. Update your system first, then try again.".into()),
+        _ => Err("Pacman could not install the update. Your current version keeps running. Check free disk space and try again.".into()),
     }
 }
 
@@ -422,6 +349,8 @@ fn replace_appimage_with_directory_sync(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::update_download::MAX_DOWNLOAD;
+    use sha2::{Digest, Sha256};
     fn fixture(parent: &Path, name: &str, suffix: &[u8]) -> PathBuf {
         let mut bytes = vec![0; 20];
         bytes[..6].copy_from_slice(b"\x7fELF\x02\x01");
@@ -505,10 +434,10 @@ mod tests {
         assert!(package_result(Some(0), "").is_ok());
         for (code, stderr, expected) in [
             (126, "", "cancelled"),
-            (127, "", "polkit"),
-            (1, "unable to lock database", "busy"),
+            (127, "", "password"),
+            (1, "unable to lock database", "Another package"),
             (1, "invalid signature", "signature"),
-            (1, "could not satisfy dependencies", "full system update"),
+            (1, "could not satisfy dependencies", "Update your system first"),
             (1, "disk full", "disk space"),
         ] {
             assert!(package_result(Some(code), stderr)
@@ -627,7 +556,7 @@ mod tests {
             download_file(&url, &dir.0.join("corrupt"), &"0".repeat(64), |_, _, _| {})
                 .await
                 .unwrap_err()
-                .contains("SHA256")
+                .contains("damaged or incomplete")
         );
         worker.join().unwrap();
     }
