@@ -516,8 +516,9 @@ test('Set up turns into Cancel in the same place, and the banner bars keep round
   await expect(open).toBeFocused();
 });
 
-test('clearing the settings search keeps typing in it, and Escape leaves Settings past an unfolded section', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name === 'phone', 'the narrow rail has no search field');
+test('clearing the settings search keeps typing in it, and Escape leaves Settings past an unfolded section', async ({ page }) => {
+  // The narrow rail has no search field.
+  await page.setViewportSize({ width: 1320, height: 860 });
   const settingsPage = page.locator('.settings-page');
   await page.locator('[data-debug-id="nav.settings"]').click();
   const search = page.getByRole('searchbox', { name: 'Search settings' });
@@ -583,8 +584,9 @@ test('the bars keep their place between figures, and the calendar is named after
   }
 });
 
-test('Escape closes an open setup form first, wherever the focus is', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name === 'phone', 'Integrations is reached another way in the narrow layout');
+test('Escape closes an open setup form first, wherever the focus is', async ({ page }) => {
+  // The search field is only there in a wide window.
+  await page.setViewportSize({ width: 1320, height: 860 });
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.integrations"]').click();
   const settingsPage = page.locator('.settings-page');
@@ -604,8 +606,7 @@ test('Escape closes an open setup form first, wherever the focus is', async ({ p
   await expect(settingsPage).toHaveCount(0);
 });
 
-test('a new window width keeps the dictation being read in its place', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name === 'phone', 'the width is set by the test');
+test('a new window width keeps the dictation being read in its place', async ({ page }) => {
   const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000');
   const ids = [];
@@ -645,7 +646,8 @@ test('a new window width keeps the dictation being read in its place', async ({ 
     await page.mouse.wheel(0, 1600);
     await page.setViewportSize({ width: 1300, height: 880 });
     await page.waitForTimeout(600);
-    expect(await scrollTop()).toBeGreaterThan(2000);
+    // The same rows sit higher up when the window is wider, so this is less than was scrolled. Taken back, it would be under 700.
+    expect(await scrollTop()).toBeGreaterThan(1400);
 
     // End reaches the last row at once, although the rows down there were never measured before.
     await page.evaluate(() => { const list = document.querySelector('.content'); list.scrollTop = 850; list.tabIndex = -1; list.focus({ preventScroll: true }); });
@@ -658,8 +660,8 @@ test('a new window width keeps the dictation being read in its place', async ({ 
   }
 });
 
-test('a chart label only glides when motion is allowed, and Sync comes to rest', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name === 'phone', 'the narrow layout has the same charts');
+test('a chart label only glides when motion is allowed, and Sync comes to rest', async ({ page }) => {
+  await page.setViewportSize({ width: 1320, height: 860 });
   const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000');
   const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES('Synthetic label','Synthetic label',900000,9000000,'fixture') RETURNING id").get();
@@ -699,7 +701,7 @@ test('a chart label only glides when motion is allowed, and Sync comes to rest',
 
 test('Insights keeps the way back from a context group in sight, even with a single group', async ({ page, session }) => {
   const contexts = await session.invoke('get_contexts');
-  test.skip(contexts.length !== 1, 'another test left a group behind');
+  expect(contexts, 'only the group every install starts with').toHaveLength(1);
   const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000');
   const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used,app_name,context_id) VALUES('Synthetic group','Synthetic group',2,1000,'fixture','synthetic-app',?) RETURNING id").get(contexts[0].id);

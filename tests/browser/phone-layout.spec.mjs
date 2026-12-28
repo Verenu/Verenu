@@ -279,7 +279,7 @@ test('search reaches matches older than the first page', async ({ page }) => {
 
 test('Insights keeps the way back from a context group in sight, even with a single group', async ({ page, session }) => {
   const contexts = await session.invoke('get_contexts');
-  test.skip(contexts.length !== 1, 'another test left a group behind');
+  expect(contexts, 'only the group every install starts with').toHaveLength(1);
   const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000');
   const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used,app_name,context_id) VALUES('Synthetic group','Synthetic group',2,1000,'fixture','synthetic-app',?) RETURNING id").get(contexts[0].id);
