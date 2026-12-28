@@ -186,6 +186,18 @@ test('the page tells a chosen model from the backup that answers, and keeps the 
     for (const [key, value] of Object.entries({
       transcription_fallback_models: ['openai/gpt-transcribe'], cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: [],
     })) await session.invoke('save_setting', { key, value });
+    // Speech has a backup, cleanup does not.
+    await fakeKeys(page, ['groq', 'openai']);
+    await openModels(page);
+    await groq.locator('.hit').click();
+    await groq.getByRole('button', { name: 'Remove Groq', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('moves to your backup, and your text is not tidied up,');
+    await page.keyboard.press('Escape');
+    // A backup without a key cannot take over.
+    await fakeKeys(page, ['groq']);
+    await openModels(page);
+    await expect(backups).toContainText('None');
+
     await fakeKeys(page, ['openai']);
     await openModels(page);
     await expect(speech.locator('.label')).toContainText('Not in use');

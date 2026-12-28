@@ -147,7 +147,7 @@
       });
       const text = `${result.initially_loaded ? 'First run' : 'Load and first run'}: ${(result.initial_ms / 1000).toFixed(1)}s. Warm speech: ${(result.warm_ms / 1000).toFixed(1)}s.${result.cleanup_ms === null ? '' : ` Warm cleanup: ${(result.cleanup_ms / 1000).toFixed(1)}s.`} Uses bundled English sample audio; this measures speed, not accuracy.`;
       localTest = { id: preset.id, text };
-      performance = await invoke<ModelPerformance[]>('get_model_performance');
+      performance = (await invoke<ModelPerformance[] | null>('get_model_performance')) ?? [];
     } catch {
       localTest = { id: preset.id, text: 'The local test could not finish. Check that the models and cleanup engine are installed and no dictation is running.' };
     } finally { testingLocal = false; }
@@ -519,7 +519,7 @@
     apiKeyStatus = { ...apiKeyStatus, ...keyStatus, local: true };
     transcriptionLanguage = language ?? 'en';
     modelSelectionMode = selectionMode === 'fastest' || selectionMode === 'balanced' || selectionMode === 'quality' ? selectionMode : 'manual';
-    invoke<ModelPerformance[]>('get_model_performance').then(value => { performance = value; }).catch(() => {});
+    invoke<ModelPerformance[] | null>('get_model_performance').then(value => { performance = value ?? []; }).catch(() => {});
     applyCustomProviders(all.custom_providers ?? []);
     hydrateCatalogCache(all.provider_model_cache);
     if (typeof cleanupRaw === 'boolean') {
@@ -993,7 +993,7 @@
   }
 
   /** Services that can take over from the one this step uses. Another model of the same service goes down with it. */
-  const backupsFor = (type: TaskType, main: string) => [...new Set(taskFallbacks(type).filter(usable(type))
+  const backupsFor = (type: TaskType, main: string) => [...new Set(runnable(type, taskFallbacks(type))
     .map(id => splitModelId(id)?.provider)
     .filter((id): id is ProviderId => !!id && id !== splitModelId(main)?.provider))]
     .map(id => id === 'local' ? THIS_DEVICE : services.find(service => service.id === id)?.name ?? id);
@@ -1009,9 +1009,10 @@
   function withoutService(service: Service): string {
     const left = (chain: string[]) => chain.some(id => splitModelId(id)?.provider !== service.id);
     const until = 'until you connect it again or choose something else.';
-    return useOf(service.id).transcription === 'main'
-      ? `Dictation uses ${service.name} now, so it ${left(speechChain) ? 'moves to your backup' : 'stops working'} ${until}`
-      : `Cleanup uses ${service.name} now, so ${left(cleanupChain) ? 'it moves to your backup' : 'your text is not tidied up'} ${until}`;
+    const uses = useOf(service.id);
+    if (uses.transcription !== 'main') return `Cleanup uses ${service.name} now, so ${left(cleanupChain) ? 'it moves to your backup' : 'your text is not tidied up'} ${until}`;
+    if (!left(speechChain)) return `Dictation uses ${service.name} now, so it stops working ${until}`;
+    return `Dictation uses ${service.name} now, so it moves to your backup${uses.cleanup === 'main' && !left(cleanupChain) ? ', and your text is not tidied up,' : ''} ${until}`;
   }
   const canReorder = $derived(transcriptionFallbackModels.length > 1 || cleanupFallbackModels.length > 1);
   /** Connected and able to do speech, but not used for anything yet. */
