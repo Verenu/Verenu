@@ -137,6 +137,18 @@ test.describe('More providers and servers of your own', () => {
     await expect(row).toBeFocused();
   });
 
+  test('Cohere needs only a key', async ({ page, session }) => {
+    await answerKeys(page, { status: 'valid', message: '' });
+    const dialog = await openPicker(page);
+    await dialog.getByRole('button', { name: 'Cohere', exact: true }).click();
+    await expect(dialog.getByText('Speech only. Your recordings go to api.cohere.com.')).toBeVisible();
+    await dialog.getByLabel('API key', { exact: true }).fill('synthetic-key');
+    await dialog.getByRole('button', { name: 'Connect Cohere' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Cohere added.' })).toBeVisible();
+    const saved = (await session.invoke('get_all_settings')).custom_providers.find(item => item.name === 'Cohere');
+    expect(saved).toMatchObject({ protocol: 'openai', base_url: 'https://api.cohere.com/v2', requires_key: true, supports_transcription: true, supports_cleanup: false, transcription_models: ['cohere-transcribe-2.0'] });
+  });
+
   test('the first field does not take focus from one already in use', async ({ page }) => {
     const dialog = await openPicker(page);
     // Everything in one go, so the click lands before the frame in which the first field asks for focus.

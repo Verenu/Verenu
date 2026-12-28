@@ -68,6 +68,24 @@ impl Wire {
         }
         anyhow::bail!("Custom provider request failed status={status}");
     }
+    /// Which of the names Verenu sent a custom service's error mentions. The error
+    /// itself can repeat private content, so nothing else of it is kept.
+    pub async fn names_in_error(&self, mut response: reqwest::Response, sent: &[&str]) -> String {
+        const MAX_ERROR_BYTES: usize = 16 * 1024;
+        let mut body: Vec<u8> = Vec::new();
+        while let Ok(Some(chunk)) = response.chunk().await {
+            body.extend_from_slice(&chunk);
+            if body.len() >= MAX_ERROR_BYTES {
+                break;
+            }
+        }
+        body.truncate(MAX_ERROR_BYTES);
+        let text = String::from_utf8_lossy(&body).to_lowercase();
+        let words: std::collections::HashSet<&str> =
+            text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
+        let named: Vec<&str> = sent.iter().copied().filter(|name| words.contains(name)).collect();
+        if named.is_empty() { "none".into() } else { named.join(",") }
+    }
     pub fn client(&self) -> &'static reqwest::Client {
         if self.hardened {
             client::hardened()
