@@ -101,6 +101,9 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         private val TINT = VerenuFeel(26.0, 1.0)
 
         private const val DONE_MS = 650L
+
+        /** The entrance is over well before this. Still unseen by then, it got no frames. */
+        private const val ENTRANCE_TIMEOUT_MS = 400L
         private const val RETRY_AFTER_MS = 900L
     }
 
@@ -518,9 +521,23 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     fun animateIn() {
         springs.aim(SHOWN, 1f, if (reduced) ENTER else POP)
         wake()
+        removeCallbacks(finishEntering)
+        postDelayed(finishEntering, ENTRANCE_TIMEOUT_MS)
+    }
+
+    /**
+     * The pill is invisible until a frame moves it in. A Galaxy Z Fold7 sometimes
+     * delivers none to the overlay, so put it in place without them.
+     */
+    private val finishEntering = Runnable {
+        if (p[SHOWN] >= 0.5f) return@Runnable
+        springs.snapAll()
+        fitWindow(atRest = true)
+        invalidate()
     }
 
     fun animateOut(sink: Boolean = false, onEnd: () -> Unit) {
+        removeCallbacks(finishEntering)
         leaving = onEnd
         sinking = sink && !reduced
         springs.aim(SHOWN, 0f, if (sinking) SHRINK else LEAVE)
