@@ -10,6 +10,8 @@
   import { MOTION_MS, menuPop, motionMs, travel } from '../../motion';
   import { preloadPage } from '../../navigation.svelte';
   import { insightsSession } from '../../views/insights/session.svelte';
+  import { lazyComponent } from '../../lazyComponent.svelte';
+  import { activeNightlyArt } from '../../nightlyArt/availability';
   import Brand from './Brand.svelte';
   import SettingsRail from './SettingsRail.svelte';
   import { classifyIpcError } from '../../errors';
@@ -46,6 +48,10 @@
       ? [...HOME_NAV_ITEMS, ...LEGACY_NAV_ITEMS, ...STYLE_NAV_ITEMS]
       : [...HOME_NAV_ITEMS, ...STYLE_NAV_ITEMS]
   );
+
+  const nightlyArt = lazyComponent(() => import('../../nightlyArt/NightlyArt.svelte'));
+  const nightlyArtColor = $derived(activeNightlyArt());
+  $effect(() => { if (nightlyArtColor) void nightlyArt.load(); });
 
   const activeDownloads = $derived(getActiveDownloads());
   const doneDownloads = $derived.by(() => {
@@ -336,6 +342,7 @@
 </script>
 
 <aside class="sidebar" class:rail-settings={appStore.settingsOpen}>
+  {#if nightlyArtColor && nightlyArt.component}<nightlyArt.component color={nightlyArtColor} />{/if}
   <Brand />
 
   <div class="nav-section">

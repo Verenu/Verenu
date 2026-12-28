@@ -143,6 +143,9 @@ export const appStore = $state({
   appearanceMode: 'system' as AppearanceMode,
   accentColor: null as string | null,
   interfaceFont: 'default' as InterfaceFont,
+  /** Null until the saved choice is read, so the picture never shows and then leaves. */
+  nightlyArtEnabled: null as boolean | null,
+  nightlyArtChangeVersion: 0,
   interfaceFontChangeVersion: 0,
   subAppCaptureHotkey: null as string | null,
   omarchyTheme: null as OmarchyTheme | null,

@@ -3,6 +3,7 @@
   import { cubicOut } from 'svelte/easing';
   import { appStore } from '../../stores';
   import { motionMs } from '../../motion';
+  import { activeNightlyArt } from '../../nightlyArt/availability';
   import LogoMark from './LogoMark.svelte';
 </script>
 
@@ -10,7 +11,7 @@
   <div class="brand-mark" data-tauri-drag-region><LogoMark /></div>
   <div class="brand-name" data-tauri-drag-region>
     <span>Verenu</span>
-    {#if appStore.betaUpdatesEnabled}
+    {#if appStore.betaUpdatesEnabled && !activeNightlyArt()}
       <span class="beta-marker" aria-label="Beta updates enabled" in:fly|global={{ y: -4, duration: motionMs(180), easing: cubicOut }} out:fly|global={{ y: -5, duration: motionMs(220), easing: cubicOut }}>BETA</span>
     {/if}
   </div>

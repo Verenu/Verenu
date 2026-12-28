@@ -171,6 +171,7 @@ export type SettingsValueMap = {
   custom_theme: CustomTheme | null;
   custom_themes: SavedTheme[] | null;
   interface_font: InterfaceFont;
+  nightly_art_enabled: boolean;
   pill_edge: PillEdge;
   android_pill_position: AndroidPillPosition;
   android_pill_dock_position: AndroidPillScreenPosition;
