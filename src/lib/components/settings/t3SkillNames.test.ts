@@ -38,7 +38,7 @@ describe('T3 skill names', () => {
     const now = Date.UTC(2026, 0, 1, 12, 0, 0);
     expect(timeAgo(now / 1000 - 20, now)).toBe('just now');
     expect(timeAgo(now / 1000 - 5 * 60, now)).toBe('5 min ago');
-    expect(timeAgo(now / 1000 - 3 * 3600, now)).toBe('3 h ago');
-    expect(timeAgo(now / 1000 - 2 * 86400, now)).toBe('2 d ago');
+    expect(timeAgo(now / 1000 - 3 * 3600, now)).toBe('3 hours ago');
+    expect(timeAgo(now / 1000 - 2 * 86400, now)).toBe('2 days ago');
   });
 });

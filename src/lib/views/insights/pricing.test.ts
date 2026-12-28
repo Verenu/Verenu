@@ -110,6 +110,16 @@ describe('Insights pricing', () => {
     expect(summary.rows[0].cost).toBeCloseTo(price, 8);
   });
 
+  it.each([
+    ['gpt-transcribe', 0.27],
+    ['gpt-4o-transcribe', 0.36],
+    ['gpt-4o-mini-transcribe', 0.18],
+    ['whisper-1', 0.36],
+  ])('prices an hour of OpenAI %s', (model, price) => {
+    const summary = estimateCost([{ ...usage(model, 'transcription'), provider: 'openai', audio_ms: 3_600_000 }]);
+    expect(summary.rows[0].cost).toBeCloseTo(price, 8);
+  });
+
   it('matches provider-qualified usage IDs without duplicating the provider', () => {
     const summary = estimateCost([{
       model: 'groq/llama-3.3-70b-versatile',

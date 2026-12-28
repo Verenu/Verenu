@@ -326,13 +326,40 @@ pub fn sanitize_error_body_preview(body: &str) -> String {
     }
 }
 
+/// The start of a provider's error answer. It can repeat the transcript or prompt, so
+/// it never appears when an error is formatted. Only the opt-in dictation archive and
+/// the retry check read it.
+struct ProviderBody(String);
+
+impl std::fmt::Debug for ProviderBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::fmt::Display for ProviderBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the provider's answer is not shown")
+    }
+}
+
+fn provider_body(error: &anyhow::Error) -> Option<&str> {
+    error.downcast_ref::<ProviderBody>().map(|body| body.0.as_str())
+}
+
+pub(crate) fn error_with_provider_body(error: &anyhow::Error) -> String {
+    match provider_body(error) {
+        Some(body) => format!("{error} body={body}"),
+        None => error.to_string(),
+    }
+}
+
 enum ProviderHttpError {
     Quota(anyhow::Error),
     Auth {
         error: anyhow::Error,
         status: reqwest::StatusCode,
         request_id: String,
-        preview: String,
     },
     NonSuccess {
         source: reqwest::Error,
@@ -345,14 +372,13 @@ enum ProviderHttpError {
 
 impl ProviderHttpError {
     fn into_error(self, trace: Option<(&str, &str)>, fields: &str, context: &str) -> anyhow::Error {
-        let (kind, error, status, request_id, preview) = match self {
+        let (kind, error, status, request_id) = match self {
             Self::Quota(error) => return error,
             Self::Auth {
                 error,
                 status,
                 request_id,
-                preview,
-            } => ("unauthorized", error, status, request_id, preview),
+            } => ("unauthorized", error, status, request_id),
             Self::NonSuccess {
                 source,
                 status,
@@ -360,15 +386,15 @@ impl ProviderHttpError {
                 preview,
                 ..
             } => {
-                let error = anyhow::Error::new(source).context(format!(
-                    "{context} status={status} request_id={request_id} body_preview={preview}"
-                ));
-                ("non_success", error, status, request_id, preview)
+                let error = anyhow::Error::new(source)
+                    .context(ProviderBody(preview))
+                    .context(format!("{context} status={status} request_id={request_id}"));
+                ("non_success", error, status, request_id)
             }
         };
         if let Some((target, trace)) = trace {
             log::warn!(target: target,
-                "{trace} {kind} {fields} status={status} request_id={request_id} body_preview=\"{preview}\""
+                "{trace} {kind} {fields} status={status} request_id={request_id}"
             );
         }
         error
@@ -383,12 +409,6 @@ fn response_request_id(resp: &reqwest::Response) -> String {
         .to_string()
 }
 
-/// One session-log line per provider response: which provider and model answered, the
-/// HTTP status, and the provider's request id. No body, headers, or keys.
-fn provider_response_line(provider: &str, model: &str, status: u16, request_id: &str) -> String {
-    format!("provider response provider={provider} model={model} status={status} request_id={request_id}")
-}
-
 async fn ensure_provider_success(
     resp: reqwest::Response,
     quota_label: &str,
@@ -400,10 +420,11 @@ async fn ensure_provider_success(
         Some((provider, model)) => (provider, model),
         None => (quota_label, "-"),
     };
+    // No body, headers, or keys.
     log::info!(
         target: "verenu::api",
-        "{}",
-        provider_response_line(provider, model, status.as_u16(), &request_id)
+        "provider response provider={provider} model={model} status={} request_id={request_id}",
+        status.as_u16()
     );
 
     if status.as_u16() == 429 {
@@ -424,7 +445,6 @@ async fn ensure_provider_success(
                     error,
                     status,
                     request_id,
-                    preview,
                 });
             }
             return Err(ProviderHttpError::NonSuccess {
@@ -517,13 +537,13 @@ pub fn classify_unauthorized_body(body: &str) -> AuthErrorCategory {
 fn auth_401_user_message(provider: &str, category: AuthErrorCategory) -> String {
     match category {
         AuthErrorCategory::InvalidOrRevokedKey => {
-            format!("{provider} API key looks invalid or revoked. Replace it in Settings > API Keys.")
+            format!("{provider} API key looks invalid or revoked. Replace it in Settings > Models & providers.")
         }
         AuthErrorCategory::ScopeOrAccountRestriction => format!(
             "{provider} rejected this key for account or model access. Check the key's permissions and your provider account's access to the selected model."
         ),
         AuthErrorCategory::UnknownUnauthorized => {
-            format!("{provider} rejected authentication. Replace the key in Settings > API Keys and check your provider account's access.")
+            format!("{provider} rejected authentication. Replace the key in Settings > Models & providers and check your provider account's access.")
         }
     }
 }
@@ -606,7 +626,7 @@ pub fn is_retryable_provider_error(e: &anyhow::Error) -> bool {
         }
     }
 
-    let msg = e.to_string().to_lowercase();
+    let msg = error_with_provider_body(e).to_lowercase();
     if let Some(status) = extract_http_status_code(&msg) {
         if status == 408 || status == 429 || (500..=599).contains(&status) {
             return true;
@@ -639,7 +659,7 @@ pub fn user_facing_error(e: &anyhow::Error) -> String {
                 return "Verenu could not connect to the provider. Check your internet connection and any VPN or firewall, then try again.".to_string();
             }
             if error.is_decode() {
-                return "The provider returned a response Verenu could not read. Try again or choose another model in Settings > Models.".to_string();
+                return "The provider returned a response Verenu could not read. Try again or choose another model in Settings > Models & providers.".to_string();
             }
         }
     }
@@ -648,13 +668,13 @@ pub fn user_facing_error(e: &anyhow::Error) -> String {
 
 fn provider_status_message(status: u16) -> String {
     match status {
-        401 | 403 => "The provider rejected access. Check your API key and account access in Settings > API Keys.".to_string(),
-        404 => "The requested model or download was not found. Refresh the model list in Settings > Models and choose an available model.".to_string(),
+        401 | 403 => "The provider rejected access. Check your API key and account access in Settings > Models & providers.".to_string(),
+        404 => "The requested model or download was not found. Refresh the model list in Settings > Models & providers and choose an available model.".to_string(),
         408 | 504 => "The provider took too long to respond. Check your connection, then try again or choose another provider.".to_string(),
         413 => "The provider could not accept a recording this large. Try a shorter dictation or choose another transcription provider.".to_string(),
         429 => "The provider's request limit was reached. Wait for it to reset, check your provider plan, or choose another provider.".to_string(),
         500..=599 => "The provider is temporarily unavailable. Wait a moment, then try again or choose another provider.".to_string(),
-        _ => format!("The provider rejected the request (HTTP {status}). Check the selected model and language in Settings > Models, then try again."),
+        _ => format!("The provider rejected the request (HTTP {status}). Check the selected model and language in Settings > Models & providers, then try again."),
     }
 }
 
@@ -680,7 +700,7 @@ pub fn user_facing_message(msg: &str) -> String {
         return provider_status_message(status);
     }
     if msg.contains("body_preview=") || msg.contains("request_id=") {
-        return "The provider did not return a usable result. Try again or choose another model in Settings > Models.".to_string();
+        return "The provider did not return a usable result. Try again or choose another model in Settings > Models & providers.".to_string();
     }
     truncate_display(msg)
 }
@@ -732,14 +752,6 @@ pub(crate) fn extract_http_status_code(msg: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn provider_response_line_names_provider_model_status_and_request_id() {
-        assert_eq!(
-            super::provider_response_line("Groq", "whisper-large-v3-turbo", 200, "req_1"),
-            "provider response provider=Groq model=whisper-large-v3-turbo status=200 request_id=req_1"
-        );
-    }
-
     #[tokio::test]
     async fn provider_error_contexts_preserve_status_auth_and_quota_contracts() {
         use std::io::{Read, Write};
@@ -833,7 +845,9 @@ mod tests {
                     openrouter_provider_restriction,
                 }
                 .into_error(None, "", context);
-                assert_eq!(error.to_string(), format!("{context} status=500 Internal Server Error request_id=fixture body_preview=Invalid API Key"));
+                assert_eq!(error.to_string(), format!("{context} status=500 Internal Server Error request_id=fixture"));
+                assert!(!format!("{error:#} {error:?}").contains("Invalid API Key"));
+                assert!(super::error_with_provider_body(&error).contains("Invalid API Key"));
                 assert!(error.source().is_some());
             }
         }
@@ -846,7 +860,7 @@ mod tests {
     #[test]
     fn user_errors_explain_http_failures_without_response_data() {
         for (status, guidance) in [
-            (401, "API Keys"),
+            (401, "Models & providers"),
             (403, "account access"),
             (404, "not found"),
             (408, "too long"),

@@ -1326,6 +1326,7 @@ fn publish_shortcut_failure(id: &str, requested: &str, failure: portal::Failure)
         codes: vec![],
         note: Some(failure.note()),
         conflict: None,
+        can_restart_portal: false,
     });
 }
 
@@ -1374,10 +1375,14 @@ fn failure_statuses(
                 .map(|status| status.requested.clone()).unwrap_or_else(|| default.into()),
             active: None,
             codes: vec![],
-            note: Some(if id == "dictation" { failure.note() } else {
-                "Unavailable until global shortcuts reconnect. See Dictation hotkey in Settings > General for details.".into()
-            }),
+            // One cause, said once. The other rows on that page only show as unavailable.
+            note: match id {
+                "dictation" => Some(failure.note()),
+                "capture" => Some("Shortcuts are off. See Settings > General.".into()),
+                _ => None,
+            },
             conflict: None,
+            can_restart_portal: id == "dictation" && failure.stale_portal,
         })
         .collect()
 }
@@ -1555,6 +1560,7 @@ mod tests {
             codes: vec!["F7".into()],
             note: None,
             conflict: None,
+            can_restart_portal: false,
         }];
         let failure =
             super::portal::Failure::new("Creating shortcut session", "An app id is required");
@@ -1562,7 +1568,13 @@ mod tests {
         assert_eq!(statuses.len(), 5);
         assert!(statuses.iter().all(|status| status.active.is_none()
             && status.codes.is_empty()
-            && status.note.is_some()));
+            && !status.can_restart_portal));
+        let explained: Vec<_> = statuses
+            .iter()
+            .filter(|status| status.note.is_some())
+            .map(|status| status.id.as_str())
+            .collect();
+        assert_eq!(explained, ["dictation", "capture"]);
         let dictate = statuses
             .iter()
             .find(|status| status.id == "dictation")

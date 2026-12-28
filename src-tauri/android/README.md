@@ -11,12 +11,16 @@ documented in `docs/ANDROID.md` — this directory is ONLY what the OS requires:
 | `kotlin/com/verenu/app/VerenuPillPlacement.kt` | Pill position names, snap-on-drop rules (mirrors `ANDROID_PILL_POSITIONS`; unit-tested) |
 | `kotlin/com/verenu/app/VerenuDictationService.kt` | Microphone-type foreground-service holder (Rust/cpal captures) |
 | `kotlin/com/verenu/app/VerenuBridge.kt` | Authed loopback client for `src-tauri/src/android/bridge.rs` |
+| `kotlin/com/verenu/app/VerenuDictateActivity.kt` | Exported sheet that dictates for another app: approval, recording, result |
+| `kotlin/com/verenu/app/VerenuCaller.kt` | Which app asked, from Android, and the digest its grant is stored under |
+| `kotlin/com/verenu/app/VerenuDictateContract.kt` | Actions, extras and result codes that other apps rely on |
 | `kotlin/com/verenu/app/VerenuKeystore.kt` | `EncryptedSharedPreferences` (Android Keystore) credential store |
 | `kotlin/com/verenu/app/VerenuUpdatePolicy.kt` | Package, signer, and version-code checks for update APKs |
 | `kotlin/com/verenu/app/VerenuUpdaterPlugin.kt` | Tauri commands for install permission and Android installer handoff |
 | `res/xml/accessibility_service_config.xml` | Accessibility-service declaration |
-| `res/values/verenu_strings.xml` | Service/notification strings |
-| `AndroidManifest.snippet.xml` | Permissions + services merged into the generated manifest |
+| `res/values/verenu_strings.xml` | Service, notification and dictation sheet strings |
+| `res/layout/verenu_dictate.xml`, `res/values*/verenu_dictate.xml` | The dictation sheet and its light and dark colors |
+| `AndroidManifest.snippet.xml` | Permissions, services and the dictation activity merged into the generated manifest |
 
 ## Deliberate constraints
 

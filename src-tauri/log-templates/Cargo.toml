@@ -1,0 +1,6 @@
+[package]
+name = "verenu-log-templates"
+description = "The format strings of Verenu's log calls, collected at build time"
+version = "0.0.0"
+edition = "2021"
+publish = false

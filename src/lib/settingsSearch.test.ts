@@ -6,6 +6,7 @@ const platform = vi.hoisted(() => ({ android: false }));
 vi.mock('./platform', async (importOriginal) => ({
   ...await importOriginal<typeof import('./platform')>(),
   get isAndroid() { return platform.android; },
+  isLinux: true,
 }));
 beforeEach(() => { platform.android = false; });
 
@@ -13,7 +14,8 @@ const visibleSections = ['general', 'text', 'keys', 'models', 'privacy', 'advanc
 
 describe('settings search', () => {
   it('keeps the offline pill setting out of desktop search', () => {
-    expect(searchSettings('hide pill', visibleSections)).toEqual([]);
+    const targets = searchSettings('hide pill', visibleSections).map((result) => result.target);
+    expect(targets).not.toContain('general-hide-pill-offline');
   });
 
   it('finds the offline pill setting on Android', () => {
@@ -22,6 +24,15 @@ describe('settings search', () => {
       target: 'general-hide-pill-offline',
     });
   });
+  it('finds app access everywhere and browser apps only on desktop', () => {
+    const targets = (query: string) => searchSettings(query, ['integrations']).map((entry) => entry.target);
+    expect(targets('remove access')).toContain('app-access');
+    expect(targets('browser apps')[0]).toBe('browser-apps');
+    platform.android = true;
+    expect(targets('remove access')).toContain('app-access');
+    expect(targets('browser apps')).not.toContain('browser-apps');
+  });
+
   it('finds setting content instead of only section names', () => {
     expect(searchSettings('hotkey', visibleSections)[0]).toMatchObject({
       section: 'general',
@@ -39,8 +50,8 @@ describe('settings search', () => {
   });
 
   it('finds a specific model and routes it to the relevant model task', () => {
-    expect(searchSettings('gpt 4o mini transcribe', visibleSections)[0]).toMatchObject({
-      label: 'GPT-4o mini Transcribe',
+    expect(searchSettings('gpt transcribe', visibleSections)[0]).toMatchObject({
+      label: 'GPT Transcribe',
       section: 'models',
       target: 'models-transcription',
     });
@@ -68,16 +79,46 @@ describe('settings search', () => {
     expect(searchSettings('notification test', visibleSections)).toEqual([]);
   });
 
-  it('routes microphone mute-button dictation to audio settings', () => {
+  it('routes microphone mute-button dictation to Microphone and sound', () => {
     expect(searchSettings('mute button dictation', visibleSections)[0]).toMatchObject({
       section: 'advanced',
       target: 'audio-mic-mute-button',
     });
   });
 
+  it('finds renamed settings by the name they used to have', () => {
+    for (const [query, target] of [
+      ['Automatic caps lock detection', 'text-caps-lock'],
+      ['Mute PC audio', 'audio-system-mute'],
+      ['Volume of audio while dictating', 'audio-system-mute'],
+      ['Pause media while dictating', 'audio-system-mute'],
+      ['Start on boot', 'general-startup'],
+      ['Microphone device', 'general-microphone'],
+      ['Allow Verenu service checks', 'privacy-service-checks'],
+      ['Share pseudonymous product analytics', 'privacy-analytics'],
+      ['App Mappings', 'general-legacy'],
+      ['Snippets', 'general-legacy'],
+    ] as const) {
+      const [first] = searchSettings(query, visibleSections);
+      expect(first?.target, query).toBe(target);
+    }
+  });
+
+  it('answers a plain sentence with the closest settings', () => {
+    const targets = (query: string) => searchSettings(query, visibleSections).slice(0, 3).map((entry) => entry.target);
+    expect(targets('stop it muting my music')).toContain('audio-system-mute');
+    expect(targets('turn off cleanup')[0]).toBe('text-cleanup');
+    expect(targets('why does it not work')[0]).toBe('models-status');
+    expect(targets('delete history')[0]).toBe('privacy-history');
+    expect(targets('gemini')[0]).toBe('api-key-google');
+    expect(targets('stop it muting my music')).toContain('audio-system-mute');
+    expect(targets('how do i change my shortcut')).toContain('general-hotkey');
+    expect(searchSettings('zzzz qqqq', visibleSections)).toEqual([]);
+  });
+
   it('finds synchronous muting by its name and routes it to sync', () => {
     expect(searchSettings('synchronous muting', ['sync'])[0]).toMatchObject({
-      label: 'Synchronous muting',
+      label: 'Mute my other devices while I dictate',
       section: 'sync',
       target: 'sync-muting',
     });
@@ -93,19 +134,25 @@ describe('settings search', () => {
 
   it('finds the Android pill settings only on Android', () => {
     expect(searchSettings('pill', visibleSections, 24, true).map((entry) => entry.id)).toEqual(
-      expect.arrayContaining(['general-pill-position', 'general-cover-keyboard-mic']),
+      expect.arrayContaining(['general-pill-position', 'general-pill-dock-position']),
     );
-    expect(searchSettings('pill', visibleSections, 24, false)).toEqual([]);
+    expect(searchSettings('pill', visibleSections, 24, false).map((entry) => entry.id)).toEqual(['appearance-pill-edge']);
+    expect(searchSettings('pill', visibleSections, 24, true).map((entry) => entry.id)).not.toContain('appearance-pill-edge');
+    expect(searchSettings('gboard mic button', visibleSections, 24, true)[0].target).toBe('general-pill-position');
+    expect(searchSettings('Pill position without a keyboard', visibleSections, 24, true)[0].target).toBe('general-pill-dock-position');
+    for (const query of ['Open at startup', 'Open models folder', 'Add another service', 'Copy last dictation', 'Capitals while Caps Lock is on']) {
+      expect(searchSettings(query, visibleSections, 24, true).map((entry) => entry.target)).not.toContain(searchSettings(query, visibleSections, 24, false)[0].target);
+    }
   });
 });
 
 const sources = Object.values(
-  import.meta.glob('./components/**/*.svelte', { query: '?raw', import: 'default', eager: true }),
+  import.meta.glob(['./components/**/*.svelte', './legal/*.svelte'], { query: '?raw', import: 'default', eager: true }),
 ).join('\n');
 
 describe('settings search targets', () => {
-  // The Models page builds its targets from the task id and belongs to a separate redesign.
-  const entries = SETTINGS_SEARCH_ENTRIES.filter((entry) => entry.section !== 'models');
+  // These two rows build their target from the task name.
+  const entries = SETTINGS_SEARCH_ENTRIES.filter((entry) => !['models-transcription', 'models-cleanup'].includes(entry.target));
 
   it('points every entry at a known section', () => {
     for (const entry of SETTINGS_SEARCH_ENTRIES) {
@@ -117,7 +164,7 @@ describe('settings search targets', () => {
     const missing = entries.filter((entry) => {
       if (entry.target.startsWith('api-key-')) return !sources.includes('api-key-${');
       // A row component can receive the target as a prop instead of rendering the attribute itself.
-      return !sources.includes(`data-setting-target="${entry.target}"`) && !sources.includes(`target="${entry.target}"`);
+      return !sources.includes(`data-setting-target="${entry.target}"`) && !sources.includes(`target="${entry.target}"`) && !sources.includes(`target: '${entry.target}'`);
     });
     expect(missing.map((entry) => `${entry.id} -> ${entry.target}`)).toEqual([]);
   });

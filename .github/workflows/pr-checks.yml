@@ -63,6 +63,8 @@ jobs:
           echo "$RUNNER_TEMP/triage-sqlite" >> "$GITHUB_PATH"
       - name: Test triage CLI
         run: npm test --prefix packages/verenu-cli
+      - name: Test dictation client
+        run: npm test --prefix packages/verenu-client
 
   frontend:
     needs: changes

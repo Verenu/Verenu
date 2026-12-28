@@ -18,6 +18,8 @@
     - POST_NOTIFICATIONS: recording indicator (API 33+ runtime prompt).
     - BIND_ACCESSIBILITY_SERVICE: our own service (signature-level, granted
       by the OS to the service itself, not the user).
+    - HIDE_OVERLAY_WINDOWS: keep other apps from drawing over the sheet that
+      approves an app (API 31+). Normal install-time permission.
     - USE_BIOMETRIC is intentionally absent: Keystore keys are
       non-biometric (device-credential class) so dictation works unlocked.
   -->
@@ -34,6 +36,7 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+  <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
   <uses-feature android:name="android.hardware.microphone" android:required="false" />
   <!-- Package visibility (API 30+): lets Contexts list the apps that appear in
        the launcher without the broad QUERY_ALL_PACKAGES permission. -->
@@ -70,6 +73,22 @@
       android:name=".VerenuDictationService"
       android:exported="false"
       android:foregroundServiceType="microphone" />
+    <!-- Exported on purpose: other apps start it for a result. -->
+    <activity
+      android:name=".VerenuDictateActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|density|fontScale|locale|layoutDirection|uiMode"
+      android:theme="@style/Theme.Verenu.Dictate">
+      <intent-filter>
+        <action android:name="com.verenu.app.action.DICTATE" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
     <!-- verenu:services:end -->
   </application>
 </manifest>

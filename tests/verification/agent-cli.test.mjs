@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -8,6 +9,9 @@ import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { connect, detectedHarnesses, installSkill, invoke } from '../../Agent-Skills/verenu-control/scripts/verenu-agent.mjs';
 import { muteForRoute } from '../../Agent-Skills/verenu-control/scripts/audio-policy.mjs';
+
+const secret = 'ab'.repeat(32);
+const statusReply = (url, instance) => JSON.stringify({ version: 1, instance, proof: createHmac('sha256', secret).update(new URL(url, 'http://localhost').searchParams.get('nonce')).digest('hex') });
 
 test('skill installation requires consent and an explicit selection of detected harnesses', async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'verenu-agent-install-'));
@@ -54,8 +58,8 @@ test('connection creates a private session grant and uses it for later requests'
     let input = '';
     for await (const chunk of req) input += chunk;
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/v1/status') {
-      res.end(JSON.stringify({ version: 1, instance: '80e46383-dfaf-4be9-8761-0b60477c9300' }));
+    if (req.url.startsWith('/v1/status?')) {
+      res.end(statusReply(req.url, '80e46383-dfaf-4be9-8761-0b60477c9300'));
     } else if (req.url === '/v1/authorize') {
       token = JSON.parse(input).token;
       res.end(JSON.stringify({ code: 'A1B2C3', expires_in_seconds: 120 }));
@@ -67,7 +71,7 @@ test('connection creates a private session grant and uses it for later requests'
   const grantFile = path.join(home, 'grant.json');
   const env = { VERENU_APP_DATA_DIR_OVERRIDE: home, VERENU_AGENT_GRANT_FILE: grantFile };
   try {
-    await fs.writeFile(path.join(home, 'agent-session.json'), JSON.stringify({ version: 1, port: server.address().port, instance: '80e46383-dfaf-4be9-8761-0b60477c9300' }), { mode: 0o600 });
+    await fs.writeFile(path.join(home, 'agent-session.json'), JSON.stringify({ version: 1, port: server.address().port, instance: '80e46383-dfaf-4be9-8761-0b60477c9300', secret }), { mode: 0o600 });
     assert.deepEqual(await connect(env), { code: 'A1B2C3', expires_in_seconds: 120 });
     assert.match(token, /^[a-f0-9]{64}$/);
     if (process.platform !== 'win32') assert.equal((await fs.stat(grantFile)).mode & 0o077, 0);
@@ -91,7 +95,7 @@ test('a saved skill reuses one long-term grant until it is revoked', { skip: pro
   const server = http.createServer(async (req, res) => {
     let input = '';
     for await (const chunk of req) input += chunk;
-    if (req.url === '/v1/status') res.end(JSON.stringify({ version: 1, instance }));
+    if (req.url.startsWith('/v1/status?')) res.end(statusReply(req.url, instance));
     else if (req.url === '/v1/authorize') { requests += 1; assert.equal(JSON.parse(input).persistent, true); res.end(JSON.stringify({ code: 'A1B2C3', expires_in_seconds: 120 })); }
     else if (req.url === '/v1/authorization-status') res.end(JSON.stringify({ status }));
     else if (req.url === '/v1/revoke') res.end(JSON.stringify({ revoked: true }));
@@ -103,7 +107,7 @@ test('a saved skill reuses one long-term grant until it is revoked', { skip: pro
     const [destination] = await installSkill(['claude'], { home, permanent: true });
     const script = path.join(destination, 'scripts/verenu-agent.mjs');
     const saved = await import(pathToFileURL(script).href);
-    await fs.writeFile(path.join(home, 'agent-session.json'), JSON.stringify({ version: 1, port: server.address().port, instance }), { mode: 0o600 });
+    await fs.writeFile(path.join(home, 'agent-session.json'), JSON.stringify({ version: 1, port: server.address().port, instance, secret }), { mode: 0o600 });
     const env = { HOME: home, VERENU_APP_DATA_DIR_OVERRIDE: home };
     const grantFile = path.join(home, '.verenu-agent-state/agent-grants/claude.json');
 

@@ -262,6 +262,7 @@ pub(crate) fn start(app: AppHandle) -> anyhow::Result<()> {
     for event in [
         "verenu:transcribed",
         "verenu:error",
+        "verenu:tap-hint",
         "verenu:pipeline-failed",
         "verenu:pill-stage",
         "verenu:pill-state",
@@ -336,6 +337,7 @@ impl Bridge {
             (name.starts_with("verenu:")
                 || name.starts_with("local-stt-")
                 || name.starts_with("local-llm-")
+                || name == "audio-level"
                 || name == "open-flow:open-settings-section")
                 && name.len() < 100,
             "Unsupported event name"
@@ -477,6 +479,7 @@ fn allowed(command: &str) -> bool {
             | "lint_cleanup_prompt"
             | "test_cleanup_prompt"
             | "get_microphones"
+            | "get_echo_cancellation_problem"
             | "get_memory_mb"
             | "get_hardware_capabilities"
             | "local_models_supported_on_this_platform"
@@ -495,6 +498,10 @@ fn allowed(command: &str) -> bool {
             | "cancel_local_llm_runtime_download"
             | "get_contexts"
             | "set_context_t3_skill_mentions"
+            | "access_list"
+            | "access_revoke"
+            | "browser_apps_status"
+            | "browser_apps_set"
             | "get_t3_skills"
             | "pull_t3_skills"
             | "select_t3_catalog"
@@ -569,6 +576,7 @@ fn allowed(command: &str) -> bool {
             | "start_setup_try_recording"
             | "stop_and_transcribe_input"
             | "stop_setup_try_recording"
+            | "discard_setup_try_recording"
             | "stop_recording"
     )
 }
@@ -639,7 +647,10 @@ async fn invoke(State(bridge): State<Bridge>, Json(mut command): Json<Command>) 
     );
     let stops_mic = matches!(
         command.command.as_str(),
-        "stop_setup_try_recording" | "stop_and_transcribe_input" | "stop_recording"
+        "stop_setup_try_recording"
+            | "discard_setup_try_recording"
+            | "stop_and_transcribe_input"
+            | "stop_recording"
     );
     if starts_mic || stops_mic {
         if !bridge.host_mic {

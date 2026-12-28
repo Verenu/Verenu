@@ -18,7 +18,7 @@ const DEFAULT_MAX_MEASUREMENTS: usize = 16;
 const DEFAULT_MAX_FLAGS: usize = 16;
 
 const MAX_LABEL_CHARS: usize = 96;
-const MAX_MESSAGE_CHARS: usize = 512;
+pub(super) const MAX_MESSAGE_CHARS: usize = 512;
 const MAX_CAUSE_CHARS: usize = 512;
 const MAX_FINGERPRINT_INPUT_CHARS: usize = 384;
 const ROLLING_CALL_WINDOW_MS: u64 = 60_000;
@@ -127,8 +127,14 @@ pub struct StructuredFields {
     pub flags: BTreeMap<String, bool>,
 }
 
+/// Source file and line of the log call. Agents see a message only through the format
+/// string found there, see `public_log`.
+pub type Origin = Option<(&'static str, u32)>;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StructuredLogEntry {
+    #[serde(skip)]
+    pub origin: Origin,
     pub timestamp_ms: u64,
     pub level: LogLevel,
     pub subsystem: String,
@@ -150,6 +156,8 @@ pub struct StructuredLogEntry {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FailureEventInput {
+    #[serde(skip)]
+    pub origin: Origin,
     pub subsystem: String,
     pub operation: Option<String>,
     pub stage: Option<String>,
@@ -168,6 +176,8 @@ pub struct FailureEventInput {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FailureEvent {
+    #[serde(skip)]
+    pub origin: Origin,
     pub id: String,
     pub timestamp_ms: u64,
     pub subsystem: String,
@@ -189,6 +199,8 @@ pub struct FailureEvent {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FailureGroup {
+    #[serde(skip)]
+    pub origin: Origin,
     pub fingerprint: String,
     pub count: u64,
     pub first_seen_ms: u64,
@@ -549,11 +561,16 @@ pub fn should_sample_resources() -> bool {
     with_store(|state| state.profiler_enabled || state.profiling_recording)
 }
 
-pub fn record_log(level: &str, subsystem: &str, message: &str) -> Option<StructuredLogEntry> {
+pub fn record_log(level: &str, subsystem: &str, message: &str, origin: Origin) -> Option<StructuredLogEntry> {
+    #[cfg(test)]
+    if !LOGS_REACH_STORE.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
     Some(record_log_with_fields(
         parse_log_level(level),
         subsystem,
         message,
+        origin,
         StructuredFields::default(),
     ))
 }
@@ -562,9 +579,11 @@ pub fn record_log_with_fields(
     level: LogLevel,
     subsystem: &str,
     message: &str,
+    origin: Origin,
     fields: StructuredFields,
 ) -> StructuredLogEntry {
     let entry = StructuredLogEntry {
+        origin,
         timestamp_ms: now_ms(),
         level,
         subsystem: safe_label(subsystem),
@@ -643,6 +662,7 @@ pub fn record_failure(input: FailureEventInput) -> FailureEvent {
         &cause,
     );
     let event = FailureEvent {
+        origin: input.origin,
         id: next_id("failure"),
         timestamp_ms,
         subsystem: subsystem.clone(),
@@ -698,6 +718,7 @@ pub fn record_failure(input: FailureEventInput) -> FailureEvent {
                 state.failure_groups.remove(oldest);
             }
             state.failure_groups.push(FailureGroup {
+                origin: event.origin,
                 fingerprint,
                 count: 1,
                 first_seen_ms: timestamp_ms,
@@ -1106,6 +1127,7 @@ pub struct LogQuery {
     pub limit: Option<usize>,
 }
 
+/// Log entries for agents. Free text stays in the app, see `public_log`.
 pub fn query_logs(query: LogQuery) -> Result<serde_json::Value, String> {
     if query.limit.is_some_and(|limit| !(1..=1000).contains(&limit)) {
         return Err("limit must be between 1 and 1000".into());
@@ -1123,7 +1145,7 @@ pub fn query_logs(query: LogQuery) -> Result<serde_json::Value, String> {
         let limit = query.limit.unwrap_or(200);
         let omitted = matching.len().saturating_sub(limit);
         serde_json::json!({
-            "logs": &matching[omitted..],
+            "logs": matching[omitted..].iter().map(|entry| super::public_log::log_entry(entry)).collect::<Vec<_>>(),
             "matching_retained": matching.len(),
             "omitted_by_limit": omitted,
             "retained": state.logs.len(),
@@ -1673,12 +1695,37 @@ fn elapsed_ms(duration: Duration) -> u64 {
     duration.as_millis().min(u128::from(u64::MAX)) as u64
 }
 
+/// Tests that read or reset the process-wide store hold this.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// The logger is shared by all tests, so its lines stay out of the store
+/// unless the test holding `TEST_LOCK` wants them.
+#[cfg(test)]
+static LOGS_REACH_STORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) struct LogsReachStore;
+
+#[cfg(test)]
+impl Drop for LogsReachStore {
+    fn drop(&mut self) {
+        LOGS_REACH_STORE.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Empties the store and records log lines until the result is dropped. Needs `TEST_LOCK`.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn reset_for_test() -> LogsReachStore {
+    with_store(|state| *state = DiagnosticsStore::new(DiagnosticsConfig::default()));
+    LOGS_REACH_STORE.store(true, std::sync::atomic::Ordering::SeqCst);
+    LogsReachStore
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex as StdMutex;
-
-    static TEST_LOCK: StdMutex<()> = StdMutex::new(());
 
     fn small_config() -> DiagnosticsConfig {
         DiagnosticsConfig {
@@ -1714,6 +1761,7 @@ mod tests {
                 LogLevel::Info,
                 "pipeline",
                 &format!("event {index}"),
+                None,
                 fields,
             );
         }
@@ -1734,7 +1782,7 @@ mod tests {
             (200, LogLevel::Warn, "pipeline"),
             (300, LogLevel::Warn, "audio"),
         ] {
-            record_log_with_fields(level, subsystem, "safe event", StructuredFields::default());
+            record_log_with_fields(level, subsystem, "safe event", None, StructuredFields::default());
             with_store(|state| state.logs.back_mut().unwrap().timestamp_ms = timestamp);
         }
         let result = query_logs(LogQuery {
@@ -1765,6 +1813,7 @@ mod tests {
             LogLevel::Error,
             "provider",
             r#"request_id=abc raw_full="private words" api_key=secret {"api_key":"secret2"} alice@example.com"#,
+            None,
             StructuredFields::default(),
         );
         assert!(!entry.message.contains("private words"));

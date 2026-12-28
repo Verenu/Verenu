@@ -2,6 +2,8 @@ use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 
+use super::CachedStatements as _;
+
 pub(crate) struct CompactedCall<'a> {
     pub uuid: &'a str,
     pub transcription_uuid: Option<&'a str>,
@@ -23,7 +25,7 @@ type PendingReceipt = (String, i64, i64, Option<i64>, i64, bool, bool);
 type PendingCall = (String, String, String, String, String, i64, i64, i64);
 
 pub(crate) fn has_conflicting_call_context(conn: &Connection, parent: &str, context_uuid: Option<&str>) -> Result<bool> {
-    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid IS NOT ?2)", params![parent,context_uuid], |r| r.get(0))?)
+    Ok(conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid IS NOT ?2)", params![parent,context_uuid], |r| r.get(0))?)
 }
 
 pub(crate) fn resolve_pending_contexts(conn: &Connection, source_uuid: &str, context_id: i64, context_uuid: &str) -> Result<()> {
@@ -135,43 +137,43 @@ struct RetainedCallBucket {
 }
 
 pub(crate) fn has_legacy_provider(conn: &Connection, call: &CompactedCall<'_>) -> Result<bool> {
-    Ok(conn.query_row("SELECT COALESCE((SELECT calls FROM provider_daily_stats WHERE day=?1 AND context_id=?2 AND model=?3 AND provider=?4 AND task=?5),0) > (SELECT COUNT(*) FROM call_receipts r WHERE counted=1 AND day=?1 AND model=?3 AND provider=?4 AND task=?5 AND (CASE WHEN EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=r.transcription_uuid AND p.context_uuid IS r.context_uuid) THEN NULL ELSE r.context_uuid END) IS ?6)", params![call.day, call.context_id.unwrap_or(0), call.model, call.provider, call.task, call.context_uuid], |r| r.get(0))?)
+    Ok(conn.query_row_cached("SELECT COALESCE((SELECT calls FROM provider_daily_stats WHERE day=?1 AND context_id=?2 AND model=?3 AND provider=?4 AND task=?5),0) > (SELECT COUNT(*) FROM call_receipts r WHERE counted=1 AND day=?1 AND model=?3 AND provider=?4 AND task=?5 AND (CASE WHEN EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=r.transcription_uuid AND p.context_uuid IS r.context_uuid) THEN NULL ELSE r.context_uuid END) IS ?6)", params![call.day, call.context_id.unwrap_or(0), call.model, call.provider, call.task, call.context_uuid], |r| r.get(0))?)
 }
 
 pub(crate) fn has_legacy_hour(conn: &Connection, day: &str, hour: i64, context_id: Option<i64>, context_uuid: Option<&str>) -> Result<bool> {
-    Ok(conn.query_row("SELECT COALESCE((SELECT total_words FROM transcription_hourly_stats WHERE day=?1 AND hour=?2 AND context_id=?3),0) > COALESCE((SELECT SUM(words) FROM transcription_receipts r WHERE r.day=?1 AND r.hour=?2 AND (CASE WHEN EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=r.uuid) THEN NULL ELSE r.context_uuid END) IS ?4 AND r.counted=1 AND NOT EXISTS(SELECT 1 FROM backup_held_hourly_receipts h WHERE h.uuid=r.uuid)),0)", params![day, hour, context_id.unwrap_or(0), context_uuid], |r| r.get(0))?)
+    Ok(conn.query_row_cached("SELECT COALESCE((SELECT total_words FROM transcription_hourly_stats WHERE day=?1 AND hour=?2 AND context_id=?3),0) > COALESCE((SELECT SUM(words) FROM transcription_receipts r WHERE r.day=?1 AND r.hour=?2 AND (CASE WHEN EXISTS(SELECT 1 FROM pending_transcription_contexts p WHERE p.transcription_uuid=r.uuid) THEN NULL ELSE r.context_uuid END) IS ?4 AND r.counted=1 AND NOT EXISTS(SELECT 1 FROM backup_held_hourly_receipts h WHERE h.uuid=r.uuid)),0)", params![day, hour, context_id.unwrap_or(0), context_uuid], |r| r.get(0))?)
 }
 
 pub(crate) fn hold_ambiguous_retained_hour(conn: &Connection, uuid: &str, held: bool) -> Result<bool> {
-    let row: Option<(String, i64, Option<i64>, Option<String>)> = conn.query_row("SELECT COALESCE(t.activity_day,date(t.created_at,'localtime')), COALESCE(t.activity_hour,CAST(strftime('%H',t.created_at,'localtime') AS INTEGER)), t.context_id, c.uuid FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE t.uuid=?1", [uuid], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+    let row: Option<(String, i64, Option<i64>, Option<String>)> = conn.query_row_cached("SELECT COALESCE(t.activity_day,date(t.created_at,'localtime')), COALESCE(t.activity_hour,CAST(strftime('%H',t.created_at,'localtime') AS INTEGER)), t.context_id, c.uuid FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE t.uuid=?1", [uuid], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
     let Some((day, hour, context_id, context_uuid)) = row else { return Ok(false); };
     let overlap = has_legacy_hour(conn, &day, hour, context_id, context_uuid.as_deref())?;
-    if held || overlap { conn.execute("INSERT OR IGNORE INTO backup_held_hourly_receipts(uuid) VALUES (?1)", [uuid])?; }
+    if held || overlap { conn.execute_cached("INSERT OR IGNORE INTO backup_held_hourly_receipts(uuid) VALUES (?1)", [uuid])?; }
     Ok(overlap && !held)
 }
 
 pub(crate) fn hold_ambiguous_retained_call(conn: &Connection, uuid: &str, held: bool) -> Result<bool> {
-    let row: Option<RetainedCallBucket> = conn.query_row(
+    let row: Option<RetainedCallBucket> = conn.query_row_cached(
         "SELECT c.uuid, t.context_id, COALESCE(a.activity_day,date(a.created_at,'localtime')), a.model, a.provider, a.task FROM api_calls a LEFT JOIN transcriptions t ON t.id=a.transcription_id LEFT JOIN contexts c ON c.id=t.context_id WHERE a.uuid=?1",
         [uuid], |r| Ok(RetainedCallBucket { context_uuid:r.get(0)?, context_id:r.get(1)?, day:r.get(2)?, model:r.get(3)?, provider:r.get(4)?, task:r.get(5)? }),
     ).optional()?;
     let Some(row) = row else { return Ok(false); };
     let call = CompactedCall { uuid, transcription_uuid:None, day:&row.day, context_uuid:row.context_uuid.as_deref(), context_id:row.context_id, model:&row.model, provider:&row.provider, task:&row.task, audio_ms:0, input_chars:0, output_chars:0, counted:true };
     let overlap = has_legacy_provider(conn, &call)?;
-    if held || overlap { conn.execute("INSERT OR IGNORE INTO backup_held_calls(uuid) VALUES (?1)", [uuid])?; }
+    if held || overlap { conn.execute_cached("INSERT OR IGNORE INTO backup_held_calls(uuid) VALUES (?1)", [uuid])?; }
     Ok(overlap && !held)
 }
 
 pub(crate) fn insert_compacted_call(conn: &Connection, call: &CompactedCall<'_>) -> Result<ReceiptOutcome> {
-    let existing: Option<bool> = conn.query_row("SELECT transcription_uuid IS ?2 AND day = ?3 AND context_uuid IS ?4 AND model = ?5 AND provider = ?6 AND task = ?7 AND audio_ms = ?8 AND input_chars = ?9 AND output_chars = ?10 FROM call_receipts WHERE uuid = ?1", params![call.uuid, call.transcription_uuid, call.day, call.context_uuid, call.model, call.provider, call.task, call.audio_ms, call.input_chars, call.output_chars], |r| r.get(0)).optional()?;
+    let existing: Option<bool> = conn.query_row_cached("SELECT transcription_uuid IS ?2 AND day = ?3 AND context_uuid IS ?4 AND model = ?5 AND provider = ?6 AND task = ?7 AND audio_ms = ?8 AND input_chars = ?9 AND output_chars = ?10 FROM call_receipts WHERE uuid = ?1", params![call.uuid, call.transcription_uuid, call.day, call.context_uuid, call.model, call.provider, call.task, call.audio_ms, call.input_chars, call.output_chars], |r| r.get(0)).optional()?;
     if let Some(matches) = existing {
         return Ok(if matches { ReceiptOutcome::Existing } else { ReceiptOutcome::Conflict });
     }
-    conn.execute("INSERT INTO call_receipts(uuid, transcription_uuid, day, context_uuid, model, provider, task, audio_ms, input_chars, output_chars, counted) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)", params![call.uuid, call.transcription_uuid, call.day, call.context_uuid, call.model, call.provider, call.task, call.audio_ms, call.input_chars, call.output_chars, call.counted])?;
+    conn.execute_cached("INSERT INTO call_receipts(uuid, transcription_uuid, day, context_uuid, model, provider, task, audio_ms, input_chars, output_chars, counted) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)", params![call.uuid, call.transcription_uuid, call.day, call.context_uuid, call.model, call.provider, call.task, call.audio_ms, call.input_chars, call.output_chars, call.counted])?;
     if call.counted {
         let context_id = call.context_id.unwrap_or(0);
-        conn.execute("INSERT INTO provider_daily_stats(day, context_id, model, provider, task, calls, audio_ms, input_chars, output_chars) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8) ON CONFLICT(day,context_id,model,provider,task) DO UPDATE SET calls=calls+1, audio_ms=audio_ms+excluded.audio_ms, input_chars=input_chars+excluded.input_chars, output_chars=output_chars+excluded.output_chars", params![call.day, context_id, call.model, call.provider, call.task, call.audio_ms, call.input_chars, call.output_chars])?;
-        let _: (i64, i64, i64, i64) = conn.query_row("SELECT calls, audio_ms, input_chars, output_chars FROM provider_daily_stats WHERE day=?1 AND context_id=?2 AND model=?3 AND provider=?4 AND task=?5", params![call.day, context_id, call.model, call.provider, call.task], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        conn.execute_cached("INSERT INTO provider_daily_stats(day, context_id, model, provider, task, calls, audio_ms, input_chars, output_chars) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8) ON CONFLICT(day,context_id,model,provider,task) DO UPDATE SET calls=calls+1, audio_ms=audio_ms+excluded.audio_ms, input_chars=input_chars+excluded.input_chars, output_chars=output_chars+excluded.output_chars", params![call.day, context_id, call.model, call.provider, call.task, call.audio_ms, call.input_chars, call.output_chars])?;
+        let _: (i64, i64, i64, i64) = conn.query_row_cached("SELECT calls, audio_ms, input_chars, output_chars FROM provider_daily_stats WHERE day=?1 AND context_id=?2 AND model=?3 AND provider=?4 AND task=?5", params![call.day, context_id, call.model, call.provider, call.task], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
     }
     Ok(ReceiptOutcome::Inserted)
 }

@@ -1,7 +1,8 @@
 <script lang="ts">
   import canonicalMark from '../../../../src-tauri/icons/verenu-mark.svg?raw';
 
-  const mark = canonicalMark.replace('<svg ', '<svg class="verenu-mark" ');
+  // Drawn more than once on some pages, so it cannot keep an id.
+  const mark = canonicalMark.replace(/ id="[^"]*"/g, '').replace('<svg ', '<svg class="verenu-mark" ');
 </script>
 
 {@html mark}

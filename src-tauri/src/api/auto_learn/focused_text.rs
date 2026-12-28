@@ -214,26 +214,11 @@ pub(super) fn control_type_label(control_type: i32) -> String {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn is_effectively_empty_text(text: &str) -> bool {
-    text.chars().all(is_invisible_probe_char)
-}
-
-#[cfg(test)]
-pub(super) fn classify_caret_char(ch: char) -> Option<SentenceContext> {
-    if matches!(ch, '.' | '!' | '?' | '\n' | '\r') {
-        return Some(SentenceContext::NewSentence);
-    }
-    if is_invisible_probe_char(ch) {
-        return None;
-    }
-    if ch.is_alphanumeric()
-        || matches!(
-            ch,
-            ',' | ';' | ':' | '-' | '–' | '—' | '/' | '\\' | ')' | ']' | '}' | '>'
-        )
-    {
-        return Some(SentenceContext::MidSentence);
-    }
-    None
+    text.chars().all(|ch| {
+        ch.is_whitespace()
+            || ch.is_control()
+            || matches!(ch, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}')
+    })
 }
 
 #[cfg(windows)]
@@ -242,6 +227,25 @@ struct ContextEdges {
     right: String,
     left_reliable: bool,
     right_reliable: bool,
+}
+
+/// Chromium and Firefox let a character move run past the text box into the
+/// rest of the page, so a label next to the box would look like typed text.
+/// Pull an end that left the field back to the field's own edge.
+#[cfg(windows)]
+unsafe fn keep_inside_field(
+    range: &windows::Win32::UI::Accessibility::IUIAutomationTextRange,
+    endpoint: windows::Win32::UI::Accessibility::TextPatternRangeEndpoint,
+    field: &windows::Win32::UI::Accessibility::IUIAutomationTextRange,
+) -> Option<()> {
+    use windows::Win32::UI::Accessibility::TextPatternRangeEndpoint_Start;
+
+    let distance = range.CompareEndpoints(endpoint, field, endpoint).ok()?;
+    let outside = if endpoint == TextPatternRangeEndpoint_Start { distance < 0 } else { distance > 0 };
+    if outside {
+        range.MoveEndpointByRange(endpoint, field, endpoint).ok()?;
+    }
+    Some(())
 }
 
 #[cfg(windows)]
@@ -263,6 +267,9 @@ unsafe fn read_context_edges(
     let left_moved = left
         .MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -64)
         .ok()?;
+    if let Some(field) = document_range {
+        keep_inside_field(&left, TextPatternRangeEndpoint_Start, field)?;
+    }
     let left_text = left.GetText(-1).ok()?.to_string();
 
     let right = range.Clone().ok()?;
@@ -276,6 +283,9 @@ unsafe fn read_context_edges(
     let right_moved = right
         .MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 64)
         .ok()?;
+    if let Some(field) = document_range {
+        keep_inside_field(&right, TextPatternRangeEndpoint_End, field)?;
+    }
     let right_text = right.GetText(-1).ok()?.to_string();
 
     let left_at_document_start = left_moved == 0
@@ -325,20 +335,6 @@ unsafe fn range_is_collapsed(
         ),
         Ok(0)
     )
-}
-
-#[cfg(test)]
-pub(super) fn resolve_injection_context(
-    field_empty: bool,
-    caret_context: Option<char>,
-) -> SentenceContext {
-    if field_empty {
-        SentenceContext::NewSentence
-    } else if let Some(ch) = caret_context {
-        classify_caret_char(ch).unwrap_or(SentenceContext::Unknown)
-    } else {
-        SentenceContext::Unknown
-    }
 }
 
 #[cfg(windows)]
@@ -601,6 +597,13 @@ impl FocusedTextReader {
                 }
             };
 
+            if element.CurrentIsPassword().is_ok_and(|password| password.as_bool()) {
+                return InjectionContextProbe::unavailable(
+                    ContextProbeSource::PasswordField,
+                    "password",
+                );
+            }
+
             let control_type = element
                 .CurrentControlType()
                 .map(|value| control_type_label(value.0))
@@ -645,21 +648,15 @@ impl FocusedTextReader {
 
             if read_only == Some(true) {
                 return InjectionContextProbe {
-                    context: SentenceContext::Unknown,
-                    source: ContextProbeSource::UnsupportedControl,
-                    context_tail: String::new(),
-                    context_head: String::new(),
-                    left_reliable: false,
-                    right_reliable: false,
-                    control_type,
-                    selection_state: SelectionState::Unknown,
                     control_identity_hash,
                     target_id,
+                    ..InjectionContextProbe::unavailable(ContextProbeSource::UnsupportedControl, control_type)
                 };
             }
 
             let mut range_seen = false;
             let mut range_collapsed = false;
+            let mut selected: Option<String> = None;
             let document_range = text_pattern
                 .as_ref()
                 .and_then(|pattern| pattern.DocumentRange().ok());
@@ -673,6 +670,9 @@ impl FocusedTextReader {
                             if let Ok(range) = selection.GetElement(0) {
                                 range_seen = true;
                                 range_collapsed = range_is_collapsed(&range);
+                                if !range_collapsed {
+                                    selected = range.GetText(200).ok().map(|text| text.to_string());
+                                }
                                 context_edges = read_context_edges(&range, document_range.as_ref());
                                 source = if context_edges.as_ref().is_some_and(|edges| {
                                     edges.left_reliable || edges.right_reliable
@@ -692,7 +692,9 @@ impl FocusedTextReader {
 
             if let Some(pattern) = &text_pattern2 {
                 let mut is_active = windows::core::BOOL::default();
-                if !range_seen {
+                // Also ask for the caret when a plain caret was found but the
+                // text around it could not be read.
+                if !range_seen || (range_collapsed && context_edges.is_none()) {
                     if let Ok(range) = pattern.GetCaretRange(&mut is_active) {
                         if is_active.as_bool() {
                             range_seen = true;
@@ -764,17 +766,11 @@ impl FocusedTextReader {
                     right_reliable = false;
                 }
             }
-            let context = resolve_context_from_tail(
-                source == ContextProbeSource::EmptyField,
-                (source == ContextProbeSource::CaretLocal && left_reliable)
-                    .then_some(context_tail.as_str()),
-            );
             let selection_state = describe_selection_state(range_seen, range_collapsed);
 
             log::debug!(
-                "injection: probe detail control_type={control_type} class={class_name} automation_id={automation_id} value_empty={value_is_empty:?} read_only={read_only:?} caret_active={range_seen} collapsed={range_collapsed} source={} context={} tail_len={} head_len={} left_reliable={} right_reliable={} tail_newline={}",
+                "injection: probe detail control_type={control_type} class={class_name} automation_id={automation_id} value_empty={value_is_empty:?} read_only={read_only:?} caret_active={range_seen} collapsed={range_collapsed} source={} tail_len={} head_len={} left_reliable={} right_reliable={} tail_newline={}",
                 source.as_str(),
-                context.as_str(),
                 context_tail.chars().count(),
                 context_head.chars().count(),
                 left_reliable,
@@ -783,12 +779,12 @@ impl FocusedTextReader {
             );
 
             InjectionContextProbe {
-                context,
                 source,
                 context_tail,
                 context_head,
                 left_reliable,
                 right_reliable,
+                selected,
                 control_type,
                 selection_state,
                 control_identity_hash,

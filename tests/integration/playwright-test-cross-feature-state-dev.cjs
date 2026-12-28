@@ -16,7 +16,7 @@ const expected = 'Legacy mode and Contexts remain mutually exclusive before and 
   try {
     await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
     await page.locator('.nav-item').first().waitFor({ state: 'visible', timeout: TIMEOUT });
-    if ((await page.locator('.ctx-head-label:has-text("Contexts")').count()) !== 1) failures.push('Contexts was missing in default mode');
+    if ((await page.locator('.ctx-head-label:has-text("Context groups")').count()) !== 1) failures.push('Contexts was missing in default mode');
     if (await page.locator('.nav-item:has-text("Dictionary")').count()) failures.push('Dictionary was visible while Legacy mode was off');
 
     await openSettings(page);
@@ -26,25 +26,25 @@ const expected = 'Legacy mode and Contexts remain mutually exclusive before and 
     await confirm.waitFor({ state: 'visible', timeout: TIMEOUT });
     await confirm.getByRole('button', { name: 'Turn on' }).click();
     await closeSettings(page);
-    await page.locator('.ctx-head-label:has-text("Contexts")').waitFor({ state: 'hidden', timeout: TIMEOUT }).catch(() => {});
+    await page.locator('.ctx-head-label:has-text("Context groups")').waitFor({ state: 'hidden', timeout: TIMEOUT }).catch(() => {});
     for (const label of ['Dictionary', 'Snippets']) {
       await page.locator(`.nav-item:has-text("${label}")`).first().waitFor({ state: 'visible', timeout: TIMEOUT });
     }
-    if (await page.locator('.ctx-head-label:has-text("Contexts")').count()) failures.push('Contexts remained visible in Legacy mode');
+    if (await page.locator('.ctx-head-label:has-text("Context groups")').count()) failures.push('Contexts remained visible in Legacy mode');
     for (const label of ['Dictionary', 'Snippets']) {
       if ((await page.locator(`.nav-item:has-text("${label}")`).count()) !== 1) failures.push(`${label} was missing in Legacy mode`);
     }
 
     await page.reload({ waitUntil: 'domcontentloaded', timeout: TIMEOUT });
     await page.locator('.nav-item').first().waitFor({ state: 'visible', timeout: TIMEOUT });
-    await page.locator('.ctx-head-label:has-text("Contexts")').waitFor({ state: 'hidden', timeout: TIMEOUT }).catch(() => {});
-    if (await page.locator('.ctx-head-label:has-text("Contexts")').count()) failures.push('Contexts returned after reloading Legacy mode');
+    await page.locator('.ctx-head-label:has-text("Context groups")').waitFor({ state: 'hidden', timeout: TIMEOUT }).catch(() => {});
+    if (await page.locator('.ctx-head-label:has-text("Context groups")').count()) failures.push('Contexts returned after reloading Legacy mode');
 
     await openSettings(page);
     await page.locator('.settings-nav-item', { hasText: 'General' }).click({ timeout: TIMEOUT });
     await page.getByRole('switch', { name: 'Legacy pages' }).click();
     await closeSettings(page);
-    await page.locator('.ctx-head-label:has-text("Contexts")').waitFor({ state: 'visible', timeout: TIMEOUT }).catch(() => {});
+    await page.locator('.ctx-head-label:has-text("Context groups")').waitFor({ state: 'visible', timeout: TIMEOUT }).catch(() => {});
     for (const label of ['Dictionary', 'Snippets']) {
       await page.locator(`.nav-item:has-text("${label}")`).waitFor({ state: 'hidden', timeout: TIMEOUT }).catch(() => {});
     }
@@ -53,7 +53,7 @@ const expected = 'Legacy mode and Contexts remain mutually exclusive before and 
       .map((item) => item.textContent?.trim() || ''));
     if (visibleLegacyItems.some((text) => text.includes('Dictionary'))) failures.push('Dictionary remained visible after disabling Legacy mode');
     if (visibleLegacyItems.some((text) => text.includes('Snippets'))) failures.push('Snippets remained visible after disabling Legacy mode');
-    if ((await page.locator('.ctx-head-label:has-text("Contexts")').count()) !== 1) failures.push('Contexts did not return after disabling Legacy mode');
+    if ((await page.locator('.ctx-head-label:has-text("Context groups")').count()) !== 1) failures.push('Contexts did not return after disabling Legacy mode');
 
     finish({
       status: failures.length ? 'failed' : 'passed',

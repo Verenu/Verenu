@@ -20,6 +20,11 @@ fn use_wayland_for_appimage(
 }
 
 fn main() {
+    // A browser waits on this process's stdout, so nothing else may run first.
+    #[cfg(desktop)]
+    if let Some(code) = verenu::run_native_host() {
+        std::process::exit(code);
+    }
     #[cfg(target_os = "linux")]
     if use_wayland_for_appimage(
         std::env::var_os("APPDIR").as_deref(),

@@ -4,6 +4,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { svelteTesting } from '@testing-library/svelte/vite';
 import pkg from './package.json';
 import { crashMapPlugin } from './scripts/crash-map.mjs';
+import { touchHover } from './scripts/touch-hover.mjs';
 
 const allowedDevHosts = process.env.VERENU_DEV_ORIGINS?.split(',').flatMap((origin) => {
   try {
@@ -39,6 +40,7 @@ export default defineConfig({
       { extends: true, plugins: [svelteTesting()], test: { name: 'dom', include: ['src/**/*.dom.test.ts'], environment: 'happy-dom', setupFiles: ['src/domTestSetup.ts'] } },
     ],
   },
+  css: { postcss: { plugins: [touchHover] } },
   clearScreen: false,
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),

@@ -4,7 +4,9 @@ use std::path::Path;
 use transcribe_rs::onnx::canary::CanaryModel;
 use transcribe_rs::onnx::cohere::CohereModel;
 use transcribe_rs::onnx::gigaam::GigaAMModel;
-use transcribe_rs::onnx::moonshine::{MoonshineModel, MoonshineVariant, StreamingModel};
+use transcribe_rs::onnx::moonshine::{
+    MoonshineModel, MoonshineStreamingParams, MoonshineVariant, StreamingModel,
+};
 use transcribe_rs::onnx::parakeet::ParakeetModel;
 use transcribe_rs::onnx::sense_voice::SenseVoiceModel;
 use transcribe_rs::onnx::Quantization;
@@ -47,6 +49,52 @@ mod tests {
         cancel.store(true, std::sync::atomic::Ordering::Release);
         assert!(validate_audio(&[0.0], 16_000, &cancel).is_err());
     }
+    #[test]
+    #[ignore = "requires a downloaded Moonshine Tiny streaming model"]
+    fn moonshine_streaming_can_be_forced_past_an_empty_result() {
+        let model = std::env::var("VERENU_MOONSHINE_TEST_MODEL").expect("downloaded model path");
+        let manifest = super::super::model::manifest_by_id("moonshine-tiny").unwrap();
+        let mut engine = load_engine(&manifest, Path::new(&model)).unwrap();
+        let vocabulary = super::super::vocabulary::Vocabulary::from_terms([]);
+        let cancellation = std::sync::atomic::AtomicBool::new(false);
+        // Steady hiss, for which the model picks end-of-text at once.
+        let mut seed = 1u32;
+        let hiss: Vec<f32> = (0..32_000)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed as f32 / u32::MAX as f32 - 0.5) * 0.006
+            })
+            .collect();
+        let text = engine.transcribe(&hiss, 16_000, "en", &vocabulary, &cancellation).unwrap();
+        assert_eq!(text, "");
+        assert!(!engine.transcribe_forced(&hiss, 16_000, &cancellation).unwrap().is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires a downloaded Moonshine streaming model and public synthetic 16 kHz WAV"]
+    fn moonshine_streaming_accepts_any_recording_length() {
+        let model = std::env::var("VERENU_MOONSHINE_TEST_MODEL").expect("downloaded model path");
+        let fixture = std::env::var("VERENU_MOONSHINE_TEST_AUDIO").expect("public synthetic WAV");
+        let samples = hound::WavReader::open(fixture)
+            .unwrap()
+            .samples::<i16>()
+            .map(|s| s.unwrap() as f32 / 32768.0)
+            .collect::<Vec<_>>();
+        let manifest = super::super::model::manifest_by_id("moonshine-small").unwrap();
+        let mut engine = load_engine(&manifest, Path::new(&model)).unwrap();
+        let vocabulary = super::super::vocabulary::Vocabulary::from_terms([]);
+        let cancellation = std::sync::atomic::AtomicBool::new(false);
+        let whole = samples.len() - samples.len() % 1280;
+        for tail in [0, 1, 40, 79, 80, 500, 1279] {
+            let mut audio = samples[..whole].to_vec();
+            audio.resize(whole + tail, 0.0);
+            let text = engine
+                .transcribe(&audio, 16_000, "en", &vocabulary, &cancellation)
+                .unwrap_or_else(|error| panic!("{tail} trailing samples: {error}"));
+            assert!(text.to_lowercase().contains("kitchen table"), "{tail} trailing samples: {text}");
+        }
+    }
+
     #[test]
     #[ignore = "requires explicitly downloaded GGML model and public synthetic 16 kHz WAV"]
     fn whisper_native_logs_do_not_expose_public_fixture() {
@@ -188,13 +236,38 @@ impl LoadedLocalSttEngine {
             }
             Self::Parakeet(model) => model.transcribe(samples, &options),
             Self::Moonshine(model) => model.transcribe(samples, &options),
-            Self::MoonshineStreaming(model) => model.transcribe(samples, &options),
+            Self::MoonshineStreaming(model) => {
+                return super::moonshine::transcribe_with_retry(samples, |audio| {
+                    Ok(model.transcribe(audio, &options)?.text.trim().to_string())
+                })
+            }
             Self::SenseVoice(model) => model.transcribe(samples, &options),
             Self::GigaAm(model) => model.transcribe(samples, &options),
             Self::Canary(model) => model.transcribe(samples, &options),
             Self::Cohere(model) => model.transcribe(samples, &options),
         }?;
         Ok(result.text.trim().to_string())
+    }
+
+    /// Decodes speech that `transcribe` returned nothing for. Only Moonshine
+    /// streaming models support this; the others return no text.
+    pub fn transcribe_forced(
+        &mut self,
+        samples: &[f32],
+        sample_rate: u32,
+        cancellation: &std::sync::atomic::AtomicBool,
+    ) -> anyhow::Result<String> {
+        validate_audio(samples, sample_rate, cancellation)?;
+        let Self::MoonshineStreaming(model) = self else {
+            return Ok(String::new());
+        };
+        let params = MoonshineStreamingParams {
+            suppress_initial_eos: true,
+            ..Default::default()
+        };
+        super::moonshine::transcribe_forced(samples, |audio| {
+            Ok(model.transcribe_with(audio, &params)?.text.trim().to_string())
+        })
     }
 }
 

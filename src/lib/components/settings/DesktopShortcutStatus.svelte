@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { desktopShortcut, loadDesktopShortcuts, type ShortcutStatus } from '../../shortcutStatus.svelte';
+  import { desktopShortcut, loadDesktopShortcuts, portalRestart, restartShortcutPortal, type ShortcutStatus } from '../../shortcutStatus.svelte';
   import { isLinux } from '../../platform';
   import Callout from '../Callout.svelte';
   let { id }: { id: ShortcutStatus['id'] } = $props();
@@ -32,7 +32,8 @@
   </div>
 {:else if status?.note}
   <div class="shortcut-note">
-    <Callout severity={status.active === null ? 'error' : 'info'} compact>{id === 'dictation' && status.active === null && isLinux && status.note.startsWith('No available shortcut.')
+    <Callout severity={status.active === null ? 'error' : 'info'} compact
+      action={status.can_restart_portal ? { label: portalRestart.running ? 'Restarting…' : 'Restart service', disabled: portalRestart.running, onclick: () => void restartShortcutPortal() } : undefined}>{status.can_restart_portal && portalRestart.error ? portalRestart.error : id === 'dictation' && status.active === null && isLinux && status.note.startsWith('No available shortcut.')
       ? 'The desktop shortcut could not be registered. Verenu requires working Hyprland integration; Xfce/X11 shortcut capture is not supported. On Hyprland, check the portal and conflicting desktop bindings.'
       : status.note}</Callout>
   </div>
@@ -42,5 +43,5 @@
   .shortcut-conflict, .shortcut-note { margin-top: 10px; }
   .shortcut-conflict p { margin: 8px 0 6px; }
   .shortcut-conflict textarea { display: block; box-sizing: border-box; width: 100%; margin: 0 0 8px; padding: 8px 10px; color: var(--ink-soft); background: transparent; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: 11.5px/1.5 var(--mono); resize: vertical; }
-  .shortcut-conflict textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .shortcut-conflict textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 </style>

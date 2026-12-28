@@ -397,7 +397,7 @@ fn setting_audit_legacy_model_keys_migrate_to_default() {
         (CLEANUP_MODEL.to_string(), json!("openai/gpt-4o-mini")),
     ]);
     let cfg = load_pipeline_config(&store);
-    assert_eq!(cfg.transcription_default_model, "openai/gpt-4o-transcribe");
+    assert_eq!(cfg.transcription_default_model, "openai/gpt-transcribe");
     assert_eq!(cfg.cleanup_default_model, "openai/gpt-6-luna");
 }
 
@@ -511,7 +511,7 @@ fn cleanup_migration_updates_only_retired_direct_provider_ids() {
             "openrouter/openai/gpt-4o-mini",
             "google/gemini-2.5-flash-lite"
         ])),
-        (TRANSCRIPTION_DEFAULT_MODEL.into(), json!("openai/gpt-4o-mini-transcribe")),
+        (TRANSCRIPTION_DEFAULT_MODEL.into(), json!("openai/gpt-transcribe")),
     ]);
     let cfg = load_pipeline_config(&store);
     assert_eq!(cfg.cleanup_default_model, "openai/gpt-6-luna");
@@ -519,7 +519,52 @@ fn cleanup_migration_updates_only_retired_direct_provider_ids() {
         "xai/grok-4.3", "google/gemini-helium", "openrouter/openai/gpt-4o-mini",
         "google/gemini-2.5-flash-lite",
     ]);
-    assert_eq!(cfg.transcription_default_model, "openai/gpt-4o-mini-transcribe");
+    assert_eq!(cfg.transcription_default_model, "openai/gpt-transcribe");
+}
+
+#[test]
+fn retired_openai_transcription_models_migrate_to_gpt_transcribe() {
+    for model in [
+        "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1",
+        "gpt-4o-mini-transcribe-2025-03-20", "gpt-4o-mini-transcribe-2025-12-15",
+    ] {
+        assert_eq!(
+            migrate_deprecated_transcription_model_id(&format!(" OpenAI/{model} ")),
+            "openai/gpt-transcribe"
+        );
+    }
+    let custom = format!("{}/whisper-1", crate::api::custom::new_custom_id());
+    for kept in [
+        custom.as_str(), "groq/whisper-large-v3", "openrouter/openai/whisper-1",
+        "openai/gpt-transcribe", "openai/gpt-4o-transcribe-diarize",
+    ] {
+        assert_eq!(migrate_deprecated_transcription_model_id(kept), kept);
+    }
+}
+
+#[test]
+fn comparison_needs_two_models_after_the_openai_migration() {
+    let load = |main: &str, fallbacks: serde_json::Value| {
+        let cfg = load_pipeline_config(&SettingsSnapshot::from_pairs([
+            (TRANSCRIPTION_DEFAULT_MODEL.into(), json!(main)),
+            (TRANSCRIPTION_FALLBACK_MODELS.into(), fallbacks),
+            (DUAL_TRANSCRIPTION_ENABLED.into(), json!(true)),
+        ]));
+        (cfg.transcription_default_model, cfg.transcription_fallback_models, cfg.dual_transcription_enabled)
+    };
+    let new = "openai/gpt-transcribe".to_string();
+    assert_eq!(
+        load("openai/gpt-4o-transcribe", json!(["openai/gpt-4o-mini-transcribe", "openai/whisper-1"])),
+        (new.clone(), vec![], false)
+    );
+    assert_eq!(
+        load("openai/gpt-4o-transcribe", json!(["openai/whisper-1", "groq/whisper-large-v3"])),
+        (new.clone(), vec!["groq/whisper-large-v3".to_string()], true)
+    );
+    assert_eq!(
+        load("groq/whisper-large-v3", json!(["openai/whisper-1", "openai/gpt-4o-transcribe"])),
+        ("groq/whisper-large-v3".to_string(), vec![new], true)
+    );
 }
 
 #[test]

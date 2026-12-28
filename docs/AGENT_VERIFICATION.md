@@ -30,6 +30,24 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
   verenu-verification:local sh /fixture/test-virtual-mic.sh
 ```
 
+Linux echo cancellation has its own fixture that needs no container.
+`scripts/verification/echo-room/room.sh` runs a command against a private
+PipeWire server holding a simulated room: silent virtual speakers, a reverberant
+path, and a microphone that ALSA can also open by name. It never contacts the
+real server, devices, or defaults. Generate speech with `npm run dev:fixtures`,
+build with `cargo test --lib --no-run`, then pass the printed test binary:
+
+```sh
+cd scripts/verification/echo-room
+python3 measure.py TEST_BINARY ~/.cache/verenu/test-audio/{long,plain}.wav OUT_DIR
+python3 faults.py TEST_BINARY ~/.cache/verenu/test-audio/{long,plain}.wav
+```
+
+`measure.py` compares the echo left with cancellation off and on, for the default
+and a named microphone. `faults.py` kills Verenu, unplugs devices, and removes
+`pw-record`, then checks the recording and leftover nodes. A simulated room does
+not establish behavior with real speakers.
+
 On an Omarchy machine, use the isolated agent desktop for real Hyprland
 shortcuts and insertion. Build the worktree's app with `npm run build` and
 `cargo build --manifest-path src-tauri/Cargo.toml --features custom-protocol --bin verenu`.

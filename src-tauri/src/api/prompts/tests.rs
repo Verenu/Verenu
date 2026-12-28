@@ -510,7 +510,7 @@ fn gemini_3_models_use_minimal_and_unsupported_levels_are_rejected() {
 #[test]
 fn transcription_prompts_match_provider_semantics() {
     for (provider, model) in [
-        ("openai", "gpt-4o-transcribe"),
+        ("openai", "gpt-transcribe"),
         ("groq", "whisper-large-v3-turbo"),
         ("google", "gemini-2.5-flash-lite"),
         ("assemblyai", "universal-3-5-pro"),

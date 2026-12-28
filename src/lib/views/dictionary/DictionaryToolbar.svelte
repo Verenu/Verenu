@@ -8,5 +8,5 @@
 </script>
 
 <SharedListToolbar bind:search bind:sort {sortLabels} {onAdd}
-  placeholder={`Search ${count} ${count === 1 ? 'term' : 'terms'}…`}
+  placeholder={`Search ${count.toLocaleString()} ${count === 1 ? 'term' : 'terms'}`}
   searchLabel="Search dictionary" actionLabel="Add term" />

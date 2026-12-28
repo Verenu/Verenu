@@ -23,7 +23,16 @@ export const localSttStore = $state({
   } as LocalTranscriptionState,
   downloadProgress: {} as Record<string, LocalSttDownloadProgressPayload | undefined>,
   downloadStage: {} as Record<string, 'downloading' | 'verifying' | 'extracting' | undefined>,
+  /** Why the last download of a model stopped. Cleared by a retry, a cancel, or success. */
+  downloadError: {} as Record<string, string | undefined>,
 });
+
+// The backend reports a cancelled download through the same failure event.
+const cancelledDownloads = new Set<string>();
+
+function setDownloadError(modelId: string, error: string | undefined) {
+  localSttStore.downloadError = { ...localSttStore.downloadError, [modelId]: error };
+}
 
 export async function refreshLocalModels() {
   try {
@@ -41,21 +50,27 @@ export async function refreshLocalState() {
   }
 }
 
-export async function downloadLocalModel(modelIdValue: string): Promise<boolean> {
+/** `quiet` is for downloads the app starts and shows itself, as setup does: no notification prompt, no error toast. */
+export async function downloadLocalModel(modelIdValue: string, { quiet = false } = {}): Promise<boolean> {
   try {
-    ensureNotificationPermission().catch(() => {});
+    cancelledDownloads.delete(modelIdValue);
+    setDownloadError(modelIdValue, undefined);
+    if (!quiet) ensureNotificationPermission().catch(() => {});
     await invoke('download_local_stt_model', { modelId: modelIdValue });
     await refreshLocalModels();
     await refreshLocalState();
     return true;
   } catch (err) {
     console.error('download local model failed', err);
-    emit('verenu:error', formatIpcError(err, 'Could not start the transcription model download'));
+    const message = formatIpcError(err, 'Could not start the transcription model download');
+    setDownloadError(modelIdValue, message);
+    if (!quiet) emit('verenu:error', message);
     return false;
   }
 }
 
 export async function cancelLocalModelDownload(modelIdValue: string) {
+  cancelledDownloads.add(modelIdValue);
   try {
     await invoke('cancel_local_stt_model_download', { modelId: modelIdValue });
     await refreshLocalModels();
@@ -65,6 +80,7 @@ export async function cancelLocalModelDownload(modelIdValue: string) {
     delete localSttStore.downloadStage[modelIdValue];
     localSttStore.downloadStage = { ...localSttStore.downloadStage };
   } catch (err) {
+    cancelledDownloads.delete(modelIdValue);
     console.error('cancel local model download failed', err);
     void emit('verenu:error', formatIpcError(err, 'Could not cancel the transcription model download'));
   }
@@ -184,6 +200,13 @@ export function startLocalSttListeners(): () => void {
     ]) {
       registerUnlisten(
         await listen<LocalSttModelEventPayload>(eventName, async (event) => {
+          const id = event.payload?.model_id;
+          if (id) {
+            const failed = eventName === 'local-stt-model-download-failed' && !cancelledDownloads.delete(id);
+            setDownloadError(id, failed
+              ? formatIpcError(event.payload.error ?? 'The download stopped before it finished.')
+              : undefined);
+          }
           await Promise.all([refreshLocalModels(), refreshLocalState()]);
           if (event.payload?.model_id) {
             delete localSttStore.downloadProgress[event.payload.model_id];

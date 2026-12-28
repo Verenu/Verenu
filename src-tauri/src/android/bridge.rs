@@ -57,33 +57,47 @@ pub fn publish_android_insertion_with(text: &str, format: Option<InsertionFormat
     seq
 }
 
-pub(crate) fn format_pending_insertion(
-    seq: u64,
-    left: &str,
-    right: &str,
-    left_reliable: bool,
-    right_reliable: bool,
-) -> Option<String> {
+/// What the accessibility service read around the caret.
+pub(crate) struct CaretText {
+    pub left: String,
+    pub right: String,
+    pub selected: String,
+    pub left_reliable: bool,
+    pub right_reliable: bool,
+}
+
+pub(crate) fn format_pending_insertion(seq: u64, caret: CaretText) -> Option<String> {
+    use crate::core::context_probe::{ContextProbeSource, InjectionContextProbe, SelectionState};
+    use crate::core::insertion::{self, Options, Place};
+
     let guard = outbox().lock().unwrap_or_else(|e| e.into_inner());
     let entry = guard.current.as_ref().filter(|entry| entry.seq == seq)?;
     let Some(format) = entry.format.as_ref() else {
         return Some(entry.text.clone());
     };
-    if !format.contextual_caps && !format.auto_spacing {
-        return Some(entry.text.clone());
-    }
-    Some(crate::core::injection::format_for_caret_text(
-        &entry.text,
-        left,
-        right,
-        left_reliable,
-        right_reliable,
-        format.contextual_caps,
-        format.auto_spacing,
-        &format.profile,
-        &format.language,
-        format.protected_initial_case,
-    ))
+    let options = Options {
+        contextual_caps: format.contextual_caps,
+        auto_spacing: format.auto_spacing,
+        very_casual: format.profile == "very_casual",
+        language: &format.language,
+        protected_initial_case: format.protected_initial_case,
+    };
+    let probe = InjectionContextProbe {
+        source: ContextProbeSource::CaretLocal,
+        context_tail: caret.left,
+        context_head: caret.right,
+        left_reliable: caret.left_reliable,
+        right_reliable: caret.right_reliable,
+        selection_state: if caret.selected.is_empty() {
+            SelectionState::CollapsedCaret
+        } else {
+            SelectionState::NonCollapsedSelection
+        },
+        selected: Some(caret.selected).filter(|text| !text.is_empty()),
+        ..InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "android_edit_text")
+    };
+    let place = Place::new("android", &dictation_package().unwrap_or_default(), 0);
+    Some(insertion::plan_once(&entry.text, &options, &place, &probe))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -430,15 +444,18 @@ fn hide_pill_offline(settings: &crate::data::store::SettingsSnapshot) -> bool {
 
 fn pill_position_update(target: &str, value: &str) -> Result<&'static str, String> {
     use crate::data::store;
-    let (key, allowed): (&'static str, &[&str]) = match target {
-        "position" => (store::ANDROID_PILL_POSITION, &super::ANDROID_PILL_POSITIONS),
+    let (key, known) = match target {
+        "position" => (
+            store::ANDROID_PILL_POSITION,
+            super::is_android_pill_position(value),
+        ),
         "dock" => (
             store::ANDROID_PILL_DOCK_POSITION,
-            &super::ANDROID_PILL_SCREEN_POSITIONS,
+            super::is_android_pill_dock_position(value),
         ),
         _ => return Err("unknown pill target".to_string()),
     };
-    if allowed.contains(&value) {
+    if known {
         Ok(key)
     } else {
         Err("unknown pill position".to_string())
@@ -490,7 +507,7 @@ fn state_payload(state: &BridgeState) -> Value {
                 .get(crate::data::store::ANDROID_PILL_POSITION)
                 .and_then(Value::as_str)
         })
-        .filter(|value| super::ANDROID_PILL_POSITIONS.contains(value))
+        .filter(|value| super::is_android_pill_position(value))
         .unwrap_or(super::DEFAULT_ANDROID_PILL_POSITION)
         .to_string();
     let pill_dock_position = settings
@@ -500,7 +517,7 @@ fn state_payload(state: &BridgeState) -> Value {
                 .get(crate::data::store::ANDROID_PILL_DOCK_POSITION)
                 .and_then(Value::as_str)
         })
-        .filter(|value| super::ANDROID_PILL_SCREEN_POSITIONS.contains(value))
+        .filter(|value| super::is_android_pill_dock_position(value))
         .unwrap_or(super::DEFAULT_ANDROID_PILL_DOCK_POSITION)
         .to_string();
     let cover_keyboard_mic = settings
@@ -588,7 +605,7 @@ fn dictation_target_cell() -> &'static Mutex<DictationTarget> {
     CELL.get_or_init(|| Mutex::new(DictationTarget::default()))
 }
 
-fn set_dictation_target(package: &str, domain: &str) {
+pub(super) fn set_dictation_target(package: &str, domain: &str) {
     *dictation_target_cell()
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = DictationTarget {
@@ -762,6 +779,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                         "pipeline_capture",
                     );
                 });
+                crate::analytics::recording_refused(app, crate::analytics::StartRefusal::ServiceDenied);
             }
             ok(json!({}))
         }
@@ -804,12 +822,11 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                     "recording unavailable in this context",
                 );
             };
-            let action = app.state::<crate::pipeline::SharedState>();
             clear_bridge_error();
             note_pill_stage("");
             note_audio_level(0.0);
-            match crate::commands::retry_transcription(app.clone(), action).await {
-                Ok(_) => ok(json!({})),
+            match crate::pipeline::start_retry(&app) {
+                Ok(()) => ok(json!({})),
                 Err(e) => err(500, "Internal Server Error", &e),
             }
         }
@@ -817,10 +834,13 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let seq = body_json.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
             match format_pending_insertion(
                 seq,
-                &str_field("left"),
-                &str_field("right"),
-                bool_field("leftReliable"),
-                bool_field("rightReliable"),
+                CaretText {
+                    left: str_field("left"),
+                    right: str_field("right"),
+                    selected: str_field("selected"),
+                    left_reliable: bool_field("leftReliable"),
+                    right_reliable: bool_field("rightReliable"),
+                },
             ) {
                 Some(text) => ok(json!({ "text": text })),
                 None => err(409, "Conflict", "no pending insertion for that seq"),
@@ -883,11 +903,19 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let Some(app) = state.app.clone() else {
                 return err(503, "Service Unavailable", "backend not ready");
             };
-            if let Err(message) =
-                crate::commands::save_setting(app.clone(), key.to_string(), json!(value)).await
-            {
-                log::warn!("android bridge: pill position save failed: {message}");
-                return err(500, "Internal Server Error", "could not save pill position");
+            // Dropping the pill off or on the keyboard's mic button changes both.
+            let cover = body_json.get("cover").and_then(Value::as_bool);
+            let changes = [
+                Some((key, json!(value))),
+                cover.map(|cover| (crate::data::store::ANDROID_PILL_COVER_KEYBOARD_MIC, json!(cover))),
+            ];
+            for (key, value) in changes.into_iter().flatten() {
+                if let Err(message) =
+                    crate::commands::save_setting(app.clone(), key.to_string(), value).await
+                {
+                    log::warn!("android bridge: pill position save failed: {message}");
+                    return err(500, "Internal Server Error", "could not save pill position");
+                }
             }
             let _ = app.emit(
                 "verenu:android-pill-position-changed",
@@ -921,6 +949,16 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                 None => ok(json!({ "provider": Value::Null })),
             }
         }
+        ("POST", path) => match super::app_dictation::handle(state.app.as_ref(), path, &body_json).await {
+            Some(Ok(answer)) => ok(answer),
+            // Never 401 or 403, which tell the Kotlin client that its token is stale.
+            Some(Err(refusal)) => http_response(
+                409,
+                "Conflict",
+                &json!({ "ok": false, "code": refusal.code, "reason": refusal.reason }),
+            ),
+            None => err(404, "Not Found", "unknown path"),
+        },
         _ => err(404, "Not Found", "unknown path"),
     }
 }
@@ -1521,6 +1559,15 @@ mod tests {
             pill_position_update("dock", "screen-bottom-right"),
             Ok(store::ANDROID_PILL_DOCK_POSITION)
         );
+        assert_eq!(
+            pill_position_update("position", "field"),
+            Ok(store::ANDROID_PILL_POSITION)
+        );
+        assert_eq!(
+            pill_position_update("dock", "free:1.0000,0.4200"),
+            Ok(store::ANDROID_PILL_DOCK_POSITION)
+        );
+        assert!(pill_position_update("dock", "field").is_err());
         assert!(pill_position_update("dock", "keyboard-left").is_err());
         assert!(pill_position_update("position", "somewhere").is_err());
         assert!(pill_position_update("cover", "screen-top").is_err());
@@ -1558,7 +1605,7 @@ mod tests {
     async fn bridge_state_reports_pill_placement_defaults() {
         let (addr, token) = spawn_test_server().await;
         let (_, state) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
-        assert_eq!(state["pillPosition"], "keyboard-center");
+        assert_eq!(state["pillPosition"], "field");
         assert_eq!(state["pillDockPosition"], "screen-bottom");
         assert_eq!(state["coverKeyboardMic"], true);
     }
@@ -1574,6 +1621,18 @@ mod tests {
             let (status, _) = roundtrip(addr, &authed(&token, "POST", path, "{}")).await;
             assert_eq!(status, 503, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn bridge_app_dictation_needs_a_caller_digest() {
+        let (addr, token) = spawn_test_server().await;
+        for action in ["check", "approve", "start", "status", "stop", "cancel"] {
+            let path = format!("/v1/app-dictation/{action}");
+            let (status, body) = roundtrip(addr, &authed(&token, "POST", &path, "{}")).await;
+            assert_eq!((status, &body["code"]), (409, &json!("invalid")), "{path}");
+        }
+        let (status, _) = roundtrip(addr, &authed("wrong", "POST", "/v1/app-dictation/start", "{}")).await;
+        assert_eq!(status, 401);
     }
 
     #[tokio::test]

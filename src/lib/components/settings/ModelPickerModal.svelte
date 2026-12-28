@@ -10,9 +10,10 @@
   import { portal } from '../../portal';
   import { isTrustworthy, CLOUD_PROVIDERS, modelCatalogStore, refreshCatalog, trackedIds } from '../../modelCatalogStore.svelte';
   import { expandFromOrigin, modalBackdrop, MOTION_MS, motionMs } from '../../motion';
+  import { phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
   import type { ProviderId } from '../../settings';
-  import { modelId, providerDisplayLabel, splitModelId, taskLabel, type TaskType } from './models';
+  import { migrateSpeechModelId, modelId, providerDisplayLabel, splitModelId, taskLabel, type TaskType } from './models';
   import {
     curatedRows,
     localModelOffered,
@@ -82,10 +83,10 @@
       : 'all',
   );
 
-  const cardMotion = (node: Element, params: { origin?: { x: number; y: number }; duration?: number }) =>
-    isAndroid
+  const cardMotion = (node: Element, params: { origin?: { x: number; y: number }; duration?: number }, options?: { direction: 'in' | 'out' | 'both' }) =>
+    isAndroid && !phone.on
       ? fly(node, { y: 36, duration: motionMs(params.duration ?? MOTION_MS.base), easing: cubicOut })
-      : expandFromOrigin(node, params);
+      : expandFromOrigin(node, params, options);
   let showUnverified = $state(false);
   let railEl = $state<HTMLElement | null>(null);
   let ink = $state({ x: 0, w: 0, ready: false });
@@ -111,9 +112,9 @@
     requestAnimationFrame(() => {
       // Android: do not raise the keyboard on open; it resizes the whole page
       // while the dialog is still animating in.
-      if (!isAndroid && modalEl?.isConnected) {
-        modalEl.querySelector<HTMLElement>('.picker-search')?.focus();
-      }
+      // The portal moves the card after it was focused, so focus it again.
+      // Someone who already moved to another field keeps it.
+      if (modalEl?.isConnected && !modalEl.contains(document.activeElement)) (isAndroid ? modalEl : modalEl.querySelector<HTMLElement>('.picker-search'))?.focus({ preventScroll: true });
     });
     return () => window.removeEventListener('resize', updatePanelLeft);
   });
@@ -268,7 +269,8 @@
     }
 
     customError = '';
-    const selected = modelId(customProvider, value);
+    const typed = modelId(customProvider, value);
+    const selected = context.task === 'transcription' ? migrateSpeechModelId(typed) : typed;
     if (mode === 'fallback') {
       onAddFallback(selected);
     } else {
@@ -392,6 +394,7 @@
     in:cardMotion={{ origin: origin ?? undefined, duration: MOTION_MS.base }}
     out:cardMotion={{ origin: origin ?? undefined, duration: MOTION_MS.fast }}
   >
+    {#if phone.on}<div class="ui-modal-head"><h2 class="ui-modal-title">{mode === 'fallback' ? `Add a ${taskLabel(task).toLowerCase()} fallback` : `Choose a ${taskLabel(task).toLowerCase()} model`}</h2></div>{/if}
     <div class="picker-search-row">
       <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
         <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
@@ -554,7 +557,6 @@
     inset: 0;
     border: none;
     background: var(--overlay);
-    backdrop-filter: blur(2px);
   }
 
   .picker-card {
@@ -687,7 +689,7 @@
   .row-main:focus-visible,
   .row-tool:focus-visible,
   .list-more:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
     border-radius: 6px;
   }
@@ -857,7 +859,7 @@
   }
 
   .picker-close:hover { background: var(--control-hover); color: var(--ink); }
-  .picker-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .picker-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   .catalog-note {
     flex-shrink: 0;
@@ -903,15 +905,6 @@
   .list-note { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
   .list-empty { padding-top: 56px; text-align: center; font-size: 13px; }
   .list-error { color: var(--danger); }
-
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
 
   @media (max-height: 520px) {
     .picker-card { height: calc(100vh - 16px); }

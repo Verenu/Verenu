@@ -9,13 +9,23 @@ mod analytics;
 #[cfg(desktop)]
 mod agent_api;
 #[cfg(desktop)]
+mod agent_diagnostics;
+#[cfg(desktop)]
 mod agent_discovery;
 mod android;
 mod api;
+mod app_access;
+mod app_dictation;
 mod app_hotkey;
 mod app_setup;
 #[cfg(desktop)]
 mod app_tray;
+#[cfg(desktop)]
+mod browser_apps;
+#[cfg(desktop)]
+mod native_host;
+#[cfg(desktop)]
+pub use native_host::{client_proof, run_native_host, server_proof};
 #[cfg(not(desktop))]
 mod app_tray {
     use tauri::AppHandle;
@@ -47,6 +57,8 @@ mod model_performance;
 mod pipeline;
 #[cfg(target_os = "windows")]
 mod single_instance;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod instance_handoff;
 mod sync;
 mod system;
 #[cfg(target_os = "linux")]
@@ -178,12 +190,16 @@ fn init_android_audio_context() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    crate::system::memory::limit_allocator_arenas();
     #[cfg(target_os = "linux")]
     crate::core::hyprland::initialize_app_identity();
     #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
     dev_session::prepare().expect("failed to prepare isolated dev session");
     #[cfg(target_os = "linux")]
     configure_hyprland_webkit_renderer();
+    #[cfg(target_os = "linux")]
+    crate::system::linux_webview::install_memory_release_policy();
 
     #[cfg(target_os = "windows")]
     {
@@ -208,12 +224,13 @@ pub fn run() {
         lifecycle: pipeline::DictationLifecycle::Idle,
         analytics_run_id: None,
         target: WindowTarget::default(),
+        #[cfg(not(target_os = "android"))]
         pill_placement: None,
         pill_placement_stale: false,
-        pill_width_points: pipeline::DEFAULT_PILL_WIDTH_POINTS,
-        pill_height_points: pipeline::DEFAULT_PILL_HEIGHT_POINTS,
         recording_context: None,
         retry_capture: None,
+        retry_is_newest: false,
+        last_error: None,
         cancelled_capture: None,
         paste_failure: None,
         adaptive_sensitivity_level: 0,
@@ -222,6 +239,8 @@ pub fn run() {
         failover_session_id: None,
         failover_reuse_id: false,
         failover_started_at_unix: 0,
+        reservation: 0,
+        app_session: None,
     }));
 
     crate::system::logger::init_early();
@@ -251,9 +270,10 @@ pub fn run() {
             "Object.defineProperty(window, '__VERENU_ANDROID__', { value: true, configurable: false });",
         );
     }
-    #[cfg(desktop)]
+    // Windows decides this before Tauri starts, in `single_instance`.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if !is_dev_session() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        builder = builder.plugin(crate::instance_handoff::init(|app, _argv| {
             #[cfg(target_os = "linux")]
             if _argv.iter().any(|arg| arg == "--verenu-hotkey-release") {
                 crate::core::hotkey::notify_release();
@@ -410,6 +430,10 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 crate::system::linux_webview::configure_window(&window);
             }
+            if let Err(error) = app_access::manage(app.handle()) {
+                log::warn!("App access is unavailable: {error}");
+            }
+            app_dictation::manage(app.handle());
             #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
             if is_dev_session() {
                 app.manage(settings.clone());
@@ -508,6 +532,12 @@ pub fn run() {
                     }
                     Err(error) => log::warn!("Could not locate home for agent discovery: {error}"),
                 }
+            }
+
+            #[cfg(desktop)]
+            {
+                let settings = settings.clone();
+                tauri::async_runtime::spawn_blocking(move || browser_apps::refresh_at_startup(&settings));
             }
 
             #[cfg(desktop)]
@@ -724,6 +754,7 @@ pub fn run() {
                             return;
                         }
                         api.prevent_close();
+                        crate::analytics::setup_closed(window.app_handle(), "window_closed");
                         #[cfg(target_os = "macos")]
                         {
                             hide_main_window(window.app_handle());
@@ -785,12 +816,17 @@ pub fn run() {
             #[cfg(desktop)] agent_api::agent_pending_request,
             #[cfg(desktop)] agent_api::agent_respond,
             #[cfg(desktop)] agent_api::agent_revoke_all,
+            #[cfg(desktop)] browser_apps::browser_apps_status,
+            #[cfg(desktop)] browser_apps::browser_apps_set,
+            app_access::access_list,
+            app_access::access_revoke,
             system::windows_titlebar::get_native_titlebar_metrics,
             system::windows_titlebar::set_native_titlebar_theme,
             system::omarchy_theme::get_omarchy_theme,
             commands::save_hotkey,
             commands::save_hotkey_if_unchanged,
             core::hotkey::shortcut_status::get_shortcut_status,
+            core::hotkey::shortcut_status::restart_shortcut_portal,
             commands::check_hotkey,
             commands::set_hotkey_capture,
             commands::save_api_key,
@@ -878,6 +914,7 @@ pub fn run() {
             commands::lint_cleanup_prompt,
             commands::test_cleanup_prompt,
             commands::get_microphones,
+            commands::get_echo_cancellation_problem,
             commands::get_memory_mb,
             commands::get_hardware_capabilities,
             commands::set_diagnostics_monitoring,
@@ -890,13 +927,14 @@ pub fn run() {
             commands::start_setup_try_recording,
             commands::stop_and_transcribe_input,
             commands::stop_setup_try_recording,
+            commands::discard_setup_try_recording,
             commands::stop_recording,
             commands::stop_handless_mode,
             commands::resume_cancelled_capture,
             commands::dismiss_cancelled_capture,
             commands::get_cancelled_capture,
             commands::copy_paste_failure_to_clipboard,
-            commands::set_pill_size,
+            commands::pill_placement_support,
             commands::set_pill_hit_rect,
             commands::set_pill_interactive,
             #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
@@ -1008,6 +1046,8 @@ pub fn run() {
             commands::android_request_permission,
             commands::android_read_permissions,
             commands::android_evaluate_permissions,
+            commands::android_pill_hidden_ms,
+            commands::android_show_pill,
             commands::android_width_class,
             commands::android_insert_text_result,
             commands::android_on_permission_revoked,
@@ -1030,10 +1070,13 @@ pub fn run() {
                 log::info!("app exit requested");
             }
             if let tauri::RunEvent::Exit = _event {
+                #[cfg(desktop)]
+                agent_api::withdraw_discovery(_app);
                 crate::media::sound::release_all_mutes_on_exit();
                 log::info!("app exiting; unloading local models");
                 crate::media::realtime_reuse::evict_if_idle("unload_immediately", true);
                 crate::pipeline::failover::flush_on_exit(_app);
+                crate::analytics::setup_closed(_app, "app_quit");
                 crate::analytics::with(_app, |analytics| analytics.finish_on_exit());
                 crate::system::shutdown_local_models(_app);
                 #[cfg(target_os = "windows")]

@@ -97,6 +97,7 @@ pub fn set_diagnostics_profiling(enabled: bool) {
 #[tauri::command]
 pub fn clear_diagnostics() {
     crate::system::diagnostics::reset();
+    crate::system::dictation_records::clear();
 }
 
 #[tauri::command]
@@ -1127,10 +1128,10 @@ pub fn frontend_log(level: String, source: String, message: String) -> Result<()
     if !FRONTEND_LOG_SOURCES.contains(&source.as_str()) {
         return Err("unknown frontend log source".to_owned());
     }
-    let line = format!("{source}: {}", frontend_log_text(&message));
+    let text = frontend_log_text(&message);
     match level.as_str() {
-        "error" => log::error!(target: "verenu::frontend", "{line}"),
-        "warn" => log::warn!(target: "verenu::frontend", "{line}"),
+        "error" => log::error!(target: "verenu::frontend", "webview source={source} error={text}"),
+        "warn" => log::warn!(target: "verenu::frontend", "webview source={source} error={text}"),
         _ => return Err("frontend log level must be error or warn".to_owned()),
     }
     Ok(())

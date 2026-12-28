@@ -152,7 +152,12 @@ async fn run_local_cleanup_request(
         .state::<crate::local_llm::LocalLlmManager>()
         .inner()
         .clone();
-    manager
+    let state = manager.state();
+    let already_warm = state.is_loaded && state.current_model_id.as_deref() == Some(model);
+    if !already_warm {
+        super::pill_model_loading(app);
+    }
+    let result = manager
         .cleanup_with_prompt_and_alternate(
             app,
             model,
@@ -160,8 +165,14 @@ async fn run_local_cleanup_request(
             &prompt,
             alternate_transcript,
             max_output_tokens,
+            || super::pill_model_ready(app),
         )
-        .await
+        .await;
+    if !already_warm {
+        // Also covers a model that could not be loaded.
+        super::pill_model_ready(app);
+    }
+    result
 }
 
 fn cleanup_output_is_unusable(intensity: &str, reference: &str, text: &str) -> bool {
@@ -510,6 +521,7 @@ async fn run_cleanup_provider_chain(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The error is the message the user has already been shown.
 pub(super) async fn run_cleanup_and_snippets(
     app: &AppHandle,
     raw: &str,
@@ -521,7 +533,7 @@ pub(super) async fn run_cleanup_and_snippets(
     protected_instruction: Option<&str>,
     gen: u64,
     telemetry: &PipelineTelemetry,
-) -> Option<(String, Vec<db::DictionaryEntry>, String, String, String, i64)> {
+) -> Result<(String, Vec<db::DictionaryEntry>, String, String, String, i64), String> {
     let db_handle = app.state::<DbHandle>();
     match crate::api::cleanup_capture::scope(telemetry.cleanup_calls(), run_cleanup_and_snippets_for_db(
         db_handle.inner(),
@@ -538,7 +550,7 @@ pub(super) async fn run_cleanup_and_snippets(
     ))
     .await
     {
-        Ok(result) => Some(result),
+        Ok(result) => Ok(result),
         Err(e) => {
             let user_msg = format!("Cleanup failed: {}", crate::api::user_facing_error(&e));
             log::error!(
@@ -550,7 +562,7 @@ pub(super) async fn run_cleanup_and_snippets(
                 emit_provider_recheck(app);
             }
             show_error_pill(app, &user_msg).await;
-            None
+            Err(user_msg)
         }
     }
 }

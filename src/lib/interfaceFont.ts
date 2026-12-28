@@ -3,7 +3,7 @@ import type { InterfaceFont } from './settings';
 export const DEFAULT_INTERFACE_FONT: InterfaceFont = 'default';
 
 export const INTERFACE_FONT_OPTIONS: { id: InterfaceFont; label: string; description: string }[] = [
-  { id: 'default', label: 'Inter Tight', description: 'Verenu default' },
+  { id: 'default', label: 'Inter', description: 'Verenu default' },
   { id: 'system', label: 'System font', description: 'Matches your desktop' },
   { id: 'mono', label: 'Mono', description: 'JetBrains Mono' },
 ];

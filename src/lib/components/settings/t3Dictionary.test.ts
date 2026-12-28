@@ -5,12 +5,12 @@ const write = ['orchestration:read', 'settings:write'];
 const synced = { syncedTerms: ['Verenu', 'Omarchy'], syncedAt: 1_000, attemptedAt: 1_000, skipped: 0, error: null };
 
 describe('dictionaryStatus', () => {
-  it('asks old read-only pairings to reconnect', () => {
-    expect(dictionaryStatus({ scopes: ['orchestration:read'] })).toMatchObject({ warn: true, text: expect.stringContaining('Reconnect') });
+  it('asks old read-only pairings to pair again', () => {
+    expect(dictionaryStatus({ scopes: ['orchestration:read'] })).toMatchObject({ warn: true, text: expect.stringContaining('Pair again') });
     expect(dictionaryStatus({})).toMatchObject({ warn: true });
   });
   it('reports counts and age after a sync', () => {
-    expect(dictionaryStatus({ scopes: write, dictionary: synced }, 1_000_000 + 60_000)).toEqual({ text: '2 dictionary terms shared with T3 Code · 1 min ago', warn: false });
+    expect(dictionaryStatus({ scopes: write, dictionary: synced }, 1_000_000 + 60_000)).toEqual({ text: '2 dictionary terms shared with T3 Code, 1 min ago', warn: false });
     expect(dictionaryStatus({ scopes: write, dictionary: { ...synced, syncedTerms: ['One'] } }, 1_000_000).text).toContain('1 dictionary term shared');
   });
   it('warns about terms that did not fit and about failures', () => {

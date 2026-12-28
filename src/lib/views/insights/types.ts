@@ -64,6 +64,85 @@ export interface InsightsContextUsage {
   transcriptions: number;
 }
 
+export interface InsightsPlace {
+  /** Process name for an app, domain for a site. */
+  name: string;
+  kind: 'app' | 'site';
+  words: number;
+  transcriptions: number;
+  speaking_ms: number;
+  prev_words: number;
+}
+
+export interface InsightsPlaces {
+  top: InsightsPlace[];
+  /** Every app and site in range, including those past the end of `top`. */
+  count: number;
+  /** Saved dictations these figures cover. Deleted history leaves no app or site behind. */
+  dictations: number;
+  /** Saved dictations where Verenu could not tell the app or site. */
+  unknown: number;
+  /** Whether the previous period is still fully saved, so `prev_words` is a fair comparison. */
+  prev_comparable: boolean;
+}
+
+export interface InsightsRecord {
+  day: string;
+  words: number;
+  duration_ms: number;
+}
+
+/** All-time bests. They do not follow the selected range. */
+export interface InsightsRecords {
+  best_day: InsightsRecord | null;
+  longest: InsightsRecord | null;
+  fastest: InsightsRecord | null;
+}
+
+export interface InsightsFillers {
+  top: Array<{ word: string; said: number; removed: number }>;
+  said: number;
+  removed: number;
+}
+
+export interface InsightsCorrection {
+  context_id: number;
+  wrong: string;
+  correct: string;
+  seen: number;
+}
+
+export interface InsightsVocabulary {
+  terms: number;
+  added_in_range: number;
+  /** Empty when scoped to one context: the usage ledger does not record contexts. */
+  used: Array<{ kind: 'dictionary' | 'snippet'; text: string; hits: number }>;
+  suggestions: InsightsCorrection[];
+}
+
+export interface InsightsModelSpeed {
+  task: string;
+  provider: string;
+  model: string;
+  dictations: number;
+  median_ms: number;
+  p90_ms: number;
+}
+
+/** Waits run from letting go of the shortcut to the text being inserted. */
+export interface InsightsSpeed {
+  measured: number;
+  median_ms: number;
+  p90_ms: number;
+  /** Dictations per half second of waiting. The last bucket holds everything slower. */
+  waits: number[];
+  models: InsightsModelSpeed[];
+  fallbacks: number;
+  cleanup_failures: number;
+  insert_failures: number;
+  smooth: number;
+}
+
 export interface InsightsPayload {
   context_id: number | null;
   range_days: number;
@@ -79,6 +158,11 @@ export interface InsightsPayload {
   words: InsightsWords;
   /** Per-context words in range. Empty when scoped to one context; absent from older backends. */
   contexts?: InsightsContextUsage[];
+  places: InsightsPlaces;
+  records: InsightsRecords;
+  fillers: InsightsFillers;
+  vocabulary: InsightsVocabulary;
+  speed: InsightsSpeed;
 }
 
 export const EMPTY_INSIGHTS: InsightsPayload = {
@@ -121,11 +205,16 @@ export const EMPTY_INSIGHTS: InsightsPayload = {
   },
   words: { top: [], unique_words: 0, longest_word: null, avg_word_length: 0 },
   contexts: [],
+  places: { top: [], count: 0, dictations: 0, unknown: 0, prev_comparable: false },
+  records: { best_day: null, longest: null, fastest: null },
+  fillers: { top: [], said: 0, removed: 0 },
+  vocabulary: { terms: 0, added_in_range: 0, used: [], suggestions: [] },
+  speed: { measured: 0, median_ms: 0, p90_ms: 0, waits: new Array(11).fill(0), models: [], fallbacks: 0, cleanup_failures: 0, insert_failures: 0, smooth: 0 },
 };
 
 export const RANGE_OPTIONS: Array<{ value: InsightsRange; label: string }> = [
-  { value: 7, label: 'Last 7 days' },
-  { value: 30, label: 'Last 30 days' },
-  { value: 90, label: 'Last 90 days' },
+  { value: 7, label: '7 days' },
+  { value: 30, label: '30 days' },
+  { value: 90, label: '90 days' },
   { value: 0, label: 'All time' },
 ];

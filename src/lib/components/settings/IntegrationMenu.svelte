@@ -1,5 +1,8 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import Dropdown from '../Dropdown.svelte';
+  import Dialog from '../Dialog.svelte';
+  import { phone } from '../../phone/phone.svelte';
   import { popoverPop, MOTION_MS } from '../../motion';
 
   let {
@@ -21,6 +24,16 @@
   }
 </script>
 
+{#if phone.on}
+  <button id={triggerId} type="button" class="icon-btn menu-trigger" aria-label={label} aria-haspopup="dialog" onclick={() => (open = true)}><Icon name="more" size={20} /></button>
+  {#if open}
+    <Dialog title={label} onclose={() => (open = false)}>
+      <div class="ph-options">
+        {#each items as item (item.label)}<button type="button" class="ph-option" class:danger={item.danger} disabled={item.disabled} onclick={() => choose(item)}><span>{item.label}</span></button>{/each}
+      </div>
+    </Dialog>
+  {/if}
+{:else}
 <Dropdown bind:open closeSelector=".integration-menu">
   <div class="ui-dropdown integration-menu">
     <button
@@ -33,7 +46,7 @@
       aria-expanded={open}
       onclick={() => (open = !open)}
     >
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+      <Icon name="more" size={16} />
     </button>
 
     {#if open}
@@ -62,11 +75,14 @@
     {/if}
   </div>
 </Dropdown>
+{/if}
 
 <style>
   .menu-trigger { height: 30px; width: 30px; }
   .menu-trigger.open { background: var(--control-active); color: var(--ink-strong); }
   .integration-menu-popover.ui-dropdown-menu { gap: 1px; left: auto; min-width: 176px; padding: 5px; right: 0; top: calc(100% + 6px); }
+  /* Phone settings open menus to the right. This button sits at the right edge, so its menu opens to the left. */
+  :global(.app[data-android='true'] .settings-body) .integration-menu .integration-menu-popover.ui-dropdown-menu { left: auto; right: 0; }
   .integration-menu-popover .menu-item { align-items: center; display: flex; gap: 10px; padding: 8px 10px; }
   .menu-item svg { color: var(--ink-mute); flex: 0 0 auto; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
   .menu-item:hover svg, .menu-item:focus-visible svg { color: var(--ink-strong); }

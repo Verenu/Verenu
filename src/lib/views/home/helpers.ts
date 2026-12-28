@@ -11,11 +11,12 @@ export interface Entry {
   website_domain?: string | null;
   duration_ms?: number | null;
 }
-export interface Stats { total_words: number; avg_wpm: number; day_streak: number; }
+export interface Stats { total_words: number; words_today?: number; avg_wpm: number; day_streak: number; }
 
+/** `label` is the day an item belongs to, so the sticky heading can name the day in view. */
 export type RenderItem =
   | { type: 'header'; key: string; label: string }
-  | { type: 'row'; key: string; entry: Entry };
+  | { type: 'row'; key: string; label: string; entry: Entry };
 
 export const HISTORY_PAGE_SIZE = 100;
 
@@ -34,76 +35,6 @@ export function formatAppLabel(value: string, installedApps: InstalledApp[] = []
     .replace(/\.exe$/i, '')
     .replace(/[-_]+/g, ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-export function getGreeting(): string {
-  const now = new Date();
-  const h = now.getHours();
-  const seed = Math.floor(now.getTime() / 86_400_000);
-
-  const pick = (msgs: string[]) => msgs[seed % msgs.length];
-
-  if (h >= 5 && h < 12) {
-    return pick([
-      'Good morning.',
-      'Morning — ready to roll.',
-      'Early start. Let\'s get into it.',
-      'Morning. Coffee first, then dictation.',
-      'Rise and grind.',
-      'Big day ahead?',
-      'Morning. Let\'s make it count.',
-      'Up and at it.',
-      'Another day, another wall of text.',
-      'Morning. What\'s on the agenda?',
-      'Fresh start. Let\'s go.',
-      'Good morning. The day\'s yours.',
-    ]);
-  } else if (h >= 12 && h < 17) {
-    return pick([
-      'Good afternoon.',
-      'Afternoon. Keep the momentum.',
-      'Halfway through — still going.',
-      'Afternoon grind. Let\'s go.',
-      'Still going strong?',
-      'Post-lunch slump? Push through.',
-      'Afternoon. Knock out the list.',
-      'How\'s the day treating you?',
-      'Deep work hour. Let\'s make it count.',
-      'Head down, get it done.',
-      'Afternoon. The finish line\'s in sight.',
-      'Good afternoon. Lot left to do?',
-    ]);
-  } else if (h >= 17 && h < 21) {
-    return pick([
-      'Good evening.',
-      'Wrapping things up?',
-      'Almost done for the day.',
-      'Evening — one last push.',
-      'How\'d the day go?',
-      'Winding down? Get those last thoughts out.',
-      'Evening mode.',
-      'End of day. Finish strong.',
-      'Evening. You made it.',
-      'Tying up loose ends?',
-      'Good evening. Almost there.',
-      'Last stretch of the day.',
-    ]);
-  } else {
-    return pick([
-      'Working late?',
-      'Burning the midnight oil.',
-      'Still at it. Respect.',
-      'Late night session.',
-      'Night owl mode.',
-      'The quiet hours hit different.',
-      'Up late. You\'ve got this.',
-      'Late night. Make it count.',
-      'Can\'t sleep, or just in the zone?',
-      'Night shift. Let\'s go.',
-      'Everyone else is asleep. Your move.',
-      'Late night grind. Respect.',
-    ]);
-  }
 }
 
 function parseTimestamp(value: string): Date {
@@ -141,4 +72,21 @@ export function fmtDate(iso: string) {
 
 export function installActionLabel(update: UpdateInfo): string {
   return updateActionLabel(update);
+}
+
+/** Rows with a heading before each new day. The first day has none, because the sticky heading shows it. */
+export function historyItems(entries: readonly Entry[]): RenderItem[] {
+  const items: RenderItem[] = [];
+  let day = '';
+  let label = '';
+  for (const entry of entries) {
+    const key = localDayKey(entry.created_at);
+    if (key !== day) {
+      day = key;
+      label = fmtDate(entry.created_at);
+      if (items.length > 0) items.push({ type: 'header', key: `day-${key}-${entry.id}`, label });
+    }
+    items.push({ type: 'row', key: `row-${entry.id}`, label, entry });
+  }
+  return items;
 }

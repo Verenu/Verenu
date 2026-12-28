@@ -151,7 +151,7 @@ fn configured_transcription() -> Option<(String, String, String)> {
         .map(str::to_string)
         .or_else(first_environment_provider)?;
     let default_model = match provider.as_str() {
-        "openai" => "gpt-4o-transcribe",
+        "openai" => "gpt-transcribe",
         "google" => "gemini-3.5-transcribe",
         _ => "whisper-large-v3-turbo",
     };
@@ -823,6 +823,7 @@ async fn live_transcription_regression() {
         &language,
         &model,
         1,
+        &Default::default(),
     )
     .await
     {

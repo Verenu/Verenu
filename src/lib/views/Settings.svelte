@@ -1,27 +1,32 @@
 <script lang="ts">
   import { appStore } from '../stores';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { listen } from '../tauri';
   import { fade } from 'svelte/transition';
   import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, modalBackdrop, motionMs, motionPx, pageSwap, reducedMotionEnabled } from '../motion';
-  import { isSettingsSectionId, visibleSettingsSections } from '../settingsSections';
+  import { isSettingsSectionId, settingsPage, visibleSettingsSections, type SettingsSectionId } from '../settingsSections';
   import { icons } from '../icons';
   import { scrollEdges, type ScrollEdgeCallback } from '../scrollFade';
-  import { clearSettingsSearchNavigation, requestSettingsSearchNavigation, searchSettings, settingsSearchNavigation, type SettingsSearchEntry } from '../settingsSearch.svelte';
+  import { clearSettingsSearchNavigation, settingsSearchNavigation } from '../settingsSearch.svelte';
 
   import Callout from '../components/Callout.svelte';
   import DeferredView from '../components/DeferredView.svelte';
   import { lazyComponent } from '../lazyComponent.svelte';
+  import { currentProblems, watchDictationHealth } from '../dictationHealthStore.svelte';
   import { navigation } from '../navigation.svelte';
   import AboutSection from '../components/settings/AboutSection.svelte';
   import { isAndroid, isMac } from '../platform';
+  import Icon from '../components/Icon.svelte';
+  import { phone } from '../phone/phone.svelte';
+  import { haptic } from '../phone/native';
+  import PhoneSettings from '../phone/PhoneSettings.svelte';
+  import PhoneStack from '../phone/PhoneStack.svelte';
 
   const sections = {
     general: lazyComponent(() => import('../components/settings/GeneralSection.svelte')),
     appearance: lazyComponent(() => import('../components/settings/AppearanceSection.svelte')),
     text: lazyComponent(() => import('../components/settings/TextSection.svelte')),
     apps: lazyComponent(() => import('../components/settings/AppMappingsSection.svelte')),
-    keys: lazyComponent(() => import('../components/settings/ApiKeysSection.svelte')),
     models: lazyComponent(() => import('../components/settings/ModelsSection.svelte')),
     privacy: lazyComponent(() => import('../components/settings/PrivacySection.svelte')),
     integrations: lazyComponent(() => import('../components/settings/IntegrationsSection.svelte')),
@@ -39,8 +44,9 @@
   let externalSettingsChange = $state(false);
   let settingsReload = $state(0);
 
+  type Page = Exclude<SettingsSectionId, 'keys'>;
   const sectionNavigation = navigation(
-    () => appStore.settingsSection,
+    () => settingsPage(appStore.settingsSection) as Page,
     (next) => !appStore.settingsOpen || next === 'about' ? null : sections[next],
   );
   const section = $derived(sectionNavigation.current);
@@ -54,6 +60,9 @@
     previousSection = next;
   });
   const appVersion = $derived(appStore.appVersion);
+  /** The phone slides to a page at once and lets it fill in, instead of waiting for its code. */
+  const phonePage = $derived(settingsPage(appStore.settingsSection) as Page);
+  let list = $state<PhoneSettings | null>(null);
 
   const mobileGroups = $derived(
     visibleSettingsSections({
@@ -63,20 +72,7 @@
     })
   );
   const mobileSections = $derived(mobileGroups.flatMap((group) => group.items));
-  const activeSectionLabel = $derived(
-    mobileSections.find((entry) => entry.id === section)?.label ?? 'Settings'
-  );
-
-  let mobileQuery = $state('');
-  const mobileResults = $derived(
-    searchSettings(mobileQuery, mobileSections.map((entry) => entry.id), 12)
-  );
-
-  function openSearchResult(entry: SettingsSearchEntry) {
-    mobileQuery = '';
-    openSection(entry.section);
-    requestSettingsSearchNavigation(entry);
-  }
+  const labelOf = (id: SettingsSectionId) => mobileSections.find((entry) => entry.id === id)?.label ?? 'Settings';
 
   function openSection(next: (typeof mobileSections)[number]['id']) {
     appStore.settingsMobileList = false;
@@ -124,22 +120,17 @@
     };
   });
 
+  $effect(() => {
+    if (appStore.settingsOpen) return untrack(watchDictationHealth);
+  });
+  /** The page that explains a problem carries a dot, so it is findable from any other page. */
+  const dictationProblem = $derived(currentProblems()[0]?.level ?? null);
+
   function close() { externalSettingsChange = false; appStore.settingsOpen = false; }
 
-  let lastMobileList = appStore.settingsMobileList;
   $effect(() => {
-    const list = appStore.settingsMobileList;
-    if (list === lastMobileList) return;
-    lastMobileList = list;
-    if (!isAndroid || !appStore.mobileCompact || !appStore.settingsOpen) return;
-    requestAnimationFrame(() => {
-      if (list) settingsPageEl?.focus({ preventScroll: true });
-      else settingsPageEl?.querySelector<HTMLElement>('.m-bar-back')?.focus({ preventScroll: true });
-    });
-  });
-
-  $effect(() => {
-    if (!appStore.settingsOpen && isAndroid) appStore.settingsMobileList = true;
+    // On a phone Settings is a tab, so it keeps the page it was on.
+    if (!appStore.settingsOpen && isAndroid && !phone.on) appStore.settingsMobileList = true;
   });
 
   $effect(() => {
@@ -174,7 +165,7 @@
   });
 
   $effect(() => {
-    if (typeof document === 'undefined') return;
+    if (typeof document === 'undefined' || phone.on) return;
 
     if (!appStore.settingsOpen) {
       const target = previousFocusEl;
@@ -211,7 +202,7 @@
   $effect(() => {
     const currentSection = section;
     if (!appStore.settingsOpen || !settingsPanelEl || !currentSection || !sectionReady) return;
-    if (appStore.mobileCompact && appStore.settingsMobileList) return;
+    if (phone.on) return;
     const panel = settingsPanelEl;
     requestAnimationFrame(() => {
       if (!panel.isConnected) return;
@@ -309,13 +300,13 @@
   }
 
   function onWindowKeydown(e: KeyboardEvent) {
-    if (appStore.settingsOpen && e.key === 'Escape') {
+    if (appStore.settingsOpen && !phone.on && e.key === 'Escape') {
       if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) {
         return;
       }
-      if (typeof document !== 'undefined' && document.querySelector('[aria-expanded="true"], [role="dialog"]')) {
+      if (typeof document !== 'undefined' && document.querySelector('[aria-expanded="true"], [role="dialog"], [aria-modal="true"]')) {
         return;
       }
       close();
@@ -325,7 +316,46 @@
 
 <svelte:window onkeydown={onWindowKeydown} />
 
-{#if appStore.settingsOpen}
+{#snippet searchTool()}
+  <button type="button" class="dock-btn grow" aria-haspopup="dialog" onclick={() => { haptic('light'); list?.openSearch(); }}><Icon name="search" size={20} />Search settings</button>
+{/snippet}
+
+{#snippet reloadNote()}
+  {#if externalSettingsChange && section !== 'models'}
+    <div class="panel-reload">
+      <Callout
+        severity="warning"
+        role="alert"
+        action={{ label: 'Reload settings', onclick: () => { externalSettingsChange = false; settingsReload += 1; } }}
+      >Settings changed outside this screen. Reload to see the latest values; unsaved edits on this page will be discarded.</Callout>
+    </div>
+  {/if}
+{/snippet}
+
+{#if phone.on}
+  <PhoneStack tab="settings" page={phone.wide || !appStore.settingsMobileList ? phonePage : null} split={phone.wide} rootTools={searchTool} pageTools={searchTool} onclose={() => { appStore.settingsMobileList = true; }}>
+    {#snippet root()}
+      <PhoneSettings bind:this={list} groups={mobileGroups} section={phone.wide || !appStore.settingsMobileList ? phonePage : null} onopen={openSection}
+        onpreload={(id) => { const page = settingsPage(id) as Page; if (page !== 'about') void sections[page].load(); }} />
+    {/snippet}
+    {#snippet detail(id: Page)}
+      <div class="ph-page">
+        <header class="ph-head"><h1 class="ph-title">{labelOf(id)}</h1></header>
+        <div class="settings-body">
+          {#key settingsReload}
+            <div bind:this={settingsPanelEl} class="panel">
+              {@render reloadNote()}
+              <div class="panel-inner" inert={externalSettingsChange && id !== 'models'}>
+                {#if id === 'about'}<AboutSection {appVersion} /><p class="settings-foot">Verenu v{appVersion} · MIT</p>
+                {:else}<DeferredView view={sections[id]} />{/if}
+              </div>
+            </div>
+          {/key}
+        </div>
+      </div>
+    {/snippet}
+  </PhoneStack>
+{:else if appStore.settingsOpen}
   <div class="settings-overlay-wrap">
     <div class="settings-overlay" aria-hidden="true" onclick={close} in:modalBackdrop={{ duration: motionMs(MOTION_MS.panel) }} out:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }}></div>
     <div
@@ -334,7 +364,7 @@
       role="region"
       aria-label="Settings"
       tabindex="-1"
-      data-mobile-view={appStore.settingsMobileList ? 'list' : 'detail'}
+     
       in:pageSwap={{ axis: 'y', distance: motionPx(SETTINGS_SWAP_PX), duration: motionMs(SETTINGS_SWAP_MS) }}
       out:pageSwap={{ axis: 'y', distance: motionPx(SETTINGS_SWAP_PX), duration: motionMs(SETTINGS_SWAP_MS) }}
     >
@@ -344,56 +374,6 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
             Back to setup
           </button>
-        </div>
-      {/if}
-      {#if isAndroid}
-        <nav class="m-list" aria-label="Settings sections">
-          <h1 class="m-list-title">Settings</h1>
-          <label class="m-search">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input type="search" bind:value={mobileQuery} placeholder="Search settings" aria-label="Search settings" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
-          </label>
-          {#if mobileQuery.trim()}
-            <div class="m-list-group" role="group" aria-label="Search results">
-              {#each mobileResults as entry (entry.id)}
-                <button type="button" class="m-list-row m-result" onclick={() => openSearchResult(entry)}>
-                  <span class="m-list-label">
-                    {entry.label}
-                    <span class="m-result-desc">{entry.description}</span>
-                  </span>
-                  <svg class="m-list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-                </button>
-              {:else}
-                <p class="m-empty">No settings match “{mobileQuery.trim()}”.</p>
-              {/each}
-            </div>
-          {:else}
-          {#each mobileGroups as group (group.group)}
-            <div class="m-list-group" role="group" aria-label={group.group}>
-              {#each group.items as entry (entry.id)}
-                <button
-                  type="button"
-                  class="m-list-row"
-                  class:active={section === entry.id}
-                  aria-current={section === entry.id ? 'page' : undefined}
-                  onclick={() => openSection(entry.id)}
-                >
-                  <span class="m-list-icon" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
-                  </span>
-                  <span class="m-list-label">{entry.label}</span>
-                  <svg class="m-list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-                </button>
-              {/each}
-            </div>
-          {/each}
-          {/if}
-        </nav>
-        <div class="m-bar">
-          <button type="button" class="m-bar-back" aria-label="Back to settings" onclick={() => { appStore.settingsMobileList = true; }}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
-          </button>
-          <h1 class="m-bar-title">{activeSectionLabel}</h1>
         </div>
       {/if}
       <div class="settings-tabs" role="tablist" aria-label="Settings sections">
@@ -411,7 +391,7 @@
         {/each}
       </div>
 
-      <div class="settings-body" inert={appStore.mobileCompact && appStore.settingsMobileList}>
+      <div class="settings-body">
         {#if sectionNavigation.loading}
           <p class="section-loading" role="status">Loading settings…</p>
         {/if}
@@ -425,15 +405,7 @@
             in:pageSwap={{ axis: 'y', distance: animDir * motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.panel), delay: motionMs(SECTION_OUT_MS) }}
             out:pageSwap={{ axis: 'y', distance: 0, duration: motionMs(SECTION_OUT_MS) }}
           >
-            {#if externalSettingsChange && section !== 'models'}
-              <div class="panel-reload">
-                <Callout
-                  severity="warning"
-                  role="alert"
-                  action={{ label: 'Reload settings', onclick: () => { externalSettingsChange = false; settingsReload += 1; } }}
-                >Settings changed outside this screen. Reload to see the latest values; unsaved edits on this page will be discarded.</Callout>
-              </div>
-            {/if}
+            {@render reloadNote()}
             <div class="panel-inner" inert={sectionNavigation.pending || (externalSettingsChange && section !== 'models')} aria-busy={sectionNavigation.pending}>
               {#if section === 'about'}
                 <AboutSection {appVersion} />
@@ -492,7 +464,7 @@
   }
 
   .setup-return:hover { background: var(--control-hover); color: var(--ink-strong); }
-  .setup-return:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .setup-return:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
   .settings-page {
     position: absolute;
@@ -516,9 +488,8 @@
   .settings-foot {
     text-align: center;
     font-family: var(--sans);
-    font-size: 11px;
-    letter-spacing: 0.01em;
-    color: var(--ink-faint);
+    font-size: var(--fs-caption);
+    color: var(--ink-mute);
   }
 
   .settings-tabs { display: none; }
@@ -552,16 +523,11 @@
   }
 
   .settings-body {
-    --settings-card-bg: var(--bg-elev);
+    --settings-card-bg: var(--card);
     flex: 1;
     position: relative;
     overflow: hidden;
     display: grid;
-  }
-
-  /* On dark themes the elevated card is much lighter than the page, so pull it toward the page. */
-  :global(:root[data-theme='dark']) .settings-body {
-    --settings-card-bg: color-mix(in srgb, var(--bg-elev) 55%, var(--paper));
   }
 
   .fade-edge {
@@ -629,38 +595,6 @@
     container-name: settings-panel;
   }
 
-  .settings-body :global(.settings-h) {
-    font-family: var(--sans);
-    font-size: 23px;
-    font-weight: 600;
-    margin: 0 0 var(--settings-h-mb, 20px);
-    letter-spacing: -0.025em;
-    line-height: 1.1;
-    color: var(--ink);
-  }
-
-  .settings-body :global(.settings-lede) {
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--ink-mute);
-    margin: -10px 0 20px;
-    max-width: 64ch;
-  }
-
-  /* A quiet group label: the page title and the cards carry the weight. */
-  .settings-body :global(.settings-subhead) {
-    font-family: var(--sans);
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--ink-soft);
-    letter-spacing: 0;
-    line-height: 1.3;
-    margin: 28px 0 8px;
-    padding-left: 2px;
-  }
-
-  .settings-body :global(.settings-subhead.first) { margin-top: 0; }
-
   .settings-body :global([data-setting-target]) {
     position: relative;
     scroll-margin-block: 72px;
@@ -674,7 +608,7 @@
     content: '';
     position: absolute;
     top: 50%;
-    left: -12px;
+    left: 0;
     width: 3px;
     height: min(28px, calc(100% - 12px));
     border-radius: 999px;
@@ -706,37 +640,6 @@
     }
   }
 
-  .settings-body :global(.setting-row) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 24px;
-    padding: 14px 16px;
-    background: var(--settings-card-bg);
-    border: 1px solid var(--line);
-    border-top-width: 0;
-  }
-
-  /* Consecutive rows read as one rounded card: the first row opens it and the last closes it. */
-  .settings-body :global(*:not(.setting-row) + .setting-row),
-  .settings-body :global(.setting-row:first-child) {
-    border-top-width: 1px;
-    border-top-left-radius: var(--r-lg, 14px);
-    border-top-right-radius: var(--r-lg, 14px);
-  }
-
-  /* Rows split by other content or a wrapper become separate cards, so keep them apart. */
-  .settings-body :global(*:has(.setting-row):not(.setting-row) + .setting-row),
-  .settings-body :global(.setting-row + *:has(.setting-row):not(.setting-row)),
-  .settings-body :global(.setting-row + *:not(.setting-row) + .setting-row) {
-    margin-top: 12px;
-  }
-
-  .settings-body :global(.setting-row:not(:has(+ .setting-row))) {
-    border-bottom-left-radius: var(--r-lg, 14px);
-    border-bottom-right-radius: var(--r-lg, 14px);
-  }
-
   @container settings-panel (max-width: 440px) {
     .settings-body :global(.setting-row) {
       grid-template-columns: minmax(0, 1fr);
@@ -750,14 +653,14 @@
       margin-left: 0;
     }
 
-    .settings-body :global(.setting-row:has(> .toggle:last-child)) {
+    .settings-body :global(.setting-row:has(> .toggle)) {
       grid-template-columns: minmax(0, 1fr) auto;
       align-items: center;
-      gap: 16px;
+      gap: 0 16px;
       padding: 14px 16px;
     }
 
-    .settings-body :global(.setting-row:has(> .toggle:last-child)) > :global(.toggle) {
+    .settings-body :global(.setting-row:has(> .toggle)) > :global(.toggle) {
       justify-self: end;
     }
 
@@ -779,8 +682,18 @@
     }
   }
 
-  .settings-body :global(.label) { font-size: 13px; font-weight: 500; color: var(--ink-strong); }
-  .settings-body :global(.desc)  { font-size: 12px; color: var(--ink-mute); margin-top: 3px; max-width: 76ch; line-height: 1.45; text-wrap: pretty; }
+  .settings-body :global(.setting-row .label:has(> .info-tip)) { display: flex; align-items: center; gap: 0 6px; }
+  .settings-body :global(.row-links) { color: var(--ink-soft); display: flex; flex-wrap: wrap; font-size: var(--fs-small); gap: 4px 16px; margin-top: 6px; }
+  .settings-body :global(.problem + .settings-subhead.first) { margin-top: 20px; }
+
+  /* Small text controls keep their size on touch screens and get a finger-sized hit area. */
+  @media (pointer: coarse) {
+    .settings-body :global(.row-links) { gap: 0 16px; margin: 0 0 -8px; }
+    .settings-body :global(.row-links .ui-link) { min-height: 40px; }
+    .settings-body :global(.disclosure-trigger) { min-height: 40px; }
+    .settings-body :global(:is(.info-tip, .desc .ui-link)) { position: relative; }
+    .settings-body :global(:is(.info-tip, .desc .ui-link)::after) { content: ''; position: absolute; inset: -11px -8px; }
+  }
 
   .settings-body :global(.panel-note) {
     font-size: 13px;
@@ -801,21 +714,6 @@
     line-height: 1.45;
   }
 
-  .settings-body :global(.btn-ghost) {
-    background: transparent;
-    border: 1px solid var(--line-strong);
-    border-radius: 6px;
-    padding: 5px 12px;
-    font-size: 12px;
-    color: var(--ink-strong);
-    font-weight: 500;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .settings-body :global(.btn-ghost:hover) { background: var(--control-hover); }
-  .settings-body :global(.btn-ghost:disabled) { opacity: var(--ui-disabled-opacity); cursor: default; }
-
   .settings-body :global(.badge) {
     background: transparent;
     border: 1px solid var(--line-strong);
@@ -831,7 +729,7 @@
 
   .settings-body :global(.key-badge) {
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: var(--fs-caption);
     letter-spacing: 0.04em;
   }
 

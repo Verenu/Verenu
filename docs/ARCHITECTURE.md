@@ -9,7 +9,7 @@ Verenu is a Tauri desktop app. The Svelte frontend owns the interface and local 
 | Desktop shell | Tauri 2 | Windows, macOS, and Linux windows, commands, events, and packaging |
 | Frontend | Svelte 5, TypeScript, shared CSS | Setup, settings, contexts, history, insights, and the dictation pill |
 | Backend | Rust, Tokio | Pipeline orchestration, platform integration, provider requests, and background work |
-| Audio | `cpal`, `hound`, `nnnoiseless` | Microphone capture, WAV encoding, gain, and noise reduction |
+| Audio | `cpal`, `hound`, `nnnoiseless`, `rustfft` | Microphone capture, WAV encoding, gain, noise reduction, and Linux echo cancellation |
 | Cloud AI | `reqwest` provider clients | Cloud transcription and cleanup through the configured providers |
 | Local transcription | `transcribe-rs` and downloaded model files | On-device speech-to-text |
 | Local cleanup | Managed local LLM runtime and downloaded model files | On-device text cleanup |
@@ -57,6 +57,7 @@ Verenu resolves a foreground executable and, when available, a browser domain to
 - macOS uses Carbon `RegisterEventHotKey`, Accessibility APIs for focused-text reads and paste, NSPasteboard for clipboard work, and Keychain for credentials.
 - Linux (primary target: Omarchy Quattro / Hyprland) uses XDG Desktop Portal GlobalShortcuts for hold/release, Hyprland IPC for the captured window target and focused paste, Wayland data-control clipboard support, PipeWire through CPAL, and Freedesktop Secret Service. Portal/AT-SPI failures are capability failures, never a reason to discard recorded audio.
 - The recording pill is created at runtime as an always-on-top, transparent Tauri window. It stays available while idle and becomes interactive only when its state requires user input.
+- The pill window is one fixed 400 by 200 canvas against the chosen screen edge (`pipeline/pill_position.rs`). It never resizes, so no animation waits for the window manager. The backend publishes one `pill-snapshot` event. In `src/lib/pill/`, `controller.ts` turns it into a state and timers, `layout.ts` decides where things rest, and `engine.ts` draws. The frontend reports the capsule's rectangle, and only that rectangle takes clicks: through the GTK input region on Linux, and by following the pointer (`pipeline/pill_pointer.rs`) on Hyprland, Windows, and macOS.
 
 ## Code map
 

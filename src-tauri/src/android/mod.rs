@@ -1,4 +1,7 @@
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+mod app_dictation;
+
+#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 pub mod bridge;
 
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
@@ -105,12 +108,11 @@ pub mod security_plugin {
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
-pub const ANDROID_PILL_SCREEN_POSITIONS: [&str; 10] = [
+pub const ANDROID_PILL_SCREEN_POSITIONS: [&str; 9] = [
     "screen-top-left",
     "screen-top",
     "screen-top-right",
     "screen-left",
-    "screen-middle",
     "screen-right",
     "screen-bottom-left",
     "screen-bottom",
@@ -118,24 +120,46 @@ pub const ANDROID_PILL_SCREEN_POSITIONS: [&str; 10] = [
     "punch-hole",
 ];
 
-pub const ANDROID_PILL_POSITIONS: [&str; 13] = [
-    "keyboard-center",
+pub const ANDROID_PILL_POSITIONS: [&str; 12] = [
+    // Right above or below the text field.
+    "field",
     "keyboard-left",
     "keyboard-right",
     "screen-top-left",
     "screen-top",
     "screen-top-right",
     "screen-left",
-    "screen-middle",
     "screen-right",
     "screen-bottom-left",
     "screen-bottom",
     "screen-bottom-right",
     "punch-hole",
 ];
-pub const DEFAULT_ANDROID_PILL_POSITION: &str = "keyboard-center";
+pub const DEFAULT_ANDROID_PILL_POSITION: &str = "field";
 
 pub const DEFAULT_ANDROID_PILL_DOCK_POSITION: &str = "screen-bottom";
+
+/// `free:<x>,<y>`: where the user dropped the pill, each from 0 (left, top) to 1.
+fn is_free_pill_position(value: &str) -> bool {
+    let fraction = |part: &str| {
+        part.len() <= 8
+            && part.starts_with(['0', '1'])
+            && part.parse::<f32>().is_ok_and(|at| (0.0..=1.0).contains(&at))
+    };
+    value
+        .strip_prefix("free:")
+        .and_then(|spot| spot.split_once(','))
+        .is_some_and(|(x, y)| fraction(x) && fraction(y))
+}
+
+pub fn is_android_pill_position(value: &str) -> bool {
+    ANDROID_PILL_POSITIONS.contains(&value) || is_free_pill_position(value)
+}
+
+/// Where the pill can rest without a keyboard.
+pub fn is_android_pill_dock_position(value: &str) -> bool {
+    ANDROID_PILL_SCREEN_POSITIONS.contains(&value) || is_free_pill_position(value)
+}
 
 pub const ANDROID_MIN_SDK: u32 = 26;
 
@@ -232,7 +256,7 @@ pub fn permission_rationale(permission: AndroidPermission) -> &'static str {
             "Verenu needs microphone access to record your dictation. Audio is transcribed and then discarded; recordings never leave the device except as an encrypted transcription request to the provider you configured."
         }
         AndroidPermission::AccessibilityService => {
-            "Verenu uses an Accessibility Service to see when the keyboard is open, show the dictation pill above it, read which app you're typing in (for per-app Contexts), and insert the dictated text into the focused field. It never reads passwords, never clicks for you, and never runs when the keyboard is closed."
+            "Verenu uses an Accessibility Service to see when the keyboard is open, show the dictation pill, read which app you're typing in (for per-app Contexts), and insert the dictated text into the focused field. It never reads passwords, never clicks for you, and never runs when the keyboard is closed."
         }
         AndroidPermission::BatteryExemption => {
             "Some manufacturers aggressively kill background audio. Exempting Verenu from battery optimization keeps recordings from being cut off mid-sentence. Verenu only records after you tap the pill, and stops when you tap Stop."
@@ -494,6 +518,24 @@ mod tests {
         assert!(kotlin.contains(&format!("\"{DEFAULT_ANDROID_PILL_POSITION}\"")));
         assert!(kotlin.contains(&format!("\"{DEFAULT_ANDROID_PILL_DOCK_POSITION}\"")));
         assert!(ANDROID_PILL_SCREEN_POSITIONS.contains(&DEFAULT_ANDROID_PILL_DOCK_POSITION));
+        assert!(kotlin.contains("\"free:\""));
+    }
+
+    #[test]
+    fn a_dropped_pill_position_is_two_fractions() {
+        for good in ["free:0.0000,1.0000", "free:0.2513,0.9999", "free:1,0"] {
+            assert!(is_android_pill_position(good), "{good}");
+            assert!(is_android_pill_dock_position(good), "{good}");
+        }
+        for bad in [
+            "free:", "free:0.5", "free:0.5,", "free:0.1,0.2,0.3", "free:1.5,0", "free:-0.1,0",
+            "free:NaN,0", "free:inf,0", "free: 0.5,0.5", "free:1e-1,0.00000000001", "floating",
+        ] {
+            assert!(!is_android_pill_position(bad), "{bad}");
+        }
+        assert!(is_android_pill_position("field"));
+        assert!(!is_android_pill_dock_position("field"));
+        assert!(!is_android_pill_dock_position("keyboard-left"));
     }
 
     #[test]

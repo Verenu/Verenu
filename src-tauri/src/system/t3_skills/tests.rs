@@ -34,24 +34,22 @@ fn output_validation_accepts_any_listed_identifier_without_lexical_matching() {
 fn versions_require_basic_release_floor() {
     for version in [
         MIN_T3_VERSION,
-        "0.0.46",
-        "0.0.46-nightly.20261007.2773",
-        "0.0.46-nightly.20261008.1",
-        "0.0.46-beta.1",
-        "0.0.46+build.1",
-        "0.47",
-        "0.0.47",
-        "0.1.0",
+        "0.1.17-nightly.20261219.6451",
+        "0.1.18",
+        "0.1.19-nightly.20261226.6820",
+        "0.1.16+build.1",
+        "0.2.0",
         "1.0.0",
     ] {
         assert!(supported_version(version), "{version}");
     }
     for version in [
-        "0.0.45",
-        "0.45",
-        "0.0.45-nightly.20261008.1",
-        "0.0.46.1",
-        "0.0.46garbage",
+        "0.0.46",
+        "0.1.15",
+        "0.1.15-nightly.20261201.5000",
+        "0.46",
+        "0.1.18.1",
+        "0.1.18garbage",
         "0",
         "garbage",
     ] {
@@ -66,6 +64,8 @@ fn destinations_reject_unrelated_apps() {
         "com.monke.t3code.grokbot",
         "t3code",
         "T3 Code.app",
+        "T3 Code (Beta).exe",
+        "T3 Code (Nightly).exe",
         "t3-code-nightly-20261004.exe",
     ] {
         assert!(is_t3_app(app));
@@ -174,9 +174,18 @@ fn dollar_tokens_keep_t3_boundaries_and_canonical_case() {
         catalog.normalize_mentions("Budget $20k, literal '$babysit-pr', $unknown."),
         "Budget $20k, literal '$babysit-pr', $unknown."
     );
-    assert!(!valid_name("20k"));
-    assert!(!valid_name("100M"));
-    assert!(valid_name("3d-model"));
+    assert_eq!(catalog.normalize_mentions("Use $BABYSIT-PR: now"), "Use $babysit-pr : now");
+    assert_eq!(catalog.normalize_mentions("请用，$BABYSIT-PR。谢谢"), "请用，$babysit-pr。谢谢");
+    for amount in ["20k", "100M", "40mn", "3tn", "1e5", "50-100k", "1_000"] {
+        assert!(!valid_name(amount), "{amount}");
+    }
+    for name in ["3d-model", "plugin:review-pr", "20kb", "50-100k-plan"] {
+        assert!(valid_name(name), "{name}");
+    }
+    for name in ["dotted.name", "My Skill", "plugin:", "a::b", "-flag"] {
+        assert!(!valid_name(name), "{name}");
+    }
+    assert!(catalog.validates_output("spend forty million", "Spend $40mn."));
     assert!(catalog.validates_output("use 3D model", "Use:$3D-model"));
 }
 

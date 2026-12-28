@@ -20,6 +20,7 @@ extern AXTextMarkerRef AXTextMarkerRangeCopyEndMarker(AXTextMarkerRangeRef range
 #define OF_SOURCE_PERMISSION_MISSING 3
 #define OF_SOURCE_UNSUPPORTED_CONTROL 4
 #define OF_SOURCE_UNAVAILABLE 5
+#define OF_SOURCE_PASSWORD_FIELD 6
 
 #define OF_SELECTION_COLLAPSED 0
 #define OF_SELECTION_NON_COLLAPSED 1
@@ -64,17 +65,19 @@ static void of_write_c_string(const char *value, char *dest, size_t capacity) {
     snprintf(dest, capacity, "%s", value);
 }
 
-static void of_write_cf_string(CFStringRef value, char *dest, size_t capacity) {
+static bool of_write_cf_string(CFStringRef value, char *dest, size_t capacity) {
     if (capacity == 0) {
-        return;
+        return false;
     }
     dest[0] = '\0';
     if (value == NULL) {
-        return;
+        return false;
     }
     if (!CFStringGetCString(value, dest, (CFIndex)capacity, kCFStringEncodingUTF8)) {
         dest[0] = '\0';
+        return false;
     }
+    return true;
 }
 
 static void of_set_timeout(AXUIElementRef element) {
@@ -232,7 +235,8 @@ static bool of_copy_value_slices(
     size_t tail_capacity,
     char *head_dest,
     size_t head_capacity,
-    bool *out_field_empty
+    bool *out_field_empty,
+    VerenuMacosContextProbeResult *out_result
 ) {
     if (selection_start < 0 || selection_end < selection_start) {
         return false;
@@ -242,6 +246,18 @@ static bool of_copy_value_slices(
     if (value == NULL) {
         return false;
     }
+    if (selection_end == 0 && CFGetTypeID(value) == CFStringGetTypeID()) {
+        // Some apps return their placeholder as the value of an empty field.
+        CFTypeRef placeholder = of_copy_attribute(element, kAXPlaceholderValueAttribute);
+        if (placeholder != NULL) {
+            if (CFGetTypeID(placeholder) == CFStringGetTypeID() && CFStringGetLength((CFStringRef)placeholder) > 0 &&
+                of_cf_string_equals((CFStringRef)placeholder, (CFStringRef)value)) {
+                CFRelease(value);
+                value = CFRetain(CFSTR(""));
+            }
+            CFRelease(placeholder);
+        }
+    }
 
     bool ok = false;
     if (CFGetTypeID(value) == CFStringGetTypeID()) {
@@ -250,8 +266,14 @@ static bool of_copy_value_slices(
         if (out_field_empty != NULL) {
             *out_field_empty = full_length == 0;
         }
-        if (full_length == 0) {
+        if (full_length == 0 && selection_end > 0) {
+            // Some rich editors keep their text elsewhere and report an empty
+            // value. A caret past the start proves the field is not empty.
+            ok = false;
+        } else if (full_length == 0) {
             ok = true;
+            out_result->left_reliable = 1;
+            out_result->right_reliable = 1;
             tail_dest[0] = '\0';
             head_dest[0] = '\0';
         } else if (selection_end <= full_length) {
@@ -263,6 +285,17 @@ static bool of_copy_value_slices(
             if (right_end > full_length) {
                 right_end = full_length;
             }
+            // Never cut through an emoji or accent. Half a character cannot be
+            // converted, and the whole side would be lost.
+            if (start > 0) {
+                CFRange first = CFStringGetRangeOfComposedCharactersAtIndex(full_value, start);
+                start = first.location < start ? first.location + first.length : start;
+                if (start > selection_start) start = selection_start;
+            }
+            if (right_end < full_length) {
+                right_end = CFStringGetRangeOfComposedCharactersAtIndex(full_value, right_end).location;
+                if (right_end < selection_end) right_end = selection_end;
+            }
             CFStringRef tail = CFStringCreateWithSubstring(
                 kCFAllocatorDefault,
                 full_value,
@@ -273,15 +306,13 @@ static bool of_copy_value_slices(
                 full_value,
                 CFRangeMake(selection_end, right_end - selection_end)
             );
-            if (tail != NULL) {
-                of_write_cf_string(tail, tail_dest, tail_capacity);
-                CFRelease(tail);
-            }
-            if (head != NULL) {
-                of_write_cf_string(head, head_dest, head_capacity);
-                CFRelease(head);
-            }
-            ok = tail != NULL && head != NULL;
+            bool tail_ok = of_write_cf_string(tail, tail_dest, tail_capacity);
+            bool head_ok = of_write_cf_string(head, head_dest, head_capacity);
+            if (tail != NULL) CFRelease(tail);
+            if (head != NULL) CFRelease(head);
+            out_result->left_reliable = tail_ok ? 1 : 0;
+            out_result->right_reliable = head_ok ? 1 : 0;
+            ok = tail_ok || head_ok;
         }
     }
 
@@ -312,9 +343,8 @@ static bool of_try_public_text_range(
             sizeof(out_result->tail),
             out_result->head,
             sizeof(out_result->head),
-            &field_empty)) {
-        out_result->left_reliable = 1;
-        out_result->right_reliable = 1;
+            &field_empty,
+            out_result)) {
         out_result->source = field_empty ? OF_SOURCE_EMPTY_FIELD : OF_SOURCE_CARET_LOCAL;
         return true;
     }
@@ -472,9 +502,8 @@ static bool of_try_text_marker_range(
             sizeof(out_result->tail),
             out_result->head,
             sizeof(out_result->head),
-            &field_empty)) {
-        out_result->left_reliable = 1;
-        out_result->right_reliable = 1;
+            &field_empty,
+            out_result)) {
         out_result->source = field_empty ? OF_SOURCE_EMPTY_FIELD : OF_SOURCE_CARET_LOCAL;
         if (start_marker != NULL) CFRelease(start_marker);
         if (end_marker != NULL) CFRelease(end_marker);
@@ -594,8 +623,14 @@ int verenu_macos_read_context_probe(
 
     bool is_secure = out_result->subrole[0] != '\0' &&
         strcmp(out_result->subrole, "AXSecureTextField") == 0;
+    if (!is_secure && target_element != focused_element) {
+        char focused_subrole[64];
+        focused_subrole[0] = '\0';
+        of_copy_string_attribute(focused_element, kAXSubroleAttribute, focused_subrole, sizeof(focused_subrole));
+        is_secure = strcmp(focused_subrole, "AXSecureTextField") == 0;
+    }
     if (is_secure) {
-        out_result->source = OF_SOURCE_UNSUPPORTED_CONTROL;
+        out_result->source = OF_SOURCE_PASSWORD_FIELD;
         of_write_c_string("secure_text_field", out_result->control_type, sizeof(out_result->control_type));
         if (editable_ancestor != NULL) {
             CFRelease(editable_ancestor);
@@ -646,6 +681,22 @@ int verenu_macos_read_context_probe(
     }
     CFRelease(system);
     return 1;
+}
+
+/// Electron builds its accessibility tree only after a client asks for it, and
+/// needs a moment to do so. Electron documents this attribute for assistive
+/// apps. Other apps answer that they do not support it, which is harmless.
+void verenu_macos_wake_accessibility(int32_t pid) {
+    if (pid <= 0 || !AXIsProcessTrusted()) {
+        return;
+    }
+    AXUIElementRef app = AXUIElementCreateApplication((pid_t)pid);
+    if (app == NULL) {
+        return;
+    }
+    of_set_timeout(app);
+    AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+    CFRelease(app);
 }
 
 int verenu_macos_read_focused_text(

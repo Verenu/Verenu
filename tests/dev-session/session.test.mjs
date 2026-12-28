@@ -183,32 +183,35 @@ check('sub-app pattern Enter saves on desktop and Sub-apps stay hidden on Androi
           const reopenState = await page.evaluate(async () => {
             const { appStore } = await import('/src/lib/stores.svelte.ts');
             const { emit } = await import('/src/lib/tauri.ts');
+            const view = () => (document.querySelector('[data-pane="settings"] .stack')?.dataset.pageOpen === 'true' ? 'detail' : 'list');
             const flush = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             appStore.settingsMobileList = false;
             appStore.settingsOpen = false;
             await flush();
-            const listAfterClose = appStore.settingsMobileList;
             appStore.settingsOpen = true;
             await flush();
-            const reopenedView = document.querySelector('.settings-page')?.getAttribute('data-mobile-view');
+            const reopenedView = view();
+            document.querySelector('.mobile-nav-item[aria-current="page"]').click();
+            await flush();
+            const tappedAgainView = view();
             await emit('open-flow:open-settings-section', 'general');
             await flush();
-            const targetedView = document.querySelector('.settings-page')?.getAttribute('data-mobile-view');
+            const targetedView = view();
             await emit('open-flow:open-settings-section', '');
             await flush();
             return {
-              listAfterClose,
               reopenedView,
+              tappedAgainView,
               targetedView,
-              unqualifiedView: document.querySelector('.settings-page')?.getAttribute('data-mobile-view'),
+              unqualifiedView: view(),
             };
           });
           assert.deepEqual(reopenState, {
-            listAfterClose: true,
-            reopenedView: 'list',
+            reopenedView: 'detail',
+            tappedAgainView: 'list',
             targetedView: 'detail',
             unqualifiedView: 'list',
-          }, 'Unqualified Settings entry shows the list, while a targeted entry shows its section');
+          }, 'Settings keeps its page like every phone tab, a second tap or an unqualified entry shows the list, and a targeted entry shows its section');
           continue;
         }
         const label = `Synthetic sub-app ${viewport.width} ${Date.now()}`;
@@ -233,7 +236,7 @@ check('sub-app pattern Enter saves on desktop and Sub-apps stay hidden on Androi
         await page.getByRole('button', { name: 'Sub-apps', exact: true }).filter({ visible: true }).click();
         await page.locator('.settings-h').filter({ hasText: /^General$/ }).waitFor({ state: 'detached' });
         await page.getByRole('heading', { name: 'Sub-apps', exact: true, level: 2 }).waitFor();
-        assert.equal(await page.getByRole('heading', { name: 'Shortcut', exact: true, level: 3 }).isVisible(), true);
+        assert.equal(await page.getByRole('button', { name: /^Change capture shortcut/ }).isVisible(), true);
         await page.getByRole('button', { name: `Remove ${saved.label}`, exact: true }).waitFor();
         const panel = page.locator('.settings-page');
         const box = await panel.boundingBox();

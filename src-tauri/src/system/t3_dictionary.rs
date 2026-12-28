@@ -27,8 +27,11 @@ pub struct Merge {
     pub skipped: usize,
 }
 
+/// T3 compares spellings in NFC and rejects the whole list on one collision.
 fn key(spelling: &str) -> String {
-    spelling.trim().to_lowercase()
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
+        .normalize(spelling.trim())
+        .to_lowercase()
 }
 
 fn fits(spelling: &str) -> bool {
@@ -182,6 +185,14 @@ mod tests {
             .map(|spelling| key(spelling))
             .collect();
         assert_eq!(keys.len(), keys.iter().collect::<HashSet<_>>().len());
+    }
+
+    #[test]
+    fn spellings_that_differ_only_in_unicode_form_count_as_duplicates() {
+        assert_eq!(entry("Caf\u{e9}", ["Cafe\u{301}"]), Some(item("Caf\u{e9}", &[])));
+        let existing = [item("Caf\u{e9}", &[])];
+        let merged = merge(&existing, &[], &[item("cafe\u{301}", &[])]);
+        assert_eq!(merged.entries, existing);
     }
 
     #[test]

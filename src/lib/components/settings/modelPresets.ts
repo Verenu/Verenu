@@ -74,6 +74,8 @@ export type PresetOptions = {
   cache?: ModelCatalogCache;
   performance?: ModelPerformance[];
   customProviders?: CustomProvider[];
+  /** Put this service first wherever it can do the job. The other connected services become backups. */
+  preferProvider?: ProviderId;
 };
 
 export function modelLabel(id: string): string {
@@ -153,7 +155,7 @@ export async function getHardware(): Promise<Hardware> {
 const OS_HEADROOM_MB = 3000;
 const RAM_FACTOR = 1.3;
 
-function ramNeededMb(sizesMb: number[]): number {
+export function ramNeededMb(sizesMb: number[]): number {
   const total = sizesMb.reduce((sum, size) => sum + size, 0);
   return Math.round(total * RAM_FACTOR) + OS_HEADROOM_MB;
 }
@@ -280,7 +282,8 @@ function hasCloudKey(status: KeyStatus): boolean {
 }
 
 function transcriptionModelFor(provider: UiProviderId, tier: 'standard' | 'premium'): string {
-  return modelId(provider, recommendedModels.transcription[provider]![tier]);
+  const entry = recommendedModels.transcription[provider]!;
+  return modelId(provider, entry[tier] ?? entry.standard ?? entry.premium);
 }
 
 function cleanupModelFor(provider: UiProviderId | undefined, tier: 'standard' | 'premium'): string | null {
@@ -359,7 +362,9 @@ function cloudCandidates(status: KeyStatus, task: TaskType, tier: 'standard' | '
   const custom = (options.customProviders ?? []).filter(provider => !provider.requires_key || status[provider.id])
     .filter(provider => task === 'transcription' ? provider.supports_transcription : provider.supports_cleanup)
     .flatMap(provider => (task === 'transcription' ? provider.transcription_models : provider.cleanup_models).map(id => modelId(provider.id, id)));
-  return [...measuredOrder(ids, task, options), ...custom];
+  const all = [...measuredOrder(ids, task, options), ...custom];
+  const preferred = (id: string) => splitModelId(id)?.provider === options.preferProvider;
+  return options.preferProvider ? [...all.filter(preferred), ...all.filter(id => !preferred(id))] : all;
 }
 
 export function installedLocalFallbacks(task: TaskType, options: PresetOptions): string[] {
@@ -386,7 +391,7 @@ function buildCloudPresets(status: KeyStatus, options: PresetOptions): Preset[] 
     return [{
       id: `cloud-${key}`, kind: 'preset',
       name: key === 'fastest' ? 'Fastest' : key === 'balanced' ? 'Balanced' : 'Quality',
-      tagline: key === 'accurate' ? 'Always compares two speech models to reduce hallucinated additions.' : key === 'fastest' ? 'Lighter models for short response times.' : 'Stronger speech recognition with lightweight cleanup.',
+      tagline: key === 'accurate' ? (transcriptionFallbacks.length ? 'Always compares two speech models to reduce hallucinated additions.' : 'The strongest models for speech and cleanup.') : key === 'fastest' ? 'Lighter models for short response times.' : 'Stronger speech recognition with lightweight cleanup.',
       position: key === 'fastest' ? 0.88 : key === 'balanced' ? 0.5 : 0.12,
       offline: false,
       target: cloudTarget({
@@ -394,7 +399,7 @@ function buildCloudPresets(status: KeyStatus, options: PresetOptions): Preset[] 
         transcriptionFallbacks,
         cleanupDefaultModel: cleanup[0] ?? localCleanup[0] ?? null,
         cleanupFallbacks: [...cleanup.slice(1), ...localCleanup].filter(id => id !== (cleanup[0] ?? localCleanup[0])),
-        dualTranscription: key === 'accurate',
+        dualTranscription: key === 'accurate' && transcriptionFallbacks.length > 0,
       }),
     }];
   });
@@ -468,12 +473,19 @@ function sameFallbacks(a: string[], b: string[]): boolean {
   return a.every((value, index) => value === b[index]);
 }
 
+/** Leaves out a preset that, once chosen, would show up as an earlier one, such as when a service has one speech model. */
+export function distinctPresets(presets: Preset[]): Preset[] {
+  return presets.filter(({ id, target }) => target
+    && matchActivePreset(presets, { ...target, cleanupDefaultModel: target.cleanupDefaultModel ?? '' }) === id);
+}
+
 export function matchActivePreset(presets: Preset[], current: ActiveConfig): string | null {
+  const compares = (config: Pick<ActiveConfig, 'dualTranscription' | 'transcriptionFallbacks'>) => config.dualTranscription && config.transcriptionFallbacks.length > 0;
   for (const preset of presets) {
     const target = preset.target;
     if (!target) continue;
     if (target.transcriptionDefaultModel !== current.transcriptionDefaultModel) continue;
-    if (target.dualTranscription !== current.dualTranscription) continue;
+    if (compares(target) !== compares(current)) continue;
     if (target.cleanupEnabled !== current.cleanupEnabled) continue;
     if (target.cleanupEnabled && target.cleanupDefaultModel !== current.cleanupDefaultModel) continue;
     const relevant = (ids: string[]) => preset.offline ? ids : ids.filter(id => !id.startsWith('local/'));

@@ -2,6 +2,7 @@ pub mod apps;
 pub mod connectivity;
 pub mod diagnostics;
 pub mod diagnostic_journal;
+pub mod dictation_records;
 pub mod icons;
 pub mod logger;
 #[cfg(target_os = "linux")]
@@ -22,6 +23,7 @@ pub mod memory;
 pub mod notify;
 pub mod omarchy_theme;
 pub mod platform;
+pub mod public_log;
 pub mod session;
 pub mod t3_dictionary;
 pub mod t3_skills;
@@ -47,27 +49,8 @@ pub mod windows_titlebar {
 
     #[cfg(target_os = "linux")]
     #[tauri::command]
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_native_titlebar_theme(
-        window: tauri::WebviewWindow,
-        dark: bool,
-        surface: Option<String>,
-        text: Option<String>,
-        border: Option<String>,
-        hover: Option<String>,
-        sidebar_surface: Option<String>,
-        sidebar_width: Option<String>,
-    ) {
-        super::linux_titlebar::apply_theme(
-            &window,
-            dark,
-            surface,
-            text,
-            border,
-            hover,
-            sidebar_surface,
-            sidebar_width,
-        );
+    pub fn set_native_titlebar_theme(window: tauri::WebviewWindow, dark: bool) {
+        super::linux_titlebar::apply_theme(&window, dark);
     }
 
     #[cfg(not(target_os = "linux"))]

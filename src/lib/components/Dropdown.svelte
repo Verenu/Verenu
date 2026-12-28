@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { createTypeToFind } from '../typeToFind';
 
   let {
     open = $bindable(false),
@@ -18,6 +19,7 @@
   let trigger: HTMLElement | null = null;
   let root: HTMLElement | null = null;
   let wasOpen = false;
+  const search = createTypeToFind();
 
   $effect(() => {
     if (open) {
@@ -26,6 +28,7 @@
     }
 
     if (wasOpen && !open) {
+      search.reset();
       requestAnimationFrame(() => {
         if (!restoreFocus || !trigger?.isConnected) return;
         const active = document.activeElement;
@@ -62,6 +65,28 @@
     setOptionTabindexes(options, target);
   }
 
+  function focusOption(options: HTMLElement[], index: number) {
+    setOptionTabindexes(options, options[index]);
+    options[index].focus();
+  }
+
+  /** Typing on a closed select opens it at the closest option, as native selects do. */
+  export async function type(event: KeyboardEvent) {
+    if (open || !search.takes(event)) return;
+    event.preventDefault();
+    open = true;
+    await tick();
+    await tick();
+    goTo(event.key);
+  }
+
+  function goTo(key: string) {
+    if (!root) return;
+    const options = Array.from(root.querySelectorAll<HTMLElement>(optionSelector));
+    const index = search.find(key, options.map((option) => option.textContent ?? ''), options.indexOf(document.activeElement as HTMLElement));
+    if (index >= 0) focusOption(options, index);
+  }
+
   function setOptionTabindexes(options: HTMLElement[], active: HTMLElement | null) {
     for (const option of options) option.tabIndex = option === active ? 0 : -1;
   }
@@ -93,6 +118,12 @@
     const options = Array.from(root.querySelectorAll<HTMLElement>(optionSelector));
     const index = options.indexOf(option);
     if (index === -1) return;
+
+    if (search.takes(e)) {
+      e.preventDefault();
+      goTo(e.key);
+      return;
+    }
 
     switch (e.key) {
       case 'ArrowDown':

@@ -54,9 +54,7 @@ export const CATALOG: CatalogEntry[] = [
   { provider: 'groq', id: 'whisper-large-v3', label: 'Whisper Large v3', tasks: ['transcription'], tags: ['accurate'], tier: 'premium' },
   { provider: 'groq', id: 'whisper-large-v3-turbo', label: 'Whisper Large v3 Turbo', tasks: ['transcription'], tags: ['fast', 'cheap'], tier: 'standard' },
   { provider: 'groq', id: GROQ_QWEN_3_8_27B_MODEL, label: 'Qwen3.8 27B', tasks: ['cleanup'], tags: ['fast'], tier: 'standard' },
-  { provider: 'openai', id: 'gpt-4o-mini-transcribe', label: 'GPT-4o mini Transcribe', tasks: ['transcription'], tags: ['fast', 'cheap'], tier: 'standard' },
-  { provider: 'openai', id: 'gpt-4o-transcribe', label: 'GPT-4o Transcribe', tasks: ['transcription'], tags: ['accurate'], tier: 'premium' },
-  { provider: 'openai', id: 'whisper-1', label: 'Whisper v1', tasks: ['transcription'], tags: ['cheap'] },
+  { provider: 'openai', id: 'gpt-transcribe', label: 'GPT Transcribe', tasks: ['transcription'], tags: ['accurate'], tier: 'standard' },
   { provider: 'openai', id: 'gpt-6-luna', label: 'GPT-6 Luna', tasks: ['cleanup'], tags: ['fast', 'cheap'], tier: 'standard' },
   { provider: 'openai', id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', tasks: ['cleanup'], tags: ['accurate'], tier: 'premium' },
   { provider: 'google', id: 'gemini-3.5-transcribe', label: 'Gemini 3.5 Transcribe', tasks: ['transcription'], tags: ['accurate'], tier: 'premium' },
@@ -178,6 +176,25 @@ export function migrateDeprecatedCleanupModel(provider: ProviderId, model: strin
   return model;
 }
 
+/** OpenAI shuts these off on February 26, 2027. Dated versions end in -YYYY-MM-DD. */
+export function isRetiredOpenAiSpeechModel(provider: ProviderId, model: string): boolean {
+  return provider === 'openai' && /^(?:gpt-4o(?:-mini)?-transcribe|whisper-1)(?:-\d{4}-\d{2}-\d{2})?$/.test(model.trim());
+}
+
+export function migrateSpeechModelId(id: string): string {
+  const parsed = splitModelId(id);
+  if (!parsed) return id;
+  if (isRetiredOpenAiSpeechModel(parsed.provider, parsed.model)) return modelId('openai', 'gpt-transcribe');
+  return parsed.provider === 'google' ? modelId('google', migrateDeprecatedGoogleModel(parsed.model)) : id;
+}
+
+/** Comparing needs two different models, so it turns off when every saved backup became the main model. */
+export function migrateSpeechPicks(savedMain: string, savedFallbacks: string[], dual: boolean) {
+  const main = migrateSpeechModelId(savedMain);
+  const fallbacks = [...new Set(savedFallbacks.map(migrateSpeechModelId))].filter(id => id !== main);
+  return { main, fallbacks, dual: dual && (fallbacks.length > 0 || savedFallbacks.length === 0) };
+}
+
 export function migrateCleanupModelId(id: string): string {
   const parsed = splitModelId(id);
   return parsed ? modelId(parsed.provider, migrateDeprecatedCleanupModel(parsed.provider, parsed.model)) : id;
@@ -219,7 +236,8 @@ export function mergeProviderModelMap(raw: unknown): ProviderModelMap {
       base[provider] = values
         .map((value) => String(value).trim())
         .filter(Boolean)
-        .map((value) => provider === 'google' ? migrateDeprecatedGoogleModel(value) : value)
+        .map((value) => provider === 'google' ? migrateDeprecatedGoogleModel(value)
+          : isRetiredOpenAiSpeechModel(provider, value) ? 'gpt-transcribe' : value)
         .filter((value, index, models) => models.indexOf(value) === index);
     }
   }
@@ -228,7 +246,7 @@ export function mergeProviderModelMap(raw: unknown): ProviderModelMap {
 }
 
 export function taskLabel(type: TaskType): string {
-  return type === 'transcription' ? 'Transcription' : 'Clean-up';
+  return type === 'transcription' ? 'Transcription' : 'Cleanup';
 }
 
 export function providerDisplayLabel(provider: ProviderId): string {

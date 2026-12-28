@@ -1,5 +1,10 @@
 static SUB_APP_SHORTCUT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Another key was pressed during the last hold, as in Win+Ctrl+D. Only the
+/// Windows hook sees such keys; other platforms register the exact shortcut.
+pub(crate) static CHORD_USED_OTHER_KEY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) fn with_sub_app_shortcut_lock<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     with_shortcut_lock(&SUB_APP_SHORTCUT_LOCK, work)
 }

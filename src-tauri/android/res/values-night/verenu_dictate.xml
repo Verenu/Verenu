@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="verenu_dictate_surface">#1C1B1A</color>
+    <color name="verenu_dictate_ink">#F5F4F0</color>
+    <color name="verenu_dictate_mute">#9C9993</color>
+    <color name="verenu_dictate_line">#2B2928</color>
+    <color name="verenu_dictate_line_strong">#3D3A38</color>
+    <color name="verenu_dictate_accent">#F5F4F0</color>
+    <color name="verenu_dictate_on_accent">#111110</color>
+    <color name="verenu_dictate_danger">#FF8F80</color>
+</resources>

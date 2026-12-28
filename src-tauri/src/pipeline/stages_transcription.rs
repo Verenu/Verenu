@@ -69,6 +69,8 @@ pub(super) async fn stop_and_capture_audio(
         raw_rms,
         termination,
         recovery_write_failed,
+        #[cfg(target_os = "linux")]
+        echo_outcome,
     } = match stop_result {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
@@ -87,6 +89,10 @@ pub(super) async fn stop_and_capture_audio(
             return Err(FailureCategory::Internal);
         }
     };
+    #[cfg(target_os = "linux")]
+    if let Some(outcome) = echo_outcome {
+        report_echo_outcome(app, outcome);
+    }
     match termination {
         audio::RecordingTermination::Complete => {}
         audio::RecordingTermination::StreamError => {
@@ -101,7 +107,7 @@ pub(super) async fn stop_and_capture_audio(
                 "Recording stopped at the {} minute limit. Verenu is using what it recorded.",
                 audio::MAX_RECORDING_SECONDS / 60
             );
-            app.emit("verenu:error", notice).ok();
+            emit_error(app, &notice);
         }
         audio::RecordingTermination::DroppedSamples => {
             log::warn!("pipeline: rejected recording because audio samples were dropped");
@@ -126,6 +132,26 @@ pub(super) async fn stop_and_capture_audio(
         recovery_write_failed,
         stream_error: termination == audio::RecordingTermination::StreamError,
     })
+}
+
+/// The Audio settings page keeps showing a problem. The notices appear only when
+/// it is new, so a missing tool does not interrupt every dictation.
+#[cfg(target_os = "linux")]
+fn report_echo_outcome(
+    app: &AppHandle,
+    outcome: Result<(), crate::media::pipewire_echo::EchoProblem>,
+) {
+    if !crate::media::pipewire_echo::record_outcome(outcome) {
+        return;
+    }
+    let message = outcome.err().map(|problem| problem.message());
+    app.emit("verenu:echo-cancellation-problem", message).ok();
+    if let Some(message) = message {
+        app.emit("verenu:model-notice", message).ok();
+        if !crate::is_dev_session() {
+            crate::system::notify::notify_echo_cancellation_problem(app, message);
+        }
+    }
 }
 
 pub(super) fn validate_captured_audio(
@@ -220,9 +246,9 @@ pub(super) async fn open_config_and_context(
         }
     };
     let mut cfg = store::load_pipeline_config(&settings_store);
-    if let Err(message) = validate_transcription_chain(&cfg, None) {
+    if let Err(ChainProblem { category, message }) = validate_transcription_chain(&cfg, None) {
         show_error_pill(app, &message).await;
-        return Err(FailureCategory::NotConfigured);
+        return Err(category);
     }
     let mapping = resolve_app_mapping(Some(&settings_store), process_name);
     let everywhere_context = db::query_context(app.state::<DbHandle>().inner(), db::EVERYWHERE_CONTEXT_ID).ok();
@@ -262,7 +288,7 @@ pub(super) async fn transcribe_any(
         let state = manager.state();
         let already_warm = state.is_loaded && state.current_model_id.as_deref() == Some(model);
         if !already_warm {
-            show_pill(app, "loading_local_model");
+            pill_model_loading(app);
         }
         let result = crate::local_stt::transcribe::transcribe(
             manager,
@@ -272,6 +298,11 @@ pub(super) async fn transcribe_any(
             audio.sample_rate,
             language.to_string(),
             vocabulary.clone(),
+            false,
+            {
+                let app = app.clone();
+                move || pill_model_ready(&app)
+            },
         )
         .await;
         if already_warm {
@@ -285,7 +316,8 @@ pub(super) async fn transcribe_any(
             );
         }
         if !already_warm {
-            show_pill(app, "processing");
+            // Also covers a model that could not be loaded.
+            pill_model_ready(app);
         }
         return result;
     }
@@ -300,7 +332,7 @@ pub(super) async fn transcribe_any(
     let timeout = std::time::Duration::from_secs((20 + audio.duration_ms / 500).min(120));
     let result = tokio::time::timeout(
         timeout,
-        transcription::transcribe(audio.wav_bytes()?, target, key, language, model, gen),
+        transcription::transcribe(audio.wav_bytes()?, target, key, language, model, gen, vocabulary),
     )
     .await
     .unwrap_or_else(|_| Err(anyhow::anyhow!("cloud transcription timeout")));
@@ -328,13 +360,14 @@ pub(super) async fn confirm_offline(app: &AppHandle) -> bool {
     crate::system::connectivity::confirm_offline(checks_enabled).await
 }
 
+/// The error is the message the user has already been shown.
 pub(super) async fn run_transcription(
     app: &AppHandle,
     audio: &CapturedAudio,
     cfg: &store::PipelineConfig,
     gen: u64,
     telemetry: &PipelineTelemetry,
-) -> Option<(String, String, Option<TranscriptCandidate>)> {
+) -> Result<(String, String, Option<TranscriptCandidate>), String> {
     log::debug!(
         "pipeline: transcription stage start gen={} provider={} model={} language={} wav_bytes={} pcm_samples={}",
         gen,
@@ -346,13 +379,23 @@ pub(super) async fn run_transcription(
     );
 
     let dual_enabled = cfg.dual_transcription_enabled && transcription_model_chain(cfg).len() > 1;
-    let (raw, provider_id, model, alternate_result) = match if dual_enabled {
-        run_dual_transcription_candidates(app, audio, cfg, gen, telemetry).await
+    let mut empty_moonshine_model = None;
+    let mut result = if dual_enabled {
+        run_dual_transcription_candidates(app, audio, cfg, gen, telemetry, &mut empty_moonshine_model).await
     } else {
-        run_primary_transcription_chain(app, audio, cfg, gen, telemetry)
+        run_primary_transcription_chain(app, audio, cfg, gen, telemetry, &mut empty_moonshine_model)
             .await
             .map(|(raw, provider, model)| (raw, provider, model, None))
-    } {
+    };
+    if result.is_err() {
+        if let Some(model) = forced_model(audio, empty_moonshine_model).await {
+            if let Some(raw) = force_local_text(app, audio, cfg, &model).await {
+                log::info!("pipeline: forced first word recovered text gen={gen} model={model}");
+                result = Ok((raw, store::LOCAL.to_string(), model, None));
+            }
+        }
+    }
+    let (raw, provider_id, model, alternate_result) = match result {
         Ok((raw, provider_id, model, alternate)) => (raw, provider_id, model, alternate),
         Err(error) => {
             let user_msg = crate::api::user_facing_error(&error);
@@ -363,18 +406,15 @@ pub(super) async fn run_transcription(
             );
             if crate::api::is_connectivity_error(&error) && confirm_offline(app).await {
                 emit_connectivity_recheck(app);
-                show_error_pill(
-                    app,
-                    "No internet connection — check your network and try again.",
-                )
-                .await;
-                return None;
+                let message = "No internet connection — check your network and try again.";
+                show_error_pill(app, message).await;
+                return Err(message.to_string());
             }
             if crate::api::is_retryable_provider_error(&error) {
                 emit_provider_recheck(app);
             }
             show_error_pill(app, &user_msg).await;
-            return None;
+            return Err(user_msg);
         }
     };
 
@@ -392,12 +432,9 @@ pub(super) async fn run_transcription(
         prepare_transcript_text(&raw, alternate_result.is_some(), corroborated_candidate);
     if primary_text.is_empty() {
         telemetry.discarded(FailureCategory::EmptyResponse);
-        show_error_pill(
-            app,
-            "Nothing transcribed - please try speaking more clearly",
-        )
-        .await;
-        return None;
+        let message = "Nothing transcribed - please try speaking more clearly";
+        show_error_pill(app, message).await;
+        return Err(message.to_string());
     }
     let alternate = alternate_result.and_then(|(text, provider, model)| {
         let text = prepare_transcript_text(&text, true, corroborated_candidate);
@@ -426,7 +463,62 @@ pub(super) async fn run_transcription(
         ),
         None => format!("{provider_id}/{model}/transcription"),
     };
-    Some((primary_text, api_used, alternate))
+    Ok((primary_text, api_used, alternate))
+}
+
+/// Remembers the first Moonshine model that returned nothing. Text cannot be forced
+/// from any other engine.
+fn note_empty_model(empty_moonshine_model: &mut Option<String>, provider: &str, model: String) {
+    let is_moonshine = provider == store::LOCAL
+        && crate::local_stt::model::manifest_by_id(&model).is_some_and(|manifest| {
+            manifest.engine_type == crate::local_stt::model::LocalSttEngineType::MoonshineStreaming
+        });
+    if is_moonshine {
+        empty_moonshine_model.get_or_insert(model);
+    }
+}
+
+/// The local model to force text from after every model failed. It must have run and
+/// returned nothing on a recording with clear speech, because forcing writes words for
+/// any sound, including noise.
+async fn forced_model(audio: &CapturedAudio, empty_moonshine_model: Option<String>) -> Option<String> {
+    let model = empty_moonshine_model?;
+    let samples = Arc::clone(&audio.samples_16k);
+    let clear = tokio::task::spawn_blocking(move || crate::media::vad::has_clear_speech(&samples))
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|result| result)
+        .inspect_err(|error| log::warn!("pipeline: clear speech check failed error={error}"));
+    clear.unwrap_or(false).then_some(model)
+}
+
+async fn force_local_text(
+    app: &AppHandle,
+    audio: &CapturedAudio,
+    cfg: &store::PipelineConfig,
+    model: &str,
+) -> Option<String> {
+    let manager = app
+        .state::<crate::local_stt::LocalTranscriptionManager>()
+        .inner()
+        .clone();
+    crate::local_stt::transcribe::transcribe(
+        manager,
+        app.clone(),
+        model.to_string(),
+        Arc::clone(&audio.samples_16k),
+        audio.sample_rate,
+        cfg.transcription_language.clone(),
+        cfg.speech_vocabulary.clone(),
+        true,
+        || {},
+    )
+    .await
+    .inspect_err(|error| {
+        log::warn!("pipeline: forced first word failed error={}", trim_err(&error.to_string()));
+    })
+    .ok()
+    .filter(|text| !text.is_empty())
 }
 
 const DUAL_TRANSCRIPTION_TIMEOUT_SECS: u64 = 30;
@@ -440,12 +532,14 @@ async fn run_dual_transcription_candidates(
     cfg: &store::PipelineConfig,
     gen: u64,
     telemetry: &PipelineTelemetry,
+    empty_moonshine_model: &mut Option<String>,
 ) -> anyhow::Result<(String, String, String, Option<(String, String, String)>)> {
     let chain = runtime_model_chain(Some(app), cfg, "transcription");
     let mut next_index = 0usize;
     let mut in_flight = tokio::task::JoinSet::<CandidateOutcome>::new();
     let mut successes = Vec::<(usize, String, String, String)>::new();
     let mut last_err: Option<anyhow::Error> = None;
+    let mut heard_nothing = false;
 
     let mut offline = crate::system::connectivity::recently_confirmed_offline();
     loop {
@@ -495,6 +589,7 @@ async fn run_dual_transcription_candidates(
                 }
             }
             Ok((index, provider, model, Ok(_))) => {
+                heard_nothing = true;
                 telemetry.provider_unusable(Stage::Transcription, &provider, &model, FailureCategory::EmptyResponse);
                 log::warn!(
                     "pipeline: dual transcription candidate empty index={} provider={} model={}",
@@ -502,6 +597,7 @@ async fn run_dual_transcription_candidates(
                     provider,
                     model
                 );
+                note_empty_model(empty_moonshine_model, &provider, model);
             }
             Ok((index, provider, model, Err(error))) => {
                 telemetry.provider_failed(Stage::Transcription, &provider, &model, &error);
@@ -530,10 +626,7 @@ async fn run_dual_transcription_candidates(
     let Some((primary_text, primary_provider, primary_model, alternate)) =
         select_dual_transcription_successes(successes, telemetry)
     else {
-        if let Some(error) = last_err {
-            return Err(error);
-        }
-        anyhow::bail!("Nothing transcribed - please try speaking more clearly");
+        return Err(chain_error(last_err, heard_nothing));
     };
     Ok((primary_text, primary_provider, primary_model, alternate))
 }
@@ -555,6 +648,45 @@ fn select_dual_transcription_successes(
 #[cfg(test)]
 mod dual_selection_tests {
     use super::*;
+
+    #[test]
+    fn a_model_that_heard_nothing_outranks_one_that_could_not_run() {
+        let missing = || Some(anyhow::anyhow!("Download the selected local model."));
+        assert!(chain_error(missing(), true).to_string().starts_with("Nothing transcribed"));
+        assert!(chain_error(missing(), false).to_string().starts_with("Download"));
+        assert!(chain_error(None, false).to_string().starts_with("Nothing transcribed"));
+    }
+
+    #[test]
+    fn an_earlier_empty_model_does_not_take_the_place_of_moonshine() {
+        let mut empty = None;
+        for (provider, model) in [
+            ("groq", "moonshine-tiny"),
+            (store::LOCAL, "whisper-small"),
+            (store::LOCAL, "moonshine-tiny"),
+            (store::LOCAL, "moonshine-small"),
+        ] {
+            note_empty_model(&mut empty, provider, model.to_string());
+        }
+        assert_eq!(empty.as_deref(), Some("moonshine-tiny"));
+    }
+
+    #[tokio::test]
+    async fn text_is_forced_only_from_an_empty_moonshine_model_with_clear_speech() {
+        let empty = || Some("moonshine-tiny".to_string());
+        let loud = CapturedAudio::from_samples(vec![0.2; 16_000], 16_000, 1_000);
+        assert_eq!(forced_model(&loud, empty()).await, None, "loud audio alone is not speech");
+
+        let wav = include_bytes!("../../../resources/model-speed-sample.wav");
+        let speech = hound::WavReader::new(wav.as_slice())
+            .expect("sample")
+            .samples::<i16>()
+            .map(|sample| f32::from(sample.expect("sample")) / 32_768.0)
+            .collect();
+        let speech = CapturedAudio::from_samples(speech, 16_000, 1_000);
+        assert_eq!(forced_model(&speech, None).await, None);
+        assert_eq!(forced_model(&speech, empty()).await, empty());
+    }
 
     #[test]
     fn selected_dual_candidate_records_fallback_only_when_primary_is_missing() {
@@ -649,8 +781,10 @@ async fn run_primary_transcription_chain(
     cfg: &store::PipelineConfig,
     gen: u64,
     telemetry: &PipelineTelemetry,
+    empty_moonshine_model: &mut Option<String>,
 ) -> anyhow::Result<(String, String, String)> {
     let mut last_err: Option<anyhow::Error> = None;
+    let mut heard_nothing = false;
     let mut offline = crate::system::connectivity::recently_confirmed_offline();
     for (provider_index, (provider_id, model)) in
         runtime_model_chain(Some(app), cfg, "transcription")
@@ -691,12 +825,16 @@ async fn run_primary_transcription_chain(
                 );
                 return Ok((raw, provider_id, model));
             }
-            Ok(_) => telemetry.provider_unusable(
-                Stage::Transcription,
-                &provider_id,
-                &model,
-                FailureCategory::EmptyResponse,
-            ),
+            Ok(_) => {
+                heard_nothing = true;
+                telemetry.provider_unusable(
+                    Stage::Transcription,
+                    &provider_id,
+                    &model,
+                    FailureCategory::EmptyResponse,
+                );
+                note_empty_model(empty_moonshine_model, &provider_id, model);
+            }
             Err(e) => {
                 telemetry.provider_failed(Stage::Transcription, &provider_id, &model, &e);
                 let retryable = crate::api::is_retryable_provider_error(&e);
@@ -719,7 +857,14 @@ async fn run_primary_transcription_chain(
         }
     }
 
-    Err(last_err.unwrap_or_else(|| {
-        anyhow::anyhow!("Nothing transcribed - please try speaking more clearly")
-    }))
+    Err(chain_error(last_err, heard_nothing))
+}
+
+/// Why no model in the chain produced text. A model that worked and heard nothing says more about
+/// the recording than another model that is missing or unreachable.
+fn chain_error(last_err: Option<anyhow::Error>, heard_nothing: bool) -> anyhow::Error {
+    match last_err {
+        Some(error) if !heard_nothing => error,
+        _ => anyhow::anyhow!("Nothing transcribed - please try speaking more clearly"),
+    }
 }

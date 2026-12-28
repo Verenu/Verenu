@@ -1,5 +1,6 @@
 package com.verenu.app
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.content.res.Configuration
@@ -18,6 +19,7 @@ class MainActivity : TauriActivity() {
   @Volatile private var navOverlapPx = 0
   @Volatile private var imeVisible = false
   private var navBarPx = 0
+  private var shown = false
   private var syncMulticastLock: WifiManager.MulticastLock? = null
 
   override fun onStart() {
@@ -50,6 +52,7 @@ class MainActivity : TauriActivity() {
       @JavascriptInterface
       fun imeVisible(): Boolean = this@MainActivity.imeVisible
     }, "VerenuInsets")
+    VerenuShell(this, webView)
     webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateNavOverlap() }
   }
 
@@ -67,6 +70,7 @@ class MainActivity : TauriActivity() {
       VerenuKeystore(this).deleteProviderCredentials()
     }
     VerenuPendingDeletion.wipeBeforeWebView(dataDir, android.os.Process.myPid())
+    theme.applyStyle(R.style.VerenuAccent, true)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     // Portrait only: Verenu has no landscape layout. (Android 16 ignores this on
@@ -78,6 +82,18 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  // Android recreates a task it kept in Recents with its old intent, then delivers the
+  // background start here.
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (!shown && intent.getBooleanExtra(EXTRA_BACKGROUND_START, false)) moveTaskToBack(true)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    shown = true
+  }
+
   companion object {
     const val EXTRA_BACKGROUND_START = "verenu_background_start"
   }
@@ -86,7 +102,9 @@ class MainActivity : TauriActivity() {
     val content = findViewById<View>(android.R.id.content) ?: return
     val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
       Configuration.UI_MODE_NIGHT_YES
-    content.setBackgroundColor(Color.parseColor(if (night) "#161514" else "#fcfcfa"))
+    if (!VerenuShell.paintLast(this)) {
+      content.setBackgroundColor(Color.parseColor(if (night) "#161514" else "#fcfcfa"))
+    }
     val baseLeft = content.paddingLeft
     val baseTop = content.paddingTop
     val baseRight = content.paddingRight

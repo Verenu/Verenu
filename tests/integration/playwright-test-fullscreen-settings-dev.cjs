@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
 const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
 
 const APP_NAV_LABELS = ['Home', 'Dictionary', 'Snippets', 'Style'];
-const SECTION_LABELS = ['General', 'App Mappings', 'Providers', 'Models', 'Privacy', 'Audio', 'About'];
+const SECTION_LABELS = ['General', 'App Mappings', 'Models & providers', 'Privacy', 'Microphone & sound', 'About'];
 
 const errors = [];
 const check = (ok, message) => { if (!ok) errors.push(message); };

@@ -255,8 +255,10 @@ impl LocalTranscriptionManager {
         let started_at = Instant::now();
         let manager = self.clone();
         let app_handle = app.clone();
+        let report = crate::analytics::ModelDownload::start(app, crate::analytics::DownloadKind::SpeechModel);
         tauri::async_runtime::spawn(async move {
             let result = download_model(&app_handle, &manifest, &root, Arc::clone(&cancel)).await;
+            report.end(&app_handle, &result, cancel.load(Ordering::Relaxed));
 
             if let Ok(mut guard) = manager.download_task.lock() {
                 *guard = None;
@@ -436,10 +438,13 @@ impl LocalTranscriptionManager {
         sample_rate: u32,
         language: &str,
         vocabulary: &super::vocabulary::Vocabulary,
+        force_text: bool,
         cancellation: &std::sync::atomic::AtomicBool,
+        on_ready: impl FnOnce(),
     ) -> anyhow::Result<String> {
         let _use_guard = self.preload_gate.blocking_read();
         self.ensure_loaded(app, model_id)?;
+        on_ready();
         self.touch_activity();
         let mut guard = self
             .engine
@@ -448,7 +453,11 @@ impl LocalTranscriptionManager {
         let engine = guard
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("local model is not loaded"))?;
-        let result = engine.transcribe(samples, sample_rate, language, vocabulary, cancellation);
+        let result = if force_text {
+            engine.transcribe_forced(samples, sample_rate, cancellation)
+        } else {
+            engine.transcribe(samples, sample_rate, language, vocabulary, cancellation)
+        };
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if result.is_err() && matches!(engine, super::engine::LoadedLocalSttEngine::FluidAudio(_)) {
             *guard = None;
@@ -591,7 +600,7 @@ impl LocalTranscriptionManager {
         let root = self.prepare_models_dir()?;
         if !manifest.is_downloaded(&root) {
             log::warn!("local-stt: load requested but model not downloaded id={model_id}");
-            anyhow::bail!("Download the selected local model.")
+            anyhow::bail!(super::MODEL_NOT_DOWNLOADED)
         }
         log::info!(
             "local-stt: loading model id={model_id} engine={:?}",

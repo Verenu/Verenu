@@ -21,6 +21,10 @@ pub async fn transcribe(
     sample_rate: u32,
     language: String,
     vocabulary: super::vocabulary::Vocabulary,
+    // Set only for confirmed speech that already came back empty.
+    force_text: bool,
+    // Runs once the model is in memory, before it starts on the audio.
+    on_ready: impl FnOnce() + Send + 'static,
 ) -> anyhow::Result<String> {
     let permit = if let Some(permit) = manager.transcription_permit() {
         permit
@@ -39,7 +43,9 @@ pub async fn transcribe(
             sample_rate,
             &language,
             &vocabulary,
+            force_text,
             &cancellation,
+            on_ready,
         )
     });
     match tokio::time::timeout(LOCAL_TRANSCRIPTION_TIMEOUT, task).await {

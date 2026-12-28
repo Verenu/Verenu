@@ -1,20 +1,17 @@
-# Setup wizard screenshots
+# API key screenshots
 
-Screenshots for the "how do I get an API key?" tutorial on step 2 of the first-run
-wizard (`src/lib/setup/steps/ApiKeyStep.svelte`).
+Screenshots for "Show me how" on the key screen of setup
+(`src/lib/setup/scenes/KeyGuide.svelte`).
 
 ## How it works
 
-`ApiKeyStep.svelte` picks these up with
+`KeyGuide.svelte` picks these up with
 `import.meta.glob('/src/assets/setup/*.png', { eager: true, query: '?url', import: 'default' })`.
 
-The glob is **root-absolute on purpose** — a `'../../../assets/setup/*.png'` relative
-glob does not resolve from inside a `.svelte` module and silently matches nothing.
-
-Nothing is imported by name, so **missing files are not an error** — a slot with no
-image renders a placeholder frame. Drop a PNG in with the right filename and it
-appears on the next dev-server start. (Vite resolves the glob at startup; adding the
-first file to an empty folder needs a restart, not just a reload.)
+The glob is **root-absolute on purpose**. Nothing is imported by name, so a
+missing file is not an error: that step shows its caption without a picture. Vite
+resolves the glob at startup, so adding the first file to an empty folder needs a
+restart, not just a reload.
 
 ## Filenames
 
@@ -29,14 +26,12 @@ google-1-signin.png     google-2-apikey.png   google-3-create.png     google-4-c
 openai-1-signin.png     openai-2-keys.png     openai-3-create.png     openai-4-copy.png
 ```
 
-`local` has no tutorial (no key required) and needs no images.
-
 OpenAI's four cover key creation only. Adding a billing card is deliberately not
-shown — that flow changes often and is outside what the wizard is teaching.
+shown — that flow changes often and is outside what setup is teaching.
 
 ## Capturing and annotating
 
-Current set: 1200×675 (16:9 at 2x for the carousel frame), cropped tightly around
+Current set: 1200×675 (16:9 at 2x for the guide), cropped tightly around
 the relevant provider panel. The target uses a 3px coral outline and soft halo,
 with one short instruction label and an arrow that ends beside the control.
 Instruction labels never cover the control being explained.

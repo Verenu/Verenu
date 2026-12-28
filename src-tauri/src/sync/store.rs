@@ -34,7 +34,8 @@ pub fn set_sync_applying(conn: &Connection, applying: bool) -> Result<()> {
 
 pub fn self_uuid(conn: &Connection) -> Result<Option<String>> {
     let uuid: Option<String> = conn
-        .query_row("SELECT uuid FROM sync_identity LIMIT 1", [], |r| r.get(0))
+        .prepare_cached("SELECT uuid FROM sync_identity LIMIT 1")?
+        .query_row([], |r| r.get(0))
         .optional()?;
     Ok(uuid)
 }
@@ -295,11 +296,15 @@ pub struct LogEntry {
 
 pub fn changes_since(conn: &Connection, after_seq: i64, limit: i64) -> Result<Vec<LogEntry>> {
     let mut stmt = conn.prepare_cached(
+        // Walks forward from the cursor and stops at the limit, so a page costs
+        // the same however long the log is.
         "SELECT seq, table_name, row_uuid, op, ts_ms, origin, origin_seq
-         FROM (SELECT seq, table_name, row_uuid, op, ts_ms, origin, origin_seq,
-                      MAX(seq) OVER (PARTITION BY table_name, row_uuid) AS max_seq
-               FROM sync_log WHERE seq > ?1)
-         WHERE seq = max_seq
+         FROM sync_log AS entry
+         WHERE seq > ?1
+           AND NOT EXISTS (SELECT 1 FROM sync_log AS newer
+                           WHERE newer.table_name = entry.table_name
+                             AND newer.row_uuid = entry.row_uuid
+                             AND newer.seq > entry.seq)
          ORDER BY seq ASC
          LIMIT ?2",
     )?;
@@ -326,6 +331,10 @@ pub fn max_log_seq(conn: &Connection) -> Result<i64> {
     Ok(seq)
 }
 
+/// Removes every entry up to the slowest peer's cursor that a newer entry for
+/// the same row supersedes. This runs after each session, so after a first full
+/// pass it only looks at rows logged since the previous one: an entry can only
+/// become removable when its row gets a newer entry or the bound passes it.
 pub fn compact_log(conn: &Connection) -> Result<usize> {
     let _ = maintain_peer_lifecycle(conn)?;
     let min_cursor: Option<i64> = conn
@@ -336,20 +345,40 @@ pub fn compact_log(conn: &Connection) -> Result<usize> {
         )
         .optional()?
         .flatten();
-    let n = if let Some(min_cursor) = min_cursor {
+    let bound = min_cursor.unwrap_or(i64::MAX).min(max_log_seq(conn)?);
+    // Temporary, so each connection starts with a full pass.
+    conn.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS sync_compaction
+           (id INTEGER PRIMARY KEY CHECK (id = 1), bound INTEGER NOT NULL)",
+    )?;
+    let previous: Option<i64> = conn
+        .query_row("SELECT bound FROM temp.sync_compaction", [], |r| r.get(0))
+        .optional()?;
+    let n = if let Some(previous) = previous {
+        // NOT INDEXED keeps SQLite from reading the whole covering index.
         conn.execute(
-            "DELETE FROM sync_log
-             WHERE seq <= ?1
-               AND seq NOT IN (SELECT MAX(seq) FROM sync_log GROUP BY table_name, row_uuid)",
-            params![min_cursor],
+            "DELETE FROM sync_log WHERE seq IN (
+               SELECT old.seq
+               FROM (SELECT table_name, row_uuid, MAX(seq) AS latest
+                     FROM sync_log NOT INDEXED
+                     WHERE seq > ?1 GROUP BY table_name, row_uuid) AS recent
+               CROSS JOIN sync_log AS old
+                 ON old.table_name = recent.table_name AND old.row_uuid = recent.row_uuid
+               WHERE old.seq < recent.latest AND old.seq <= ?2)",
+            params![previous, bound],
         )?
     } else {
         conn.execute(
             "DELETE FROM sync_log
-             WHERE seq NOT IN (SELECT MAX(seq) FROM sync_log GROUP BY table_name, row_uuid)",
-            [],
+             WHERE seq <= ?1
+               AND seq NOT IN (SELECT MAX(seq) FROM sync_log GROUP BY table_name, row_uuid)",
+            params![bound],
         )?
     };
+    conn.execute(
+        "INSERT OR REPLACE INTO temp.sync_compaction (id, bound) VALUES (1, ?1)",
+        params![bound],
+    )?;
 
     Ok(n)
 }

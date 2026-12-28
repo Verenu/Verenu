@@ -13,6 +13,7 @@ import {
   CATALOG,
   catalogEntry,
   catalogFor,
+  isRetiredOpenAiSpeechModel,
   migrateDeprecatedCleanupModel,
   modelDisplayLabel,
   modelId,
@@ -180,6 +181,7 @@ export function discoveredRows(ctx: PickerContext): ModelRow[] {
     for (const id of cache!.ids) {
       if (catalogEntry(provider, id)) continue;
       if (ctx.task === 'cleanup' && migrateDeprecatedCleanupModel(provider, id) !== id) continue;
+      if (isRetiredOpenAiSpeechModel(provider, id)) continue;
       const info = cache!.metadata?.[id];
       if (!info?.tasks.includes(ctx.task)) continue;
       const keyed = ctx.apiKeyStatus[provider];
@@ -203,6 +205,7 @@ export function unverifiedRows(ctx: PickerContext): ModelRow[] {
     for (const id of cache!.ids) {
       if (catalogEntry(provider, id)) continue;
       if (ctx.task === 'cleanup' && migrateDeprecatedCleanupModel(provider, id) !== id) continue;
+      if (isRetiredOpenAiSpeechModel(provider, id)) continue;
       if (cache!.metadata?.[id]) continue;
       if (otherModality.test(id)) continue;
       const looksTranscription = transcriptionish.test(id);
@@ -355,7 +358,7 @@ export function unavailableMessages(
   ctx: PickerContext,
 ): string[] {
   const chain = [defaultModel, ...fallbacks];
-  const taskName = task === 'transcription' ? 'Transcription' : 'Clean-up';
+  const taskName = task === 'transcription' ? 'Transcription' : 'Cleanup';
 
   const unsupported = chain.flatMap((id, index) => {
     if (!unsupportedLocalPick(id, ctx)) return [];

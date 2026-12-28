@@ -50,12 +50,12 @@
     <svg viewBox="0 0 {W} {height}" preserveAspectRatio="none">
       <defs>
         <linearGradient id="{uid}-fill" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22" />
-          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0" />
+          <stop offset="0%" stop-color="var(--ink-mute)" stop-opacity="0.16" />
+          <stop offset="100%" stop-color="var(--ink-mute)" stop-opacity="0" />
         </linearGradient>
       </defs>
       <path d={plot.area} fill="url(#{uid}-fill)" />
-      <path d={plot.line} fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+      <path d={plot.line} fill="none" stroke="var(--ink-mute)" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
       {#if hover !== null}
         <line x1={plot.xs[hover]} x2={plot.xs[hover]} y1="0" y2={height} stroke="var(--ink-faint)" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" />
       {/if}
@@ -64,16 +64,16 @@
       <div class="tip"><strong>{format(active.value)}</strong><span>{new Date(active.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span></div>
     {/if}
   {:else}
-    <span class="empty">Collecting…</span>
+    <span class="empty">No samples yet</span>
   {/if}
 </div>
 
 <style>
   .trend { position:relative; animation:dx-reveal 700ms var(--ui-ease-out, ease) both; }
   svg { display:block; width:100%; height:100%; overflow:visible; }
-  .tip { position:absolute; top:0; right:0; display:flex; gap:8px; align-items:baseline; padding:3px 8px; border-radius:var(--r-sm); background:var(--bg-elev); border:1px solid var(--line); font-size:11px; color:var(--ink-mute); pointer-events:none; }
+  .tip { position:absolute; top:0; right:0; display:flex; gap:8px; align-items:baseline; padding:3px 8px; border-radius:var(--r-sm); background:var(--bg-elev); border:1px solid var(--line); font-size:var(--fs-caption); color:var(--ink-mute); pointer-events:none; }
   .tip strong { color:var(--ink); font-weight:500; font-variant-numeric:tabular-nums; }
-  .empty { display:block; padding-top:calc(50% - 10px); font-size:11px; color:var(--ink-faint); text-align:center; }
+  .empty { align-items:center; color:var(--ink-mute); display:flex; font-size:var(--fs-small); height:100%; }
   @keyframes dx-reveal { from { clip-path:inset(0 100% 0 0); } to { clip-path:inset(0 0 0 0); } }
   @media (prefers-reduced-motion: reduce) { .trend { animation:none; } }
 </style>

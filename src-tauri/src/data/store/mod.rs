@@ -559,6 +559,7 @@ pub const PLAY_START_STOP_SOUNDS: &str = "play_start_stop_sounds";
 pub const SOUND_EFFECTS_VOLUME: &str = "sound_effects_volume";
 pub const SETUP_COMPLETE: &str = "setup_complete";
 pub const SETUP_PROGRESS: &str = "setup_progress";
+pub const TAP_HINTS_SHOWN: &str = "tap_hints_shown";
 pub const CLIPBOARD_PHRASE: &str = "clipboard_phrase";
 pub const CLIPBOARD_PHRASE_ENABLED: &str = "clipboard_phrase_enabled";
 pub const LEGACY_FEATURES_ENABLED: &str = "legacy_features_enabled";
@@ -576,6 +577,7 @@ pub const ACCENT_COLOR: &str = "accent_color";
 pub const CUSTOM_THEME: &str = "custom_theme";
 pub const CUSTOM_THEMES: &str = "custom_themes";
 pub const INTERFACE_FONT: &str = "interface_font";
+pub const PILL_EDGE: &str = "pill_edge";
 pub const ANDROID_PILL_POSITION: &str = "android_pill_position";
 pub const ANDROID_PILL_DOCK_POSITION: &str = "android_pill_dock_position";
 pub const ANDROID_PILL_COVER_KEYBOARD_MIC: &str = "android_pill_cover_keyboard_mic";
@@ -610,6 +612,8 @@ pub(crate) const T3_INTEGRATION: &str = "t3_integration";
 pub(crate) const KEY_T3_INTEGRATION: &str = "key_t3_integration";
 pub(crate) const T3_INTEGRATION_ALTERNATE: &str = "t3_integration_alternate";
 pub(crate) const KEY_T3_INTEGRATION_ALTERNATE: &str = "key_t3_integration_alternate";
+/// Changed only by `browser_apps_set`, never through `save_setting` or by an agent.
+pub(crate) const BROWSER_APPS: &str = "browser_apps";
 pub(crate) const GITHUB_COMMIT_CACHE: &str = "github_commit_cache";
 pub const AUTOSTART_ENABLED: &str = "autostart_enabled";
 pub const CAPS_LOCK_UPPERCASE: &str = "caps_lock_uppercase_enabled";
@@ -643,6 +647,13 @@ pub fn is_supported_history_retention(value: &str) -> bool {
 
 pub fn is_supported_local_model_memory_policy(value: &str) -> bool {
     LOCAL_MODEL_MEMORY_POLICY_OPTIONS.contains(&value)
+}
+
+/// Screen edges the desktop dictation pill can sit on. The first is the default.
+pub const PILL_EDGE_OPTIONS: &[&str] = &["bottom", "top", "left", "right"];
+
+pub fn is_supported_pill_edge(value: &str) -> bool {
+    PILL_EDGE_OPTIONS.contains(&value)
 }
 
 pub const INTERFACE_FONT_OPTIONS: &[&str] = &["default", "system", "mono"];

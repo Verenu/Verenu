@@ -1,28 +1,23 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { crossfade, fade, fly } from 'svelte/transition';
-  import { expoOut } from 'svelte/easing';
-  import { appStore } from '../../stores';
+  import { fade } from 'svelte/transition';
+  import { openSetupSettings } from '../../settingsNavigation';
+  import { settingsSearchNavigation } from '../../settingsSearch.svelte';
   import { invoke, listen } from '../../tauri';
-  import { MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
+  import { MOTION_MS, motionMs } from '../../motion';
   import { frontendIpcActivity, type DiagnosticsSnapshot, type StructuredLogEntry } from '../../diagnostics';
-  import { analyze, buildReport, clockTime, operationRows, type FindingView } from '../../diagnosticsInsights';
-  import OverviewView from '../developer/OverviewView.svelte';
-  import PipelineView from '../developer/PipelineView.svelte';
-  import FailuresView from '../developer/FailuresView.svelte';
-  import LogsView from '../developer/LogsView.svelte';
-  import ResourcesView from '../developer/ResourcesView.svelte';
+  import { buildReport, clockTime, formatTrace, type FindingView } from '../../diagnosticsInsights';
+  import { readDiagnostics, scrubReport, type ProblemAction, type Run } from '../../diagnosticsProblems';
+  import Icon from '../Icon.svelte';
+  import Tabs from '../Tabs.svelte';
   import BenchmarkView from '../developer/BenchmarkView.svelte';
+  import DictationsView from '../developer/DictationsView.svelte';
+  import LogsView from '../developer/LogsView.svelte';
+  import OverviewView from '../developer/OverviewView.svelte';
+  import ResourcesView from '../developer/ResourcesView.svelte';
   import SettingsView from '../developer/SettingsView.svelte';
 
-  const [send, receive] = crossfade({ duration: motionMs(MOTION_MS.fast), easing: expoOut });
-
-  type View = 'overview' | 'pipeline' | 'failures' | 'logs' | 'resources' | 'benchmark' | 'settings';
-  const views: { id: View; label: string }[] = [
-    { id: 'overview', label: 'Overview' }, { id: 'pipeline', label: 'Pipeline' },
-    { id: 'failures', label: 'Failures' }, { id: 'logs', label: 'Logs' },
-    { id: 'resources', label: 'Resources' }, { id: 'benchmark', label: 'Benchmark' }, { id: 'settings', label: 'Developer Settings' },
-  ];
+  type View = 'overview' | 'dictations' | 'logs' | 'resources' | 'benchmark' | 'settings';
 
   const emptySnapshot: DiagnosticsSnapshot = {
     generated_at_ms: 0, profiler_enabled: false, profiling_recording: false,
@@ -37,26 +32,40 @@
   };
 
   let view = $state<View>('overview');
-  let snapshot = $state<DiagnosticsSnapshot>(emptySnapshot);
-  let frontendMetrics = $state(frontendIpcActivity.snapshot());
-  let recording = $state(false);
-  let selectedTrace = $state<string | null>(null);
+  let snapshot = $state.raw<DiagnosticsSnapshot>(emptySnapshot);
+  let frontendMetrics = $state.raw(frontendIpcActivity.snapshot());
+  let keepMeasuring = $state(false);
+  let selectedRun = $state<string | null>(null);
   let logQuery = $state('');
   let logLevel = $state('all');
   let logSubsystem = $state('all');
-  let logTrace = $state('');
+  let logSpan = $state<{ id: string; label: string; from: number; to: number } | null>(null);
   let status = $state('');
   let statusTimer: ReturnType<typeof setTimeout> | null = null;
   let refreshRunning = false;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let refreshSoon: ReturnType<typeof setTimeout> | null = null;
 
-  const findings = $derived(analyze(snapshot, frontendMetrics));
-  const ipcPerMinute = $derived(operationRows(snapshot, frontendMetrics).reduce((sum, row) => sum + row.calls_per_minute, 0));
+  const now = $derived(snapshot.generated_at_ms || Date.now());
+  const read = $derived(readDiagnostics(snapshot, frontendMetrics, now));
+  const problemCount = $derived(read.problems.filter((problem) => problem.current).length);
   const audioActive = $derived(snapshot.runtime.audio?.active === true);
   const pipelineActive = $derived(snapshot.active_pipelines.length > 0);
-  const pillLabel = $derived(audioActive ? 'recording' : pipelineActive ? 'processing' : appStore.pillState || 'idle');
-  const failureCount = $derived(snapshot.failure_groups.reduce((sum, group) => sum + group.count, 0));
+  const tabs = $derived<{ value: View; label: string; count?: number; alert?: boolean }[]>([
+    { value: 'overview', label: 'Overview', ...(problemCount ? { count: problemCount, alert: true } : {}) },
+    { value: 'dictations', label: 'Dictations' }, { value: 'logs', label: 'Logs' }, { value: 'resources', label: 'Resources' },
+    { value: 'benchmark', label: 'Benchmark' }, { value: 'settings', label: 'Developer Settings' },
+  ]);
+
+  // Settings search names a place on one of the tabs, so show that tab before the page looks for it.
+  const TARGET_VIEW: Record<string, View> = {
+    'developer-benchmark': 'benchmark', 'developer-download-logs': 'overview', 'developer-latest-failures': 'overview', 'developer-overview': 'overview',
+    'developer-pipeline': 'dictations', 'developer-log-stream': 'logs', 'developer-resources': 'resources',
+  };
+  $effect(() => {
+    const request = settingsSearchNavigation.request;
+    if (request?.section === 'developer') view = TARGET_VIEW[request.target] ?? 'settings';
+  });
 
   function say(message: string) {
     status = message;
@@ -64,9 +73,10 @@
     statusTimer = setTimeout(() => (status = ''), 5000);
   }
 
+  /** Everything that leaves this page goes through the scrub, whichever button copied it. */
   async function copy(text: string, what: string) {
-    try { await navigator.clipboard.writeText(text); say(what); }
-    catch { say('Clipboard unavailable.'); }
+    try { await navigator.clipboard.writeText(scrubReport(text)); say(what); }
+    catch { say('Could not use the clipboard.'); }
   }
 
   async function refresh() {
@@ -76,13 +86,13 @@
       snapshot = await invoke<DiagnosticsSnapshot>('get_diagnostics_snapshot');
       frontendMetrics = frontendIpcActivity.snapshot();
     } catch (error) {
-      say(`Snapshot unavailable: ${String(error).slice(0, 140)}`);
+      say(`Could not read diagnostics: ${String(error).slice(0, 140)}`);
     } finally { refreshRunning = false; }
   }
 
-  async function toggleRecording() {
-    recording = !recording;
-    await invoke('set_diagnostics_profiling', { enabled: recording }).catch(() => { recording = !recording; });
+  async function setKeepMeasuring(on: boolean) {
+    keepMeasuring = on;
+    await invoke('set_diagnostics_profiling', { enabled: on }).catch(() => { keepMeasuring = !on; });
     void refresh();
   }
 
@@ -92,12 +102,21 @@
   }
 
   async function clearDiagnostics() {
-    if (typeof window !== 'undefined' && !window.confirm('Clear retained diagnostics?')) return;
-    await invoke('clear_diagnostics').then(() => { say('Retained diagnostics cleared.'); void refresh(); }).catch((error) => say(`Clear failed: ${String(error).slice(0, 120)}`));
+    await invoke('clear_diagnostics').then(() => { say('Diagnostics cleared.'); void refresh(); }).catch((error) => say(`Could not clear: ${String(error).slice(0, 120)}`));
   }
 
-  function openTrace(id: string) { selectedTrace = id; view = 'pipeline'; }
-  function openLogs(id: string) { logTrace = id; logLevel = 'all'; logQuery = ''; logSubsystem = 'all'; view = 'logs'; }
+  const copyReport = () => copy(buildReport(snapshot, frontendMetrics, read.findings, { verdict: `${read.verdict.title}. ${read.verdict.detail}`, problems: read.problems }), 'Report copied without keys, file paths, or quoted text. Read it before you share it.');
+  function openRun(id: string) { selectedRun = id; view = 'dictations'; }
+  function openLogs(run: Run) {
+    logSpan = { id: run.id, label: clockTime(run.startedAt), from: run.startedAt, to: (run.trace.ended_at_ms ?? Date.now()) + 1_500 };
+    logLevel = 'all'; logQuery = ''; logSubsystem = 'all'; view = 'logs';
+  }
+  function act(action: ProblemAction) {
+    if (action.type === 'settings') openSetupSettings(action.section);
+    else if (action.type === 'run') openRun(action.id);
+    else if (action.type === 'resources') view = 'resources';
+    else { logSpan = null; logQuery = action.query; logLevel = 'problems'; logSubsystem = 'all'; view = 'logs'; }
+  }
   function navigate(next: FindingView) { view = next; }
 
   onMount(() => {
@@ -129,84 +148,49 @@
       document.removeEventListener('visibilitychange', onVisibility);
       unlisten?.();
       void invoke('unsubscribe_log_stream').catch(() => {});
-      if (!recording) void invoke('set_diagnostics_monitoring', { enabled: false }).catch(() => {});
+      if (!keepMeasuring) void invoke('set_diagnostics_monitoring', { enabled: false }).catch(() => {});
     };
   });
 </script>
 
 <section class="diagnostics-console" aria-label="Developer diagnostics">
   <div class="head">
-    <div class="title">
+    <div>
       <h2 class="settings-h">Developer</h2>
-      <span class="live" class:on={snapshot.generated_at_ms > 0}><i></i>{snapshot.generated_at_ms ? `Live · ${clockTime(snapshot.generated_at_ms)}` : 'Connecting'}</span>
     </div>
-    <div class="actions">
-      {#if status}<span class="export-status" in:fade={{ duration: motionMs(MOTION_MS.fast) }} out:fade={{ duration: motionMs(MOTION_MS.fast) }}>{status}</span>{/if}
-      <button class="btn-ghost btn-compact" class:recording title="Capture detailed per-stage timing for the next dictations" onclick={() => void toggleRecording()}>{recording ? 'Stop profile' : 'Record profile'}</button>
-      <button class="btn-primary btn-compact" title="Findings, last pipeline, failures, and recent errors as plain text" onclick={() => void copy(buildReport(snapshot, frontendMetrics, findings), 'Report copied. Paste it to your agent.')}>Copy report</button>
-    </div>
+    <button type="button" class="btn-primary btn-compact copy" onclick={() => void copyReport()}><Icon name="copy" size={14} />Copy report</button>
   </div>
 
-  <nav class="tabs" aria-label="Diagnostics views">
-    {#each views as item (item.id)}
-      <button class:active={view === item.id} class="tab" role="tab" data-setting-target={`developer-${item.id}`} aria-selected={view === item.id} aria-current={view === item.id ? 'page' : undefined} onclick={() => (view = item.id)}>
-        {item.label}
-        {#if item.id === 'failures' && failureCount > 0}<span class="count-pill">{failureCount}</span>{/if}
-        {#if view === item.id}<div class="bar" in:receive={{ key: 'diag-tab' }} out:send={{ key: 'diag-tab' }}></div>{/if}
-      </button>
-    {/each}
-  </nav>
+  <Tabs value={view} {tabs} label="Diagnostics views" onchange={(next) => (view = next)} controls="developer-view" />
+  <div class="status-line" role="status">{#if status}<span class="export-status" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>{status}</span>{/if}</div>
 
-  {#key view}
-    <div class="view" in:fly={{ y: motionPx(MOTION_PX.lift), duration: motionMs(MOTION_MS.panel), easing: expoOut }}>
-      {#if view === 'overview'}
-        <OverviewView {snapshot} {findings} {ipcPerMinute} onNavigate={navigate} onDownload={(format) => void download(format)} onClear={() => void clearDiagnostics()} />
-      {:else if view === 'pipeline'}
-        <PipelineView {snapshot} {audioActive} {pillLabel} selected={selectedTrace} onSelect={(id) => (selectedTrace = id)} onCopy={(text, what) => void copy(text, what)} onLogs={openLogs} />
-      {:else if view === 'failures'}
-        <FailuresView {snapshot} onCopy={(text, what) => void copy(text, what)} onTrace={openTrace} onLogs={openLogs} />
-      {:else if view === 'logs'}
-        <LogsView logs={snapshot.logs} bind:query={logQuery} bind:level={logLevel} bind:subsystem={logSubsystem} bind:trace={logTrace} onCopy={(text, what) => void copy(text, what)} />
-      {:else if view === 'resources'}
-        <ResourcesView {snapshot} frontend={frontendMetrics} />
-      {:else if view === 'benchmark'}
-        <BenchmarkView />
-      {:else}
-        <SettingsView />
-      {/if}
-    </div>
-  {/key}
+  <div id="developer-view" role="tabpanel" aria-label={tabs.find((tab) => tab.value === view)?.label}>
+    {#key view}
+      <div in:fade={{ duration: motionMs(MOTION_MS.fast) }}>
+        {#if view === 'overview'}
+          <OverviewView view={read} {now} onaction={act} onrun={openRun} onnavigate={navigate} ondownload={(format) => void download(format)} onclear={() => void clearDiagnostics()} />
+        {:else if view === 'dictations'}
+          <DictationsView runs={read.runs} audio={snapshot.runtime.audio ?? null} selected={selectedRun} onselect={(id) => (selectedRun = id)} onlogs={openLogs} oncopy={(run) => void copy(formatTrace(run.trace), 'Timing copied.')} />
+        {:else if view === 'logs'}
+          <LogsView logs={snapshot.logs} bind:query={logQuery} bind:level={logLevel} bind:subsystem={logSubsystem} bind:span={logSpan} oncopy={(text, what) => void copy(text, what)} />
+        {:else if view === 'resources'}
+          <ResourcesView {snapshot} frontend={frontendMetrics} {keepMeasuring} onkeep={(on) => void setKeepMeasuring(on)} />
+        {:else if view === 'benchmark'}
+          <BenchmarkView />
+        {:else}
+          <SettingsView />
+        {/if}
+      </div>
+    {/key}
+  </div>
 </section>
 
 <style>
-  .diagnostics-console { position:relative; isolation:isolate; background:var(--paper); }
-  .head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; }
-  .title { display:flex; flex-direction:column; gap:4px; }
-  .title :global(.settings-h) { margin-bottom:0; }
-  .live { display:inline-flex; align-items:center; gap:7px; font-size:11.5px; color:var(--ink-mute); }
-  .live i { width:6px; height:6px; border-radius:50%; background:var(--ink-faint); }
-  .live.on i { background:var(--success); animation:dx-pulse 2.4s ease-in-out infinite; }
-  .actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
-  .export-status { font-size:11.5px; color:var(--ink-mute); max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .btn-ghost.recording { color:var(--danger); border-color:var(--danger); }
-
-  .tabs { display:flex; gap:22px; overflow-x:auto; overflow-y:hidden; flex-wrap:nowrap; border-bottom:1px solid var(--line); margin:22px 0 24px; }
-  .tab { position:relative; display:inline-flex; align-items:center; gap:6px; background:none; border:0; color:var(--ink-mute); padding:0 0 10px; white-space:nowrap; font:12.5px var(--sans); cursor:pointer; transition:color var(--ui-duration-fast, 150ms) var(--ui-ease-out, ease); }
-  .tab:hover { color:var(--ink-soft); }
-  .tab.active { color:var(--ink); font-weight:500; }
-  .tab:focus-visible { outline:2px solid var(--ink-strong); outline-offset:2px; border-radius:2px; }
-  .bar { position:absolute; bottom:-1px; left:0; right:0; height:2px; background:var(--accent); }
-  .count-pill { min-width:16px; padding:0 5px; border-radius:99px; background:var(--danger); color:#fff; font:600 10px var(--mono); line-height:16px; text-align:center; }
-
-  .view { min-width:0; }
-
-  /* Shared primitives for the Developer views. */
-  .view :global(.dx-label) { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 10px; font-size:10.5px; text-transform:uppercase; letter-spacing:.07em; color:var(--ink-mute); font-weight:500; }
-  .view :global(.dx-label b) { font:400 11px var(--sans); letter-spacing:0; text-transform:none; color:var(--ink-faint); }
-  .view :global(.dx-label .link) { background:none; border:0; padding:0; font:12px var(--sans); letter-spacing:0; text-transform:none; color:var(--ink-mute); cursor:pointer; }
-  .view :global(.dx-label .link:hover) { color:var(--ink); }
-  .view :global(.dx-empty) { margin:0; padding:14px 0; font-size:12.5px; color:var(--ink-mute); }
-
-  @keyframes dx-pulse { 0%, 100% { opacity:1; } 50% { opacity:.35; } }
-  @media (prefers-reduced-motion: reduce) { .live.on i { animation:none; } }
+  .head { align-items: flex-start; display: flex; gap: 16px; justify-content: space-between; }
+  .head > div { min-width: 0; }
+  /* The phone header already says "Developer", so there is no heading for the lede to tuck under. */
+  :global(.app[data-compact-nav='true']) .head { gap: 12px; }
+  .copy { align-items: center; display: inline-flex; flex: 0 0 auto; gap: 7px; }
+  .status-line { align-items: center; color: var(--ink-soft); display: flex; font-size: var(--fs-small); line-height: 1.4; min-height: 24px; overflow-wrap: anywhere; padding: 4px 0; }
+  .status-line > span { min-width: 0; }
 </style>

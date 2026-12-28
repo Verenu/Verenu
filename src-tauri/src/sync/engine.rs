@@ -3,7 +3,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::data::{db, store};
+use crate::data::db::{self, CachedStatements as _};
+use crate::data::store;
 use crate::DbHandle;
 
 use super::protocol::{
@@ -591,7 +592,7 @@ fn append_self_log_at(
     let Some(origin) = sync_store::self_uuid(conn)? else {
         return Ok(());
     };
-    let origin_seq: i64 = conn.query_row(
+    let origin_seq: i64 = conn.query_row_cached(
         "SELECT COALESCE(MAX(origin_seq), 0) + 1 FROM sync_log WHERE origin = ?1",
         params![origin],
         |r| r.get(0),
@@ -869,18 +870,18 @@ fn context_aggregate(conn: &Connection, uuid: &str) -> Result<Option<serde_json:
 
 fn row_payload(conn: &Connection, table: &str, uuid: &str) -> Result<Option<serde_json::Value>> {
     let mut payload = match table {
-        "cleanup_cache" => conn.query_row("SELECT clean_text, COALESCE(created_at_epoch, CAST(strftime('%s', created_at || 'Z') AS INTEGER)), COALESCE(expires_at_epoch, CAST(strftime('%s', expires_at || 'Z') AS INTEGER)), is_snippet FROM cleanup_cache WHERE key=?1 AND COALESCE(expires_at_epoch, CAST(strftime('%s', expires_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now') AS INTEGER) AND COALESCE(created_at_epoch, CAST(strftime('%s', created_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now','-7 days') AS INTEGER) AND COALESCE(last_hit_at_epoch, CAST(strftime('%s', last_hit_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now','-2 days') AS INTEGER)", [uuid], |r| Ok(serde_json::json!({"clean_text":r.get::<_,String>(0)?, "created":r.get::<_,i64>(1)?, "expires":r.get::<_,i64>(2)?, "snippet":r.get::<_,bool>(3)?}))).optional().map_err(Into::into),
+        "cleanup_cache" => conn.query_row_cached("SELECT clean_text, COALESCE(created_at_epoch, CAST(strftime('%s', created_at || 'Z') AS INTEGER)), COALESCE(expires_at_epoch, CAST(strftime('%s', expires_at || 'Z') AS INTEGER)), is_snippet FROM cleanup_cache WHERE key=?1 AND COALESCE(expires_at_epoch, CAST(strftime('%s', expires_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now') AS INTEGER) AND COALESCE(created_at_epoch, CAST(strftime('%s', created_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now','-7 days') AS INTEGER) AND COALESCE(last_hit_at_epoch, CAST(strftime('%s', last_hit_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now','-2 days') AS INTEGER)", [uuid], |r| Ok(serde_json::json!({"clean_text":r.get::<_,String>(0)?, "created":r.get::<_,i64>(1)?, "expires":r.get::<_,i64>(2)?, "snippet":r.get::<_,bool>(3)?}))).optional().map_err(Into::into),
         "dictionary" => dictionary_payload(conn, uuid),
-        "vocabulary_expiration_usage" => conn.query_row("SELECT last_used_at FROM vocabulary_expiration_usage WHERE item_uuid=?1", [uuid], |r| Ok(serde_json::json!({"last_used_at":r.get::<_,String>(0)?}))).optional().map_err(Into::into),
-        "vocabulary_expiration_marks" => conn.query_row("SELECT cutoff,deleted_at,request_id,policy_ts,policy_origin FROM vocabulary_expiration_marks WHERE item_uuid=?1", [uuid], |r| Ok(serde_json::json!({"cutoff":r.get::<_,String>(0)?,"deleted_at":r.get::<_,String>(1)?,"request_id":r.get::<_,String>(2)?,"policy_ts":r.get::<_,i64>(3)?,"policy_origin":r.get::<_,String>(4)?}))).optional().map_err(Into::into),
-        "vocabulary_expiration_events" => conn.query_row("SELECT item_uuid,cutoff,deleted_at,policy_ts,policy_origin,version_ids FROM vocabulary_expiration_events WHERE request_id=?1", [uuid], |r| Ok(serde_json::json!({"item_uuid":r.get::<_,String>(0)?,"cutoff":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?,"policy_ts":r.get::<_,i64>(3)?,"policy_origin":r.get::<_,String>(4)?,"version_ids":r.get::<_,String>(5)?}))).optional().map_err(Into::into),
-        "vocabulary_identity_links" => conn.query_row("SELECT left_uuid,right_uuid FROM vocabulary_identity_links WHERE link_id=?1", [uuid], |r| Ok(serde_json::json!({"left_uuid":r.get::<_,String>(0)?,"right_uuid":r.get::<_,String>(1)?}))).optional().map_err(Into::into),
-        "vocabulary_membership_dots" => conn.query_row("SELECT context_uuid,dictionary_uuid,dictionary_term,removed,legacy FROM vocabulary_membership_dots WHERE dot=?1", [uuid], |r| Ok(serde_json::json!({"context_uuid":r.get::<_,String>(0)?,"dictionary_uuid":r.get::<_,String>(1)?,"dictionary_term":r.get::<_,String>(2)?,"removed":r.get::<_,bool>(3)?,"legacy":r.get::<_,bool>(4)?}))).optional().map_err(Into::into),
-        "vocabulary_correction_versions" => conn.query_row("SELECT correction_uuid,context_uuid,dictionary_uuid,dictionary_term,mistake,auto_learned,created_at,seen_retired,seen_expired,retired,legacy FROM vocabulary_correction_versions WHERE version_id=?1", [uuid], |r| Ok(serde_json::json!({"correction_uuid":r.get::<_,String>(0)?,"context_uuid":r.get::<_,String>(1)?,"dictionary_uuid":r.get::<_,String>(2)?,"dictionary_term":r.get::<_,String>(3)?,"mistake":r.get::<_,String>(4)?,"auto_learned":r.get::<_,bool>(5)?,"created_at":r.get::<_,String>(6)?,"seen_retired":r.get::<_,String>(7)?,"seen_expired":r.get::<_,String>(8)?,"retired":r.get::<_,bool>(9)?,"legacy":r.get::<_,bool>(10)?}))).optional().map_err(Into::into),
-        "vocabulary_correction_decisions" => conn.query_row("SELECT winner_version,loser_version FROM vocabulary_correction_decisions WHERE decision_id=?1", [uuid], |r| Ok(serde_json::json!({"winner_version":r.get::<_,String>(0)?,"loser_version":r.get::<_,String>(1)?}))).optional().map_err(Into::into),
+        "vocabulary_expiration_usage" => conn.query_row_cached("SELECT last_used_at FROM vocabulary_expiration_usage WHERE item_uuid=?1", [uuid], |r| Ok(serde_json::json!({"last_used_at":r.get::<_,String>(0)?}))).optional().map_err(Into::into),
+        "vocabulary_expiration_marks" => conn.query_row_cached("SELECT cutoff,deleted_at,request_id,policy_ts,policy_origin FROM vocabulary_expiration_marks WHERE item_uuid=?1", [uuid], |r| Ok(serde_json::json!({"cutoff":r.get::<_,String>(0)?,"deleted_at":r.get::<_,String>(1)?,"request_id":r.get::<_,String>(2)?,"policy_ts":r.get::<_,i64>(3)?,"policy_origin":r.get::<_,String>(4)?}))).optional().map_err(Into::into),
+        "vocabulary_expiration_events" => conn.query_row_cached("SELECT item_uuid,cutoff,deleted_at,policy_ts,policy_origin,version_ids FROM vocabulary_expiration_events WHERE request_id=?1", [uuid], |r| Ok(serde_json::json!({"item_uuid":r.get::<_,String>(0)?,"cutoff":r.get::<_,String>(1)?,"deleted_at":r.get::<_,String>(2)?,"policy_ts":r.get::<_,i64>(3)?,"policy_origin":r.get::<_,String>(4)?,"version_ids":r.get::<_,String>(5)?}))).optional().map_err(Into::into),
+        "vocabulary_identity_links" => conn.query_row_cached("SELECT left_uuid,right_uuid FROM vocabulary_identity_links WHERE link_id=?1", [uuid], |r| Ok(serde_json::json!({"left_uuid":r.get::<_,String>(0)?,"right_uuid":r.get::<_,String>(1)?}))).optional().map_err(Into::into),
+        "vocabulary_membership_dots" => conn.query_row_cached("SELECT context_uuid,dictionary_uuid,dictionary_term,removed,legacy FROM vocabulary_membership_dots WHERE dot=?1", [uuid], |r| Ok(serde_json::json!({"context_uuid":r.get::<_,String>(0)?,"dictionary_uuid":r.get::<_,String>(1)?,"dictionary_term":r.get::<_,String>(2)?,"removed":r.get::<_,bool>(3)?,"legacy":r.get::<_,bool>(4)?}))).optional().map_err(Into::into),
+        "vocabulary_correction_versions" => conn.query_row_cached("SELECT correction_uuid,context_uuid,dictionary_uuid,dictionary_term,mistake,auto_learned,created_at,seen_retired,seen_expired,retired,legacy FROM vocabulary_correction_versions WHERE version_id=?1", [uuid], |r| Ok(serde_json::json!({"correction_uuid":r.get::<_,String>(0)?,"context_uuid":r.get::<_,String>(1)?,"dictionary_uuid":r.get::<_,String>(2)?,"dictionary_term":r.get::<_,String>(3)?,"mistake":r.get::<_,String>(4)?,"auto_learned":r.get::<_,bool>(5)?,"created_at":r.get::<_,String>(6)?,"seen_retired":r.get::<_,String>(7)?,"seen_expired":r.get::<_,String>(8)?,"retired":r.get::<_,bool>(9)?,"legacy":r.get::<_,bool>(10)?}))).optional().map_err(Into::into),
+        "vocabulary_correction_decisions" => conn.query_row_cached("SELECT winner_version,loser_version FROM vocabulary_correction_decisions WHERE decision_id=?1", [uuid], |r| Ok(serde_json::json!({"winner_version":r.get::<_,String>(0)?,"loser_version":r.get::<_,String>(1)?}))).optional().map_err(Into::into),
         "vocabulary_review_payloads" => {
             let (kind,row_uuid,origin,origin_seq) = vocabulary_review_parts(uuid)?;
-            conn.query_row("SELECT dictionary_uuid,payload,ts_ms FROM vocabulary_review_payloads WHERE kind=?1 AND row_uuid=?2 AND origin=?3 AND origin_seq=?4", params![kind,row_uuid,origin,origin_seq], |r| Ok(serde_json::json!({"dictionary_uuid":r.get::<_,String>(0)?,"payload":r.get::<_,String>(1)?,"ts_ms":r.get::<_,i64>(2)?}))).optional().map_err(Into::into)
+            conn.query_row_cached("SELECT dictionary_uuid,payload,ts_ms FROM vocabulary_review_payloads WHERE kind=?1 AND row_uuid=?2 AND origin=?3 AND origin_seq=?4", params![kind,row_uuid,origin,origin_seq], |r| Ok(serde_json::json!({"dictionary_uuid":r.get::<_,String>(0)?,"payload":r.get::<_,String>(1)?,"ts_ms":r.get::<_,i64>(2)?}))).optional().map_err(Into::into)
         },
         "dictionary_corrections" => dictionary_correction_payload(conn, uuid),
         "snippets" => snippet_payload(conn, uuid),
@@ -888,13 +889,13 @@ fn row_payload(conn: &Connection, table: &str, uuid: &str) -> Result<Option<serd
         "context_sub_apps" => sub_app_payload(conn, uuid),
         "transcriptions" | "held_transcriptions" | "held_hourly_transcriptions" => transcription_payload(conn, uuid),
         "api_calls" | "held_api_calls" => api_call_payload(conn, uuid),
-        "transcription_receipts" => conn.query_row("SELECT day, hour, context_uuid, words, spoken_words, duration_ms, counted, NOT EXISTS(SELECT 1 FROM backup_held_hourly_receipts h WHERE h.uuid=transcription_receipts.uuid) FROM transcription_receipts WHERE uuid=?1 AND counted=1", [uuid], |r| Ok(serde_json::json!({"uuid":uuid, "day":r.get::<_, String>(0)?, "hour":r.get::<_, i64>(1)?, "context_uuid":r.get::<_, Option<String>>(2)?, "words":r.get::<_, i64>(3)?, "spoken_words":r.get::<_, Option<i64>>(4)?, "duration_ms":r.get::<_, i64>(5)?, "counted":r.get::<_, bool>(6)?, "hourly_counted":r.get::<_, bool>(7)?}))).optional().map_err(Into::into),
-        "call_receipts" => conn.query_row("SELECT transcription_uuid, day, context_uuid, model, provider, task, audio_ms, input_chars, output_chars, counted FROM call_receipts WHERE uuid=?1 AND counted=1", [uuid], |r| Ok(serde_json::json!({"uuid":uuid, "transcription_uuid":r.get::<_, Option<String>>(0)?, "day":r.get::<_, String>(1)?, "context_uuid":r.get::<_, Option<String>>(2)?, "model":r.get::<_, String>(3)?, "provider":r.get::<_, String>(4)?, "task":r.get::<_, String>(5)?, "audio_ms":r.get::<_, i64>(6)?, "input_chars":r.get::<_, i64>(7)?, "output_chars":r.get::<_, i64>(8)?, "counted":r.get::<_, bool>(9)?}))).optional().map_err(Into::into),
+        "transcription_receipts" => conn.query_row_cached("SELECT day, hour, context_uuid, words, spoken_words, duration_ms, counted, NOT EXISTS(SELECT 1 FROM backup_held_hourly_receipts h WHERE h.uuid=transcription_receipts.uuid) FROM transcription_receipts WHERE uuid=?1 AND counted=1", [uuid], |r| Ok(serde_json::json!({"uuid":uuid, "day":r.get::<_, String>(0)?, "hour":r.get::<_, i64>(1)?, "context_uuid":r.get::<_, Option<String>>(2)?, "words":r.get::<_, i64>(3)?, "spoken_words":r.get::<_, Option<i64>>(4)?, "duration_ms":r.get::<_, i64>(5)?, "counted":r.get::<_, bool>(6)?, "hourly_counted":r.get::<_, bool>(7)?}))).optional().map_err(Into::into),
+        "call_receipts" => conn.query_row_cached("SELECT transcription_uuid, day, context_uuid, model, provider, task, audio_ms, input_chars, output_chars, counted FROM call_receipts WHERE uuid=?1 AND counted=1", [uuid], |r| Ok(serde_json::json!({"uuid":uuid, "transcription_uuid":r.get::<_, Option<String>>(0)?, "day":r.get::<_, String>(1)?, "context_uuid":r.get::<_, Option<String>>(2)?, "model":r.get::<_, String>(3)?, "provider":r.get::<_, String>(4)?, "task":r.get::<_, String>(5)?, "audio_ms":r.get::<_, i64>(6)?, "input_chars":r.get::<_, i64>(7)?, "output_chars":r.get::<_, i64>(8)?, "counted":r.get::<_, bool>(9)?}))).optional().map_err(Into::into),
         _ => Ok(None),
     }?;
     if table == "dictionary" {
         if let Some(value) = payload.as_mut() {
-            let basis: Option<(String,i64)> = conn.query_row("SELECT delete_origin,delete_seq FROM vocabulary_dictionary_restore_basis WHERE dictionary_uuid=?1", [uuid], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
+            let basis: Option<(String,i64)> = conn.query_row_cached("SELECT delete_origin,delete_seq FROM vocabulary_dictionary_restore_basis WHERE dictionary_uuid=?1", [uuid], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
             if let Some((origin,origin_seq)) = basis { value["restore_basis"] = serde_json::json!({"origin":origin,"origin_seq":origin_seq}); }
         }
     }
@@ -902,7 +903,7 @@ fn row_payload(conn: &Connection, table: &str, uuid: &str) -> Result<Option<serd
         if let Some(value) = payload.as_mut() {
             let parent = if table == "call_receipts" { value.get("transcription_uuid").and_then(|v| v.as_str()) } else { Some(uuid) };
             if let Some(parent) = parent {
-                let mut stmt = conn.prepare("SELECT source_uuid FROM backup_context_event_sources WHERE transcription_uuid=?1 AND local_uuid IS ?2 ORDER BY source_uuid")?;
+                let mut stmt = conn.prepare_cached("SELECT source_uuid FROM backup_context_event_sources WHERE transcription_uuid=?1 AND local_uuid IS ?2 ORDER BY source_uuid")?;
                 let sources = stmt.query_map(params![parent,value.get("context_uuid").and_then(|v| v.as_str())], |r| r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 if !sources.is_empty() { value["context_sources"] = serde_json::json!(sources); }
             }
@@ -922,9 +923,9 @@ fn sync_history_table<'a>(conn: &Connection, table: &'a str, uuid: &str) -> Resu
         "api_calls" => "SELECT EXISTS(SELECT 1 FROM backup_held_calls WHERE uuid=?1 UNION ALL SELECT 1 FROM api_calls a JOIN transcriptions t ON t.id=a.transcription_id JOIN backup_preupgrade_history h ON h.uuid=t.uuid WHERE a.uuid=?1)",
         _ => return Ok(table),
     };
-    if conn.query_row(query, [uuid], |r| r.get::<_, bool>(0))? {
+    if conn.query_row_cached(query, [uuid], |r| r.get::<_, bool>(0))? {
         Ok(if table == "transcriptions" { "held_transcriptions" } else { "held_api_calls" })
-    } else if table == "transcriptions" && conn.query_row("SELECT EXISTS(SELECT 1 FROM backup_held_hourly_receipts WHERE uuid=?1)", [uuid], |r| r.get::<_, bool>(0))? {
+    } else if table == "transcriptions" && conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM backup_held_hourly_receipts WHERE uuid=?1)", [uuid], |r| r.get::<_, bool>(0))? {
         Ok("held_hourly_transcriptions")
     } else {
         Ok(table)
@@ -936,7 +937,7 @@ fn resolve_entry(conn: &Connection, entry: sync_store::LogEntry) -> Result<Optio
         return Ok(None);
     }
     if entry.table_name == "contexts" && entry.op == "upsert" {
-        let alias_without_row: bool = conn.query_row(
+        let alias_without_row: bool = conn.query_row_cached(
             "SELECT EXISTS(SELECT 1 FROM sync_everywhere_aliases WHERE uuid=?1)
                 AND NOT EXISTS(SELECT 1 FROM contexts WHERE uuid=?1)",
             [&entry.row_uuid], |row| row.get(0),
@@ -981,6 +982,7 @@ pub fn collect_ops(
     limit: usize,
     progress: &mut SnapshotProgress,
 ) -> Result<(Vec<SyncOp>, i64, bool)> {
+    let _reuse = db::StatementReuse::new(conn);
     let limit = limit.max(1) as i64;
     if snapshot {
         if progress.start_cursor.is_none() {
@@ -1273,9 +1275,11 @@ pub fn apply_ops(conn: &Connection, ops: &[SyncOp]) -> Result<ApplySummary> {
 
 fn apply_ops_with_retention(conn: &Connection, ops: &[SyncOp], days: Option<i64>) -> Result<ApplySummary> {
     let cutoff = days.map(|days| (chrono::Utc::now().naive_utc() - chrono::Duration::days(days.max(1))).format("%Y-%m-%d %H:%M:%S").to_string());
+    let _reuse = db::StatementReuse::new(conn);
     with_sync_savepoint(conn, |conn| {
         let summary = apply_ops_inner(conn, ops, cutoff.as_deref())?;
-        if summary.history || summary.contexts { crate::commands::settings::validate_totals(conn)?; }
+        let received_receipts = ops.iter().any(|op| matches!(op.table.as_str(), "transcription_receipts" | "call_receipts"));
+        if summary.history || summary.contexts || received_receipts { crate::commands::settings::validate_totals(conn)?; }
         Ok(summary)
     })
 }
@@ -1290,17 +1294,17 @@ fn apply_ops_inner(conn: &Connection, ops: &[SyncOp], cutoff: Option<&str>) -> R
         let mut normalized = None;
         if matches!(original.table.as_str(), "transcriptions" | "held_transcriptions" | "held_hourly_transcriptions" | "transcription_receipts" | "call_receipts") && !original.is_delete() {
             if let Some(uuid) = original.payload.as_ref().and_then(|payload| payload.get("context_uuid")).and_then(|value| value.as_str()) {
-                let everywhere_alias: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sync_everywhere_aliases WHERE uuid=?1)", [uuid], |r| r.get(0))?;
-                let imported_alias: Option<String> = conn.query_row("SELECT c.uuid FROM backup_context_aliases a JOIN contexts c ON c.uuid=a.local_uuid WHERE a.source_uuid=?1 AND NOT EXISTS(SELECT 1 FROM contexts WHERE uuid=?1)", [uuid], |r| r.get(0)).optional()?;
-                let context_exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM contexts WHERE uuid=?1)", [uuid], |r| r.get(0))?;
-                let local_everywhere: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM contexts WHERE uuid=?1 AND is_everywhere=1)", [uuid], |r| r.get(0))?;
+                let everywhere_alias: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM sync_everywhere_aliases WHERE uuid=?1)", [uuid], |r| r.get(0))?;
+                let imported_alias: Option<String> = conn.query_row_cached("SELECT c.uuid FROM backup_context_aliases a JOIN contexts c ON c.uuid=a.local_uuid WHERE a.source_uuid=?1 AND NOT EXISTS(SELECT 1 FROM contexts WHERE uuid=?1)", [uuid], |r| r.get(0)).optional()?;
+                let context_exists: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM contexts WHERE uuid=?1)", [uuid], |r| r.get(0))?;
+                let local_everywhere: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM contexts WHERE uuid=?1 AND is_everywhere=1)", [uuid], |r| r.get(0))?;
                 let parent = if original.table == "call_receipts" { original.payload.as_ref().and_then(|p| p.get("transcription_uuid")).and_then(|v| v.as_str()) } else { Some(original.row_uuid.as_str()) };
                 let historical: Option<String> = if parent.is_some() {
-                    conn.query_row("SELECT c.uuid FROM backup_context_event_sources e JOIN contexts c ON c.uuid=e.local_uuid WHERE e.transcription_uuid=?1 AND e.source_uuid=?2 AND (EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 AND context_id=c.id) OR EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid=c.uuid) OR EXISTS(SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid=c.uuid))", params![parent,uuid], |r| r.get(0)).optional()?
+                    conn.query_row_cached("SELECT c.uuid FROM backup_context_event_sources e JOIN contexts c ON c.uuid=e.local_uuid WHERE e.transcription_uuid=?1 AND e.source_uuid=?2 AND (EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 AND context_id=c.id) OR EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid=c.uuid) OR EXISTS(SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid=c.uuid))", params![parent,uuid], |r| r.get(0)).optional()?
                 } else { None };
                 let mut mapped_event = None;
                 if (everywhere_alias || local_everywhere) && parent.is_some() {
-                    let mut stmt = conn.prepare("SELECT e.source_uuid,c.uuid FROM backup_context_event_sources e JOIN contexts c ON c.uuid=e.local_uuid WHERE e.transcription_uuid=?1 AND NOT EXISTS(SELECT 1 FROM contexts WHERE uuid=e.source_uuid) AND (EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 AND context_id=c.id) OR EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid=c.uuid) OR EXISTS(SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid=c.uuid)) ORDER BY e.source_uuid")?;
+                    let mut stmt = conn.prepare_cached("SELECT e.source_uuid,c.uuid FROM backup_context_event_sources e JOIN contexts c ON c.uuid=e.local_uuid WHERE e.transcription_uuid=?1 AND NOT EXISTS(SELECT 1 FROM contexts WHERE uuid=e.source_uuid) AND (EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 AND context_id=c.id) OR EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid=c.uuid) OR EXISTS(SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid=c.uuid)) ORDER BY e.source_uuid")?;
                     let rows = stmt.query_map([parent], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
                     for row in rows {
                         let (source,target) = row?;
@@ -1310,7 +1314,7 @@ fn apply_ops_inner(conn: &Connection, ops: &[SyncOp], cutoff: Option<&str>) -> R
                 if historical.is_some() || imported_alias.is_some() || mapped_event.is_some() || everywhere_alias || (!context_exists && latest_is_delete(conn, "contexts", uuid)?) {
                     let target = if let Some(alias) = historical.or(imported_alias).or(mapped_event) { alias } else {
                         let id = db::ensure_everywhere_context_conn(conn)?;
-                        conn.query_row("SELECT uuid FROM contexts WHERE id=?1", [id], |r| r.get(0))?
+                        conn.query_row_cached("SELECT uuid FROM contexts WHERE id=?1", [id], |r| r.get(0))?
                     };
                     let mut copy = original.clone();
                     if let Some(payload) = copy.payload.as_mut() { payload["context_uuid"] = serde_json::Value::String(target); }
@@ -1324,8 +1328,8 @@ fn apply_ops_inner(conn: &Connection, ops: &[SyncOp], cutoff: Option<&str>) -> R
                 if latest_is_delete(conn, USER_DELETED_TRANSCRIPTION, &op.row_uuid)? {
                     (Applied::Skipped, &mut summary.history)
                 } else {
-                    conn.execute("DELETE FROM api_calls WHERE transcription_id IN (SELECT id FROM transcriptions WHERE uuid=?1)", [&op.row_uuid])?;
-                    conn.execute("DELETE FROM transcriptions WHERE uuid=?1", [&op.row_uuid])?;
+                    conn.execute_cached("DELETE FROM api_calls WHERE transcription_id IN (SELECT id FROM transcriptions WHERE uuid=?1)", [&op.row_uuid])?;
+                    conn.execute_cached("DELETE FROM transcriptions WHERE uuid=?1", [&op.row_uuid])?;
                     log_applied(conn, op)?;
                     (Applied::Yes, &mut summary.history)
                 }
@@ -1372,12 +1376,12 @@ fn apply_ops_inner(conn: &Connection, ops: &[SyncOp], cutoff: Option<&str>) -> R
                 }
                 if matches!(original.table.as_str(), "transcriptions" | "held_transcriptions" | "held_hourly_transcriptions" | "transcription_receipts") && !original.is_delete() {
                     if let Some(source) = original.payload.as_ref().and_then(|p| p.get("context_uuid")).and_then(|v| v.as_str()) {
-                        conn.execute("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid,source_name) SELECT ?1,a.source_uuid,a.local_uuid,a.source_name FROM backup_context_aliases a JOIN contexts c ON c.uuid=a.local_uuid WHERE a.source_uuid=?2 AND (EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 AND context_id=c.id) OR EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid=c.uuid))", params![original.row_uuid,source])?;
+                        conn.execute_cached("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid,source_name) SELECT ?1,a.source_uuid,a.local_uuid,a.source_name FROM backup_context_aliases a JOIN contexts c ON c.uuid=a.local_uuid WHERE a.source_uuid=?2 AND (EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 AND context_id=c.id) OR EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid=c.uuid))", params![original.row_uuid,source])?;
                     }
                 }
                 if original.table == "call_receipts" && !original.is_delete() {
                     if let (Some(parent), Some(source)) = (original.payload.as_ref().and_then(|p| p.get("transcription_uuid")).and_then(|v| v.as_str()), original.payload.as_ref().and_then(|p| p.get("context_uuid")).and_then(|v| v.as_str())) {
-                        conn.execute("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid,source_name) SELECT ?1,a.source_uuid,a.local_uuid,a.source_name FROM backup_context_aliases a JOIN call_receipts r ON r.context_uuid=a.local_uuid WHERE a.source_uuid=?2 AND r.uuid=?3 AND r.transcription_uuid=?1", params![parent,source,original.row_uuid])?;
+                        conn.execute_cached("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid,source_name) SELECT ?1,a.source_uuid,a.local_uuid,a.source_name FROM backup_context_aliases a JOIN call_receipts r ON r.context_uuid=a.local_uuid WHERE a.source_uuid=?2 AND r.uuid=?3 AND r.transcription_uuid=?1", params![parent,source,original.row_uuid])?;
                     }
                 }
                 *touched = true;
@@ -3376,7 +3380,7 @@ fn normalize_domain(domain: &str) -> String {
 
 fn awaiting_pending_context(conn: &Connection, parent: &str, context: Option<&str>) -> Result<bool> {
     let Some(context) = context else { return Ok(false); };
-    Ok(conn.query_row("SELECT (NOT EXISTS(SELECT 1 FROM contexts WHERE uuid=?2) OR EXISTS(SELECT 1 FROM contexts WHERE uuid=?2 AND is_everywhere=1)) AND (EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1 AND context_uuid<>?2) OR EXISTS(SELECT 1 FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE t.uuid=?1 AND c.uuid IS NOT ?2) OR EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid IS NOT ?2) OR EXISTS(SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid IS NOT ?2))", params![parent,context], |r| r.get(0))?)
+    Ok(conn.query_row_cached("SELECT (NOT EXISTS(SELECT 1 FROM contexts WHERE uuid=?2) OR EXISTS(SELECT 1 FROM contexts WHERE uuid=?2 AND is_everywhere=1)) AND (EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1 AND context_uuid<>?2) OR EXISTS(SELECT 1 FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE t.uuid=?1 AND c.uuid IS NOT ?2) OR EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid IS NOT ?2) OR EXISTS(SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid IS NOT ?2))", params![parent,context], |r| r.get(0))?)
 }
 
 fn apply_receipt_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
@@ -3386,37 +3390,37 @@ fn apply_receipt_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     let parent = if op.table == "call_receipts" { payload.get("transcription_uuid").and_then(|v| v.as_str()) } else { Some(op.row_uuid.as_str()) };
     if let Some(parent) = parent {
         if let (Some(target), Some(sources)) = (payload.get("context_uuid").and_then(|v| v.as_str()), payload.get("context_sources").and_then(|v| v.as_array())) {
-            let pending: Option<String> = conn.query_row("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [parent], |r| r.get(0)).optional()?;
+            let pending: Option<String> = conn.query_row_cached("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [parent], |r| r.get(0)).optional()?;
             if let Some(source) = pending.filter(|source| sources.iter().any(|value| value.as_str() == Some(source))) {
-                let target_id: Option<i64> = conn.query_row("SELECT id FROM contexts WHERE uuid=?1", [target], |r| r.get(0)).optional()?;
+                let target_id: Option<i64> = conn.query_row_cached("SELECT id FROM contexts WHERE uuid=?1", [target], |r| r.get(0)).optional()?;
                 let matching = if op.table == "transcription_receipts" {
-                    conn.query_row("SELECT EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND day=?2 AND hour=?3 AND words=?4 AND spoken_words IS ?5 AND duration_ms=?6 UNION ALL SELECT 1 FROM transcriptions WHERE uuid=?1 AND activity_day=?2 AND activity_hour=?3 AND words=?4 AND spoken_words IS ?5 AND duration_ms=?6)", params![op.row_uuid,payload.get("day").and_then(|v| v.as_str()),payload.get("hour").and_then(|v| v.as_i64()),payload.get("words").and_then(|v| v.as_i64()),payload.get("spoken_words").and_then(|v| v.as_i64()),payload.get("duration_ms").and_then(|v| v.as_i64())], |r| r.get::<_,bool>(0))?
+                    conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND day=?2 AND hour=?3 AND words=?4 AND spoken_words IS ?5 AND duration_ms=?6 UNION ALL SELECT 1 FROM transcriptions WHERE uuid=?1 AND activity_day=?2 AND activity_hour=?3 AND words=?4 AND spoken_words IS ?5 AND duration_ms=?6)", params![op.row_uuid,payload.get("day").and_then(|v| v.as_str()),payload.get("hour").and_then(|v| v.as_i64()),payload.get("words").and_then(|v| v.as_i64()),payload.get("spoken_words").and_then(|v| v.as_i64()),payload.get("duration_ms").and_then(|v| v.as_i64())], |r| r.get::<_,bool>(0))?
                 } else {
-                    conn.query_row("SELECT EXISTS(SELECT 1 FROM call_receipts WHERE uuid=?1 AND transcription_uuid=?2 AND day=?3 AND model=?4 AND provider=?5 AND task=?6 AND audio_ms=?7 AND input_chars=?8 AND output_chars=?9 UNION ALL SELECT 1 FROM api_calls a JOIN transcriptions t ON t.id=a.transcription_id WHERE a.uuid=?1 AND t.uuid=?2 AND a.activity_day=?3 AND a.model=?4 AND a.provider=?5 AND a.task=?6 AND a.audio_ms=?7 AND a.input_chars=?8 AND a.output_chars=?9)", params![op.row_uuid,parent,payload.get("day").and_then(|v| v.as_str()),payload.get("model").and_then(|v| v.as_str()),payload.get("provider").and_then(|v| v.as_str()),payload.get("task").and_then(|v| v.as_str()),payload.get("audio_ms").and_then(|v| v.as_i64()),payload.get("input_chars").and_then(|v| v.as_i64()),payload.get("output_chars").and_then(|v| v.as_i64())], |r| r.get::<_,bool>(0))?
+                    conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM call_receipts WHERE uuid=?1 AND transcription_uuid=?2 AND day=?3 AND model=?4 AND provider=?5 AND task=?6 AND audio_ms=?7 AND input_chars=?8 AND output_chars=?9 UNION ALL SELECT 1 FROM api_calls a JOIN transcriptions t ON t.id=a.transcription_id WHERE a.uuid=?1 AND t.uuid=?2 AND a.activity_day=?3 AND a.model=?4 AND a.provider=?5 AND a.task=?6 AND a.audio_ms=?7 AND a.input_chars=?8 AND a.output_chars=?9)", params![op.row_uuid,parent,payload.get("day").and_then(|v| v.as_str()),payload.get("model").and_then(|v| v.as_str()),payload.get("provider").and_then(|v| v.as_str()),payload.get("task").and_then(|v| v.as_str()),payload.get("audio_ms").and_then(|v| v.as_i64()),payload.get("input_chars").and_then(|v| v.as_i64()),payload.get("output_chars").and_then(|v| v.as_i64())], |r| r.get::<_,bool>(0))?
                 };
                 if let (Some(id), true) = (target_id, matching) {
                     db::resolve_pending_context(conn, parent, id, target)?;
-                    conn.execute("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid) VALUES (?1,?2,?3)", params![parent,source,target])?;
+                    conn.execute_cached("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid) VALUES (?1,?2,?3)", params![parent,source,target])?;
                 }
             }
         }
         if awaiting_pending_context(conn, parent, payload.get("context_uuid").and_then(|v| v.as_str()))? { return Ok(Applied::Deferred); }
     }
     if op.table == "transcription_receipts" {
-        let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
+        let exists: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
         if !exists && db::has_conflicting_call_context(conn, &op.row_uuid, payload.get("context_uuid").and_then(|v| v.as_str()))? {
-            conn.execute("INSERT OR IGNORE INTO sync_rejected_history VALUES (?1)", [&op.row_uuid])?;
+            conn.execute_cached("INSERT OR IGNORE INTO sync_rejected_history VALUES (?1)", [&op.row_uuid])?;
             log::warn!("sync: compacted history conflicts with an existing provider call Context");
             return Ok(Applied::Skipped);
         }
     }
-    let exists: bool = conn.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {} WHERE uuid=?1)", op.table), [&op.row_uuid], |r| r.get(0))?;
+    let exists: bool = conn.query_row_cached(&format!("SELECT EXISTS(SELECT 1 FROM {} WHERE uuid=?1)", op.table), [&op.row_uuid], |r| r.get(0))?;
     let conflicts = crate::commands::settings::import_sync_receipt(conn, &op.table, payload.clone())?;
     if conflicts > 0 { log::warn!("sync: compacted activity has an ambiguous or conflicting contribution"); }
     if exists { return Ok(if conflicts == 0 { Applied::Yes } else { Applied::Skipped }); }
-    let inserted: bool = conn.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {} WHERE uuid=?1)", op.table), [&op.row_uuid], |r| r.get(0))?;
+    let inserted: bool = conn.query_row_cached(&format!("SELECT EXISTS(SELECT 1 FROM {} WHERE uuid=?1)", op.table), [&op.row_uuid], |r| r.get(0))?;
     if inserted {
-        if op.table == "transcription_receipts" { conn.execute("DELETE FROM sync_rejected_history WHERE uuid=?1", [&op.row_uuid])?; }
+        if op.table == "transcription_receipts" { conn.execute_cached("DELETE FROM sync_rejected_history WHERE uuid=?1", [&op.row_uuid])?; }
         log_applied(conn, op)?;
         Ok(Applied::Yes)
     } else {
@@ -3425,16 +3429,16 @@ fn apply_receipt_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
 }
 
 fn resolve_replayed_receipt(conn: &Connection, op: &SyncOp) -> Result<bool> {
-    let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
+    let exists: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
     if !exists { return Ok(false); }
     let row: TranscriptionRow = op_payload(op, "transcription", "transcription")?;
-    let matched: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcription_receipts r JOIN pending_transcription_contexts p ON p.transcription_uuid=r.uuid WHERE r.uuid=?1 AND p.context_uuid IS ?2 AND r.words=?3 AND r.spoken_words IS ?4 AND r.duration_ms=?5 AND r.day=COALESCE(?6,date(?8,'localtime')) AND r.hour=COALESCE(?7,CAST(strftime('%H',?8,'localtime') AS INTEGER)))", params![op.row_uuid,row.context_uuid,row.words,row.spoken_words,row.duration_ms,row.activity_day,row.activity_hour,row.created_at], |r| r.get(0))?;
+    let matched: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcription_receipts r JOIN pending_transcription_contexts p ON p.transcription_uuid=r.uuid WHERE r.uuid=?1 AND p.context_uuid IS ?2 AND r.words=?3 AND r.spoken_words IS ?4 AND r.duration_ms=?5 AND r.day=COALESCE(?6,date(?8,'localtime')) AND r.hour=COALESCE(?7,CAST(strftime('%H',?8,'localtime') AS INTEGER)))", params![op.row_uuid,row.context_uuid,row.words,row.spoken_words,row.duration_ms,row.activity_day,row.activity_hour,row.created_at], |r| r.get(0))?;
     if matched {
         if let Some(uuid) = row.context_uuid.as_deref() {
-            let id: Option<i64> = conn.query_row("SELECT id FROM contexts WHERE uuid=?1", [uuid], |r| r.get(0)).optional()?;
+            let id: Option<i64> = conn.query_row_cached("SELECT id FROM contexts WHERE uuid=?1", [uuid], |r| r.get(0)).optional()?;
             if let Some(id) = id { db::resolve_pending_context(conn, &op.row_uuid, id, uuid)?; }
         }
-    } else if conn.query_row("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1)", [&op.row_uuid], |r| r.get::<_, bool>(0))? {
+    } else if conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1)", [&op.row_uuid], |r| r.get::<_, bool>(0))? {
         log::warn!("sync: retained history does not match its pending compacted receipt");
     }
     Ok(true)
@@ -3445,14 +3449,14 @@ fn apply_history_with_retention(conn: &Connection, op: &SyncOp, cutoff: Option<&
     if latest_is_delete(conn, USER_DELETED_TRANSCRIPTION, &op.row_uuid)? { return Ok(Applied::Skipped); }
     if let Some(payload) = op.payload.as_ref() {
         if let (Some(target), Some(sources)) = (payload.get("context_uuid").and_then(|v| v.as_str()), payload.get("context_sources").and_then(|v| v.as_array())) {
-            let pending: Option<String> = conn.query_row("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [&op.row_uuid], |r| r.get(0)).optional()?;
+            let pending: Option<String> = conn.query_row_cached("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [&op.row_uuid], |r| r.get(0)).optional()?;
             if let Some(source) = pending.filter(|source| sources.iter().any(|value| value.as_str() == Some(source))) {
                 let row: TranscriptionRow = op_payload(op, "transcription", "transcription")?;
-                let id: Option<i64> = conn.query_row("SELECT id FROM contexts WHERE uuid=?1", [target], |r| r.get(0)).optional()?;
-                let matched: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 AND raw_text=?2 AND clean_text=?3 AND words=?4 AND spoken_words IS ?5 AND duration_ms=?6 AND api_used=?7 AND app_name IS ?8 AND created_at=?9 AND (?10 IS NULL OR activity_day=?10) AND (?11 IS NULL OR activity_hour=?11) UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND words=?4 AND spoken_words IS ?5 AND duration_ms=?6 AND day=COALESCE(?10,date(?9,'localtime')) AND hour=COALESCE(?11,CAST(strftime('%H',?9,'localtime') AS INTEGER)))", params![op.row_uuid,row.raw_text,row.clean_text,row.words,row.spoken_words,row.duration_ms,row.api_used,row.app_name,row.created_at,row.activity_day,row.activity_hour], |r| r.get(0))?;
+                let id: Option<i64> = conn.query_row_cached("SELECT id FROM contexts WHERE uuid=?1", [target], |r| r.get(0)).optional()?;
+                let matched: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 AND raw_text=?2 AND clean_text=?3 AND words=?4 AND spoken_words IS ?5 AND duration_ms=?6 AND api_used=?7 AND app_name IS ?8 AND created_at=?9 AND (?10 IS NULL OR activity_day=?10) AND (?11 IS NULL OR activity_hour=?11) UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND words=?4 AND spoken_words IS ?5 AND duration_ms=?6 AND day=COALESCE(?10,date(?9,'localtime')) AND hour=COALESCE(?11,CAST(strftime('%H',?9,'localtime') AS INTEGER)))", params![op.row_uuid,row.raw_text,row.clean_text,row.words,row.spoken_words,row.duration_ms,row.api_used,row.app_name,row.created_at,row.activity_day,row.activity_hour], |r| r.get(0))?;
                 if let (Some(id), true) = (id, matched) {
                     db::resolve_pending_context(conn, &op.row_uuid, id, target)?;
-                    conn.execute("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid) VALUES (?1,?2,?3)", params![op.row_uuid,source,target])?;
+                    conn.execute_cached("INSERT OR IGNORE INTO backup_context_event_sources(transcription_uuid,source_uuid,local_uuid) VALUES (?1,?2,?3)", params![op.row_uuid,source,target])?;
                 }
             }
         }
@@ -3461,21 +3465,21 @@ fn apply_history_with_retention(conn: &Connection, op: &SyncOp, cutoff: Option<&
     if resolve_replayed_receipt(conn, op)? { return Ok(Applied::Skipped); }
     if let Some(cutoff) = cutoff {
         let row: TranscriptionRow = op_payload(op, "transcription", "transcription")?;
-        let expired: bool = conn.query_row("SELECT datetime(?1) < datetime(?2)", params![row.created_at, cutoff], |r| r.get(0))?;
+        let expired: bool = conn.query_row_cached("SELECT datetime(?1) < datetime(?2)", params![row.created_at, cutoff], |r| r.get(0))?;
         if expired {
-            let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
+            let exists: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
             if exists { return Ok(Applied::Skipped); }
-            let (day, hour): (String, i64) = conn.query_row("SELECT COALESCE(?1, date(?3, 'localtime')), COALESCE(?2, CAST(strftime('%H', ?3, 'localtime') AS INTEGER))", params![row.activity_day, row.activity_hour, row.created_at], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let (day, hour): (String, i64) = conn.query_row_cached("SELECT COALESCE(?1, date(?3, 'localtime')), COALESCE(?2, CAST(strftime('%H', ?3, 'localtime') AS INTEGER))", params![row.activity_day, row.activity_hour, row.created_at], |r| Ok((r.get(0)?, r.get(1)?)))?;
             let counted = op.table != "held_transcriptions";
             let payload = serde_json::json!({"uuid":op.row_uuid, "day":day, "hour":hour, "context_uuid":row.context_uuid, "words":row.words, "spoken_words":row.spoken_words, "duration_ms":row.duration_ms, "counted":counted, "hourly_counted":op.table != "held_hourly_transcriptions"});
             let conflicts = crate::commands::settings::import_sync_receipt(conn, "transcription_receipts", payload)?;
             if conflicts > 0 { log::warn!("sync: expired history has an uncertain historical summary overlap"); }
-            let counted: Option<bool> = conn.query_row("SELECT counted FROM transcription_receipts WHERE uuid=?1", [&op.row_uuid], |r| r.get(0)).optional()?;
+            let counted: Option<bool> = conn.query_row_cached("SELECT counted FROM transcription_receipts WHERE uuid=?1", [&op.row_uuid], |r| r.get(0)).optional()?;
             let Some(counted) = counted else {
-                if conflicts > 0 { conn.execute("INSERT OR IGNORE INTO sync_rejected_history VALUES (?1)", [&op.row_uuid])?; }
+                if conflicts > 0 { conn.execute_cached("INSERT OR IGNORE INTO sync_rejected_history VALUES (?1)", [&op.row_uuid])?; }
                 return Ok(Applied::Skipped);
             };
-            conn.execute("DELETE FROM sync_rejected_history WHERE uuid=?1", [&op.row_uuid])?;
+            conn.execute_cached("DELETE FROM sync_rejected_history WHERE uuid=?1", [&op.row_uuid])?;
             if counted { append_self_log(conn, "transcription_receipts", &op.row_uuid, "upsert")?; }
             return Ok(Applied::Yes);
         }
@@ -3485,12 +3489,12 @@ fn apply_history_with_retention(conn: &Connection, op: &SyncOp, cutoff: Option<&
 
 fn apply_held_transcription_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     if op.is_delete() { return Ok(Applied::Skipped); }
-    let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
+    let exists: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
     if exists { return Ok(Applied::Skipped); }
-    conn.execute("INSERT OR IGNORE INTO backup_held_history(uuid) VALUES (?1)", [&op.row_uuid])?;
+    conn.execute_cached("INSERT OR IGNORE INTO backup_held_history(uuid) VALUES (?1)", [&op.row_uuid])?;
     let applied = apply_transcription_op(conn, op)?;
     if applied != Applied::Yes {
-        conn.execute("DELETE FROM backup_held_history WHERE uuid=?1 AND NOT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)", [&op.row_uuid])?;
+        conn.execute_cached("DELETE FROM backup_held_history WHERE uuid=?1 AND NOT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)", [&op.row_uuid])?;
     }
     Ok(applied)
 }
@@ -3518,28 +3522,28 @@ fn apply_transcription_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
         None => None,
     };
     if db::has_conflicting_call_context(conn, &op.row_uuid, row.context_uuid.as_deref())? {
-        conn.execute("INSERT OR IGNORE INTO sync_rejected_history VALUES (?1)", [&op.row_uuid])?;
+        conn.execute_cached("INSERT OR IGNORE INTO sync_rejected_history VALUES (?1)", [&op.row_uuid])?;
         log::warn!("sync: history conflicts with an existing provider call Context");
         return Ok(Applied::Skipped);
     }
-    let pending_context: Option<String> = conn.query_row("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [&op.row_uuid], |r| r.get(0)).optional()?;
+    let pending_context: Option<String> = conn.query_row_cached("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [&op.row_uuid], |r| r.get(0)).optional()?;
     if let Some(pending) = pending_context.as_deref() {
         if row.context_uuid.as_deref() != Some(pending) {
-            conn.execute("INSERT OR IGNORE INTO sync_rejected_history VALUES (?1)", [&op.row_uuid])?;
+            conn.execute_cached("INSERT OR IGNORE INTO sync_rejected_history VALUES (?1)", [&op.row_uuid])?;
             log::warn!("sync: history has a conflicting pending Context identity");
             return Ok(Applied::Skipped);
         }
-        let parent_exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
+        let parent_exists: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1 UNION ALL SELECT 1 FROM transcription_receipts WHERE uuid=?1)", [&op.row_uuid], |r| r.get(0))?;
         if !parent_exists {
             if let Some(id) = context_id { db::resolve_pending_context(conn, &op.row_uuid, id, pending)?; }
         }
     }
-    let uncertain: bool = conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM transcriptions WHERE uuid = ?1) AND EXISTS(SELECT 1 FROM legacy_pruned_days WHERE day = COALESCE(?2, date(?3, 'localtime')))", params![op.row_uuid, row.activity_day, row.created_at], |r| r.get(0))?;
+    let uncertain: bool = conn.query_row_cached("SELECT NOT EXISTS(SELECT 1 FROM transcriptions WHERE uuid = ?1) AND EXISTS(SELECT 1 FROM legacy_pruned_days WHERE day = COALESCE(?2, date(?3, 'localtime')))", params![op.row_uuid, row.activity_day, row.created_at], |r| r.get(0))?;
     if uncertain {
-        conn.execute("INSERT OR IGNORE INTO backup_held_history(uuid) VALUES (?1)", [&op.row_uuid])?;
+        conn.execute_cached("INSERT OR IGNORE INTO backup_held_history(uuid) VALUES (?1)", [&op.row_uuid])?;
         log::warn!("sync: retained a transcription with uncertain historical summary overlap");
     }
-    let inserted = conn.execute(
+    let inserted = conn.execute_cached(
         "INSERT OR IGNORE INTO transcriptions
            (uuid, raw_text, clean_text, words, spoken_words, duration_ms, api_used, app_name, context_id, created_at, activity_day, activity_hour, website_domain)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
@@ -3560,16 +3564,16 @@ fn apply_transcription_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
         ],
     )?;
     if inserted > 0 {
-        conn.execute("DELETE FROM sync_rejected_history WHERE uuid=?1", [&op.row_uuid])?;
+        conn.execute_cached("DELETE FROM sync_rejected_history WHERE uuid=?1", [&op.row_uuid])?;
         if op.table == "held_hourly_transcriptions" {
-            conn.execute("INSERT OR IGNORE INTO backup_held_hourly_receipts(uuid) VALUES (?1)", [&op.row_uuid])?;
+            conn.execute_cached("INSERT OR IGNORE INTO backup_held_hourly_receipts(uuid) VALUES (?1)", [&op.row_uuid])?;
         }
         if !uncertain && (context_id.is_some() || row.context_uuid.is_none()) && db::hold_ambiguous_retained_hour(conn, &op.row_uuid, op.table == "held_hourly_transcriptions")? {
             log::warn!("sync: retained a transcription with uncertain hourly overlap");
         }
         if context_id.is_none() {
             if let Some(context_uuid) = row.context_uuid.as_deref() {
-                conn.execute(
+                conn.execute_cached(
                     "INSERT OR REPLACE INTO pending_transcription_contexts
                        (transcription_uuid, context_uuid) VALUES (?1, ?2)",
                     params![op.row_uuid, context_uuid],
@@ -3587,7 +3591,7 @@ fn apply_api_call_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     if op.is_delete() {
         return apply_simple_delete(conn, op, "api_calls", "api_calls");
     }
-    if conn.query_row("SELECT EXISTS(SELECT 1 FROM call_receipts WHERE uuid = ?1)", [&op.row_uuid], |r| r.get::<_, bool>(0))? {
+    if conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM call_receipts WHERE uuid = ?1)", [&op.row_uuid], |r| r.get::<_, bool>(0))? {
         return Ok(Applied::Skipped);
     }
     if let Some(stamp) = latest_stamp(conn, "api_calls", &op.row_uuid)? {
@@ -3598,12 +3602,12 @@ fn apply_api_call_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     let row: ApiCallRow = op_payload(op, "api_call", "api call")?;
     anyhow::ensure!(row.activity_day.as_ref().is_none_or(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()), "Invalid provider calendar bucket");
     anyhow::ensure!(row.audio_ms >= 0 && row.input_chars >= 0 && row.output_chars >= 0, "Invalid provider usage");
-    if conn.query_row("SELECT EXISTS(SELECT 1 FROM api_calls WHERE uuid=?1)", [&op.row_uuid], |r| r.get::<_, bool>(0))? {
+    if conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM api_calls WHERE uuid=?1)", [&op.row_uuid], |r| r.get::<_, bool>(0))? {
         log::warn!("sync: retained provider call already exists; preserving the local record");
         return Ok(Applied::Skipped);
     }
     let Some(transcription_uuid) = row.transcription_uuid.as_deref() else {
-        let day: String = conn.query_row("SELECT COALESCE(?1, date(?2, 'localtime'))", params![row.activity_day, row.created_at], |r| r.get(0))?;
+        let day: String = conn.query_row_cached("SELECT COALESCE(?1, date(?2, 'localtime'))", params![row.activity_day, row.created_at], |r| r.get(0))?;
         let mut call = db::CompactedCall { uuid: &op.row_uuid, transcription_uuid: None, day: &day, context_uuid: None, context_id: None, model: &row.model, provider: &row.provider, task: &row.task, audio_ms: row.audio_ms, input_chars: row.input_chars, output_chars: row.output_chars, counted: op.table != "held_api_calls" };
         call.counted &= !db::has_legacy_provider(conn, &call)?;
         return match db::insert_compacted_call(conn, &call)? {
@@ -3616,19 +3620,19 @@ fn apply_api_call_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
         return Ok(Applied::Skipped);
     }
     let Some(transcription_id) = conn
-        .query_row(
+        .query_row_cached(
             "SELECT id FROM transcriptions WHERE uuid = ?1",
             params![transcription_uuid],
             |r| r.get::<_, i64>(0),
         )
         .optional()?
     else {
-        let parent: Option<(Option<String>, bool)> = conn.query_row("SELECT context_uuid, counted FROM transcription_receipts WHERE uuid = ?1", [transcription_uuid], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let parent: Option<(Option<String>, bool)> = conn.query_row_cached("SELECT context_uuid, counted FROM transcription_receipts WHERE uuid = ?1", [transcription_uuid], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         if let Some((context_uuid, _parent_counted)) = parent {
-            let day: String = conn.query_row("SELECT COALESCE(?1, date(?2, 'localtime'))", params![row.activity_day, row.created_at], |r| r.get(0))?;
-            let context_id: Option<i64> = conn.query_row("SELECT id FROM contexts WHERE uuid = ?1", [context_uuid.as_deref()], |r| r.get(0)).optional()?;
+            let day: String = conn.query_row_cached("SELECT COALESCE(?1, date(?2, 'localtime'))", params![row.activity_day, row.created_at], |r| r.get(0))?;
+            let context_id: Option<i64> = conn.query_row_cached("SELECT id FROM contexts WHERE uuid = ?1", [context_uuid.as_deref()], |r| r.get(0)).optional()?;
             if let (Some(id), Some(uuid)) = (context_id, context_uuid.as_deref()) {
-                let pending: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1 AND context_uuid=?2)", params![transcription_uuid,uuid], |r| r.get(0))?;
+                let pending: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1 AND context_uuid=?2)", params![transcription_uuid,uuid], |r| r.get(0))?;
                 if pending { db::resolve_pending_context(conn, transcription_uuid, id, uuid)?; }
             }
             let effective_context = if context_id.is_some() { context_uuid.as_deref() } else { None };
@@ -3641,14 +3645,14 @@ fn apply_api_call_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
                 db::ReceiptOutcome::Conflict => anyhow::bail!("Conflicting provider receipt"),
             }
         }
-        let rejected: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sync_rejected_history WHERE uuid=?1)", [transcription_uuid], |r| r.get(0))?;
+        let rejected: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM sync_rejected_history WHERE uuid=?1)", [transcription_uuid], |r| r.get(0))?;
         if rejected {
             log::warn!("sync: skipping provider call for rejected history");
             return Ok(Applied::Skipped);
         }
         return Ok(Applied::Deferred);
     };
-    let inserted = conn.execute(
+    let inserted = conn.execute_cached(
         "INSERT OR IGNORE INTO api_calls
            (uuid, transcription_id, model, provider, task, audio_ms, input_chars, output_chars, created_at, activity_day)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -3666,9 +3670,9 @@ fn apply_api_call_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
         ],
     )?;
     if inserted > 0 {
-        let pending: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid = ?1)", [transcription_uuid], |r| r.get(0))?;
+        let pending: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid = ?1)", [transcription_uuid], |r| r.get(0))?;
         if pending && op.table == "held_api_calls" {
-            conn.execute("INSERT OR IGNORE INTO backup_held_calls(uuid) VALUES (?1)", [&op.row_uuid])?;
+            conn.execute_cached("INSERT OR IGNORE INTO backup_held_calls(uuid) VALUES (?1)", [&op.row_uuid])?;
         }
         if !pending && db::hold_ambiguous_retained_call(conn, &op.row_uuid, op.table == "held_api_calls")? {
             log::warn!("sync: retained a provider call with uncertain historical usage overlap");

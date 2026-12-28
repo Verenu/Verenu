@@ -151,6 +151,80 @@ pub fn agent_history_usage(db: &Db, range: HistoryRange) -> Result<Value> {
         "limits": "Retained history only. Application identifiers do not identify browser websites."}))
 }
 
+/// Stages a stored dictation log can name.
+const LOG_STAGES: &[&str] = &[
+    "capture", "vad", "preprocessing", "transcription", "dual_transcription", "cleanup",
+    "formatting", "insertion", "clipboard",
+];
+
+/// The parts of a stored dictation log that agents may read. The log is JSON that other
+/// versions of Verenu wrote, so anything not named here is dropped.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StoredLog {
+    total_ms: Option<u64>,
+    stages: Vec<StoredStage>,
+    failures: Vec<StoredStage>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StoredStage {
+    stage: String,
+    duration_ms: Option<u64>,
+    status: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
+}
+
+/// Delivered dictations from history without their text, newest first.
+pub fn stored_dictations(db: &Db, since_ms: u64, limit: usize, problems_only: bool, skip: &[i64]) -> Result<Vec<Value>> {
+    use crate::system::dictation_records::{app, id};
+    let conn = lock_conn(db)?;
+    // The text columns are not selected.
+    let mut stmt = conn.prepare("SELECT t.id, CAST(strftime('%s', t.created_at) AS INTEGER), t.words, t.duration_ms, t.api_used, t.app_name, t.context_id, l.payload
+        FROM transcriptions t LEFT JOIN dictation_logs l ON l.transcription_id = t.id
+        WHERE CAST(strftime('%s', t.created_at) AS INTEGER) * 1000 >= ?1 ORDER BY t.created_at DESC, t.id DESC LIMIT 1000")?;
+    let mut rows = stmt.query([i64::try_from(since_ms).unwrap_or(i64::MAX)])?;
+    let mut found = Vec::new();
+    while found.len() < limit {
+        let Some(row) = rows.next()? else { break };
+        let history_id: i64 = row.get(0)?;
+        if skip.contains(&history_id) {
+            continue;
+        }
+        let payload: Option<String> = row.get(7)?;
+        let log: StoredLog = payload.and_then(|payload| serde_json::from_str(&payload).ok()).unwrap_or_default();
+        let known = |stage: &str| LOG_STAGES.iter().find(|known| **known == stage).copied();
+        let failures: Vec<_> = log.failures.iter().filter_map(|failure| known(&failure.stage)).collect();
+        if problems_only && failures.is_empty() {
+            continue;
+        }
+        let stages: Vec<Value> = log.stages.iter().filter_map(|stage| Some(json!({
+            "stage": known(&stage.stage)?,
+            "duration_ms": stage.duration_ms,
+            "failed": stage.status.as_deref() == Some("failed"),
+            "model": stage.provider.as_ref().zip(stage.model.as_ref()).map(|(provider, model)| id(&format!("{provider}/{model}"))),
+        }))).collect();
+        let models: Vec<String> = row.get::<_, String>(4)?.split(';').filter(|part| !part.is_empty())
+            .map(|part| id(part.strip_prefix("cleanup=").unwrap_or(part))).collect();
+        found.push(json!({
+            "history_id": history_id,
+            "saved_at_ms": row.get::<_, Option<i64>>(1)?.map(|seconds| seconds * 1000),
+            "outcome": "delivered",
+            "words": row.get::<_, i64>(2)?,
+            "audio_ms": row.get::<_, i64>(3)?,
+            "total_ms": log.total_ms,
+            "models": models,
+            "app": row.get::<_, Option<String>>(5)?.and_then(|name| app(&name)),
+            "context_id": row.get::<_, Option<i64>>(6)?,
+            "stages": stages,
+            "fallbacks_or_failures": failures,
+        }));
+    }
+    Ok(found)
+}
+
 pub fn diagnostic_retention(db: &Db, days: Option<u32>) -> Result<u32> {
     let mut conn = lock_conn(db)?;
     let tx = conn.transaction()?;

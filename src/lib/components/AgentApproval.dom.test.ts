@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 let checks = 0;
 let announce = () => {};
 vi.mock('../tauri', () => ({
-  isTauriRuntime: () => true,
   invoke: async (command: string) => {
     if (command === 'agent_pending_request') checks += 1;
     return pending;
@@ -57,6 +56,19 @@ it('shows an announced request at once while the window is hidden', async () => 
   announce();
   await vi.advanceTimersByTimeAsync(0);
   expect(screen.getByRole('dialog').textContent).toContain(synthetic.code);
+});
+
+it('replaces a stale request with an announced one while the window is hidden', async () => {
+  render(AgentApproval);
+  pending = synthetic;
+  announce();
+  await vi.advanceTimersByTimeAsync(0);
+  pending = { ...synthetic, id: 'synthetic-request-2', code: 'FFFFFFFFFFFF' };
+  announce();
+  await vi.advanceTimersByTimeAsync(500);
+  const dialogs = screen.getAllByRole('dialog');
+  expect(dialogs).toHaveLength(1);
+  expect(dialogs[0].textContent).toContain('FFFFFFFFFFFF');
 });
 
 it('shows a request whose announcement was missed once the window appears', async () => {

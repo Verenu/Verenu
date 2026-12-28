@@ -67,6 +67,8 @@ pub async fn benchmark_local_models(
             rate,
             "en".into(),
             Default::default(),
+            false,
+            || {},
         )
         .await
         .map_err(|_| "Local speech test could not finish")?;

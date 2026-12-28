@@ -6,6 +6,8 @@ const invoke = vi.fn();
 vi.mock('../tauri', async (original) => ({
   ...(await original<typeof import('../tauri')>()),
   invoke: (...a: unknown[]) => invoke(...a),
+  // The real one loads the browser mock in the background, which can outlast the test.
+  listen: async () => () => {},
   isTauriRuntime: () => true,
 }));
 vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));
@@ -97,20 +99,26 @@ const SURFACES: Surface[] = [
     enabled: () => called('sync_start_pairing'),
   },
   {
-    name: 'cloud preset in Models',
+    name: 'cloud service in Models & providers',
     mount: () => { render(ModelsSection); },
-    control: () => screen.getByRole('button', { name: 'Use Quality' }),
-    enabled: () => screen.getByRole('button', { name: 'Use Quality' }).getAttribute('aria-pressed') === 'true',
+    control: () => screen.getByRole('button', { name: 'Use OpenAI' }),
+    enabled: () => called('save_model_settings_if_unchanged'),
   },
   {
-    name: 'local model download in Models',
-    mount: () => { render(ModelsSection); },
-    control: () => screen.getByRole('button', { name: 'Download 1.5 GB' }),
+    name: 'local model download in Models & providers',
+    mount: async () => {
+      render(ModelsSection);
+      (await screen.findByRole('button', { name: /^Set up / })).click();
+    },
+    control: () => screen.getAllByRole('button', { name: /^Download and use / })[0],
     enabled: () => called('download_local_stt_model'),
   },
   {
     name: 'NVIDIA RE-USE toggle',
-    mount: () => { render(AudioSection); },
+    mount: async () => {
+      render(AudioSection);
+      (await screen.findByRole('button', { name: 'More options' })).click();
+    },
     control: () => screen.getByRole('switch', { name: 'Use NVIDIA RE-USE' }),
     enabled: () => called('nvidia_reuse_install'),
   },

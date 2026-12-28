@@ -2,6 +2,7 @@ import { invoke } from './tauri';
 import { classifyIpcError } from './errors';
 import type { TranscriptionLanguageCode } from './transcriptionLanguages';
 import type { CustomTheme, SavedTheme } from './customTheme';
+import type { PillEdge } from './pill/edge';
 
 export const SETTINGS_SAVE_ERROR_EVENT = 'verenu:setting-save-error';
 
@@ -27,15 +28,17 @@ export type AndroidPillScreenPosition =
   | 'screen-top'
   | 'screen-top-right'
   | 'screen-left'
-  | 'screen-middle'
   | 'screen-right'
   | 'screen-bottom-left'
   | 'screen-bottom'
   | 'screen-bottom-right'
-  | 'punch-hole';
+  | 'punch-hole'
+  /** Where the user dropped the pill: x and y from 0 (left, top) to 1. */
+  | `free:${number},${number}`;
 
 export type AndroidPillPosition =
-  | 'keyboard-center'
+  /** Right above or below the text field. */
+  | 'field'
   | 'keyboard-left'
   | 'keyboard-right'
   | AndroidPillScreenPosition;
@@ -45,7 +48,6 @@ export const ANDROID_PILL_SCREEN_POSITION_OPTIONS: { id: AndroidPillScreenPositi
   { id: 'screen-top', label: 'Top center' },
   { id: 'screen-top-right', label: 'Top right' },
   { id: 'screen-left', label: 'Middle left' },
-  { id: 'screen-middle', label: 'Middle of screen' },
   { id: 'screen-right', label: 'Middle right' },
   { id: 'screen-bottom-left', label: 'Bottom left' },
   { id: 'screen-bottom', label: 'Bottom center' },
@@ -53,14 +55,32 @@ export const ANDROID_PILL_SCREEN_POSITION_OPTIONS: { id: AndroidPillScreenPositi
   { id: 'punch-hole', label: 'Under the camera' },
 ];
 
+/** A first spot for "Where I drop it": the right edge, a third of the way down. */
+const ANDROID_PILL_FIRST_DROP: AndroidPillScreenPosition = 'free:1.0000,0.3500';
+const FREE_SPOT = /^free:[01](\.\d+)?,[01](\.\d+)?$/;
+
+/** What the Pill position menu shows. `mic` and `free` stand for a switch and a dropped spot. */
+export type AndroidPillPlace = 'mic' | 'free' | AndroidPillPosition;
+
+export function androidPillPlace(position: string | null | undefined, fallback: AndroidPillPosition): AndroidPillPlace {
+  if (position && FREE_SPOT.test(position)) return 'free';
+  return ANDROID_PILL_POSITION_OPTIONS.find((option) => option.id === position)?.id ?? fallback;
+}
+
+/** The value to save for a menu choice. Keeps a spot the user already chose. */
+export function androidPillPosition<P extends AndroidPillPosition>(place: P | 'free', current: P): P {
+  if (place !== 'free') return place;
+  return FREE_SPOT.test(current) ? current : (ANDROID_PILL_FIRST_DROP as P);
+}
+
 export const ANDROID_PILL_POSITION_OPTIONS: { id: AndroidPillPosition; label: string }[] = [
-  { id: 'keyboard-center', label: 'Above keyboard, center' },
+  { id: 'field', label: 'Next to the text field' },
   { id: 'keyboard-left', label: 'Above keyboard, left' },
   { id: 'keyboard-right', label: 'Above keyboard, right' },
   ...ANDROID_PILL_SCREEN_POSITION_OPTIONS,
 ];
 
-export const DEFAULT_ANDROID_PILL_POSITION: AndroidPillPosition = 'keyboard-center';
+export const DEFAULT_ANDROID_PILL_POSITION: AndroidPillPosition = 'field';
 export const DEFAULT_ANDROID_PILL_DOCK_POSITION: AndroidPillScreenPosition = 'screen-bottom';
 export type LocalModelMemoryPolicy =
   | 'keep_loaded'
@@ -149,6 +169,7 @@ export type SettingsValueMap = {
   custom_theme: CustomTheme | null;
   custom_themes: SavedTheme[] | null;
   interface_font: InterfaceFont;
+  pill_edge: PillEdge;
   android_pill_position: AndroidPillPosition;
   android_pill_dock_position: AndroidPillScreenPosition;
   android_pill_cover_keyboard_mic: boolean;

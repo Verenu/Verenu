@@ -296,7 +296,7 @@ pub(crate) async fn delete_my_data(app: AppHandle) -> Result<ConsentState, Strin
     {
         use tauri::Manager;
         if let Some(shared) = app.try_state::<crate::pipeline::SharedState>() {
-            if let Some(active) = crate::pipeline::take_active_pipeline_for_interrupt(shared.inner()) {
+            if let Some(active) = crate::pipeline::take_active_pipeline_for_escape(shared.inner()) {
                 let _ = active.cancel_tx.send(true);
             }
             crate::pipeline::cancel_starting_reservation(shared.inner());
@@ -1029,7 +1029,8 @@ mod tests {
             auth_header: None, extra_headers: Default::default(), body_overrides: None,
             transcription_models: vec![], cleanup_models: vec![],
         };
-        let request = || crate::api::transcription::transcribe(bytes::Bytes::from_static(b"fixture"), crate::api::Target::Custom(Box::new(provider.clone())), "", "en", "fixture", 0);
+        let vocabulary = crate::local_stt::vocabulary::Vocabulary::default();
+        let request = || crate::api::transcription::transcribe(bytes::Bytes::from_static(b"fixture"), crate::api::Target::Custom(Box::new(provider.clone())), "", "en", "fixture", 0, &vocabulary);
         let mut cleanup_provider = provider.clone();
         cleanup_provider.base_url = format!("http://{}/v1", cleanup_listener.local_addr().unwrap());
         cleanup_provider.supports_cleanup = true;

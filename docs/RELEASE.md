@@ -63,6 +63,10 @@ This document is the practical release checklist for Verenu. For release note wo
 2. Keep `master` green with the required CI checks.
 3. The scheduled morning nightly release inspects `master` and publishes the
    next prerelease when enough changes have accumulated.
+   GitHub cancels a job that waits about 15 minutes for a runner, which happens
+   to macOS jobs. When that is the only failure, `nightly-runner-retry.yml`
+   reruns those jobs and the skipped publishing jobs, up to 12 times. Any other
+   failure needs a fix. A nightly tag alone does not mean a release was published.
 4. Run the manual installer workflow from `master` when an on-demand
    production build is needed; it builds the ref selected at dispatch.
 

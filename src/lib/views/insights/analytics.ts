@@ -15,12 +15,6 @@ export function timeSavedMs(words: number, speakingMs: number, typingWpm = TYPIN
   return Math.max(0, typingMs - spoken);
 }
 
-/** How many times faster speaking was than typing, or null when it cannot be measured. */
-export function speedupOverTyping(avgWpm: number, typingWpm = TYPING_WPM): number | null {
-  if (!Number.isFinite(avgWpm) || avgWpm <= 0 || typingWpm <= 0) return null;
-  return avgWpm / typingWpm;
-}
-
 export function activeDayCount(daily: InsightsDay[]): number {
   return daily.reduce((count, day) => count + (day.words > 0 ? 1 : 0), 0);
 }
@@ -110,25 +104,6 @@ export function contextShares(usage: InsightsContextUsage[] | undefined, totalWo
 export function costPerThousandWords(cost: number | null, words: number): number | null {
   if (cost === null || !Number.isFinite(cost) || !Number.isFinite(words) || words <= 0) return null;
   return (cost / words) * 1000;
-}
-
-/** Mean words per calendar day of the range, idle days included. */
-export function dailyAverage(daily: InsightsDay[]): number {
-  if (daily.length === 0) return 0;
-  return daily.reduce((sum, day) => sum + Math.max(0, day.words), 0) / daily.length;
-}
-
-/** Coarse duration for headline figures: "0 min", "45 min", "3.2 hrs", "128 hrs". */
-export function fmtHoursMinutes(ms: number): { value: string; unit: string } {
-  if (!Number.isFinite(ms) || ms < 60_000) return { value: '0', unit: 'min' };
-  const totalMinutes = Math.round(ms / 60_000);
-  if (totalMinutes < 60) return { value: String(totalMinutes), unit: 'min' };
-  const hours = totalMinutes / 60;
-  if (hours < 10) {
-    const value = hours.toFixed(1).replace(/\.0$/, '');
-    return { value, unit: value === '1' ? 'hr' : 'hrs' };
-  }
-  return { value: Math.round(hours).toLocaleString(), unit: 'hrs' };
 }
 
 export function fmtPercent(fraction: number): string {

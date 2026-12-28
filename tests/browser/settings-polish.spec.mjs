@@ -59,7 +59,7 @@ test('Audio values roll their digits and advanced fades disclose smoothly', asyn
     await expect(value.locator('.rolling-sr')).toHaveText('73%');
     await expect(value.locator('.rolling-strip').first()).toHaveCSS('transition-property', 'transform');
 
-    const fades = page.getByRole('button', { name: 'Advanced volume fades' });
+    const fades = page.getByRole('button', { name: 'Fade timing' });
     await expect(fades).toHaveAttribute('aria-expanded', 'false');
     await fades.click();
     await expect(fades).toHaveAttribute('aria-expanded', 'true');
@@ -89,9 +89,14 @@ test('Switching Settings pages never shows the old and new page together', async
   expect(overlap).toBe(false);
 });
 
-test('Integrations render as cards like the other Settings pages', async ({ page }) => {
+test('each integration is one row of a card, with one action until it is set up', async ({ page }) => {
   await openSettings(page, 'integrations');
-  const integration = page.locator('.integration').first();
-  await expect(integration).toBeVisible();
-  await expect(integration).toHaveCSS('border-top-left-radius', /^(1[4-9]|[2-9]\d)px$/);
+  const github = page.getByRole('region', { name: 'GitHub integration', exact: true });
+  await expect(github).toBeVisible();
+  await expect(page.locator('.ui-card', { has: github })).toHaveCSS('border-top-left-radius', /^(1[2-9]|[2-9]\d)px$/);
+  await expect(github.getByRole('button')).toHaveCount(1);
+  await github.getByRole('button', { name: 'Set up GitHub' }).click();
+  await expect(github.getByRole('textbox', { name: 'GitHub username' })).toBeFocused();
+  await github.getByRole('button', { name: 'Cancel' }).click();
+  await expect(github.getByRole('button', { name: 'Set up GitHub' })).toBeFocused();
 });
