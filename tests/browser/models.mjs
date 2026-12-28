@@ -25,7 +25,7 @@ export async function setup(session, values) {
  */
 export async function fakeKeys(page, keyed, { downloaded = null } = {}) {
   const state = {
-    keyed: new Set(keyed), downloaded: downloaded && new Set(downloaded), benchmarks: [], catalogs: 0,
+    keyed: new Set(keyed), downloaded: downloaded && new Set(downloaded), benchmarks: [], catalogs: 0, checked: [],
     /** Set these to change what the next answers are. */
     failSaves: false, failDownload: false, validating: null, validity: { status: 'valid', message: '' }, saving: null, downloading: null,
   };
@@ -36,7 +36,7 @@ export async function fakeKeys(page, keyed, { downloaded = null } = {}) {
     const reply = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     const fail = error => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error }) });
     if (command === 'get_api_key_status') return reply(Object.fromEntries(['groq', 'openai', 'google', 'assemblyai', 'openrouter', 'xai'].map(id => [id, state.keyed.has(id)])));
-    if (command === 'validate_api_key') { await state.validating; return reply(state.validity); }
+    if (command === 'validate_api_key') { state.checked.push(args.provider); await state.validating; return reply(state.validity); }
     if (command === 'save_api_key') { state.keyed.add(args.provider); return reply(null); }
     if (command === 'delete_api_key') { state.keyed.delete(args.provider); return reply(null); }
     if (command === 'android_keystore_save' || command.startsWith('plugin:verenu-security|')) return reply({});

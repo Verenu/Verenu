@@ -72,6 +72,55 @@ describe('the desktop Models & providers page', () => {
     expect(saves()).toEqual([]);
   });
 
+  it('adds no backup after something else was changed and the page is opened again', async () => {
+    app.settings.transcription_fallback_models = app.settings.cleanup_fallback_models = [];
+    app.settings.cleanup_default_model = 'groq/qwen/qwen3.8-27b';
+    app.keys = { groq: true };
+    await open();
+    expect(screen.getByRole('radio', { name: 'Balanced' }).getAttribute('aria-checked')).toBe('true');
+    await fireEvent.click(screen.getByRole('button', { name: /^Cleanup model:/ }));
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Off' }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(speech()).toEqual(['groq/whisper-large-v3']);
+    Object.assign(app.settings, last());
+    cleanup();
+    await open();
+    row(/^Groq\. Speech, Whisper Large v3$/);
+    expect(saves()).toHaveLength(1);
+    // Someone who asks for the automatic order gets all of it, and it is kept up from then on.
+    await fireEvent.click(screen.getByRole('radio', { name: 'Accuracy' }));
+    await waitFor(() => expect(speech()).toEqual(['groq/whisper-large-v3', 'groq/whisper-large-v3-turbo']));
+    Object.assign(app.settings, last());
+    app.keys = { groq: true, xai: true };
+    cleanup();
+    await open();
+    await waitFor(() => expect(speech()[0]).toBe('xai/grok-voice-transcribe-2.0'));
+  });
+
+  it('says who really starts when an older setting puts online models first', async () => {
+    app.files.add('parakeet-v3');
+    Object.assign(app.settings, { model_selection_mode: 'fastest', transcription_default_model: 'local/parakeet-v3', transcription_fallback_models: ['groq/whisper-large-v3'], cleanup_enabled: false });
+    await open();
+    row(/^Groq\. Speech, Whisper Large v3$/);
+    const fastest = screen.getByRole('switch', { name: 'Use the fastest provider' });
+    expect(fastest.getAttribute('aria-checked')).toBe('true');
+    await fireEvent.click(fastest);
+    await waitFor(() => expect(last().model_selection_mode).toBe('manual'));
+    expect(row(/^Groq/).getAttribute('aria-label')).toBe('Groq. Backup');
+    // Turning it on again would send speech online, so it is not offered.
+    expect(screen.queryByRole('switch', { name: 'Use the fastest provider' })).toBeNull();
+  });
+
+  it('keeps the keyboard where it was after Back to automatic', async () => {
+    app.settings.transcription_default_model = 'openai/gpt-transcribe';
+    await open();
+    const back = screen.getByRole('button', { name: 'Back to automatic' });
+    back.focus();
+    await fireEvent.click(back);
+    await waitFor(() => expect(back.isConnected).toBe(false));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Advanced options' }));
+  });
+
   it('picks another speech model for each priority, and saves how it was picked', async () => {
     await open();
     await fireEvent.click(screen.getByRole('radio', { name: 'Price' }));
@@ -120,14 +169,49 @@ describe('the desktop Models & providers page', () => {
     await screen.findByText('Groq is removed.');
   });
 
+  const paste = (value: string) => {
+    const input = screen.getByLabelText<HTMLInputElement>(/API key/);
+    input.value = value;
+    return fireEvent(input, new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+  };
+  const checked = () => invoke.mock.calls.filter(([command]) => command === 'validate_api_key').map(([, args]) => args.provider);
+
+  it('sends a key nowhere until it is clear whose it is', async () => {
+    app.keys = { groq: true };
+    await open();
+    await fireEvent.click(screen.getByRole('button', { name: /^Add provider/ }));
+    for (const key of ['sk-made-up-key-of-somebody', '0123456789abcdef0123456789abcdef']) {
+      await paste(key);
+      await screen.findByText('Which provider is this key from?');
+    }
+    await paste('sk-ant-made-up-key');
+    await screen.findByText('This key is from Anthropic. Add it under More providers.');
+    await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^OpenAI/ }));
+    // The key says something else than what was chosen now.
+    await paste('xai-made-up-key');
+    await screen.findByText('This key is from xAI.');
+    expect(checked()).toEqual([]);
+    await paste('sk-made-up-key-of-somebody');
+    await waitFor(() => expect(checked()).toEqual(['openai']));
+  });
+
+  it('uses no other models because a key was replaced', async () => {
+    app.settings.transcription_fallback_models = [];
+    app.settings.cleanup_fallback_models = [];
+    app.settings.cleanup_default_model = 'groq/qwen/qwen3.8-27b';
+    app.keys = { groq: true };
+    await open();
+    await fireEvent.click(row(/^Groq/));
+    await fireEvent.click(screen.getByRole('button', { name: 'Replace key' }));
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Replace Groq key' })).toBeTruthy());
+    await paste('gsk_made-up-key');
+    await screen.findByText('New Groq key saved.');
+    expect(saves()).toEqual([]);
+  });
+
   it('connects a key that is pasted over one that did not work', async () => {
     await open();
     await fireEvent.click(screen.getByRole('button', { name: /^Add provider/ }));
-    const paste = (value: string) => {
-      const input = screen.getByLabelText<HTMLInputElement>(/API key/);
-      input.value = value;
-      return fireEvent(input, new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
-    };
     await paste('AIza-wrong-made-up-key');
     await screen.findByText('This key was not accepted.');
     await paste('AIza-other-made-up-key');
@@ -138,7 +222,7 @@ describe('the desktop Models & providers page', () => {
   it('puts a downloaded model behind the online ones', async () => {
     await open();
     await fireEvent.click(await screen.findByRole('button', { name: 'Download models for this computer' }));
-    await waitFor(() => expect(speech()).toEqual(['groq/whisper-large-v3', 'groq/whisper-large-v3-turbo', 'openai/gpt-transcribe', 'local/parakeet-v3']), { timeout: 5000 });
+    await waitFor(() => expect(speech()).toEqual(['groq/whisper-large-v3', 'openai/gpt-transcribe', 'local/parakeet-v3']), { timeout: 5000 });
     const backup = await screen.findByRole('switch', { name: 'Use this computer as a backup' });
     expect(backup.getAttribute('aria-checked')).toBe('true');
     await fireEvent.click(backup);

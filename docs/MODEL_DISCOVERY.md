@@ -1,8 +1,9 @@
 # Live model discovery
 
-Settings refreshes cloud model lists daily, after a saved API key, and when you
-open a provider in **Settings > Models & providers** on desktop. On a phone, use
-**Refresh models** in either model picker. Provider calls stay in Rust and use
+Settings refreshes cloud model lists daily and after a saved API key. On desktop,
+opening a provider in **Settings > Models & providers** also refreshes its list,
+unless that was tried less than a minute ago. On a phone, use **Refresh models**
+in either model picker. Provider calls stay in Rust and use
 the native credential store. OpenRouter's public list is available before a key
 is saved; selecting a model still requires a key.
 

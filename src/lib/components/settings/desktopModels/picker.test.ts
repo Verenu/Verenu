@@ -149,6 +149,18 @@ describe('settings from before the picker', () => {
     expect(plan('cleanup', lists(['groq']).cleanup, picker, { main: chain[0], local: chain[0] })).toEqual(chain);
   });
 
+  it('stays as it was after something else on the page was saved', () => {
+    const chains = { transcription: ['groq/whisper-large-v3'], cleanup: ['groq/qwen/qwen3.8-27b'] };
+    const before = read(['groq'], chains.transcription, chains.cleanup);
+    // The picker has not put either step in order, so it saves none.
+    expect(before.saved).toEqual({ transcription: [], cleanup: [] });
+    expect(read(['groq'], chains.transcription, chains.cleanup, before)).toEqual(before);
+    const other = read(['groq', 'openai'], chains.transcription, chains.cleanup, { ...before, saved: { transcription: [], cleanup: chains.cleanup } });
+    expect(other.picked).toEqual(['transcription']);
+    expect(other.saved.transcription).toEqual([]);
+    expect(read(['groq'], chains.transcription, chains.cleanup, other).picked).toEqual([]);
+  });
+
   it('notices an order that was changed somewhere else', () => {
     const saved = { ...automatic('price'), saved: { transcription: ['groq/whisper-large-v3-turbo', 'groq/whisper-large-v3'], cleanup: ['groq/qwen/qwen3.8-27b'] } };
     const chain = ['groq/whisper-large-v3-turbo', 'groq/whisper-large-v3'];

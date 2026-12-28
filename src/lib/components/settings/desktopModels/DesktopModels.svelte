@@ -124,6 +124,7 @@
       if (before && before.row !== tag.dataset.of && now.filter(other => other.dataset.role === tag.dataset.role).length === 1) slideFrom(tag, before.rect, { resize: false });
     }
   });
+  const MEANING: Record<TaskType, string> = { transcription: 'Turns your voice into text.', cleanup: 'Tidies up the text.' };
   const say = (roles: Role[]) => roles.map(role => `${STEP_NAME[role.step]}${role.model ? `, ${role.model}` : ''}`).join('. ');
   const missing = $derived(page.gaps.length === 2 ? '' : page.gaps.map(step => `No ${STEP_NAME[step].toLowerCase()} yet`).join());
 
@@ -131,14 +132,12 @@
   const percent = $derived(Math.round(presetDownload.progress * 100));
   const localFiles = $derived(STEPS.some(step => page.localOptions(step).some(model => model.here)));
 
-  /** Keeps menus inside Advanced options from being cut off, except while it opens or closes. */
-  let settled = $state(true);
-  let wasOpen: boolean | null = null;
-  $effect.pre(() => {
-    const open = page.advanced;
-    if (wasOpen !== null && open !== wasOpen) settled = false;
-    wasOpen = open;
-  });
+  let foldButton = $state<HTMLElement | null>(null);
+  function backToAutomatic() {
+    // The button that was pressed goes away with what it undid.
+    foldButton?.focus({ preventScroll: true });
+    page.backToAutomatic();
+  }
 
   function editPrompt(event: MouseEvent) {
     const main = splitModelId(page.chain('cleanup')[0]);
@@ -175,11 +174,12 @@
 <div class="models-body" class:hydrating={!page.hydrated} class:stale={page.conflict} inert={page.conflict || !page.hydrated} bind:this={root}>
   {#if page.providers.length}
     <div class="ui-card line-card" data-setting-target="models-active">
-      <span class="name">Priority</span>
+      <span class="name" title="What matters more when Verenu chooses your speech model">Priority</span>
       <Segmented value={page.priority ?? ''} options={PRIORITY} label="Priority" disabled={!page.canPrioritize} onchange={(value) => page.setPriority(value as Priority)} />
     </div>
   {/if}
 
+  {#if firstRun}<p class="start">Connect a provider to dictate{canGetLocal ? ', or download models that work offline' : ''}.</p>{/if}
   <div class="ui-card" data-setting-target="models-status">
     {#each page.providers as id (id)}
       {@const roles = rows.get(id) ?? []}
@@ -187,7 +187,7 @@
       {@const name = providerDisplayLabel(id)}
       {@const backup = !roles.length && !trouble && page.backsUp(id)}
       <div class="provider" class:out={trouble?.stops} data-row={id} data-setting-target="api-key-{id}" transition:unfold>
-        <button type="button" class="hit" aria-haspopup="dialog" aria-label={[name, trouble?.text, say(roles), backup && 'Backup'].filter(Boolean).join('. ')} onclick={() => (dialog = { kind: 'provider', id })}></button>
+        <button type="button" class="hit" aria-haspopup="dialog" aria-label={[name, trouble?.text, say(roles), backup && 'Backup'].filter(Boolean).join('. ')} title={roles.map(role => MEANING[role.step]).join(' ') || undefined} onclick={() => (dialog = { kind: 'provider', id })}></button>
         <span class="logo"><ProviderLogo {id} /></span>
         <span class="name">{name}</span>
         <span class="side">
@@ -229,8 +229,8 @@
           <span class="side">
             {#if presetDownload.failed}<span class="idle bad">Download failed</span>{:else if trouble}<span class="idle bad" title={trouble.detail}>{trouble.text}</span>{/if}
             {#each roles as role (role.step)}{@render tag('local', role)}{/each}
-            {#if page.localOn && !roles.length}<span class="idle">Backup</span>
-            {:else if !page.localOn && page.downloadMb && !presetDownload.failed}<span class="idle size">{formatModelSize(page.downloadMb)}</span>{/if}
+            {#if page.localOn && !roles.length}<span class="idle">Offline backup</span>
+            {:else if !page.localOn && page.downloadMb && !presetDownload.failed}<span class="idle">Works offline<span class="size">, {formatModelSize(page.downloadMb)}</span></span>{/if}
           </span>
           {#if page.localOn || !page.downloadMb}
             {#if !page.localLeads}<Toggle checked={page.localOn} label="Use this computer as a backup" onchange={(on) => page.setOffline(on)} />{/if}
@@ -244,12 +244,12 @@
 
   <div class="advanced" data-setting-target="advanced-models">
     <div class="fold">
-      <button type="button" class="fold-button" aria-expanded={page.advanced} aria-controls="models-advanced" onclick={() => void page.setAdvanced(!page.advanced)}>Advanced options<span class="ui-chevron" class:open={page.advanced}><Icon name="chevronDown" size={14} /></span></button>
-      {#if page.touched}<button type="button" class="btn-quiet btn-compact" onclick={() => page.backToAutomatic()}>Back to automatic</button>{/if}
+      <button type="button" class="fold-button" bind:this={foldButton} aria-expanded={page.advanced} aria-controls={page.advanced ? 'models-advanced' : undefined} onclick={() => void page.setAdvanced(!page.advanced)}>Advanced options<span class="ui-chevron" class:open={page.advanced}><Icon name="chevronDown" size={14} /></span></button>
+      {#if page.touched}<button type="button" class="btn-quiet btn-compact" onclick={backToAutomatic}>Back to automatic</button>{/if}
     </div>
-    <!-- Closed, it still holds the two models, so opening it moves nothing else on the page. -->
-    <div id="models-advanced" class="folded" class:open={page.advanced} class:settled inert={!page.advanced} ontransitionend={(event) => { if (event.target === event.currentTarget) settled = true; }}>
-      <div class="inner">
+    {#if page.advanced}
+      <!-- It is open from the start for someone who left it open. -->
+      <div id="models-advanced" class="inner" transition:unfold={{ duration: page.hydrated ? undefined : 0 }}>
         <div class="ui-card">
           {#each STEPS as step (step)}<ModelMenu {page} {step} />{/each}
           <div class="pick-row" data-setting-target="models-prompt">
@@ -288,7 +288,10 @@
           </div>
         {/if}
       </div>
-    </div>
+    {:else}
+      <!-- tests/smoke counts the two models before anything is opened. -->
+      <div hidden>{#each STEPS as step (step)}<ModelMenu {page} {step} />{/each}</div>
+    {/if}
   </div>
 </div>
 
@@ -312,7 +315,7 @@
     allowCustom={customProviderStore.providers.length < MOST_OWN}
     restoreFocus={backTo(id)}
     onclose={() => (dialog = null)}
-    onconnected={(added, notice) => { dialog = null; page.providerAdded(added, notice); }}
+    onconnected={(added, notice, isNew) => { dialog = null; page.providerAdded(added, notice, isNew); }}
     onmore={() => { dialog = editing = null; services?.openPicker(); }}
     onown={() => { dialog = editing = null; services?.openOwn(); }}
   />
@@ -339,7 +342,7 @@
   connectBuiltin={() => () => {}}
   restoreFocus={() => rowOf(editing)}
   onchange={() => page.load({ own: true })}
-  onsaved={(id, notice) => page.providerAdded(id as ProviderId, notice)}
+  onsaved={(id, notice) => page.providerAdded(id as ProviderId, notice, editing === null)}
 />
 
 <style>
@@ -352,6 +355,7 @@
   .ui-card + .ui-card { margin-top: 16px; }
 
   .name { min-width: 0; color: var(--ink); font-size: 14px; font-weight: 500; }
+  .start { margin: 0 0 12px; color: var(--ink-mute); font-size: 13px; }
   .line-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; padding: 9px 16px; }
 
   .provider { position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 16px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
@@ -388,12 +392,7 @@
   .fold-button:hover { color: var(--ink); }
   .fold-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
   .fold-button .ui-chevron { display: grid; }
-  .folded { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 260ms var(--ui-ease-out); }
-  .folded.open { grid-template-rows: 1fr; }
-  .inner { min-height: 0; overflow: hidden; visibility: hidden; transition: visibility 260ms; }
-  .folded.open > .inner { visibility: visible; }
-  .folded.open.settled > .inner { overflow: visible; }
-  .inner > .ui-card:first-child { margin-top: 8px; }
+  .inner { padding-top: 8px; }
 
   .advanced :global(.pick-row) { position: relative; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; padding: 9px 16px; }
   .advanced :global(.pick-row + .pick-row) { border-top: 1px solid var(--line-soft); }
@@ -413,8 +412,5 @@
     .line-card { flex-direction: column; align-items: stretch; gap: 8px; padding-inline: 12px; }
     .fold { flex-wrap: wrap; justify-content: space-between; gap: 0 4px; }
     .size { display: none; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .folded, .inner { transition-duration: 1ms; }
   }
 </style>

@@ -7,7 +7,7 @@
   import { BUILTIN_PROVIDERS, type BuiltinProviderId } from '../builtinProviders';
   import { KEY_NOTE, PROVIDER_FACTS, PROVIDER_ORDER } from '../providerFacts';
   import { saveProviderKey } from '../providerKeys';
-  import { providerOfKey } from './providerKeyPatterns';
+  import { isAnthropicKey, providerOfKey } from './providerKeyPatterns';
   import ProviderLogo from './ProviderLogo.svelte';
 
   /** One field that takes a key of any provider, and the places to get one. */
@@ -20,7 +20,7 @@
     allowCustom?: boolean;
     restoreFocus?: () => HTMLElement | null;
     onclose: () => void;
-    onconnected: (id: BuiltinProviderId, notice: string) => void;
+    onconnected: (id: BuiltinProviderId, notice: string, isNew: boolean) => void;
     onmore: () => void;
     onown: () => void;
   } = $props();
@@ -33,34 +33,38 @@
   let error = $state('');
   let input = $state<HTMLInputElement | null>(null);
 
-  const recognized = $derived(providerOfKey(key));
-  /** A key says better where it is from than what was chosen before it was pasted. */
-  const target = $derived(replace ? want : recognized ?? chosen);
   const nameOf = (id: BuiltinProviderId) => BUILTIN_PROVIDERS.find(entry => entry.id === id)!.label;
+  const recognized = $derived(providerOfKey(key));
+  const target = $derived(replace ? want : recognized ?? chosen);
+  /** The key is there, but not whose it is. It goes nowhere until someone says so in the list. */
+  const asking = $derived(!target && key.trim().length > 8);
+  const ASK = 'Which provider is this key from?';
+  /** What is wrong with sending this key to a provider, or nothing. */
+  const mismatch = (id: BuiltinProviderId | null) => isAnthropicKey(key) ? `This key is from Anthropic.${replace ? '' : ' Add it under More providers.'}`
+    : recognized && id && recognized !== id ? `This key is from ${nameOf(recognized)}.` : '';
   const COST = { free: 'Free', credit: '$50 credit', paid: 'Paid' } as const;
   const listed = $derived(replace && want ? [want] : PROVIDER_ORDER);
   /** Which button makes the key, on the site that was just opened. */
-  const caption = $derived(busy ? 'Checking…' : chosen ? PROVIDER_FACTS[chosen].steps[1] : replace ? 'Get a new one from' : 'Or get one from');
+  const caption = $derived(busy ? 'Checking…' : mismatch(chosen) || (asking ? ASK : chosen ? PROVIDER_FACTS[chosen].steps[1] : replace ? 'Get a new one from' : 'Or get one from'));
 
   async function connect(id = target) {
     if (busy || !key.trim()) return;
-    if (!id) { error = 'Choose the provider this key is from.'; return; }
-    if (replace && recognized && recognized !== id) { error = `This looks like a ${nameOf(recognized)} key.`; return; }
+    error = mismatch(id) || (id ? '' : ASK);
+    if (error || !id) return;
     busy = true;
-    error = '';
     const known = connected.includes(id);
     const result = await saveProviderKey(id, key);
     busy = false;
     if (result.error) { error = result.error; input?.focus({ preventScroll: true }); return; }
     const checked = result.notice?.startsWith('Key checked');
-    onconnected(id, !checked ? result.notice ?? '' : known ? `New ${nameOf(id)} key saved.` : '');
+    onconnected(id, !checked ? result.notice ?? '' : known ? `New ${nameOf(id)} key saved.` : '', !known);
   }
 
   let before = 0;
   function oninput(event: Event) {
     error = '';
-    // Pasting a key is all there is to do. Someone who types one presses Enter.
-    if (((event as InputEvent).inputType === 'insertFromPaste' || key.length - before > 8) && target) void connect();
+    // Pasting a key is all there is to do when it is clear where it goes. Someone who types one presses Enter.
+    if (((event as InputEvent).inputType === 'insertFromPaste' || key.length - before > 8) && target && (replace || !mismatch(chosen))) void connect();
     before = key.length;
   }
 
@@ -107,7 +111,7 @@
       <button type="button" class="line" class:chosen={chosen === id && !done} disabled={busy || done} onclick={() => choose(id)}>
         <ProviderLogo {id} size={22} />
         <span class="name">{nameOf(id)}</span>
-        {#if done}<span class="sr-only">Connected</span><Icon name="check" size={15} />{:else}<span class="end">{COST[PROVIDER_FACTS[id].billing]}</span><Icon name="arrowUpRight" size={15} />{/if}
+        {#if done}<span class="sr-only">Connected</span><Icon name="check" size={15} />{:else if !asking}<span class="end">{COST[PROVIDER_FACTS[id].billing]}</span><Icon name="arrowUpRight" size={15} />{/if}
       </button>
     {/each}
     {#if !replace && allowCustom}

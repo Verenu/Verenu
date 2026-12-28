@@ -60,7 +60,7 @@ The optional **Compare two speech models** setting uses the existing transcripti
 ## Where to enter it
 
 - **First run**: setup lets you choose a cloud provider and paste its key, or choose a local model path.
-- **Later**: open **Settings -> Models & providers**, choose **Add provider**, and paste a key. Verenu recognizes which provider it is from, checks it, and saves it. The list below the field opens the page where each provider gives you a key. On a phone, choose **Connect** beside a service. Saved keys are never shown again. Open the provider to replace or remove its key.
+- **Later**: open **Settings -> Models & providers**, choose **Add provider**, and paste a key. If the key says which provider it is from, Verenu checks it there and saves it. Otherwise it asks you which provider the key is from before sending it anywhere. The list below the field opens the page where each provider gives you a key. On a phone, choose **Connect** beside a service. Saved keys are never shown again. Open the provider to replace or remove its key.
 
 ## How keys are stored
 

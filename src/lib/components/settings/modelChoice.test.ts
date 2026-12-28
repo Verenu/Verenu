@@ -30,6 +30,12 @@ describe('using a preset', () => {
     });
   });
 
+  it('keeps a model that was chosen on this computer ahead of its online backups', () => {
+    const chosen = local('local-chosen');
+    chosen.target!.transcriptionFallbacks = ['groq/whisper-large-v3'];
+    expect(presetChoice(chosen, current)).toMatchObject({ mode: 'manual', transcriptionDefaultModel: 'local/parakeet-v3', transcriptionFallbacks: ['groq/whisper-large-v3'] });
+  });
+
   it('keeps cleanup as it was changed while the files downloaded', () => {
     expect(presetChoice(local('local-fastest'), { ...current, cleanupEnabled: false }, { cleanupWas: true }).cleanupEnabled).toBe(false);
     const speechOnly = local('local-fastest');

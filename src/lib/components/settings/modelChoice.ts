@@ -36,7 +36,8 @@ export function presetChoice(preset: Preset, current: ModelChoice, { pickFastest
   const others = ranked(target.transcriptionDefaultModel, target.transcriptionFallbacks) || ranked(target.cleanupDefaultModel, target.cleanupFallbacks);
   return {
     // The automatic modes run whichever cloud service answered fastest, so naming one service has to save its order as is.
-    mode: others && !pickFastest
+    // A model chosen on this computer changes nothing about that, or its online backups would go first.
+    mode: preset.id === 'local-chosen' ? current.mode : others && !pickFastest
       ? 'manual'
       : preset.id.endsWith('-accurate') ? 'quality' : preset.id.endsWith('-balanced') ? 'balanced' : 'fastest',
     transcriptionDefaultModel: target.transcriptionDefaultModel,

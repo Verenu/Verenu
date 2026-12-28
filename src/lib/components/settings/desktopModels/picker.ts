@@ -16,7 +16,10 @@ export type PickerSettings = {
   priority: Priority;
   /** Steps whose model was picked by hand. */
   picked: TaskType[];
-  /** The order the picker last saved. A different one in the settings was chosen somewhere else. */
+  /**
+   * The order the picker last saved. A different one in the settings was chosen somewhere else. Empty for a step it has
+   * not put in order yet, which stays as it is until someone changes that step.
+   */
   saved: PerStep;
   /** Backups switched on or off by hand. The rest follow what is known about the model. */
   on: PerStep;
@@ -196,20 +199,22 @@ type Lists = Record<TaskType, Candidate[]>;
 
 /** What the picker knows when the page opens. */
 export function readPicker(saved: PickerSettings | null | undefined, chains: Chains, lists: Lists, compare = false): PickerSettings {
-  if (saved) return STEPS.reduce((settings, step) => (sameOnline(saved.saved[step], chains[step]) ? settings : adopt(step, chains[step], lists[step], settings)), saved);
-  // Someone who used Verenu before the picker keeps every model they had. It only takes over where it would have chosen
-  // the same first model, and never brings in a provider that was not already part of the order.
+  const known = saved ?? automatic('balanced');
+  const isNew = (step: TaskType) => !known.saved[step].length;
+  // Someone who used Verenu before the picker keeps every model they had. A step only counts as automatic where the picker
+  // would have chosen the same first model, without a provider that was not already part of the order.
   const matches = (step: TaskType, priority: Priority) => {
     const next = plan(step, lists[step], automatic(priority), { compare: compare && step === 'transcription' });
     const providers = new Set(chains[step].map(id => splitModelId(id)?.provider));
     return next[0] === chains[step][0] && without(chains[step]).every(id => next.includes(id)) && next.every(id => providers.has(splitModelId(id)?.provider));
   };
-  const priority = (['balanced', 'price', 'accuracy'] as const).find(level => matches('transcription', level));
-  return STEPS.reduce((settings, step) => (
-    !lists[step].length && isCloudModel(chains[step][0] ?? '') ? settings
-      : step === 'transcription' ? (priority ? settings : adopt(step, chains[step], lists[step], settings))
-      : matches(step, 'balanced') ? settings : adopt(step, chains[step], lists[step], settings)
-  ), automatic(priority ?? 'balanced'));
+  const priority = isNew('transcription') ? [known.priority, ...(['balanced', 'price', 'accuracy'] as const)].find(level => matches('transcription', level)) : undefined;
+  return STEPS.reduce((settings, step) => {
+    const own = isNew(step)
+      ? (lists[step].length > 0 || !isCloudModel(chains[step][0] ?? '')) && !(step === 'transcription' ? priority : matches(step, 'balanced'))
+      : !sameOnline(known.saved[step], chains[step]);
+    return own ? adopt(step, chains[step], lists[step], settings) : isNew(step) ? released(step, settings) : settings;
+  }, { ...known, priority: priority ?? known.priority });
 }
 
 /** Hands a step back to the picker. What was switched on or off by hand goes with it, because an order that was taken over is written down the same way. */

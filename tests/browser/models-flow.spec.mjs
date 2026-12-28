@@ -94,6 +94,28 @@ flow('an order from before this page is left alone until someone asks for the au
   expect((await cleanup(saved)())[0]).toBe('openai/gpt-6.1-terra');
 });
 
+flow('changing one thing leaves the other step as it was, also after a reload', { settings: { ...ME, transcription_default_model: 'groq/whisper-large-v3', advanced_model_ui: true }, keyed: ['groq'] }, async ({ page, saved, openModels }) => {
+  await expect(priority(page, 'Balanced')).toBeChecked();
+  await step(page, 'cleanup').getByRole('button', { name: /^Cleanup model/ }).click();
+  await menuOf(page, 'Cleanup').getByRole('menuitemradio', { name: 'Off', exact: true }).click();
+  await expect.poll(() => saved('cleanup_enabled')).toBe(false);
+  for (let visit = 0; visit < 2; visit += 1) {
+    await openModels();
+    await expect(role(page, 'groq')).toContainText('Whisper Large v3');
+    await page.waitForTimeout(600);
+    expect(await speech(saved)()).toEqual(['groq/whisper-large-v3']);
+  }
+});
+
+flow('the keyboard stays on the page after Back to automatic', { settings: { ...PICKED, transcription_default_model: 'openai/gpt-transcribe', transcription_fallback_models: [] } }, async ({ page }) => {
+  await page.getByRole('button', { name: 'Back to automatic', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Back to automatic', exact: true })).toHaveCount(0);
+  await expect(advanced(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(advanced(page)).toHaveAttribute('aria-expanded', 'true');
+});
+
 flow('Undo only takes back the last change', { settings: { ...PICKED, advanced_model_ui: true } }, async ({ page, saved }) => {
   await step(page, 'transcription').getByRole('button', { name: /^Speech model/ }).click();
   await menuOf(page, 'Speech').getByRole('menuitemradio', { name: 'GPT Transcribe', exact: true }).click();
@@ -169,20 +191,23 @@ flow('a pasted key says where it is from and connects by itself', { settings: ME
   await expect(dialog.getByRole('button', { name: /^Groq/ })).toBeDisabled();
   await page.screenshot({ path: testInfo.outputPath('add-provider.png') });
 
-  // Nothing about this key says whose it is, so the page asks.
-  await field.fill('not-a-real-key');
-  await field.press('Enter');
-  await expect(dialog.getByRole('alert')).toHaveText('Choose the provider this key is from.');
-  state.validity = { status: 'invalid', message: 'OpenAI did not accept this key.' };
-  await field.fill('');
+  // Many providers have keys like this one, so the page asks, and nothing is sent before the answer.
   await field.fill('sk-not-a-real-key');
+  await expect(dialog.getByRole('status')).toHaveText('Which provider is this key from?');
+  await page.screenshot({ path: testInfo.outputPath('add-provider-asks.png') });
+  await field.press('Enter');
+  await expect(dialog.getByRole('alert')).toHaveText('Which provider is this key from?');
+  expect(state.checked).toEqual([]);
+  state.validity = { status: 'invalid', message: 'OpenAI did not accept this key.' };
+  await dialog.getByRole('button', { name: /^OpenAI/ }).click();
   await expect(dialog.getByRole('alert')).toHaveText('OpenAI did not accept this key.');
+  expect(state.checked).toEqual(['openai']);
   await expect(field).toBeFocused();
   expect([...state.keyed]).toEqual(['groq']);
 
   state.validity = { status: 'valid', message: '' };
   await field.fill('');
-  await field.fill('sk-another-made-up-key');
+  await field.fill('sk-proj-another-made-up-key');
   await expect(dialog).toHaveCount(0);
   await expect(role(page, 'openai')).toContainText('Cleanup');
   await expect.poll(cleanup(saved)).toEqual(['openai/gpt-6-luna', 'groq/qwen/qwen3.8-27b']);
@@ -192,6 +217,7 @@ flow('a pasted key says where it is from and connects by itself', { settings: ME
 flow('with nothing connected the page leads to a free key', { settings: ME, keyed: [], downloaded: [] }, async ({ page, state, testInfo }) => {
   await expect(page.getByRole('radiogroup', { name: 'Priority' })).toHaveCount(0);
   await expect(row(page, 'groq')).toContainText('Free');
+  await expect(page.locator('.models-body')).toContainText('Connect a provider to dictate');
   await page.screenshot({ path: testInfo.outputPath('models-empty.png') });
   await row(page, 'add').click();
   const dialog = page.getByRole('dialog', { name: 'Add provider' });
@@ -214,7 +240,7 @@ flow('a key can be replaced with one of the same provider, and a provider can be
   await dialog.getByRole('button', { name: 'Replace key', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Replace Gemini key' });
   await dialog.locator('input').fill('gsk_not-a-real-key');
-  await expect(dialog.getByRole('alert')).toHaveText('This looks like a Groq key.');
+  await expect(dialog.getByRole('alert')).toHaveText('This key is from Groq.');
   await dialog.locator('input').fill('');
   await dialog.locator('input').fill('AIza-not-a-real-key');
   await expect(dialog).toHaveCount(0);
@@ -291,6 +317,20 @@ flow('using the fastest provider keeps the exact models', {
   await expect(fastest).toBeChecked();
 });
 
+flow('an older fastest setting that sends speech online says so', {
+  settings: { ...ME, transcription_default_model: 'local/parakeet-v3', transcription_fallback_models: ['groq/whisper-large-v3-turbo'], model_selection_mode: 'fastest', advanced_model_ui: true }, keyed: ['groq'], downloaded: ['parakeet-v3'],
+}, async ({ page, saved }) => {
+  await expect(role(page, 'groq').filter({ hasText: 'Speech' })).toHaveCount(1);
+  await expect(role(page, 'local')).toHaveCount(0);
+  const fastest = page.getByRole('switch', { name: 'Use the fastest provider', exact: true });
+  await expect(fastest).toBeChecked();
+  await fastest.click();
+  await expect(role(page, 'local')).toContainText('Speech');
+  await expect(fastest).toHaveCount(0);
+  await expect.poll(() => saved('model_selection_mode')).toBe('manual');
+  expect((await speech(saved)())[0]).toBe('local/parakeet-v3');
+});
+
 flow('a choice that could not be saved goes back and says so', { settings: PICKED }, async ({ page, state, saved }) => {
   await priority(page, 'Accuracy').click();
   await expect.poll(async () => (await speech(saved)())[0]).toBe('groq/whisper-large-v3');
@@ -352,6 +392,7 @@ flow('choices made while the offline backup downloads are kept', { settings: PIC
   await expect.poll(async () => (await cleanup(saved)()).at(-1)).toMatch(/^local\//);
   const toggle = page.getByRole('switch', { name: 'Use this computer as a backup' });
   await expect(toggle).toBeChecked();
+  await expect(row(page, 'local')).toContainText('Offline backup');
   await toggle.click();
   await expect.poll(async () => [...await speech(saved)(), ...await cleanup(saved)()].some(id => id.startsWith('local/'))).toBe(false);
 });
@@ -433,6 +474,20 @@ flow('a server of your own does what it was picked for', { settings: { ...ME, cu
   expect(await session.invoke('get_setting', { key: 'custom_providers' })).toEqual([]);
   // What was picked by hand went with it, so speech is automatic again.
   await expect(page.getByRole('radiogroup', { name: 'Priority' }).getByRole('radio', { checked: true })).toHaveCount(1);
+});
+
+flow('a server that is added steps in as a backup, and the rest stays automatic', { settings: { ...ME, transcription_default_model: 'groq/whisper-large-v3' }, keyed: ['groq'] }, async ({ page, session, saved }) => {
+  await row(page, 'add').click();
+  await page.getByRole('dialog', { name: 'Add provider' }).getByRole('button', { name: 'More providers' }).click();
+  await page.getByRole('dialog', { name: 'More providers' }).getByRole('button', { name: 'Ollama', exact: true }).click();
+  await page.getByRole('button', { name: 'Add Ollama', exact: true }).click();
+  await expect(notices(page)).toContainText('Ollama added.');
+  const [{ id }] = await session.invoke('get_setting', { key: 'custom_providers' });
+  await expect.poll(cleanup(saved)).toEqual(['groq/qwen/qwen3.8-27b', `${id}/llama3.2`]);
+  await expect(row(page, id)).toContainText('Backup');
+  await expect(priority(page, 'Balanced')).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Back to automatic', exact: true })).toHaveCount(0);
+  expect((await saved('model_picker')).picked).toEqual([]);
 });
 
 flow('models that changed from outside have to be read again before anything is saved', { settings: PICKED }, async ({ page, session, saved }) => {
