@@ -13,9 +13,13 @@ class VerenuApplication : Application() {
 
   private var started = false
   private var unlockReceiver: BroadcastReceiver? = null
+  private var wantsMute = false
 
+  /** A request made before the unlock is kept, and applied by startup. */
+  @Synchronized
   fun updateMediaMute(muted: Boolean) {
-    if (startIfUnlocked()) audioMute.update(muted)
+    wantsMute = muted
+    if (started) audioMute.update(muted) else startIfUnlocked()
   }
 
   override fun onCreate() {
@@ -50,7 +54,9 @@ class VerenuApplication : Application() {
     started = true
     unlockReceiver?.let(::unregisterReceiver)
     unlockReceiver = null
+    // Restores the volume an earlier process left muted, before any new mute.
     audioMute.update(false)
+    if (wantsMute) audioMute.update(true)
     removeOldAnalyticsData()
     return true
   }
