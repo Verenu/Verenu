@@ -226,7 +226,8 @@ test('what the keyboard reaches in Settings stays clear of the fades', async ({ 
   }
 });
 
-test('Home keeps the shortcut in a banner that follows a dictation, and the new one makes room for itself', async ({ page }) => {
+// Home shows the banner once speech is set up, so the test brings a speech service of its own.
+test('Home keeps the shortcut in a banner that follows a dictation, and the new one makes room for itself', async ({ page, readySpeech }) => {
   const emit = (name, payload) => page.evaluate(async ([name, payload]) => (await import('/src/lib/tauri.ts')).emit(name, payload), [name, payload]);
   const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000');

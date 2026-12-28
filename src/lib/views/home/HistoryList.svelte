@@ -256,13 +256,15 @@
     const keys = new Set(items.map((item) => item.key));
     for (const key of heights.keys()) if (!keys.has(key)) heights.delete(key);
     relayout();
-    day = items[Math.min(view.start, items.length - 1)]?.label ?? '';
+    day = items[Math.min(untrack(() => view.start), items.length - 1)]?.label ?? '';
   });
 
+  // Not when the view itself changes: that moves the rows, which can ask for the old view back, over and over
+  // before the browser measures anything. Scrolling and measuring already refresh it, once a frame.
   $effect(() => {
     items;
     listEl;
-    refreshView();
+    untrack(refreshView);
   });
 
   const keyOf = new WeakMap<Element, { key: string; id: number | null }>();
