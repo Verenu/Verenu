@@ -1016,7 +1016,8 @@ mod tests {
         let release = |version: &str, prerelease, name: &str| GhRelease {
             tag_name: format!("Verenu-{version}"),
             name: Some(format!("Verenu {version}")), target_commitish: "a".repeat(40), draft: false,
-            prerelease, assets: vec![official_asset(name)],
+            prerelease, body: None,
+            assets: vec![official_asset(name)],
         };
         let nightly = "Verenu_0.21.0-nightly.20261228_android_arm64-v8a.apk";
         let stable = "Verenu_0.21.0_android_arm64-v8a.apk";
