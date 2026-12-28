@@ -267,7 +267,8 @@
       {/key}
     </div>
     <div class="head-tools">
-      {#if contexts.length > 1}<CompactSelect value={session.contextId ?? 0} options={groupOptions} label="Context group" onchange={(id) => pickContext(id || null)} />{/if}
+      <!-- Apps and sites can pick a group even when there is only one, so the way back is here then too. -->
+      {#if contexts.length > 1 || activeContext}<CompactSelect value={session.contextId ?? 0} options={groupOptions} label="Context group" onchange={(id) => (id || contexts.length > 1 ? pickContext(id || null) : void clearContext())} />{/if}
       <CompactSelect value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange} />
     </div>
   </header>

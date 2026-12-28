@@ -1,4 +1,6 @@
-import { test, expect } from './fixtures.mjs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test, expect, countWords } from './fixtures.mjs';
 
 const ANDROID = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36';
 test.use({ userAgent: ANDROID, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -273,4 +275,31 @@ test('search reaches matches older than the first page', async ({ page }) => {
   await sheet(page).getByRole('button', { name: 'Show older matches', exact: true }).click();
   await expect(found).toHaveCount(125);
   await expect(sheet(page).getByRole('button', { name: /older matches/ })).toHaveCount(0);
+});
+
+test('Insights keeps the way back from a context group in sight, even with a single group', async ({ page, session }) => {
+  const contexts = await session.invoke('get_contexts');
+  test.skip(contexts.length !== 1, 'another test left a group behind');
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used,app_name,context_id) VALUES('Synthetic group','Synthetic group',2,1000,'fixture','synthetic-app',?) RETURNING id").get(contexts[0].id);
+  countWords(db, 2);
+  try {
+    await page.reload();
+    await tab(page, 'Insights').click();
+    const scope = pane(page).getByRole('button', { name: /^Context group: / });
+    await expect(pane(page).locator('[data-insight="places"]')).toBeVisible();
+    await expect(scope).toHaveCount(0);
+    await pane(page).locator('[data-insight="places"]').click();
+    await page.locator('.contexts button').first().click();
+    await back(page);
+    await expect(scope).toHaveText(contexts[0].name);
+    await scope.click();
+    await page.getByRole('radio', { name: 'All groups' }).click();
+    await expect(scope).toHaveCount(0);
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    countWords(db, -2);
+    db.close();
+  }
 });

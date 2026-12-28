@@ -696,3 +696,30 @@ test('a chart label only glides when motion is allowed, and Sync comes to rest',
   const endless = () => page.evaluate(() => document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations === Infinity).length);
   await expect.poll(endless).toBe(0);
 });
+
+test('Insights keeps the way back from a context group in sight, even with a single group', async ({ page, session }) => {
+  const contexts = await session.invoke('get_contexts');
+  test.skip(contexts.length !== 1, 'another test left a group behind');
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used,app_name,context_id) VALUES('Synthetic group','Synthetic group',2,1000,'fixture','synthetic-app',?) RETURNING id").get(contexts[0].id);
+  countWords(db, 2);
+  try {
+    await page.reload();
+    await page.locator('[data-debug-id="nav.insights"]').click();
+    await page.locator('[data-insight="places"]').click();
+    const menu = page.locator('.head-tools').getByRole('button', { name: 'Context group' });
+    await expect(menu).toHaveCount(0);
+    await page.locator('.contexts button').first().click();
+    await expect(menu).toContainText(contexts[0].name);
+    await menu.click();
+    await page.getByRole('option', { name: 'All groups' }).click();
+    await expect(menu).toHaveCount(0);
+    // The menu is gone, so the keyboard goes on from what is next to it.
+    await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('.insights .head')))).toBe(true);
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    countWords(db, -2);
+    db.close();
+  }
+});

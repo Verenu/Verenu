@@ -69,7 +69,7 @@
     <p class="number ui-num">{figure.value}</p>
     <p class="unit">{#if quiet}Nothing dictated in {rangeText}.{#if lastActive}{' '}The last time was {fmtDayLong(lastActive.day)}.{/if}{:else}{figure.unit} {rangeText}{/if}</p>
   </div>
-  {#if contexts.length > 1}
+  {#if contexts.length > 1 || activeContext}
     <button type="button" class="scope" aria-haspopup="dialog" aria-label="Context group: {activeContext?.name ?? 'All groups'}" onclick={() => (picking = true)}><span>{activeContext?.name ?? 'All groups'}</span><Icon name="chevronDown" size={16} /></button>
   {/if}
 </header>
