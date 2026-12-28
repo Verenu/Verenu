@@ -158,6 +158,8 @@ mod platform {
     static WINDOW: Mutex<Option<(String, [i32; 2])>> = Mutex::new(None);
     /// The window that had the keyboard before the pill appeared or could be clicked.
     static TYPING_IN: Mutex<Option<String>> = Mutex::new(None);
+    /// Where the pointer was just before the pill appeared.
+    static POINTER_BEFORE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
     fn on_hyprland() -> bool {
         placement_backend() == PlacementBackend::Hyprland
@@ -184,6 +186,9 @@ mod platform {
     pub(in crate::pipeline) fn forget_window() {
         if on_hyprland() {
             remember_typing(None);
+            if let Ok(mut pointer) = POINTER_BEFORE.lock() {
+                *pointer = hyprland::cursor_position();
+            }
         }
         if let Ok(mut window) = WINDOW.lock() {
             *window = None;
@@ -204,9 +209,11 @@ mod platform {
                 log::warn!("{error}");
             }
             // A new window makes Hyprland look at the pointer again, which can pass
-            // the keyboard to a window the pointer only rests on.
+            // the keyboard to a window the pointer only rests on. If the pointer moved
+            // too, the user went to another window in the meantime.
             let typing_in = TYPING_IN.lock().ok().and_then(|slot| slot.clone());
-            if typing_in.is_some() && hyprland::active_window().map(|window| window.address) != typing_in {
+            let rests = POINTER_BEFORE.lock().is_ok_and(|before| before.is_some() && *before == hyprland::cursor_position());
+            if rests && typing_in.is_some() && hyprland::active_window().map(|window| window.address) != typing_in {
                 return_keyboard();
             }
         }

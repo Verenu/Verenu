@@ -56,7 +56,7 @@ const tidy = (notice: Notice) => {
 describe('errors', () => {
   it.each(ERRORS)('%s', (raw, text) => {
     const notice = say('error', raw);
-    expect(notice).toMatchObject({ text, action: 'retry' });
+    expect(notice).toMatchObject({ text, action: text === 'No mic input' ? null : 'retry' });
     tidy(notice);
     // The explanation is a real sentence, not the few words again.
     expect(notice.detail.length).toBeGreaterThan(notice.text.length);

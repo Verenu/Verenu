@@ -73,7 +73,7 @@
           spoken = rest.text;
         },
         onEdge: (animate) => {
-          if (!animate) controller.leftPointer();
+          controller.leftPointer();
           void invoke('move_pill', { animate }).catch(() => {});
         },
         explain: () => runs <= EXPLAINED_RUNS,

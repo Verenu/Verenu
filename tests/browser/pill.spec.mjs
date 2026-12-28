@@ -342,6 +342,61 @@ test('writes nothing where a button still passes, also when an open error is sen
   expect(crossings).toEqual([]);
 });
 
+test('clears its words before anything passes them on the way to the opposite edge', async ({ page, session }) => {
+  const pill = await openPill(page, session, { edge: 'left' });
+  await pill.send({ state: 'error', message: 'HTTP 503 service unavailable' });
+  await settle(pill);
+  await page.evaluate(() => window.native.emit('pill-hover', true));
+  await expect.poll(async () => (await pill.box()).height).toBeGreaterThan(60);
+  await settle(pill);
+  const crossings = await page.evaluate(async () => {
+    const found = [];
+    const opacity = node => Number(getComputedStyle(node).opacity);
+    for (const edge of ['right', 'left', 'top', 'bottom']) {
+      window.native.send({ edge });
+      for (let i = 0; i < 75; i++) {
+        await new Promise(done => requestAnimationFrame(done));
+        const buttons = [...document.querySelectorAll('.control:enabled')].filter(node => opacity(node) > 0.3).map(node => [node.ariaLabel, node.getBoundingClientRect()]);
+        for (const node of [...document.querySelectorAll('.word, .row')].filter(node => node.textContent && opacity(node) > 0.4)) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rect = range.getBoundingClientRect();
+          for (const [name, at] of buttons) {
+            const over = Math.min(at.right, rect.right) - Math.max(at.left, rect.left) > 6 && Math.min(at.bottom, rect.bottom) - Math.max(at.top, rect.top) > 6;
+            if (over) found.push(`${edge} ${i}: ${name} over ${node.textContent}`);
+          }
+        }
+      }
+    }
+    return found;
+  });
+  expect(crossings).toEqual([]);
+  // It flew away from the pointer, so it lands closed, with its words back.
+  expect((await settle(pill)).height).toBe(32);
+  await expect(page.locator('.word', { hasText: 'Service isn’t answering' })).toHaveCSS('opacity', '1');
+});
+
+test('keeps the sign and its words together while the capsule grows on the right edge', async ({ page, session }) => {
+  const pill = await openPill(page, session, { edge: 'right' });
+  await pill.send({ state: 'cancelled' });
+  await settle(pill);
+  const gaps = await page.evaluate(async () => {
+    const capsule = document.querySelector('.pill');
+    const word = [...document.querySelectorAll('.word')].find(node => node.textContent === 'Cancelled');
+    const read = () => word.getBoundingClientRect().left - capsule.getBoundingClientRect().left;
+    const seen = [read()];
+    window.native.emit('pill-hover', true);
+    for (let i = 0; i < 70; i++) {
+      await new Promise(done => requestAnimationFrame(done));
+      seen.push(read());
+    }
+    return seen;
+  });
+  // The sign is held inside the capsule's side, so words that ran ahead of it would touch it.
+  expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(2);
+  expect((await pill.box()).height).toBeGreaterThan(50);
+});
+
 test('takes clicks only where the capsule rests, tied to the state on screen', async ({ page, session }) => {
   const pill = await openPill(page, session);
   await pill.send({ state: 'recording' });

@@ -83,6 +83,23 @@ it('keeps each stage readable and skips to the newest', () => {
   expect(states).toEqual(['transcribing', 'pasting']);
 });
 
+it('forgets a failed retry when something newer starts', async () => {
+  const { pill, invoke, send } = setup();
+  send({ state: 'error', message: 'No connection' });
+  invoke.mockImplementationOnce(async () => {
+    send({ state: 'processing' });
+    send({ state: 'error', message: 'No connection' });
+  });
+  await pill.act();
+  send({ state: 'handsfree' });
+  vi.advanceTimersByTime(1000);
+  expect(pill.view.state).toBe('handsfree');
+  // Without a retry, a failure shows right away.
+  send({ state: 'processing' });
+  send({ state: 'error', message: 'No connection' });
+  expect(pill.view.state).toBe('error');
+});
+
 it('drops a waiting stage when the dictation ends', () => {
   const { states, send } = setup();
   send({ state: 'processing' });
@@ -132,6 +149,9 @@ it('keeps the reason a retry failed', async () => {
     throw new Error('Nothing transcribed');
   });
   await pill.act();
+  // The attempt stays readable for a moment, so the button never seems to do nothing.
+  expect(pill.view.state).toBe('transcribing');
+  vi.advanceTimersByTime(400);
   expect(pill.view).toMatchObject({ state: 'error', message: 'Nothing transcribed' });
   invoke.mockRejectedValueOnce(new Error('Already recording'));
   await pill.act();

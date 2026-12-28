@@ -369,14 +369,22 @@ pub(crate) fn set_pointer_input(address: &str, interactive: bool, look_again: bo
             "Hyprland could not enable pointer input for the dictation pill",
         );
     }
-    eval(&format!(
-        "local typing = hl.get_active_window(); hl.dispatch({switch}); \
-         local at = hl.get_cursor_pos(); if at then hl.dispatch(hl.dsp.cursor.move({{ x = at.x, y = at.y }})) end; \
+    eval(&keeping_focus(&format!(
+        "hl.dispatch({switch}); \
+         local at = hl.get_cursor_pos(); if at then hl.dispatch(hl.dsp.cursor.move({{ x = at.x, y = at.y }})) end"
+    )))
+    .map_err(|_| "Hyprland could not switch pointer input for the dictation pill".into())
+}
+
+/// Lua that does something and leaves the keyboard with the window that has it.
+#[cfg(target_os = "linux")]
+fn keeping_focus(lua: &str) -> String {
+    format!(
+        "local typing = hl.get_active_window(); {lua}; \
          local now = hl.get_active_window(); if typing and (not now or now.address ~= typing.address) then \
          {} end",
         focus_in_place("typing.address"),
-    ))
-    .map_err(|_| "Hyprland could not switch pointer input for the dictation pill".into())
+    )
 }
 
 /// Lua that focuses a window and leaves the pointer where it is. A normal focus
@@ -418,16 +426,15 @@ pub(crate) fn return_focus(address: &str) -> Result<(), String> {
         .map_err(|_| "Hyprland could not give the keyboard back after a click on the dictation pill".into())
 }
 
+/// Puts a window above the others. Hyprland then looks at the pointer again, which
+/// can pass the keyboard to a window the pointer only rests on, so it goes back to
+/// the window that had it, in the same step.
 #[cfg(target_os = "linux")]
 pub(crate) fn raise_window(address: &str) -> Result<(), String> {
-    let selector = format!("address:{address}");
-    let expression =
-        format!("hl.dsp.window.alter_zorder({{ mode = 'top', window = '{selector}' }})");
-    dispatch(
-        &expression,
-        "Hyprland z-order IPC unavailable",
-        "Hyprland could not raise the dictation pill",
-    )
+    eval(&keeping_focus(&format!(
+        "hl.dispatch(hl.dsp.window.alter_zorder({{ mode = 'top', window = 'address:{address}' }}))"
+    )))
+    .map_err(|_| "Hyprland could not raise the dictation pill".into())
 }
 
 #[cfg(target_os = "linux")]

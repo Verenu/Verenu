@@ -16,6 +16,8 @@ import {
 } from './layout';
 import { createSprings, FEELS } from './springs';
 
+type Feel = keyof typeof FEELS;
+
 export type PillElements = {
   stage: HTMLElement;
   /** The real box of the capsule: its hit area and its clip. */
@@ -204,6 +206,12 @@ export function createPillEngine(
   let filled = 0;
   let bloom = 0;
 
+  /**
+   * How the capsule's sides move to its next size. What sits beside words moves
+   * the same way, so a side never catches up with a sign and pushes it into them.
+   */
+  const pace: [x: Feel, y: Feel] = ['move', 'move'];
+
   function aimInk(l: Layout, ox: number, oy: number, jump: boolean) {
     const g = glyphs[l.glyph];
     const bars = l.glyph === 'row' || l.glyph === 'column' || l.glyph === 'stack';
@@ -222,8 +230,8 @@ export function createPillEngine(
     const dx = row ? onGrid(ox + l.gx) : bars ? grid(ox + l.gx) : ox + l.gx;
     const dy = row ? grid(oy + l.gy) : bars ? onGrid(oy + l.gy) : oy + l.gy;
     // A sign beside words keeps its distance to them.
-    aim(CX, dx, l.text ? 'move' : 'grow');
-    aim(CY, dy, l.text ? 'move' : 'grow');
+    aim(CX, dx, l.text ? pace[0] : 'grow');
+    aim(CY, dy, l.text ? pace[1] : 'grow');
     if (jump) { snap(CX, dx); snap(CY, dy); }
     for (let i = 0; i < STROKES; i++) {
       const o = i * FIELDS;
@@ -282,8 +290,8 @@ export function createPillEngine(
       }
       const o = WORD + word * 3;
       if (!wordWaits) aim(o, 1, 'fadeIn');
-      aim(o + 1, x, 'move');
-      aim(o + 2, y, 'move');
+      aim(o + 1, x, pace[0]);
+      aim(o + 2, y, pace[1]);
       if (jump) { wordWaits = false; snap(o, 1); snap(o + 1, x); snap(o + 2, y); }
     }
     if (jump) for (let i = 0; i < WORDS; i++) if (i !== word) snap(WORD + i * 3, 0);
@@ -313,8 +321,8 @@ export function createPillEngine(
           snap(o + 2, y);
           buttonWaits[i] = jump ? 0 : 1;
         } else {
-          aim(o + 1, x, 'move');
-          aim(o + 2, y, 'move');
+          aim(o + 1, x, pace[0]);
+          aim(o + 2, y, pace[1]);
         }
         if (!buttonWaits[i]) aim(o, 1, 'fadeIn');
       } else {
@@ -524,13 +532,20 @@ export function createPillEngine(
       return wake();
     }
     layout = next;
-    if (from && isUpright(leaves) !== isUpright(edge) && !rotate(from, next)) clearWords();
+    if (from && (isUpright(leaves) === isUpright(edge) || !rotate(from, next))) clearWords();
     recount(() => { frame.w = next.w; frame.h = next.h; });
     const ox = home(0);
     const oy = home(1);
     const jump = entering || reduced;
     if (entering) snap(VEIL, 1);
     else aim(VEIL, 1, 'enter');
+    const dw = next.w - p[W];
+    const dh = next.h - p[H];
+    // When one side opens while the other closes, the closing one goes first.
+    const turn = dw * dh < 0;
+    const side = (d: number): Feel => d < 0 ? (turn ? 'fold' : 'shrink') : turn ? 'open' : 'grow';
+    pace[0] = Math.abs(dw) < 0.5 ? 'move' : side(dw);
+    pace[1] = Math.abs(dh) < 0.5 ? 'move' : side(dh);
     const roll = !entering && !reduced && wasWorking && isWorking(state);
     wasWorking = isWorking(state);
     aimInk(next, ox, oy, jump);
@@ -552,12 +567,8 @@ export function createPillEngine(
       snap(SHIFT, 0);
     } else {
       if (entering) seed(next);
-      const dw = next.w - p[W];
-      const dh = next.h - p[H];
-      // When one side opens while the other closes, the closing one goes first.
-      const turn = dw * dh < 0;
-      aim(W, next.w, dw < 0 ? (turn ? 'fold' : 'shrink') : turn ? 'open' : 'grow');
-      aim(H, next.h, dh < 0 ? (turn ? 'fold' : 'shrink') : turn ? 'open' : 'grow');
+      aim(W, next.w, side(dw));
+      aim(H, next.h, side(dh));
       aim(SHIFT, 0, 'grow');
     }
     aim(SHOWN, 1, 'enter');
@@ -643,7 +654,7 @@ export function createPillEngine(
     return true;
   }
 
-  /** Words come back once the pill has its new shape, so nothing slides across them. */
+  /** Words come back once everything is in its new place, so nothing slides across them. */
   function clearWords() {
     if (word >= 0) aim(WORD + word * 3, 0, 'fadeOut');
     texts.fill('');
@@ -669,8 +680,8 @@ export function createPillEngine(
     aim(TURN, isUpright(edge) ? Math.PI / 2 : 0, 'fly');
     p[TURN] = visible ? t[TURN] + left : t[TURN];
     if (!visible) v[TURN] = 0;
-    // It comes back away from the pointer, so nobody points at it any more.
-    if (swapped) view = { ...view, open: false };
+    // It leaves the pointer behind, so nobody points at it any more.
+    if (visible || swapped) view = { ...view, open: false };
     if (visible || swapped) onEdge?.(visible);
     swapped = false;
     layout = null;

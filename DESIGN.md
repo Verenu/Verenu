@@ -96,6 +96,7 @@ One capsule covers every state. Its twelve strokes are the only ink: they are vo
 - Show words only when they say something the strokes cannot: news, trouble, or a choice. A normal dictation shows none after the first ten.
 - The loading ring is paced by how long that kind of model took last time (`loadTimes.ts`), and it always stops short of closing. Only the backend's ready signal closes it, so it never claims a model is ready early. A load that was quick last time gets no words unless it runs long.
 - Buttons never move while they can be pressed. That includes opening and closing the hover view.
+- When the pill flies to another edge it folds its hover view and lets its words go first. They come back once every part is in its new place, so nothing slides across them.
 - Pointing at the pill opens the same capsule a little. It lists the real steps from the backend (`pipeline/steps.rs`), at most one line each, with the time each one took. The chevron adds waits, retries, and backups. Never estimate a step or invent one to fill a gap.
 - Errors and warnings are the same pill: a sign, a few words, then **Dismiss** and at most one action in the places and style of Cancel and Finish. The longer explanation opens on hover. Write both in `notices.ts`, never in the backend's words, and keep the short line under about 24 characters.
 - When the microphone is muted, silent, or too quiet, its sign takes the check's place inside the Finish button, which still finishes. The words are in the hover view.

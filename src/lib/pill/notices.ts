@@ -54,9 +54,10 @@ const WORDS: Partial<Record<ErrorKind, string>> = {
 const MIC_KINDS: ReadonlySet<ErrorKind> = new Set(['mic-permission', 'mic-unavailable', 'audio-device']);
 
 type Known = [pattern: RegExp, text: string, detail?: string, look?: Partial<Pick<Notice, 'sign' | 'tone'>>];
+const NO_AUDIO = /did not send any audio/i;
 /** What the pipeline says in its own words. Without a detail, its sentence is the detail. */
 const KNOWN: Known[] = [
-  [/did not send any audio/i, 'No mic input', undefined, { sign: 'micoff' }],
+  [NO_AUDIO, 'No mic input', 'Your microphone did not send any sound. Check it, then start a new dictation.', { sign: 'micoff' }],
   [/microphone input stopped/i, 'Mic stopped working', undefined, { sign: 'micoff' }],
   [/no internet connection/i, 'No connection', 'Check your network, then try again.', { tone: 'warning' }],
   [/audio fell behind/i, 'Recording was cut off'],
@@ -112,7 +113,8 @@ export function noticeOf(view: Pick<PillView, 'state' | 'message' | 'copied' | '
     case 'error': {
       const why = whyNoText(view.steps);
       if (why) return { text: 'Couldn’t get the text', detail: `${why} Try again, or check your services in Settings.`, sign: 'bang', tone: 'warning', action: 'retry' };
-      return { ...explain(view.message), action: 'retry' };
+      // Trying again cannot find words in a recording without any sound.
+      return { ...explain(view.message), action: NO_AUDIO.test(view.message) ? null : 'retry' };
     }
     case 'clipboard_warning': {
       const notice = explain(view.message);

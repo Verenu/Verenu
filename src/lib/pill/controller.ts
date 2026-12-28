@@ -83,7 +83,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
   invoke: (command: PillCommand, args?: Record<string, unknown>) => Promise<unknown>;
   loads?: typeof loadTimes;
 }) {
-  const timers = createTimers<'appear' | 'stage' | 'leave' | 'preview' | 'trouble' | 'point'>();
+  const timers = createTimers<'appear' | 'stage' | 'fail' | 'leave' | 'preview' | 'trouble' | 'point'>();
   const view: PillView = {
     state: 'idle', edge: 'bottom', context: null, app: false, cleanup: null, message: '',
     audio: 'starting', trouble: false, copied: false, demo: false, monitorScale: null,
@@ -101,6 +101,8 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
   /** How much of this recording was made before it was cancelled and continued. */
   let carriedMs = 0;
   let held = false;
+  /** Retry was pressed, and the backend has not said how it went. */
+  let retrying = false;
   let leaveMs = 0;
 
   const audio = createAudioStatus((status) => {
@@ -146,6 +148,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
     view.steps = [];
     view.open = false;
     held = false;
+    retrying = false;
     if (view.state !== 'idle') show('idle');
   }
 
@@ -185,8 +188,9 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
       audio.start();
       listen?.();
     }
-    timers.clear('appear', 'leave', 'preview');
+    timers.clear('appear', 'leave', 'preview', 'fail');
     if (incoming !== 'processing') {
+      if (incoming !== 'error' && incoming !== 'loading_local_model') retrying = false;
       timers.clear('stage');
       nextStage = null;
     }
@@ -224,7 +228,17 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
         show('done');
         leaveAfter(DONE_MS);
         return;
-      case 'error': case 'cancelled': case 'interrupted': case 'paste_failed':
+      case 'error': {
+        // A retry can fail at once with the same words. Its work stays readable for
+        // a moment, or the button would seem to do nothing.
+        const wait = retrying && wasWorking ? STAGE_MIN_MS - (performance.now() - stageShownAt) : 0;
+        retrying = false;
+        const fail = () => { show('error'); leaveAfter(ACTIONABLE_MS); };
+        if (wait > 0) timers.set('fail', fail, wait);
+        else fail();
+        return;
+      }
+      case 'cancelled': case 'interrupted': case 'paste_failed':
         show(incoming);
         leaveAfter(ACTIONABLE_MS);
         return;
@@ -284,7 +298,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
       if (view.state === 'idle') return;
       timers.set('point', () => { view.open = on; change(view); }, on ? OPEN_MS : CLOSE_MS);
     },
-    /** The pill came back somewhere else, away from whoever was pointing at it. */
+    /** The pill went somewhere else, away from whoever was pointing at it. */
     leftPointer() {
       if (held && timers.has('leave')) leaveAfter(Math.min(leaveMs, view.state === 'done' ? 900 : NOTICE_MS));
       timers.clear('point');
@@ -309,6 +323,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
         case 'error': {
           timers.clear('leave');
           const before = updates;
+          retrying = true;
           // A retry that fails shows its own reason, which has to stay.
           await invoke('retry_transcription', { newestOnly: true })
             .catch(() => { if (view.state === 'error' && updates === before) dismiss(); });
