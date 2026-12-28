@@ -819,9 +819,7 @@ pub(crate) async fn discard_recording(
     if stopped.is_err() {
         log::error!("recording: the discarded recording did not stop cleanly");
     }
-    if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>() {
-        manager.set_recording_active(false);
-    }
+    super::stages_transcription::note_recording_ended(app);
     if for_app && start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Cancel);
     }
@@ -841,6 +839,19 @@ pub async fn cancel_recording_with_resume(
     if session.for_app {
         return discard_recording(app, state, session, exclusive_mic_session_id).await;
     }
+    keep_cancelled_recording(app, state, session, exclusive_mic_session_id, prepend_audio, recording_context).await;
+    // An older dictation may still be going.
+    super::settle_pill(app);
+}
+
+async fn keep_cancelled_recording(
+    app: &AppHandle,
+    state: &SharedState,
+    session: audio::RecordingSession,
+    exclusive_mic_session_id: Option<u64>,
+    prepend_audio: Option<CapturedAudio>,
+    recording_context: ResolvedContextIdentity,
+) {
     let run = CancelledRun { app, run_id: super::state::analytics_run_id(state) };
     let stopped_capture = match stop_and_capture_audio(app, session, exclusive_mic_session_id).await {
         Ok(capture) => capture,
@@ -953,7 +964,7 @@ pub fn stash_cancelled_capture(
     }
     let outcome = match lock_state(state) {
         Ok(st) => {
-            if st.user_is_dictating() {
+            if st.newer_is_running() {
                 StashOutcome::SessionActive
             } else {
                 let id = st
@@ -994,7 +1005,7 @@ pub fn stash_cancelled_capture(
                 };
                 match lock_state(state) {
                     Ok(mut st) => {
-                        if st.user_is_dictating() {
+                        if st.newer_is_running() {
                             StashOutcome::SessionActive
                         } else {
                             st.cancelled_capture = Some(capture.clone());
@@ -1063,7 +1074,7 @@ pub(super) fn release_starting_reservation_for_claim(
         && claim.is_none_or(|claim| claim.is_current())
         && reserved_by(&st, app_session)
     {
-        st.lifecycle = DictationLifecycle::Idle;
+        st.finish_current();
     }
 }
 

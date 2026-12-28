@@ -12,6 +12,18 @@ impl Drop for CancelOnDrop {
     }
 }
 
+/// The model takes one recording at a time. The dictation before this one can still be using it.
+async fn next_permit(manager: &LocalTranscriptionManager) -> Option<super::manager::TranscriptionPermit> {
+    let deadline = tokio::time::Instant::now() + LOCAL_TRANSCRIPTION_TIMEOUT;
+    loop {
+        let permit = manager.transcription_permit();
+        if permit.is_some() || tokio::time::Instant::now() >= deadline {
+            return permit;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn transcribe(
     manager: LocalTranscriptionManager,
@@ -26,9 +38,7 @@ pub async fn transcribe(
     // Runs once the model is in memory, before it starts on the audio.
     on_ready: impl FnOnce() + Send + 'static,
 ) -> anyhow::Result<String> {
-    let permit = if let Some(permit) = manager.transcription_permit() {
-        permit
-    } else {
+    let Some(permit) = next_permit(&manager).await else {
         anyhow::bail!("local transcription is still stopping; try again shortly");
     };
     let manager_for_task = manager.clone();
@@ -54,5 +64,24 @@ pub async fn transcribe(
             "local transcription timed out after {} seconds; the native inference is still winding down",
             LOCAL_TRANSCRIPTION_TIMEOUT.as_secs()
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_second_dictation_waits_for_the_model_instead_of_failing() {
+        let manager = LocalTranscriptionManager::new();
+        let first = manager.transcription_permit().expect("free");
+        let second = {
+            let manager = manager.clone();
+            tokio::spawn(async move { next_permit(&manager).await.is_some() })
+        };
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(!second.is_finished());
+        drop(first);
+        assert!(tokio::time::timeout(Duration::from_secs(5), second).await.expect("the model is free").unwrap());
     }
 }

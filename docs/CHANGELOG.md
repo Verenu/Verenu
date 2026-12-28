@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- You can start a new dictation while the last one is still being worked on. Before, the last one was cancelled and its recording was added to the new one, a quick tap of the shortcut threw it away, and a press during the paste was ignored. Now each dictation is transcribed on its own, and the texts are pasted in the order you spoke them, each into the window you were in. Nothing is pasted while you are still talking. If an earlier one fails, the pill says so afterwards, and one **Retry** covers every dictation that failed. On-device speech models work through them one at a time.
 - Updating is one press. Verenu downloads the update, checks it, installs it, and restarts into the new version by itself. On Arch it still asks for your password. This works for the Arch package, the AppImage, and the Windows setup program, and on a Mac when the new app is signed by the same developer. Other installs still open a download. The first update to this version still runs in the old version, so you have to reopen Verenu yourself that one time.
 - An update never cuts off a dictation. It waits until your words are pasted. It also waits while something you typed in Verenu is not saved, and offers **Restart without saving**.
 - After an update, Verenu comes back the way you left it: in the tray, on the same workspace, and at the same place, without taking focus from the app you are using.

@@ -176,6 +176,8 @@ pub async fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
 pub async fn read_current_clipboard_text() -> Option<String> {
     #[cfg(windows)]
     {
+        // An earlier dictation may have its text on the clipboard for its paste.
+        let _guard = injection_lock().lock().await;
         windows::read_clipboard_text().await
     }
     #[cfg(not(windows))]

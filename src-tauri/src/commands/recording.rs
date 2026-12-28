@@ -302,7 +302,7 @@ pub async fn resume_cancelled_capture(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
 ) -> Result<(), String> {
-    pipeline::reserve_starting(state.inner())?;
+    pipeline::reserve_next(state.inner())?;
     let Some(capture) = pipeline::peek_cancelled_capture_if_fresh(state.inner()) else {
         pipeline::cancel_starting_reservation(state.inner());
         return Err("Nothing to resume".to_string());

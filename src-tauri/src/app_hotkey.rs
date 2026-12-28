@@ -202,50 +202,18 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                 HotkeyEvent::Press => {
                     pipeline::clear_handless_hold_marker(&state_hk);
 
-                    #[allow(clippy::large_enum_variant)]
-                    enum PressAction {
-                        None,
-                        Fresh,
-                        Interrupt(pipeline::ActivePipeline),
-                    }
-                    let action = {
-                        let Some(st) = lock_app_state(&state_hk) else {
-                            continue;
-                        };
-                        match &st.lifecycle {
-                            pipeline::DictationLifecycle::Idle => PressAction::Fresh,
-                            pipeline::DictationLifecycle::Processing(_) => {
-                                drop(st);
-                                match pipeline::take_active_pipeline_for_interrupt(&state_hk) {
-                                    Some(active) => PressAction::Interrupt(active),
-                                    None => PressAction::None,
-                                }
-                            }
-                            _ => PressAction::None,
+                    // An earlier dictation that is still being worked on continues meanwhile.
+                    if let Ok(behind) = pipeline::reserve_next(&state_hk) {
+                        // Only a tap out of nowhere needs the hint.
+                        if !behind {
+                            pipeline::expect_tap();
                         }
-                    };
-                    match action {
-                        PressAction::None => {}
-                        PressAction::Fresh => {
-                            if pipeline::reserve_starting(&state_hk).is_ok() {
-                                pipeline::expect_tap();
-                                let target = WindowTarget::capture_foreground();
-                                if let Some(mut st) = lock_app_state(&state_hk) {
-                                    st.target = target;
-                                    st.pill_placement_stale = true;
-                                }
-                                start_recording_session(&app_hk, &state_hk, "recording", false);
-                            }
+                        let target = WindowTarget::capture_foreground();
+                        if let Some(mut st) = lock_app_state(&state_hk) {
+                            st.target = target;
+                            st.pill_placement_stale = true;
                         }
-                        PressAction::Interrupt(active) => {
-                            let _ = active.cancel_tx.send(true);
-                            let target = WindowTarget::capture_foreground();
-                            if let Some(mut st) = lock_app_state(&state_hk) {
-                                st.target = target;
-                                st.pill_placement_stale = true;
-                            }
-                            start_recording_session(&app_hk, &state_hk, "recording", false);
-                        }
+                        start_recording_session(&app_hk, &state_hk, "recording", false);
                     }
                 }
 
@@ -293,28 +261,7 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                         crate::core::hotkey::set_handless_active(true);
                         pipeline::update_pill_state(&app_hk, "handsfree");
                     } else if !has_session {
-                        let started = {
-                            let Some(st) = lock_app_state(&state_hk) else {
-                                continue;
-                            };
-                            match &st.lifecycle {
-                                pipeline::DictationLifecycle::Idle => {
-                                    drop(st);
-                                    pipeline::reserve_starting(&state_hk).is_ok()
-                                }
-                                pipeline::DictationLifecycle::Processing(_) => {
-                                    drop(st);
-                                    match pipeline::take_active_pipeline_for_interrupt(&state_hk) {
-                                        Some(active) => {
-                                            let _ = active.cancel_tx.send(true);
-                                            true
-                                        }
-                                        None => false,
-                                    }
-                                }
-                                _ => false,
-                            }
-                        };
+                        let started = pipeline::reserve_next(&state_hk).is_ok();
                         if started {
                             let carried = pipeline::peek_cancelled_capture_if_fresh(&state_hk)
                                 .filter(|capture| {

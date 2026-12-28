@@ -300,6 +300,19 @@ pub fn discard_durable() {
     delete_all(&failover_dir());
 }
 
+/// Deletes what is on disk for one recording, and nothing that belongs to another.
+pub fn discard_recording_with(id: &str) {
+    discard_with(&failover_dir(), id);
+}
+
+fn discard_with(root: &Path, id: &str) {
+    for live in [true, false] {
+        if load_session(&slot_dir(root, live).join(SESSION_FILE)).is_some_and(|meta| meta.id == id) {
+            delete_slot(root, live);
+        }
+    }
+}
+
 fn write_pcm(writer: &mut impl Write, samples: &[f32]) -> std::io::Result<()> {
     let mut pcm = [0u8; TARGET_RATE as usize * 2];
     for chunk in samples.chunks(TARGET_RATE as usize) {
@@ -811,7 +824,7 @@ impl LiveWriter {
     fn invalidate_recovery(&self) {
         delete_live(&self.root);
         if let Some(state) = &self.state {
-            if let Ok(mut st) = lock_state(state) {
+            if let Some(mut st) = lock_state(state).ok().filter(|st| st.failover_session_id.as_ref() == Some(&self.meta.id)) {
                 st.failover_session_id = None;
                 st.failover_reuse_id = false;
                 st.failover_started_at_unix = 0;
@@ -1069,6 +1082,17 @@ mod tests {
         let p = std::env::temp_dir().join(format!("verenu-failover-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn a_finished_dictation_only_removes_its_own_recording() {
+        let root = test_root();
+        write_slot(&root, false, "older", FailoverKind::Processing, now_unix(), &tone(16_000, 0.2)).unwrap();
+        write_slot(&root, true, "newer", FailoverKind::Recording, now_unix(), &tone(16_000, 0.2)).unwrap();
+        discard_with(&root, "older");
+        assert!(load_slot(&root, false).is_none());
+        assert!(load_slot(&root, true).is_some(), "the newer dictation can still be recovered");
+        delete_all(&root);
     }
 
     fn tone(samples: usize, amp: f32) -> Vec<f32> {
