@@ -166,8 +166,26 @@ test('the page tells a chosen model from the backup that answers, and keeps the 
     await expect(backups).toContainText('Speech: OpenAI. Cleanup: Gemini.');
     await backups.getByRole('button', { name: 'Change', exact: true }).click();
     // Never on Remove, where one more Enter would drop the backup.
-    await expect(speech.getByRole('button', { name: 'Add backup' })).toBeFocused();
+    await expect(speech.getByRole('list', { name: 'Backups, in order' })).toBeFocused();
 
+    // Gemini only backs up cleanup, so without Groq nothing turns speech into text.
+    await session.invoke('save_setting', { key: 'transcription_fallback_models', value: [] });
+    await openModels(page);
+    await expect(backups).toContainText('Cleanup: Gemini');
+    const groq = page.locator('[data-setting-target="api-key-groq"]');
+    await groq.locator('.hit').click();
+    await groq.getByRole('button', { name: 'Remove Groq', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('it stops working until');
+    await page.keyboard.press('Escape');
+    // The speech service can back up a cleanup that runs somewhere else.
+    await session.invoke('save_setting', { key: 'cleanup_default_model', value: 'openai/gpt-6-luna' });
+    await session.invoke('save_setting', { key: 'cleanup_fallback_models', value: ['groq/qwen/qwen3.8-27b'] });
+    await openModels(page);
+    await expect(backups).toContainText('Cleanup: Groq');
+
+    for (const [key, value] of Object.entries({
+      transcription_fallback_models: ['openai/gpt-transcribe'], cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: [],
+    })) await session.invoke('save_setting', { key, value });
     await fakeKeys(page, ['openai']);
     await openModels(page);
     await expect(speech.locator('.label')).toContainText('Not in use');

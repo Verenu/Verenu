@@ -835,9 +835,9 @@
   function changeOrder() {
     if (phone.on) { if (!advancedModelUi) void handleAdvancedModelUi(true); return; }
     runningEl?.scrollIntoView({ block: 'nearest', behavior: reducedMotionEnabled() ? 'auto' : 'smooth' });
-    // Never land on Remove, where one more press of Enter would drop the backup.
+    // Never land on Remove, where one more press of Enter would drop the backup. With nothing to move, the list itself takes the focus.
     const target = runningEl?.querySelector<HTMLElement>('.fallback-list button[aria-label^="Move"]:not(:disabled)')
-      ?? runningEl?.querySelector<HTMLElement>('.add-fallback');
+      ?? runningEl?.querySelector<HTMLElement>('.fallback-list');
     target?.focus({ preventScroll: true });
   }
 
@@ -992,12 +992,13 @@
     persistAll().catch((err) => console.error('persist backup removal failed', err));
   }
 
-  const backupsFor = (type: TaskType) => [...new Set(taskFallbacks(type).filter(usable(type))
+  /** Services that can take over from the one this step uses. Another model of the same service goes down with it. */
+  const backupsFor = (type: TaskType, main: string) => [...new Set(taskFallbacks(type).filter(usable(type))
     .map(id => splitModelId(id)?.provider)
-    .filter((id): id is ProviderId => !!id && id !== speechProvider))]
+    .filter((id): id is ProviderId => !!id && id !== splitModelId(main)?.provider))]
     .map(id => id === 'local' ? THIS_DEVICE : services.find(service => service.id === id)?.name ?? id);
-  const speechBackups = $derived(backupsFor('transcription'));
-  const cleanupBackups = $derived(cleanupEnabled ? backupsFor('cleanup') : []);
+  const speechBackups = $derived(backupsFor('transcription', transcriptionDefaultModel));
+  const cleanupBackups = $derived(cleanupEnabled ? backupsFor('cleanup', cleanupDefaultModel) : []);
   const hasBackup = $derived(speechBackups.length + cleanupBackups.length > 0);
   /** Speech and cleanup each have their own order, so two different orders are never written as one. */
   const backupText = $derived.by(() => {
@@ -1005,6 +1006,13 @@
     if (!cleanup || speech === cleanup) return speech || 'None';
     return speech ? `Speech: ${speech}. Cleanup: ${cleanup}.` : `Cleanup: ${cleanup}`;
   });
+  function withoutService(service: Service): string {
+    const left = (chain: string[]) => chain.some(id => splitModelId(id)?.provider !== service.id);
+    const until = 'until you connect it again or choose something else.';
+    return useOf(service.id).transcription === 'main'
+      ? `Dictation uses ${service.name} now, so it ${left(speechChain) ? 'moves to your backup' : 'stops working'} ${until}`
+      : `Cleanup uses ${service.name} now, so ${left(cleanupChain) ? 'it moves to your backup' : 'your text is not tidied up'} ${until}`;
+  }
   const canReorder = $derived(transcriptionFallbackModels.length > 1 || cleanupFallbackModels.length > 1);
   /** Connected and able to do speech, but not used for anything yet. */
   const spareService = $derived(connectedSpeech.find(service => usageLevel(useOf(service.id)) === 'idle'));
@@ -1400,7 +1408,7 @@
   <ConfirmDialog
     title={service.builtin ? `Remove your ${service.name} key?` : `Remove ${service.name}?`}
     body={usageLevel(useOf(service.id)) === 'main'
-      ? `Dictation uses ${service.name} now, so it ${hasBackup ? 'moves to your backup' : 'stops working'} until you connect it again or choose something else.`
+      ? withoutService(service)
       : service.builtin ? 'You can connect it again at any time with a new key.' : 'Its address, models and saved key are deleted from Verenu.'}
     confirmLabel={service.builtin ? 'Remove key' : 'Remove'}
     danger

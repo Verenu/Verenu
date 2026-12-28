@@ -143,7 +143,7 @@
   </div>
 
   {#if fallbackModels.length}
-    <ol class="fallback-list" aria-label="Backups, in order">
+    <ol class="fallback-list" tabindex="-1" aria-label="Backups, in order">
       {#each fallbackModels as id, index (id)}
         <li class="fallback-chip-item" animate:flip={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}
           transition:menuPop>
@@ -216,6 +216,8 @@
   .tile-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 
   .fallback-list { margin: var(--s-2) 0 0 40px; padding: 0; list-style: none; }
+  .fallback-list:focus { outline: none; }
+  .fallback-list:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
   .fallback-chip-item { display: flex; align-items: center; gap: 4px; min-height: 32px; color: var(--ink-soft); font-size: var(--fs-small); }
   .chip-index { flex: 0 0 14px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
   .chip-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
