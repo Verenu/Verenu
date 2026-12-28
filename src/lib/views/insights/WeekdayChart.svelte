@@ -1,5 +1,6 @@
 <script lang="ts">
   import { peakWeekday, weekdayStats, WEEKDAY_LONG, WEEKDAY_ORDER, WEEKDAY_SHORT } from './analytics';
+  import { phone } from '../../phone/phone.svelte';
   import ChartFrame from './ChartFrame.svelte';
   import { growing } from './chartMotion.svelte';
   import { fmtNumber } from './helpers';
@@ -21,6 +22,7 @@
 <ChartFrame
   count={7}
   height={HEIGHT}
+  small={!phone.on}
   label="Average words by weekday.{peak !== null ? ` ${WEEKDAY_LONG[peak]} is highest.` : ''}"
   valueText={(i) => `${WEEKDAY_LONG[slots[i].weekday]}: ${fmtNumber(slots[i].average)} words on average`}
   tooltipY={(i) => HEIGHT - tall(i)}

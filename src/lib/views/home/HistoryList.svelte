@@ -215,6 +215,10 @@
   let rowExtra = ROW_PADDING;
   let charsPerLine = 90;
   let userScrolled = false;
+  /** The width the known heights belong to. */
+  let settledWidth = 0;
+  /** The first entry that starts below the sticky head, and how far below. A new width puts it back there. */
+  let reading: { key: string; offset: number } | null = null;
 
   function heightOf(item: RenderItem): number {
     const measured = heights.get(item.key);
@@ -234,11 +238,18 @@
 
   function refreshView() {
     if (!scroller || !listEl) return;
+    // Between a new width and new heights, positions say nothing. settleWidth follows in the next frame.
+    if (settledWidth && listEl.clientWidth !== settledWidth) return;
     const scrolled = scrolledPast();
     const next = viewFor(tops, scrolled, scroller.clientHeight);
     if (next.start !== view.start || next.end !== view.end || next.above !== view.above || next.below !== view.below) view = next;
-    const top = items[indexAt(tops, scrolled + (headEl?.offsetHeight ?? 0))];
+    const edge = scrolled + (headEl?.offsetHeight ?? 0);
+    const index = indexAt(tops, edge);
+    const top = items[index];
     if (top && top.label !== day) day = top.label;
+    // A single long entry can fill the window. Then that one is what is being read.
+    const first = tops[index] < edge - 1 && index + 1 < items.length && tops[index + 1] < scrolled + scroller.clientHeight ? index + 1 : index;
+    reading = items[first] && edge > 0 ? { key: items[first].key, offset: tops[first] - edge } : null;
   }
 
   function maybeLoadOlder() {
@@ -343,7 +354,22 @@
       if (known) heights.set(known.key, row.getBoundingClientRect().height);
     }
     relayout();
+    settledWidth = node.clientWidth;
+    holdReading();
     refreshView();
+  }
+
+  /** Keeps the entry being read where it was, although every entry above it now has another height. */
+  function holdReading() {
+    const index = reading ? items.findIndex((item) => item.key === reading?.key) : -1;
+    if (!scroller || !listEl || !reading || index < 0) return;
+    const head = headEl?.offsetHeight ?? 0;
+    const { key, offset } = reading;
+    // Draw the rows around it first, so the place it moves to is measured and not guessed.
+    const next = viewFor(tops, tops[index] - offset - head, scroller.clientHeight);
+    flushSync(() => { view = next; });
+    const row = [...listEl.querySelectorAll('[data-item]')].find((node) => keyOf.get(node)?.key === key);
+    if (row) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - head - offset;
   }
 
   onMount(() => {

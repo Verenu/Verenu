@@ -582,3 +582,59 @@ test('the bars keep their place between figures, and the calendar is named after
     db.close();
   }
 });
+
+test('Escape closes an open setup form first, wherever the focus is', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === 'phone', 'Integrations is reached another way in the narrow layout');
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.locator('[data-debug-id="settings.integrations"]').click();
+  const settingsPage = page.locator('.settings-page');
+  const name = page.locator('#github-username');
+  for (const leave of ['Tab', 'blur']) {
+    await page.getByRole('button', { name: 'Set up GitHub' }).click();
+    await name.fill('synthetic-user');
+    if (leave === 'Tab') await page.keyboard.press('Tab');
+    else await page.evaluate(() => document.activeElement.blur());
+    await expect(name).not.toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(name).toHaveCount(0);
+    await expect(settingsPage).toBeVisible();
+  }
+  await page.keyboard.press('Escape');
+  await expect(settingsPage).toHaveCount(0);
+});
+
+test('a new window width keeps the dictation being read in its place', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === 'phone', 'the width is set by the test');
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const ids = [];
+  const insert = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,2,1000,'fixture') RETURNING id");
+  // Different lengths wrap to different heights, so a new width moves every row.
+  for (let i = 0; i < 60; i += 1) { const text = `Synthetic row ${i} ${'that goes on for a while '.repeat((i * 7) % 11)}`; ids.push(insert.get(text, text).id); }
+  /** The first row that starts below the sticky head, or the named one, and how far below. */
+  const place = (text = null) => page.evaluate((text) => {
+    const edge = document.querySelector('.history-head').getBoundingClientRect().bottom;
+    const row = [...document.querySelectorAll('.day-row')].find((node) => text === null ? node.getBoundingClientRect().top >= edge - 1 : node.querySelector('.day-text').textContent === text);
+    return row ? { text: row.querySelector('.day-text').textContent, offset: row.getBoundingClientRect().top - edge } : null;
+  }, text);
+  try {
+    await page.setViewportSize({ width: 1000, height: 880 });
+    await page.reload();
+    await expect(page.locator('.day-row').first()).toBeVisible();
+    await page.mouse.move(600, 600);
+    for (let i = 0; i < 10; i += 1) { await page.mouse.wheel(0, 200); await page.waitForTimeout(40); }
+    await page.waitForTimeout(300);
+    for (const width of [760, 1300, 1000]) {
+      const before = await place();
+      await page.setViewportSize({ width, height: 880 });
+      // Long enough for the rows around it to be measured again as well.
+      await page.waitForTimeout(500);
+      const after = await place(before.text);
+      expect(after, `row still drawn at ${width}`).not.toBeNull();
+      expect(Math.abs(after.offset - before.offset), `moved at ${width}`).toBeLessThan(3);
+    }
+  } finally {
+    for (const id of ids) db.prepare('DELETE FROM transcriptions WHERE id=?').run(id);
+    db.close();
+  }
+});

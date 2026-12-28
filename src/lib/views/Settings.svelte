@@ -17,6 +17,7 @@
   import AboutSection from '../components/settings/AboutSection.svelte';
   import { isAndroid, isMac } from '../platform';
   import Icon from '../components/Icon.svelte';
+  import { overlayOpen } from '../overlays';
   import { phone } from '../phone/phone.svelte';
   import { haptic } from '../phone/native';
   import PhoneSettings from '../phone/PhoneSettings.svelte';
@@ -307,9 +308,7 @@
         return;
       }
       // An open menu or dialog closes first. A section that is merely unfolded is part of the page.
-      if (typeof document !== 'undefined' && document.querySelector('[aria-haspopup][aria-expanded="true"], [role="dialog"], [aria-modal="true"]')) {
-        return;
-      }
+      if (overlayOpen()) return;
       close();
     }
   }

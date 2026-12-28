@@ -4,6 +4,7 @@
   import { modelDisplayLabel } from '../../components/settings/models';
   import type { ProviderId } from '../../settings';
   import { costPerThousandWords, fmtPercent } from './analytics';
+  import { phone } from '../../phone/phone.svelte';
   import ChartFrame from './ChartFrame.svelte';
   import { growing } from './chartMotion.svelte';
   import { fmtDuration, fmtNumber } from './helpers';
@@ -63,6 +64,7 @@
       <ChartFrame
         count={waits.length}
         height={HEIGHT}
+        small={!phone.on}
         start={middle}
         label="Dictations by how long the text took."
         valueText={(i) => `${span(i)}: ${dictations(waits[i])}`}

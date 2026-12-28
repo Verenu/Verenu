@@ -17,6 +17,7 @@
     plot = height,
     plotTop = 0,
     marked = true,
+    small = false,
     active = $bindable(null),
     tooltipY = () => 0,
     children,
@@ -35,6 +36,8 @@
     plotTop?: number;
     plot?: number;
     marked?: boolean;
+    /** A small chart right under its heading: a one-line tooltip, and room for it above the tallest bar. */
+    small?: boolean;
     /** Where the keyboard starts before anything was picked. */
     start?: number;
     active?: number | null;
@@ -111,6 +114,7 @@
 
 <div
   class="plot {className}"
+  class:small
   role="slider"
   tabindex={count > 0 ? 0 : undefined}
   aria-label="{label} Use the arrow keys to explore."
@@ -132,12 +136,14 @@
   <svg {width} {height} aria-hidden="true">{@render children({ width, band, x, active })}</svg>
   {#if axis}<div class="axis" aria-hidden="true">{@render axis({ width, x })}</div>{/if}
   {#if count > 0}
-    <ChartTooltip x={x(shown)} y={tipY} visible={active !== null} following={following.current} boundsWidth={tipBounds} bind:width={tipWidth}>{@render tooltip(shown)}</ChartTooltip>
+    <ChartTooltip x={x(shown)} y={tipY} visible={active !== null} following={following.current} boundsWidth={tipBounds} oneline={small} bind:width={tipWidth}>{@render tooltip(shown)}</ChartTooltip>
   {/if}
 </div>
 
 <style>
   .plot { position: relative; min-width: 0; touch-action: pan-y; }
+  /* Takes in the margin of the heading above. */
+  .plot.small { margin-top: 40px; }
   .plot:focus { outline: none; }
   .plot:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 4px; }
   .band { position: absolute; top: 0; left: 0; background: var(--control-hover); opacity: 0; pointer-events: none; transition: opacity 140ms var(--ui-ease-out); }

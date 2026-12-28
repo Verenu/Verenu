@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fmtPercent } from './analytics';
+  import { phone } from '../../phone/phone.svelte';
   import ChartFrame from './ChartFrame.svelte';
   import { growing } from './chartMotion.svelte';
   import { fmtHour, fmtNumber } from './helpers';
@@ -24,6 +25,7 @@
 <ChartFrame
   count={24}
   height={HEIGHT}
+  small={!phone.on}
   start={peak?.hour ?? 12}
   label="Words by hour of the day.{peak ? ` Busiest from ${span(peak.hour)}.` : ''}"
   valueText={(hour) => `${span(hour)}: ${fmtNumber(hours[hour])} words`}

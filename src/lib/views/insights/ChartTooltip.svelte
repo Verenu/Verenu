@@ -5,9 +5,13 @@
     visible,
     following,
     boundsWidth = 0,
+    oneline = false,
+    below = false,
     width = $bindable(0),
     children,
-  }: { x: number; y: number; visible: boolean; following: boolean; boundsWidth?: number; width?: number; children?: import('svelte').Snippet } = $props();
+  }: { x: number; y: number; visible: boolean; following: boolean; boundsWidth?: number; oneline?: boolean; below?: boolean; width?: number; children?: import('svelte').Snippet } = $props();
+
+  // `oneline` puts the parts side by side where they fit. `below` hangs the box under `y` instead of over it.
 
   /** Text of about the same length gets the same box, so between most bars only the place changes. */
   const boxed = (natural: number) => Math.min(Math.ceil(natural / 16) * 16, boundsWidth > 0 ? Math.floor(boundsWidth) : Infinity);
@@ -28,11 +32,11 @@
   class:visible
   class:following
   class:grew
-  style:transform="translate3d({left}px, calc({Math.max(0, y)}px - 100% - 8px), 0)"
+  style:transform="translate3d({left}px, {below ? `${y + 8}px` : `calc(${Math.max(0, y)}px - 100% - 8px)`}, 0)"
   style:width={width > 0 ? `${width}px` : undefined}
   aria-hidden="true"
 >
-  <div class="body" bind:offsetWidth={null, measure} style:max-width={boundsWidth > 0 ? `${boundsWidth}px` : undefined}>{@render children?.()}</div>
+  <div class="body" class:oneline bind:offsetWidth={null, measure} style:max-width={boundsWidth > 0 ? `${boundsWidth}px` : undefined}>{@render children?.()}</div>
 </div>
 
 <style>
@@ -65,6 +69,8 @@
     line-height: 1.45;
     white-space: nowrap;
   }
+
+  .oneline { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
 
   .chart-tooltip :global(strong) {
     display: block;

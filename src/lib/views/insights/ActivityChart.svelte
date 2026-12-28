@@ -28,9 +28,9 @@
     onactive?: (index: number | null) => void;
   } = $props();
 
-  const HEIGHT = $derived(plain ? 210 : 220);
-  /** The label over the tallest bar ends below the figures above the chart. */
-  const TOP = $derived(plain ? 4 : 24);
+  const HEIGHT = $derived(plain ? 210 : 232);
+  /** Room for the label over the tallest bar, below the figures above the chart. */
+  const TOP = $derived(plain ? 4 : 36);
   const STRIP = 34;
   const TITLES: Record<ChartMetric, string> = { words: 'Words per', saved: 'Time saved per', pace: 'Pace per' };
 
@@ -145,8 +145,10 @@
         <path class="pace-line" pathLength="1" d={pacePath(x)} />
         {#if band >= 7}
           {#each values as value, i}{#if value !== null}<circle class="pace-dot" class:on={active === i} cx={x(i)} cy={y(value)} r={active === i ? 4.5 : 3} />{/if}{/each}
-        {:else if active !== null && values[active] !== null}
-          <circle class="pace-dot on" cx={x(active)} cy={y(values[active] ?? 0)} r="4.5" />
+        {:else}
+          <!-- Without a neighbor there is no line to draw, so the measurement needs a dot of its own. -->
+          {#each values as value, i}{#if value !== null && (values[i - 1] ?? null) === null && (values[i + 1] ?? null) === null}<circle class="pace-dot" cx={x(i)} cy={y(value)} r="4" />{/if}{/each}
+          {#if active !== null && values[active] !== null}<circle class="pace-dot on" cx={x(active)} cy={y(values[active] ?? 0)} r="4.5" />{/if}
         {/if}
       {:else}
         <g class:dim={active !== null}>

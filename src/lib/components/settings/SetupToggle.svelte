@@ -1,9 +1,25 @@
 <script lang="ts">
+  import { overlayOpen } from '../../overlays';
+
   /** Opens the setup form and turns into the way out of it, in the same place. */
   let { id, open, name, disabled = false, onclick }: { id: string; open: boolean; name: string; disabled?: boolean; onclick: () => void } = $props();
+  let button = $state<HTMLButtonElement | null>(null);
+
+  /** Escape leaves an open form from anywhere on the page, before it leaves Settings. A form being saved stays. */
+  function onkeydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented || !open || !button?.offsetParent || overlayOpen()) return;
+    // A field elsewhere, or another open form, handles its own.
+    const at = event.target instanceof Element ? event.target : null;
+    const row = at?.closest('.integration');
+    if (!row?.contains(button) && (at?.closest('input, textarea, select') || row?.querySelector('.setup-toggle.open'))) return;
+    event.preventDefault();
+    if (!disabled) onclick();
+  }
 </script>
 
-<button {id} type="button" class="btn-ghost btn-compact setup-toggle" class:open {disabled} aria-label={open ? 'Cancel' : `Set up ${name}`} aria-expanded={open} {onclick} onkeydown={(event) => { if (event.key === 'Escape' && open) { event.preventDefault(); onclick(); } }}>
+<svelte:document {onkeydown} />
+
+<button bind:this={button} {id} type="button" class="btn-ghost btn-compact setup-toggle" class:open {disabled} aria-label={open ? 'Cancel' : `Set up ${name}`} aria-expanded={open} {onclick}>
   <span aria-hidden={open}>Set up</span><span aria-hidden={!open}>Cancel</span>
 </button>
 

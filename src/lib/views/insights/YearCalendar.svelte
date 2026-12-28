@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { phone } from '../../phone/phone.svelte';
   import { buildCalendar } from './calendar';
   import { follows } from './chartMotion.svelte';
   import ChartTooltip from './ChartTooltip.svelte';
@@ -48,6 +49,13 @@
     });
     return shapes;
   });
+
+  /** The label hangs under the squares, clear of them and of the month names. A finger would hide it there. */
+  const below = $derived(!phone.on);
+  let tipWidth = $state(0);
+  let legendWidth = $state(0);
+  /** It shares that row with the legend, which steps aside when the label comes near. */
+  const crowded = $derived(below && active !== null && Math.max(tipWidth, left(current) + (cell + tipWidth) / 2) > width - legendWidth - 12);
 
   const activeDays = $derived(grid.days.filter((entry) => entry.words > 0).length);
   const describe = (i: number) => {
@@ -105,12 +113,12 @@
     {#each LEVELS as level (level)}{#if paths[level]}<path class="l{level}" d={paths[level]} />{/if}{/each}
   </svg>
   <i class="ring" class:on={active !== null} class:following={following.current} style:width="{cell + 3}px" style:height="{cell + 3}px" style:transform="translate3d({left(current) - 1.5}px, {top(current) - 1.5}px, 0)"></i>
-  <ChartTooltip x={left(current) + cell / 2} y={top(current)} visible={active !== null} following={following.current} boundsWidth={width}>
+  <ChartTooltip x={left(current) + cell / 2} y={below ? height : top(current)} {below} oneline={below} visible={active !== null} following={following.current} boundsWidth={width} bind:width={tipWidth}>
     <strong>{grid.days[current].words > 0 ? `${fmtNumber(grid.days[current].words)} words` : grid.days[current].level === null ? 'No history yet' : 'Nothing dictated'}</strong>
     <div>{fmtDayLong(grid.days[current].day)}</div>
   </ChartTooltip>
 </div>
-<p class="legend" aria-hidden="true">Fewer words{#each LEVELS as level (level)}<i class="l{level}"></i>{/each}More</p>
+<p class="legend" class:crowded aria-hidden="true" bind:clientWidth={legendWidth}>Fewer words{#each LEVELS as level (level)}<i class="l{level}"></i>{/each}More</p>
 
 <style>
   .calendar { position: relative; min-width: 0; touch-action: pan-y; }
@@ -128,7 +136,8 @@
   .ring.on { opacity: 1; }
   .ring.following { transition: opacity 120ms var(--ui-ease-out), transform 180ms var(--ui-ease-out); }
   @media (prefers-reduced-motion: reduce) { .ring.ring { transition: none; } }
-  .legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin: var(--s-3) 0 0; color: var(--ink-mute); font-size: var(--fs-caption); }
+  .legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; width: fit-content; margin: var(--s-3) 0 0 auto; color: var(--ink-mute); font-size: var(--fs-caption); transition: opacity 140ms var(--ui-ease-out); }
+  .legend.crowded { opacity: 0; }
   .legend i { width: 11px; height: 11px; border-radius: 3px; background: var(--shade); }
   .legend i:first-of-type { margin-left: 5px; }
   .legend i:last-of-type { margin-right: 5px; }
