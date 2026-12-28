@@ -55,13 +55,15 @@
   const current = $derived(count > 0 ? clamp(active ?? last ?? start) : 0);
   const shown = $derived(clamp(active ?? last));
   let tipWidth = $state(0);
+  /** Over the bars only, so it does not hide the value labels beside them. */
+  const tipBounds = $derived(Math.max(tipWidth, width - gutter));
   /** Above everything the tooltip would cover, so it rides along the tops and never hides a bar. */
   const tipY = $derived.by(() => {
-    if (count === 0) return 0;
-    const reach = band > 0 ? Math.floor((tipWidth / 2 + band * 0.4) / band) : 0;
+    if (count === 0 || band === 0) return 0;
+    const left = Math.max(0, Math.min(x(shown) - tipWidth / 2, tipBounds - tipWidth));
     let top = Infinity;
-    for (let i = Math.max(0, shown - reach); i <= Math.min(count - 1, shown + reach); i += 1) top = Math.min(top, tooltipY(i));
-    return top;
+    for (let i = clamp(Math.floor(left / band + 0.1)); i <= clamp(Math.floor((left + tipWidth) / band - 0.1)); i += 1) top = Math.min(top, tooltipY(i));
+    return Math.min(top, tooltipY(shown));
   });
 
   const following = follows(() => active !== null);
@@ -130,7 +132,7 @@
   <svg {width} {height} aria-hidden="true">{@render children({ width, band, x, active })}</svg>
   {#if axis}<div class="axis" aria-hidden="true">{@render axis({ width, x })}</div>{/if}
   {#if count > 0}
-    <ChartTooltip x={x(shown)} y={tipY} visible={active !== null} following={following.current} boundsWidth={width} bind:width={tipWidth}>{@render tooltip(shown)}</ChartTooltip>
+    <ChartTooltip x={x(shown)} y={tipY} visible={active !== null} following={following.current} boundsWidth={tipBounds} bind:width={tipWidth}>{@render tooltip(shown)}</ChartTooltip>
   {/if}
 </div>
 

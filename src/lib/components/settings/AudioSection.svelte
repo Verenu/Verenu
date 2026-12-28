@@ -580,6 +580,11 @@
     vertical-align: 1px;
   }
   .reuse-progress { grid-column: 1 / -1; margin-top: -12px; width: 100%; }
+  /* Four choices need the whole row before the name beside them runs out of room. */
+  @container settings-panel (max-width: 540px) {
+    .setting-row.wraps.wraps { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .wraps > :global(.segmented) { justify-self: start; }
+  }
   @container settings-panel (max-width: 440px) {
     .reuse > .setting-row:first-child { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
     .reuse > .setting-row:first-child > :global(.toggle) { justify-self: end; }

@@ -455,6 +455,18 @@ test('the label over a chart glides from bar to bar', async ({ page }) => {
     expect(to).toBeGreaterThan(from + 40);
     const between = (await page.evaluate(() => window.seen)).filter((x) => x > from + 2 && x < to - 2);
     expect(new Set(between.map(Math.round)).size, 'positions on the way').toBeGreaterThan(2);
+    // At the last bar it stays over the bars, clear of the value labels beside them.
+    await plot.focus();
+    await page.keyboard.press('End');
+    await page.waitForTimeout(500);
+    const covered = await plot.evaluate((node) => {
+      const tip = node.querySelector('.chart-tooltip').getBoundingClientRect();
+      return [...node.querySelectorAll('.tick')].filter((label) => {
+        const box = label.getBoundingClientRect();
+        return box.left < tip.right && box.right > tip.left && box.top < tip.bottom && box.bottom > tip.top;
+      }).length;
+    });
+    expect(covered, 'value labels under the tooltip').toBe(0);
   } finally {
     db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
     countWords(db, -40);
