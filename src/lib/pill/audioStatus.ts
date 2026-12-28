@@ -96,7 +96,7 @@ export function createAudioStatus(onChange: (status: AudioStatus) => void) {
       clearTimeout(zeroTimer);
       zeroTimer = undefined;
       silent = false;
-      if (!speech) noiseFloor += (level - noiseFloor) * (level < noiseFloor ? 0.25 : 0.03);
+      if (!speech) noiseFloor += (level - noiseFloor) * (level < noiseFloor ? 0.17 : 0.02);
       refresh(speech && status === 'muted');
     },
     speech() {

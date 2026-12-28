@@ -8,6 +8,10 @@ export type PillSnapshot = {
   cleanup?: string | null;
   monitor_scale?: number | null;
   edge?: string;
+  /** Length of the earlier recording that this one continues. */
+  carried_ms?: number;
+  /** What the pipeline has done so far, read by `readSteps`. */
+  steps?: unknown;
   revision: number;
   state_revision: number;
   context_revision: number;

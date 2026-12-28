@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { DEFAULT_PILL_EDGE, PILL_EDGES, normalizePillEdge, type PillEdge } from '../../pill/edge';
+  import { ANCHORS } from '../../pill/layout';
+  import { createSprings, FEELS } from '../../pill/springs';
   import { saveSetting } from '../../settings';
   import { invoke, listen } from '../../tauri';
   import Callout from '../Callout.svelte';
@@ -10,6 +12,53 @@
   let error = $state('');
   let group: HTMLElement | null = $state(null);
   let version = 0;
+
+  /* The mark moves with the pill's own springs, so the two make the same trip. */
+  const LONG = 34;
+  const SHORT = 12;
+  const INSET = 8;
+  const BARS = [4, 5, 7, 5, 4];
+  const AX = 0, AY = 1, TURN = 2;
+  const springs = createSprings(3, FEELS);
+  springs.near.fill(0.002);
+  let pose = $state([0.5, 1, 0]);
+  let width = $state(0);
+  let height = $state(0);
+  let frame = 0;
+  let placed = false;
+
+  /** The middle of the mark, which takes up less or more room along an axis as it turns. */
+  const middle = (at: number, room: number, share: number) => {
+    const size = SHORT + Math.abs(share) * (LONG - SHORT);
+    return INSET + at * (room - INSET * 2 - size) + size / 2;
+  };
+
+  function moveMark(to: PillEdge) {
+    springs.aim(AX, ANCHORS[to][0], 'fly');
+    springs.aim(AY, ANCHORS[to][1], 'fly');
+    springs.aim(TURN, to === 'left' || to === 'right' ? Math.PI / 2 : 0, 'fly');
+    if (!placed || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      springs.target.forEach((value, i) => springs.snap(i, value));
+      pose = Array.from(springs.position);
+      placed = true;
+      return;
+    }
+    if (frame) return;
+    let before = performance.now();
+    const step = (now: number) => {
+      const still = springs.advance(Math.min(50, Math.max(1, now - before)) / 1000);
+      before = now;
+      pose = Array.from(springs.position);
+      frame = still ? 0 : requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+  }
+  // The first position is not a choice, so nothing flies while the page opens.
+  let ready = $state(false);
+  $effect(() => {
+    if (!ready) placed = false;
+    moveMark(edge);
+  });
 
   async function refresh() {
     const started = ++version;
@@ -21,7 +70,7 @@
     }
   }
 
-  // The backend plays a short preview on the chosen edge after it saves.
+  // The backend moves the pill as soon as it has saved, also in the middle of a dictation.
   async function choose(next: PillEdge) {
     if (next === edge || !supported) return;
     const previous = edge;
@@ -46,22 +95,25 @@
   }
 
   onMount(() => {
-    void refresh();
+    void refresh().then(() => { ready = true; });
     invoke<boolean>('pill_placement_support')
       .then((value) => { supported = value !== false; })
       .catch(() => {});
     const unlisten = listen<string[] | null>('verenu:agent-settings-changed', (event) => {
       if (!event.payload || event.payload.includes('pill_edge')) void refresh();
     });
-    return () => { void unlisten.then((stop) => stop()); };
+    return () => { cancelAnimationFrame(frame); void unlisten.then((stop) => stop()); };
   });
 </script>
 
 <!-- Arrow keys go to the edge they point at, so the diagram works like it looks. -->
 <div class="picker" class:unsupported={!supported} data-setting-target="appearance-pill-edge">
-  <div bind:this={group} class="screen" role="radiogroup" aria-label="Pill position" tabindex="-1" {onkeydown}>
+  <div bind:this={group} bind:clientWidth={width} bind:clientHeight={height} class="screen" role="radiogroup" aria-label="Pill position" tabindex="-1" {onkeydown}>
     <span class="window" aria-hidden="true"><i></i><b></b><b></b><b class="short"></b></span>
-    {#key edge}<span class="mark {edge}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>{/key}
+    <span
+      class="mark" aria-hidden="true"
+      style:transform="translate({middle(pose[AX], width, Math.cos(pose[TURN])) - LONG / 2}px, {middle(pose[AY], height, Math.sin(pose[TURN])) - SHORT / 2}px) rotate({pose[TURN]}rad)"
+    >{#each BARS as length, i (i)}<i style:height="{length}px"></i>{/each}</span>
     {#each PILL_EDGES as option (option.id)}
       <button
         type="button"
@@ -90,7 +142,6 @@
   .screen {
     --mark-long: 34px;
     --mark-short: 12px;
-    --inset: 8px;
     position: relative;
     width: min(100%, 300px);
     aspect-ratio: 16 / 9;
@@ -125,20 +176,9 @@
   .spot:not([aria-disabled='true']) { cursor: pointer; }
 
   .mark {
-    position: absolute; display: flex; align-items: center; justify-content: center; gap: 2px;
-    width: var(--mark-long); height: var(--mark-short);
+    position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; gap: 2px;
+    width: var(--mark-long); height: var(--mark-short); pointer-events: none;
     border: 1px solid var(--pill-line); border-radius: var(--r-full); background: var(--pill-bg);
-    animation: mark-in var(--ui-duration-panel) var(--ui-ease-spring);
   }
-  .mark.top { top: var(--inset); left: 50%; margin-left: -17px; --from: 0, -10px; }
-  .mark.bottom { bottom: var(--inset); left: 50%; margin-left: -17px; --from: 0, 10px; }
-  .mark.left, .mark.right { top: 50%; margin-top: -17px; flex-direction: column; width: var(--mark-short); height: var(--mark-long); }
-  .mark.left { left: var(--inset); --from: -10px, 0; }
-  .mark.right { right: var(--inset); --from: 10px, 0; }
-  .mark i { width: 2px; height: 4px; border-radius: 1px; background: var(--pill-bar); }
-  .mark i:nth-child(3) { height: 7px; } .mark i:nth-child(2), .mark i:nth-child(4) { height: 5px; }
-  .mark.left i, .mark.right i { width: 4px; height: 2px; }
-  .mark.left i:nth-child(3), .mark.right i:nth-child(3) { width: 7px; }
-  @keyframes mark-in { from { transform: translate(var(--from)); opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) { .mark { animation: none; } }
+  .mark i { width: 2px; border-radius: 1px; background: var(--pill-bar); }
 </style>

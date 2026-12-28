@@ -355,7 +355,7 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
     bridge: !!window.__TAURI_INTERNALS__,
     state: document.querySelector('.stage')?.dataset.state,
     handsfree: document.querySelector('.stage')?.dataset.state === 'handsfree',
-    context: document.querySelector('.pill')?.title.split('. ')[0],
+    context: document.querySelector('.pill')?.getAttribute('aria-label').split('. ')[1],
     controls: [...document.querySelectorAll('.pill button:enabled')].map(button => button.getAttribute('aria-label'))
   };`);
   try {
@@ -383,7 +383,7 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
           };`);
           const current = JSON.stringify(state);
           if (observations.at(-1)?.state !== current) observations.push({ ms: Math.round(performance.now() - started), state: current });
-          return state.message === 'Partly pasted';
+          return state.message?.startsWith('Partly pasted');
         }, 'Partial-paste state before renderer termination', 30000, true);
       } catch (error) {
         throw await addBackendDiagnostics(new Error(`${error.message}; initial backend: ${JSON.stringify(initialBackend)}; observations: ${JSON.stringify(observations)}`, { cause: error }));
@@ -468,7 +468,7 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
       const old = await browser.execute(`return window[${JSON.stringify(pillMarker)}] === true;`);
       const content = attempt === 0
         ? state.handsfree && state.context === context && state.controls.join(',') === 'Cancel,Confirm'
-        : await browser.execute(`return document.querySelector('.stage[data-state="paste_failed"] .spoken')?.textContent?.trim() === 'Partly pasted';`);
+        : await browser.execute(`return document.querySelector('.stage[data-state="paste_failed"] .spoken')?.textContent?.trim().startsWith('Partly pasted');`);
       return state.ready && state.bridge && !old && content &&
         await invoke('get_setting', { key: 'setup_complete' }) === true;
     }, `Pill window after termination ${attempt + 1}`, 30000, true);
@@ -481,7 +481,7 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
   await waitUntil(async () => /^VERENU_NATIVE_OBSERVE_END page=\d+ time=\d+$/m.test(await fs.readFile(logPath, 'utf8')),
     'Native manual-reload observation');
   verifyManualReloadObservation(await fs.readFile(logPath, 'utf8'));
-  assert.equal(await browser.execute(`return document.querySelector('.stage[data-state="paste_failed"] .spoken')?.textContent?.trim();`), 'Partly pasted');
+  assert.match(await browser.execute(`return document.querySelector('.stage[data-state="paste_failed"] .spoken')?.textContent?.trim();`), /^Partly pasted/);
   assert.equal(await invoke('get_setting', { key: 'setup_complete' }), true);
   report.checks.push({ name: 'Manual reload cancels pending pill recovery', status: 'passed' });
   await browser.command('POST', '/window', { handle: 'main' });

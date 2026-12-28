@@ -18,7 +18,7 @@ Verenu is a Tauri desktop app. The Svelte frontend owns the interface and local 
 
 ## Dictation flow
 
-1. The user holds the platform hotkey. The audio layer captures microphone PCM and sends RMS levels to the floating pill.
+1. The user holds the platform hotkey. The audio layer captures microphone PCM and sends levels to the floating pill.
 2. Releasing the hotkey stops capture and hands the recording to the pipeline.
 3. The pipeline rejects recordings below its duration or volume thresholds before making an AI request.
 4. It captures the foreground window, reads a browser domain when the target is a supported browser, and resolves the matching Context. The built-in Everywhere context is the fallback.
@@ -56,8 +56,8 @@ Verenu resolves a foreground executable and, when available, a browser domain to
 - Windows uses a low-level keyboard hook for hold/release state, UI Automation for focused-text reads and Auto-learn, native clipboard paste, and Credential Manager.
 - macOS uses Carbon `RegisterEventHotKey`, Accessibility APIs for focused-text reads and paste, NSPasteboard for clipboard work, and Keychain for credentials.
 - Linux (primary target: Omarchy Quattro / Hyprland) uses XDG Desktop Portal GlobalShortcuts for hold/release, Hyprland IPC for the captured window target and focused paste, Wayland data-control clipboard support, PipeWire through CPAL, and Freedesktop Secret Service. Portal/AT-SPI failures are capability failures, never a reason to discard recorded audio.
-- The recording pill is created at runtime as an always-on-top, transparent Tauri window. It stays available while idle and becomes interactive only when its state requires user input.
-- The pill window is one fixed 400 by 200 canvas against the chosen screen edge (`pipeline/pill_position.rs`). It never resizes, so no animation waits for the window manager. The backend publishes one `pill-snapshot` event. In `src/lib/pill/`, `controller.ts` turns it into a state and timers, `layout.ts` decides where things rest, and `engine.ts` draws. The frontend reports the capsule's rectangle, and only that rectangle takes clicks: through the GTK input region on Linux, and by following the pointer (`pipeline/pill_pointer.rs`) on Hyprland, Windows, and macOS.
+- The recording pill is created at runtime as an always-on-top, transparent Tauri window. It stays available while idle and takes clicks only in states with a button.
+- The pill window is one fixed 400 by 200 canvas against the chosen screen edge (`pipeline/pill_position.rs`). It never resizes, so no animation waits for the window manager. The backend publishes one `pill-snapshot` event. In `src/lib/pill/`, `controller.ts` turns it into a state and timers, `layout.ts` decides where things rest, and `engine.ts` draws. The frontend reports the capsule's rectangle, and only that rectangle takes clicks: through the GTK input region on Linux, and by following the pointer (`pipeline/pill_pointer.rs`) on Hyprland, Windows, and macOS. `pipeline/steps.rs` records what the dictation is doing, with names, times, and reasons but never dictated text, and sends it with the snapshot. On a new position, `pipeline/pill_flight.rs` flies the window there with a spring that can change course.
 
 ## Code map
 

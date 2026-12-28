@@ -45,4 +45,25 @@ describe('the pill click area', () => {
       ['set_pill_interactive', { interactive: false, expectedState: 'recording' }],
     ]);
   });
+
+  it('keeps catching clicks where a pressed button was for the length of a double click', async () => {
+    const { report, settle, calls, enter } = reporter();
+    report({ rect, interactive: true });
+    await settle();
+    report.press();
+    enter('processing');
+    const small = { x: 184, y: 154, width: 32, height: 32 };
+    report({ rect: small, interactive: false });
+    await settle();
+    expect(calls.slice(-2)).toEqual([
+      ['set_pill_hit_rect', rect],
+      ['set_pill_interactive', { interactive: true, expectedState: 'processing' }],
+    ]);
+    await new Promise((done) => setTimeout(done, 420));
+    await settle();
+    expect(calls.slice(-2)).toEqual([
+      ['set_pill_hit_rect', small],
+      ['set_pill_interactive', { interactive: false, expectedState: 'processing' }],
+    ]);
+  });
 });
