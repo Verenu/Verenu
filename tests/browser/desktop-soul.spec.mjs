@@ -895,6 +895,8 @@ test('a settings search gives way to the list of pages when the window gets narr
   await expect(page.locator('.settings-search-result').first()).toBeVisible();
   await page.setViewportSize({ width: 720, height: 820 });
   await expect(page.locator('[data-debug-id="settings.general"]')).toBeVisible();
+  // Only the icons are left, so each says what it is.
+  await expect(page.getByRole('button', { name: 'Privacy', exact: true })).toHaveAttribute('title', 'Privacy');
   await page.setViewportSize({ width: 1000, height: 820 });
   await expect(page.locator('.settings-search-result').first()).toBeVisible();
 });

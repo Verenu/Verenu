@@ -225,6 +225,8 @@
               class="settings-nav-item"
               class:active={page === entry.id}
               data-debug-id={`settings.${entry.id}`}
+              title={entry.label}
+              aria-label={narrow.current ? entry.label : undefined}
               onclick={() => goToSection(entry.id)}
             >
               {#if page === entry.id}<i class="rail-pill" use:travel={'settings-rail'}></i>{/if}
