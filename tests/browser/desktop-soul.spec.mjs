@@ -625,7 +625,10 @@ test('a new window width keeps the dictation being read in its place', async ({ 
     await page.mouse.move(600, 600);
     for (let i = 0; i < 10; i += 1) { await page.mouse.wheel(0, 200); await page.waitForTimeout(40); }
     await page.waitForTimeout(300);
-    for (const width of [760, 1300, 1000]) {
+    // Right at the edge of the head, where being a few pixels off once picked the next row instead.
+    await page.evaluate((by) => { document.querySelector('.content').scrollTop += by; }, (await place()).offset - 3);
+    await page.waitForTimeout(300);
+    for (const width of [760, 1300, 1000, 760, 1440, 760]) {
       const before = await place();
       await page.setViewportSize({ width, height: 880 });
       // Long enough for the rows around it to be measured again as well.

@@ -247,9 +247,21 @@
     const index = indexAt(tops, edge);
     const top = items[index];
     if (top && top.label !== day) day = top.label;
-    // A single long entry can fill the window. Then that one is what is being read.
-    const first = tops[index] < edge - 1 && index + 1 < items.length && tops[index + 1] < scrolled + scroller.clientHeight ? index + 1 : index;
-    reading = items[first] && edge > 0 ? { key: items[first].key, offset: tops[first] - edge } : null;
+    reading = edge > 0 && top ? firstOnScreen() ?? { key: top.key, offset: tops[index] - edge } : null;
+  }
+
+  /** Asks the page and not `tops`, which can be a few pixels behind it. That is enough to pick the wrong row at the edge. */
+  function firstOnScreen(): typeof reading {
+    if (!scroller || !listEl) return null;
+    const { top, bottom } = scroller.getBoundingClientRect();
+    const edge = top + (headEl?.offsetHeight ?? 0);
+    for (const row of listEl.children) {
+      const known = keyOf.get(row);
+      const offset = known ? row.getBoundingClientRect().top - edge : -Infinity;
+      // Past the end of the window means one long entry fills it, or the rows here are still to be drawn.
+      if (known && offset >= -1) return edge + offset < bottom ? { key: known.key, offset } : null;
+    }
+    return null;
   }
 
   function maybeLoadOlder() {
