@@ -67,3 +67,12 @@ it('offers an empty start when the copy is as damaged as the data', async () => 
   await fireEvent.click(screen.getByRole('button', { name: 'Start empty' }));
   expect(native.calls).toContain('update_status_start_empty');
 });
+
+it('leads with the good copy when only the data is damaged', async () => {
+  native.status = { ...base, stage: 'failed', failure: { kind: 'damaged', detail: 'malformed', missingBytes: null, canRestore: true, copyIsIntact: true } };
+  render(UpdateApp);
+  const restore = await screen.findByRole('button', { name: 'Restore my data' });
+  expect(restore.className).toBe('btn-primary');
+  await fireEvent.click(screen.getByRole('button', { name: 'Start empty' }));
+  expect(native.calls).toContain('update_status_start_empty');
+});
