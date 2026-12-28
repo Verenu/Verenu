@@ -1728,6 +1728,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       } as T;
     case 'check_for_update':
       return null as T;
+    case 'stable_updates_available':
+      return false as T;
     case 'notify_update_available':
     case 'set_unsaved_text':
     case 'notify_provider_and_global_message':

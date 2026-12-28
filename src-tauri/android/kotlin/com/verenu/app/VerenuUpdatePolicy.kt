@@ -1,6 +1,8 @@
 package com.verenu.app
 
 internal object VerenuUpdatePolicy {
+  const val DOWNLOAD_DIRECTORY = "verenu-updates"
+
   fun accepts(
     installedPackage: String,
     candidatePackage: String,

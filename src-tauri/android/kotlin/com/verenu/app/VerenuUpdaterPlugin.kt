@@ -16,7 +16,7 @@ import java.io.File
 
 @TauriPlugin
 class VerenuUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
-  private fun directory() = File(activity.cacheDir, "verenu-updates")
+  private fun directory() = File(activity.cacheDir, VerenuUpdatePolicy.DOWNLOAD_DIRECTORY)
 
   @Command
   fun prepare(invoke: Invoke) {
@@ -58,7 +58,13 @@ class VerenuUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
         if (!VerenuUpdatePolicy.accepts(activity.packageName, candidate.packageName,
             versionCode(installed), versionCode(candidate), installedSigners, candidateSigners)) {
           apk.delete()
-          invoke.reject("This APK is not a compatible Verenu update. Its package, signing key, or version code differs.")
+          invoke.reject(
+            if (candidate.packageName == activity.packageName && candidateSigners != installedSigners) {
+              "This copy of Verenu was signed with a different key, so Android cannot update it. Uninstall it, then install the latest APK from GitHub. Uninstalling deletes its settings and history."
+            } else {
+              "This APK is not a compatible Verenu update. Its package or version code differs."
+            },
+          )
           return@Thread
         }
         activity.runOnUiThread {

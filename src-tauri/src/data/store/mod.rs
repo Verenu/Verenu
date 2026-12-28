@@ -102,7 +102,28 @@ impl SettingsHandle {
     }
 
     pub fn open(app: &AppHandle) -> Result<Self, String> {
-        let path = settings_path(app)?;
+        let _ = app;
+        #[cfg(target_os = "android")]
+        return Self::shared();
+        #[cfg(not(target_os = "android"))]
+        Self::read()
+    }
+
+    /// The process-wide handle. The daily update check can open settings before
+    /// the app starts in the same process, and a second handle would later write
+    /// the first one's outdated values back.
+    #[cfg(target_os = "android")]
+    pub(crate) fn shared() -> Result<Self, String> {
+        static SHARED: Mutex<Option<SettingsHandle>> = Mutex::new(None);
+        let mut shared = SHARED.lock().unwrap_or_else(|error| error.into_inner());
+        if shared.is_none() {
+            *shared = Some(Self::read()?);
+        }
+        shared.clone().ok_or_else(|| "Settings are unavailable".to_string())
+    }
+
+    fn read() -> Result<Self, String> {
+        let path = settings_path()?;
         if !crate::is_dev_session() && matches!(crate::legal_deletion::marker_path(&crate::app_data_dir()).try_exists(), Ok(false)) {
             migrate_legacy_settings_file(&path);
         }
@@ -352,8 +373,7 @@ impl SettingsHandle {
     }
 }
 
-pub fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let _ = app;
+fn settings_path() -> Result<PathBuf, String> {
     let dir = crate::app_data_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("create settings dir failed: {e}"))?;
     Ok(dir.join(SETTINGS_FILE))

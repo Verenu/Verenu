@@ -275,7 +275,7 @@ Privacy > Delete my data** asks the server to delete that record. This is on
 
 ### Update checks and downloads
 
-Verenu checks GitHub release metadata for updates.
+Verenu checks GitHub release metadata for updates. On Android it also does this about once a day while the app is closed, if notifications are allowed.
 
 That request does not include your dictated text, history, snippets, or API keys.
 

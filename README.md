@@ -43,7 +43,7 @@ access, retention limits and the optional harness skill installer.
 
 ## Platform Support
 
-Verenu supports Windows, macOS, and Linux (with Omarchy Quattro/Hyprland as the primary Linux environment). An [Android version](docs/ANDROID.md) is in the source tree, but no APK is published yet.
+Verenu supports Windows, macOS, and Linux (with Omarchy Quattro/Hyprland as the primary Linux environment). An [Android version](docs/ANDROID.md) is in beta and ships only with [nightly releases](https://github.com/Verenu/Verenu/releases), as an APK for ARM64 phones.
 
 ### Windows
 

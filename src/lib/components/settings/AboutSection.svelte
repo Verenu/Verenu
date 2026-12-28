@@ -22,6 +22,8 @@
   let versionTapTimer: ReturnType<typeof setTimeout> | null = null;
   let devModeHintVisible = $state(false);
   let confirmBetaUpdates = $state(false);
+  // Android has no stable build yet. The updater keeps it on beta until one is published.
+  let betaOnly = $state(isAndroid);
 
   const SOURCE_REPO = 'Verenu/Verenu';
   const WEBSITE_URL = 'https://verenu.com';
@@ -40,6 +42,13 @@
         appStore.betaUpdatesEnabled = value ?? /-(beta|nightly|dev)/i.test(appVersion);
       })
       .catch((error) => console.error('Failed to load beta update setting:', error));
+  });
+
+  onMount(() => {
+    if (!isAndroid) return;
+    invoke<boolean>('stable_updates_available')
+      .then((available) => { betaOnly = !available; })
+      .catch((error) => console.warn('Failed to look up the stable channel:', error));
   });
 
   function updateCheckSuperseded(generation: number, channelRevision: number): boolean {
@@ -220,8 +229,9 @@
 <div class="setting-row" data-setting-target="about-beta">
   <div>
     <div class="label">Beta updates</div>
+    {#if betaOnly}<div class="desc">Verenu for Android only has beta builds for now. You can switch to stable once it is released.</div>{/if}
   </div>
-  <Toggle checked={appStore.betaUpdatesEnabled} disabled={appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging} onchange={handleBetaUpdatesToggle} label="Beta updates" bind:error={betaUpdatesError} />
+  <Toggle checked={betaOnly || appStore.betaUpdatesEnabled} disabled={betaOnly || appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging} onchange={handleBetaUpdatesToggle} label="Beta updates" bind:error={betaUpdatesError} />
 </div>
 <div class="setting-row" data-setting-target="about-setup">
   <div>
