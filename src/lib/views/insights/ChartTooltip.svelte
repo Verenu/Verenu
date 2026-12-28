@@ -9,6 +9,16 @@
     children,
   }: { x: number; y: number; visible: boolean; following: boolean; boundsWidth?: number; width?: number; children?: import('svelte').Snippet } = $props();
 
+  /** Text of about the same length gets the same box, so between most bars only the place changes. */
+  const boxed = (natural: number) => Math.min(Math.ceil(natural / 16) * 16, boundsWidth > 0 ? Math.floor(boundsWidth) : Infinity);
+  /** A box that has to grow does so at once, because its new text is already there. One that shrinks takes its time. */
+  let grew = $state(false);
+  function measure(natural: number) {
+    const next = boxed(natural);
+    grew = next > width;
+    width = next;
+  }
+
   const left = $derived((boundsWidth > 0 ? Math.max(width / 2, Math.min(x, boundsWidth - width / 2)) : x) - width / 2);
 </script>
 
@@ -17,11 +27,12 @@
   class="chart-tooltip"
   class:visible
   class:following
+  class:grew
   style:transform="translate3d({left}px, calc({Math.max(0, y)}px - 100% - 8px), 0)"
   style:width={width > 0 ? `${width}px` : undefined}
   aria-hidden="true"
 >
-  <div class="body" bind:offsetWidth={width} style:max-width={boundsWidth > 0 ? `${boundsWidth}px` : undefined}>{@render children?.()}</div>
+  <div class="body" bind:offsetWidth={null, measure} style:max-width={boundsWidth > 0 ? `${boundsWidth}px` : undefined}>{@render children?.()}</div>
 </div>
 
 <style>
@@ -43,6 +54,8 @@
   /* The box and its width move together, so it stays centered on its bar while the text in it changes. */
   .chart-tooltip.following { transition: opacity 140ms var(--ui-ease-out), transform 240ms var(--ui-ease-out), width 240ms var(--ui-ease-out); }
 
+  .chart-tooltip.following.grew { transition: opacity 140ms var(--ui-ease-out), transform 240ms var(--ui-ease-out); }
+
   .body {
     box-sizing: border-box;
     width: max-content;
@@ -60,6 +73,8 @@
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
+
+  .chart-tooltip :global(small) { margin-left: 8px; color: var(--ink-mute); font-size: var(--fs-caption); font-weight: 400; }
 
   @media (prefers-reduced-motion: reduce) {
     .chart-tooltip.chart-tooltip { transition: opacity 80ms linear; }

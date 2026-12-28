@@ -301,10 +301,13 @@
     if (appStore.settingsOpen && !phone.on && e.key === 'Escape') {
       if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) {
+      // A field keeps Escape for itself, except the search once it is empty.
+      const field = target?.closest('input, textarea, select, [contenteditable="true"]');
+      if (field && !(field.matches('.settings-search input') && !(field as HTMLInputElement).value)) {
         return;
       }
-      if (typeof document !== 'undefined' && document.querySelector('[aria-expanded="true"], [role="dialog"], [aria-modal="true"]')) {
+      // An open menu or dialog closes first. A section that is merely unfolded is part of the page.
+      if (typeof document !== 'undefined' && document.querySelector('[aria-haspopup][aria-expanded="true"], [role="dialog"], [aria-modal="true"]')) {
         return;
       }
       close();

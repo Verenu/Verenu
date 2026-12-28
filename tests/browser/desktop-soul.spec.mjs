@@ -515,3 +515,70 @@ test('Set up turns into Cancel in the same place, and the banner bars keep round
   await cancel.click();
   await expect(open).toBeFocused();
 });
+
+test('clearing the settings search keeps typing in it, and Escape leaves Settings past an unfolded section', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === 'phone', 'the narrow rail has no search field');
+  const settingsPage = page.locator('.settings-page');
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  const search = page.getByRole('searchbox', { name: 'Search settings' });
+  await search.fill('sound');
+  await page.getByRole('button', { name: 'Clear settings search' }).click();
+  await page.keyboard.type('volume');
+  await expect(search).toHaveValue('volume');
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(settingsPage).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settingsPage).toHaveCount(0);
+
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  // An open menu still takes Escape for itself.
+  await page.locator('[data-debug-id="settings.general"]').click();
+  const menu = settingsPage.locator('[aria-haspopup][aria-expanded]:visible').first();
+  await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await expect(settingsPage).toBeVisible();
+
+  await page.locator('[data-debug-id="settings.advanced"]').click();
+  const more = settingsPage.getByRole('button', { name: /^More options/ });
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(settingsPage).toHaveCount(0);
+});
+
+test('the bars keep their place between figures, and the calendar is named after the weeks it shows', async ({ page }) => {
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  // Long enough that time saved needs wider labels than words do.
+  const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,900000,9000000,?) RETURNING id').get('Synthetic scale', 'Synthetic scale', 'fixture');
+  countWords(db, 900_000);
+  try {
+    await page.reload();
+    await page.locator('[data-debug-id="nav.insights"]').click();
+    const base = page.locator('.plot .base').first();
+    // A flat line has no height, so it never counts as visible.
+    await expect(base).toHaveCount(1);
+    const ends = [];
+    for (const figure of ['Time saved', 'Pace', 'Words']) {
+      await page.getByRole('button', { name: new RegExp(`^${figure}`) }).first().click();
+      ends.push(await base.getAttribute('x2'));
+    }
+    expect(new Set(ends).size, `plot widths ${ends}`).toBe(1);
+
+    await page.getByRole('button', { name: /Your habits/ }).first().click();
+    const calendar = page.locator('.calendar');
+    const heading = page.locator('#calendar-h');
+    for (const width of [1320, 760, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await expect(calendar).toHaveAttribute('aria-label', width > 400 ? /the past year/ : /the past \d+ weeks/);
+      await expect(heading).toHaveText(width > 400 ? 'Your year' : /^Your last \d+ weeks$/);
+    }
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    countWords(db, -900_000);
+    db.close();
+  }
+});

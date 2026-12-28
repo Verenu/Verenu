@@ -103,7 +103,7 @@
 
   {#if !phone.on && connected && !editing && githubState.snapshot}<GithubStrip snapshot={githubState.snapshot} />{/if}
   {#if !phone.on && !connected && !editing && githubState.ready}
-    <dl class="int-facts example"><dt>Reads</dt><dd>Your public contribution calendar, without signing in</dd><dt>Shows</dt><dd>A line above your words in Insights, so you can compare the two</dd></dl>
+    <dl class="int-facts example"><dt>Reads</dt><dd>Your public contribution calendar, without signing in</dd><dt>Shows</dt><dd>Small bars under your words in Insights, so you can compare the two</dd></dl>
   {/if}
 
   {#if editing}

@@ -12,6 +12,7 @@
 
   const active = $derived(activeDayCount(data.daily));
   const hour = $derived(active >= 3 ? peakHour(data.hourly) : null);
+  let weeks = $state(53);
   const weekday = $derived(active >= 3 ? peakWeekday(weekdayStats(data.daily)) : null);
 </script>
 
@@ -27,8 +28,8 @@
 </div>
 
 <section class="block" aria-labelledby="calendar-h">
-  <h2 id="calendar-h">Your year</h2>
-  <YearCalendar daily={data.streak_daily} historyStartedOn={data.history_started_on} />
+  <h2 id="calendar-h">{weeks >= 52 ? 'Your year' : `Your last ${weeks} weeks`}</h2>
+  <YearCalendar daily={data.streak_daily} historyStartedOn={data.history_started_on} onweeks={(shown) => { weeks = shown; }} />
 </section>
 
 <Records {data} />

@@ -124,6 +124,7 @@
   }
 
   let railEl = $state<HTMLElement | null>(null);
+  let searchEl = $state<HTMLInputElement | null>(null);
 </script>
 
 <!-- Sidebar.svelte mounts this while settings is open and animates it in and out as one piece. -->
@@ -133,6 +134,7 @@
       <Icon name="search" />
       <input
         type="search"
+        bind:this={searchEl}
         bind:value={settingsQuery}
         placeholder="Search settings"
         aria-label="Search settings"
@@ -146,7 +148,7 @@
           type="button"
           class="settings-search-clear"
           aria-label="Clear settings search"
-          onclick={() => settingsQuery = ''}
+          onclick={() => { settingsQuery = ''; searchEl?.focus(); }}
           in:fly={{ x: motionPx(3), duration: motionMs(MOTION_MS.fast), easing: cubicOut }}
           out:fly={{ x: motionPx(3), duration: motionMs(120), easing: cubicOut }}
         ><Icon name="close" size={12} /></button>

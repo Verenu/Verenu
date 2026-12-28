@@ -5,11 +5,17 @@
   import { fmtDayLong, fmtNumber } from './helpers';
   import type { InsightsDay } from './types';
 
-  let { daily, historyStartedOn }: { daily: InsightsDay[]; historyStartedOn: string | null } = $props();
+  let { daily, historyStartedOn, onweeks }: {
+    daily: InsightsDay[];
+    historyStartedOn: string | null;
+    /** How many weeks fit, so the heading never promises more than is shown. */
+    onweeks?: (weeks: number) => void;
+  } = $props();
 
   const TOP = 20;
   const LEFT = 32;
-  const GAP = 3;
+  /** The smallest square, with its gap, that still reads as a day. */
+  const MIN_STEP = 7.5;
   const LEVELS = [0, 1, 2, 3, 4] as const;
 
   let width = $state(860);
@@ -17,9 +23,11 @@
   let last = $state<number | null>(null);
   const following = follows(() => active !== null);
 
-  // As many weeks as stay readable, up to a year, then cells sized to fill the card.
-  const weeks = $derived(Math.max(8, Math.min(53, Math.floor((width - LEFT) / 14))));
+  // The whole year wherever it fits, with smaller squares when it has to. A phone gets fewer weeks it can still tap.
+  const weeks = $derived((width - LEFT) / 53 >= MIN_STEP ? 53 : Math.max(8, Math.floor((width - LEFT) / 14)));
+  const GAP = $derived((width - LEFT) / weeks < 11 ? 2 : 3);
   const step = $derived(Math.min(19, (width - LEFT + GAP) / weeks));
+  $effect(() => { onweeks?.(weeks); });
   const cell = $derived(step - GAP);
   const grid = $derived(buildCalendar(daily, weeks, historyStartedOn));
   const lastDay = $derived(Math.max(0, grid.days.findIndex((entry) => entry.day === daily[daily.length - 1]?.day)));

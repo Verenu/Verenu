@@ -29,7 +29,8 @@
   } = $props();
 
   const HEIGHT = $derived(plain ? 210 : 220);
-  const TOP = $derived(plain ? 4 : 18);
+  /** The label over the tallest bar ends below the figures above the chart. */
+  const TOP = $derived(plain ? 4 : 24);
   const STRIP = 34;
   const TITLES: Record<ChartMetric, string> = { words: 'Words per', saved: 'Time saved per', pace: 'Pace per' };
 
@@ -39,12 +40,17 @@
   const unit = $derived(chartUnit(daily.length));
   const activity = $derived(alignActivity(daily, github));
   const buckets = $derived(bucketDays(daily, unit, activity));
-  const values = $derived(buckets.map((bucket) => metricValue(bucket, metric, typing.wpm, kept)));
-  const known = $derived(values.filter((value): value is number => value !== null));
-  const scale = $derived(metric === 'pace' ? niceBand(known) : { min: 0, max: plain ? Math.max(1, ...known) : niceCeiling(Math.max(0, ...known)) });
+  const valuesOf = (figure: ChartMetric) => buckets.map((bucket) => metricValue(bucket, figure, typing.wpm, kept));
+  const isKnown = (value: number | null): value is number => value !== null;
+  const scaleOf = (figure: ChartMetric, measured: number[]) =>
+    figure === 'pace' ? niceBand(measured) : { min: 0, max: plain ? Math.max(1, ...measured) : niceCeiling(Math.max(0, ...measured)) };
+  const values = $derived(valuesOf(metric));
+  const known = $derived(values.filter(isKnown));
+  const scale = $derived(scaleOf(metric, known));
   const y = (value: number) => TOP + (HEIGHT - TOP) * (1 - (value - scale.min) / (scale.max - scale.min));
   const bars = growing(() => values.map((value) => metric === 'pace' || !((value ?? 0) > 0) ? 0 : Math.max(2, HEIGHT - y(value ?? 0))));
-  const ticks = $derived([scale.max, (scale.max + scale.min) / 2, ...(scale.min > 0 ? [scale.min] : [])]);
+  const ticksOf = ({ min, max }: { min: number; max: number }) => [max, (max + min) / 2, ...(min > 0 ? [min] : [])];
+  const ticks = $derived(ticksOf(scale));
 
   /** Mean of what the bars show. Pace is weighted by time, so short days do not skew it. */
   const mean = $derived.by(() => {
@@ -55,17 +61,20 @@
   });
   const showMean = $derived(known.filter((value) => value > 0).length >= 3 && mean > 0);
 
-  function axisText(value: number): string {
-    if (metric === 'saved') {
-      if (scale.max >= 120) return `${Number((value / 60).toFixed(1))} h`;
+  function axisText(value: number, figure = metric, max = scale.max): string {
+    if (figure === 'saved') {
+      if (max >= 120) return `${Number((value / 60).toFixed(1))} h`;
       return `${Number(value.toFixed(1))} min`;
     }
     if (value < 10_000) return fmtNumber(value);
     const { value: short, suffix } = fmtCompact(value);
     return `${short.replace(/\.0$/, '')}${suffix}`;
   }
-  // Wide enough for most labels, so the bars stay put when the figure changes.
-  const gutter = $derived(plain ? 0 : Math.max(52, ...ticks.map((tick) => axisText(tick).length * 6.6 + 12)));
+  // Wide enough for the labels of all three figures, so the bars stay put when the figure changes.
+  const gutter = $derived(plain ? 0 : Math.max(52, ...(['words', 'saved', 'pace'] as const).flatMap((figure) => {
+    const its = scaleOf(figure, valuesOf(figure).filter(isKnown));
+    return ticksOf(its).map((tick) => axisText(tick, figure, its.max).length * 6.6 + 12);
+  })));
 
   function valueLabel(value: number | null): string {
     if (metric === 'pace') return value === null ? 'No speech measured' : `${fmtNumber(value)} words a minute`;
@@ -163,9 +172,10 @@
       {/each}
     {/snippet}
     {#snippet tooltip(i)}
-      <strong>{valueLabel(values[i])}</strong>
-      <div>{bucketName(buckets[i])}{#if metric === 'words' && buckets[i].transcriptions > 0}{' · '}{fmtNumber(buckets[i].transcriptions)} {buckets[i].transcriptions === 1 ? 'dictation' : 'dictations'}{/if}</div>
-      {#if github}<div>{describeActivity(buckets[i])}</div>{/if}
+      {@const said = metric === 'words' && buckets[i].transcriptions > 0 ? `${fmtNumber(buckets[i].transcriptions)} ${buckets[i].transcriptions === 1 ? 'dictation' : 'dictations'}` : ''}
+      <!-- Two lines at most, so it fits over the tallest bar. -->
+      <strong>{valueLabel(values[i])}{#if github}<small>{bucketName(buckets[i])}</small>{/if}</strong>
+      <div>{[github ? '' : bucketName(buckets[i]), said, describeActivity(buckets[i])].filter(Boolean).join(' · ')}</div>
     {/snippet}
   </ChartFrame>
 

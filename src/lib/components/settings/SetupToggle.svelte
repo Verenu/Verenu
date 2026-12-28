@@ -3,7 +3,7 @@
   let { id, open, name, disabled = false, onclick }: { id: string; open: boolean; name: string; disabled?: boolean; onclick: () => void } = $props();
 </script>
 
-<button {id} type="button" class="btn-ghost btn-compact setup-toggle" class:open {disabled} aria-label={open ? 'Cancel' : `Set up ${name}`} aria-expanded={open} {onclick}>
+<button {id} type="button" class="btn-ghost btn-compact setup-toggle" class:open {disabled} aria-label={open ? 'Cancel' : `Set up ${name}`} aria-expanded={open} {onclick} onkeydown={(event) => { if (event.key === 'Escape' && open) { event.preventDefault(); onclick(); } }}>
   <span aria-hidden={open}>Set up</span><span aria-hidden={!open}>Cancel</span>
 </button>
 
