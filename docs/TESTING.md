@@ -129,6 +129,19 @@ Windows UI Automation and macOS Accessibility still need native editor checks
 on those systems before claiming platform verification. The PR Rust matrix
 builds and tests the platform code on Windows and macOS.
 
+## The voice bars
+
+`scripts/pill-motion/` scores how the pill's bars follow a voice. The clips are public speech and noise, mixed at different levels, distances, and gains. They stay in `~/.cache/verenu/pill-motion` and never enter the repository.
+
+```bash
+python3 scripts/pill-motion/make_clips.py                 # once; needs numpy, scipy, and ffmpeg
+node scripts/pill-motion/score.ts --set tune              # the clips to tune with
+node scripts/pill-motion/score.ts --set held --clips      # other speakers and noises, clip by clip
+node scripts/pill-motion/climb.ts                         # tries each number in TUNING, a step at a time
+```
+
+The score covers the range used, the delay to the first word, flatness, clipping, jitter, and movement while nobody speaks. Never tune with the held clips. A good score can still look dead, so watch the pill next to the sound before you keep a change.
+
 ## Linux hotkey gesture verification
 
 For portal identity regressions, build the disposable native probe and run it

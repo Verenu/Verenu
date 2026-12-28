@@ -1,3 +1,5 @@
+#[cfg(not(target_os = "android"))]
+pub(crate) mod app_names;
 pub mod apps;
 pub mod connectivity;
 pub mod diagnostics;

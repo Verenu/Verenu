@@ -220,6 +220,11 @@ impl LiveSpeechDetector {
         self.speech_confirmed
     }
 
+    /// Without the speech model `speech_active` stays false, which says nothing.
+    pub fn has_model(&self) -> bool {
+        self.vad.is_some()
+    }
+
     pub fn speech_active(&self) -> bool {
         self.speech_active
     }

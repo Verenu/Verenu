@@ -8,6 +8,8 @@ export type PillSnapshot = {
   cleanup?: string | null;
   monitor_scale?: number | null;
   edge?: string;
+  /** What the pipeline has done so far, read by `readSteps`. */
+  steps?: unknown;
   revision: number;
   state_revision: number;
   context_revision: number;

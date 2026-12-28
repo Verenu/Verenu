@@ -211,3 +211,73 @@ it('does not learn a load time from a load that failed', () => {
   send({ state: 'error', message: 'Download the selected local model.' });
   expect(loads.remember).not.toHaveBeenCalled();
 });
+
+it('opens for a pointer that stays, and not for one passing by', () => {
+  const { pill, send } = setup();
+  send({ state: 'handsfree' });
+  pill.point(true);
+  vi.advanceTimersByTime(60);
+  pill.point(false);
+  vi.advanceTimersByTime(1000);
+  expect(pill.view.open).toBe(false);
+  pill.point(true);
+  vi.advanceTimersByTime(150);
+  expect(pill.view.open).toBe(true);
+});
+
+it('does not flicker when the pointer slips off the edge for a moment', () => {
+  const { pill, send } = setup();
+  send({ state: 'handsfree' });
+  pill.point(true);
+  vi.advanceTimersByTime(150);
+  for (let i = 0; i < 10; i++) {
+    pill.point(false);
+    vi.advanceTimersByTime(80);
+    expect(pill.view.open).toBe(true);
+    pill.point(true);
+    vi.advanceTimersByTime(80);
+  }
+  pill.point(false);
+  vi.advanceTimersByTime(300);
+  expect(pill.view.open).toBe(false);
+});
+
+it('stays while it is being read, then leaves', () => {
+  const { pill, send } = setup();
+  send({ state: 'done' });
+  pill.point(true);
+  vi.advanceTimersByTime(DONE_MS * 5);
+  expect(pill.view).toMatchObject({ state: 'done', open: true });
+  pill.point(false);
+  vi.advanceTimersByTime(1000);
+  expect(pill.view).toMatchObject({ state: 'idle', open: false });
+});
+
+it('remembers whether the card lists every step', () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => { saved.set(key, value); },
+  });
+  const { pill } = setup();
+  const before = pill.view.all;
+  pill.toggleAll();
+  expect(setup().pill.view.all).toBe(!before);
+  pill.toggleAll();
+  expect(setup().pill.view.all).toBe(before);
+  vi.unstubAllGlobals();
+});
+
+it('leaves time to read an error after the pointer has gone', () => {
+  const { pill, send } = setup();
+  send({ state: 'handsfree' });
+  pill.point(true);
+  vi.advanceTimersByTime(200);
+  send({ state: 'error', message: 'No speech detected' });
+  vi.advanceTimersByTime(100);
+  pill.point(false);
+  vi.advanceTimersByTime(4000);
+  expect(pill.view.state).toBe('error');
+  vi.advanceTimersByTime(2000);
+  expect(pill.view.state).toBe('idle');
+});

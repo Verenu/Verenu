@@ -27,6 +27,8 @@ pub(crate) const AUDIO_STREAM_ERROR_MESSAGE: &str =
 pub(crate) const AUDIO_STREAM_PARTIAL_MESSAGE: &str =
     "Microphone input stopped unexpectedly. Verenu is using what it recorded before that.";
 
+/// A muted input sends exact zeros. The quietest real microphone is well above this.
+const DIGITAL_SILENCE: f32 = 1e-5;
 const NO_AUDIO_MESSAGE: &str = "Your microphone did not send any audio. Check it, then try again.";
 
 /// Whether a recording cut short by a microphone failure still holds speech worth keeping.
@@ -166,6 +168,8 @@ pub(super) fn validate_captured_audio(
     if audio.duration_ms < MIN_RECORDING_MS || gate_rms < min_rms {
         let msg = if audio.duration_ms < MIN_RECORDING_MS {
             "Recording too short"
+        } else if cfg!(desktop) && raw_rms < DIGITAL_SILENCE {
+            NO_AUDIO_MESSAGE
         } else {
             "Audio too quiet — check your mic"
         };
@@ -553,6 +557,7 @@ async fn run_dual_transcription_candidates(
             if provider == store::LOCAL && !in_flight.is_empty() {
                 break;
             }
+            telemetry.attempt(Stage::Transcription, provider);
             spawn_transcription_candidate(
                 &mut in_flight,
                 app,
@@ -582,6 +587,7 @@ async fn run_dual_transcription_candidates(
                     model,
                     text.chars().count()
                 );
+                telemetry.answered(Stage::Transcription, &provider);
                 successes.push((index, text, provider, model));
                 if successes.len() >= 2 {
                     in_flight.abort_all();
@@ -797,6 +803,7 @@ async fn run_primary_transcription_chain(
         }
         let key = cfg.key_for_request(&provider_id);
         telemetry.archive(|draft| draft.secret(&key));
+        telemetry.attempt(Stage::Transcription, &provider_id);
         match crate::api::usage::scope(Some(telemetry.usage_collector()), "transcription", &provider_id, &model, transcribe_any(
             app,
             audio,

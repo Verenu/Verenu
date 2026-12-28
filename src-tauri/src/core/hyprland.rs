@@ -56,6 +56,8 @@ pub(crate) struct LogicalMonitor {
     pub work_width: f64,
     pub work_height: f64,
     pub scale: f64,
+    /// Frames per second.
+    pub refresh: f64,
 }
 
 #[cfg(target_os = "linux")]
@@ -66,6 +68,8 @@ struct HyprMonitor {
     width: i32,
     height: i32,
     scale: f64,
+    #[serde(default, rename = "refreshRate")]
+    refresh_rate: f64,
     #[serde(default)]
     reserved: [i32; 4],
     #[serde(default)]
@@ -87,6 +91,7 @@ impl HyprMonitor {
             work_width: (logical_width - f64::from(left + right)).max(1.0),
             work_height: (logical_height - f64::from(top + bottom)).max(1.0),
             scale,
+            refresh: if self.refresh_rate >= 20.0 { self.refresh_rate } else { 60.0 },
         }
     }
 
@@ -334,18 +339,72 @@ pub(crate) fn resize_window(address: &str, width: i32, height: i32) -> Result<()
     )
 }
 
+/// Switches whether a window accepts the pointer, starting now.
+///
+/// Hyprland looks for the window under the pointer only when the pointer moves.
+/// `look_again` moves it to where it already is, or a click that follows without
+/// a movement goes to the window that had the pointer before. That can also pass
+/// the keyboard on, so it goes back to the window that had it.
 #[cfg(target_os = "linux")]
-pub(crate) fn set_pointer_input(address: &str, interactive: bool) -> Result<(), String> {
-    let selector = format!("address:{address}");
+pub(crate) fn set_pointer_input(address: &str, interactive: bool, look_again: bool) -> Result<(), String> {
     let no_focus = i32::from(!interactive);
+    let switch = format!(
+        "hl.dsp.window.set_prop({{ window = 'address:{address}', prop = 'no_focus', value = '{no_focus}' }})"
+    );
+    if !look_again {
+        return dispatch(
+            &switch,
+            "Hyprland property IPC unavailable",
+            "Hyprland could not enable pointer input for the dictation pill",
+        );
+    }
+    eval(&format!(
+        "local typing = hl.get_active_window(); hl.dispatch({switch}); \
+         local at = hl.get_cursor_pos(); if at then hl.dispatch(hl.dsp.cursor.move({{ x = at.x, y = at.y }})) end; \
+         local now = hl.get_active_window(); if typing and (not now or now.address ~= typing.address) then \
+         {} end",
+        focus_in_place("typing.address"),
+    ))
+    .map_err(|_| "Hyprland could not switch pointer input for the dictation pill".into())
+}
+
+/// Lua that focuses a window and leaves the pointer where it is. A normal focus
+/// moves the pointer to the middle of the window.
+#[cfg(target_os = "linux")]
+fn focus_in_place(address: &str) -> String {
+    format!(
+        "local warps = hl.get_config('cursor.no_warps'); hl.config({{ cursor = {{ no_warps = true }} }}); \
+         hl.dispatch(hl.dsp.focus({{ window = 'address:' .. {address} }})); hl.config({{ cursor = {{ no_warps = warps }} }})"
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn eval(lua: &str) -> Result<(), ()> {
+    match socket_request(&format!("/eval {lua}")) {
+        Some(Ok(reply)) if !reply.starts_with(b"error") => Ok(()),
+        _ => Err(()),
+    }
+}
+
+/// With focus that follows the mouse, moving over the pill would take the
+/// keyboard away from the window the user is typing in.
+#[cfg(target_os = "linux")]
+pub(crate) fn ignore_pointer_focus(address: &str) -> Result<(), String> {
     let expression = format!(
-        "hl.dsp.window.set_prop({{ window = '{selector}', prop = 'no_focus', value = '{no_focus}' }})"
+        "hl.dsp.window.set_prop({{ window = 'address:{address}', prop = 'no_follow_mouse', value = '1' }})"
     );
     dispatch(
         &expression,
         "Hyprland property IPC unavailable",
-        "Hyprland could not enable pointer input for the dictation pill",
+        "Hyprland could not keep the keyboard away from the dictation pill",
     )
+}
+
+/// Gives a window the keyboard back without moving the pointer.
+#[cfg(target_os = "linux")]
+pub(crate) fn return_focus(address: &str) -> Result<(), String> {
+    eval(&focus_in_place(&format!("'{address}'")))
+        .map_err(|_| "Hyprland could not give the keyboard back after a click on the dictation pill".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -1113,6 +1172,7 @@ mod tests {
             width: 2560,
             height: 1440,
             scale: 1.25,
+            refresh_rate: 200.0,
             reserved: [0, 26, 0, 0],
             focused: true,
         };
@@ -1127,6 +1187,7 @@ mod tests {
                 work_width: 2048.0,
                 work_height: 1126.0,
                 scale: 1.25,
+                refresh: 200.0,
             }
         );
         assert!(monitor.contains(1024.0, 2000.0));

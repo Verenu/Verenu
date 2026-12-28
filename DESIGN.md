@@ -95,12 +95,17 @@ One capsule covers every state. Its twelve strokes are the only ink: they are vo
 - Everything that moves is a spring in `engine.ts`, so any state can interrupt any other. Do not add CSS transitions to the capsule, its words, or its position.
 - Show words only when they say something the strokes cannot: news, trouble, or a choice. A normal dictation shows none after the first ten.
 - The loading ring is paced by how long that kind of model took last time (`loadTimes.ts`), and it always stops short of closing. Only the backend's ready signal closes it, so it never claims a model is ready early. A load that was quick last time gets no words unless it runs long.
-- Buttons never move while they can be pressed.
-- Colors come from the `--pill-*` tokens, plus `--voice` while speech is heard and `--danger` or `--warning` with a sign and words.
+- Buttons never move while they can be pressed. That includes opening and closing the hover view.
+- Pointing at the pill opens the same capsule a little. It lists the real steps from the backend (`pipeline/steps.rs`), at most one line each, with the time each one took. The chevron adds waits, retries, and backups. Never estimate a step or invent one to fill a gap.
+- Errors and warnings are the same pill: a sign, a few words, then **Dismiss** and at most one action in the places and style of Cancel and Finish. The longer explanation opens on hover. Write both in `notices.ts`, never in the backend's words, and keep the short line under about 24 characters.
+- When the microphone is muted, silent, or too quiet, its sign takes the check's place inside the Finish button, which still finishes. The words are in the hover view.
+- No shadow, glow, or colored outline in any state. One hairline, `--pill-line`, separates the pill from what is behind it, and must show on black and on white.
+- The voice bars follow `pillVisualizer.ts`. Score a change with `scripts/pill-motion/` before keeping it, and watch it against a clip; see [TESTING.md](docs/TESTING.md#the-voice-bars).
+- Colors come from the `--pill-*` tokens, plus `--voice` while speech is heard and `--danger` or `--warning` on a sign.
 
 ### Appearance
 
-Appearance is its own Settings section. It shows mode, pill position, accent, interface font, and one row of themes with the rest behind "Show all themes". A choice applies to the whole window at once, so there is no separate preview. A mode is a small picture of the app and a theme is a swatch of its own colors. On both, the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. General keeps a compact System, Light, and Dark switch.
+Appearance is its own Settings section. It shows mode, pill position, accent, interface font, and one row of themes with the rest behind "Show all themes". A choice applies to the whole window at once, so there is no separate preview. A new pill position also moves a pill that is on screen, even during a dictation, and moves the pill in the picker with the same springs. A mode is a small picture of the app and a theme is a swatch of its own colors. On both, the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. General keeps a compact System, Light, and Dark switch.
 
 ## Standard controls
 

@@ -42,8 +42,10 @@ export async function verifyNativePill({ browser, invoke, directory, screenshot,
       const box = (await layout()).capsule;
       assert.ok(box, 'Interactive native pill is missing');
       assert.ok(policy.rect, 'Interactive capsule has no input rectangle');
-      for (const [actual, expected] of policy.rect.map((value, i) => [value, [box.x, box.y, box.width, box.height][i]])) {
-        assert.ok(Math.abs(actual - expected) <= 1.5,
+      // The rectangle covers whole pixels, so each side may lie up to one outside the capsule.
+      const [x, y, width, height] = policy.rect;
+      for (const outside of [box.x - x, box.y - y, x + width - box.x - box.width, y + height - box.y - box.height]) {
+        assert.ok(outside > -0.5 && outside < 1.5,
           `Native input rectangle does not follow the capsule for ${state}: rect=${JSON.stringify(policy.rect)}, capsule=${JSON.stringify([box.x, box.y, box.width, box.height])}`);
       }
     }
@@ -57,16 +59,20 @@ export async function verifyNativePill({ browser, invoke, directory, screenshot,
     await invoke('set_pill_interactive', { interactive: false, expectedState: 'recording' });
     await assertInput('handsfree', true);
 
-    for (const state of ['recording', 'processing', 'loading_local_model']) {
-      await show(state, null, 'Everywhere'); assertFit(await layout());
-      await invoke('set_pill_interactive', { interactive: true });
-      await assertInput(state, false);
+    await show('recording', null, 'Everywhere'); assertFit(await layout());
+    await invoke('set_pill_interactive', { interactive: true });
+    await assertInput('recording', false);
+    // While it works, the pill has a button only once it is opened.
+    for (const state of ['processing', 'loading_local_model']) {
+      await show(state, null, 'Everywhere'); assertFit(await layout()); await assertInput(state, false);
+      await invoke('set_pill_interactive', { interactive: true, expectedState: state }); await assertInput(state, true);
     }
     await screenshot(`${directory}/pill-passive-loading.png`);
 
     await show('error', 'Synthetic connection error. Check your connection and try again. '.repeat(5));
     const error = await layout(); assertFit(error); await assertInput('error', true);
-    assert.ok(error.capsule.width > handsfree.capsule.width && error.capsule.height > handsfree.capsule.height, 'Error capsule did not grow to fit wrapped text');
+    assert.ok(error.capsule.width > handsfree.capsule.width, 'Error capsule did not grow to fit its words');
+    assert.ok(error.capsule.height <= handsfree.capsule.height + 1, 'A long error must keep the shape of the pill and explain itself on hover');
     await screenshot(`${directory}/pill-error.png`);
 
     for (const state of ['cancelled', 'interrupted', 'paste_failed', 'copied', 'clipboard_warning']) {

@@ -79,8 +79,9 @@ for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
         const box = await settle(pill);
         await page.evaluate(() => {
           let sample = 0;
-          setInterval(() => window.native.emit('audio-envelope',
-            Array.from({ length: 5 }, () => 0.05 + 0.4 * Math.abs(Math.sin(sample++ * 0.13)))), 50);
+          setInterval(() => window.native.emit('audio-envelope', {
+            levels: Array.from({ length: 5 }, () => 0.002 + 0.4 * Math.abs(Math.sin(sample++ * 0.13)) ** 3), voice: true, raw: 0.1,
+          }), 50);
         });
         // Reads one line of pixels through the middle of every bar.
         const read = () => page.evaluate(({ box, edge }) => {
@@ -151,24 +152,114 @@ test('opens on every edge without leaving the window or moving hands-free button
       expect(Math.abs(spot.x - before[i].x)).toBeLessThan(1);
       expect(Math.abs(spot.y - before[i].y)).toBeLessThan(1);
     });
-    await expect(page.locator('.word', { hasText: 'Light cleanup' }).first()).toBeAttached();
+    await expect(page.locator('.row', { hasText: 'Light cleanup' }).first()).toBeAttached();
     await page.mouse.move(200, 100);
     await page.mouse.move(edge === 'left' ? 399 : 0, edge === 'top' ? 199 : 0);
   }
 });
 
-test('a long error stays inside the window, scrolls, and retries', async ({ page, session }) => {
+for (const edge of ['bottom', 'top', 'left', 'right']) {
+  test(`an error on the ${edge} edge is one line, explains itself on hover, and retries`, async ({ page, session }) => {
+    const pill = await openPill(page, session, { edge });
+    await pill.send({ state: 'error', message: LONG });
+    const closed = await settle(pill);
+    expect(closed.height).toBe(32);
+    await expect(page.locator('.word', { hasText: 'Something went wrong' })).toHaveCount(1);
+    const retry = page.getByRole('button', { name: 'Retry' });
+    const dismiss = page.getByRole('button', { name: 'Dismiss' });
+    const before = [await retry.boundingBox(), await dismiss.boundingBox()];
+    await page.mouse.move(closed.x + closed.width / 2 - 3, closed.y + 16);
+    await page.mouse.move(closed.x + closed.width / 2, closed.y + 16);
+    await expect.poll(async () => (await pill.box()).height).toBeGreaterThan(100);
+    const open = await settle(pill);
+    expect(open.x).toBeGreaterThanOrEqual(0);
+    expect(open.y).toBeGreaterThanOrEqual(0);
+    expect(open.x + open.width).toBeLessThanOrEqual(400);
+    expect(open.y + open.height).toBeLessThanOrEqual(200);
+    await expect(page.locator('.row', { hasText: 'The transcription service rejected' }).first()).toHaveCSS('opacity', '1');
+    [await retry.boundingBox(), await dismiss.boundingBox()].forEach((spot, i) => {
+      expect(Math.abs(spot.x - before[i].x)).toBeLessThan(1);
+      expect(Math.abs(spot.y - before[i].y)).toBeLessThan(1);
+    });
+    await retry.click();
+    expect(await pill.calls('retry_transcription')).toHaveLength(1);
+  });
+}
+
+test('tells each step as the backend reports it, and lists them all on request', async ({ page, session }) => {
   const pill = await openPill(page, session);
-  await pill.send({ state: 'error', message: LONG });
-  const box = await settle(pill);
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.y).toBeGreaterThanOrEqual(0);
-  const words = page.locator('.word.scroll.more');
-  await expect(words).toHaveCount(1);
-  await words.evaluate(node => { node.scrollTop = node.scrollHeight; });
-  await expect(words).toHaveCount(0);
-  await page.getByRole('button', { name: 'Retry' }).click();
-  expect(await pill.calls('retry_transcription')).toHaveLength(1);
+  const step = (id, kind, service, state, took, reason = null) => ({ id, kind, service, local: false, state, reason, age: 900, took });
+  await pill.send({ state: 'processing', stage: 'transcribing', steps: [
+    step(1, 'record', null, 'done', 3400), step(2, 'transcribe', 'Groq', 'failed', 300, 'provider_unavailable'),
+    step(3, 'transcribe', 'Gemini', 'running', null),
+  ] });
+  await expect(pill.stage).toHaveAttribute('data-state', 'transcribing');
+  await page.evaluate(() => window.native.emit('pill-hover', true));
+  const row = text => page.locator('.row', { hasText: text });
+  await expect(row('Sent to Gemini instead')).toHaveCSS('opacity', '1');
+  await expect(row('Groq is having problems')).toHaveCSS('opacity', '1');
+  await settle(pill);
+  await page.getByRole('button', { name: 'Show every step' }).click();
+  await expect(row('Recorded')).toHaveCSS('opacity', '1');
+  await expect(row('Sent to Gemini instead')).toHaveCSS('opacity', '1');
+  await page.evaluate(() => window.native.emit('pill-hover', false));
+  await expect.poll(async () => (await pill.box()).height).toBeLessThan(40);
+});
+
+test('shows a muted microphone in place of the check, which still finishes', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  await pill.send({ state: 'handsfree' });
+  await settle(pill);
+  const mute = () => page.evaluate(() => window.native.emit('audio-envelope', { levels: [0, 0, 0], voice: false, raw: 0 }));
+  await expect.poll(async () => { await mute(); return pill.stage.getAttribute('data-sign'); }).toBe('micoff');
+  await expect(page.locator('.confirm .micoff')).toBeVisible();
+  await expect(page.locator('.word', { hasText: 'No mic input' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  expect(await pill.calls('stop_handless_mode')).toHaveLength(1);
+});
+
+test('rotates as one object to another edge, also when it is sent back halfway', async ({ page, session }) => {
+  const pill = await openPill(page, session);
+  await pill.send({ state: 'handsfree' });
+  await settle(pill);
+  const seen = await page.evaluate(async () => {
+    const capsule = document.querySelector('.pill');
+    const frames = [];
+    const watch = async (count) => {
+      for (let i = 0; i < count; i++) {
+        await new Promise(done => requestAnimationFrame(done));
+        const matrix = new DOMMatrix(getComputedStyle(capsule).transform);
+        const local = [...document.querySelectorAll('.control:enabled')].map(button => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          return new DOMPoint(x + width / 2, y + height / 2).matrixTransform(matrix.inverse());
+        });
+        const { x, y, width, height } = capsule.getBoundingClientRect();
+        frames.push({
+          angle: Math.atan2(matrix.b, matrix.a), middle: [x + width / 2, y + height / 2], bounds: [x, y, x + width, y + height],
+          room: Math.min(...local.flatMap(at => [at.x, at.y, capsule.offsetWidth - at.x, capsule.offsetHeight - at.y])),
+          level: Math.max(...[...document.querySelectorAll('.control:enabled .face')].map(face => face.getBoundingClientRect().width)),
+        });
+      }
+    };
+    window.native.send({ edge: 'left' });
+    await watch(7);
+    window.native.send({ edge: 'top' });
+    await watch(7);
+    window.native.send({ edge: 'right' });
+    await watch(120);
+    return frames;
+  });
+  expect(Math.max(...seen.map(frame => Math.abs(frame.angle)))).toBeGreaterThan(0.6);
+  expect(Math.abs(seen.at(-1).angle)).toBeLessThan(0.001);
+  for (const [i, frame] of seen.entries()) {
+    // The buttons keep their place in the capsule, and their icons stay upright.
+    expect(frame.room).toBeGreaterThan(14.5);
+    expect(frame.level).toBeLessThan(24.5);
+    expect(Math.min(...frame.bounds.slice(0, 2), 400 - frame.bounds[2], 200 - frame.bounds[3])).toBeGreaterThan(-0.5);
+    if (i) expect(Math.hypot(frame.middle[0] - seen[i - 1].middle[0], frame.middle[1] - seen[i - 1].middle[1])).toBeLessThan(45);
+  }
+  const box = await pill.box();
+  expect([box.width, box.height]).toEqual([32, 126]);
 });
 
 test('takes clicks only where the capsule rests, tied to the state on screen', async ({ page, session }) => {

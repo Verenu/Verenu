@@ -935,6 +935,7 @@ pub fn run() {
             commands::get_cancelled_capture,
             commands::copy_paste_failure_to_clipboard,
             commands::pill_placement_support,
+            commands::move_pill,
             commands::set_pill_hit_rect,
             commands::set_pill_interactive,
             #[cfg(all(feature = "native-testing", debug_assertions, desktop))]

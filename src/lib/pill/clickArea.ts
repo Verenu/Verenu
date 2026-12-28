@@ -3,7 +3,7 @@ import type { PillRest } from './engine';
 type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
 
 /**
- * Tells the native side where the pill takes clicks. Replies carry the state they
+ * Tells the native side where the capsule is and whether it takes clicks. Replies carry the state they
  * belong to, so a late one cannot open the next dictation's pill.
  */
 export function createClickAreaReporter(invoke: Invoke, currentState: () => string) {
@@ -19,7 +19,7 @@ export function createClickAreaReporter(invoke: Invoke, currentState: () => stri
     sent = key;
     const ticket = ++newest;
     queue = queue.then(async () => {
-      if (rest.interactive) await invoke('set_pill_hit_rect', rest.rect);
+      if (rest.rect.width) await invoke('set_pill_hit_rect', rest.rect);
       if (ticket === newest) await invoke('set_pill_interactive', { interactive: rest.interactive, expectedState });
     }).catch(() => { sent = ''; });
   };

@@ -5,14 +5,16 @@
  */
 import { createPillVisualizer, type PillVisualizer } from '../pillVisualizer';
 import { pillBarHeight, pillBarSizing } from '../pillSizing';
+import { cardRows, MAX_ROWS, rowTime, troubleOf, troubleText, type Row } from './card';
 import { isListening, isWorking, type PillView } from './controller';
 import type { PillEdge } from './edge';
+import { noticeOf } from './notices';
 import { clockwise, createGlyphs, FIELDS, STROKES, type GlyphName } from './glyphs';
 import {
-  BUTTONS, CANVAS_H, CANVAS_W, EDGE_GAP, LINE, RADIUS, describe, originX, originY,
+  ANCHORS, BUTTONS, CANVAS_H, CANVAS_W, EDGE_GAP, LINE, RADIUS, ROW as ROW_H, TIME_W, describe, ellipsis, held, resized,
   type ButtonName, type Layout, type Tone,
 } from './layout';
-import { createSprings } from './springs';
+import { createSprings, FEELS } from './springs';
 
 export type PillElements = {
   stage: HTMLElement;
@@ -22,6 +24,8 @@ export type PillElements = {
   /** Holds words and buttons in window coordinates. */
   inner: HTMLElement;
   words: HTMLElement[];
+  /** The card's rows, each with its words and its time. */
+  rows: { row: HTMLElement; text: HTMLElement; time: HTMLElement }[];
   buttons: Record<ButtonName, HTMLButtonElement>;
   tones: Record<Tone | 'body' | 'line', HTMLElement>;
 };
@@ -39,19 +43,22 @@ const NOTE_MS = 1700;
 /** A load expected to be quick only gets words once it is not. */
 const QUICK_LOAD_MS = 1200;
 const LOAD_WORDS_MS = 400;
+/** The bars take on the voice color after this many updates in a row with a voice in them. */
+const VOICED_UPDATES = 2;
 
 // Indices into the spring field. Strokes sit around the glyph centre, CX and CY, and
 // VEIL fades them on their own.
 const X = 0, Y = STROKES, ANGLE = STROKES * 2, HALF = STROKES * 3, THICK = STROKES * 4, GLOW = STROKES * 5;
-const W = STROKES * 6, H = W + 1, SHIFT = W + 2, SHOWN = W + 3, INK = W + 4, RIM = W + 7;
-const WORDS = 4, WORD = W + 10, BUTTON = WORD + WORDS * 3, CX = BUTTON + BUTTONS.length * 3, CY = CX + 1, VEIL = CX + 2, COUNT = CX + 3;
-
-const FEELS = {
-  grow: [18.5, 0.82], shrink: [23, 0.9], fold: [33, 0.92], open: [15.5, 0.84],
-  ink0: [28, 0.84], ink1: [26, 0.84], ink2: [24, 0.84], ink3: [22, 0.84],
-  voice: [85, 1], glow: [30, 1], enter: [40, 1], leave: [46, 1],
-  fadeIn: [28, 1], fadeOut: [70, 1], move: [26, 0.9], tint: [26, 1],
-} as const;
+const W = STROKES * 6, H = W + 1, SHIFT = W + 2, SHOWN = W + 3, INK = W + 4;
+const WORDS = 4, WORD = W + 7, BUTTON = WORD + WORDS * 3, CX = BUTTON + BUTTONS.length * 3, CY = CX + 1, VEIL = CX + 2;
+/**
+ * AX and AY hold the pill to its edge. FACE swaps the check for a sign, FLIP turns
+ * the arrow. TURN is the angle of the whole pill: 0 lying down, a quarter turn standing up.
+ */
+const AX = CX + 3, AY = CX + 4, FACE = CX + 5, FLIP = CX + 6, TURN = CX + 7;
+/** Each row: strength, x, y, and the strength of its words alone. */
+export const ROWS = MAX_ROWS + 3;
+const ROW = CX + 8, PER_ROW = 4, COUNT = ROW + ROWS * PER_ROW;
 
 type Rgb = [number, number, number];
 
@@ -72,8 +79,10 @@ function madeUpVoice(s: number) {
 
 export function createPillEngine(
   el: PillElements,
-  { onRest, onHidden, explain, visualizer = createPillVisualizer() }: {
+  { onRest, onEdge, onHidden, explain, visualizer = createPillVisualizer() }: {
     onRest: (rest: PillRest) => void;
+    /** The pill has turned to its new edge, so its window has to follow. */
+    onEdge?: (animate: boolean) => void;
     onHidden?: () => void;
     /** Whether to spell out the working states from the start. */
     explain: () => boolean;
@@ -83,13 +92,17 @@ export function createPillEngine(
   const paint = el.ink.getContext('2d')!;
   const ruler = document.createElement('canvas').getContext('2d')!;
   const springs = createSprings(COUNT, FEELS);
-  const { position: p, target: t, near, ambient, aim, snap } = springs;
+  const { position: p, velocity: v, target: t, near, ambient, aim, snap } = springs;
   near.fill(0.012, ANGLE, HALF);
   near.fill(0.01, GLOW, W);
   near[SHOWN] = near[VEIL] = 0.006;
   near.fill(0.5, INK, WORD);
   for (let i = 0; i < WORDS; i++) near[WORD + i * 3] = 0.006;
   for (let i = 0; i < BUTTONS.length; i++) near[BUTTON + i * 3] = 0.006;
+  near[AX] = near[AY] = 0.0004;
+  near[FACE] = near[FLIP] = 0.006;
+  near[TURN] = 0.002;
+  for (let i = 0; i < ROWS; i++) near[ROW + i * PER_ROW] = near[ROW + i * PER_ROW + 3] = 0.006;
 
   let view: Readonly<PillView>;
   let state: PillView['state'] = 'idle';
@@ -99,14 +112,11 @@ export function createPillEngine(
   let reduced = false;
   /** Reduced motion and edge changes swap what they must while it is not visible. */
   let swapping = 0;
-  let pointed = false;
-  let details = false;
   let slow = false;
   let noteFor: string | null = null;
   let knownContext = '';
   let slowTimer: ReturnType<typeof setTimeout> | undefined;
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
-  let detailsTimer: ReturnType<typeof setTimeout> | undefined;
 
   let ratio = 1;
   let scale = 1;
@@ -118,26 +128,23 @@ export function createPillEngine(
 
   /* ---------- text, measured without touching layout ---------- */
   const measured = new Map<string, number>();
-  function measure(text: string, weight = 500) {
-    const key = weight + text;
-    let width = measured.get(key);
+  function measure(text: string) {
+    let width = measured.get(text);
     if (width === undefined) {
-      ruler.font = `${weight} ${size}px ${family}`;
+      ruler.font = `500 ${size}px ${family}`;
       width = Math.ceil(ruler.measureText(text).width) + 2;
       if (measured.size > 400) measured.clear();
-      measured.set(key, width);
+      measured.set(text, width);
     }
     return width;
   }
-  const buttonWidth = (name: ButtonName) => measure(el.buttons[name].textContent?.trim() ?? '', 600) + 18;
-  const metrics = { text: (text: string) => measure(text), button: buttonWidth };
+  const metrics = { text: measure };
 
   /* ---------- colour ---------- */
   const tones = {} as Record<Tone, Rgb>;
   let body: Rgb = [255, 255, 255];
   let bodyFill = '#fff';
   let line: Rgb = [0, 0, 0];
-  let shade = 0.05;
 
   function readTheme() {
     const color = (name: keyof PillElements['tones']) => parseColor(getComputedStyle(el.tones[name]).color);
@@ -148,15 +155,11 @@ export function createPillEngine(
     // The hairline is painted opaque so it reads the same over any window.
     line = body.map((c, i) => c + (edgeColor[i] - c) * strength) as Rgb;
     for (const tone of ['ink', 'voice', 'danger', 'warning'] as const) tones[tone] = color(tone);
-    shade = body[0] + body[1] + body[2] > 382 ? 0.05 : 0.12;
     const font = getComputedStyle(el.inner);
     if (font.fontFamily !== family || parseFloat(font.fontSize) !== size) {
       family = font.fontFamily;
       size = parseFloat(font.fontSize) || 12;
       measured.clear();
-    }
-    for (const name of BUTTONS) {
-      if (el.buttons[name].textContent?.trim()) el.buttons[name].style.width = `${buttonWidth(name)}px`;
     }
     if (state === 'idle') return draw();
     layout = null;
@@ -165,9 +168,10 @@ export function createPillEngine(
   const css = (c: ArrayLike<number>) => `rgb(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])})`;
 
   /* ---------- pixel grid ---------- */
-  let nudgeX = 0;
-  let nudgeY = 0;
   let gap = EDGE_GAP;
+  let lead = 0;
+  /** Lands the first bar's side on a device pixel. The whole-pixel pitch does the rest. */
+  const onGrid = (center: number) => grid(center - lead) + lead;
   const grid = (at: number) => Math.round(at * scale) / scale;
   /** An even number of device pixels, so a centred edge lands on one. */
   const even = (size: number) => (Math.round((size * scale) / 2) * 2) / scale;
@@ -178,12 +182,8 @@ export function createPillEngine(
     bar = sizing.width;
     pitch = sizing.width + sizing.gap;
     glyphs = createGlyphs(bar, pitch);
-    // Lands the first bar's left side on a device pixel; whole-pixel pitch does the rest.
-    const lead = (STROKES - 1) / 2 * pitch + bar / 2;
-    const nudge = (center: number) => grid(center - lead) - (center - lead);
+    lead = (STROKES - 1) / 2 * pitch + bar / 2;
     gap = grid(EDGE_GAP);
-    nudgeX = nudge(CANVAS_W / 2);
-    nudgeY = nudge(CANVAS_H / 2);
     const width = Math.round(CANVAS_W * ratio);
     const height = Math.round(CANVAS_H * ratio);
     if (el.ink.width !== width || el.ink.height !== height) {
@@ -197,6 +197,7 @@ export function createPillEngine(
 
   /* ---------- aiming ---------- */
   let voicing = false;
+  let voiced = 0;
   let chasing = 0;
   /** A model is loading, for this many seconds, and how much of its finish is left to show. */
   let filling = false;
@@ -218,8 +219,8 @@ export function createPillEngine(
       turn = 1 / 3;
     }
     const row = l.glyph === 'row';
-    const dx = row ? CANVAS_W / 2 + nudgeX : bars ? grid(ox + l.gx) : ox + l.gx;
-    const dy = row ? grid(oy + l.gy) : bars ? CANVAS_H / 2 + nudgeY : oy + l.gy;
+    const dx = row ? onGrid(ox + l.gx) : bars ? grid(ox + l.gx) : ox + l.gx;
+    const dy = row ? grid(oy + l.gy) : bars ? onGrid(oy + l.gy) : oy + l.gy;
     aim(CX, dx, 'grow');
     aim(CY, dy, 'grow');
     if (jump) { snap(CX, dx); snap(CY, dy); }
@@ -268,9 +269,6 @@ export function createPillEngine(
           texts[word] = l.text;
           const node = el.words[word];
           node.textContent = l.text;
-          node.classList.toggle('scroll', l.scroll);
-          node.classList.toggle('more', l.scroll);
-          node.scrollTop = 0;
           wordWaits = true;
           snap(WORD + word * 3, 0);
           snap(WORD + word * 3 + 1, x + (roll || edge === 'top' || edge === 'bottom' ? 0 : edge === 'right' ? 5 : -5));
@@ -323,22 +321,116 @@ export function createPillEngine(
         aim(o, 0, 'fadeOut');
       }
       if (jump) snap(o, at ? 1 : 0);
-      enable(i, at ? 1 : 0);
+      enable(i, at && name !== 'sign' ? 1 : 0);
     });
+  }
+
+  /* ---------- the card's rows ---------- */
+  const slots = Array.from({ length: ROWS }, () => ({
+    key: '', row: null as Row | null, waits: false, text: '', next: '', time: '',
+  }));
+  const at = (slot: number) => ROW + slot * PER_ROW;
+
+  function setText(i: number, text: string) {
+    slots[i].text = slots[i].next = text;
+    el.rows[i].text.textContent = text;
+  }
+
+  function aimRows(rows: Row[], l: Layout, ox: number, oy: number, jump: boolean) {
+    const place = l.rows;
+    const shown = place ? rows : [];
+    // Older steps go up when a newer one arrives, whichever edge the pill is on.
+    slots.forEach((slot, i) => {
+      if (!slot.row || shown.some((row) => row.key === slot.key)) return;
+      slot.row = null;
+      slot.waits = false;
+      aim(at(i), 0, 'fadeOut');
+      if (place && !jump) aim(at(i) + 2, t[at(i) + 2] - 6, 'move');
+      if (jump) snap(at(i), 0);
+    });
+    if (!place) return;
+    const x = grid(ox + place.x);
+    shown.forEach((row, n) => {
+      const y = grid(oy + place.y + n * ROW_H);
+      const text = ellipsis(row.text, place.w - (row.took === undefined && row.since === undefined ? 0 : TIME_W), metrics.text);
+      let i = slots.findIndex((slot, k) => slot.key === row.key && (slot.row || p[at(k)] > HIDDEN));
+      if (i < 0) {
+        i = slots.reduce((best, slot, k) => (!slot.row && (best < 0 || p[at(k)] < p[at(best)]) ? k : best), -1);
+        if (i < 0) return;
+        slots[i].key = row.key;
+        slots[i].time = el.rows[i].time.textContent = '';
+        setText(i, text);
+        snap(at(i), 0);
+        snap(at(i) + 1, x);
+        snap(at(i) + 2, y + 6);
+        snap(at(i) + 3, 1);
+        slots[i].waits = true;
+      }
+      const slot = slots[i];
+      slot.row = row;
+      const node = el.rows[i].row;
+      node.style.width = `${place.w}px`;
+      node.dataset.tone = row.tone;
+      if (slot.next !== text) {
+        // The words change in place, so the row and its time never blink.
+        slot.next = text;
+        if (jump || slot.waits) setText(i, text);
+        else aim(at(i) + 3, 0, 'fadeOut');
+      }
+      if (!slot.waits) aim(at(i), 1, 'fadeIn');
+      aim(at(i) + 1, x, 'move');
+      aim(at(i) + 2, y, 'move');
+      if (jump) {
+        slot.waits = false;
+        snap(at(i), 1); snap(at(i) + 1, x); snap(at(i) + 2, y); snap(at(i) + 3, 1);
+      }
+    });
+  }
+
+  /** Times count on their own, without a new layout. Returns whether any is still counting. */
+  function tellTime(now: number) {
+    let counting = false;
+    slots.forEach((slot, i) => {
+      if (!slot.row) return;
+      counting ||= slot.row.since !== undefined;
+      // A time belongs to its words, so it waits while those are being swapped.
+      const time = slot.next === slot.text ? rowTime(slot.row, now) : slot.time;
+      if (time === slot.time) return;
+      slot.time = time;
+      el.rows[i].time.textContent = time;
+    });
+    return counting;
   }
 
   /**
    * Lets new words and buttons in once there is room. These are conditions on
    * the springs, not timers, so an interruption can never strand one.
    */
-  function openGates(): boolean {
+  function openGates(now: number): boolean {
     if (!layout) return false;
     let waiting = false;
     let leaving = false;
     for (let i = 0; i < WORDS; i++) if (i !== word && p[WORD + i * 3] > CLEAR) leaving = true;
-    for (let i = 0; i < BUTTONS.length; i++) if (!buttonOn[i] && p[BUTTON + i * 3] > CLEAR) leaving = true;
-    const left = originX(edge, p[W], gap);
-    const top = originY(edge, p[H], gap);
+    for (let i = 0; i < BUTTONS.length; i++) if (!layout.buttons[BUTTONS[i]] && p[BUTTON + i * 3] > CLEAR) leaving = true;
+    const [offX, offY] = offset();
+    const left = held(p[AX], CANVAS_W, p[W], gap) - offX;
+    const top = held(p[AY], CANVAS_H, p[H], gap) - offY;
+    const inside = (y: number, h: number) => y > top - 6 && y + h < top + p[H] + 6;
+    for (let i = 0; i < ROWS; i++) {
+      const slot = slots[i];
+      const o = at(i);
+      if (slot.next !== slot.text) {
+        waiting = true;
+        if (p[o + 3] < CLEAR) { setText(i, slot.next); aim(o + 3, 1, 'fadeIn'); }
+      }
+      if (!slot.waits) continue;
+      // Not over words that are still on their way out of the same place.
+      const taken = leaving || slots.some((other, k) => !other.row && p[at(k)] > CLEAR && Math.abs(p[at(k) + 2] - t[o + 2]) < ROW_H - 2);
+      if (now < (slot.row?.notBefore ?? 0) || taken || p[W] < layout.w - 40 || !inside(t[o + 2], ROW_H)) waiting = true;
+      else { slot.waits = false; aim(o, 1, 'fadeIn'); }
+    }
+    const rowsLeaving = !layout.rows && slots.some((_, i) => p[at(i)] > CLEAR);
+    leaving ||= rowsLeaving;
     if (wordWaits) {
       const at = t[WORD + word * 3 + 1];
       const fits = at > left - 20 && at + layout.tw < left + p[W] + 20 && p[H] > layout.h - 14;
@@ -349,8 +441,7 @@ export function createPillEngine(
     for (let i = 0; i < BUTTONS.length; i++) {
       if (!buttonWaits[i]) continue;
       const o = BUTTON + i * 3;
-      const width = el.buttons[BUTTONS[i]].textContent?.trim() ? buttonWidth(BUTTONS[i]) : 24;
-      const fits = p[o + 1] > left - 1 && p[o + 1] + width < left + p[W] + 1 &&
+      const fits = p[o + 1] > left - 1 && p[o + 1] + 24 < left + p[W] + 1 &&
         p[o + 2] > top - 1 && p[o + 2] + 24 < top + p[H] + 1;
       if (leaving || wordWaits || !fits) waiting = true;
       else { buttonWaits[i] = 0; aim(o, 1, 'fadeIn'); }
@@ -358,19 +449,10 @@ export function createPillEngine(
     return waiting;
   }
 
-  const TROUBLE = { muted: 'No mic input', unheard: 'Can’t hear you', weak: 'Too quiet' } as const;
-
   function note(): string {
-    if (!isListening(state)) return '';
-    if (view.demo) return '';
-    const trouble = view.audio === 'muted' || (view.trouble && (view.audio === 'unheard' || view.audio === 'weak'))
-      ? TROUBLE[view.audio] : '';
-    if (namesApp()) return [view.context, trouble].filter(Boolean).join('\n');
-    if (trouble) return trouble;
-    if (details && state === 'handsfree') {
-      const cleanup = cleanupLabel(view.cleanup);
-      return [view.context, cleanup].filter(Boolean).join('\n');
-    }
+    if (!isListening(state) || view.demo) return '';
+    // The name of another app never gives way to the card, so trouble joins it.
+    if (namesApp()) return [view.context, view.open ? troubleText(troubleOf(view)) : ''].filter(Boolean).join('\n');
     return noteFor ?? '';
   }
 
@@ -379,13 +461,11 @@ export function createPillEngine(
 
   function tone(): Tone {
     if (isListening(state)) {
-      if (view.audio === 'muted') return 'danger';
-      if (view.trouble && view.audio !== 'healthy') return 'warning';
-      return view.audio === 'healthy' ? 'voice' : 'ink';
+      // The sign has the color of the trouble. The voice stays plain.
+      if (view.audio === 'muted') return state === 'handsfree' ? 'ink' : 'danger';
+      return view.audio === 'healthy' || voiced >= VOICED_UPDATES ? 'voice' : 'ink';
     }
-    if (state === 'error') return 'danger';
-    if ((state === 'paste_failed' && !view.copied) || state === 'clipboard_warning') return 'warning';
-    return 'ink';
+    return noticeOf(view)?.tone ?? 'ink';
   }
 
   const LOADING = { speech: 'Loading speech model', cleanup: 'Loading cleanup model' } as const;
@@ -394,44 +474,56 @@ export function createPillEngine(
   let wasWorking = false;
   let interactive = false;
 
-  /** `swapped` means the old mark has just faded out inside a capsule that stays. */
-  function update(swapped = false) {
+  /** `markFaded` means the old mark has just faded out inside a capsule that stays. */
+  function update(markFaded = false) {
     if (!view) return;
     if (state === 'idle') return leave();
     if (swapping) return wake();
+    let from: Layout | null = null;
+    const leaves = edge;
     if (nextEdge !== edge) {
-      if (p[SHOWN] > HIDDEN) {
+      const visible = p[SHOWN] > HIDDEN;
+      if (visible && reduced) {
         swapping = SHOWN;
         aim(SHOWN, 0, 'leave');
         return wake();
       }
-      edge = nextEdge;
-      layout = null;
+      if (visible) from = layout;
+      turnTo(nextEdge, visible);
     }
+    const card: ReturnType<typeof cardRows> = namesApp() ? { rows: [], more: false } : view.open ? cardRows(view, view.all) : { rows: [], more: false };
+    const trouble = troubleOf(view);
+    const notice = noticeOf(view);
 
     const label = state === 'loading_model' ? (slow ? LOADING[view.loading] : '')
       : isWorking(state) && (slow || explain()) ? LABELS[state as keyof typeof LABELS] : '';
-    const next = describe({
-      edge, state, note: note(), app: namesApp(), label, message: view.message, muted: isListening(state) && view.audio === 'muted',
-      copied: view.copied, tone: tone(),
+    const wanted = describe({
+      edge, state, note: note(), app: namesApp(), label, trouble,
+      notice: notice && { ...notice, detail: view.open ? notice.detail : '' },
+      rows: card.rows.length, more: card.more, tone: tone(),
     }, metrics);
-    next.w = even(next.w);
-    next.h = even(next.h);
+    const next = resized(wanted, edge, even(wanted.w), even(wanted.h));
+    if (next.detail.length) card.rows = next.detail.map((text, i) => ({ key: `detail${i}`, text, tone: 'muted' }));
     const entering = p[SHOWN] < HIDDEN;
-    const live = Object.keys(next.buttons).length > 0;
+    const live = Object.keys(next.buttons).some((name) => name !== 'sign');
     const same = layout && live === interactive && JSON.stringify(layout) === JSON.stringify(next);
-    if (same && t[SHOWN] === 1) return wake();
-    const moved = !layout || layout.w !== next.w || layout.h !== next.h || layout.glyph !== next.glyph || layout.text !== next.text;
+    if (same && t[SHOWN] === 1) {
+      if (next.rows) aimRows(card.rows, next, home(0), home(1), false);
+      return wake();
+    }
+    const moved = !layout || layout.w !== next.w || layout.h !== next.h || layout.glyph !== next.glyph || layout.text !== next.text || layout.rows?.n !== next.rows?.n;
     // The capsule stays if only the mark inside it changes.
-    const markOnly = layout && layout.w === next.w && layout.h === next.h && !layout.text && !next.text;
-    if (reduced && !entering && moved && !(swapped && markOnly)) {
+    const markOnly = layout && layout.w === next.w && layout.h === next.h && !layout.text && !next.text && !layout.rows && !next.rows;
+    if (reduced && !entering && moved && !(markFaded && markOnly)) {
       swapping = markOnly ? VEIL : SHOWN;
       aim(swapping, 0, 'fadeOut');
       return wake();
     }
     layout = next;
-    const ox = originX(edge, next.w, gap);
-    const oy = originY(edge, next.h, gap);
+    if (from && isUpright(leaves) !== isUpright(edge)) rotate(from, next);
+    recount(() => { frame.w = next.w; frame.h = next.h; });
+    const ox = home(0);
+    const oy = home(1);
     const jump = entering || reduced;
     if (entering) snap(VEIL, 1);
     else aim(VEIL, 1, 'enter');
@@ -440,10 +532,15 @@ export function createPillEngine(
     aimInk(next, ox, oy, jump);
     aimWords(next, ox, oy, jump, roll);
     aimButtons(next, ox, oy, jump);
+    aimRows(card.rows, next, ox, oy, jump);
+    if (next.face !== 'check') el.stage.dataset.sign = next.face;
+    aim(FACE, next.face === 'check' ? 0 : 1, next.face === 'check' ? 'fadeIn' : 'flip');
+    // The arrow points the way the card would grow, or back.
+    aim(FLIP, view.all === (edge === 'bottom') ? 1 : 0, 'flip');
+    if (jump) { snap(FACE, t[FACE]); snap(FLIP, t[FLIP]); }
     for (let i = 0; i < 3; i++) {
       aim(INK + i, tones[next.tone][i], 'tint');
-      aim(RIM + i, next.rim === 'ink' ? line[i] : body[i] + (tones[next.rim][i] - body[i]) * 0.55, 'tint');
-      if (jump) { snap(INK + i, t[INK + i]); snap(RIM + i, t[RIM + i]); }
+      if (jump) snap(INK + i, t[INK + i]);
     }
     if (reduced) {
       snap(W, next.w);
@@ -463,9 +560,99 @@ export function createPillEngine(
     interactive = live;
     el.pill.classList.toggle('live', interactive);
     el.stage.dataset.state = state;
-    onRest({ rect: { x: ox, y: oy, width: next.w, height: next.h }, interactive, text: next.text.replace(/\n/g, ' ') });
+    onRest({ rect: { x: ox, y: oy, width: next.w, height: next.h }, interactive, text: notice ? [notice.text, notice.detail].filter(Boolean).join('. ') : troubleText(trouble) || next.text.replace(/\n/g, ' ') });
     wake();
   }
+
+  /** The middle of a box of this size, held where the pill is between the edges. */
+  const middle = (axis: number, room: number, size: number) => held(p[axis], room, size, gap) + size / 2;
+
+  /** Where the capsule's top left corner belongs. */
+  const home = (axis: 0 | 1) => axis ? held(ANCHORS[edge][1], CANVAS_H, layout!.h, gap) : held(ANCHORS[edge][0], CANVAS_W, layout!.w, gap);
+
+  /** The size the capsule is heading for, which its contents are laid out in. */
+  const frame = { w: 48, h: 16 };
+  /** How far that frame still is from its edge. Everything in it travels along. */
+  const offsetOut: [number, number] = [0, 0];
+  function offset() {
+    offsetOut[0] = (p[AX] - ANCHORS[edge][0]) * (CANVAS_W - gap * 2 - frame.w);
+    offsetOut[1] = (p[AY] - ANCHORS[edge][1]) * (CANVAS_H - gap * 2 - frame.h);
+    return offsetOut;
+  }
+  /** Changes what positions are counted from, without moving anything on screen. */
+  function recount(change: () => void) {
+    const [fromX, fromY] = offset();
+    change();
+    const [toX, toY] = offset();
+    const dx = fromX - toX;
+    const dy = fromY - toY;
+    if (!dx && !dy) return;
+    p[CX] += dx;
+    p[CY] += dy;
+    for (let o = WORD; o < CX; o += 3) { p[o + 1] += dx; p[o + 2] += dy; }
+    for (let i = 0; i < ROWS; i++) { p[at(i) + 1] += dx; p[at(i) + 2] += dy; }
+  }
+
+  const isUpright = (at: PillEdge) => at === 'left' || at === 'right';
+  /** How far the pill still has to rotate until it lies the way its layout is written. */
+  const tilt = () => p[TURN] - t[TURN];
+  /** What a tilted capsule takes up along each axis. */
+  const span = (w: number, h: number, share: number) => Math.min(w, h) + Math.abs(share) * (w - Math.min(w, h));
+
+  /**
+   * Between a lying and a standing edge, the whole pill rotates like one object.
+   * The new layout is the old one a quarter turn on, so everything is counted from
+   * the turned axes, at the same place on screen, and TURN takes it from there.
+   * Words stay level, so a pill with words changes its shape instead.
+   */
+  function rotate(from: Layout, to: Layout) {
+    if (from.w !== to.h || from.h !== to.w || from.text || to.text || from.rows || to.rows) return;
+    const way = isUpright(edge) ? 1 : -1;
+    const [offX, offY] = offset();
+    const x0 = middle(AX, CANVAS_W, frame.w) - offX;
+    const y0 = middle(AY, CANVAS_H, frame.h) - offY;
+    frame.w = to.w;
+    frame.h = to.h;
+    const [toX, toY] = offset();
+    const x1 = middle(AX, CANVAS_W, frame.w) - toX;
+    const y1 = middle(AY, CANVAS_H, frame.h) - toY;
+    const quarter = (x: number, y: number, half = 0, fromX = x0, fromY = y0, atX = x1, atY = y1) => {
+      const dx = p[x] + half - fromX;
+      const dy = p[y] + half - fromY;
+      p[x] = atX - way * dy - half;
+      p[y] = atY + way * dx - half;
+      const speed = v[x];
+      v[x] = -way * v[y];
+      v[y] = way * speed;
+    };
+    quarter(CX, CY);
+    for (let i = 0; i < BUTTONS.length; i++) quarter(BUTTON + i * 3 + 1, BUTTON + i * 3 + 2, 12);
+    for (let i = 0; i < STROKES; i++) {
+      quarter(X + i, Y + i, 0, 0, 0, 0, 0);
+      p[ANGLE + i] += way * Math.PI / 2;
+    }
+    for (const field of [p, v]) [field[W], field[H]] = [field[H], field[W]];
+    p[TURN] -= way * Math.PI / 2;
+  }
+
+  function turnTo(next: PillEdge, visible: boolean) {
+    recount(() => { edge = next; });
+    aim(AX, ANCHORS[edge][0], 'fly');
+    aim(AY, ANCHORS[edge][1], 'fly');
+    if (!visible) {
+      snap(AX, t[AX]);
+      snap(AY, t[AY]);
+    }
+    const left = tilt();
+    aim(TURN, isUpright(edge) ? Math.PI / 2 : 0, 'fly');
+    p[TURN] = visible ? t[TURN] + left : t[TURN];
+    if (!visible) v[TURN] = 0;
+    if (visible || swapped) onEdge?.(visible);
+    swapped = false;
+    layout = null;
+  }
+  /** The pill faded out only to come back on another edge. */
+  let swapped = false;
 
   /** Starts as a small drop on the edge side that opens inward. */
   function seed(l: Layout) {
@@ -489,7 +676,7 @@ export function createPillEngine(
   function leave() {
     swapping = 0;
     if (interactive || t[SHOWN] !== 0 || layout) {
-      const rect = { x: originX(edge, 0, gap), y: originY(edge, 0, gap), width: 0, height: 0 };
+      const rect = { x: held(ANCHORS[edge][0], CANVAS_W, 0, gap), y: held(ANCHORS[edge][1], CANVAS_H, 0, gap), width: 0, height: 0 };
       layout = null;
       interactive = false;
       aim(SHOWN, 0, 'leave');
@@ -504,6 +691,7 @@ export function createPillEngine(
       if (word >= 0) aim(WORD + word * 3, 0, 'fadeOut');
       word = -1;
       BUTTONS.forEach((_, i) => { aim(BUTTON + i * 3, 0, 'fadeOut'); enable(i, 0); });
+      slots.forEach((slot, i) => { slot.row = null; slot.waits = false; aim(at(i), 0, 'fadeOut'); });
       el.pill.classList.remove('live');
       el.stage.dataset.state = 'idle';
       wasWorking = false;
@@ -518,7 +706,7 @@ export function createPillEngine(
   function sampleVoice(now: number, dt: number) {
     spoken += dt;
     const heights = view.demo ? null : visualizer.step(now);
-    const dim = view.audio === 'starting' || (view.audio === 'unheard' && !view.trouble) ? 0.5 : 1;
+    const dim = (view.audio === 'starting' && voiced < VOICED_UPDATES) || (view.audio === 'unheard' && !view.trouble) ? 0.5 : 1;
     for (let i = 0; i < STROKES; i++) {
       const height = heights ? heights[i]
         : 3 + 13 * Math.max(0, madeUpVoice(spoken - Math.abs(i - 5.5) * 0.045)) * (1 - Math.abs(i - 5.5) * 0.05);
@@ -553,6 +741,23 @@ export function createPillEngine(
   }
 
   /* ---------- painting ---------- */
+  /** The capsule on the canvas. `x` and `y` are its corner before it is tilted by `angle`. */
+  const pose = { x: 0, y: 0, w: 4, h: 4, sx: 0, sy: 0, angle: 0, cos: 1, sin: 0, px: 0, py: 0, dx: 0, dy: 0 };
+  function settle() {
+    pose.w = Math.max(4, p[W]);
+    pose.h = Math.max(4, p[H]);
+    [pose.sx, pose.sy] = shift();
+    pose.x = held(p[AX], CANVAS_W, pose.w, gap) + pose.sx;
+    pose.y = held(p[AY], CANVAS_H, pose.h, gap) + pose.sy;
+    pose.angle = tilt();
+    pose.cos = Math.cos(pose.angle);
+    pose.sin = Math.sin(pose.angle);
+    // It rotates around its middle, and stays inside the edges while it does.
+    pose.px = middle(AX, CANVAS_W, frame.w) + pose.sx;
+    pose.py = middle(AY, CANVAS_H, frame.h) + pose.sy;
+    pose.dx = middle(AX, CANVAS_W, span(frame.w, frame.h, pose.cos)) + pose.sx;
+    pose.dy = middle(AY, CANVAS_H, span(frame.h, frame.w, pose.cos)) + pose.sy;
+  }
   function capsule(x: number, y: number, w: number, h: number, r: number) {
     paint.beginPath();
     paint.roundRect(x, y, w, h, Math.max(0, r));
@@ -563,29 +768,23 @@ export function createPillEngine(
     paint.setTransform(ratio, 0, 0, ratio, 0, 0);
     paint.clearRect(0, 0, CANVAS_W, CANVAS_H);
     if (shown <= 0) return;
-    const w = Math.max(4, p[W]);
-    const h = Math.max(4, p[H]);
-    const [sx, sy] = shift();
-    const x = originX(edge, w, gap) + sx;
-    const y = originY(edge, h, gap) + sy;
-    const r = Math.min(RADIUS, w / 2, h / 2);
-    paint.lineWidth = 1.5;
-    paint.strokeStyle = '#000';
-    for (let i = 0; i < 3; i++) {
-      const o = 0.5 + i;
-      paint.globalAlpha = shade * (1 - i * 0.3);
-      capsule(x - o, y - o + 1, w + o * 2, h + o * 2, r + o);
-      paint.stroke();
+    settle();
+    const { x, y, w, h, sx, sy, angle } = pose;
+    const [offX, offY] = offset();
+    if (angle) {
+      paint.translate(pose.dx, pose.dy);
+      paint.rotate(angle);
+      paint.translate(-pose.px, -pose.py);
     }
-    paint.globalAlpha = 1;
+    const r = Math.min(RADIUS, w / 2, h / 2);
     paint.fillStyle = bodyFill;
     capsule(x, y, w, h, r);
     paint.fill();
     paint.save();
     paint.clip();
     paint.lineCap = 'round';
-    const cx = within(p[CX], x - sx, w) + sx;
-    const cy = within(p[CY], y - sy, h) + sy;
+    const cx = within(p[CX] + offX, x - sx, w) + sx;
+    const cy = within(p[CY] + offY, y - sy, h) + sy;
     for (let i = 0; i < STROKES; i++) {
       const glow = Math.max(0, Math.min(1, p[GLOW + i])) * p[VEIL];
       if (glow < 0.02) continue;
@@ -602,7 +801,7 @@ export function createPillEngine(
     }
     paint.restore();
     const hair = Math.max(1, Math.round(scale)) / scale;
-    paint.strokeStyle = `rgb(${Math.round(p[RIM])},${Math.round(p[RIM + 1])},${Math.round(p[RIM + 2])})`;
+    paint.strokeStyle = css(line);
     paint.lineWidth = hair;
     capsule(x + hair / 2, y + hair / 2, w - hair, h - hair, r - hair / 2);
     paint.stroke();
@@ -616,31 +815,37 @@ export function createPillEngine(
 
   const shiftOut: [number, number] = [0, 0];
   function shift() {
-    const s = p[SHIFT];
-    shiftOut[0] = edge === 'left' ? -s : edge === 'right' ? s : 0;
-    shiftOut[1] = edge === 'top' ? -s : edge === 'bottom' ? s : 0;
+    shiftOut[0] = (p[AX] * 2 - 1) * p[SHIFT];
+    shiftOut[1] = (p[AY] * 2 - 1) * p[SHIFT];
     return shiftOut;
   }
 
   const last = new Float64Array(COUNT).fill(NaN);
   let lastBox = '';
+  let lastInner = '';
   function place() {
-    const w = Math.max(4, p[W]);
-    const h = Math.max(4, p[H]);
-    const [sx, sy] = shift();
-    const x = originX(edge, w, gap) + sx;
-    const y = originY(edge, h, gap) + sy;
-    const box = `translate(${x.toFixed(2)}px,${y.toFixed(2)}px)`;
-    if (box !== lastBox) {
-      lastBox = box;
-      el.pill.style.transform = box;
-      el.inner.style.transform = `translate(${(sx - x).toFixed(2)}px,${(sy - y).toFixed(2)}px)`;
-    }
+    settle();
+    const { x, y, w, h, sx, sy, angle, cos, sin, px, py, dx, dy } = pose;
+    const [offX, offY] = offset();
+    const box = angle
+      ? `translate(${(dx + cos * (x - px) - sin * (y - py)).toFixed(2)}px,${(dy + sin * (x - px) + cos * (y - py)).toFixed(2)}px) rotate(${angle.toFixed(4)}rad)`
+      : `translate(${x.toFixed(2)}px,${y.toFixed(2)}px)`;
+    const inner = `translate(${(sx + offX - x).toFixed(2)}px,${(sy + offY - y).toFixed(2)}px)`;
+    if (box !== lastBox) { lastBox = box; el.pill.style.transform = box; }
+    if (inner !== lastInner) { lastInner = inner; el.inner.style.transform = inner; }
     if (last[W] !== w) { last[W] = w; el.pill.style.width = `${w.toFixed(2)}px`; }
     if (last[H] !== h) { last[H] = h; el.pill.style.height = `${h.toFixed(2)}px`; }
     if (last[SHOWN] !== p[SHOWN]) { last[SHOWN] = p[SHOWN]; el.stage.style.opacity = p[SHOWN].toFixed(3); }
     for (let i = 0; i < WORDS; i++) placeLayer(WORD + i * 3, el.words[i], 0);
     for (let i = 0; i < BUTTONS.length; i++) placeLayer(BUTTON + i * 3, el.buttons[BUTTONS[i]], reduced ? 0 : 0.12);
+    for (let i = 0; i < ROWS; i++) {
+      placeLayer(at(i), el.rows[i].row, 0);
+      const o = at(i) + 3;
+      if (last[o] !== p[o]) { last[o] = p[o]; el.rows[i].text.style.opacity = p[o].toFixed(3); }
+    }
+    if (last[TURN] !== angle) { last[TURN] = angle; el.stage.style.setProperty('--level', `${(-angle).toFixed(4)}rad`); }
+    if (last[FACE] !== p[FACE]) { last[FACE] = p[FACE]; el.stage.style.setProperty('--face', p[FACE].toFixed(3)); }
+    if (last[FLIP] !== p[FLIP]) { last[FLIP] = p[FLIP]; el.stage.style.setProperty('--flip', p[FLIP].toFixed(3)); }
     draw();
   }
   function placeLayer(o: number, node: HTMLElement, shrink: number) {
@@ -655,13 +860,15 @@ export function createPillEngine(
   }
 
   /* ---------- the loop ---------- */
-  let frame = 0;
+  let raf = 0;
+  let countTimer: ReturnType<typeof setTimeout> | undefined;
   let before = -1;
   const stats = { frames: 0, longest: 0, late: 0 };
   function wake() {
-    if (frame) return;
+    if (raf) return;
+    clearTimeout(countTimer);
     before = -1;
-    frame = requestAnimationFrame(tick);
+    raf = requestAnimationFrame(tick);
   }
   function tick(now: number) {
     const passed = before < 0 ? 0 : now - before;
@@ -673,20 +880,23 @@ export function createPillEngine(
     }
     const dt = passed ? Math.min(passed, 50) / 1000 : 0.008;
     if (voicing) sampleVoice(now, dt);
-    else if (filling) sampleLoad(dt);
+    // The ring follows the clock, also when a busy computer drops frames.
+    else if (filling) sampleLoad(passed / 1000);
     else if (chasing) sampleWork(dt);
-    const waiting = state !== 'idle' && !swapping && openGates();
+    const waiting = state !== 'idle' && !swapping && openGates(now);
     const still = springs.advance(dt);
+    const counting = tellTime(now);
     if (swapping && p[swapping] < HIDDEN) {
       const markFaded = swapping === VEIL;
       snap(swapping, 0);
       swapping = 0;
       if (!markFaded) layout = null;
+      swapped = !markFaded && nextEdge !== edge;
       update(markFaded);
     }
     place();
     if (still && !waiting && state === 'idle' && !swapping) {
-      frame = 0;
+      raf = 0;
       voicing = false;
       filling = false;
       chasing = 0;
@@ -694,7 +904,9 @@ export function createPillEngine(
       return;
     }
     const alive = !still || waiting || swapping || voicing || filling || chasing > 0;
-    frame = alive ? requestAnimationFrame(tick) : 0;
+    raf = alive ? requestAnimationFrame(tick) : 0;
+    // Nothing moves, so the time alone needs only as many frames as it has digits.
+    if (!alive && counting) countTimer = setTimeout(wake, 100);
   }
 
   function stopTimers() {
@@ -721,12 +933,14 @@ export function createPillEngine(
   snap(W, 48);
   snap(H, SHORT_START);
   snap(SHIFT, SLIDE);
+  snap(AX, ANCHORS[edge][0]);
+  snap(AY, ANCHORS[edge][1]);
   BUTTONS.forEach((_, i) => enable(i, 0));
   onMotion();
 
   return {
     stats,
-    get resting() { return frame === 0; },
+    get resting() { return raf === 0; },
     /** Applies the newest view. Call it as often as it changes. */
     show(next: Readonly<PillView>) {
       const from = state;
@@ -742,10 +956,6 @@ export function createPillEngine(
         // Once there are words they stay, so the capsule does not shrink between steps.
         slow = slow && isWorking(state);
         if (!isListening(state)) noteFor = null;
-        if (isListening(state) && !isListening(from)) {
-          visualizer.reset();
-          details = false;
-        }
         if (isWorking(state) && !slow) {
           const wait = state !== 'loading_model' ? SLOW_MS : view.loadMs < QUICK_LOAD_MS ? QUICK_LOAD_MS : LOAD_WORDS_MS;
           slowTimer = setTimeout(() => { slow = true; update(); }, wait);
@@ -762,36 +972,27 @@ export function createPillEngine(
       }
       update();
     },
-    envelope: (samples: ArrayLike<number>) => visualizer.pushEnvelope(samples),
-    point(on: boolean) {
-      if (pointed === on) return;
-      pointed = on;
-      clearTimeout(detailsTimer);
-      detailsTimer = setTimeout(() => {
-        if (details === on) return;
-        details = on;
-        if (state === 'handsfree') update();
-      }, on ? 350 : 250);
-      if (!on) update();
+    /** A new dictation: forgets the last room and voice. The pill may not be visible yet. */
+    listen() {
+      visualizer.reset();
+      voiced = 0;
+    },
+    /** One loudness value per 10 ms, and whether the speech detector hears a voice. */
+    hear(levels: ArrayLike<number>, voice?: boolean) {
+      visualizer.pushEnvelope(levels, voice);
+      if (voiced >= VOICED_UPDATES) return;
+      voiced = voice ? voiced + 1 : 0;
+      if (voiced === VOICED_UPDATES && isListening(state)) update();
     },
     readTheme,
     remeasure() { measured.clear(); family = ''; readTheme(); },
     destroy() {
       stopTimers();
-      clearTimeout(detailsTimer);
-      cancelAnimationFrame(frame);
+      clearTimeout(countTimer);
+      cancelAnimationFrame(raf);
       motion.removeEventListener('change', onMotion);
       dprQuery?.removeEventListener('change', watchRatio);
     },
   };
 }
 const SHORT_START = 16;
-
-export function cleanupLabel(level: string | null) {
-  switch (level) {
-    case null: return '';
-    case 'none': return 'No cleanup';
-    case 'rules': return 'Basic cleanup';
-    default: return `${level[0].toUpperCase()}${level.slice(1)} cleanup`;
-  }
-}

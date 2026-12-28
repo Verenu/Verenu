@@ -560,7 +560,6 @@ pub fn start_recording_session_ex_with_context(
         Ok(mut session) => {
             session.nvidia_reuse = nvidia_reuse;
             session.realtime_reuse = realtime;
-            super::stages_style::announce_cleanup_in_background(app, target.clone(), recording_context.id);
             #[cfg(target_os = "linux")]
             if let Some(settings) = duck_settings {
                 if let Err(error) = session.start_output_duck(settings) {
@@ -679,6 +678,8 @@ pub fn start_recording_session_ex_with_context(
             }
             if options.show_recording_pill {
                 show_pill(app, pill_state);
+                // Afterwards, because a new recording clears what the last one said.
+                super::stages_style::announce_cleanup_in_background(app, target.clone(), recording_context.id);
             }
             spawn_capture_end_watcher(
                 app.clone(),
@@ -1106,6 +1107,23 @@ fn spawn_capture_end_watcher(
     });
 }
 
+/// What the pill hears about the microphone, in one message.
+#[derive(Clone, serde::Serialize)]
+struct VoiceUpdate<'a> {
+    /// One loudness value per `ENVELOPE_WINDOW_MS`.
+    levels: &'a [f32],
+    /// Whether the speech detector hears a voice, or null without one.
+    voice: Option<bool>,
+    /// The unprocessed microphone level, which tells a muted microphone from a quiet one.
+    raw: f32,
+}
+
+/// Short enough that the first word shows at once, and no faster than audio arrives.
+#[cfg(not(target_os = "android"))]
+const LEVEL_INTERVAL_MS: u64 = 33;
+#[cfg(target_os = "android")]
+const LEVEL_INTERVAL_MS: u64 = 50;
+
 pub fn spawn_level_emitter(
     app: AppHandle,
     level: Arc<std::sync::atomic::AtomicU32>,
@@ -1116,17 +1134,15 @@ pub fn spawn_level_emitter(
     emit_globally: bool,
 ) {
     tauri::async_runtime::spawn(async move {
+        #[cfg(target_os = "android")]
         tokio::time::sleep(std::time::Duration::from_millis(80)).await;
 
-        let emit_raw_level = |raw_level_val: f32| {
-            if emit_globally {
-                let _ = app.emit("audio-level-raw", raw_level_val);
-            } else if let Some(pill) = app.get_webview_window("pill") {
-                pill.emit("audio-level-raw", raw_level_val).ok();
+        let mut speech_emitted = false;
+        let mut emit_speech_detected = || {
+            if speech_emitted || !speech_detected.load(Ordering::Acquire) {
+                return;
             }
-        };
-
-        let emit_speech_detected = || {
+            speech_emitted = true;
             if emit_globally {
                 let _ = app.emit("pill-speech-detected", ());
             } else if let Some(pill) = app.get_webview_window("pill") {
@@ -1134,48 +1150,35 @@ pub fn spawn_level_emitter(
             }
         };
 
-        let mut speech_emitted = false;
-        let mut emit_level = |level_val: f32, raw_level_val: f32| {
-            if !speech_emitted && speech_detected.load(Ordering::Acquire) {
-                emit_speech_detected();
-                speech_emitted = true;
+        let emit_voice = |levels: &[f32], raw: f32| {
+            #[cfg(target_os = "android")]
+            if !levels.is_empty() {
+                crate::android::bridge::note_audio_envelope(levels);
             }
+            if let Some(pill) = app.get_webview_window("pill") {
+                pill.emit("audio-envelope", VoiceUpdate { levels, voice: envelope.voice(), raw }).ok();
+            }
+        };
+
+        let mut levels = Vec::with_capacity(8);
+        while active.load(Ordering::Relaxed) {
+            let level_val = f32::from_bits(level.load(Ordering::Relaxed));
+            crate::android::bridge::note_audio_level(level_val);
+            emit_speech_detected();
             if emit_globally {
                 let _ = app.emit("audio-level", level_val);
-            } else if let Some(pill) = app.get_webview_window("pill") {
-                pill.emit("audio-level", level_val).ok();
             }
-            emit_raw_level(raw_level_val);
-        };
-
-        let emit_envelope = |batch: &[f32]| {
-            if batch.is_empty() {
-                return;
-            }
-            #[cfg(target_os = "android")]
-            crate::android::bridge::note_audio_envelope(batch);
-            if let Some(pill) = app.get_webview_window("pill") {
-                pill.emit("audio-envelope", batch).ok();
-            }
-        };
-
-        let mut envelope_batch = Vec::with_capacity(8);
-        loop {
-            if !active.load(Ordering::Relaxed) {
-                break;
-            }
-            let level_val = f32::from_bits(level.load(Ordering::Relaxed));
-            let raw_level_val = f32::from_bits(raw_level.load(Ordering::Relaxed));
-            crate::android::bridge::note_audio_level(level_val);
-            emit_level(level_val, raw_level_val);
-            envelope.drain_into(&mut envelope_batch);
-            emit_envelope(&envelope_batch);
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            envelope.drain_into(&mut levels);
+            emit_voice(&levels, f32::from_bits(raw_level.load(Ordering::Relaxed)));
+            tokio::time::sleep(std::time::Duration::from_millis(LEVEL_INTERVAL_MS)).await;
         }
 
-        emit_envelope(&envelope.drain());
+        emit_voice(&envelope.drain(), 0.0);
         crate::android::bridge::note_audio_level(0.0);
-        emit_level(0.0, 0.0);
+        emit_speech_detected();
+        if emit_globally {
+            let _ = app.emit("audio-level", 0.0);
+        }
     });
 }
 pub(crate) fn start_stop_sounds_enabled(app: &AppHandle) -> bool {

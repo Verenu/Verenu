@@ -466,6 +466,13 @@ pub fn pill_placement_support() -> bool {
     }
 }
 
+/// The pill's page has seen its new edge and is on its way there.
+#[tauri::command]
+pub async fn move_pill(app: AppHandle, animate: bool) -> Result<(), String> {
+    crate::pipeline::move_pill(&app, animate);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_pill_hit_rect(
     app: AppHandle,

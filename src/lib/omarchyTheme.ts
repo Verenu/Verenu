@@ -146,7 +146,7 @@ export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | nul
     '--pill-fg': ink,
     '--pill-bar': ink,
     '--pill-muted-strong': alpha(85),
-    '--pill-line': alpha(10),
+    '--pill-line': alpha(24),
     '--pill-hover': alpha(14),
   };
   for (const property of OMARCHY_PROPERTIES) {
