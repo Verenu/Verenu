@@ -1,6 +1,7 @@
 import { appStore, type UpdateInfo } from './stores';
 import { invoke, listen } from './tauri';
 import { formatIpcError } from './errors';
+import { restartLabel, updateFlow } from './updateFlow.svelte';
 
 export interface UpdateProgress {
   phase: string;
@@ -15,13 +16,29 @@ export interface ReinstallState {
   message: string;
 }
 
+function followProgress(): Promise<() => void> {
+  updateFlow.progress = null;
+  return listen<UpdateProgress>('verenu:update-progress', ({ payload }) => {
+    updateFlow.progress = payload;
+    if (!appStore.updateInstalled) appStore.updateProgress = progressLabel(payload);
+  });
+}
+
+/** Verenu restarts by itself. The restart may already have said what it waits for. */
+function markInstalled() {
+  appStore.updateInstalled = true;
+  appStore.updateProgress = restartLabel(updateFlow.restart);
+}
+
 export async function reinstallLatestUpdate(state: ReinstallState): Promise<void> {
   if (state.busy || appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging) return;
   state.busy = true;
   appStore.updateInstalling = true;
   appStore.updateInstallError = '';
   appStore.updateProgress = 'Preparing reinstall…';
+  let stop: (() => void) | undefined;
   try {
+    stop = await followProgress();
     state.message = 'Preparing reinstall…';
     const result = await invoke<{ version: string; outcome: InstallOutcome }>('reinstall_latest_update');
     if (result.outcome === 'downloadOpened') {
@@ -31,9 +48,8 @@ export async function reinstallLatestUpdate(state: ReinstallState): Promise<void
       state.message = 'Approve the update in the Android installer.';
       appStore.updateProgress = state.message;
     } else if (result.outcome === 'installed') {
-      state.message = `v${result.version} installed. Quit and reopen Verenu to finish.`;
-      appStore.updateInstalled = true;
-      appStore.updateProgress = 'Update installed. Quit and reopen Verenu to finish.';
+      state.message = `v${result.version} is ready. Verenu restarts by itself.`;
+      markInstalled();
     } else {
       throw new Error('The updater returned an unexpected result.');
     }
@@ -41,6 +57,7 @@ export async function reinstallLatestUpdate(state: ReinstallState): Promise<void
     appStore.updateProgress = '';
     state.message = `Reinstall failed: ${formatIpcError(error, 'Could not install the update')}`;
   } finally {
+    stop?.();
     state.busy = false;
     appStore.updateInstalling = false;
   }
@@ -57,27 +74,20 @@ export function progressLabel(progress: UpdateProgress): string {
     }
     case 'verifying': return 'Verifying download…';
     case 'backing-up': return 'Backing up data…';
-    case 'authorizing': return 'Waiting for administrator authorization…';
+    case 'authorizing': return 'Waiting for your password…';
     case 'installing': return 'Installing…';
-    case 'complete': return 'Update installed. Quit and reopen Verenu to finish.';
+    case 'complete': return restartLabel('none');
     default: return 'Updating…';
   }
 }
 
-export function updateActionLabel(update: UpdateInfo, restart = true): string {
+export function updateActionLabel(update: UpdateInfo): string {
   if (update.installMode === 'download') {
     if (update.assetName.toLowerCase().endsWith('.dmg')) return 'Download DMG';
     if (update.assetName.toLowerCase().endsWith('.appimage')) return 'Download AppImage';
     return 'Download Installer';
   }
-  if (isLinuxInstaller(update)) return 'Update Verenu';
-  if (update.assetName.endsWith('.apk')) return 'Update Verenu';
-  return restart ? 'Install & Restart' : 'Install Now';
-}
-
-function isLinuxInstaller(update: UpdateInfo): boolean {
-  const name = update.assetName.toLowerCase();
-  return name.endsWith('.appimage') || name.endsWith('.pkg.tar.zst');
+  return 'Update Verenu';
 }
 
 export async function installAvailableUpdate(): Promise<void> {
@@ -88,13 +98,10 @@ export async function installAvailableUpdate(): Promise<void> {
   appStore.updateProgress = update.installMode === 'download' ? 'Opening download…' : 'Preparing update…';
   let stop: (() => void) | undefined;
   try {
-    stop = await listen<UpdateProgress>('verenu:update-progress', ({ payload }) => {
-      appStore.updateProgress = progressLabel(payload);
-    });
+    stop = await followProgress();
     const outcome = await invoke<InstallOutcome>('install_update', { downloadUrl: update.downloadUrl });
     if (outcome === 'installed') {
-      appStore.updateInstalled = true;
-      appStore.updateProgress = 'Update installed. Quit and reopen Verenu to finish.';
+      markInstalled();
     } else if (outcome === 'downloadOpened') {
       appStore.updateProgress = '';
     } else if (outcome === 'installerOpened') {

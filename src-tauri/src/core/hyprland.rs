@@ -37,6 +37,8 @@ pub(crate) struct ActiveWindow {
     pub monitor: i32,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub floating: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -322,6 +324,15 @@ pub(crate) fn move_window(address: &str, x: i32, y: i32) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
+fn move_to_workspace(address: &str, workspace: i32) -> Result<(), String> {
+    dispatch(
+        &format!("hl.dsp.window.move({{ workspace = {workspace}, follow = false, window = 'address:{address}' }})"),
+        "Hyprland move IPC unavailable",
+        "Hyprland could not move the window to its workspace",
+    )
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) fn resize_window(address: &str, width: i32, height: i32) -> Result<(), String> {
     let selector = format!("address:{address}");
     let expression = format!(
@@ -363,16 +374,153 @@ pub(crate) fn raise_window(address: &str) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 pub(crate) fn pill_window() -> Option<ActiveWindow> {
     let clients: serde_json::Value = hyprctl_json(&["-j", "clients"])?;
-    owned_pill_window(&clients, std::process::id())
+    owned_window(&clients, std::process::id(), "Verenu Dictation Pill")
 }
 
 #[cfg(target_os = "linux")]
-fn owned_pill_window(clients: &serde_json::Value, pid: u32) -> Option<ActiveWindow> {
+pub(crate) fn main_window() -> Option<ActiveWindow> {
+    let clients: serde_json::Value = hyprctl_json(&["-j", "clients"])?;
+    owned_window(&clients, std::process::id(), "Verenu")
+}
+
+/// Hyprland focuses every new window and opens it on the current workspace.
+/// This rule holds one window back from both until `release_quiet_window`.
+#[cfg(target_os = "linux")]
+pub(crate) fn hold_quiet_window(title: &str, workspace: Option<i32>) {
+    let place = workspace.filter(|id| *id > 0).map(|id| format!(r#", workspace = "{id} silent""#)).unwrap_or_default();
+    run_lua(&format!(
+        r#"verenu_quiet_window = hl.window_rule({{ match = {{ class = "^(com\\.verenu\\.app|[Vv]erenu)$", title = "^{title}$" }}, no_initial_focus = true{place} }})"#
+    ));
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn release_quiet_window() {
+    run_lua("if verenu_quiet_window then verenu_quiet_window:set_enabled(false) verenu_quiet_window = nil end");
+}
+
+#[cfg(target_os = "linux")]
+fn run_lua(code: &str) {
+    match socket_request(&format!("/eval {code}")) {
+        Some(Ok(reply)) if reply.starts_with(b"ok") => {}
+        Some(Ok(reply)) => log::warn!("Hyprland refused a window rule: {}", String::from_utf8_lossy(&reply)),
+        Some(Err(error)) => log::warn!("Hyprland did not answer: {error}"),
+        None => {}
+    }
+}
+
+/// Opens the main window on the workspace and at the place it had, and gives it
+/// focus only if it had that too and the user is still there.
+#[cfg(target_os = "linux")]
+pub(crate) fn show_where_it_was(window: &tauri::WebviewWindow, state: &crate::update_restart::WindowState) {
+    let events = event_socket_path().and_then(|path| std::os::unix::net::UnixStream::connect(path).ok());
+    let (window, state) = (window.clone(), state.clone());
+    std::thread::spawn(move || {
+        let user_stayed = state.focused && active_workspace() == state.workspace;
+        if let (false, Some(events)) = (user_stayed, events) {
+            wait_for_config_reload(events, RELOAD_EXPECTED, RELOAD_QUIET);
+        }
+        let used_before = active_window();
+        hold_quiet_window("Verenu", state.workspace);
+        window.show().ok();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let shown = loop {
+            if let Some(shown) = main_window() {
+                break Some(shown);
+            }
+            if std::time::Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        release_quiet_window();
+        let Some(shown) = shown else { return };
+        if let Some(workspace) = state.workspace.filter(|id| *id > 0 && *id != shown.workspace.id) {
+            let _ = move_to_workspace(&shown.address, workspace);
+        }
+        if let Some([x, y, width, height]) = state.area.filter(|_| shown.floating) {
+            let _ = resize_window(&shown.address, width, height);
+            let _ = move_window(&shown.address, x, y);
+        }
+        if user_stayed {
+            let _ = focus(&shown.address);
+        } else if let Some(used) = used_before.filter(|used| used.address != shown.address) {
+            if active_window().is_some_and(|active| active.address == shown.address) {
+                let _ = focus(&used.address);
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+const RELOAD_EXPECTED: std::time::Duration = std::time::Duration::from_millis(1500);
+#[cfg(target_os = "linux")]
+const RELOAD_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Installing the shortcut at launch makes Hyprland read its config again,
+/// which drops rules added while it runs. Returns once that is over, or after
+/// `expected` when it does not happen.
+#[cfg(target_os = "linux")]
+fn wait_for_config_reload(mut events: std::os::unix::net::UnixStream, expected: std::time::Duration, quiet: std::time::Duration) {
+    use std::io::Read;
+    let started = std::time::Instant::now();
+    let mut until = started + expected;
+    let mut line = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        // A desktop that keeps reloading must not keep the window away.
+        let left = until.min(started + expected * 2).saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || events.set_read_timeout(Some(left)).is_err() {
+            return;
+        }
+        let read = match events.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(read) => read,
+        };
+        for byte in &chunk[..read] {
+            if *byte != b'\n' {
+                line.push(*byte);
+                continue;
+            }
+            if line.starts_with(b"configreloaded>>") {
+                until = std::time::Instant::now() + quiet;
+            }
+            line.clear();
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod reload_wait_tests {
+    use super::wait_for_config_reload;
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_window_waits_for_the_reload_but_never_forever() {
+        let wait = |send: &'static [u8]| {
+            let (mut desktop, events) = std::os::unix::net::UnixStream::pair().unwrap();
+            desktop.write_all(send).unwrap();
+            let started = Instant::now();
+            wait_for_config_reload(events, Duration::from_millis(600), Duration::from_millis(50));
+            started.elapsed()
+        };
+        assert!(wait(b"activewindow>>a,configreloaded>>\nconfigreloaded>>\n") < Duration::from_millis(400));
+        assert!(wait(b"workspace>>2\nopenwindow>>1,1,configreloaded>>\n") >= Duration::from_millis(590));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn active_workspace() -> Option<i32> {
+    hyprctl_json::<Workspace>(&["-j", "activeworkspace"]).map(|workspace| workspace.id)
+}
+
+#[cfg(target_os = "linux")]
+fn owned_window(clients: &serde_json::Value, pid: u32, title: &str) -> Option<ActiveWindow> {
     clients
         .as_array()?
         .iter()
         .find(|w| {
-            w.get("title").and_then(|v| v.as_str()) == Some("Verenu Dictation Pill")
+            w.get("title").and_then(|v| v.as_str()) == Some(title)
                 && w.get("pid").and_then(|v| v.as_u64()) == Some(u64::from(pid))
         })
         .cloned()
@@ -1037,8 +1185,8 @@ mod tests {
                 { "class": class, "title": "Verenu", "pid": 42, "address": "main" },
                 { "class": class, "title": "Verenu Dictation Pill", "pid": 42, "address": "pill" }
             ]);
-            assert_eq!(super::owned_pill_window(&clients, 42).unwrap().address, "pill");
-            assert!(super::owned_pill_window(&clients, 43).is_none());
+            assert_eq!(super::owned_window(&clients, 42, "Verenu Dictation Pill").unwrap().address, "pill");
+            assert!(super::owned_window(&clients, 43, "Verenu Dictation Pill").is_none());
         }
     }
 

@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Manager, RunEvent};
 
+/// The app identifier in `tauri.conf.json`. Released versions use this directory too.
+const IDENTIFIER: &str = "com.verenu.app";
 const LOCK_FILE: &str = "instance.lock";
 const SOCKET_FILE: &str = "instance.sock";
 const ACCEPTED: u8 = 1;
@@ -40,7 +42,7 @@ enum Launch {
     Unanswered,
 }
 
-struct Primary {
+pub(crate) struct Primary {
     listener: UnixListener,
     socket: PathBuf,
     lock: File,
@@ -232,39 +234,43 @@ fn directory(identifier: &str) -> PathBuf {
     Path::new("/tmp").join(format!("{name}-{}", effective_uid()))
 }
 
-/// The plugin form keeps the point in startup, and the release on exit.
-pub(crate) fn init(on_launch: impl Fn(&AppHandle, Vec<String>) + Send + 'static) -> TauriPlugin<tauri::Wry> {
+/// Makes this process the running Verenu, or hands its arguments to the one
+/// that is and ends. Comes before anything opens the database.
+pub(crate) fn claim() -> Option<Primary> {
+    let arguments: Vec<String> = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    match launch(&directory(IDENTIFIER), &arguments, HANDOFF_DEADLINE) {
+        Ok(Launch::Primary(primary)) => Some(primary),
+        Ok(Launch::HandedOver) => std::process::exit(0),
+        Ok(Launch::Unanswered) => {
+            log::warn!("instance handoff: Verenu is already running but does not answer");
+            log::logger().flush();
+            std::process::exit(0);
+        }
+        // Dictation matters more than a second window, so still start.
+        Err(err) => {
+            log::warn!("instance handoff: starting without it: {err}");
+            None
+        }
+    }
+}
+
+/// Answers later launches once the app is up, and lets the next one take over on exit.
+pub(crate) fn init(primary: Option<Primary>, on_launch: impl Fn(&AppHandle, Vec<String>) + Send + 'static) -> TauriPlugin<tauri::Wry> {
     Builder::new("instance-handoff")
         .setup(move |app, _| {
-            let arguments: Vec<String> = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()).collect();
-            let result = launch(&directory(&app.config().identifier), &arguments, HANDOFF_DEADLINE).and_then(|launch| {
-                let primary = match launch {
-                    Launch::Primary(primary) => primary,
-                    Launch::HandedOver => return Ok(None),
-                    Launch::Unanswered => {
-                        log::warn!("instance handoff: Verenu is already running but does not answer");
-                        return Ok(None);
-                    }
-                };
-                let owner = app.clone();
-                serve(primary, effective_uid(), move |arguments| {
-                    // Lets the callback use Tokio, as it could under the plugin.
-                    let runtime = tauri::async_runtime::handle();
-                    let _context = runtime.inner().enter();
-                    on_launch(&owner, arguments);
-                })
-                .map(Some)
+            let Some(primary) = primary else { return Ok(()) };
+            let owner = app.clone();
+            let served = serve(primary, effective_uid(), move |arguments| {
+                // Lets the callback use Tokio, as it could under the plugin.
+                let runtime = tauri::async_runtime::handle();
+                let _context = runtime.inner().enter();
+                on_launch(&owner, arguments);
             });
-            match result {
-                Ok(Some(running)) => {
+            match served {
+                Ok(running) => {
                     app.manage(running);
                 }
-                Ok(None) => {
-                    app.cleanup_before_exit();
-                    std::process::exit(0);
-                }
-                // Dictation matters more than a second window, so still start.
-                Err(err) => log::warn!("instance handoff: starting without it: {err}"),
+                Err(err) => log::warn!("instance handoff: later launches will not reach this one: {err}"),
             }
             Ok(())
         })
@@ -283,6 +289,12 @@ mod tests {
     use std::sync::Barrier;
 
     const DEADLINE: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn the_directory_follows_the_app_identifier() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["identifier"], IDENTIFIER);
+    }
 
     /// Short, because macOS limits socket paths to 104 bytes.
     struct TestDir(PathBuf);

@@ -1330,6 +1330,8 @@ fn apply_ops_inner(conn: &Connection, ops: &[SyncOp], cutoff: Option<&str>) -> R
                 } else {
                     conn.execute_cached("DELETE FROM api_calls WHERE transcription_id IN (SELECT id FROM transcriptions WHERE uuid=?1)", [&op.row_uuid])?;
                     conn.execute_cached("DELETE FROM transcriptions WHERE uuid=?1", [&op.row_uuid])?;
+                    #[cfg(desktop)]
+                    crate::data::db_upgrade::drop_copies_soon();
                     log_applied(conn, op)?;
                     (Applied::Yes, &mut summary.history)
                 }

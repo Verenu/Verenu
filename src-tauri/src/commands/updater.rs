@@ -1,11 +1,13 @@
 use super::*;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 use tauri_plugin_shell::ShellExt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InstallOutcome {
-    #[cfg(target_os = "linux")]
+    /// The new version is in place, or on Windows ready to go in, and Verenu
+    /// restarts by itself.
+    #[cfg(desktop)]
     Installed,
     #[cfg(target_os = "android")]
     InstallerOpened,
@@ -67,8 +69,22 @@ pub async fn reinstall_latest_update(app: AppHandle) -> Result<ReinstallResult, 
         .map_err(|e| format!("Could not look up the latest release: {e}"))?
         .ok_or_else(|| "No compatible release asset is available for this device.".to_string())?;
     let version = update.version.clone();
+    let current = crate::api::updater::current_package_version();
+    if crate::api::updater::is_older_release(&version, &current) {
+        return Err(format!("The newest release here is {version}, which is older than your {current} and may not be able to open your data."));
+    }
     let outcome = install_update(app, update.download_url).await?;
     Ok(ReinstallResult { version, outcome })
+}
+
+/// Nothing to show is not an error: offline, or a build without a release.
+#[tauri::command]
+pub async fn get_release_highlights() -> Option<crate::api::updater::ReleaseHighlights> {
+    crate::api::updater::current_highlights()
+        .await
+        .inspect_err(|error| log::info!("no release notes for this version: {error}"))
+        .ok()
+        .flatten()
 }
 
 fn selected_update_channel(app: &AppHandle) -> Result<crate::api::updater::UpdateChannel, String> {
@@ -116,7 +132,13 @@ pub async fn install_update(
     crate::analytics::with(&app, |analytics| {
         analytics.updater_event("install_requested", current, target.as_deref());
     });
+    #[cfg(desktop)]
+    let installed = download_url.rsplit('/').next().and_then(crate::api::updater::installer_version);
     let result = run_update_install(app.clone(), download_url).await;
+    #[cfg(desktop)]
+    if matches!(result, Ok(InstallOutcome::Installed)) {
+        crate::update_restart::schedule(&app, installed.unwrap_or_default());
+    }
     if result.is_err() {
         crate::analytics::with(&app, |analytics| {
             analytics.updater_event("install_failed", current, target.as_deref());
@@ -143,11 +165,13 @@ async fn run_update_install(app: AppHandle, download_url: String) -> Result<Inst
 
     #[cfg(target_os = "macos")]
     {
-        #[allow(deprecated)]
-        app.shell()
-            .open(download_url, None)
-            .map_err(|e| e.to_string())?;
-        Ok(InstallOutcome::DownloadOpened)
+        let channel = selected_update_channel(&app)?;
+        tokio::spawn(async move {
+            let _attempt = _attempt;
+            crate::system::mac_updater::install(&app, &download_url, channel).await
+        })
+        .await
+        .map_err(|error| format!("Update installation failed: {error}"))?
     }
 
     #[cfg(target_os = "linux")]
@@ -176,9 +200,6 @@ async fn run_update_install(app: AppHandle, download_url: String) -> Result<Inst
 
     #[cfg(windows)]
     {
-        use std::io::Write;
-        use std::os::windows::process::CommandExt;
-
         // MSI packages are valid release assets but do not support NSIS's
         // `/S` switch. Let Windows download/open them normally instead of
         // pretending they can use the in-app silent installer.
@@ -192,93 +213,80 @@ async fn run_update_install(app: AppHandle, download_url: String) -> Result<Inst
 
         let db = app.state::<DbHandle>().inner().clone();
 
-        let request = crate::api::client::get()
-            .get(&download_url)
-            .header("User-Agent", "verenu")
-            .send();
-        let response = crate::legal_consent::while_network_allowed(request).await.map_err(|error| error.to_string())?
-            .map_err(|error| crate::api::updater::request_error_message(&error))?
-            .error_for_status()
-            .map_err(|error| crate::api::updater::request_error_message(&error))?;
-        let bytes = crate::legal_consent::while_network_allowed(response.bytes()).await.map_err(|error| error.to_string())?
-            .map_err(|error| crate::api::updater::request_error_message(&error))?;
-
-        tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let channel = selected_update_channel(&app)?;
+        crate::system::update_download::progress(&app, "resolving", 0, None);
+        let (_, hash) = crate::api::updater::resolve_verified_download(&download_url, channel)
+            .await
+            .map_err(|error| error.to_string())?;
+        let installer = crate::relaunch::StagedInstaller { path: private_update_folder()?.join("Verenu-setup.exe"), sha256: hash };
+        let downloaded = crate::system::update_download::download_file(&download_url, &installer.path, &installer.sha256, |phase, done, total| {
+            crate::system::update_download::progress(&app, phase, done, total)
+        })
+        .await;
+        if let Err(error) = downloaded {
+            installer.discard();
+            return Err(error);
+        }
+        crate::system::update_download::progress(&app, "backing-up", 0, None);
+        tokio::task::spawn_blocking(move || {
             let db_path = crate::app_db_path();
             if db_path.exists() {
-                let lock_result = db.lock();
-                if let Ok(conn) = lock_result {
-                    let backup_path = db_path.with_extension("db.bak");
-                    let _ = backup_sqlite_database(&conn, &backup_path);
+                if let Ok(conn) = db.lock() {
+                    let _ = backup_sqlite_database(&conn, &db_path.with_extension("db.bak"));
                 }
             }
-
-            let installer = unique_update_installer_path()?;
-            let mut f = match std::fs::File::create(&installer) {
-                Ok(file) => file,
-                Err(error) => return Err(error.to_string()),
-            };
-            if let Err(error) = f.write_all(&bytes) {
-                let _ = std::fs::remove_file(&installer);
-                return Err(error.to_string());
-            }
-            drop(f);
-
-            let current_exe = match std::env::current_exe() {
-                Ok(exe) => exe,
-                Err(error) => {
-                    let _ = std::fs::remove_file(&installer);
-                    return Err(error.to_string());
-                }
-            };
-            // The helper cannot run from the installed binary itself: Windows
-            // keeps the helper's image locked, so NSIS would wait forever while
-            // trying to replace Verenu.exe. Run a temporary copy instead and
-            // pass the real executable path back for the final relaunch.
-            let helper_exe = match unique_update_helper_path() {
-                Ok(path) => path,
-                Err(error) => {
-                    let _ = std::fs::remove_file(&installer);
-                    return Err(error);
-                }
-            };
-            if let Err(error) = std::fs::copy(&current_exe, &helper_exe) {
-                let _ = std::fs::remove_file(&installer);
-                let _ = std::fs::remove_file(&helper_exe);
-                return Err(error.to_string());
-            }
-            let parent_pid = std::process::id().to_string();
-            if let Err(err) = std::process::Command::new(&helper_exe)
-                .arg("--apply-update")
-                .arg("--update-installer")
-                .arg(&installer)
-                .arg("--update-parent-pid")
-                .arg(parent_pid)
-                .arg("--update-target")
-                .arg(&current_exe)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-                .spawn()
-            {
-                let _ = std::fs::remove_file(&installer);
-                let _ = std::fs::remove_file(&helper_exe);
-                return Err(err.to_string());
-            }
-
-            Ok(())
         })
         .await
-        .map_err(|e| e.to_string())??;
-
-        // `exit` skips the normal shutdown path.
-        crate::analytics::with(&app, |analytics| analytics.finish_on_exit());
-        log::logger().flush();
-        std::process::exit(0)
+        .map_err(|e| e.to_string())?;
+        crate::relaunch::install_after_exit(installer);
+        Ok(InstallOutcome::Installed)
     }
 }
 
+/// Hands the checked installer to a helper that runs it once this process has
+/// ended, and then opens Verenu again if `open_after` is set.
+#[cfg(windows)]
+pub(crate) fn spawn_update_helper(installer: &crate::relaunch::StagedInstaller, open_after: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    let current_exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    // The helper cannot run from the installed binary itself: Windows
+    // keeps the helper's image locked, so NSIS would wait forever while
+    // trying to replace Verenu.exe. Run a temporary copy instead and
+    // pass the real executable path back for the final relaunch.
+    let helper_exe = installer.path.with_file_name("Verenu-update.exe");
+    let handover = crate::single_instance::InstallHandover::begin();
+    let started = std::fs::copy(&current_exe, &helper_exe).and_then(|_| {
+        std::process::Command::new(&helper_exe)
+            .arg("--apply-update")
+            .arg("--update-installer")
+            .arg(&installer.path)
+            .arg("--update-sha256")
+            .arg(&installer.sha256)
+            .arg("--update-parent-pid")
+            .arg(std::process::id().to_string())
+            .arg("--update-target")
+            .arg(&current_exe)
+            .args((!open_after).then_some("--update-stay-closed"))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .spawn()
+    });
+    if let Err(error) = started {
+        installer.discard();
+        return Err(error.to_string());
+    }
+    if let Some(handover) = handover {
+        handover.wait_for_helper();
+    }
+    Ok(())
+}
+
+/// Setup takes seconds. Past this, one that hangs must not keep Verenu shut.
+#[cfg(windows)]
+const INSTALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
@@ -291,10 +299,21 @@ pub(crate) fn run_update_helper_if_requested() -> bool {
     };
     let helper_exe = std::env::current_exe().ok();
 
-    if let Err(err) = apply_downloaded_update(&args, helper_exe.as_deref()) {
+    let mut install = crate::single_instance::Install::announce();
+    if let Err(err) = apply_downloaded_update(&args, &mut install) {
         early_update_helper_warn(&err);
-        if !process_is_running(args.parent_pid) {
-            let _ = relaunch_installed_app(&args.target, helper_exe.as_deref());
+    }
+    // After a setup that hung, Verenu may be open again and in use.
+    let already_open = install.launches_are_allowed() && crate::single_instance::is_held();
+    install.allow_launches();
+    let asked_for = install.launch_was_asked_for();
+    let open = !already_open && (!args.stay_closed || asked_for);
+    if open && !process_is_running(args.parent_pid) {
+        if asked_for {
+            crate::update_restart::open_normally();
+        }
+        if let Err(err) = relaunch_installed_app(&args.target, helper_exe.as_deref()) {
+            early_update_helper_warn(&err);
         }
     }
     true
@@ -304,8 +323,10 @@ pub(crate) fn run_update_helper_if_requested() -> bool {
 #[derive(Debug, PartialEq, Eq)]
 struct UpdateHelperArgs {
     installer: std::path::PathBuf,
+    sha256: String,
     parent_pid: u32,
     target: std::path::PathBuf,
+    stay_closed: bool,
 }
 
 #[cfg(windows)]
@@ -319,11 +340,15 @@ where
     }
 
     let mut installer = None;
+    let mut sha256 = None;
+    let mut stay_closed = false;
     let mut parent_pid = None;
     let mut target = None;
     while let Some(arg) = args.next() {
         match arg.to_string_lossy().as_ref() {
             "--update-installer" => installer = args.next().map(std::path::PathBuf::from),
+            "--update-sha256" => sha256 = args.next().and_then(|value| value.into_string().ok()),
+            "--update-stay-closed" => stay_closed = true,
             "--update-parent-pid" => {
                 parent_pid = args
                     .next()
@@ -336,15 +361,17 @@ where
 
     Some(UpdateHelperArgs {
         installer: installer?,
+        sha256: sha256?,
         parent_pid: parent_pid?,
         target: target?,
+        stay_closed,
     })
 }
 
 #[cfg(windows)]
 fn apply_downloaded_update(
     args: &UpdateHelperArgs,
-    helper_exe: Option<&std::path::Path>,
+    install: &mut crate::single_instance::Install,
 ) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
 
@@ -357,20 +384,35 @@ fn apply_downloaded_update(
         return Err(error);
     }
 
-    let status = std::process::Command::new(&args.installer)
+    // It may have waited here for hours since the download was checked.
+    if !crate::system::update_download::has_checksum(&args.installer, &args.sha256) {
+        let _ = std::fs::remove_file(&args.installer);
+        return Err("The downloaded update changed after it was checked, so it was not installed.".into());
+    }
+    let mut setup = std::process::Command::new(&args.installer)
         .arg("/S")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
-        .status();
+        .spawn()
+        .map_err(|e| format!("Could not start the downloaded update: {e}"))?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = setup.try_wait().map_err(|e| format!("Could not follow the update: {e}"))? {
+            break status;
+        }
+        if started.elapsed() > INSTALL_LIMIT && !install.launches_are_allowed() {
+            crate::update_restart::open_normally();
+            install.allow_launches();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
     let _ = std::fs::remove_file(&args.installer);
-    let status = status.map_err(|e| format!("Could not start the downloaded update: {e}"))?;
     if !status.success() {
         return Err(format!("Update installer exited with status {status}."));
     }
-
-    relaunch_installed_app(&args.target, helper_exe)
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -390,7 +432,7 @@ fn wait_for_process_exit(pid: u32) -> Result<(), String> {
             }
             Err(err) => return Err(format!("Could not wait for Verenu to close: {err}")),
         };
-        let result = WaitForSingleObject(handle, 15_000);
+        let result = WaitForSingleObject(handle, 60_000);
         let _ = CloseHandle(handle);
         if result != WAIT_OBJECT_0 {
             return Err("Verenu did not finish closing before the update timed out.".into());
@@ -448,25 +490,27 @@ fn relaunch_installed_app(
     Ok(())
 }
 
+/// Windows loads libraries from the folder a program runs in first, so the
+/// installer must not run from the shared temporary folder.
 #[cfg(windows)]
-fn unique_update_installer_path() -> Result<std::path::PathBuf, String> {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_nanos();
-    Ok(std::env::temp_dir().join(format!("verenu-update-{}-{nonce}.exe", std::process::id())))
+fn private_update_folder() -> Result<std::path::PathBuf, String> {
+    let folder = std::env::temp_dir().join(format!("{UPDATE_FOLDER_PREFIX}{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&folder).map_err(|error| format!("Could not make a folder for the update: {error}"))?;
+    Ok(folder)
 }
 
 #[cfg(windows)]
-fn unique_update_helper_path() -> Result<std::path::PathBuf, String> {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_nanos();
-    Ok(std::env::temp_dir().join(format!(
-        "verenu-update-helper-{}-{nonce}.exe",
-        std::process::id()
-    )))
+pub(crate) const UPDATE_FOLDER_PREFIX: &str = "verenu-update-";
+
+/// Removes folders of updates that went in, or never did.
+#[cfg(windows)]
+pub(crate) fn remove_update_folders() {
+    for entry in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        let ours = entry.file_name().to_str().is_some_and(|name| name.starts_with(UPDATE_FOLDER_PREFIX));
+        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -533,7 +577,7 @@ mod tests {
 
     #[test]
     fn install_outcomes_serialize_as_frontend_contract_values() {
-        #[cfg(target_os = "linux")]
+        #[cfg(desktop)]
         assert_eq!(
             serde_json::to_value(InstallOutcome::Installed).unwrap(),
             "installed"
@@ -585,6 +629,8 @@ mod tests {
             "--apply-update".into(),
             "--update-installer".into(),
             "C:\\Temp\\verenu-update.exe".into(),
+            "--update-sha256".into(),
+            "00ff".into(),
             "--update-parent-pid".into(),
             "123".into(),
             "--update-target".into(),
@@ -592,6 +638,8 @@ mod tests {
         ])
         .expect("valid helper args");
         assert_eq!(valid.parent_pid, 123);
+        assert_eq!(valid.sha256, "00ff");
+        assert!(!valid.stay_closed);
         assert_eq!(
             valid.installer,
             std::path::PathBuf::from("C:\\Temp\\verenu-update.exe")

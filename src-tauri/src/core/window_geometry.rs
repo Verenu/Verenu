@@ -277,6 +277,7 @@ mod context_snapshot_tests {
                 workspace: crate::core::hyprland::Workspace { id: 2 },
                 monitor: 3,
                 tags: vec!["terminal".into()],
+                floating: false,
             };
             let target = WindowTarget::from_hyprland(window);
             assert_eq!(target.id, 123);

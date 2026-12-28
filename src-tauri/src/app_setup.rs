@@ -90,7 +90,7 @@ pub(crate) fn start_frontend_watchdog(app: &AppHandle, readiness: FrontendReadin
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let reveal_windows = || {
-            show_main_window(&app);
+            crate::update_restart::show_after_start(&app);
             if !crate::pipeline::failover::offer_restored_capture_pill(&app) {
                 crate::pipeline::show_pill(&app, "idle");
             }
@@ -162,6 +162,9 @@ pub(crate) fn start_frontend_watchdog(app: &AppHandle, _readiness: FrontendReadi
     if !crate::pipeline::failover::offer_restored_capture_pill(app) {
         crate::pipeline::show_pill(app, "idle");
     }
+    #[cfg(desktop)]
+    crate::update_restart::show_after_start(app);
+    #[cfg(not(desktop))]
     show_main_window(app);
 }
 

@@ -10,6 +10,7 @@
   import { installAvailableUpdate, updateActionLabel } from '../../updateActions';
   import { openExternal } from '../../openExternal';
   import { feedbackUrl } from '../../feedback';
+  import { isAndroid } from '../../platform';
 
   let { appVersion }: { appVersion: string } = $props();
 
@@ -128,7 +129,8 @@
       await installAvailableUpdate();
     } catch (e) {
       console.error('Install failed:', e);
-      void emit('verenu:error', appStore.updateInstallError || formatIpcError(e, 'Could not install the update'));
+      // On a computer the update card says what went wrong.
+      if (isAndroid) void emit('verenu:error', appStore.updateInstallError || formatIpcError(e, 'Could not install the update'));
     }
   }
 
@@ -196,7 +198,7 @@
       <button type="button" class="btn-ghost ui-focus-ring" onclick={handleInstall} disabled={appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging}>
         {appStore.updateInstalled ? 'Installed' : appStore.updateInstalling
           ? (appStore.updateInfo?.installMode === 'download' ? 'Opening…' : 'Updating…')
-          : updateActionLabel(appStore.updateInfo, false)}
+          : updateActionLabel(appStore.updateInfo)}
       </button>
       {#if !appStore.updateInstalled}
         <button type="button" class="btn-ghost ui-focus-ring" onclick={checkForUpdateManual} disabled={appStore.updateInstalling || appStore.updateChannelChanging}>
