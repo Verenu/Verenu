@@ -614,6 +614,15 @@
   /* Under every row's text, so it can slide past the rows between the old choice and the new one. */
   .row-mark { position: absolute; z-index: -1; inset: 0; border-radius: var(--r-sm); background: var(--control-active); }
   .nav-item.active :global(svg) { color: var(--ink); }
+  /* The icon gives under the pointer and springs back as the page opens. */
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .nav-item > :global(svg),
+    .settings-back > :global(svg),
+    .ctx-icon { transition: transform 320ms var(--ui-ease-spring); }
+    .nav-item:active > :global(svg),
+    .settings-back:active > :global(svg),
+    .ctx-row:active .ctx-icon { transform: scale(0.78); transition-duration: var(--ui-duration-press); }
+  }
 
   .nav-item:focus-visible,
   .settings-back:focus-visible,

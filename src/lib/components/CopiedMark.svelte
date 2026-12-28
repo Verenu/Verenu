@@ -17,7 +17,7 @@
 </span>
 
 <style>
-  .copied-mark { display: inline-flex; align-items: center; gap: 5px; color: var(--voice); font-weight: 600; }
+  .copied-mark { display: inline-flex; align-items: center; gap: 5px; color: var(--voice-ink, var(--voice)); font-weight: 600; }
   .stage { position: relative; display: block; width: 15px; height: 15px; }
   .bars { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; }
   .bars i { width: 2px; height: 15px; border-radius: 1px; background: currentColor; transform: scaleY(0); animation: copied-bar 380ms calc(100ms + var(--i) * 32ms) var(--ui-ease-out) both; }

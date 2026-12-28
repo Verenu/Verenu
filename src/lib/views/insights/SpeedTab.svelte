@@ -36,10 +36,13 @@
   const models = $derived(modelRows(speed.models, cost.rows));
 
   const ofAll = (count: number) => count > 0 ? `${fmtNumber(count)} of ${fmtNumber(speed.measured)}` : 'None';
-  // A dictation can hit more than one of the last three, so they are listed and never summed.
-  const facts = $derived([
+  const perCost = $derived([
     ...(priced && cost.total > 0 && perThousand !== null ? [{ label: 'Cost per 1,000 words', value: money(perThousand) }] : []),
     ...(priced && cost.total > 0 && data.totals.total_transcriptions > 0 ? [{ label: 'Cost per dictation', value: money(cost.total / data.totals.total_transcriptions) }] : []),
+  ]);
+  // A dictation can hit more than one of the last three, so they are listed and never summed.
+  const facts = $derived([
+    ...(phone.on ? perCost : []),
     ...(speed.measured > 0 ? [
       { label: 'Used a backup model', value: ofAll(speed.fallbacks) },
       { label: 'Pasted without cleanup', value: ofAll(speed.cleanup_failures) },
@@ -57,6 +60,7 @@
   <div><EmptyState icon="gauge" title="No timings in this period" /></div>
 {/if}
 
+<div class:pair={!phone.on}>
 {#if hasWaits(data)}
   <section class="block" aria-labelledby="wait-h">
     <h2 id="wait-h">{speed.measured === 1 ? `Your text took ${fmtWait(speed.median_ms)}` : `Your text usually takes ${fmtWait(speed.median_ms)}`}</h2>
@@ -72,8 +76,9 @@
         bind:active
       >
         {#snippet children({ width, band, x, active })}
+          {@const bar = Math.min(phone.on ? 48 : 24, band - 2)}
           {#each bars.current as height, i (i)}
-            {#if height > 0}<path class="wait" class:middle={i === middle} class:on={active === i} d={barPath(x(i) - Math.min(48, band - 2) / 2, HEIGHT - height, Math.min(48, band - 2), height)} />{/if}
+            {#if height > 0}<path class="wait" class:middle={i === middle} class:on={active === i} d={barPath(x(i) - bar / 2, HEIGHT - height, bar, height)} />{/if}
           {/each}
           <line x1="0" x2={width} y1={HEIGHT} y2={HEIGHT} />
         {/snippet}
@@ -92,8 +97,12 @@
 {#if cost.rows.length > 0}
   <section class="block" aria-labelledby="cost-h">
     <h2 id="cost-h">{cost.total > 0 ? `It cost about ${money(cost.total)}` : unpriced ? `No known price for ${priced ? 'some' : 'these'} models` : 'It cost nothing'}</h2>
+    {#if !phone.on && perCost.length > 0}
+      <dl class="figure-row">{#each perCost as fact (fact.label)}<div><dt>{fact.label}</dt><dd class="ui-num">{fact.value}</dd></div>{/each}</dl>
+    {/if}
   </section>
 {/if}
+</div>
 
 {#if models.length > 0 || speed.measured > 0}
   <Disclosure label="Details" id="speed-details" class="details">

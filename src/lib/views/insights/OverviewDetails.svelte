@@ -62,7 +62,7 @@
         {#each places as place (`${place.kind}:${place.name}`)}
           {@const name = placeName(place.name, place.kind)}
           <li>
-            <span class="rank-name">{#if place.kind === 'site'}<SiteIcon domain={place.name} size={18} />{:else}<AppIcon exe={place.name} label={name} size={18} />{/if}<span class="name" title={name}>{name}</span>{@render bar(place.words / mostPlace)}</span>
+            <span class="rank-name led">{#if place.kind === 'site'}<SiteIcon domain={place.name} size={22} />{:else}<AppIcon exe={place.name} label={name} size={22} />{/if}<span class="name" title={name}>{name}</span>{@render bar(place.words / mostPlace)}</span>
             <span class="num ui-num">{fmtNumber(place.words)}</span>
           </li>
         {/each}
@@ -119,17 +119,14 @@
   .list li { display: grid; grid-template-columns: minmax(0, 1fr) max(44px, var(--digits)); align-items: center; gap: var(--s-2); min-height: 34px; color: var(--ink-strong); font-size: var(--fs-body); }
   .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .num { color: var(--ink-soft); font-size: var(--fs-small); text-align: right; }
-  .list .rank-track > :global(span) { transform-origin: 0 50%; animation: grow 520ms var(--ui-ease-out) backwards; }
   .list li:nth-child(2) .rank-track > :global(span) { animation-delay: 35ms; }
   .list li:nth-child(3) .rank-track > :global(span) { animation-delay: 70ms; }
   .list li:nth-child(4) .rank-track > :global(span) { animation-delay: 105ms; }
   .list li:nth-child(5) .rank-track > :global(span) { animation-delay: 140ms; }
-  @keyframes grow { from { transform: scaleX(0); } }
 
   .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--s-4) var(--s-6); margin: 0; }
   dt { color: var(--ink-mute); font-size: var(--fs-small); }
   dd { margin: 2px 0 0; color: var(--ink-strong); font-size: var(--fs-heading); font-weight: 600; line-height: 1.4; }
 
-  @media (prefers-reduced-motion: reduce) { .list .rank-track > :global(span) { animation: none; } }
   @container insights (max-width: 620px) { .two { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -66,7 +66,7 @@ test('Insights details come in from the right and the overview from the left, on
     };
     await habits.click();
     expect(await entries()).toEqual([{ part: 'DIV', from: 1, screens: 1 }, { part: 'H1', from: 1, screens: 1 }]);
-    const back = page.getByRole('button', { name: 'Back to Insights', exact: true });
+    const back = page.getByRole('button', { name: 'Your habits, back to Insights', exact: true });
     await expect(back).toBeFocused();
     await back.click();
     expect(await entries()).toEqual([{ part: 'DIV', from: -1, screens: 1 }, { part: 'H1', from: -1, screens: 1 }]);

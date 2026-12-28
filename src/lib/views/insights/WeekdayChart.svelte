@@ -29,7 +29,7 @@
   bind:active
 >
   {#snippet children({ width, band, x, active })}
-    {@const bar = Math.min(28, band * 0.56)}
+    {@const bar = Math.min(phone.on ? 28 : 24, band * 0.56)}
     {#each slots as slot, i (slot.weekday)}
       {#if bars.current[i] > 0}<path class="bar" class:peak={slot.weekday === peak} class:on={active === i} d={barPath(x(i) - bar / 2, HEIGHT - bars.current[i], bar, bars.current[i])} />{/if}
     {/each}

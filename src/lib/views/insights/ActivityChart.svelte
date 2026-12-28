@@ -59,6 +59,8 @@
     const ms = measured.reduce((sum, day) => sum + day.speaking_ms, 0);
     return ms > 0 ? measured.reduce((sum, day) => sum + day.words, 0) / (ms / 60_000) : 0;
   });
+  /** The day, week, or month with the most stands out, as in the smaller charts. */
+  const top = $derived(Math.max(0, ...known));
   const showMean = $derived(known.filter((value) => value > 0).length >= 3 && mean > 0);
 
   function axisText(value: number, figure = metric, max = scale.max): string {
@@ -153,7 +155,7 @@
       {:else}
         <g class:dim={active !== null}>
           {#each bars.current as height, i}
-            {#if height > 0}<path class="word-bar" class:on={active === i} d={barPath(x(i) - bar / 2, HEIGHT - height, bar, height, plain ? bar / 2 : Math.min(4, bar / 3), plain)} />{:else if plain}<circle class="none" cx={x(i)} cy={HEIGHT - 2} r={Math.min(2, bar / 2)} />{/if}
+            {#if height > 0}<path class="word-bar" class:on={active === i} class:rest={!plain && values[i] !== top} d={barPath(x(i) - bar / 2, HEIGHT - height, bar, height, plain ? bar / 2 : Math.min(4, bar / 3), plain)} />{:else if plain}<circle class="none" cx={x(i)} cy={HEIGHT - 2} r={Math.min(2, bar / 2)} />{/if}
           {/each}
         </g>
       {/if}
@@ -198,6 +200,8 @@
   .word-bar { fill: var(--voice); transition: opacity 160ms var(--ui-ease-out); }
   .none { fill: var(--ink-faint); opacity: 0.6; }
   .dim .word-bar:not(.on) { opacity: 0.5; }
+  .word-bar.rest, .dim .word-bar.rest:not(.on) { opacity: 0.5; }
+  .dim .word-bar:not(.on, .rest) { opacity: 0.8; }
   .pace-line { fill: none; stroke: var(--voice); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; animation: draw 560ms var(--ui-ease-out); }
   @keyframes draw { from { stroke-dasharray: 1 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1 1; stroke-dashoffset: 0; } }
   @media (prefers-reduced-motion: reduce) { .pace-line { animation: none; } .word-bar { transition: none; } }

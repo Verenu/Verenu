@@ -260,10 +260,11 @@
   <header class="head">
     <div class="head-title">
       {#key session.tab}
-        {#if session.tab}
-          <button type="button" class="back" aria-label="Back to Insights" onclick={back}><Icon name="chevronLeft" size={18} /></button>
-        {/if}
-        <h1 class="ui-page-title page-h" in:enter>{session.tab ? TAB_TITLES[session.tab] : 'Insights'}</h1>
+        <h1 class="ui-page-title page-h" aria-label={session.tab ? TAB_TITLES[session.tab] : undefined} in:enter>
+          {#if session.tab}
+            <button type="button" class="back" aria-label="{TAB_TITLES[session.tab]}, back to Insights" title="Back to Insights" onclick={back}><Icon name="chevronLeft" size={18} /><span>{TAB_TITLES[session.tab]}</span></button>
+          {:else}Insights{/if}
+        </h1>
       {/key}
     </div>
     <div class="head-tools">
@@ -311,10 +312,16 @@
   .head-tools { display: flex; gap: var(--s-2); min-width: 0; margin-block: -8px; }
   .head-tools :global(.compact-select-label) { max-width: 180px; }
   .head-title { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
-  .back { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 -4px 0 -8px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-mute); cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
-  @media (hover: hover) { .back:hover { background: var(--control-hover); color: var(--ink-strong); } }
+  .back { display: flex; align-items: center; gap: 6px; max-width: calc(100% + 9px); margin: -5px 0 -5px -9px; padding: 5px 12px 5px 6px; border: 0; border-radius: var(--r-sm); background: transparent; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-press) var(--ui-ease-out); }
+  .back span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .back :global(svg) { flex: none; color: var(--ink-mute); transition: transform var(--ui-duration-base) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out); }
+  .back:active { transform: scale(0.98); }
+  @media (hover: hover) {
+    .back:hover { background: var(--control-hover); }
+    .back:hover :global(svg) { color: var(--ink-strong); transform: translateX(-2px); }
+  }
   .back:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
-  .head h1 { flex: 0 0 auto; }
+  .head h1 { flex: 0 1 auto; min-width: 0; }
 
   .github-warning { margin: calc(var(--s-3) * -1) 0 var(--s-5); color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; }
   .failed { margin-bottom: var(--s-5); }
@@ -336,6 +343,14 @@
   .insights :global(.rank-name) { position: relative; isolation: isolate; display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 30px; padding: 0 var(--s-2); }
   .insights :global(.rank-track) { position: absolute; z-index: -1; inset: 0; }
   .insights :global(.rank-track > span) { display: block; height: 100%; min-width: 3px; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: color-mix(in srgb, var(--voice) 18%, transparent); }
+  :global(:root:not([data-phone='true'])) .insights :global(.rank-track > span) { transform-origin: 0 50%; transition: width var(--ui-duration-panel) var(--ui-ease-out), background-color var(--ui-duration-fast) var(--ui-ease-out); animation: rank-grow 520ms var(--ui-ease-out) backwards; }
+  @keyframes -global-rank-grow { from { transform: scaleX(0); } }
+  @media (prefers-reduced-motion: reduce) { :global(:root:not([data-phone='true'])) .insights :global(.rank-track > span) { animation: none; transition: none; } }
+
+  /* A row with an icon keeps it in a column of its own on the page's edge. The bar starts after it, with the name. */
+  :global(:root:not([data-phone='true'])) .insights :global(.rank-name.led) { gap: 0; padding-left: 0; }
+  :global(:root:not([data-phone='true'])) .insights :global(.rank-name.led > :first-child) { flex: 0 0 22px; margin-right: 20px; }
+  :global(:root:not([data-phone='true'])) .insights :global(.rank-name.led .rank-track) { left: 32px; }
 
   .insights :global(.rank-table) { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--fs-body); }
   .insights :global(.rank-table th), .insights :global(.rank-table td) { padding: 11px 0 11px var(--s-5); border-top: 1px solid var(--line-soft); font-weight: 400; vertical-align: middle; }
@@ -363,11 +378,8 @@
   @container insights (max-width: 620px) { .insights :global(.pair) { grid-template-columns: minmax(0, 1fr); } }
   @container insights (max-width: 520px) {
     /* The filters get their own line, so the title keeps to one. */
-    .head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0; margin-bottom: var(--s-6); }
-    .head-title { display: contents; }
-    .head h1 { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .head-tools { grid-column: 1 / -1; grid-row: 2; margin: var(--s-3) 0 0; }
-    .back { margin-right: var(--s-2); }
+    .head { display: block; margin-bottom: var(--s-6); }
+    .head-tools { margin: var(--s-3) 0 0; }
     .insights :global(.wide-only) { display: none; }
     .insights :global(.rank-table th), .insights :global(.rank-table td) { padding-left: var(--s-3); }
   }

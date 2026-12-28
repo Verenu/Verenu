@@ -46,14 +46,10 @@
 <div class="dictate-banner" data-phase={phase} data-press={press} onpointerenter={() => { if (phase === 'ready') press = 'hover'; }} onpointerleave={() => { press = null; }}>
   <h2 class="hint" class:away={phase !== 'ready'}><DictateHint {keyLabels} {android} /></h2>
   <p class="now" role="status">{#if phase !== 'ready'}{#key phase}<span in:rise>{phase === 'listening' ? 'Listening' : 'Writing it down'}</span>{/key}{/if}</p>
-  <span class="voice" aria-hidden="true">{#each [0.4, 0.75, 1, 0.6, 0.35] as height, i (i)}<i style:--h={height} style:--i={i}></i>{/each}</span>
 </div>
 
 <style>
-  /* A typed number, so the bar and its corners move through the same values. */
-  @property --tall { syntax: '<number>'; inherits: false; initial-value: 1; }
-
-  /* Dark in every theme, like the pill it stands for. */
+  /* Dark in every theme, like the pill it stands for. `--hero-accent` is the accent as it reads on that. */
   .dictate-banner {
     position: relative;
     isolation: isolate;
@@ -61,7 +57,7 @@
     align-items: center;
     gap: var(--s-4);
     min-height: 46px;
-    margin-bottom: 20px;
+    margin-bottom: 14px;
     padding: 0 18px;
     overflow: hidden;
     border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
@@ -74,8 +70,8 @@
     position: absolute;
     z-index: -1;
     inset: 0;
-    background: radial-gradient(90% 260% at 96% -40%, color-mix(in srgb, var(--voice) 38%, transparent), transparent 68%);
-    opacity: 0.55;
+    background: radial-gradient(70% 240% at 100% 50%, color-mix(in srgb, var(--hero-accent) 22%, transparent), transparent 72%);
+    opacity: 0;
     transition: opacity 420ms var(--ui-ease-out);
   }
   .dictate-banner:not([data-phase='ready'])::before { opacity: 1; }
@@ -99,17 +95,11 @@
   .hint :global(kbd:nth-of-type(4)) { animation-delay: 210ms; transition-delay: 135ms; }
 
   /* Held down for as long as the shortcut is. */
-  .hint.away :global(kbd) { border-color: color-mix(in srgb, var(--voice) 70%, transparent); background: color-mix(in srgb, var(--voice) 34%, transparent); box-shadow: 0 0 0 rgb(255 255 255 / 0%); transform: translateY(1px); }
+  .hint.away :global(kbd) { border-color: color-mix(in srgb, var(--hero-accent) 70%, transparent); background: color-mix(in srgb, var(--hero-accent) 34%, transparent); box-shadow: 0 0 0 rgb(255 255 255 / 0%); transform: translateY(1px); }
 
   .now { margin: 0 0 0 auto; color: rgb(255 255 255 / 78%); font-size: 13px; line-height: 20px; white-space: nowrap; }
   .now span { display: block; }
 
-  .voice { display: flex; align-items: center; gap: 3px; height: 18px; }
-  /* The corners are divided by the scale, so a short bar has the same round ends as a tall one. */
-  .voice i { --tall: calc(var(--h) * 0.72); width: 3px; height: 18px; border-radius: 1.5px / calc(1.5px / var(--tall)); background: #fff; opacity: 0.42; transform: scaleY(var(--tall)); transition: --tall 260ms calc(var(--i) * 24ms) var(--ui-ease-out), opacity 260ms var(--ui-ease-out); }
-  [data-phase='listening'] .voice i { background: color-mix(in srgb, var(--voice) 70%, #fff); opacity: 1; animation: speak 900ms calc(var(--i) * -170ms) ease-in-out infinite alternate; }
-  [data-phase='writing'] .voice i { --tall: 0.2; opacity: 0.9; }
-  @keyframes speak { 0% { --tall: 0.24; } 55% { --tall: var(--h); } 100% { --tall: calc(var(--h) * 0.5); } }
   @keyframes key-press { 45% { box-shadow: 0 0 0 rgb(255 255 255 / 0%); transform: translateY(1px); } }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -120,11 +110,9 @@
   }
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
     [data-press='hover'] .hint :global(kbd) { animation-name: hover-press; animation-duration: 340ms; animation-timing-function: var(--ui-ease-out); }
-    .dictate-banner[data-phase='ready']:hover .voice i { --tall: var(--h); opacity: 0.8; }
   }
   @keyframes hover-press { 45% { box-shadow: 0 0 0 rgb(255 255 255 / 0%); transform: translateY(1px); } }
   @media (prefers-reduced-motion: reduce) {
-    .voice i { animation: none !important; transition: none; }
     .hint :global(kbd) { transition: none; }
   }
 </style>

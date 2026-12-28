@@ -22,6 +22,7 @@ const ACCENT_PROPERTIES = [
   '--hero-accent',
   '--voice',
   '--voice-soft',
+  '--live',
   '--focus',
 ] as const;
 
@@ -68,11 +69,19 @@ const STOCK_INK = { light: '#141312', dark: '#F4F3F0' };
  */
 export function voiceForAccent(accent: string, paper: string | null): string {
   if (paper) return readableOnWash(accent, paper, VOICE_WASH, relativeLuminance(paper) <= 0.4 ? '#ffffff' : '#000000');
-  // The stock page can turn dark with the system at any time, so the mix has to work for both.
-  const readable = (theme: 'light' | 'dark', ink: number) => {
-    const voice = mixHex(accent, STOCK_INK[theme], ink / 100);
-    return contrast(voice, mixHex(STOCK_PAPER[theme], voice, VOICE_WASH)) >= READABLE;
-  };
+  return mixForStock(accent, (color, page) => contrast(color, mixHex(page, color, VOICE_WASH)) >= READABLE);
+}
+
+/** Bars and highlights are large, so they are the accent exactly as picked unless it would vanish into the page. */
+const SEEN = 2;
+export function liveAccent(accent: string, paper: string | null): string {
+  if (paper) return readableOn(accent, [paper], SEEN, relativeLuminance(paper) <= 0.4 ? '#ffffff' : '#000000');
+  return mixForStock(accent, (color, page) => contrast(color, page) >= SEEN);
+}
+
+/** The stock page can turn dark with the system at any time, so the mix has to work for both. */
+function mixForStock(accent: string, works: (color: string, page: string) => boolean): string {
+  const readable = (theme: 'light' | 'dark', ink: number) => works(mixHex(accent, STOCK_INK[theme], ink / 100), STOCK_PAPER[theme]);
   for (let ink = 0; ink < 100; ink += 5) {
     if (readable('light', ink) && readable('dark', ink)) {
       return ink ? `color-mix(in srgb, ${accent} ${100 - ink}%, var(--ink))` : accent;
@@ -120,6 +129,7 @@ export function applyAccentTheme(
     '--on-accent': foregroundForAccent(accent),
     '--hero-accent': foregroundForDarkSurface(accent),
     '--voice': voice,
+    '--live': liveAccent(accent, paper),
     '--focus': voiceForAccent(accent, paper),
     '--voice-soft': `color-mix(in srgb, ${voice} ${VOICE_WASH * 100}%, var(--paper))`,
   };

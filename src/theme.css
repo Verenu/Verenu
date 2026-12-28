@@ -52,7 +52,8 @@
   /* Focus outlines. The accent, moved toward the text color when it is too pale or too dark to see on the page. */
   --focus: var(--accent);
 
-  /* Live and measured things: recording, charts, progress. Follows the accent once one is chosen. */
+  /* Live and measured things: recording, charts, progress. Follows the accent once one is chosen. In the desktop window ui.css makes it `--live`, the accent as picked. */
+  --live: var(--accent);
   --voice: #3a62d8;
   --voice-soft: #e8edfb;
 
@@ -190,6 +191,7 @@
   --accent-ink: #ffffff;
   --on-accent: #141312;
   --accent-theme-default: #ffffff;
+  --live: var(--accent);
   --voice: #8fa9ff;
   --voice-soft: #1c2338;
   --hero-accent: #ffffff;

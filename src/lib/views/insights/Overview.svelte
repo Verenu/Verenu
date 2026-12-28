@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import { Tween } from 'svelte/motion';
+  import { quartOut } from 'svelte/easing';
   import Dropdown from '../../components/Dropdown.svelte';
   import Icon from '../../components/Icon.svelte';
-  import { menuPop, travel } from '../../motion';
+  import { menuPop, reducedMotionEnabled, travel } from '../../motion';
   import ActivityChart from './ActivityChart.svelte';
   import type { GithubSnapshot } from './github';
   import { fmtDayLong, fmtNumber } from './helpers';
@@ -28,12 +31,21 @@
   let slider = $state<HTMLInputElement | null>(null);
   $effect(() => { if (speedOpen) slider?.focus(); });
 
-  const saved = $derived(fmtSpokenDuration(savedAgainstTyping(data, typing.wpm)).split(' '));
-  const figures = $derived<{ metric: ChartMetric; label: string; value: string; unit: string }[]>([
-    { metric: 'words', label: 'Words', value: fmtNumber(data.totals.words_in_range), unit: '' },
-    { metric: 'saved', label: 'Time saved', value: saved[0], unit: saved[1] },
-    { metric: 'pace', label: 'Pace', value: data.totals.avg_wpm > 0 ? fmtNumber(data.totals.avg_wpm) : '–', unit: data.totals.avg_wpm > 0 ? 'wpm' : '' },
-  ]);
+  // Another period counts from the old figure to the new one.
+  const targets = $derived([data.totals.words_in_range, savedAgainstTyping(data, typing.wpm), data.totals.avg_wpm]);
+  const counted = new Tween(untrack(() => targets), { easing: quartOut });
+  $effect(() => { void counted.set(targets, { duration: reducedMotionEnabled() || speedOpen ? 0 : 480 }); });
+
+  function figuresOf([words, ms, wpm]: number[]): { metric: ChartMetric; label: string; value: string; unit: string }[] {
+    const [value, unit = ''] = fmtSpokenDuration(ms).split(' ');
+    return [
+      { metric: 'words', label: 'Words', value: fmtNumber(words), unit: '' },
+      { metric: 'saved', label: 'Time saved', value, unit },
+      { metric: 'pace', label: 'Pace', value: wpm > 0 ? fmtNumber(wpm) : '–', unit: wpm > 0 ? 'wpm' : '' },
+    ];
+  }
+  const figures = $derived(figuresOf(targets));
+  const moving = $derived(figuresOf(counted.current));
   const quiet = $derived(data.totals.total_transcriptions === 0);
   /** One plain sentence about the chosen figure, for the line under the chart. */
   const remark = $derived.by(() => {
@@ -51,10 +63,11 @@
   <p class="quiet">Nothing dictated in {rangeText}.{#if lastActive}{' '}The last time was {fmtDayLong(lastActive.day)}.{/if}</p>
 {:else}
   <div class="figures" role="group" aria-label="Show in chart">
-    {#each figures as figure (figure.metric)}
-      <button type="button" class="figure" aria-pressed={metric === figure.metric} onclick={() => onmetric(figure.metric)}>
+    {#each figures as figure, index (figure.metric)}
+      <button type="button" class="figure" aria-pressed={metric === figure.metric} aria-label={[figure.label, figure.value, figure.unit].filter(Boolean).join(' ')} onclick={() => onmetric(figure.metric)}>
         <span class="figure-label">{figure.label}</span>
-        <span class="figure-value ui-num">{figure.value}{#if figure.unit}<small>{figure.unit}</small>{/if}</span>
+        <!-- The final figure holds the space, so counting never moves its neighbors. -->
+        <span class="figure-value ui-num">{#each [figure, moving[index]] as text, layer (layer)}<span>{text.value}{#if text.unit}<small>{text.unit}</small>{/if}</span>{/each}</span>
         {#if metric === figure.metric}<i class="mark" use:travel={'insights-figure'}></i>{/if}
       </button>
     {/each}
@@ -102,10 +115,13 @@
 
   /* The numbers are the chart's switch, so there is no second set of labels to read. */
   .figures { display: flex; flex-wrap: wrap; gap: var(--s-2) 20px; margin: 0 calc(-1 * var(--s-3)) var(--s-6); }
-  .figure { position: relative; display: grid; gap: 2px; margin: 0; padding: var(--s-2) var(--s-3) 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-mute); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
+  .figure { position: relative; display: grid; gap: 2px; margin: 0; padding: var(--s-2) var(--s-3) 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-mute); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-press) var(--ui-ease-out); }
+  .figure:active { transform: scale(0.98); }
   .mark { position: absolute; right: var(--s-3); bottom: 2px; left: var(--s-3); height: 2px; border-radius: 1px; background: var(--ink); }
   .figure-label { font-size: var(--fs-body); }
-  .figure-value { color: var(--ink); font-size: 34px; font-weight: 600; line-height: 1.15; letter-spacing: -0.025em; }
+  .figure-value { display: grid; color: var(--ink); font-size: 34px; font-weight: 600; line-height: 1.15; letter-spacing: -0.025em; }
+  .figure-value > span { grid-area: 1 / 1; white-space: nowrap; }
+  .figure-value > span:first-child { visibility: hidden; }
   .figure-value small { margin-left: 5px; font-size: var(--fs-lead); font-weight: 500; letter-spacing: 0; }
   @media (hover: hover) { .figure:hover { background: var(--control-hover); } }
   .figure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

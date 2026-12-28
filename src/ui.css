@@ -15,6 +15,16 @@
   --ui-dropdown-option-radius: calc(var(--ui-dropdown-menu-radius) - var(--ui-dropdown-menu-padding) - 1px);
 }
 
+/*
+ * In the desktop window, live and measured things use the accent as picked, black and white included. `--voice-ink` is for
+ * text in it. The pill does not load this file, and the phone layout keeps the hue in theme.css.
+ */
+:root:not([data-phone='true']) body {
+  --voice: var(--live);
+  --voice-ink: var(--focus);
+  --voice-soft: color-mix(in srgb, var(--focus) 14%, var(--paper));
+}
+
 .ui-focus-ring:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -379,6 +389,16 @@
   width: 28px;
 }
 
+/* A small icon gives under the pointer and springs back. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .icon-btn > svg { transition: transform var(--ui-duration-base) var(--ui-ease-spring); }
+  .icon-btn:not(:disabled):active > svg { transform: scale(0.82); transition-duration: var(--ui-duration-press); }
+  :where(button).ui-dropdown-trigger { transition-property: background-color, border-color, color, box-shadow, transform; }
+  :where(button).ui-dropdown-trigger:not(:disabled):active { transform: scale(0.975); }
+  :where(button).ui-dropdown-option { transition-property: background-color, color, transform; }
+  :where(button).ui-dropdown-option:active { transform: scale(0.985); }
+}
+
 :where(button).icon-btn:hover {
   background: var(--control-active);
   color: var(--ink-strong);
@@ -708,7 +728,7 @@ button.ui-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -
 .ui-badge--ok { background: var(--success-bg); color: var(--success); }
 .ui-badge--warn { background: var(--warning-bg); color: var(--warning); }
 .ui-badge--bad { background: var(--danger-bg); color: var(--danger); }
-.ui-badge--voice { background: var(--voice-soft); color: var(--voice); }
+.ui-badge--voice { background: var(--voice-soft); color: var(--voice-ink, var(--voice)); }
 
 .ui-dot {
   background: var(--ink-faint);

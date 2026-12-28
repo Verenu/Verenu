@@ -42,7 +42,7 @@ Ink is the default accent: black in light mode, white in dark mode. Users can re
 
 ## Voice
 
-`--voice` (`#3a62d8` light, `#8fa9ff` dark) and `--voice-soft` mark things that are live or measured: recording, progress, and the emphasized series in a chart. They are not for buttons, links, or selection. When someone picks an accent or a theme with one, `--voice` follows it, so a page never shows two competing hues. It is adjusted per theme until it reads clearly on that theme's cards, and a theme without an accent keeps the standard blue.
+`--voice` (`#3a62d8` light, `#8fa9ff` dark) and `--voice-soft` mark things that are live or measured: recording, progress, and the emphasized series in a chart. They are not for buttons, links, or selection. In the desktop window they are the accent, whatever it is, so a page never shows a hue nobody picked. `src/ui.css` points `--voice` at `--live`, the accent exactly as picked unless it would vanish into the page. Text in that color uses `--voice-ink`, which is adjusted until it reads clearly. The pill and the Android layout follow a picked accent too, but keep the values above, or the hue of a built-in theme, while no accent is picked.
 
 ## Status
 

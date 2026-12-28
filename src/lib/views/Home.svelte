@@ -109,6 +109,8 @@
   let appFilter: string | null = null;
   let apps: string[] = [];
   let installedApps: InstalledApp[] = [];
+  /** The search and app the rows on screen answer. Empty for the whole history. */
+  let resultsFor = '';
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   const statsGate = createLatestGate();
   const refreshStats = createLatestRefresher(
@@ -311,6 +313,7 @@
       if (reset) {
         historyError = '';
         unfilteredPageCurrent = !debouncedSearch.trim() && !appFilter;
+        resultsFor = unfilteredPageCurrent ? '' : JSON.stringify([debouncedSearch.trim(), appFilter]);
       }
       hasMoreHistory = cached.hasMore;
     },
@@ -557,6 +560,7 @@
     {apps}
     {installedApps}
     {appFilter}
+    {resultsFor}
     onSearchChange={handleSearchChange}
     onAppFilterChange={handleAppFilterChange}
     onClearFilters={clearHistoryFilters}
@@ -601,11 +605,14 @@
   .stat-stack { flex: none; transition: opacity var(--ui-duration-base) var(--ui-ease-out); }
   .stat-stack.pending { opacity: 0; }
 
+  /* Over the padding of the sticky heading below, which reaches up to here. */
+  .home-head, .content-inner > :global(.dictate-banner), .home-notices { position: relative; z-index: 7; }
+
   .home-notices { display: flex; flex-direction: column; gap: 8px; }
   .home-notices:global(:has(> *)) { margin-bottom: 24px; }
   .home-notices :global(.shortcut-recovery) { margin-bottom: 0; }
 
   @media (max-width: 720px) {
-    .home-head { align-items: flex-start; flex-direction: column; gap: 16px; }
+    .home-head { align-items: flex-start; flex-direction: column; gap: 20px; }
   }
 </style>

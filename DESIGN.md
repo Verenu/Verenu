@@ -29,7 +29,8 @@ Do not define `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.ui-dropdown-*`, or 
 - **Type.** Use the steps in `theme.css`: `--fs-caption` 11.5, `--fs-small` 12.5, `--fs-body` 13.5, `--fs-lead` 15, `--fs-heading` 17, `--fs-title` 24, `--fs-display` 32. Nothing is smaller than 11.5px. Weights are 400, 500, 600. Leave letter spacing alone below 17px. Figures use `ui-num`.
 - **Space.** `--s-1` to `--s-10` on a 4px grid. Rows are at least 52px tall, groups are 28px apart, a page header is followed by 24px.
 - **Corners.** `--r-xs` 6 for chips and menu options, `--r-sm` 8 for controls, `--r-md` 12 for cards, `--r-lg` 16 for dialogs. Inner corners are concentric.
-- **Color.** Ink does the work. `--voice` is only for live and measured things. Status colors always come with a word or icon. Never write a hex value in a component; custom and Omarchy themes replace the tokens.
+- **Color.** Ink does the work. `--voice` is only for live and measured things, and in the desktop window it is always the accent the person has, black or white included. Status colors always come with a word or icon. Never write a hex value in a component; custom and Omarchy themes replace the tokens.
+- **Rearranging.** When a filter changes a list, the rows that stay glide to their new places while the others fold away or open up between them (`home/rearrange.ts`). Results start at the top. Never swap one list for another.
 - **Copy.** A label, then at most one short sentence. Anything longer goes in `help` on a `Row`, which shows an info button. Delete text that repeats the label.
 - **Motion.** Things respond on press, move a few pixels, and settle in under 260ms. Animate only `transform` and `opacity`. No blur, backdrop filters, or animated shadows: WebKitGTK repaints them in software. The phone dock is the one exception, see [Phone layout](#phone-layout). Exits are faster than entrances. `--ui-ease-spring` is for thumbs, checks, and the pill. Under reduced motion, movement becomes a short fade.
 
@@ -55,6 +56,7 @@ A page opens with one answer and a few controls. Everything else is one click aw
 - **Say an inherited value in lighter text,** such as "Medium (default)". Pass it to `CompactSelect` as `display`. "Default" alone hides the answer.
 - **Report a failed action in a message over the page** with `verenu:error`, so nothing on it moves. An inline callout is for a page that could not load. A message with Undo is a `Notice`, which goes to the same place for about 8 seconds and slides in from the window's bottom edge.
 - **Put a form error under its field.** At the bottom of a dialog it points at the wrong thing.
+- **A back button includes the title.** The arrow and the name of the page are one button.
 - **If it looks like a row, all of it is clickable.** A row that opens or goes somewhere is one button, not a label beside a small chevron.
 - **Never highlight a suggestion nobody asked for.** A search list highlights an option only after typing or an arrow key, so Enter cannot add something by surprise.
 - **Say what does not apply beside the heading,** such as "Not used while cleanup is off". A banner that appears above a list moves the list out from under the pointer.
@@ -72,12 +74,12 @@ Measured in WebKitGTK, where these caused the click lag people noticed.
 
 ## Charts
 
-Insights sets the pattern. The title of a chart says what it shows ("You talk most around 2 PM"). One hue, `--voice`, at 40% with the bar that matters at full strength. Every chart has a readable axis or labels, a tooltip that also works from the keyboard, and a sensible picture with one day of data. A figure that is an estimate says so in one short line.
+Insights sets the pattern. The title of a chart says what it shows ("You talk most around 2 PM"). One hue, `--voice`, dimmed, with the bar that matters at full strength. Every chart has a readable axis or labels, a tooltip that also works from the keyboard, and a sensible picture with one day of data. A figure that is an estimate says so in one short line.
 
 - Bars stand on a baseline: flat at the bottom, 4 px corners at the top (`barPath` in `story.ts`), and at most 24 px wide. Only the voice bars, which are Verenu's mark and not a chart, are round at both ends. The Android layout keeps its round bars.
 - Bars grow in once and then change shape into the next data (`growing` in `chartMotion.svelte.ts`). They never blink out and start over.
 - The tooltip appears in place, then glides from point to point with its column marker (`follows`, `ChartTooltip`). It says the value first and stays above the bars it describes.
-- In a ranked list the bar lies behind the name, starts at the text edge, and is flat on that side.
+- In a ranked list the bar lies behind the name and is flat where it starts. An icon gets its own column before the bars (`rank-name led`), on the page's edge.
 
 ## Page layout
 

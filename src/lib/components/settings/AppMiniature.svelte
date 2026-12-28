@@ -51,7 +51,7 @@
   <text class="title" x={LEFT} y="40">Insights</text>
   <text class="number" x={LEFT} y="76">59,570</text>
   <text class="caption" x={LEFT} y="94">words</text>
-  <path class="bars" d={bars} />
+  <path class="bars" class:hue={isAndroid} d={bars} />
   <rect class="pill" x={pill.x} y={pill.y} width={pill.width} height={pill.height} rx={pill.height / 2} />
   <path class="voice" d={voice} />
 </svg>
@@ -71,7 +71,9 @@
   .title { fill: var(--ink); font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
   .number { fill: var(--ink); font-size: 26px; font-weight: 650; letter-spacing: -0.03em; }
   .caption { fill: var(--ink-mute); font-size: 12px; }
-  .bars { fill: var(--voice); }
+  /* What the charts use, see ui.css. A card sets its own accent, so it asks for that directly. */
+  .bars { fill: var(--live); }
+  .bars.hue { fill: var(--voice); }
   .pill { fill: var(--pill-bg); stroke: var(--pill-line); }
   .voice { fill: none; stroke: var(--pill-bar); stroke-width: 2.4; stroke-linecap: round; }
 </style>

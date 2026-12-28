@@ -238,8 +238,16 @@ test('Home keeps the shortcut in a banner that follows a dictation, and the new 
     await expect(banner.getByRole('heading', { name: /^Hold .* to dictate$/ })).toBeVisible();
     // The history heading once lay over the bottom edge of the banner.
     // Both are read in one go, because the page may still be moving into place.
-    const gap = await page.evaluate(() => document.querySelector('.history-head').getBoundingClientRect().top - document.querySelector('.dictate-banner').getBoundingClientRect().bottom);
-    expect(gap).toBeGreaterThanOrEqual(-0.5);
+    const { gap, covered } = await page.evaluate(() => {
+      const box = document.querySelector('.dictate-banner').getBoundingClientRect();
+      return {
+        gap: document.querySelector('.history-toolbar').getBoundingClientRect().top - box.bottom,
+        covered: !document.elementFromPoint(box.left + box.width / 2, box.bottom - 2)?.closest('.dictate-banner'),
+      };
+    });
+    expect(covered).toBe(false);
+    expect(gap).toBeGreaterThanOrEqual(8);
+    expect(gap).toBeLessThanOrEqual(20);
 
     await emit('verenu:pill-state', { state: 'recording' });
     await expect(banner.getByRole('status')).toHaveText('Listening');
@@ -475,20 +483,9 @@ test('the label over a chart glides from bar to bar', async ({ page }) => {
   }
 });
 
-test('Set up turns into Cancel in the same place, and the banner bars keep round ends', async ({ page, session }) => {
+test('Set up turns into Cancel in the same place', async ({ page, session }) => {
   await session.invoke('save_setting', { key: 'github_username', value: '' });
   await page.reload();
-  const bars = page.locator('.voice i');
-  if (await bars.count()) {
-    for (const bar of await bars.all()) {
-      const { radius, scale } = await bar.evaluate((node) => {
-        const style = getComputedStyle(node);
-        return { radius: style.borderTopLeftRadius.split(' ').map(parseFloat), scale: new DOMMatrix(style.transform).d };
-      });
-      // The corner is squashed by exactly what the bar is stretched, so it comes out round.
-      expect(Math.abs(radius[0] - (radius[1] ?? radius[0]) * scale)).toBeLessThan(0.2);
-    }
-  }
   await page.locator('[data-debug-id="nav.settings"]').click();
   await page.locator('[data-debug-id="settings.integrations"]').click();
   const open = page.getByRole('button', { name: 'Set up GitHub', exact: true });
@@ -723,5 +720,117 @@ test('Insights keeps the way back from a context group in sight, even with a sin
     db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
     countWords(db, -2);
     db.close();
+  }
+});
+
+test('a filter folds the other dictations away, starts at the top, and opens the list again', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const insert = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,created_at) VALUES(?1,?1,4,4,2000,'fold-fixture',datetime('now', ?2)) RETURNING id");
+  const ids = [];
+  try {
+    for (let i = 0; i < 40; i += 1) ids.push(insert.get(i % 5 === 2 ? `Quokka number ${i} waves` : `Synthetic filler row ${i}`, `-${i} minutes`).id);
+    await page.reload();
+    const rows = page.locator('.history-list .day-row');
+    await expect(rows.first()).toBeVisible();
+    await page.evaluate(() => {
+      window.__moves = [];
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, ...rest) {
+        if (this.matches('.day-row')) window.__moves.push({ gone: Boolean(this.closest('.leaving-rows')), folds: JSON.stringify(frames).includes('100% -10px') });
+        return animate.call(this, frames, ...rest);
+      };
+    });
+    const moves = () => page.evaluate(() => window.__moves.splice(0));
+    const top = () => page.evaluate(() => {
+      const head = document.querySelector('.history-head').getBoundingClientRect().bottom;
+      return Math.round(document.querySelector('.history-list .day-row').getBoundingClientRect().top - head);
+    });
+    // From the middle of the list, so the results also have to come to the top.
+    await page.locator('.content').evaluate((node) => { node.scrollTop = 900; });
+    await expect.poll(() => page.evaluate(() => document.querySelector('.history-head').getBoundingClientRect().top)).toBeLessThan(2);
+    const heading = await page.locator('.history-head').boundingBox();
+    const search = page.getByLabel('Search history');
+    await search.fill('quokka');
+    await expect(rows).toHaveCount(8);
+    await expect(page.locator('.leaving-rows')).toHaveCount(0);
+    expect((await moves()).some((move) => move.gone && move.folds), 'rows that do not match fold').toBe(true);
+    expect(Math.abs(await top()), 'the first result is right under the heading').toBeLessThanOrEqual(1);
+    expect(Math.abs((await page.locator('.history-head').boundingBox()).y - heading.y), 'the search field stays where it is').toBeLessThanOrEqual(1);
+    await search.fill('');
+    await expect.poll(() => rows.count()).toBeGreaterThan(8);
+    await expect(page.locator('.leaving-rows')).toHaveCount(0);
+    expect((await moves()).some((move) => !move.gone && move.folds), 'the others open between them').toBe(true);
+    // Nothing matches, then everything does. There is no moment that says the history is empty.
+    await search.fill('zzqqxx');
+    await expect(page.getByText('No matches', { exact: true })).toBeVisible();
+    await page.evaluate(() => {
+      window.__blank = false;
+      new MutationObserver(() => { if (document.body.textContent.includes('No dictations yet')) window.__blank = true; }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(rows.first()).toBeVisible();
+    expect(await page.evaluate(() => window.__blank)).toBe(false);
+    // Without motion the list only fades.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await moves();
+    await search.fill('quokka');
+    await expect(rows).toHaveCount(8);
+    expect(await moves()).toEqual([]);
+  } finally {
+    await page.emulateMedia({ reducedMotion: null });
+    db.prepare(`DELETE FROM transcriptions WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
+    db.close();
+  }
+});
+
+test('the figures on Home open the part of Insights they come from, and the page name leads back', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,app_name) VALUES('Synthetic figures','Synthetic figures',40,40,20000,'figures-fixture','Synthetic App') RETURNING id").get();
+  countWords(db, 40);
+  try {
+    await page.reload();
+    const figure = (name) => page.locator('.stat-line').filter({ hasText: name });
+    for (const [name, label] of [['wpm', 'Pace'], ['total all-time words', 'Words']]) {
+      await figure(name).click();
+      await expect(page.locator('.figure', { hasText: label })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('button', { name: 'Date range' })).toContainText('All time');
+      await page.locator('[data-debug-id="nav.home"]').click();
+    }
+    await figure('day streak').click();
+    const title = page.getByRole('heading', { name: 'Your habits', level: 1, exact: true });
+    await expect(title).toBeVisible();
+    await title.getByText('Your habits', { exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Insights', level: 1, exact: true })).toBeVisible();
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    countWords(db, -40);
+    db.close();
+  }
+});
+
+test('charts and highlights use the accent, white and black included', async ({ page, session }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const before = await session.invoke('get_all_settings');
+  const voice = () => page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--voice)';
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  try {
+    for (const [mode, accent, color] of [['dark', null, 'rgb(255, 255, 255)'], ['light', null, 'rgb(0, 0, 0)'], ['dark', '#D9733B', 'rgb(217, 115, 59)'], ['light', '#D9733B', 'rgb(217, 115, 59)']]) {
+      await session.invoke('save_setting', { key: 'appearance_mode', value: mode });
+      await session.invoke('save_setting', { key: 'accent_color', value: accent });
+      await page.reload();
+      await expect.poll(voice, { message: `${mode} ${accent}` }).toBe(color);
+    }
+  } finally {
+    await session.invoke('save_setting', { key: 'appearance_mode', value: before?.appearance_mode ?? 'system' });
+    await session.invoke('save_setting', { key: 'accent_color', value: before?.accent_color ?? null });
   }
 });

@@ -114,14 +114,14 @@
   [data-state='failed'] .value { color: var(--danger); font-weight: 600; }
   [data-state='failed'] .track { background: var(--danger); }
   [data-state='failed'] .track i { background: transparent; }
-  [data-state='running'] .value { color: var(--voice); }
+  [data-state='running'] .value { color: var(--voice-ink, var(--voice)); }
   [data-state='waiting'] .value, [data-state='not-reached'] .value, [data-state='skipped'] .value { color: var(--ink-faint); }
   .stage[data-state='not-reached'] .track { background: transparent; }
   .total { color: var(--ink); font-size: var(--fs-small); font-variant-numeric: tabular-nums; font-weight: 600; }
   .result { color: var(--ink-mute); font-size: var(--fs-small); }
   [data-result='failed'] .result { color: var(--danger); font-weight: 600; }
   [data-result='partial'] .result { color: var(--warning); font-weight: 600; }
-  [data-result='running'] .result { color: var(--voice); }
+  [data-result='running'] .result { color: var(--voice-ink, var(--voice)); }
   .chevron { color: var(--ink-faint); display: flex; transition: transform var(--ui-duration-fast) var(--ui-ease-out); }
   .chevron.open { transform: rotate(180deg); }
   .why { color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.5; margin: 0; padding: 0 var(--s-4) 11px calc(var(--s-4) + 74px); }

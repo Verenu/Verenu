@@ -5,6 +5,7 @@ import {
   foregroundForDarkSurface,
   isAdaptiveDefaultAccent,
   normalizeAccentColor,
+  liveAccent,
   voiceForAccent,
 } from './accentTheme';
 import { READABLE, contrast, mixHex } from './colorMath';
@@ -47,6 +48,12 @@ describe('accent theme', () => {
       }
     }
     expect(voiceForAccent('#8FA9FF', '#1e1e2e')).toBe('#8FA9FF');
+  });
+
+  it('leaves the accent for charts as it was picked unless it would vanish', () => {
+    for (const paper of [null, '#1e1e2e', '#fdf6e3']) for (const accent of ['#4F7FD8', '#D9733B', '#398E94']) expect(liveAccent(accent, paper)).toBe(accent);
+    expect(contrast(liveAccent('#14163A', '#1e1e2e'), '#1e1e2e')).toBeGreaterThanOrEqual(2);
+    expect(liveAccent('#FFF6C0', null)).toMatch(/var\(--ink\)/);
   });
 
   it('mixes the voice with the text color on the stock page, which can change theme on its own', () => {

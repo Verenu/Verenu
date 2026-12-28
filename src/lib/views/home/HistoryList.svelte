@@ -16,6 +16,7 @@
   import { fmtDuration } from '../insights/helpers';
   import HistoryToolbar from './HistoryToolbar.svelte';
   import HistoryRowMenu from './HistoryRowMenu.svelte';
+  import { planMoves, playMoves, type Box } from './rearrange';
   import { indexAt, offsets, viewFor, type VirtualView } from './virtualWindow';
   import type { InstalledApp } from '../../appMappings';
   import { fmtTime, formatAppLabel, historyItems, type Entry, type RenderItem } from './helpers';
@@ -36,6 +37,8 @@
     apps?: string[];
     installedApps?: InstalledApp[];
     appFilter?: string | null;
+    /** Names the search and app that `recents` answers. Empty for the whole history. It lags behind `search` until the answer is in. */
+    resultsFor?: string;
     onSearchChange?: (value: string) => void;
     onAppFilterChange?: (app: string | null) => void;
     onClearFilters?: () => void;
@@ -64,6 +67,7 @@
     apps = [],
     installedApps = [],
     appFilter = null,
+    resultsFor = '',
     onSearchChange = () => {},
     onAppFilterChange = () => {},
     onClearFilters = () => {},
@@ -169,16 +173,6 @@
     return unfold(node);
   } : still);
   const remove = (node: HTMLElement, id: number) => (deleted.delete(id) && !recents.some((entry) => entry.id === id) ? listItemCollapse(node) : still);
-
-  // Another search or app: the new rows come up out of the old ones instead of blinking in.
-  let shownFilter = '';
-  $effect(() => {
-    void recents;
-    const filter = `${appFilter ?? ''} ${search.trim()}`;
-    if (filter === shownFilter) return;
-    shownFilter = filter;
-    untrack(() => listEl)?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: motionMs(MOTION_MS.base), easing: 'ease-out' });
-  });
 
   let menu = $state.raw<{ entry: Entry; trigger: HTMLElement; keyboard: boolean } | null>(null);
 
@@ -391,6 +385,84 @@
     if (row) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - head - offset;
   }
 
+  // ---- Another search or app ----
+
+  let bodyEl = $state<HTMLElement | null>(null);
+  let shownFor = untrack(() => resultsFor);
+  let endMoves = () => {};
+
+  /** A heading's key names the first entry under it. Here it is the same heading as long as the day is. */
+  const sameKey = (key: string) => key.replace(/^(day-.+)-\d+$/, '$1');
+
+  function rowsDrawn(): { boxes: Box[]; nodes: Map<string, HTMLElement> } {
+    const boxes: Box[] = [];
+    const nodes = new Map<string, HTMLElement>();
+    for (const node of listEl?.children ?? []) {
+      const known = keyOf.get(node);
+      if (!known) continue;
+      const key = sameKey(known.key);
+      const { top, height } = node.getBoundingClientRect();
+      boxes.push({ key, top, height });
+      nodes.set(key, node as HTMLElement);
+    }
+    return { boxes, nodes };
+  }
+
+  $effect.pre(() => {
+    if (resultsFor === shownFor) return;
+    shownFor = resultsFor;
+    untrack(() => {
+      if (!scroller || !bodyEl || !headEl) return;
+      const [ceiling, floor] = [headEl.getBoundingClientRect().bottom, scroller.getBoundingClientRect().bottom];
+      const { boxes, nodes } = rowsDrawn();
+      const before = boxes.filter((box) => box.top < floor && box.top + box.height > ceiling);
+      // Results start at the top of the list, wherever someone was in the old one.
+      const scrollTop = scroller.scrollTop - Math.max(0, ceiling - bodyEl.getBoundingClientRect().top);
+      void tick().then(() => rearrange(before, nodes, scrollTop));
+    });
+  });
+
+  /** The rows that match move up to the top of the list while the others fold away, and the other way around. */
+  function rearrange(before: Box[], old: Map<string, HTMLElement>, scrollTop: number) {
+    endMoves();
+    if (!scroller || !bodyEl) return;
+    const body = bodyEl;
+    const { style } = body;
+    const floor = scroller.getBoundingClientRect().bottom;
+    const padding = parseFloat(getComputedStyle(body.parentElement ?? body).paddingBottom) || 0;
+    const fill = (less: number) => { style.minHeight = `${Math.max(0, floor - body.getBoundingClientRect().top - less)}px`; };
+    // A short list must not pull the page down, away from where the search field is.
+    style.minHeight = scrollTop > 0 ? `${floor + scrollTop}px` : '';
+    if (scroller.scrollTop !== scrollTop) scroller.scrollTop = scrollTop;
+    refreshView();
+    flushSync();
+    const { boxes, nodes } = rowsDrawn();
+    // "Show all" counts towards where the rows end up. The size observer would only add it in the next frame.
+    let longer = false;
+    for (const node of nodes.values()) {
+      const id = keyOf.get(node)?.id ?? null;
+      const text = id === null || longRows.has(id) || openRows.has(id) ? null : node.querySelector<HTMLElement>('.day-text');
+      if (text && text.scrollHeight > text.clientHeight + 2) { longRows.add(id!); longer = true; }
+    }
+    if (longer) flushSync();
+    if (reducedMotionEnabled()) {
+      if (scrollTop > 0) fill(padding);
+      listEl?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: motionMs(MOTION_MS.base), easing: 'ease-out' });
+      return;
+    }
+    const listed = new Set(items.map((item) => sameKey(item.key)));
+    const after = longer ? rowsDrawn().boxes : boxes;
+    // Rows on their way in or out reach past the end of the list. The page must not grow a scroll bar for them.
+    fill(0);
+    style.marginBottom = `${-padding}px`;
+    style.overflowY = 'clip';
+    endMoves = playMoves(body, planMoves(before, after, (key) => listed.has(key)), new Map([...old, ...nodes]), floor, () => {
+      style.marginBottom = style.overflowY = '';
+      if (scrollTop > 0) fill(padding);
+      else style.minHeight = '';
+    });
+  }
+
   onMount(() => {
     const target = document.querySelector<HTMLElement>('.content');
     if (!target) return;
@@ -421,6 +493,7 @@
       for (const name of intents) target.removeEventListener(name, markScrolled);
       rowObserver.disconnect();
       cancelAnimationFrame(settleFrame);
+      endMoves();
       scroller = null;
     };
   });
@@ -461,7 +534,7 @@
     <p class="empty-sub">{historyError}</p>
     <button type="button" class="btn-ghost" onclick={onRetryHistory}>Try again</button>
   </div>
-{:else if recents.length === 0 && !filtersActive}
+{:else if recents.length === 0 && !filtersActive && !resultsFor}
   {#if !cancelledEntry && !failedEntry}
     <div class="empty-state">
       <span class="empty-icon"><Icon name="mic" size={20} /></span>
@@ -475,8 +548,9 @@
     <HistoryToolbar {search} {apps} {installedApps} {appFilter} {onSearchChange} {onAppFilterChange} />
   </div>
 
+  <div class="history-body" bind:this={bodyEl}>
   {#if recents.length === 0}
-    <div class="empty-state">
+    <div class="empty-state" in:fade={{ duration: motionMs(MOTION_MS.base), delay: 220 }}>
       <p class="empty-h">No matches</p>
       <p class="empty-sub">Nothing in your history matches this search.</p>
       <button type="button" class="btn-ghost" onclick={onClearFilters}>Clear filters</button>
@@ -548,6 +622,7 @@
       </div>
     {/if}
   {/if}
+  </div>
 {/if}
 
 {#if menu}
@@ -566,9 +641,9 @@
 {/if}
 
 <style>
-  .recovery { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
+  .recovery { position: relative; z-index: 7; display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
 
-  /* Stays in view while scrolling. The top padding keeps it clear of the window buttons. */
+  /* Stays in view while scrolling. The top padding keeps it clear of the window buttons, and lies under what comes before it. */
   .history-head {
     position: sticky;
     z-index: 6;
@@ -577,14 +652,19 @@
     align-items: center;
     gap: 16px;
     margin-inline: -10px;
-    padding: 10px 10px 8px;
+    margin-top: -4px;
+    padding: 6px 10px 8px;
     background: var(--paper);
   }
   .history-head::after { content: ''; position: absolute; inset: auto 10px 0; height: 1px; background: var(--line); }
-  :global(:is(.app-linux, .app-windows)) .history-head { padding-top: var(--native-titlebar-height, 36px); margin-top: -20px; }
+  :global(:is(.app-linux, .app-windows)) .history-head { padding-top: var(--native-titlebar-height, 36px); margin-top: calc(2px - var(--native-titlebar-height, 36px)); }
 
   .history-day { flex: 0 0 auto; margin: 0; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; line-height: 30px; }
   .history-day span { display: inline-block; }
+
+  .history-body { position: relative; }
+  .history-body > :global(.leaving-rows) { position: absolute; inset: 0; pointer-events: none; }
+  .history-body > :global(.leaving-rows > *) { box-sizing: border-box; }
 
   .day-head {
     box-sizing: border-box;
@@ -662,7 +742,7 @@
   /* Moving on to the next button brings them back, so focus is never on something hidden. */
   .day-row .day-end.copied:has(.icon-btn:not(.copied):focus-visible) .day-actions { opacity: 1; }
   .day-row .day-end.copied:has(.icon-btn:not(.copied):focus-visible) .day-time { opacity: 0; }
-  .day-actions .copied { color: var(--voice); }
+  .day-actions .copied { color: var(--voice-ink); }
 
   /* A copied row is read once: the voice color runs along the words and is gone. */
   .copy-wash { position: absolute; z-index: -1; inset: 0 -10px; overflow: hidden; border-radius: var(--r-sm); pointer-events: none; }
