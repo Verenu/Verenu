@@ -1,17 +1,58 @@
 package com.verenu.app
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.UserManager
 import java.io.File
 
 class VerenuApplication : Application() {
   private val audioMute by lazy { VerenuAudioMute(this) }
 
-  fun updateMediaMute(muted: Boolean) = audioMute.update(muted)
+  private var started = false
+  private var unlockReceiver: BroadcastReceiver? = null
+
+  fun updateMediaMute(muted: Boolean) {
+    if (startIfUnlocked()) audioMute.update(muted)
+  }
 
   override fun onCreate() {
     super.onCreate()
-    updateMediaMute(false)
+    if (!startIfUnlocked()) awaitUnlock()
+  }
+
+  /**
+   * After a restart, a receiver can start this process before the first unlock.
+   * Preferences cannot be read until then, and trying crashes the app.
+   */
+  private fun awaitUnlock() {
+    val receiver = object : BroadcastReceiver() {
+      override fun onReceive(context: Context, intent: Intent) {
+        startIfUnlocked()
+      }
+    }
+    unlockReceiver = receiver
+    registerReceiver(receiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
+    // The unlock can land between the first check and the registration.
+    startIfUnlocked()
+  }
+
+  /**
+   * Runs startup once, as soon as storage is readable. A mute request also goes
+   * through here, so a late unlock broadcast cannot undo it.
+   */
+  @Synchronized
+  private fun startIfUnlocked(): Boolean {
+    if (started) return true
+    if (!getSystemService(UserManager::class.java).isUserUnlocked) return false
+    started = true
+    unlockReceiver?.let(::unregisterReceiver)
+    unlockReceiver = null
+    audioMute.update(false)
     removeOldAnalyticsData()
+    return true
   }
 
   /** Older versions kept a second analytics identity and event queue outside the Rust backend. */

@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Fixed a crash on Android when the phone had restarted and had not been unlocked yet. Verenu now waits for the unlock before reading its saved state.
 - Fixed a way for another program on a Linux desktop to freeze parts of Verenu, such as the tray icon, with one malformed D-Bus message. Opening Verenu again would then hang. Verenu now uses a fixed D-Bus library, and a second launch reaches the running app through a private socket that only your user account can open. macOS uses the same kind of socket. Before, all accounts on a Mac shared one.
 - Moonshine Tiny, Small, and Medium no longer lose a dictation when the model hears speech but returns nothing, even after the retry added earlier. If no other speech model has text either and the recording clearly contains speech, Verenu makes the model write its best guess. The guess can be wrong. Recordings without clear speech, and guesses that only repeat a word, still paste nothing.
 - Verenu can now recover some dictations that Moonshine Tiny, Small, or Medium returned empty even after the retry added earlier. If no speech model has any text and the recording clearly contains speech, Verenu makes the Moonshine model write its best guess. The guess is often wrong. Recordings without clear speech, and guesses that mostly repeat a word or phrase, still paste nothing.
