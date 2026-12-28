@@ -229,11 +229,16 @@ pub fn run(db_path: &Path, report: impl Fn(Progress) + Clone + 'static) -> Resul
         let space = || fs2::available_space(db_path.parent().unwrap_or(db_path)).unwrap_or(u64::MAX);
         let mut free = space();
         if free < needed && !keep_copy {
-            // Older copies can make room for the new one, but not when they may
-            // be the only good ones left.
-            let copies = finished_copies(db_path);
+            // Older copies can make room for the new one. When the database is
+            // damaged they may be the only good ones, so only a copy with the
+            // same damage goes.
+            let copies = if is_intact(db_path) {
+                finished_copies(db_path)
+            } else {
+                existing.iter().filter(|record| !record.intact).map(|record| folder(db_path).join(&record.copy)).collect()
+            };
             let held: u64 = copies.iter().filter_map(|path| std::fs::metadata(path).ok()).map(|metadata| metadata.len()).sum();
-            if free.saturating_add(held) >= needed && is_intact(db_path) {
+            if free.saturating_add(held) >= needed {
                 for path in copies {
                     let _ = std::fs::remove_file(path);
                 }

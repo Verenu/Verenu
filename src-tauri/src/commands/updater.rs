@@ -303,8 +303,10 @@ pub(crate) fn run_update_helper_if_requested() -> bool {
     if let Err(err) = apply_downloaded_update(&args, &mut install) {
         early_update_helper_warn(&err);
     }
+    // After a setup that hung, Verenu may be open again and in use.
+    let already_open = install.launches_are_allowed() && crate::single_instance::is_held();
     install.allow_launches();
-    let open = !args.stay_closed || install.launch_was_asked_for();
+    let open = !already_open && (!args.stay_closed || install.launch_was_asked_for());
     if open && !process_is_running(args.parent_pid) {
         if let Err(err) = relaunch_installed_app(&args.target, helper_exe.as_deref()) {
             early_update_helper_warn(&err);

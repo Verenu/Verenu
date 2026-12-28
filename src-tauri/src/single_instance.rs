@@ -5,7 +5,8 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::Foundation::{HANDLE, WAIT_ABANDONED_0, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
+    CreateEventW, CreateMutexW, OpenEventW, OpenMutexW, ResetEvent, SetEvent, WaitForSingleObject,
+    EVENT_MODIFY_STATE, MUTEX_MODIFY_STATE,
 };
 
 const MUTEX_NAME: &str = "Local\\Verenu.SingleInstance.v1";
@@ -60,6 +61,11 @@ pub(crate) fn acquire() -> Guard {
         }
         let result = unsafe { WaitForSingleObject(HANDLE(mutex.as_raw_handle()), 15_000) };
         if result == WAIT_OBJECT_0 || result == WAIT_ABANDONED_0 {
+            // A process that never listened leaves the request behind, and this
+            // one would take it for its own.
+            unsafe {
+                let _ = ResetEvent(HANDLE(event.as_raw_handle()));
+            }
             return Guard {
                 mutex,
                 _event: event,
@@ -122,11 +128,21 @@ impl Install {
         self.installing = None;
     }
 
+    pub(crate) fn launches_are_allowed(&self) -> bool {
+        self.installing.is_none()
+    }
+
     /// Someone tried to open Verenu meanwhile. The short wait covers a launch
     /// that saw the install just before it ended.
     pub(crate) fn launch_was_asked_for(&self) -> bool {
         self.open_after.as_ref().is_some_and(|event| wait(event, 500))
     }
+}
+
+/// True when a Verenu process is running.
+pub(crate) fn is_held() -> bool {
+    let name = wide(MUTEX_NAME);
+    unsafe { OpenMutexW(MUTEX_MODIFY_STATE, false, PCWSTR(name.as_ptr())).map(|mutex| drop(OwnedHandle::from_raw_handle(mutex.0))).is_ok() }
 }
 
 /// True when an update is being installed. The helper then opens Verenu as
