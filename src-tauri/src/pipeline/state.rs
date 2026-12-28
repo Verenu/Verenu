@@ -532,6 +532,25 @@ pub(crate) fn take_for_app_cancel(state: &SharedState, session: &AppSession) -> 
     }
 }
 
+pub(crate) enum OwnTake {
+    Starting,
+    Recording(audio::RecordingSession, Option<u64>),
+}
+
+/// Takes the user's own recording, or the start of one while the microphone still opens.
+/// Leaves another app's recording alone.
+pub(crate) fn take_own_recording_for_cancel(state: &SharedState) -> Option<OwnTake> {
+    let mut st = lock_state(state).ok()?;
+    if st.current_app().is_some() {
+        return None;
+    }
+    let was_starting = matches!(st.lifecycle, DictationLifecycle::Starting { .. });
+    match take_recording(&mut st, crate::system::media_control::end_dictation_media_pause) {
+        Some((session, mic, _, _)) => Some(OwnTake::Recording(session, mic)),
+        None => was_starting.then_some(OwnTake::Starting),
+    }
+}
+
 /// For Verenu's own text fields. Leaves another app's recording alone.
 pub fn take_recording_plain(state: &SharedState) -> Option<(audio::RecordingSession, Option<u64>)> {
     if lock_state(state).ok()?.current_app().is_some() {
@@ -1195,6 +1214,32 @@ mod tests {
         assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { .. }));
         assert!(reserve_starting_for_app(&state, &AppSession::fixture()).is_err());
         assert!(lock_state(&state).unwrap().app_session.is_none());
+    }
+
+    #[test]
+    fn leaving_the_setup_test_never_ends_an_apps_recording() {
+        for lifecycle in [recording(), DictationLifecycle::Starting { prepend_audio: None }] {
+            let (state, app) = app_state(lifecycle);
+            let before = outcome(&app);
+            assert!(take_own_recording_for_cancel(&state).is_none());
+            let st = lock_state(&state).unwrap();
+            assert!(!st.lifecycle.is_idle());
+            assert!(st.current_app().is_some());
+            drop(st);
+            assert_eq!(outcome(&app), before);
+        }
+    }
+
+    #[test]
+    fn leaving_the_setup_test_ends_the_users_own_recording_even_while_it_starts() {
+        let state = fresh_state();
+        assert!(take_own_recording_for_cancel(&state).is_none());
+        reserve_starting(&state).unwrap();
+        assert!(matches!(take_own_recording_for_cancel(&state), Some(OwnTake::Starting)));
+        assert!(lock_state(&state).unwrap().lifecycle.is_idle());
+        lock_state(&state).unwrap().lifecycle = recording();
+        assert!(matches!(take_own_recording_for_cancel(&state), Some(OwnTake::Recording(..))));
+        assert!(lock_state(&state).unwrap().lifecycle.is_idle());
     }
 
     #[test]

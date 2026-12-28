@@ -4,6 +4,10 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Setup no longer switches you from on-device speech to Groq when you pick a language that no speech model on your device understands. It stays on that step and says so, and you pick another language or a cloud service.
+- Setup asks before it downloads a speech model for another language. Before, changing the language could start one at once.
+- Leaving the speech test in setup no longer throws away a recording that another app is making through Verenu, and it no longer leaves the microphone on if you had just pressed the shortcut.
+- The list of languages in setup opens on Android phones again. It opened behind the page.
 - Fixed the Android dictation pill sometimes staying invisible over a text field. If its entrance animation gets no frames, the pill now appears without it.
 - Fixed a crash on Android when the phone had restarted and had not been unlocked yet. Verenu now waits for the unlock before reading its saved state.
 - Fixed a way for another program on a Linux desktop to freeze parts of Verenu, such as the tray icon, with one malformed D-Bus message. Opening Verenu again would then hang. Verenu now uses a fixed D-Bus library, and a second launch reaches the running app through a private socket that only your user account can open. macOS uses the same kind of socket. Before, all accounts on a Mac shared one.

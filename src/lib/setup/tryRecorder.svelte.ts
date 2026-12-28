@@ -46,7 +46,7 @@ export class TryRecorder {
   /** Names the running recording to the backend, so a late stop never ends a newer one. */
   private recordingId = 0;
   /** Setup moved to another screen. What a try from before still reports is not shown. */
-  private away = false;
+  private away = true;
   private visits = 0;
   private stale = false;
   private startedAt = 0;
@@ -88,7 +88,7 @@ export class TryRecorder {
         setupTest.active = false;
         clearTimeout(this.slowTimer);
         clearTimeout(this.tapTimer);
-        this.discard();
+        if (!this.away) this.discard();
         for (const stop of this.stops) stop();
         window.removeEventListener('keydown', keydown, { capture: true });
         window.removeEventListener('keyup', keyup, { capture: true });
@@ -129,13 +129,19 @@ export class TryRecorder {
     this.reset();
   }
 
-  /** One that is still starting is thrown away as soon as the backend has named it. */
+  /**
+   * Leaves nothing recording. One that is still starting is thrown away as soon as the backend has
+   * named it. Without a number, it is one the native shortcut started. That one may still be opening
+   * the microphone, which nothing here can see, so the backend is always asked.
+   */
   private discard() {
-    // Without a number: the native shortcut started this one, and only the pill's state told us.
-    const native = this.phase === 'listening' && !this.recording && !this.starting;
-    if (this.recording || native) void invoke('discard_setup_try_recording', { recording: native ? null : this.recordingId }).catch(() => {});
+    if (!this.starting) this.throwAway(this.recording ? this.recordingId : null);
     this.recording = false;
     this.practicing = false;
+  }
+
+  private throwAway(recording: number | null) {
+    void invoke('discard_setup_try_recording', { recording }).catch(() => {});
   }
 
   /** True for reports from a try that was left behind, up to the one that ends it. */
@@ -250,10 +256,11 @@ export class TryRecorder {
       this.recordingId = await invoke<number>('start_setup_try_recording');
       this.recording = true;
       this.stale = false;
-      if (left()) this.discard();
+      if (left()) { this.throwAway(this.recordingId); this.recording = false; this.practicing = false; }
     } catch (err) {
       // The native shortcut got there first and is already recording.
-      if (!left() && classifyIpcError(err).kind !== 'already-recording') this.fail(err);
+      const native = classifyIpcError(err).kind === 'already-recording';
+      if (left()) { if (native) this.throwAway(null); } else if (!native) this.fail(err);
     } finally {
       this.starting = false;
     }

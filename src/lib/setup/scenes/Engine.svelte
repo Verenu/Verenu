@@ -31,12 +31,14 @@
     <LanguagePick {flow} />
   </div>
 {:else if plan === null}
-  <h1 tabindex="-1">Verenu needs a key to hear you.</h1>
+  <h1 tabindex="-1">{flow.unsupportedLanguage ? `${flow.unsupportedLanguage} needs a cloud service.` : 'Verenu needs a key to hear you.'}</h1>
   <div>
-    <p>{flow.localSupported === false || !flow.localUnsupportedReason
+    <p>{flow.unsupportedLanguage
+      ? `No speech model on this ${computerWord} understands it. A cloud service does, and Groq gives you a key for free. You can also pick another language.`
+      : flow.localSupported === false || !flow.localUnsupportedReason
       ? `This ${computerWord} can't turn your voice into words by itself, so a speech service does it. A key is like a password for that service. Groq gives you one for free.`
       : flow.localUnsupportedReason}</p>
-    <div class="acts"><button class="btn-primary main" data-primary onclick={onkey}>Continue</button></div>
+    <div class="acts"><button class="btn-primary main" data-primary onclick={onkey}>{flow.unsupportedLanguage ? 'Use an API key' : 'Continue'}</button></div>
     <LanguagePick {flow} />
   </div>
 {:else}

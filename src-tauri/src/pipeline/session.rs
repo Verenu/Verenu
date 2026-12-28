@@ -273,6 +273,9 @@ pub struct RecordingStartOptions {
     pub app_session: Option<uuid::Uuid>,
 }
 
+/// Someone cancelled the start while the microphone was still opening.
+const START_CANCELLED: &str = "Recording start reservation was lost before the microphone opened";
+
 pub fn start_recording_session(
     app: &AppHandle,
     state: &SharedState,
@@ -303,6 +306,10 @@ pub fn start_recording_session(
             app_session: None,
         },
     ) {
+        if e == START_CANCELLED {
+            log::info!("start recording: cancelled before the microphone opened");
+            return;
+        }
         log::error!("start recording: {e}");
         crate::system::dictation_records::push(crate::system::dictation_records::DictationRecord {
             started_at_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
@@ -476,9 +483,7 @@ pub fn start_recording_session_ex_with_context(
                 if let Some(session_id) = exclusive_mic_session_id {
                     crate::system::volume::release_mic(session_id);
                 }
-                return Err(
-                    "Recording start reservation was lost before the microphone opened".to_string(),
-                );
+                return Err(START_CANCELLED.to_string());
             }
         };
         st.recording_context = Some(recording_context.clone());
@@ -608,10 +613,7 @@ pub fn start_recording_session_ex_with_context(
                     if options.durable {
                         super::failover::abandon_live();
                     }
-                    return Err(
-                        "Recording start reservation was lost before the microphone opened"
-                            .to_string(),
-                    );
+                    return Err(START_CANCELLED.to_string());
                 }
                 if pause_media {
                     crate::system::media_control::begin_dictation_media_pause();

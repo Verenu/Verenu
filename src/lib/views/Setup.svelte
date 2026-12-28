@@ -160,7 +160,7 @@
   const afterTry = () => flow.go('choices');
   function afterChoices() {
     if (needsTyping) flow.go('typing');
-    else if (noShortcut) flow.go('done'); // it says how to turn the shortcut on
+    else if (noShortcut || !flow.engineReady) flow.go('done'); // it says what is still missing
     else void flow.finish();
   }
   function useKey() {
@@ -247,7 +247,7 @@
   {#if flow.loaded}
     <header>
       {#if back}<button class="btn-quiet" data-back onclick={() => flow.go(back, 'jumped')}>Back</button>{/if}
-      {#if ['engine', 'key', 'microphone', 'try', 'typing'].includes(screen) && !flow.firstWords}
+      {#if ['engine', 'key', 'microphone', 'try', 'typing'].includes(screen) && !flow.firstWords && !flow.deviceBlocked}
         <button class="btn-quiet later" onclick={() => flow.go('done', 'skipped')}>Finish later</button>
       {/if}
     </header>
@@ -294,7 +294,7 @@
             onkey={useKey} onengine={() => flow.go('engine', 'jumped')} onnext={afterTry} />
           {#if flow.saveError && flow.firstWords}<p class="note bad" role="alert">{flow.saveError}</p>{/if}
         {:else if screen === 'choices'}
-          <Choices {flow} next={needsTyping || noShortcut ? 'Continue' : 'Open Verenu'} onnext={afterChoices} />
+          <Choices {flow} next={needsTyping || noShortcut || !flow.engineReady ? 'Continue' : 'Open Verenu'} onnext={afterChoices} onkey={useKey} />
         {:else if screen === 'typing'}
           <Permission {permissions} kind="typing" onlater={() => flow.go('done', 'skipped')} onnext={() => flow.go('done')} />
         {:else}<Done {flow} {permissions} {pace} {noMicrophone} />

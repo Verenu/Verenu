@@ -17,6 +17,7 @@ vi.mock('../tauri', () => ({
 }));
 
 import SetupFlowHarness from './SetupFlowHarness.svelte';
+import Choices from './scenes/Choices.svelte';
 import type { SetupFlow } from './setupFlow.svelte';
 import type { TryRecorder } from './tryRecorder.svelte';
 import { appStore } from '../stores';
@@ -26,7 +27,7 @@ import { SETUP_PROGRESS_VERSION } from './setupProgress';
 const model = (id: string, size_mb: number) => ({ id, name: id, size_mb, is_downloaded: false, is_downloading: false, install_kind: 'managed' });
 
 /** Backend double. Downloads wait until the test finishes them. */
-function backend(options: { settings?: Record<string, unknown>; keys?: Record<string, boolean>; validation?: string; local?: boolean } = {}) {
+function backend(options: { settings?: Record<string, unknown>; keys?: Record<string, boolean>; validation?: string; local?: boolean; ramMb?: number } = {}) {
   const settings: Record<string, unknown> = { ...options.settings };
   const keys: Record<string, boolean> = { ...options.keys };
   const models = [model('parakeet-v3', 456), model('moonshine-small', 99), model('sense-voice', 152), model('whisper-small', 465)];
@@ -48,7 +49,7 @@ function backend(options: { settings?: Record<string, unknown>; keys?: Record<st
       case 'save_api_key': keys[args.provider as string] = true; return undefined;
       case 'validate_api_key': return { ok: options.validation !== 'invalid', status: options.validation ?? 'valid', message: '' };
       case 'local_models_supported_on_this_platform': return options.local ?? true;
-      case 'get_hardware_capabilities': return { total_ram_mb: 16000, free_ram_mb: 8000, gpus: [] };
+      case 'get_hardware_capabilities': return { total_ram_mb: options.ramMb ?? 16000, free_ram_mb: 8000, gpus: [] };
       case 'list_local_stt_models': return models.map((entry) => ({ ...entry, is_downloading: entry.id === downloading }));
       case 'get_local_transcription_state': return { current_model_id: null, is_loaded: false, is_loading: false, is_downloading: downloading !== null, downloading_model_id: downloading };
       case 'download_local_stt_model': {
@@ -66,9 +67,9 @@ function backend(options: { settings?: Record<string, unknown>; keys?: Record<st
   return { settings, downloads };
 }
 
-async function start(): Promise<{ flow: SetupFlow; recorder: TryRecorder }> {
+async function start({ shown = true } = {}): Promise<{ flow: SetupFlow; recorder: TryRecorder }> {
   let made: { flow: SetupFlow; recorder: TryRecorder } | undefined;
-  render(SetupFlowHarness, { expose: (flow: SetupFlow, recorder: TryRecorder) => { made = { flow, recorder }; } });
+  render(SetupFlowHarness, { shown, expose: (flow: SetupFlow, recorder: TryRecorder) => { made = { flow, recorder }; } });
   await made!.flow.load();
   return made!;
 }
@@ -134,7 +135,7 @@ describe('on-device speech', () => {
   });
 
   it('continues the download for someone who quit halfway', async () => {
-    const { downloads } = backend({ settings: { setup_progress: { version: 2, step: 4, provider: 'local', downloading: true } } });
+    const { downloads } = backend({ settings: { setup_progress: { version: 2, step: 4, provider: 'local', downloading: ['moonshine-small', 'parakeet-v3'] } } });
     const { flow } = await start();
     expect(flow.scene).toBe('try');
     expect(flow.engine).toBe('device');
@@ -148,8 +149,124 @@ describe('on-device speech', () => {
   });
 });
 
+describe('changing the language after choosing on-device speech', () => {
+  /** Too little memory for Whisper, the only model here that knows Swahili. */
+  const small = { ramMb: 3300 };
+  const settled = () => new Promise((done) => setTimeout(done, 20));
+  async function speaking(options: Parameters<typeof backend>[0] = {}) {
+    const made = backend(options);
+    const { flow, recorder } = await start();
+    flow.chooseDevice();
+    flow.go('try');
+    // Every model the plan names arrives, one after the other.
+    for (let done = 0; done < (flow.plan?.starter ? 2 : 1); done++) {
+      await waitFor(() => expect(made.downloads).toHaveLength(done + 1));
+      made.downloads[done].finish();
+    }
+    await waitFor(() => expect(flow.canDictate).toBe(true));
+    flow.firstWords = 'Hello there.';
+    flow.go('choices');
+    return { ...made, flow, recorder };
+  }
+  const choices = (flow: SetupFlow, onkey = vi.fn()) => ({ onkey, ...render(Choices, { flow, next: 'Continue', onnext: vi.fn(), onkey }) });
+
+  it('never saves a cloud service because the language has no model here', async () => {
+    const { flow, settings } = await speaking(small);
+    const before = settings.transcription_default_model;
+    expect(before).toMatch(/^local\//);
+    flow.language = 'sw';
+    await settled();
+    expect(flow.plan).toBeNull();
+    expect(await flow.finish()).toBe(false);
+    expect(flow.saveError).toContain('Swahili');
+    expect(settings.transcription_default_model).toBe(before);
+    expect(settings.transcription_provider).toBe('local');
+    expect(settings.setup_complete).toBeUndefined();
+    expect(appStore.setupComplete).toBe(false);
+  });
+
+  it('keeps them on the step and says why, until they pick another language or a service', async () => {
+    const { flow } = await speaking(small);
+    const { getByRole, getByTestId, queryByTestId, onkey } = choices(flow);
+    const next = getByRole('button', { name: 'Continue' }) as HTMLButtonElement;
+    expect(next.disabled).toBe(false);
+    flow.language = 'sw';
+    await tick();
+    expect(next.disabled).toBe(true);
+    expect(getByTestId('language-blocked').textContent).toContain('understands Swahili');
+    await fireEvent.click(getByRole('button', { name: 'Use a cloud service' }));
+    expect(onkey).toHaveBeenCalledOnce();
+    flow.language = 'en';
+    await tick();
+    expect(next.disabled).toBe(false);
+    expect(queryByTestId('language-blocked')).toBeNull();
+  });
+
+  it('writes a service only once they choose one', async () => {
+    const { flow, settings } = await speaking({ ...small, keys: { groq: true } });
+    flow.language = 'sw';
+    await settled();
+    expect(settings.transcription_provider).toBe('local');
+    flow.chooseKey('groq');
+    await waitFor(() => expect(settings.transcription_default_model).toBe('groq/whisper-large-v3-turbo'));
+    expect(await flow.finish()).toBe(true);
+  });
+
+  it('says so on the first choice too, before anything was downloaded', async () => {
+    backend(small);
+    const { flow } = await start();
+    flow.language = 'sw';
+    await tick();
+    expect(flow.unsupportedLanguage).toBe('Swahili');
+    flow.language = 'en';
+    await tick();
+    expect(flow.unsupportedLanguage).toBe('');
+  });
+
+  it('asks before downloading a model for another language', async () => {
+    const { flow, downloads } = await speaking();
+    const before = downloads.length;
+    const { getByRole, getByTestId } = choices(flow);
+    flow.language = 'ja';
+    await settled();
+    expect(flow.plan?.main.id).toBe('sense-voice');
+    expect(downloads).toHaveLength(before);
+    expect((getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(getByTestId('language-download').textContent).toContain('Japanese');
+    await fireEvent.click(getByRole('button', { name: 'Download, 152 MB' }));
+    await waitFor(() => expect(downloads[before]?.id).toBe('sense-voice'));
+    expect((getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('downloads nothing for a language changed on the way back to the first choice', async () => {
+    const { downloads } = backend();
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.go('try');
+    await waitFor(() => expect(downloads.map((item) => item.id)).toEqual(['moonshine-small']));
+    flow.go('engine', 'jumped');
+    flow.language = 'ja';
+    downloads[0].finish();
+    await settled();
+    expect(downloads).toHaveLength(1);
+    expect(await flow.finish()).toBe(true);
+    expect(localStorage.getItem('verenu-speech-upgrade')).not.toBe('sense-voice');
+  });
+
+  it('forgets no approval and assumes none after a restart', async () => {
+    const { settings } = await speaking();
+    await waitFor(() => expect(settings.setup_progress).toMatchObject({ downloading: ['moonshine-small', 'parakeet-v3'] }));
+    cleanup();
+    const { downloads } = backend({ settings: { transcription_language: 'ja', setup_progress: settings.setup_progress } });
+    const { flow } = await start();
+    await settled();
+    expect(downloads).toHaveLength(0);
+    expect(flow.scene).toBe('engine');
+  });
+});
+
 describe('saved progress', () => {
-  const progress = (step: number, provider: string) => ({ settings: { setup_progress: { version: SETUP_PROGRESS_VERSION, step, provider, downloading: provider === 'local' } } });
+  const progress = (step: number, provider: string) => ({ settings: { setup_progress: { version: SETUP_PROGRESS_VERSION, step, provider, ...(provider === 'local' ? { downloading: ['moonshine-small', 'parakeet-v3'] } : {}) } } });
   /** Holds back the first answer about saved keys. */
   function slowKeys() {
     const answer = invoke.getMockImplementation()!;
@@ -448,9 +565,36 @@ describe('test dictation', () => {
     expect(recorder.phase).toBe('listening');
     recorder.visit(false);
     expect(calls('discard_setup_try_recording')).toEqual([{ recording: null }]);
-    recorder.visit(true);
+  });
+
+  it('ends a native recording whose microphone was still opening when they left', async () => {
+    // The shortcut was pressed, and the pill has not said so yet.
+    const { recorder } = await ready();
+    expect(recorder.phase).toBe('idle');
+    recorder.visit(false);
+    expect(calls('discard_setup_try_recording')).toEqual([{ recording: null }]);
     recorder.visit(false);
     expect(calls('discard_setup_try_recording')).toHaveLength(1);
+  });
+
+  it('ends a native recording that won the race against the window when they leave', async () => {
+    const { recorder } = await ready();
+    const answer = invoke.getMockImplementation()!;
+    let refuse!: (why: unknown) => void;
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => command === 'start_setup_try_recording'
+      ? new Promise<number>((_, reject) => { refuse = reject; }) : answer(command, args));
+    const starting = recorder.start();
+    recorder.visit(false);
+    refuse('Already recording');
+    await starting;
+    expect(calls('discard_setup_try_recording')).toEqual([{ recording: null }]);
+  });
+
+  it('asks for nothing before the test was ever shown', async () => {
+    backend();
+    const { recorder } = await start({ shown: false });
+    recorder.visit(false);
+    expect(calls('discard_setup_try_recording')).toHaveLength(0);
   });
 
   it('does not show text from a try they left behind', async () => {

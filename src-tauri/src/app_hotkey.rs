@@ -334,6 +334,8 @@ pub(crate) fn setup_hotkey(app: &mut tauri::App, shared: SharedState) {
                             }
                             start_recording_session(&app_hk, &state_hk, "handsfree", true);
                             crate::core::hotkey::set_handless_active(true);
+                            // The start can fail, or setup can cancel it when the test is left.
+                            pipeline::clear_handless_if_idle(&state_hk);
                             if carried.is_some()
                                 && lock_app_state(&state_hk)
                                     .is_some_and(|st| st.lifecycle.is_recording())

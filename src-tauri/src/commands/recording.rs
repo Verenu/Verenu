@@ -203,7 +203,8 @@ pub async fn stop_setup_try_recording(
 }
 
 /// Throws away the setup recording that `start_setup_try_recording` named. A late call never
-/// touches a recording that started after it. Without a number, it is one the native shortcut started.
+/// touches a recording that started after it. Without a number, it is one the native shortcut
+/// started, which another app's recording never is.
 #[tauri::command]
 pub async fn discard_setup_try_recording(
     app: AppHandle,
@@ -211,18 +212,25 @@ pub async fn discard_setup_try_recording(
     recording: Option<u64>,
 ) -> Result<(), String> {
     let taken = match recording {
-        Some(recording) => pipeline::take_reserved_recording(state.inner(), recording),
-        None => pipeline::take_recording_for_cancel(state.inner()),
+        Some(recording) => pipeline::take_reserved_recording(state.inner(), recording)
+            .map(|(session, mic, _, _)| pipeline::OwnTake::Recording(session, mic)),
+        None => pipeline::take_own_recording_for_cancel(state.inner()),
     };
-    if let Some((session, exclusive_mic_session_id, _, _)) = taken {
-        crate::core::hotkey::set_handless_active(false);
-        pipeline::discard_recording(&app, state.inner(), session, exclusive_mic_session_id).await;
-        // The native shortcut also keeps a copy for recovery after a crash.
-        if recording.is_none() && lock_state(&state)?.lifecycle.is_idle() {
-            pipeline::failover::abandon_live();
+    match taken {
+        Some(pipeline::OwnTake::Recording(session, exclusive_mic_session_id)) => {
+            crate::core::hotkey::set_handless_active(false);
+            pipeline::discard_recording(&app, state.inner(), session, exclusive_mic_session_id).await;
+            // The native shortcut also keeps a copy for recovery after a crash.
+            if recording.is_none() && lock_state(&state)?.lifecycle.is_idle() {
+                pipeline::failover::abandon_live();
+            }
         }
-    } else if recording.is_none() {
-        pipeline::hide_pill(&app);
+        // The microphone is still opening. It closes as soon as it finds its start cancelled.
+        Some(pipeline::OwnTake::Starting) => {
+            crate::core::hotkey::set_handless_active(false);
+            pipeline::hide_pill(&app);
+        }
+        None => {}
     }
     Ok(())
 }
