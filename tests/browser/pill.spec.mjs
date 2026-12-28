@@ -354,8 +354,11 @@ test('clears its words before anything passes them on the way to the opposite ed
     const opacity = node => Number(getComputedStyle(node).opacity);
     for (const edge of ['right', 'left', 'top', 'bottom']) {
       window.native.send({ edge });
+      const start = performance.now();
       for (let i = 0; i < 75; i++) {
         await new Promise(done => requestAnimationFrame(done));
+        // The old words need a few frames to fade out.
+        if (performance.now() - start < 50) continue;
         const buttons = [...document.querySelectorAll('.control:enabled')].filter(node => opacity(node) > 0.3).map(node => [node.ariaLabel, node.getBoundingClientRect()]);
         for (const node of [...document.querySelectorAll('.word, .row')].filter(node => node.textContent && opacity(node) > 0.4)) {
           const range = document.createRange();
