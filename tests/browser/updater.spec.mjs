@@ -54,10 +54,10 @@ test('an installed update says that Verenu restarts by itself', async ({ page })
     const { appStore } = await import('/src/lib/stores.svelte.ts');
     appStore.updateInfo = { version: '99.0.0', assetName: 'Verenu_99.0.0_amd64.AppImage', downloadUrl: 'https://example.invalid/synthetic.AppImage', installMode: 'install' };
     appStore.updateInstalled = true;
-    appStore.updateProgress = 'Update installed. Restarting Verenu…';
+    appStore.updateProgress = 'Update ready. Restarting Verenu…';
   });
   const row = page.locator('[data-setting-target="about-updates"]');
-  await expect(row.getByText('Update installed. Restarting Verenu…')).toBeVisible();
+  await expect(row.getByText('Update ready. Restarting Verenu…')).toBeVisible();
   await expect(row.getByRole('button', { name: 'Installed', exact: true })).toBeDisabled();
   await expect(page.locator('[data-update-card]')).toContainText('It comes back the way you left it.');
 });
@@ -264,12 +264,12 @@ test('developer reinstall survives navigation and restarts by itself', async ({ 
   await expect(button).toBeDisabled();
   completeInstall();
   await expect(button).toBeDisabled();
-  await expect(page.getByRole('status').filter({ hasText: 'v0.21.0 installed' })).toContainText('restarts by itself');
+  await expect(page.getByRole('status').filter({ hasText: 'v0.21.0 is ready' })).toContainText('restarts by itself');
   await page.getByRole('tab', { name: 'Overview', exact: true }).click();
   await page.getByRole('tab', { name: 'Developer Settings' }).click();
   await expect(button).toHaveText('Reinstall latest');
   await expect(button).toBeDisabled();
-  await expect(page.getByRole('status').filter({ hasText: 'v0.21.0 installed' })).toContainText('restarts by itself');
+  await expect(page.getByRole('status').filter({ hasText: 'v0.21.0 is ready' })).toContainText('restarts by itself');
   await page.locator('[data-debug-id="nav.back"]').click();
   await expect(page.locator('[data-update-card]')).toContainText('Restarting into Verenu 99.0.0');
   await expect(page.locator('.update-banner')).toHaveCount(0);

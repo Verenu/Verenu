@@ -12,13 +12,61 @@ static REQUESTED: AtomicBool = AtomicBool::new(false);
 static KEEP_FOCUS_ELSEWHERE: AtomicBool = AtomicBool::new(false);
 
 #[cfg(windows)]
-static INSTALLER: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
-
-/// Runs this installer between closing and opening the app. Windows cannot
-/// replace a program that is running.
+static INSTALLER: std::sync::Mutex<Option<StagedInstaller>> = std::sync::Mutex::new(None);
 #[cfg(windows)]
-pub(crate) fn install_on_restart(installer: std::path::PathBuf) {
-    *INSTALLER.lock().unwrap_or_else(|error| error.into_inner()) = Some(installer);
+static TAKEN_OVER: AtomicBool = AtomicBool::new(false);
+
+/// A checked installer in a folder of its own.
+#[cfg(windows)]
+pub(crate) struct StagedInstaller {
+    pub path: std::path::PathBuf,
+    pub sha256: String,
+}
+
+#[cfg(windows)]
+impl StagedInstaller {
+    pub(crate) fn discard(&self) {
+        if let Some(folder) = self.path.parent() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
+/// Runs this installer once the app has closed. Windows cannot replace a
+/// program that is running.
+#[cfg(windows)]
+pub(crate) fn install_after_exit(installer: StagedInstaller) {
+    if let Some(older) = INSTALLER.lock().unwrap_or_else(|error| error.into_inner()).replace(installer) {
+        older.discard();
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn installer_is_waiting() -> bool {
+    INSTALLER.lock().unwrap_or_else(|error| error.into_inner()).is_some()
+}
+
+/// Another launch is already waiting for this process to end. It would be
+/// running while the installer replaces it, so the update has to wait.
+#[cfg(windows)]
+pub(crate) fn taken_over() {
+    TAKEN_OVER.store(true, Ordering::Release);
+}
+
+/// The app closes in another way than the restart, such as Quit in the tray.
+/// The update still goes in then, unless something else needs the program.
+#[cfg(windows)]
+fn install_after_quit() {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+    let Some(installer) = INSTALLER.lock().unwrap_or_else(|error| error.into_inner()).take() else { return };
+    // If it does not go in, the next start says so and offers it again.
+    crate::update_restart::note_pending_install();
+    if TAKEN_OVER.load(Ordering::Acquire) || unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
+        installer.discard();
+    } else if let Err(error) = crate::commands::spawn_update_helper(&installer, false) {
+        log::error!("could not start the installer: {error}");
+    }
+    log::logger().flush();
 }
 
 /// Quits through the normal shutdown, then starts the installed version.
@@ -32,6 +80,8 @@ pub(crate) fn request(app: &AppHandle, keep_focus_elsewhere: bool) {
 /// restart was requested.
 pub(crate) fn finish(app: &AppHandle) {
     if !REQUESTED.swap(false, Ordering::AcqRel) {
+        #[cfg(windows)]
+        install_after_quit();
         return;
     }
     #[cfg(target_os = "linux")]
@@ -54,7 +104,7 @@ pub(crate) fn finish(app: &AppHandle) {
         let _ = app;
         let installer = INSTALLER.lock().unwrap_or_else(|error| error.into_inner()).take();
         let result = match installer {
-            Some(installer) => crate::commands::spawn_update_helper(&installer).or_else(|error| {
+            Some(installer) => crate::commands::spawn_update_helper(&installer, true).or_else(|error| {
                 log::error!("could not start the installer: {error}");
                 crate::app_tray::spawn_relaunch(&[])
             }),

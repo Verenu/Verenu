@@ -28,12 +28,12 @@ describe('update status page', () => {
     expect(stepShare({ phase: 'search', done: 0, total: 0 })).toBeNull();
   });
   it('says how much space is missing', () => {
-    const failure = { kind: 'disk-full' as const, detail: 'x', missingBytes: 1.5 * 1024 ** 3, canRestore: false };
+    const failure = { kind: 'disk-full' as const, detail: 'x', missingBytes: 1.5 * 1024 ** 3, canRestore: false, copyIsIntact: false };
     expect(failureText(failure, '1').text).toContain('1.5 GB');
     expect(failureText({ ...failure, missingBytes: 10 }, '1').text).toContain('1 MB');
   });
   it('promises a copy only when there is one', () => {
-    const failure = { kind: 'other' as const, detail: 'x', missingBytes: null, canRestore: false };
+    const failure = { kind: 'other' as const, detail: 'x', missingBytes: null, canRestore: false, copyIsIntact: false };
     expect(failureText(failure, '1').safe).not.toContain('copy');
     expect(failureText({ ...failure, canRestore: true }, '1').safe).toContain('copy');
   });

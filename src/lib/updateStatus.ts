@@ -6,6 +6,7 @@ type Failure = {
   detail: string;
   missingBytes: number | null;
   canRestore: boolean;
+  copyIsIntact: boolean;
 };
 export type UpdateSnapshot = {
   stage: 'working' | 'done' | 'failed' | 'restored';
@@ -61,10 +62,10 @@ export function failureText(failure: Failure, version: string): { title: string;
     };
     case 'damaged': return {
       title: 'Part of your saved data cannot be read',
-      text: failure.canRestore
+      text: failure.copyIsIntact
         ? 'You can go back to the copy made before the update, or try again.'
-        : 'Verenu stopped before changing it. Try again, or send a report so it can be looked at.',
-      safe: failure.canRestore ? kept : 'Nothing was deleted. The file is still where it was.',
+        : 'It was already damaged before the update. You can start with an empty history. Verenu keeps the damaged file, so it can still be looked at.',
+      safe: failure.copyIsIntact ? kept : 'Nothing was deleted.',
     };
     case 'newer': return {
       title: 'Your data is from a newer Verenu',

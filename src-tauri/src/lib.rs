@@ -149,6 +149,8 @@ fn start_storage_maintenance(
                         days,
                     ) {
                         Ok(deleted) if deleted > 0 => {
+                            #[cfg(desktop)]
+                            crate::data::db_upgrade::drop_copies_soon();
                             let _ = app_for_work.emit("verenu:history-pruned", ());
                         }
                         Ok(_) => {}
@@ -161,7 +163,7 @@ fn start_storage_maintenance(
                     }
                 }
                 #[cfg(desktop)]
-                crate::data::db_upgrade::prune(
+                crate::data::db_upgrade::tidy(
                     &app_db_path(),
                     retention_days.map_or(crate::data::db_upgrade::COPY_DAYS, |days| days.min(crate::data::db_upgrade::COPY_DAYS)),
                 );
@@ -286,6 +288,8 @@ pub fn run() {
         let prepared = update_status::prepare_database(&instance);
         #[cfg(target_os = "windows")]
         let prepared = update_status::prepare_database(&single_instance);
+        #[cfg(windows)]
+        std::thread::spawn(crate::commands::remove_update_folders);
         update_restart::take_marker();
         #[cfg(target_os = "macos")]
         std::thread::spawn(crate::system::mac_updater::remove_previous_app);
@@ -1102,6 +1106,13 @@ pub fn run() {
         .build({
             #[allow(unused_mut)]
             let mut context = app_context();
+            // Decided when the window is made: Windows gives focus on the first show.
+            #[cfg(windows)]
+            if update_restart::starts_without_focus() {
+                for window in context.config_mut().app.windows.iter_mut().filter(|window| window.label == "main") {
+                    window.focus = false;
+                }
+            }
             #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
             dev_session::apply_config(context.config_mut())
                 .expect("failed to apply dev session config");

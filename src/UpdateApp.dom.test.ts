@@ -39,7 +39,7 @@ it('asks to be shown once it has something to show, and follows the work', async
 });
 
 it('offers retry, restore and a report after a failure', async () => {
-  native.status = { ...base, stage: 'failed', failure: { kind: 'other', detail: 'no such column', missingBytes: null, canRestore: true } };
+  native.status = { ...base, stage: 'failed', failure: { kind: 'other', detail: 'no such column', missingBytes: null, canRestore: true, copyIsIntact: true } };
   render(UpdateApp);
   await screen.findByText('Your data could not be updated');
   await fireEvent.click(screen.getByRole('button', { name: 'Restore my data' }));
@@ -52,8 +52,18 @@ it('offers retry, restore and a report after a failure', async () => {
 });
 
 it('never offers a restore for data from a newer version', async () => {
-  native.status = { ...base, stage: 'failed', failure: { kind: 'newer', detail: 'v50', missingBytes: null, canRestore: true } };
+  native.status = { ...base, stage: 'failed', failure: { kind: 'newer', detail: 'v50', missingBytes: null, canRestore: true, copyIsIntact: true } };
   render(UpdateApp);
   await screen.findByRole('button', { name: 'Get the newest version' });
   expect(screen.queryByRole('button', { name: 'Restore my data' })).toBeNull();
+});
+
+it('offers an empty start when the copy is as damaged as the data', async () => {
+  native.status = { ...base, stage: 'failed', failure: { kind: 'damaged', detail: 'malformed', missingBytes: null, canRestore: true, copyIsIntact: false } };
+  render(UpdateApp);
+  await screen.findByText('Part of your saved data cannot be read');
+  expect(screen.queryByRole('button', { name: 'Restore my data' })).toBeNull();
+  expect(screen.queryByText(/dictations are safe/)).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Start empty' }));
+  expect(native.calls).toContain('update_status_start_empty');
 });

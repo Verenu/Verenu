@@ -25,6 +25,14 @@ pub(crate) fn progress(app: &AppHandle, phase: &'static str, downloaded: u64, to
     );
 }
 
+/// Whether the file on disk still is the one that was checked.
+#[cfg(any(test, windows))]
+pub(crate) fn has_checksum(path: &Path, expected: &str) -> bool {
+    let mut hash = Sha256::new();
+    std::fs::File::open(path).and_then(|mut file| std::io::copy(&mut file, &mut hash)).is_ok()
+        && format!("{:x}", hash.finalize()).eq_ignore_ascii_case(expected)
+}
+
 pub(crate) async fn download_file(
     url: &str,
     destination: &Path,

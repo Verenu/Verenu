@@ -134,6 +134,16 @@ pub(crate) async fn install(app: &AppHandle, url: &str, channel: crate::api::upd
     .map_err(|error| error.to_string())?
 }
 
+fn swap(one: &Path, other: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(std::io::Error::other);
+    let (one, other) = (name(one)?, name(other)?);
+    match unsafe { libc::renamex_np(one.as_ptr(), other.as_ptr(), libc::RENAME_SWAP) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
 fn replace(image: &Path, folder: &Path) -> Result<(), String> {
     let bundle = app_bundle().ok_or("Verenu is not running from an app bundle")?;
     let parent = bundle.parent().ok_or("The app has no folder")?;
@@ -154,6 +164,14 @@ fn replace(image: &Path, folder: &Path) -> Result<(), String> {
         "The new app is not signed like this one",
     )?;
     let previous = parent.join(format!("{PREVIOUS_PREFIX}{id}.app"));
+    // In one step, so a power cut never leaves the folder without an app.
+    if swap(&next.0, &bundle).is_ok() {
+        if let Err(error) = std::fs::rename(&next.0, &previous) {
+            log::warn!("could not keep the previous app: {error}");
+        }
+        return Ok(());
+    }
+    // Not every file system can swap.
     std::fs::rename(&bundle, &previous).map_err(|error| format!("Could not move the old app: {error}"))?;
     if let Err(error) = std::fs::rename(&next.0, &bundle) {
         let restored = std::fs::rename(&previous, &bundle);

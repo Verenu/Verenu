@@ -127,6 +127,9 @@
           <div class="actions">
             {#if failure?.kind === 'newer'}
               <button type="button" class="btn-primary" onclick={() => void openExternal(RELEASES)}>Get the newest version</button>
+            {:else if failure?.kind === 'damaged' && !failure.copyIsIntact}
+              <button type="button" class="btn-primary" disabled={busy} onclick={() => void act('update_status_start_empty')}>Start empty</button>
+              <button type="button" class="btn-ghost" disabled={busy} onclick={() => void act('update_status_retry')}>Try again</button>
             {:else}
               <button type="button" class="btn-primary" disabled={busy} onclick={() => void act('update_status_retry')}>Try again</button>
               {#if failure?.canRestore}

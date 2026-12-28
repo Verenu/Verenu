@@ -85,6 +85,7 @@ pub(crate) fn listen_for_takeover(app: &tauri::AppHandle) {
             let _ = CloseHandle(event);
         }
         if result == WAIT_OBJECT_0 {
+            crate::relaunch::taken_over();
             app.exit(0);
         }
     });

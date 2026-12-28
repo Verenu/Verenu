@@ -550,7 +550,10 @@ mod tests {
             .await
             .unwrap();
         worker.join().unwrap();
-        assert_eq!(std::fs::read(target).unwrap(), body);
+        assert!(crate::system::update_download::has_checksum(&target, &hash));
+        assert_eq!(std::fs::read(&target).unwrap(), body);
+        std::fs::write(&target, b"changed later").unwrap();
+        assert!(!crate::system::update_download::has_checksum(&target, &hash));
         assert_eq!(phases, ["downloading", "verifying"]);
         let (url, worker) = http_fixture(response);
         assert!(

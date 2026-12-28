@@ -236,6 +236,17 @@ pub(crate) fn should_start_quietly() -> bool {
     parse_marker(&bytes, "", chrono::Utc::now().timestamp()).0.is_some_and(|window| window.hidden || !window.focused)
 }
 
+/// For an update that goes in without the usual restart. If it did not, the
+/// next start can say so.
+#[cfg(windows)]
+pub(crate) fn note_pending_install() {
+    let version = lock(&STATUS).version.clone();
+    let window = WindowState { focused: true, saved_at: chrono::Utc::now().timestamp(), ..Default::default() };
+    if let Err(error) = write_marker(&Marker { version, window }) {
+        log::warn!("update restart: could not leave a note: {error}");
+    }
+}
+
 /// Drops the note, so the next start is an ordinary one.
 pub(crate) fn forget() {
     let _ = std::fs::remove_file(marker_path());
@@ -255,6 +266,11 @@ pub(crate) fn take_marker() {
     *lock(&NOT_INSTALLED) = failed;
 }
 
+#[cfg(windows)]
+pub(crate) fn starts_without_focus() -> bool {
+    lock(&WINDOW).as_ref().is_some_and(|window| window.hidden || !window.focused)
+}
+
 /// Shows the main window at launch, or brings it back as it was before an update.
 pub(crate) fn show_after_start(app: &AppHandle) {
     let Some(state) = lock(&WINDOW).take() else {
@@ -272,7 +288,9 @@ pub(crate) fn show_after_start(app: &AppHandle) {
         return;
     }
     if state.maximized {
-        window.maximize().ok();
+        if state.focused {
+            window.maximize().ok();
+        }
     } else if let Some([x, y, width, height]) = state.area {
         // A monitor may be gone since.
         let reachable = window.available_monitors().is_ok_and(|monitors| {
@@ -290,23 +308,34 @@ pub(crate) fn show_after_start(app: &AppHandle) {
         crate::show_main_window(app);
         return;
     }
+    show_without_focus(&window);
     if state.minimized {
         window.minimize().ok();
+    } else if state.maximized {
+        maximize_without_focus(&window);
     }
-    show_without_focus(&window);
 }
 
-pub(crate) fn show_without_focus(window: &tauri::WebviewWindow) {
+/// Windows always activates a window it maximizes.
+fn maximize_without_focus(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    let used_before = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    window.maximize().ok();
     #[cfg(windows)]
     {
-        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE};
-        let minimized = window.is_minimized().unwrap_or(false);
-        if let Ok(handle) = window.hwnd() {
-            unsafe {
-                let _ = ShowWindow(windows::Win32::Foundation::HWND(handle.0), if minimized { SW_SHOWMINNOACTIVE } else { SW_SHOWNOACTIVATE });
-            }
+        // Answered by the window's own thread, so it has been maximized by now.
+        let _ = window.is_maximized();
+        if !used_before.is_invalid() {
+            let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(used_before) };
         }
     }
+}
+
+/// On Windows the window has to be created with `focused(false)` for this.
+pub(crate) fn show_without_focus(window: &tauri::WebviewWindow) {
+    // Without this a Mac shows no Dock icon until the window is clicked.
+    #[cfg(target_os = "macos")]
+    crate::system::mac_app::set_regular_activation_policy_on_main_thread(window.app_handle());
     window.show().ok();
 }
 

@@ -48,7 +48,7 @@ export async function reinstallLatestUpdate(state: ReinstallState): Promise<void
       state.message = 'Approve the update in the Android installer.';
       appStore.updateProgress = state.message;
     } else if (result.outcome === 'installed') {
-      state.message = `v${result.version} installed. Verenu restarts by itself.`;
+      state.message = `v${result.version} is ready. Verenu restarts by itself.`;
       markInstalled();
     } else {
       throw new Error('The updater returned an unexpected result.');

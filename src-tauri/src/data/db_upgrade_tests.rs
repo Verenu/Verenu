@@ -142,22 +142,83 @@ fn restore_brings_back_the_database_from_before_and_keeps_the_unfinished_one() {
     assert_eq!(inspect(&dir.db()), Need::Change { from: 39, interrupted: false });
 }
 
+/// A change recorded in the journal only, as a crash leaves it.
+fn leave_a_journal(path: &Path) {
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; DELETE FROM transcriptions;").unwrap();
+    // Files copied while the connection is open are what a crash leaves.
+    let held = ["", "-wal", "-shm"].map(|suffix| (suffix, std::fs::read(companion(path, suffix)).unwrap()));
+    drop(conn);
+    for (suffix, bytes) in held {
+        std::fs::write(companion(path, suffix), bytes).unwrap();
+    }
+}
+
 #[test]
 fn a_restore_cut_off_halfway_is_finished_on_the_next_launch() {
-    for moved in [&[][..], &["-wal"], &["-wal", "-shm", ""]] {
+    for steps in 0..=4 {
         let dir = TestDir::new();
         older_database(&dir, 39);
         block_last_step(&dir.db());
         run(&dir.db(), |_| {}).unwrap_err();
+        leave_a_journal(&dir.db());
+        assert!(std::fs::metadata(companion(&dir.db(), "-wal")).unwrap().len() > 0);
         let mut record = read_record(&dir.db()).unwrap();
         record.restoring = true;
         write_record(&dir.db(), &record).unwrap();
-        for suffix in moved {
-            let _ = std::fs::rename(companion(&dir.db(), suffix), dir.0.join(format!("moved{suffix}")));
+        for suffix in ["-wal", "-shm", ""].iter().take(steps) {
+            std::fs::rename(companion(&dir.db(), suffix), dir.0.join(format!("moved{suffix}"))).unwrap();
         }
-        assert_eq!(inspect(&dir.db()), Need::Change { from: 39, interrupted: false });
-        assert_eq!(rows(&dir.db()), 1);
+        if steps == 4 {
+            // Everything but removing the note was done.
+            std::fs::rename(folder(&dir.db()).join(&record.copy), dir.db()).unwrap();
+        }
+        assert_eq!(inspect(&dir.db()), Need::Change { from: 39, interrupted: false }, "after {steps} steps");
+        // The journal of the unfinished database must not reach the copy.
+        assert_eq!(rows(&dir.db()), 1, "after {steps} steps");
     }
+}
+
+#[test]
+fn a_damaged_older_database_can_be_set_aside() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = TestDir::new();
+    older_database(&dir, 39);
+    let root: i64 = {
+        let conn = Connection::open(dir.db()).unwrap();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+        conn.query_row("SELECT (rootpage - 1) * (SELECT page_size FROM pragma_page_size) FROM sqlite_master WHERE name = 'transcriptions'", [], |row| row.get(0)).unwrap()
+    };
+    let mut file = std::fs::OpenOptions::new().write(true).open(dir.db()).unwrap();
+    file.seek(SeekFrom::Start(root as u64)).unwrap();
+    file.write_all(&[0xff; 512]).unwrap();
+    drop(file);
+
+    let failure = run(&dir.db(), |_| {}).unwrap_err();
+    assert!(failure.is_damage(), "{failure:?}");
+    assert!(!failure.copy_is_intact);
+    set_damaged_aside(&dir.db()).unwrap();
+    assert_eq!(inspect(&dir.db()), Need::Nothing);
+    assert!(std::fs::read_dir(&dir.0).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().contains(".corrupt-")));
+    drop(db::open(dir.db()).unwrap());
+    assert_eq!(rows(&dir.db()), 0);
+}
+
+#[test]
+fn half_a_copy_is_cleared_before_space_is_measured_and_the_named_copy_stays() {
+    let dir = TestDir::new();
+    older_database(&dir, 41);
+    std::fs::create_dir_all(folder(&dir.db())).unwrap();
+    let half = folder(&dir.db()).join("before-update-v41-x.db.tmp");
+    std::fs::write(&half, b"half").unwrap();
+    // The clock was ahead when this one was made.
+    let older = folder(&dir.db()).join("before-update-v40-29990101-000000000.db");
+    std::fs::write(&older, b"older").unwrap();
+    std::fs::File::options().write(true).open(&older).unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(9_999)).unwrap();
+    drop(run(&dir.db(), |_| {}).unwrap());
+    assert!(!half.exists() && !older.exists());
+    assert_eq!(version(&copies(&dir)[0]), 41);
 }
 
 #[test]

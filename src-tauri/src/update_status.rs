@@ -196,6 +196,22 @@ async fn update_status_restore(work: State<'_, Work>) -> Result<(), String> {
     Ok(())
 }
 
+/// Keeps the damaged database on disk and starts with an empty one.
+#[tauri::command]
+async fn update_status_start_empty(app: tauri::AppHandle, work: State<'_, Work>) -> Result<(), String> {
+    let damaged = {
+        let snapshot = work.snapshot.lock().unwrap_or_else(|error| error.into_inner());
+        snapshot.stage == Stage::Failed && snapshot.failure.as_ref().is_some_and(db_upgrade::Failure::is_damage)
+    };
+    if !damaged {
+        return Err("This is only for data that cannot be read.".into());
+    }
+    let path = work.path.clone();
+    tokio::task::spawn_blocking(move || db_upgrade::set_damaged_aside(&path)).await.map_err(|error| error.to_string())??;
+    relaunch::request(&app, false);
+    Ok(())
+}
+
 /// Puts the previous AppImage back in place and starts it.
 #[tauri::command]
 fn update_status_open_previous(app: tauri::AppHandle, work: State<'_, Work>) -> Result<(), String> {
@@ -268,6 +284,7 @@ fn show_page(work: Work) {
                 .decorations(false)
                 .center()
                 .visible(false)
+                .focused(!cfg!(windows) || !crate::update_restart::should_start_quietly())
                 .build()?;
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -300,6 +317,7 @@ fn show_page(work: Work) {
             update_status_ready,
             update_status_retry,
             update_status_restore,
+            update_status_start_empty,
             update_status_open_previous,
             update_status_quit,
             crate::commands::get_setting,

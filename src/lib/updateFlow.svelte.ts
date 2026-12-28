@@ -20,10 +20,10 @@ export function updateCardOpen(): boolean {
 
 export function restartLabel(phase: RestartPhase): string {
   switch (phase) {
-    case 'dictation': return 'Update installed. Verenu restarts as soon as your dictation is finished.';
-    case 'download': return 'Update installed. Verenu restarts when the model has finished downloading.';
-    case 'unsaved': return 'Update installed. Verenu restarts once you save or close what you are editing.';
-    default: return 'Update installed. Restarting Verenu…';
+    case 'dictation': return 'Update ready. Verenu restarts as soon as your dictation is finished.';
+    case 'download': return 'Update ready. Verenu restarts when the model has finished downloading.';
+    case 'unsaved': return 'Update ready. Verenu restarts once you save or close what you are editing.';
+    default: return 'Update ready. Restarting Verenu…';
   }
 }
 

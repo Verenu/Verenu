@@ -30,14 +30,14 @@ describe('update actions', () => {
     await first;
     expect(state.updateInstalling).toBe(false);
     expect(state.updateInstalled).toBe(true);
-    expect(state.updateProgress).toBe('Update installed. Restarting Verenu…');
+    expect(state.updateProgress).toBe('Update ready. Restarting Verenu…');
     expect(stop).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledTimes(1);
   });
   it('does not install twice while the restart is due', async () => {
     await installAvailableUpdate();
     expect(state.updateInstalled).toBe(true);
-    expect(state.updateProgress).toBe('Update installed. Restarting Verenu…');
+    expect(state.updateProgress).toBe('Update ready. Restarting Verenu…');
     await installAvailableUpdate();
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith('install_update', expect.any(Object));
@@ -84,10 +84,10 @@ describe('update actions', () => {
     const reinstall = { busy: false, message: '' };
     invoke.mockResolvedValueOnce({ version: '0.21.0', outcome: 'installed' });
     await reinstallLatestUpdate(reinstall);
-    expect(reinstall.message).toContain('v0.21.0 installed');
+    expect(reinstall.message).toContain('v0.21.0 is ready');
     expect(reinstall.message).toContain('restarts by itself');
     expect(state.updateInstalled).toBe(true);
-    expect(state.updateProgress).toBe('Update installed. Restarting Verenu…');
+    expect(state.updateProgress).toBe('Update ready. Restarting Verenu…');
     expect(invoke.mock.calls.map(([command]) => command)).toEqual(['reinstall_latest_update']);
     expect(reinstall.busy).toBe(false);
   });

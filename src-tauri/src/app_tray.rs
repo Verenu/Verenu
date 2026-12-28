@@ -189,6 +189,11 @@ pub(crate) fn relaunch_for_startup_recovery(app: &AppHandle) {
 
 #[cfg(target_os = "windows")]
 fn spawn_relaunch_and_exit(app: &AppHandle) -> Result<(), String> {
+    if crate::relaunch::installer_is_waiting() {
+        crate::update_restart::note_pending_install();
+        crate::relaunch::request(app, false);
+        return Ok(());
+    }
     spawn_relaunch_and_exit_with_args(app, &[])
 }
 

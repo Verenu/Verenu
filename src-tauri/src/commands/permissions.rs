@@ -698,6 +698,12 @@ pub fn restart_app(handle: tauri::AppHandle) -> Result<(), String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
+        #[cfg(windows)]
+        if crate::relaunch::installer_is_waiting() {
+            crate::update_restart::note_pending_install();
+            crate::relaunch::request(&handle, false);
+            return Ok(());
+        }
         handle.restart();
     }
 }
