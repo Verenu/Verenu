@@ -174,7 +174,7 @@ export class ModelSettings {
   #leavesHome(step: TaskType): boolean { return !isCloudModel(this.chain(step)[0]) && this.#online(step).length > 0; }
   readonly #onSteps = $derived(STEPS.filter(step => this.isOn(step)));
   /** Offered where all it decides is which provider starts. */
-  readonly canRace = $derived(!this.#onSteps.some(step => this.#leavesHome(step)) && this.#onSteps.some(step => new Set(this.#online(step).map(id => splitModelId(id)!.provider)).size > 1));
+  readonly canRace = $derived(!STEPS.some(step => this.#leavesHome(step)) && this.#onSteps.some(step => new Set(this.#online(step).map(id => splitModelId(id)!.provider)).size > 1));
   /** Whether the saved order is not the one that is used. An older Verenu could save that for any order. */
   readonly fastest = $derived(this.choice.mode !== 'manual' && this.#onSteps.some(step => this.#online(step).length > 1 || this.#leavesHome(step)));
 
@@ -262,11 +262,25 @@ export class ModelSettings {
     this.notice = notice;
     if (notice && !notice.error) this.#noticeTimer = setTimeout(() => { this.notice = null; }, NOTICE_MS);
   }
+  /**
+   * Runs a change without letting an older mode do more than before. It does not wake up because another model arrived,
+   * and it does not take a step online that this computer did. Says so when that turns something off that was in use.
+   */
+  #keepingMode(work: () => void): string {
+    const { mode } = this.choice;
+    const raced = this.fastest;
+    const home = STEPS.filter(step => !this.#leavesHome(step));
+    work();
+    const stays = home.find(step => this.#leavesHome(step));
+    if (this.choice.mode !== mode || mode === 'manual' || !(stays || (!raced && this.fastest))) return '';
+    this.choice.mode = 'manual';
+    return raced && stays ? `The fastest provider is no longer used, so ${STEP_NAME[stays].toLowerCase()} stays on this computer.` : '';
+  }
   /** Runs a change, saves it, and offers the way back when it says something. */
   #change(work: () => void, text = '', use?: PageNotice['use']) {
     if (this.conflict) return;
     const undo = this.#memo();
-    work();
+    text = this.#keepingMode(work) || text;
     this.say(text ? { text, undo, use } : null);
     void this.#save();
   }
@@ -420,7 +434,8 @@ export class ModelSettings {
     const undo = this.#memo();
     const was = this.#now.transcription[0];
     if (isNew) this.#take(STEPS);
-    const changed = this.#rearrange();
+    let changed = false;
+    this.#keepingMode(() => { changed = this.#rearrange(); });
     const first = this.chain('transcription')[0];
     const name = providerDisplayLabel(id);
     if (was && !isCloudModel(was) && isCloudModel(first) && this.trouble(id) === null) {
@@ -646,7 +661,6 @@ export class ModelSettings {
   #snapshot(all: SettingsSnapshot) { return { ...modelSnapshot(all), model_picker: all.model_picker ?? null }; }
 
   #save(): Promise<void> {
-    if (!this.fastest) this.choice.mode = 'manual';
     this.picker = this.#kept();
     this.maps = { transcription: withModels(this.maps.transcription, this.chain('transcription')), cleanup: withModels(this.maps.cleanup, this.chain('cleanup')) };
     const waiting = presetDownload.preset?.target?.requiredLocalModels;
@@ -728,6 +742,6 @@ export class ModelSettings {
   }
   #setKey(event: Event, saved: boolean) {
     const provider = (event as CustomEvent<{ provider?: ProviderId } | null>).detail?.provider;
-    if (provider) this.keys = { ...this.keys, [provider]: saved };
+    if (provider) this.#keepingMode(() => { this.keys = { ...this.keys, [provider]: saved }; });
   }
 }

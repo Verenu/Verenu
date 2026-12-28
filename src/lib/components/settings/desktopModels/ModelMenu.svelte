@@ -29,6 +29,8 @@
   const on = $derived(page.isOn(step));
   const picked = $derived(page.isPicked(step));
   const main = $derived(page.chain(step)[0]);
+  /** What really does the step, which is not the chosen model while that one is down or the fastest one starts. */
+  const now = $derived(page.now(step));
   const owner = $derived(splitModelId(main)?.provider ?? 'groq');
   const backups = $derived(page.backups(step));
 
@@ -102,12 +104,12 @@
               <div class="group" role="group" aria-label={group.name}>
                 <div class="head" aria-hidden="true"><ProviderLogo id={group.provider} size={20} />{group.name}</div>
                 {#each group.models as model (model.id)}
-                  {@const inUse = model.id === main}
+                  {@const chosen = model.id === main}
                   {@const backup = page.isBackup(step, model.id)}
                   <div class="model-row">
-                    {@render option(on && picked && inUse, model.label, () => pick(model.id))}
-                    {#if on && inUse}<span class="row-state">In use</span>
-                    {:else if on}<button type="button" class="backup row-main" class:on={backup} role="menuitemcheckbox" aria-checked={backup} aria-label="Use {model.label} as a backup" tabindex="-1" onclick={() => page.setBackup(step, model.id, !backup)}><Icon name="layers" size={13} />Backup</button>{/if}
+                    {@render option(on && picked && chosen, model.label, () => pick(model.id))}
+                    {#if on && (chosen || now.includes(model.id))}<span class="row-state">{now.includes(model.id) ? 'In use' : 'Chosen'}</span>{/if}
+                    {#if on && !chosen}<button type="button" class="backup row-main" class:on={backup} role="menuitemcheckbox" aria-checked={backup} aria-label="Use {model.label} as a backup" tabindex="-1" onclick={() => page.setBackup(step, model.id, !backup)}><Icon name="layers" size={13} />Backup</button>{/if}
                   </div>
                 {/each}
               </div>
@@ -140,8 +142,9 @@
   .group { display: grid; gap: 2px; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line-soft); }
   .head { display: flex; align-items: center; gap: 9px; padding: 6px 10px 4px; color: var(--ink-strong); font-size: var(--fs-small); font-weight: 600; }
   .model-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .model-row .ui-dropdown-option { padding-left: 39px; }
+  .model-row .ui-dropdown-option { padding-right: 4px; padding-left: 39px; }
   .row-state { flex: none; padding-right: 12px; color: var(--ink-mute); font-size: 12px; }
+  .row-state:has(+ .backup) { padding-right: 4px; }
   .backup { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 26px; margin-right: 4px; padding: 3px 9px 3px 7px; border: 1px solid var(--line-strong); border-radius: 7px; background: transparent; color: var(--ink-mute); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out), border-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-press) var(--ui-ease-out); }
   .backup:hover { border-color: var(--ink-faint); color: var(--ink); }
   .backup:active { transform: scale(0.96); }

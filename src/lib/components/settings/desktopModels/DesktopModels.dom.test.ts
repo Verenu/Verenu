@@ -59,6 +59,11 @@ const open = async () => {
   return container;
 };
 const row = (name: RegExp) => screen.getByRole('button', { name });
+const paste = (value: string) => {
+  const input = screen.getByLabelText<HTMLInputElement>(/API key/);
+  input.value = value;
+  return fireEvent(input, new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+};
 
 describe('the desktop Models & providers page', () => {
   it('changes nothing for someone whose order the picker would not have made', async () => {
@@ -102,6 +107,11 @@ describe('the desktop Models & providers page', () => {
     Object.assign(app.settings, { model_selection_mode: 'fastest', transcription_default_model: 'local/parakeet-v3', transcription_fallback_models: ['groq/whisper-large-v3'], cleanup_enabled: false });
     await open();
     row(/^Groq\. Speech, Whisper Large v3$/);
+    await fireEvent.click(screen.getByRole('button', { name: /^Speech model:/ }));
+    const inMenu = (name: string) => screen.getByRole('menuitemradio', { name }).parentElement!.textContent;
+    expect(inMenu('Parakeet V3')).toContain('Chosen');
+    expect(inMenu('Whisper Large v3')).toContain('In use');
+    await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     const fastest = screen.getByRole('switch', { name: 'Use the fastest provider' });
     expect(fastest.getAttribute('aria-checked')).toBe('true');
     await fireEvent.click(fastest);
@@ -109,6 +119,42 @@ describe('the desktop Models & providers page', () => {
     expect(row(/^Groq/).getAttribute('aria-label')).toBe('Groq. Backup');
     // Turning it on again would send speech online, so it is not offered.
     expect(screen.queryByRole('switch', { name: 'Use the fastest provider' })).toBeNull();
+  });
+
+  it('keeps speech on this computer when an online backup is added while the fastest provider starts', async () => {
+    app.files.add('parakeet-v3');
+    Object.assign(app.settings, { model_selection_mode: 'fastest', transcription_default_model: 'local/parakeet-v3', transcription_fallback_models: [] });
+    await open();
+    expect(screen.getByRole('switch', { name: 'Use the fastest provider' }).getAttribute('aria-checked')).toBe('true');
+    await fireEvent.click(screen.getByRole('button', { name: /^Speech model:/ }));
+    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Use Whisper Large v3 Turbo as a backup' }));
+    await waitFor(() => expect(speech()).toEqual(['local/parakeet-v3', 'groq/whisper-large-v3-turbo']));
+    expect(last().model_selection_mode).toBe('manual');
+    await screen.findByText('The fastest provider is no longer used, so speech stays on this computer.');
+    await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(last().model_selection_mode).toBe('fastest'));
+    expect(speech()).toEqual(['local/parakeet-v3']);
+  });
+
+  it('puts back the exact saved mode with Undo, also one that changes nothing now', async () => {
+    app.keys = { groq: true };
+    Object.assign(app.settings, { model_selection_mode: 'quality', transcription_default_model: 'groq/made-up', transcription_fallback_models: [], cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: [] });
+    await open();
+    await fireEvent.click(screen.getByRole('button', { name: 'Back to automatic' }));
+    await waitFor(() => expect(last().model_selection_mode).toBe('manual'));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(last()).toMatchObject({ model_selection_mode: 'quality', transcription_default_model: 'groq/made-up' }));
+  });
+
+  it('does not start with the fastest provider because one was added', async () => {
+    app.keys = { groq: true };
+    Object.assign(app.settings, { model_selection_mode: 'fastest', transcription_fallback_models: [], cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: [] });
+    await open();
+    await fireEvent.click(screen.getByRole('button', { name: /^Add provider/ }));
+    await paste('AIza-made-up-key');
+    await waitFor(() => expect(speech()).toContain('google/gemini-3.5-flash-lite'));
+    expect(last().model_selection_mode).toBe('manual');
+    expect(screen.getByRole('radio', { name: 'Balanced' }).getAttribute('aria-checked')).toBe('true');
   });
 
   it('keeps the keyboard where it was after Back to automatic', async () => {
@@ -169,11 +215,6 @@ describe('the desktop Models & providers page', () => {
     await screen.findByText('Groq is removed.');
   });
 
-  const paste = (value: string) => {
-    const input = screen.getByLabelText<HTMLInputElement>(/API key/);
-    input.value = value;
-    return fireEvent(input, new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
-  };
   const checked = () => invoke.mock.calls.filter(([command]) => command === 'validate_api_key').map(([, args]) => args.provider);
 
   it('sends a key nowhere until it is clear whose it is', async () => {
