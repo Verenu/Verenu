@@ -9,10 +9,16 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
 import java.io.File
+
+@InvokeArg
+internal class UpdateNoticeArgs {
+  lateinit var version: String
+}
 
 @TauriPlugin
 class VerenuUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
@@ -37,6 +43,12 @@ class VerenuUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.reject("Could not prepare Android updates. Check storage and try again.")
       }
     }
+  }
+
+  @Command
+  fun notify(invoke: Invoke) {
+    VerenuUpdateNotice.show(activity, invoke.parseArgs(UpdateNoticeArgs::class.java).version)
+    invoke.resolve()
   }
 
   @Suppress("DEPRECATION")

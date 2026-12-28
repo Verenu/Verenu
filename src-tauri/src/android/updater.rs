@@ -62,6 +62,16 @@ pub async fn install(
     Ok(crate::commands::InstallOutcome::InstallerOpened)
 }
 
+/// Posts the same notification as the daily check, so there is never a second
+/// one and an update clears it.
+pub async fn notify(app: &AppHandle, version: &str) -> Result<(), String> {
+    app.state::<AndroidUpdater<tauri::Wry>>()
+        .0
+        .run_mobile_plugin_async("notify", serde_json::json!({ "version": version }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 async fn download(
     app: &AppHandle,
     url: &str,
