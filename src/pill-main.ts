@@ -2,11 +2,12 @@ import { mount } from 'svelte';
 import PillApp from './PillApp.svelte';
 import { invoke, listen } from './lib/tauri';
 import { initializeDevSession, isBrowserDevSession } from './lib/devSession';
-import { ACCENT_CHANGE_EVENT, applyAccentTheme, normalizeAccentColor, voiceForAccent } from './lib/accentTheme';
+import { ACCENT_CHANGE_EVENT, applyAccentTheme, normalizeAccentColor } from './lib/accentTheme';
 import { disableBrowserContextMenu } from './lib/disable-context-menu';
 import { installFrontendLogForwardingIfTauri } from './lib/frontendLog';
 import { OMARCHY_THEME_EVENT, applyOmarchyPalette, effectiveAccent, isOmarchyTheme, resolvePalette, type OmarchyTheme } from './lib/omarchyTheme';
 import { CUSTOM_THEME_CHANGE_EVENT, normalizeCustomTheme, type CustomTheme } from './lib/customTheme';
+import { voiceTone } from './lib/pill/voiceTone';
 import './theme.css';
 
 disableBrowserContextMenu();
@@ -40,7 +41,7 @@ function applyAccent() {
   const accent = effectiveAccent(accentSetting, activePalette());
   applyAccentTheme(root, accent, { animate: false });
   // `--voice` stays blue while there is no accent, but the pill is always in the accent.
-  if (accent) root.style.setProperty('--pill-voice', voiceForAccent(accent, normalizeAccentColor(root.style.getPropertyValue('--pill-bg'))));
+  if (accent) root.style.setProperty('--pill-voice', voiceTone(accent, getComputedStyle(root).getPropertyValue('--pill-bg')));
   else root.style.removeProperty('--pill-voice');
 }
 

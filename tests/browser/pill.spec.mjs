@@ -76,9 +76,17 @@ test('shows a voice in the accent color', async ({ page, session }) => {
   expect(await voice()).toBe('rgb(0, 0, 0)');
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect.poll(voice).toBe('rgb(255, 255, 255)');
-  await wear('#B0413E');
+  // An accent that reads well on the pill is not changed. A dark one is, only as far as it needs.
+  await wear('#FF8F80');
+  expect(await voice()).toBe('rgb(255, 143, 128)');
+  await wear('#3A1010');
   const [red, , blue] = (await voice()).match(/[\d.]+/g).map(Number);
+  expect(red).toBeGreaterThan(100);
   expect(red).toBeGreaterThan(blue);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await wear('#B91C1C');
+  await expect.poll(voice).toBe('rgb(185, 28, 28)');
+  await page.emulateMedia({ colorScheme: 'dark' });
   await wear(null);
   await expect.poll(voice).toBe('rgb(255, 255, 255)');
   // The picture on screen has the color too, not only the token.
