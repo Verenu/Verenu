@@ -228,6 +228,7 @@ pub(super) fn status(id: &str, requested: String, active: Option<String>, codes:
         codes,
         note,
         conflict,
+        can_restart_portal: false,
     });
 }
 
