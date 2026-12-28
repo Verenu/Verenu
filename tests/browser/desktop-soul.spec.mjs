@@ -637,6 +637,21 @@ test('a new window width keeps the dictation being read in its place', async ({ 
       expect(after, `row still drawn at ${width}`).not.toBeNull();
       expect(Math.abs(after.offset - before.offset), `moved at ${width}`).toBeLessThan(3);
     }
+
+    // A scroll in the same moment as the new width goes where it was sent.
+    const scrollTop = () => page.evaluate(() => document.querySelector('.content').scrollTop);
+    await page.evaluate(() => { document.querySelector('.content').scrollTop = 1000; });
+    await page.waitForTimeout(400);
+    await page.mouse.wheel(0, 1600);
+    await page.setViewportSize({ width: 1300, height: 880 });
+    await page.waitForTimeout(600);
+    expect(await scrollTop()).toBeGreaterThan(2000);
+
+    // End reaches the last row at once, although the rows down there were never measured before.
+    await page.evaluate(() => { const list = document.querySelector('.content'); list.scrollTop = 850; list.tabIndex = -1; list.focus({ preventScroll: true }); });
+    await page.waitForTimeout(400);
+    await page.keyboard.press('End');
+    await expect.poll(() => page.evaluate(() => { const list = document.querySelector('.content'); return list.scrollHeight - list.scrollTop - list.clientHeight; })).toBeLessThan(2);
   } finally {
     for (const id of ids) db.prepare('DELETE FROM transcriptions WHERE id=?').run(id);
     db.close();

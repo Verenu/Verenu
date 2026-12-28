@@ -219,6 +219,13 @@
   let settledWidth = 0;
   /** The first entry that starts below the sticky head, and how far below. A new width puts it back there. */
   let reading: { key: string; offset: number } | null = null;
+  /** When someone started the scroll that is still moving. A new width in that moment must not take them back. */
+  let scrolledAt = -Infinity;
+  /** For input that moved nothing, so no end of it is reported either. */
+  const SCROLLING_MS = 300;
+  const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+  /** End was pressed. The rows it reaches are only measured on the way, so it can stop short of the last one. */
+  let toEnd = false;
 
   function heightOf(item: RenderItem): number {
     const measured = heights.get(item.key);
@@ -374,7 +381,7 @@
   /** Keeps the entry being read where it was, although every entry above it now has another height. */
   function holdReading() {
     const index = reading ? items.findIndex((item) => item.key === reading?.key) : -1;
-    if (!scroller || !listEl || !reading || index < 0) return;
+    if (!scroller || !listEl || !reading || index < 0 || performance.now() - scrolledAt < SCROLLING_MS) return;
     const head = headEl?.offsetHeight ?? 0;
     const { key, offset } = reading;
     // Draw the rows around it first, so the place it moves to is measured and not guessed.
@@ -388,14 +395,28 @@
     const target = document.querySelector<HTMLElement>('.content');
     if (!target) return;
     scroller = target;
-    const markScrolled = () => { userScrolled = true; };
+    const markScrolled = (event: Event) => {
+      userScrolled = true;
+      const key = event instanceof KeyboardEvent ? event.key : null;
+      if (key !== null ? SCROLL_KEYS.has(key) : event.type !== 'pointerdown') scrolledAt = performance.now();
+      toEnd = key === 'End' && !(event.target instanceof Element && event.target.closest('input, textarea, select'));
+    };
+    const onScrollEnd = () => {
+      // Unless a new width is still being worked out: that has not taken in where this scroll went.
+      if (listEl?.clientWidth === settledWidth) scrolledAt = -Infinity;
+      if (!toEnd) return;
+      if (target.scrollHeight - target.scrollTop - target.clientHeight > 1) target.scrollTop = target.scrollHeight;
+      else toEnd = false;
+    };
     const intents = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const;
     target.addEventListener('scroll', onScroll, { passive: true });
+    target.addEventListener('scrollend', onScrollEnd, { passive: true });
     window.addEventListener('resize', refreshView, { passive: true });
     for (const name of intents) target.addEventListener(name, markScrolled, { passive: true });
     refreshView();
     return () => {
       target.removeEventListener('scroll', onScroll);
+      target.removeEventListener('scrollend', onScrollEnd);
       window.removeEventListener('resize', refreshView);
       for (const name of intents) target.removeEventListener(name, markScrolled);
       rowObserver.disconnect();
