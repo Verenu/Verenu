@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { invoke, listen } from '../tauri';
   import { startPolling } from '../polling';
-  import { formatIpcError } from '../stores';
+  import { appStore, formatIpcError } from '../stores';
   import { normalizeExe } from '../appMappings';
   import { MOTION_MS, motionPx, pageSwap } from '../motion';
   import { isAndroid } from '../platform';
@@ -23,6 +23,7 @@
   import PlacesTab from './insights/PlacesTab.svelte';
   import SpeedTab from './insights/SpeedTab.svelte';
   import WordsTab from './insights/WordsTab.svelte';
+  import { overlayOpen } from '../overlays';
   import type { PricingSnapshot } from './insights/pricing';
   import { cachedInsights, cachedPricing, historyChanges, insightsSession as session, rememberInsights, rememberPricing, watchHistoryChanges } from './insights/session.svelte';
   import { overviewRows, TAB_TITLES } from './insights/overview';
@@ -202,7 +203,7 @@
   });
 </script>
 
-<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && !phone.on && session.tab && !event.defaultPrevented && !document.querySelector('[aria-modal="true"]')) void back(); }} />
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && !phone.on && session.tab && !appStore.settingsOpen && !event.defaultPrevented && !overlayOpen()) void back(); }} />
 
 {#snippet ranges()}
   <div class="dock-seg"><Segmented value={session.range} options={PHONE_RANGES} label="Date range" onchange={(range) => { haptic('tick'); pickRange(range); }} /></div>

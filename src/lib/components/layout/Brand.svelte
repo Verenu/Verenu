@@ -18,8 +18,8 @@
 
 <style>
   .brand { min-height: var(--native-titlebar-height, 32px); padding: 16px 18px 0 16px; display: flex; align-items: center; gap: 6px; }
-  .brand-mark { width: 24px; height: 20px; color: var(--accent); }
+  .brand-mark { width: 24px; height: 20px; color: var(--live); }
   .brand-mark :global(svg) { display: block; }
   .brand-name { font-family: var(--serif); font-size: 17px; letter-spacing: -0.015em; font-weight: 500; color: var(--ink); white-space: nowrap; display: flex; align-items: flex-end; gap: 2px; }
-  .beta-marker { font-family: var(--sans); font-size: 8.5px; font-weight: 750; letter-spacing: 0.08em; line-height: 1; color: var(--accent); position: relative; top: -5px; }
+  .beta-marker { font-family: var(--sans); font-size: 8.5px; font-weight: 750; letter-spacing: 0.08em; line-height: 1; color: var(--focus); position: relative; top: -5px; }
 </style>

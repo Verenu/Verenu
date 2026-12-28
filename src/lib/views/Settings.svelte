@@ -309,6 +309,8 @@
       }
       // An open menu or dialog closes first. A section that is merely unfolded is part of the page.
       if (overlayOpen()) return;
+      // The page behind must not take the same press.
+      e.preventDefault();
       close();
     }
   }

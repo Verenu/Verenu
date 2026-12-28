@@ -62,14 +62,27 @@ export function planMoves(before: readonly Box[], after: readonly Box[], listed:
   return moves;
 }
 
+/** How much of a row shows while it is on its way in or out. */
+export type Look = { clipPath: string; opacity: string };
+
 const DURATION = MOTION_MS.panel + 140;
 /** Slower to start than the usual curve. The fold is the message, so it has to be seen. */
 const EASING = 'cubic-bezier(0.4, 0.1, 0.1, 1)';
 const OPEN = 'inset(0 -10px 0% -10px)';
 const SHUT = 'inset(0 -10px 100% -10px)';
 
-/** Plays the moves on `body`, the element around the list. Calls `onend` once they are over, and returns a function that ends them at once. */
-export function playMoves(body: HTMLElement, moves: readonly Move[], rows: Map<string, HTMLElement>, floor: number, onend: () => void): () => void {
+/** What a row that is still moving looks like right now, or nothing when all of it shows. */
+export function lookOf(row: Element): Look | null {
+  if (!row.getAnimations().length) return null;
+  const { clipPath, opacity } = getComputedStyle(row);
+  return clipPath === 'none' && opacity === '1' ? null : { clipPath: clipPath === 'none' ? OPEN : clipPath, opacity };
+}
+
+/**
+ * Plays the moves on `body`, the element around the list. Calls `onend` once they are over, and returns a function that ends
+ * them at once. `looks` are rows that were caught in the middle of an earlier move. They go on from there.
+ */
+export function playMoves(body: HTMLElement, moves: readonly Move[], rows: Map<string, HTMLElement>, looks: ReadonlyMap<string, Look>, floor: number, onend: () => void): () => void {
   const bodyTop = body.getBoundingClientRect().top;
   const seen = moves.filter((move) => Math.min(move.from, move.to) < floor && Math.max(move.from, move.to) + move.height > bodyTop);
   const layer = document.createElement('div');
@@ -81,16 +94,25 @@ export function playMoves(body: HTMLElement, moves: readonly Move[], rows: Map<s
     const row = rows.get(key);
     if (!row) continue;
     const gone = kind === 'fold' || kind === 'leave';
+    const look = looks.get(key);
     let node = row;
     if (gone) {
       node = row.cloneNode(true) as HTMLElement;
       node.style.cssText = `position:absolute; inset:${from - bodyTop}px 0 auto; height:${height}px;`;
+      node.dataset.key = key;
       layer.append(node);
-    } else if (from === to && kind === 'glide' && !fade) continue;
-    const frames: Keyframe[] = gone
-      ? [{ transform: 'none', ...(kind === 'fold' && { clipPath: OPEN, opacity: 1 }) }, { transform: `translateY(${to - from}px)`, ...(kind === 'fold' && { clipPath: SHUT, opacity: 0 }) }]
-      : [{ transform: `translateY(${from - to}px)`, ...(kind === 'unfold' && { clipPath: SHUT }), ...((kind === 'unfold' || fade) && { opacity: 0 }) }, { transform: 'none', ...(kind === 'unfold' && { clipPath: OPEN }), ...((kind === 'unfold' || fade) && { opacity: 1 }) }];
-    running.push(node.animate(frames, { duration: DURATION, easing: EASING, fill: gone ? 'forwards' : 'none' }));
+    } else if (from === to && kind === 'glide' && !fade && !look) continue;
+    const start: Keyframe = { transform: `translateY(${gone ? 0 : from - to}px)` };
+    const end: Keyframe = { transform: `translateY(${gone ? to - from : 0}px)` };
+    if (kind === 'fold' || kind === 'unfold' || look) {
+      start.clipPath = look?.clipPath ?? (kind === 'unfold' ? SHUT : OPEN);
+      end.clipPath = kind === 'fold' ? SHUT : OPEN;
+    }
+    if (kind === 'fold' || kind === 'unfold' || fade || look) {
+      start.opacity = look?.opacity ?? (kind === 'fold' ? 1 : 0);
+      end.opacity = kind === 'fold' ? 0 : 1;
+    }
+    running.push(node.animate([start, end], { duration: DURATION, easing: EASING, fill: gone ? 'forwards' : 'none' }));
   }
   if (layer.childElementCount) body.append(layer);
 

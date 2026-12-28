@@ -16,7 +16,7 @@
   import { fmtDuration } from '../insights/helpers';
   import HistoryToolbar from './HistoryToolbar.svelte';
   import HistoryRowMenu from './HistoryRowMenu.svelte';
-  import { planMoves, playMoves, type Box } from './rearrange';
+  import { lookOf, planMoves, playMoves, type Box, type Look } from './rearrange';
   import { indexAt, offsets, viewFor, type VirtualView } from './virtualWindow';
   import type { InstalledApp } from '../../appMappings';
   import { fmtTime, formatAppLabel, historyItems, type Entry, type RenderItem } from './helpers';
@@ -415,15 +415,29 @@
       if (!scroller || !bodyEl || !headEl) return;
       const [ceiling, floor] = [headEl.getBoundingClientRect().bottom, scroller.getBoundingClientRect().bottom];
       const { boxes, nodes } = rowsDrawn();
-      const before = boxes.filter((box) => box.top < floor && box.top + box.height > ceiling);
+      // Rows that are still folding away from the last change are on screen too.
+      for (const node of bodyEl.querySelectorAll<HTMLElement>('.leaving-rows > *')) {
+        const key = node.dataset.key ?? '';
+        if (nodes.has(key)) continue;
+        const { top, height } = node.getBoundingClientRect();
+        boxes.push({ key, top, height });
+        nodes.set(key, node);
+      }
+      const before = boxes.filter((box) => box.top < floor && box.top + box.height > ceiling).sort((a, b) => a.top - b.top);
+      const looks = new Map<string, Look>();
+      for (const { key } of before) {
+        const look = lookOf(nodes.get(key)!);
+        if (look) looks.set(key, look);
+      }
+      menu = null;
       // Results start at the top of the list, wherever someone was in the old one.
       const scrollTop = scroller.scrollTop - Math.max(0, ceiling - bodyEl.getBoundingClientRect().top);
-      void tick().then(() => rearrange(before, nodes, scrollTop));
+      void tick().then(() => rearrange(before, nodes, looks, scrollTop));
     });
   });
 
   /** The rows that match move up to the top of the list while the others fold away, and the other way around. */
-  function rearrange(before: Box[], old: Map<string, HTMLElement>, scrollTop: number) {
+  function rearrange(before: Box[], old: Map<string, HTMLElement>, looks: Map<string, Look>, scrollTop: number) {
     endMoves();
     if (!scroller || !bodyEl) return;
     const body = bodyEl;
@@ -456,7 +470,7 @@
     fill(0);
     style.marginBottom = `${-padding}px`;
     style.overflowY = 'clip';
-    endMoves = playMoves(body, planMoves(before, after, (key) => listed.has(key)), new Map([...old, ...nodes]), floor, () => {
+    endMoves = playMoves(body, planMoves(before, after, (key) => listed.has(key)), new Map([...old, ...nodes]), looks, floor, () => {
       style.marginBottom = style.overflowY = '';
       if (scrollTop > 0) fill(padding);
       else style.minHeight = '';

@@ -788,6 +788,72 @@ test('a filter folds the other dictations away, starts at the top, and opens the
   }
 });
 
+test('a row caught in the middle of folding goes on from there', async ({ page }) => {
+  const looks = await page.evaluate(async () => {
+    const { lookOf, playMoves } = await import('/src/lib/views/home/rearrange.ts');
+    const body = document.createElement('div');
+    body.style.cssText = 'position: fixed; inset: 0;';
+    const row = body.appendChild(document.createElement('p'));
+    document.body.append(body);
+    const fold = (node, known) => playMoves(body, [{ key: 'row', kind: 'fold', from: 100, to: 40, height: 50 }], new Map([['row', node]]), known, 800, () => {});
+    const ghost = () => { const node = body.querySelector('.leaving-rows > *'); for (const animation of node.getAnimations()) animation.pause(); return node; };
+    fold(row, new Map());
+    const first = ghost();
+    for (const animation of first.getAnimations()) animation.currentTime = 200;
+    const before = lookOf(first);
+    first.closest('.leaving-rows').remove();
+    fold(first, new Map([['row', before]]));
+    const second = ghost();
+    for (const animation of second.getAnimations()) animation.currentTime = 0;
+    const after = lookOf(second);
+    body.remove();
+    return { before, after };
+  });
+  expect(Number(looks.before.opacity)).toBeGreaterThan(0.05);
+  expect(Number(looks.before.opacity)).toBeLessThan(0.95);
+  expect(looks.after).toEqual(looks.before);
+});
+
+test('a search closes the menu of a dictation, and Escape closes one thing at a time', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const insert = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,app_name) VALUES(?1,?1,2,2,2000,'escape-fixture','Synthetic App') RETURNING id");
+  const ids = ['Synthetic heron', 'Synthetic otter'].map((text) => insert.get(text).id);
+  try {
+    await page.reload();
+    const row = page.locator('.day-row').filter({ hasText: 'Synthetic otter' });
+    await row.hover();
+    await row.getByRole('button', { name: 'More actions' }).click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.press('Control+f');
+    await page.keyboard.type('heron');
+    await expect(row).toHaveCount(0);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(page.getByLabel('Search history')).toBeFocused();
+
+    await page.locator('[data-debug-id="nav.insights"]').click();
+    await page.locator('[data-insight="places"]').click();
+    const back = page.locator('.back');
+    const range = page.getByRole('button', { name: 'Date range' });
+    await range.press('Enter');
+    await expect(range).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(range).toHaveAttribute('aria-expanded', 'false');
+    await expect(back).toBeVisible();
+    await page.locator('[data-debug-id="nav.settings"]').click();
+    await expect(page.locator('.settings-page')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.settings-page')).toBeHidden();
+    await expect(back).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(back).toHaveCount(0);
+  } finally {
+    db.prepare(`DELETE FROM transcriptions WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
+    db.close();
+  }
+});
+
 test('the figures on Home open the part of Insights they come from, and the page name leads back', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));

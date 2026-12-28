@@ -62,7 +62,7 @@
   .side { fill: var(--sidebar-bg); }
   .line { stroke: var(--line); }
   .active { fill: var(--control-active); }
-  .logo path { stroke: var(--accent); stroke-width: 38; stroke-linecap: round; }
+  .logo path { stroke: var(--live); stroke-width: 38; stroke-linecap: round; }
   .icon { fill: none; stroke: var(--ink-mute); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .icon.on { stroke: var(--ink); }
   .brand { fill: var(--ink); font-family: var(--serif); font-size: 17px; font-weight: 500; letter-spacing: -0.02em; }
