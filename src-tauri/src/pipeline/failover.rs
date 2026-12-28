@@ -1211,12 +1211,12 @@ pub fn open_live_writer(
     let handle = if is_closing() {
         let prepend = prepend_16k.map(<[f32]>::to_vec);
         std::thread::spawn(move || {
-            let opened = wait_for_previous(&rx, is_closing, CLOSING_TIMEOUT)
-                .and_then(|early| open(prepend.as_deref()).map(|writer| (writer, early)));
-            match opened {
-                Some((writer, early)) => write_recording(writer, early, &rx, &failed_thread),
-                None => failed_thread.store(true, Ordering::Release),
+            if let Some(early) = wait_for_previous(&rx, is_closing, CLOSING_TIMEOUT) {
+                if let Some(writer) = open(prepend.as_deref()) {
+                    return write_recording(writer, early, &rx, &failed_thread);
+                }
             }
+            failed_thread.store(true, Ordering::Release);
         })
     } else {
         let writer = open(prepend_16k)?;
