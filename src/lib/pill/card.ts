@@ -127,11 +127,14 @@ const row = (steps: Step[], step: Step, app: boolean): Row => ({
   tone: step.state === 'failed' ? 'warning' : step.state === 'running' ? 'ink' : 'muted',
 });
 
+const endOf = (step: Step) => step.startedAt + (step.took ?? 0);
+
 /** How long the user has waited since they stopped talking. */
 function waited(steps: Step[]) {
   const work = steps.filter((step) => step.kind !== 'record');
   if (!work.length) return 0;
-  return Math.max(...work.map((step) => step.startedAt + (step.took ?? 0))) - work[0].startedAt;
+  const recorded = steps.find((step) => step.kind === 'record');
+  return Math.max(...work.map(endOf)) - (recorded ? endOf(recorded) : work[0].startedAt);
 }
 
 const NAMES = { load: 'Model', transcribe: 'Text', clean: 'Cleanup' } as const;
@@ -189,9 +192,13 @@ export function cardRows(view: Readonly<PillView>, all: boolean): { rows: Row[];
   const sub = (text: string): Row => ({ key: 'sub', text, tone: 'muted' });
   // Getting the recording ready takes a moment. The card waits for real news instead of folding up.
   if (steps.every((step) => step.kind === 'record' || step.kind === 'check')) {
-    const since = newest(steps)?.startedAt ?? 0;
+    const checking = steps.some((step) => step.kind === 'check');
+    const since = view.workingSince;
     return {
-      rows: [{ key: 'ready', text: 'Checking for speech', since, notBefore: since + 400, tone: 'ink' }, sub(soFar(steps, undefined))],
+      rows: [
+        { key: 'ready', text: checking ? 'Checking for speech' : 'Preparing the recording', since, notBefore: since + 400, tone: 'ink' },
+        sub(soFar(steps, undefined)),
+      ],
       more: steps.length > 0,
     };
   }

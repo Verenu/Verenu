@@ -39,6 +39,8 @@ struct PillSnapshot {
     edge: &'static str,
     message: Option<String>,
     stage: Option<&'static str>,
+    /// Length of the earlier recording that this one continues.
+    carried_ms: u64,
     steps: Steps,
     revision: u64,
     state_revision: u64,
@@ -58,6 +60,7 @@ impl PillSnapshot {
             edge: "bottom",
             message: None,
             stage: None,
+            carried_ms: 0,
             steps: Steps::new(),
             revision: 0,
             state_revision: 0,
@@ -687,6 +690,7 @@ fn next_reveal() -> u64 {
 struct Reveal {
     edge: Option<(&'static str, Option<f64>)>,
     context: Option<(String, bool)>,
+    carried_ms: u64,
 }
 
 impl Reveal {
@@ -697,6 +701,7 @@ impl Reveal {
             snapshot.monitor_scale = scale;
         }
         if let Some((state, message)) = state {
+            snapshot.carried_ms = self.carried_ms;
             snapshot.set_state(state, message);
         } else if snapshot.state == "idle" || snapshot.context.is_some() {
             return;
@@ -705,6 +710,20 @@ impl Reveal {
             snapshot.set_context(context, *is_app);
         }
     }
+}
+
+/// How much of the recording was made before it was cancelled and continued.
+fn carried_ms(app: &AppHandle) -> u64 {
+    use super::state::DictationLifecycle::{Recording, Starting};
+    app.try_state::<SharedState>()
+        .and_then(|state| {
+            let state = state.lock().ok()?;
+            match &state.lifecycle {
+                Starting { prepend_audio } | Recording { prepend_audio, .. } => prepend_audio.as_ref().map(|audio| audio.duration_ms),
+                _ => None,
+            }
+        })
+        .unwrap_or(0)
 }
 
 fn reveal_pill(
@@ -721,6 +740,7 @@ fn reveal_pill(
     let reveal = Reveal {
         edge: moved.as_ref().map(|moved| (moved.edge.as_str(), moved.scale)),
         context: app_label.map(|label| (label, true)).or(queued.map(|context| (context, false))),
+        carried_ms: carried_ms(app),
     };
     let clickable = clickable_rect().is_some();
     // A pill already on its way to a new edge keeps flying. It only learns where to.
@@ -1250,10 +1270,11 @@ mod context_replay_tests {
 
     #[test]
     fn a_reveal_that_was_overtaken_keeps_the_newer_state() {
-        let late = super::Reveal { edge: Some(("left", Some(2.0))), context: Some(("Synthetic app".into(), true)) };
+        let late = super::Reveal { edge: Some(("left", Some(2.0))), context: Some(("Synthetic app".into(), true)), carried_ms: 7000 };
         let mut hidden = PillSnapshot::default();
         hidden.set_state("idle", None);
         late.apply(&mut hidden, None);
+        assert_eq!(hidden.carried_ms, 0);
         assert_eq!((hidden.state.as_str(), hidden.edge, hidden.context.as_deref()), ("idle", "left", None));
 
         // The newer state still needs the name that only the older reveal carried.

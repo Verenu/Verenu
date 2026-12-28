@@ -11,7 +11,7 @@ const running = { state: 'running', took: null } as const;
 const view = (over: Partial<PillView>): PillView => ({
   state: 'transcribing', edge: 'bottom', context: null, app: false, cleanup: null, message: '', audio: 'healthy',
   trouble: false, copied: false, demo: false, monitorScale: 1, loading: 'speech', loadMs: 0, steps: [],
-  listeningSince: 0, open: true, all: false, ...over,
+  listeningSince: 0, workingSince: 0, open: true, all: false, ...over,
 });
 const texts = (over: Partial<PillView>, all = false) => cardRows(view(over), all).rows.map((row) => row.text);
 
@@ -45,9 +45,15 @@ describe('while working', () => {
     expect(texts({ steps: [recorded, text, cleaned, paste] })).toEqual(['Pasting into T3 Code', 'Text 0.7 s · Cleanup 0.9 s']);
   });
   it('waits for real news instead of folding up', () => {
-    const { rows } = cardRows(view({ steps: [recorded] }), false);
-    expect(rows).toHaveLength(2);
-    expect(rows[0].notBefore).toBeGreaterThan(0);
+    const since = 2_400_000;
+    // Nothing has been reported yet, or only the recording: the time counts from when it stopped.
+    for (const steps of [[], [{ ...recorded, startedAt: since - 45_000, took: 45_000 }]]) {
+      const { rows } = cardRows(view({ workingSince: since, steps }), false);
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({ text: 'Preparing the recording', notBefore: since + 400 });
+      expect(rowTime(rows[0], since + 1200)).toBe('1.2 s');
+    }
+    expect(texts({ steps: [recorded, step({ kind: 'check', ...running })] })[0]).toBe('Checking for speech');
   });
   it('explains a retry and a backup', () => {
     const failed = step({ service: 'Groq', state: 'failed', reason: 'provider_unavailable' });
@@ -89,6 +95,14 @@ describe('the full list', () => {
     expect(rows[4].took).toBe(1600);
     // The short card gives the paste its own time too.
     expect(cardRows(view({ state: 'done', steps }), false).rows[0]).toMatchObject({ text: 'Pasted into Foot', took: 100 });
+  });
+  it('counts the whole wait from the end of the recording, not from the first step', () => {
+    const steps = [
+      step({ kind: 'record', startedAt: 0, took: 2000 }),
+      step({ kind: 'check', startedAt: 5000, took: 100 }),
+      step({ service: 'Groq', startedAt: 5100, took: 900 }),
+    ];
+    expect(cardRows(view({ state: 'done', steps }), true).rows.slice(-1)[0]).toMatchObject({ text: 'Waited in total', took: 4000 });
   });
   it('folds the oldest steps when they do not fit', () => {
     const steps = Array.from({ length: 12 }, () => step({ service: 'Groq' }));

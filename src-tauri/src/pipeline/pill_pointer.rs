@@ -282,7 +282,10 @@ fn native_pointer(pill: &WebviewWindow) -> Option<(f64, f64)> {
 
 #[cfg(not(target_os = "linux"))]
 mod platform {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tauri::WebviewWindow;
+
+    static WANTED: AtomicBool = AtomicBool::new(false);
 
     pub(super) fn can_follow() -> bool {
         true
@@ -293,7 +296,15 @@ mod platform {
     }
 
     pub(super) fn set_open(pill: &WebviewWindow, open: bool, _look_again: bool) {
-        crate::pipeline::pill::set_native_click_through(pill, !open);
+        // The caller holds `OPEN`, which the main thread may be waiting for, and
+        // window calls from here can wait for the main thread. So only that thread
+        // makes them. It uses the newest wish, because its own calls skip the queue.
+        WANTED.store(open, Ordering::SeqCst);
+        let target = pill.clone();
+        pill.run_on_main_thread(move || {
+            crate::pipeline::pill::set_native_click_through(&target, !WANTED.load(Ordering::SeqCst));
+        })
+        .ok();
     }
 
     /// The window is created so that it can never take the keyboard.

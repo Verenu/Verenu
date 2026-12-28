@@ -18,7 +18,7 @@ function setup() {
   });
   let revision = 0;
   const snapshot = { state: 'idle', context: null as string | null, context_is_app: false, message: null as string | null, stage: null as string | null,
-    cleanup: null as string | null, edge: 'left', monitor_scale: 1.25,
+    cleanup: null as string | null, edge: 'left', monitor_scale: 1.25, carried_ms: 0,
     state_revision: 0, context_revision: 0, message_revision: 0, stage_revision: 0 };
   const send = (update: Partial<typeof snapshot>) => {
     revision++;
@@ -309,17 +309,44 @@ it('folds up at once, and still leaves in time, once it comes back away from the
   expect(pill.view.state).toBe('idle');
 });
 
-it('goes on counting where Undo brings a recording back', async () => {
+it('goes on counting where a cancelled recording is continued, from wherever that is asked', () => {
   const { pill, send } = setup();
   send({ state: 'handsfree' });
   vi.advanceTimersByTime(7000);
   send({ state: 'cancelled' });
   vi.advanceTimersByTime(3000);
-  void pill.act();
-  send({ state: 'handsfree' });
+  send({ state: 'handsfree', carried_ms: 7000 });
   expect(performance.now() - pill.view.listeningSince).toBe(7000);
   // A new dictation starts from zero, also right after a cancelled one.
   send({ state: 'cancelled' });
-  send({ state: 'handsfree' });
+  send({ state: 'handsfree', carried_ms: 0 });
   expect(performance.now() - pill.view.listeningSince).toBe(0);
+});
+
+it('moves a window that is already out when the edge changes before the pill is drawn', () => {
+  const { pill, invoke, send } = setup();
+  // The reveal itself brings its edge, and the window is there already.
+  send({ state: 'recording', edge: 'top' });
+  expect(invoke).not.toHaveBeenCalledWith('move_pill', expect.anything());
+  vi.advanceTimersByTime(TAP_DELAY_MS / 2);
+  send({ edge: 'right' });
+  expect(invoke).toHaveBeenCalledWith('move_pill', { animate: false });
+  vi.advanceTimersByTime(TAP_DELAY_MS);
+  expect(pill.view).toMatchObject({ state: 'recording', edge: 'right' });
+  // From here on the pill itself makes the trip.
+  invoke.mockClear();
+  send({ edge: 'bottom' });
+  expect(invoke).not.toHaveBeenCalledWith('move_pill', expect.anything());
+});
+
+it('knows when the wait for the text began', () => {
+  const { pill, send } = setup();
+  vi.advanceTimersByTime(60_000);
+  send({ state: 'recording' });
+  vi.advanceTimersByTime(45_000);
+  const stopped = performance.now();
+  send({ state: 'processing' });
+  vi.advanceTimersByTime(800);
+  send({ stage: 'cleaning' });
+  expect(pill.view.workingSince).toBe(stopped);
 });

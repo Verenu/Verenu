@@ -37,6 +37,8 @@ export type PillView = {
   /** What this dictation has done so far, oldest first. */
   steps: Step[];
   listeningSince: number;
+  /** When the recording was handed over to be turned into text. */
+  workingSince: number;
   /** Someone is pointing at the pill, so it shows its card. */
   open: boolean;
   /** The card lists every step. */
@@ -45,7 +47,7 @@ export type PillView = {
 
 export type PillCommand =
   | 'hide_dictation_pill' | 'stop_handless_mode' | 'stop_recording' | 'retry_transcription'
-  | 'resume_cancelled_capture' | 'dismiss_cancelled_capture' | 'copy_paste_failure_to_clipboard';
+  | 'resume_cancelled_capture' | 'dismiss_cancelled_capture' | 'copy_paste_failure_to_clipboard' | 'move_pill';
 
 const STAGE_MIN_MS = 400;
 /** A shortcut that begins like the dictation key should not flash the pill. */
@@ -85,7 +87,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
   const view: PillView = {
     state: 'idle', edge: 'bottom', context: null, app: false, cleanup: null, message: '',
     audio: 'starting', trouble: false, copied: false, demo: false, monitorScale: null,
-    loading: 'speech', loadMs: 0, steps: [], listeningSince: 0, open: false, all: savedAll.get(),
+    loading: 'speech', loadMs: 0, steps: [], listeningSince: 0, workingSince: 0, open: false, all: savedAll.get(),
   };
   /** The state the backend is in, which is what it checks replies against. */
   let backendState = 'idle';
@@ -96,9 +98,8 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
   /** What the backend is working on, which a model load only interrupts. */
   let backendStage: Stage = 'transcribing';
   let loadingSince = 0;
-  /** How long the recording lasted that Undo would bring back, and whether it was asked to. */
-  let recordedMs = 0;
-  let resuming = false;
+  /** How much of this recording was made before it was cancelled and continued. */
+  let carriedMs = 0;
   let held = false;
   let leaveMs = 0;
 
@@ -175,14 +176,12 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
     backendState = incoming;
     updates += 1;
     if (!isListening(incoming as PillState)) {
-      if (listened) recordedMs = performance.now() - view.listeningSince;
       audio.stop();
     }
     else if (!listened) {
       // The preview in Settings only pretends to hear a voice.
       view.audio = 'starting';
-      view.listeningSince = performance.now() - (resuming ? recordedMs : 0);
-      resuming = false;
+      view.listeningSince = performance.now() - carriedMs;
       audio.start();
       listen?.();
     }
@@ -198,6 +197,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
         else show('recording');
         return;
       case 'processing':
+        if (!wasWorking) view.workingSince = performance.now();
         // A stage follows in its own update; until then this is the first one.
         if (view.state === 'loading_model') {
           loads.remember(view.loading, performance.now() - loadingSince);
@@ -241,9 +241,15 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
   }
 
   const receive = createPillSnapshotReceiver({
-    placement: ({ edge, monitor_scale: scale, stage }) => {
+    placement: ({ edge: chosen, monitor_scale: scale, stage, carried_ms: carried }) => {
       backendStage = STAGES.includes(stage as Stage) ? stage as Stage : 'transcribing';
-      view.edge = normalizePillEdge(edge);
+      carriedMs = typeof carried === 'number' && carried > 0 ? carried : 0;
+      const edge = normalizePillEdge(chosen);
+      // The window is already out on the old edge, but there is no pill to fly there yet.
+      if (edge !== view.edge && view.state === 'idle' && backendState !== 'idle') {
+        void invoke('move_pill', { animate: false }).catch(() => {});
+      }
+      view.edge = edge;
       view.monitorScale = typeof scale === 'number' && scale >= 0.5 && scale <= 8 ? scale : null;
     },
     message: (message) => { view.message = message ?? ''; },
@@ -310,9 +316,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
         }
         case 'cancelled': case 'interrupted':
           timers.clear('leave');
-          resuming = true;
           await invoke('resume_cancelled_capture').catch(() => {
-            resuming = false;
             if (isCancelled(view.state)) dismiss();
           });
           return;
