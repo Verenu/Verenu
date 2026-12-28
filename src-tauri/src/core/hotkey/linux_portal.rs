@@ -64,11 +64,22 @@ pub(super) async fn connect() -> Result<GlobalShortcuts, Failure> {
     {
         Ok(shortcuts) => Ok(shortcuts),
         Err(error) => {
-            let missing = matches!(error, ashpd::Error::PortalNotFound(_));
+            let missing = shortcuts_portal_missing(&error);
             let mut failure = Failure::new("Opening global shortcuts", error.to_string());
             failure.stale_portal = missing && hyprland_backend_installed();
             Err(failure)
         }
+    }
+}
+
+/// Reading the portal's properties comes first, so a missing portal usually shows up as the
+/// D-Bus error for that read and not as `PortalNotFound`.
+fn shortcuts_portal_missing(error: &ashpd::Error) -> bool {
+    match error {
+        ashpd::Error::PortalNotFound(_) => true,
+        ashpd::Error::Zbus(zbus::Error::FDO(error)) => matches!(&**error,
+            zbus::fdo::Error::InvalidArgs(detail) if detail.contains("org.freedesktop.portal.GlobalShortcuts")),
+        _ => false,
     }
 }
 
@@ -160,6 +171,17 @@ mod tests {
         failure.stale_portal = true;
         assert!(failure.note().contains("started without Hyprland"));
         assert!(!failure.note().contains("x.y.Z"));
+    }
+
+    #[test]
+    fn a_portal_without_global_shortcuts_is_recognised_from_its_dbus_error() {
+        let error = |error: zbus::fdo::Error| ashpd::Error::Zbus(zbus::Error::FDO(Box::new(error)));
+        // The text xdg-desktop-portal 1.22 answers with when it has no shortcut backend.
+        let missing = "No such interface \u{201c}org.freedesktop.portal.GlobalShortcuts\u{201d}";
+        assert!(super::shortcuts_portal_missing(&error(zbus::fdo::Error::InvalidArgs(missing.into()))));
+        assert!(!super::shortcuts_portal_missing(&error(zbus::fdo::Error::InvalidArgs("Bad value".into()))));
+        assert!(!super::shortcuts_portal_missing(&error(zbus::fdo::Error::ServiceUnknown(missing.into()))));
+        assert!(!super::shortcuts_portal_missing(&ashpd::Error::NoResponse));
     }
 
     #[test]
