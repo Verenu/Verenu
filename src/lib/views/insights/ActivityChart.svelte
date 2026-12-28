@@ -1,5 +1,6 @@
 <script lang="ts">
   import ChartFrame from './ChartFrame.svelte';
+  import { growing } from './chartMotion.svelte';
   import { activityDescription, activityLabel, activityRangeDescription, alignActivity, type GithubSnapshot } from './github';
   import { fmtCompact, fmtDay, fmtDayLong, fmtNumber, niceCeiling, parseLocalDay } from './helpers';
   import { typing } from './session.svelte';
@@ -27,8 +28,8 @@
     onactive?: (index: number | null) => void;
   } = $props();
 
-  const HEIGHT = $derived(plain ? 210 : 200);
-  const TOP = $derived(plain ? 4 : 8);
+  const HEIGHT = $derived(plain ? 210 : 220);
+  const TOP = $derived(plain ? 4 : 18);
   const STRIP = 34;
   const TITLES: Record<ChartMetric, string> = { words: 'Words per', saved: 'Time saved per', pace: 'Pace per' };
 
@@ -42,6 +43,7 @@
   const known = $derived(values.filter((value): value is number => value !== null));
   const scale = $derived(metric === 'pace' ? niceBand(known) : { min: 0, max: plain ? Math.max(1, ...known) : niceCeiling(Math.max(0, ...known)) });
   const y = (value: number) => TOP + (HEIGHT - TOP) * (1 - (value - scale.min) / (scale.max - scale.min));
+  const bars = growing(() => values.map((value) => metric === 'pace' || !((value ?? 0) > 0) ? 0 : Math.max(2, HEIGHT - y(value ?? 0))));
   const ticks = $derived([scale.max, (scale.max + scale.min) / 2, ...(scale.min > 0 ? [scale.min] : [])]);
 
   /** Mean of what the bars show. Pace is weighted by time, so short days do not skew it. */
@@ -62,7 +64,8 @@
     const { value: short, suffix } = fmtCompact(value);
     return `${short.replace(/\.0$/, '')}${suffix}`;
   }
-  const gutter = $derived(plain ? 0 : Math.max(...ticks.map((tick) => axisText(tick).length)) * 6.6 + 14);
+  // Wide enough for most labels, so the bars stay put when the figure changes.
+  const gutter = $derived(plain ? 0 : Math.max(52, ...ticks.map((tick) => axisText(tick).length * 6.6 + 12)));
 
   function valueLabel(value: number | null): string {
     if (metric === 'pace') return value === null ? 'No speech measured' : `${fmtNumber(value)} words a minute`;
@@ -114,6 +117,9 @@
     count={buckets.length}
     height={HEIGHT + (github ? STRIP + 14 : 0)}
     {gutter}
+    plotTop={TOP}
+    plot={HEIGHT}
+    marked={!plain}
     start={buckets.length - 1}
     label={summary}
     valueText={(i) => `${bucketName(buckets[i])}: ${valueLabel(values[i])}${github ? `, ${describeActivity(buckets[i])}` : ''}`}
@@ -121,13 +127,13 @@
     bind:active
   >
     {#snippet children({ width, band, x, active })}
-      {@const bar = plain ? Math.min(34, Math.max(1.5, band * 0.8)) : Math.min(24, Math.max(1.5, band * (band < 8 ? 0.78 : 0.64)))}
+      {@const bar = plain ? Math.min(34, Math.max(1.5, band * 0.8)) : Math.min(24, Math.max(1.5, band * (band < 8 ? 0.78 : 0.68)))}
       {#if plain}<text class="tick" x={width} y={-8}>{axisText(Math.max(0, ...known))}</text>{:else}{#each ticks as tick (tick)}
-        <line class="grid" x1={gutter} x2={width} y1={y(tick)} y2={y(tick)} />
-        <text class="tick" x={gutter - 10} y={y(tick)} dy="0.35em">{axisText(tick)}</text>
+        <line class="grid" x1="0" x2={width - gutter} y1={y(tick)} y2={y(tick)} />
+        <text class="tick" x={width} y={y(tick)} dy="0.35em">{axisText(tick)}</text>
       {/each}{/if}
       {#if metric === 'pace'}
-        <path class="pace-line" d={pacePath(x)} />
+        <path class="pace-line" pathLength="1" d={pacePath(x)} />
         {#if band >= 7}
           {#each values as value, i}{#if value !== null}<circle class="pace-dot" class:on={active === i} cx={x(i)} cy={y(value)} r={active === i ? 4.5 : 3} />{/if}{/each}
         {:else if active !== null && values[active] !== null}
@@ -135,32 +141,31 @@
         {/if}
       {:else}
         <g class:dim={active !== null}>
-          {#each values as value, i}
-            {#if (value ?? 0) > 0}<path class="word-bar" class:on={active === i} d={barPath(x(i) - bar / 2, Math.min(y(value ?? 0), HEIGHT - 2), bar, Math.max(2, HEIGHT - y(value ?? 0)), plain ? bar / 2 : Math.min(4, bar / 3))} />{:else if plain}<circle class="none" cx={x(i)} cy={HEIGHT - 2} r={Math.min(2, bar / 2)} />{/if}
+          {#each bars.current as height, i}
+            {#if height > 0}<path class="word-bar" class:on={active === i} d={barPath(x(i) - bar / 2, HEIGHT - height, bar, height, plain ? bar / 2 : Math.min(4, bar / 3), plain)} />{:else if plain}<circle class="none" cx={x(i)} cy={HEIGHT - 2} r={Math.min(2, bar / 2)} />{/if}
           {/each}
         </g>
       {/if}
-      {#if !plain}<line class="base" x1={gutter} x2={width} y1={HEIGHT} y2={HEIGHT} />{/if}
+      {#if !plain}<line class="base" x1="0" x2={width - gutter} y1={HEIGHT} y2={HEIGHT} />{/if}
       {#if github}
         {@const floor = HEIGHT + 14 + STRIP}
         {#each buckets as bucket, i}
           {#if bucket.activity !== null}
             {@const tall = bucket.activity > 0 ? Math.max(2, (bucket.activity / activityMax) * (STRIP - 4)) : 1}
-            <rect class="github-bar" class:on={active === i} x={x(i) - bar / 2} y={floor - tall} width={bar} height={tall} rx={Math.min(2, tall / 2)} />
+            <path class="github-bar" class:on={active === i} d={barPath(x(i) - bar / 2, floor - tall, bar, tall, Math.min(2, bar / 3))} />
           {/if}
         {/each}
       {/if}
     {/snippet}
     {#snippet axis({ width, x })}
       {#each labelIndexes(buckets.length, width - gutter) as i (i)}
-        <span style:transform="translateX({Math.min(x(i), width - 20)}px) translateX(-50%)">{axisName(buckets[i])}</span>
+        <span style:transform="translateX({Math.max(18, x(i))}px) translateX(-50%)">{axisName(buckets[i])}</span>
       {/each}
     {/snippet}
     {#snippet tooltip(i)}
       <strong>{valueLabel(values[i])}</strong>
-      {#if metric === 'words' && buckets[i].transcriptions > 0}<div>{fmtNumber(buckets[i].transcriptions)} {buckets[i].transcriptions === 1 ? 'dictation' : 'dictations'}</div>{/if}
+      <div>{bucketName(buckets[i])}{#if metric === 'words' && buckets[i].transcriptions > 0}{' · '}{fmtNumber(buckets[i].transcriptions)} {buckets[i].transcriptions === 1 ? 'dictation' : 'dictations'}{/if}</div>
       {#if github}<div>{describeActivity(buckets[i])}</div>{/if}
-      <div>{bucketName(buckets[i])}</div>
     {/snippet}
   </ChartFrame>
 
@@ -178,10 +183,12 @@
   .grid { stroke: var(--line-soft); shape-rendering: crispEdges; }
   .base { stroke: var(--line-strong); shape-rendering: crispEdges; }
   .tick { fill: var(--ink-mute); font-size: 11.5px; font-variant-numeric: tabular-nums; text-anchor: end; }
-  .word-bar { fill: var(--voice); }
+  .word-bar { fill: var(--voice); transition: opacity 160ms var(--ui-ease-out); }
   .none { fill: var(--ink-faint); opacity: 0.6; }
-  .dim .word-bar:not(.on) { opacity: 0.4; }
-  .pace-line { fill: none; stroke: var(--voice); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .dim .word-bar:not(.on) { opacity: 0.5; }
+  .pace-line { fill: none; stroke: var(--voice); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; animation: draw 560ms var(--ui-ease-out); }
+  @keyframes draw { from { stroke-dasharray: 1 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1 1; stroke-dashoffset: 0; } }
+  @media (prefers-reduced-motion: reduce) { .pace-line { animation: none; } .word-bar { transition: none; } }
   .pace-dot { fill: var(--voice); stroke: var(--card); stroke-width: 2; }
   .github-bar { fill: var(--ink-faint); opacity: 0.55; }
   .github-bar.on { opacity: 1; }

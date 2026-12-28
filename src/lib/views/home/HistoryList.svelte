@@ -10,6 +10,8 @@
   import Icon from '../../components/Icon.svelte';
   import AppIcon from '../../components/AppIcon.svelte';
   import CopiedMark from '../../components/CopiedMark.svelte';
+  import Highlight from '../../components/Highlight.svelte';
+  import { splitText } from '../../searchMatch';
   import SiteIcon from '../../components/SiteIcon.svelte';
   import { fmtDuration } from '../insights/helpers';
   import HistoryToolbar from './HistoryToolbar.svelte';
@@ -452,7 +454,7 @@
               <span class="day-app-name">{source(entry)}</span>
             </div>
             <div class="day-main">
-              <div class="day-text" class:open>{entry.clean_text}</div>
+              <div class="day-text" class:open>{#if search.trim()}<Highlight parts={splitText(entry.clean_text, search)} />{:else}{entry.clean_text}{/if}</div>
               {#if longRows.has(entry.id) || open}
                 <button type="button" class="day-more" aria-expanded={open} onclick={(event) => void toggleOpen(entry.id, event.currentTarget)}>{open ? 'Show less' : 'Show all'}</button>
               {/if}

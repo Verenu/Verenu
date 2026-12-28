@@ -5,15 +5,20 @@
   import { icons } from '../../icons';
   import Icon from '../Icon.svelte';
   import { isMac, isWindows } from '../../platform';
-  import { MOTION_MS, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx, travel } from '../../motion';
+  import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx, travel } from '../../motion';
   import { settingsPage, visibleSettingsSections, type SettingsSectionId } from '../../settingsSections';
   import {
     requestSettingsSearchNavigation,
+    searchReason,
     searchSettings,
+    searchStarts,
     type SettingsSearchEntry,
   } from '../../settingsSearch.svelte';
-  import { cubicOut } from 'svelte/easing';
-  import { fade, fly } from 'svelte/transition';
+  import { cubicOut, quartOut } from 'svelte/easing';
+  import { splitWords } from '../../searchMatch';
+  import Highlight from '../Highlight.svelte';
+  import { tick } from 'svelte';
+  import { fly } from 'svelte/transition';
 
   const settingsGroups = $derived(
     visibleSettingsSections({ isMac, devMode: appStore.devModeEnabled, legacyMode: appStore.legacyFeaturesEnabled })
@@ -43,6 +48,9 @@
     ])
   );
 
+  /** The list and the results trade places the way pages do: the old one is gone, the new one settles. */
+  const swap = (node: Element) => fly(node, { y: motionPx(MOTION_PX.nudge), opacity: 0.3, duration: motionMs(MOTION_MS.base), easing: quartOut });
+
   let settingsQuery = $state('');
   const settingsSearchResults = $derived(
     searchSettings(
@@ -66,20 +74,19 @@
     });
   });
 
-  function searchResultReorder(
-    _node: Element,
-    { from, to }: { from: DOMRect; to: DOMRect },
-  ) {
-    const dx = from.left - to.left;
-    const dy = from.top - to.top;
-    return {
-      duration: motionMs(180),
-      easing: cubicOut,
-      css: (t: number) => {
-        const u = 1 - t;
-        return `transform: translate3d(${u * dx}px, ${u * dy}px, 0);`;
-      },
-    };
+  const starts = $derived(searchStarts(settingsQuery));
+  /** In the order they are listed, which is what the arrow keys follow. */
+  const listedResults = $derived(settingsSearchGroups.flatMap((group) => group.results));
+  /** Two results can share a name, and then only the second line tells them apart. */
+  const sharedNames = $derived(new Set(listedResults.map((entry) => entry.label).filter((label, i, all) => all.indexOf(label) !== i)));
+  /** The one Enter opens: the best match until the arrow keys or the pointer pick another. */
+  let picked = $state<string | null>(null);
+  const chosen = $derived(listedResults.find((entry) => entry.id === picked) ?? listedResults[0] ?? null);
+
+  /** What stays in the list slides to its new place. What left is gone at once, so nothing waits for it. */
+  function searchResultReorder(_node: Element, { from, to }: { from: DOMRect; to: DOMRect }) {
+    const dy = motionPx(from.top - to.top);
+    return { duration: motionMs(MOTION_MS.base), easing: quartOut, css: (_t: number, u: number) => `transform: translate3d(0, ${u * dy}px, 0);` };
   }
 
   function goToSection(id: SettingsSectionId) {
@@ -98,25 +105,22 @@
     settingsQuery = '';
   }
 
-  /** Enter opens the best match, and the arrow keys walk the list. */
+  /** The field keeps the focus. The arrow keys move the highlight, and Enter opens what it is on. */
   function onSettingsSearchKeydown(event: KeyboardEvent) {
-    if (event.key === 'Enter' && settingsSearchGroups[0]) {
+    if (event.key === 'Escape' && settingsQuery) {
       event.preventDefault();
-      openSettingsSearchResult(settingsSearchGroups[0].results[0]);
-    } else if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      railEl?.querySelector<HTMLElement>('.settings-search-result')?.focus();
+      event.stopPropagation();
+      settingsQuery = '';
+      return;
     }
-  }
-
-  function onSearchResultKeydown(event: KeyboardEvent) {
+    if (!chosen) return;
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-    if (!step || !railEl) return;
+    if (event.key === 'Enter') openSettingsSearchResult(chosen);
+    else if (step) {
+      picked = listedResults[Math.max(0, Math.min(listedResults.length - 1, listedResults.indexOf(chosen) + step))].id;
+      void tick().then(() => railEl?.querySelector('.settings-search-result.chosen')?.scrollIntoView({ block: 'nearest' }));
+    } else return;
     event.preventDefault();
-    const results = [...railEl.querySelectorAll<HTMLElement>('.settings-search-result')];
-    const next = results.indexOf(event.currentTarget as HTMLElement) + step;
-    if (next < 0) railEl.querySelector<HTMLElement>('.settings-search input')?.focus();
-    else results[Math.min(next, results.length - 1)]?.focus();
   }
 
   let railEl = $state<HTMLElement | null>(null);
@@ -124,10 +128,19 @@
 
 <!-- Sidebar.svelte mounts this while settings is open and animates it in and out as one piece. -->
 <div class="settings-rail" class:settings-rail-windows={isWindows} bind:this={railEl}>
-  <div class="settings-rail-content" class:searching={Boolean(settingsQuery.trim())}>
+  <div class="settings-rail-content">
     <div class="settings-search">
       <Icon name="search" />
-      <input type="search" bind:value={settingsQuery} placeholder="Search settings" aria-label="Search settings" onkeydown={onSettingsSearchKeydown} />
+      <input
+        type="search"
+        bind:value={settingsQuery}
+        placeholder="Search settings"
+        aria-label="Search settings"
+        aria-controls={settingsQuery.trim() ? 'settings-search-results' : undefined}
+        aria-activedescendant={settingsQuery.trim() && chosen ? `found-${chosen.id}` : undefined}
+        oninput={() => (picked = null)}
+        onkeydown={onSettingsSearchKeydown}
+      />
       {#if settingsQuery}
         <button
           type="button"
@@ -140,40 +153,41 @@
       {/if}
     </div>
     {#if settingsQuery.trim()}
-      <div
-        class="settings-search-results scroll-styled"
-        aria-live="polite"
-      >
+      <p class="sr" role="status">{listedResults.length === 1 ? '1 setting found' : `${listedResults.length} settings found`}</p>
+      <div class="settings-search-results scroll-styled" id="settings-search-results" role="listbox" aria-label="Settings found" in:swap>
         {#each settingsSearchGroups as group (group.section.id)}
-          <div
-            class="settings-search-group"
-            animate:searchResultReorder
-            in:fade={{ duration: motionMs(120) }}
-            out:fade={{ duration: motionMs(120) }}
-          >
-            <div class="settings-search-section">{group.section.label}</div>
+          <div class="settings-search-group" role="group" aria-label={group.section.label} animate:searchResultReorder in:swap>
+            <div class="settings-search-section" aria-hidden="true"><Icon name={group.section.icon} size={13} />{group.section.label}</div>
             {#each group.results as result (result.id)}
+              {@const reason = searchReason(result, starts) || (sharedNames.has(result.label) ? result.description : '')}
+              <!-- The pointer picks only when it moves, so a list that shifts under it changes nothing. -->
               <button
                 type="button"
+                role="option"
+                id="found-{result.id}"
+                tabindex="-1"
                 class="settings-search-result"
+                class:chosen={chosen?.id === result.id}
+                aria-selected={chosen?.id === result.id}
                 title={result.description}
+                onpointermove={() => (picked = result.id)}
                 onclick={() => openSettingsSearchResult(result)}
-                onkeydown={onSearchResultKeydown}
                 animate:searchResultReorder
-                in:fade={{ duration: motionMs(120) }}
-                out:fade={{ duration: motionMs(120) }}
+                in:swap
               >
-                <span class="settings-search-result-title">{result.label}</span>
+                {#if chosen?.id === result.id}<i class="rail-pill" use:travel={'settings-search'}></i>{/if}
+                <span class="settings-search-result-title"><Highlight parts={splitWords(result.label, starts)} /></span>
+                {#if reason}<span class="settings-search-result-reason"><Highlight parts={splitWords(reason, starts)} /></span>{/if}
               </button>
             {/each}
           </div>
         {/each}
         {#if settingsSearchResults.length === 0}
-          <p class="settings-search-empty">No matching settings</p>
+          <p class="settings-search-empty" in:swap>Nothing matches <b>{settingsQuery.trim()}</b></p>
         {/if}
       </div>
     {:else}
-      <div class="rail-list rail-list-settings">
+      <div class="rail-list rail-list-settings" in:swap>
         {#each settingsEntries as entry (entry.key)}
           {#if entry.kind === 'label'}
             <div class="settings-section-label">{entry.label}</div>
@@ -219,11 +233,6 @@
     gap: 10px;
     min-width: 0;
     position: relative;
-  }
-
-  .settings-rail-content.searching .rail-list-settings {
-    visibility: hidden;
-    pointer-events: none;
   }
 
   .settings-search {
@@ -287,77 +296,67 @@
     margin: 6px 10px;
   }
 
+  .settings-search-empty b { color: var(--ink); font-weight: 550; overflow-wrap: anywhere; }
+
+  /* One layer for the whole list, so the highlight travels under every name it passes. */
   .settings-search-results {
-    animation: settings-search-results-enter var(--ui-duration-base) var(--ui-ease-out);
+    position: relative;
+    isolation: isolate;
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    left: 0;
+    gap: 14px;
     max-height: calc(100vh - 190px);
     overflow-y: auto;
-    padding: 0 2px 8px;
-    position: absolute;
-    right: 0;
-    top: 40px;
-  }
-
-  @keyframes settings-search-results-enter {
-    from {
-      opacity: 0;
-      transform: translate3d(-6px, 0, 0);
-    }
-    to {
-      opacity: 1;
-      transform: translate3d(0, 0, 0);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .settings-search-results { animation: none; }
+    padding-bottom: 8px;
   }
 
   .settings-search-group {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
   }
 
   .settings-search-section {
+    align-items: center;
     color: var(--ink-mute);
+    display: flex;
     font-size: var(--fs-caption);
     font-weight: 500;
-    padding: 2px 8px 4px;
+    gap: 7px;
+    padding: 2px 10px 4px;
   }
 
   .settings-search-result {
+    position: relative;
     width: 100%;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     background: transparent;
-    color: var(--ink);
+    color: var(--ink-soft);
     cursor: pointer;
     display: flex;
     flex-direction: column;
     gap: 1px;
-    padding: 7px 8px;
+    padding: 6px 10px;
     text-align: left;
-    transition:
-      background-color var(--ui-duration-fast) var(--ui-ease-out),
-      color var(--ui-duration-fast) var(--ui-ease-out);
+    transition: color var(--ui-duration-fast) var(--ui-ease-out);
   }
-
-  .settings-search-result:hover { background: var(--control-hover); }
-
-  .settings-search-result:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
-  }
+  .settings-search-result.chosen { color: var(--ink); }
 
   .settings-search-result-title {
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
-    line-height: 1.3;
+    line-height: 1.4;
   }
+
+  .settings-search-result-reason {
+    color: var(--ink-mute);
+    font-size: var(--fs-caption);
+    line-height: 1.4;
+    text-wrap: pretty;
+  }
+
+  .sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 
   /* The same highlight as the app's own rail. */
   .rail-pill {

@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { unfold } from '../../motion';
   import { cancelT3Connect, connectT3, t3State, updateT3 } from '../../t3Store.svelte';
   import { isAndroid } from '../../platform';
   import { icons } from '../../icons';
   import IntegrationRow, { type IntegrationProblem, type IntegrationState } from './IntegrationRow.svelte';
   import IntegrationMenu from './IntegrationMenu.svelte';
   import IntegrationConfirmDialog from './IntegrationConfirmDialog.svelte';
+  import SetupToggle from './SetupToggle.svelte';
   import T3SkillsDialog from './T3SkillsDialog.svelte';
   import { isSkillExcluded, sortedSkillNames, timeAgo } from './t3SkillNames';
   import { dictionaryStatus } from './t3Dictionary';
@@ -126,7 +126,8 @@
   busy={t3State.loading || t3State.connecting}
   {status}
   {problem}
-  action={isAndroid || editing ? undefined : connection ? (skillCount ? chooseSkills : undefined) : t3State.status ? setup : undefined}
+  action={isAndroid ? undefined : connection && !editing ? (skillCount ? chooseSkills : undefined) : t3State.status ? setup : undefined}
+  view={editing ? 'form' : connection ? 'connected' : t3State.status ? 'example' : ''}
   menu={connection ? actions : undefined}
   details={connection && !editing ? details : undefined}
 >
@@ -139,12 +140,11 @@
   {/if}
 
   {#if editing}
-    <form class="int-form" onsubmit={connect} aria-busy={t3State.connecting} transition:unfold>
+    <form class="int-form" onsubmit={connect} aria-busy={t3State.connecting}>
       <label for="t3-pairing-link">{connection ? 'New pairing link' : 'T3 Code pairing link'}</label>
       <div class="int-row">
-        <input id="t3-pairing-link" class="ui-input" type="password" bind:value={draft} autocomplete="off" spellcheck="false" placeholder="Paste a fresh link" disabled={t3State.connecting} aria-describedby="t3-pairing-help" />
+        <input id="t3-pairing-link" class="ui-input" type="password" bind:value={draft} autocomplete="off" spellcheck="false" placeholder="Paste a fresh link" onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); cancel(); } }} disabled={t3State.connecting} aria-describedby="t3-pairing-help" />
         <button type="submit" class="btn-primary" disabled={t3State.connecting || !draft.trim()}>{t3State.connecting ? 'Connecting…' : 'Connect T3 Code'}</button>
-        <button type="button" class="btn-ghost" onclick={cancel}>Cancel</button>
       </div>
       <p id="t3-pairing-help" class="int-help">In T3 Code, open Settings, Sharing & access and create a link, or run <code>t3 pair</code>. Use a localhost, private LAN, Tailscale, or HTTPS address. Needs T3 Code {t3State.status?.minimumVersion ?? '0.1.16'} or newer. T3 Code also gets the words in your dictionary.{connection && !expired ? ' Your current pairing keeps working until the new one connects.' : ''}</p>
       {#if t3State.connecting}<p class="int-help" role="status">{slow ? 'Still waiting for T3 Code. Check that it is running and that this computer can reach its address.' : 'Connecting to T3 Code…'}</p>
@@ -153,7 +153,7 @@
   {/if}
 </IntegrationRow>
 
-{#snippet setup()}<button id="t3-setup" type="button" class="btn-ghost btn-compact" aria-label="Set up T3 Code" onclick={openForm}>Set up</button>{/snippet}
+{#snippet setup()}<SetupToggle id="t3-setup" name="T3 Code" open={editing} onclick={() => (editing ? cancel() : openForm())} />{/snippet}
 {#snippet chooseSkills()}<button bind:this={skillsButton} type="button" class="btn-ghost btn-compact" aria-haspopup="dialog" onclick={() => (showSkills = true)}>Choose skills</button>{/snippet}
 {#snippet actions()}<IntegrationMenu label="T3 Code actions" triggerId="t3-integration-menu" items={menuItems} />{/snippet}
 {#snippet details()}

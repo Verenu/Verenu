@@ -3,25 +3,25 @@
     x,
     y,
     visible,
+    following,
     boundsWidth = 0,
+    width = $bindable(0),
     children,
-  }: { x: number; y: number; visible: boolean; boundsWidth?: number; children?: import('svelte').Snippet } = $props();
-  let width = $state(0);
-  const left = $derived(boundsWidth > 0
-    ? Math.max(width / 2, Math.min(x, boundsWidth - width / 2))
-    : x);
+  }: { x: number; y: number; visible: boolean; following: boolean; boundsWidth?: number; width?: number; children?: import('svelte').Snippet } = $props();
+
+  const left = $derived((boundsWidth > 0 ? Math.max(width / 2, Math.min(x, boundsWidth - width / 2)) : x) - width / 2);
 </script>
 
 <!-- One element that moves, so hovering across a chart never adds or removes nodes. -->
 <div
   class="chart-tooltip"
   class:visible
-  bind:offsetWidth={width}
-  style:transform="translate(calc({left}px - 50%), calc({Math.max(0, y)}px - 100% - 8px))"
-  style:max-width={boundsWidth > 0 ? `${boundsWidth}px` : undefined}
+  class:following
+  style:transform="translate3d({left}px, calc({Math.max(0, y)}px - 100% - 8px), 0)"
+  style:width={width > 0 ? `${width}px` : undefined}
   aria-hidden="true"
 >
-  {@render children?.()}
+  <div class="body" bind:offsetWidth={width} style:max-width={boundsWidth > 0 ? `${boundsWidth}px` : undefined}>{@render children?.()}</div>
 </div>
 
 <style>
@@ -29,23 +29,29 @@
     position: absolute;
     top: 0;
     left: 0;
-    box-sizing: border-box;
-    width: max-content;
-    padding: 6px 10px 7px;
-    border: 1px solid var(--line-strong);
+    overflow: hidden;
     border-radius: var(--r-sm);
     background: var(--bg-elev);
-    box-shadow: var(--shadow-popover);
-    color: var(--ink-mute);
-    font-size: var(--fs-caption);
-    line-height: 1.4;
+    box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-popover);
     pointer-events: none;
     opacity: 0;
     z-index: 5;
-    transition: opacity 80ms var(--ui-ease-out);
+    transition: opacity 140ms var(--ui-ease-out);
   }
 
   .chart-tooltip.visible { opacity: 1; }
+  /* The box and its width move together, so it stays centered on its bar while the text in it changes. */
+  .chart-tooltip.following { transition: opacity 140ms var(--ui-ease-out), transform 240ms var(--ui-ease-out), width 240ms var(--ui-ease-out); }
+
+  .body {
+    box-sizing: border-box;
+    width: max-content;
+    padding: 6px 10px 7px;
+    color: var(--ink-mute);
+    font-size: var(--fs-caption);
+    line-height: 1.45;
+    white-space: nowrap;
+  }
 
   .chart-tooltip :global(strong) {
     display: block;
@@ -56,6 +62,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .chart-tooltip { transition-duration: 1ms; }
+    .chart-tooltip.chart-tooltip { transition: opacity 80ms linear; }
   }
 </style>

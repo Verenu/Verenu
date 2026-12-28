@@ -1,12 +1,12 @@
 <script lang="ts">
   import { fmtPercent } from './analytics';
   import ChartFrame from './ChartFrame.svelte';
+  import { growing } from './chartMotion.svelte';
   import { fmtHour, fmtNumber } from './helpers';
-  import { peakHour } from './story';
+  import { barPath, peakHour } from './story';
 
   let { hourly }: { hourly: number[] } = $props();
 
-  // The day drawn as a voice: louder hours are taller, centered on one line like the app's mark.
   const HEIGHT = 120;
   let active = $state<number | null>(null);
 
@@ -16,7 +16,8 @@
   const peak = $derived(peakHour(hours));
   /** The busiest hour and its neighbors that come close, so the color marks a stretch of day. */
   const loud = (hour: number) => peak !== null && Math.abs(hour - peak.hour) <= 1 && hours[hour] >= max * 0.6;
-  const tall = (hour: number) => (hours[hour] > 0 ? Math.max(6, (hours[hour] / max) * HEIGHT) : 3);
+  const tall = (hour: number) => (hours[hour] > 0 ? Math.max(3, (hours[hour] / max) * (HEIGHT - 4)) : 0);
+  const bars = growing(() => hours.map((_, hour) => tall(hour)));
   const span = (hour: number) => `${fmtHour(hour)} to ${fmtHour((hour + 1) % 24)}`;
 </script>
 
@@ -26,42 +27,31 @@
   start={peak?.hour ?? 12}
   label="Words by hour of the day.{peak ? ` Busiest from ${span(peak.hour)}.` : ''}"
   valueText={(hour) => `${span(hour)}: ${fmtNumber(hours[hour])} words`}
-  tooltipY={(hour) => (HEIGHT - tall(hour)) / 2}
+  tooltipY={(hour) => HEIGHT - tall(hour)}
   bind:active
 >
-  {#snippet children({ band, x, active })}
-    {@const bar = Math.min(12, Math.max(3, band * 0.44))}
-    {#each hours as words, hour (hour)}
-      <rect
-        class="hour"
-        class:loud={loud(hour)}
-        class:quiet={words === 0}
-        class:on={active === hour}
-        x={x(hour) - bar / 2}
-        y={(HEIGHT - tall(hour)) / 2}
-        width={bar}
-        height={tall(hour)}
-        rx={Math.min(bar, tall(hour)) / 2}
-      />
+  {#snippet children({ width, band, x, active })}
+    {@const bar = Math.min(24, Math.max(3, band * 0.68))}
+    {#each bars.current as height, hour (hour)}
+      {#if height > 0}<path class="bar" class:peak={loud(hour)} class:on={active === hour} d={barPath(x(hour) - bar / 2, HEIGHT - height, bar, height, Math.min(4, bar / 3))} />{/if}
     {/each}
+    <line x1="0" x2={width} y1={HEIGHT} y2={HEIGHT} />
   {/snippet}
   {#snippet axis({ x })}
     {#each [0, 6, 12, 18] as hour (hour)}
-      <span style:transform="translateX({x(hour)}px) translateX(-50%)" class:first={hour === 0}>{hour === 12 ? 'Noon' : fmtHour(hour)}</span>
+      <span style:transform="translateX({hour === 0 ? 0 : x(hour)}px) translateX({hour === 0 ? 0 : -50}%)">{hour === 12 ? 'Noon' : fmtHour(hour)}</span>
     {/each}
   {/snippet}
   {#snippet tooltip(hour)}
     <strong>{fmtNumber(hours[hour])} {hours[hour] === 1 ? 'word' : 'words'}</strong>
-    {#if total > 0 && hours[hour] > 0}<div>{fmtPercent(hours[hour] / total)} of the total</div>{/if}
-    <div>{span(hour)}</div>
+    {#if total > 0 && hours[hour] > 0}<div>{span(hour)} · {fmtPercent(hours[hour] / total)}</div>{:else}<div>{span(hour)}</div>{/if}
   {/snippet}
 </ChartFrame>
 
 <style>
-  .hour { fill: var(--ink-faint); opacity: 0.6; }
-  .hour.quiet { opacity: 0.3; }
-  .hour.loud { fill: var(--voice); opacity: 1; }
-  .hour.on { opacity: 1; }
-  .hour.on:not(.loud) { fill: var(--ink-soft); }
-  .first { margin-left: 8px; }
+  .bar { fill: var(--voice); opacity: 0.4; transition: opacity 160ms var(--ui-ease-out); }
+  .bar.peak { opacity: 1; }
+  .bar.on { opacity: 0.8; }
+  .bar.on.peak { opacity: 1; }
+  line { stroke: var(--line-strong); shape-rendering: crispEdges; }
 </style>

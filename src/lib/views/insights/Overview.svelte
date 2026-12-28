@@ -1,7 +1,7 @@
 <script lang="ts">
   import Dropdown from '../../components/Dropdown.svelte';
   import Icon from '../../components/Icon.svelte';
-  import { menuPop } from '../../motion';
+  import { menuPop, travel } from '../../motion';
   import ActivityChart from './ActivityChart.svelte';
   import type { GithubSnapshot } from './github';
   import { fmtDayLong, fmtNumber } from './helpers';
@@ -55,6 +55,7 @@
       <button type="button" class="figure" aria-pressed={metric === figure.metric} onclick={() => onmetric(figure.metric)}>
         <span class="figure-label">{figure.label}</span>
         <span class="figure-value ui-num">{figure.value}{#if figure.unit}<small>{figure.unit}</small>{/if}</span>
+        {#if metric === figure.metric}<i class="mark" use:travel={'insights-figure'}></i>{/if}
       </button>
     {/each}
   </div>
@@ -102,8 +103,7 @@
   /* The numbers are the chart's switch, so there is no second set of labels to read. */
   .figures { display: flex; flex-wrap: wrap; gap: var(--s-2) 20px; margin: 0 calc(-1 * var(--s-3)) var(--s-6); }
   .figure { position: relative; display: grid; gap: 2px; margin: 0; padding: var(--s-2) var(--s-3) 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-mute); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
-  .figure::after { content: ''; position: absolute; right: var(--s-3); bottom: 2px; left: var(--s-3); height: 2px; border-radius: 1px; background: var(--ink); opacity: 0; transition: opacity var(--ui-duration-fast) var(--ui-ease-out); }
-  .figure[aria-pressed='true']::after { opacity: 1; }
+  .mark { position: absolute; right: var(--s-3); bottom: 2px; left: var(--s-3); height: 2px; border-radius: 1px; background: var(--ink); }
   .figure-label { font-size: var(--fs-body); }
   .figure-value { color: var(--ink); font-size: 34px; font-weight: 600; line-height: 1.15; letter-spacing: -0.025em; }
   .figure-value small { margin-left: 5px; font-size: var(--fs-lead); font-weight: 500; letter-spacing: 0; }

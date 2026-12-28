@@ -50,6 +50,9 @@
 </div>
 
 <style>
+  /* A typed number, so the bar and its corners move through the same values. */
+  @property --tall { syntax: '<number>'; inherits: false; initial-value: 1; }
+
   /* Dark in every theme, like the pill it stands for. */
   .dictate-banner {
     position: relative;
@@ -102,10 +105,11 @@
   .now span { display: block; }
 
   .voice { display: flex; align-items: center; gap: 3px; height: 18px; }
-  .voice i { width: 3px; height: 18px; border-radius: 1.5px; background: #fff; opacity: 0.42; transform: scaleY(calc(var(--h) * 0.72)); transition: transform 260ms calc(var(--i) * 24ms) var(--ui-ease-out), opacity 260ms var(--ui-ease-out); }
+  /* The corners are divided by the scale, so a short bar has the same round ends as a tall one. */
+  .voice i { --tall: calc(var(--h) * 0.72); width: 3px; height: 18px; border-radius: 1.5px / calc(1.5px / var(--tall)); background: #fff; opacity: 0.42; transform: scaleY(var(--tall)); transition: --tall 260ms calc(var(--i) * 24ms) var(--ui-ease-out), opacity 260ms var(--ui-ease-out); }
   [data-phase='listening'] .voice i { background: color-mix(in srgb, var(--voice) 70%, #fff); opacity: 1; animation: speak 900ms calc(var(--i) * -170ms) ease-in-out infinite alternate; }
-  [data-phase='writing'] .voice i { opacity: 0.9; transform: scaleY(0.2); }
-  @keyframes speak { 0% { transform: scaleY(0.24); } 55% { transform: scaleY(var(--h)); } 100% { transform: scaleY(calc(var(--h) * 0.5)); } }
+  [data-phase='writing'] .voice i { --tall: 0.2; opacity: 0.9; }
+  @keyframes speak { 0% { --tall: 0.24; } 55% { --tall: var(--h); } 100% { --tall: calc(var(--h) * 0.5); } }
   @keyframes key-press { 45% { box-shadow: 0 0 0 rgb(255 255 255 / 0%); transform: translateY(1px); } }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -116,7 +120,7 @@
   }
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
     [data-press='hover'] .hint :global(kbd) { animation-name: hover-press; animation-duration: 340ms; animation-timing-function: var(--ui-ease-out); }
-    .dictate-banner[data-phase='ready']:hover .voice i { transform: scaleY(var(--h)); opacity: 0.8; }
+    .dictate-banner[data-phase='ready']:hover .voice i { --tall: var(--h); opacity: 0.8; }
   }
   @keyframes hover-press { 45% { box-shadow: 0 0 0 rgb(255 255 255 / 0%); transform: translateY(1px); } }
   @media (prefers-reduced-motion: reduce) {

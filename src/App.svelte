@@ -994,18 +994,14 @@
     font-size: 12px;
   }
 
-  /* Settings covers the page. Hide it at once and let it settle back when Settings closes. */
-  .content {
-    transition:
-      opacity var(--ui-duration-base) var(--ui-ease-out),
-      transform var(--ui-duration-base) var(--ui-ease-out);
-  }
+  /* Settings covers the page. Going either way, the page that is left is gone at once and the new one settles in, so two never show together. */
+  .content { animation: page-back var(--ui-duration-base) var(--ui-ease-out); }
 
   .content.content-behind {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 10px, 0);
     visibility: hidden;
-    transition: none;
+    animation: none;
   }
 
   .page-wrapper {
@@ -1048,12 +1044,15 @@
   @keyframes page-settle {
     from { opacity: 0.5; }
   }
+  @keyframes page-back {
+    from { opacity: 0.5; transform: translate3d(0, 10px, 0); }
+  }
   @keyframes part-settle {
     from { opacity: 0.5; transform: translate3d(0, var(--from, 10px), 0); }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .content { transition-property: opacity; }
+    .content { animation-name: page-settle; }
     .content.content-behind { transform: none; }
     .page-wrapper > :global(* > *) { animation: none !important; }
   }

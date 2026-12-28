@@ -1,6 +1,7 @@
 <script lang="ts">
   import { icons } from '../../icons';
   import { isAndroid } from '../../platform';
+  import { barPath } from '../../views/insights/story';
 
   /**
    * Insights drawn small with the theme's own tokens, so a card shows every kind of color a theme sets. One picture for
@@ -19,10 +20,10 @@
 
   const days = [32, 26, 54, 69, 78, 72, 81, 40, 35, 68, 84, 92];
   const step = (WIDTH - LEFT - 20) / days.length;
-  // All bars as one shape, so the chart is one element.
+  // All bars as one shape, so the chart is one element. Drawn by the real chart's own rule.
   const bars = days.map((value, index) => {
     const height = value * 1.12;
-    return `M${(LEFT + index * step).toFixed(1)} ${HEIGHT}v-${height.toFixed(1)}h${(step * 0.72).toFixed(1)}v${height.toFixed(1)}z`;
+    return barPath(Number((LEFT + index * step).toFixed(1)), Number((HEIGHT - height).toFixed(1)), Number((step * 0.72).toFixed(1)), Number(height.toFixed(1)));
   }).join('');
 
   // The pill as it looks while someone talks.

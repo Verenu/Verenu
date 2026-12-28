@@ -111,10 +111,9 @@
       <h2 id="top-h">Said most</h2>
       {#if words.top.length > 0}
         <ol class="ranked">
-          {#each words.top.slice(0, shown) as entry, i (entry.word)}
+          {#each words.top.slice(0, shown) as entry (entry.word)}
             <li>
-              <span class="word" title={entry.word}>{entry.word}</span>
-              <span class="rank-track" aria-hidden="true"><span class:strong={i === 0} style:width="{(entry.count / wordMost) * 100}%"></span></span>
+              <span class="rank-name"><span class="word" title={entry.word}>{entry.word}</span><span class="rank-track" aria-hidden="true"><span style:width="{(entry.count / wordMost) * 100}%"></span></span></span>
               <span class="num">{fmtNumber(entry.count)}</span>
             </li>
           {/each}
@@ -125,10 +124,9 @@
       <h2 id="fillers-h">{fillers.removed > 0 ? `${fmtNumber(fillers.removed)} ${fillers.removed === 1 ? 'filler' : 'fillers'} removed` : 'Fillers'}</h2>
       {#if fillers.top.length > 0}
         <ul class="ranked">
-          {#each fillers.top.slice(0, shown) as filler, i (filler.word)}
+          {#each fillers.top.slice(0, shown) as filler (filler.word)}
             <li title="{fmtNumber(filler.removed)} of {fmtNumber(filler.said)} removed">
-              <span class="word">{filler.word}</span>
-              <span class="rank-track" aria-hidden="true"><span class:strong={i === 0} style:width="{(filler.removed / fillerMost) * 100}%"></span></span>
+              <span class="rank-name"><span class="word">{filler.word}</span><span class="rank-track" aria-hidden="true"><span style:width="{(filler.removed / fillerMost) * 100}%"></span></span></span>
               <span class="num">{fmtNumber(filler.removed)}</span>
             </li>
           {/each}
@@ -171,7 +169,7 @@
   .suggestions button { flex: 0 0 auto; }
   .added { display: inline-flex; align-items: center; gap: 5px; color: var(--success); font-size: var(--fs-small); font-weight: 500; }
   .num { color: var(--ink-mute); font-size: var(--fs-body); font-variant-numeric: tabular-nums; text-align: right; }
-  .ranked li { display: grid; grid-template-columns: minmax(72px, 38%) minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); min-height: 32px; }
+  .ranked li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); min-height: 34px; }
   .word { min-width: 0; overflow: hidden; color: var(--ink-strong); font-size: var(--fs-body); text-overflow: ellipsis; white-space: nowrap; }
   .more { margin: var(--s-3) 0 0 calc(var(--s-3) * -1); }
   :global(.changes) { margin-top: var(--s-6); }

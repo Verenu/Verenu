@@ -41,6 +41,8 @@
   let settingsPageEl = $state<HTMLDivElement | null>(null);
   let settingsPanelEl = $state<HTMLDivElement | null>(null);
   let previousFocusEl: HTMLElement | null = null;
+  /** Long enough to find the row after the page has moved to it. */
+  const SEARCH_HIT_MS = 2600;
   let searchHighlightTimer: ReturnType<typeof setTimeout> | null = null;
   let externalSettingsChange = $state(false);
   let settingsReload = $state(0);
@@ -89,9 +91,6 @@
     );
     appStore.settingsSection = next;
   }
-
-  const SETTINGS_SWAP_PX = 26;
-  const SETTINGS_SWAP_MS = 320;
 
   onMount(() => {
     const onAgentSettingsChanged = () => {
@@ -269,7 +268,7 @@
       searchHighlightTimer = setTimeout(() => {
         target.classList.remove('settings-search-hit');
         searchHighlightTimer = null;
-      }, 1600);
+      }, SEARCH_HIT_MS);
       clearSettingsSearchNavigation(request.nonce);
     };
 
@@ -356,16 +355,15 @@
   </PhoneStack>
 {:else if appStore.settingsOpen}
   <div class="settings-overlay-wrap">
-    <div class="settings-overlay" aria-hidden="true" onclick={close} in:modalBackdrop={{ duration: motionMs(MOTION_MS.panel) }} out:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }}></div>
+    <div class="settings-overlay" aria-hidden="true" onclick={close} in:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }} out:pageGone></div>
     <div
       bind:this={settingsPageEl}
       class="settings-page"
       role="region"
       aria-label="Settings"
       tabindex="-1"
-     
-      in:pageSwap={{ axis: 'y', distance: motionPx(SETTINGS_SWAP_PX), duration: motionMs(SETTINGS_SWAP_MS) }}
-      out:pageSwap={{ axis: 'y', distance: motionPx(SETTINGS_SWAP_PX), duration: motionMs(SETTINGS_SWAP_MS) }}
+      in:pageSwap={{ axis: 'y', distance: motionPx(MOTION_PX.panel), duration: motionMs(MOTION_MS.panel) }}
+      out:pageGone
     >
       {#if appStore.setupComplete === false}
         <div class="setup-return-bar">
@@ -601,44 +599,30 @@
     scroll-margin-block: 72px;
   }
 
-  .settings-body :global(.settings-search-hit) {
-    outline: none;
-  }
-
-  .settings-body :global(.settings-search-hit::before) {
+  /* The setting a search opened. The whole row lights up, so the eye lands on it wherever the page stopped. */
+  .settings-body :global(.settings-search-hit) { isolation: isolate; outline: none; }
+  .settings-body :global(.settings-search-hit::after) {
     content: '';
     position: absolute;
-    top: 50%;
-    left: 0;
-    width: 3px;
-    height: min(28px, calc(100% - 12px));
-    border-radius: 999px;
-    background: var(--accent);
+    z-index: -1;
+    inset: 4px;
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--voice) 16%, transparent);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--voice) 75%, transparent);
     pointer-events: none;
-    animation: settings-search-locator 1600ms var(--ui-ease-out);
+    animation: settings-search-found 2600ms var(--ui-ease-out) both;
   }
+  /* A group or a heading has no padding of its own to light up. */
+  .settings-body :global(.ui-group.settings-search-hit::after), .settings-body :global(.settings-h.settings-search-hit::after) { inset: -8px -10px; border-radius: var(--r-md); }
 
-  @keyframes settings-search-locator {
-    0% {
-      opacity: 0;
-      transform: translate3d(-4px, -50%, 0) scaleY(0.45);
-    }
-    16%, 55% {
-      opacity: 0.9;
-      transform: translate3d(0, -50%, 0) scaleY(1);
-    }
-    100% {
-      opacity: 0;
-      transform: translate3d(0, -50%, 0) scaleY(0.72);
-    }
+  @keyframes settings-search-found {
+    0% { opacity: 0; transform: scale(1.03, 1.12); }
+    14%, 72% { opacity: 1; transform: none; }
+    100% { opacity: 0; transform: none; }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .settings-body :global(.settings-search-hit::before) {
-      animation: none;
-      opacity: 0.9;
-      transform: translate3d(0, -50%, 0);
-    }
+    .settings-body :global(.settings-search-hit::after) { animation: none; }
   }
 
   @container settings-panel (max-width: 440px) {

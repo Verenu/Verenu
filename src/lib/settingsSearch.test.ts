@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SETTINGS_SEARCH_ENTRIES, searchSettings } from './settingsSearch.svelte';
+import { SETTINGS_SEARCH_ENTRIES, searchReason, searchSettings, searchStarts } from './settingsSearch.svelte';
 import { SETTINGS_SECTION_ORDER } from './settingsSections';
 
 const platform = vi.hoisted(() => ({ android: false }));
@@ -31,6 +31,15 @@ describe('settings search', () => {
     platform.android = true;
     expect(targets('remove access')).toContain('app-access');
     expect(targets('browser apps')).not.toContain('browser-apps');
+  });
+
+  it('says why a setting is listed only when its name does not', () => {
+    const starts = searchStarts('muting my music');
+    expect(starts).toEqual(expect.arrayContaining(['muting', 'mut', 'music']));
+    const entry = { id: 'x', section: 'advanced' as const, label: 'Other sound', description: 'Lower or mute it while you talk', target: 'x', formerly: ['Mute audio'] };
+    expect(searchReason(entry, starts)).toBe('Was called Mute audio');
+    expect(searchReason({ ...entry, formerly: undefined }, starts)).toBe('Lower or mute it while you talk');
+    expect(searchReason({ ...entry, label: 'Mute other sound' }, starts)).toBe('');
   });
 
   it('finds setting content instead of only section names', () => {

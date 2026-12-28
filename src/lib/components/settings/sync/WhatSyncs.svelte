@@ -1,8 +1,7 @@
 <script lang="ts">
-  import Group from '../../Group.svelte';
   import Icon from '../../Icon.svelte';
 
-  /** For the phone: without the heading that opens it, and with the names the phone uses. */
+  /** The inside of the "What syncs" dialog. `plain` is the phone, with its own sizes and names. */
   let { plain = false }: { plain?: boolean } = $props();
 
   const shared = $derived([plain ? 'Groups, words, and snippets' : 'Contexts, vocabulary, and snippets', 'Dictation history and totals', 'Sub-app rules', 'Language, cleanup, and default tone']);
@@ -23,22 +22,17 @@
   <p class="note"><Icon name="lock" size={14} />Encrypted, straight from device to device. If you edit the same thing in two places, the newest edit wins.</p>
 {/snippet}
 
-{#if plain}
-  <div class="plain">{@render lists()}</div>
-{:else}
-  <Group title="What syncs"><div class="what">{@render lists()}</div></Group>
-{/if}
+<div class:plain>{@render lists()}</div>
 
 <style>
-  .what { padding: 8px var(--s-4) 0; }
-  .lists { display: grid; gap: 16px 24px; grid-template-columns: 1fr 1fr; padding: 8px 0 14px; }
+  .lists { display: grid; gap: 16px 24px; grid-template-columns: 1fr 1fr; padding: 0 0 16px; }
   h3 { color: var(--ink-mute); font-size: var(--fs-small); font-weight: 500; margin: 0 0 6px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { align-items: flex-start; color: var(--ink-strong); display: flex; font-size: 13px; gap: 8px; line-height: 1.45; padding: 3px 0; }
   li :global(svg) { color: var(--success); margin-top: 2px; }
   .local li { color: var(--ink-soft); }
   .local li :global(svg) { color: var(--ink-faint); }
-  .note { align-items: flex-start; border-top: 1px solid var(--line-soft); color: var(--ink-mute); display: flex; font-size: var(--fs-small); gap: 8px; line-height: 1.5; margin: 0; padding: 11px 0; }
+  .note { align-items: flex-start; border-top: 1px solid var(--line-soft); color: var(--ink-mute); display: flex; font-size: var(--fs-small); gap: 8px; line-height: 1.5; margin: 0; padding: 12px 0 0; }
   .note :global(svg) { margin-top: 2px; }
   .plain .lists { grid-template-columns: 1fr; padding-top: 0; }
   .plain h3 { font-size: 14px; }

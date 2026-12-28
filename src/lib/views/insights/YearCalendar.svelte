@@ -1,5 +1,6 @@
 <script lang="ts">
   import { buildCalendar } from './calendar';
+  import { follows } from './chartMotion.svelte';
   import ChartTooltip from './ChartTooltip.svelte';
   import { fmtDayLong, fmtNumber } from './helpers';
   import type { InsightsDay } from './types';
@@ -14,6 +15,7 @@
   let width = $state(860);
   let active = $state<number | null>(null);
   let last = $state<number | null>(null);
+  const following = follows(() => active !== null);
 
   // As many weeks as stay readable, up to a year, then cells sized to fill the card.
   const weeks = $derived(Math.max(8, Math.min(53, Math.floor((width - LEFT) / 14))));
@@ -93,9 +95,9 @@
     {#each [[1, 'Mon'], [3, 'Wed'], [5, 'Fri']] as [row, name] (row)}<text x="0" y={TOP + Number(row) * step + cell / 2} dy="0.35em">{name}</text>{/each}
     {#if paths.none}<path class="none" d={paths.none} />{/if}
     {#each LEVELS as level (level)}{#if paths[level]}<path class="l{level}" d={paths[level]} />{/if}{/each}
-    {#if active !== null}<rect class="ring" x={left(active) - 1} y={top(active) - 1} width={cell + 2} height={cell + 2} rx="4" />{/if}
   </svg>
-  <ChartTooltip x={left(current) + cell / 2} y={top(current)} visible={active !== null} boundsWidth={width}>
+  <i class="ring" class:on={active !== null} class:following={following.current} style:width="{cell + 3}px" style:height="{cell + 3}px" style:transform="translate3d({left(current) - 1.5}px, {top(current) - 1.5}px, 0)"></i>
+  <ChartTooltip x={left(current) + cell / 2} y={top(current)} visible={active !== null} following={following.current} boundsWidth={width}>
     <strong>{grid.days[current].words > 0 ? `${fmtNumber(grid.days[current].words)} words` : grid.days[current].level === null ? 'No history yet' : 'Nothing dictated'}</strong>
     <div>{fmtDayLong(grid.days[current].day)}</div>
   </ChartTooltip>
@@ -114,7 +116,10 @@
   .l2 { fill: var(--shade); --shade: color-mix(in srgb, var(--voice) 50%, var(--paper-3)); }
   .l3 { fill: var(--shade); --shade: color-mix(in srgb, var(--voice) 74%, var(--paper-3)); }
   .l4 { fill: var(--shade); --shade: var(--voice); }
-  .ring { fill: none; stroke: var(--ink-strong); stroke-width: 1.5; }
+  .ring { position: absolute; top: 0; left: 0; box-sizing: border-box; border: 1.5px solid var(--ink-strong); border-radius: 4px; opacity: 0; pointer-events: none; transition: opacity 120ms var(--ui-ease-out); }
+  .ring.on { opacity: 1; }
+  .ring.following { transition: opacity 120ms var(--ui-ease-out), transform 180ms var(--ui-ease-out); }
+  @media (prefers-reduced-motion: reduce) { .ring.ring { transition: none; } }
   .legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin: var(--s-3) 0 0; color: var(--ink-mute); font-size: var(--fs-caption); }
   .legend i { width: 11px; height: 11px; border-radius: 3px; background: var(--shade); }
   .legend i:first-of-type { margin-left: 5px; }

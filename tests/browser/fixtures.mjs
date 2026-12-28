@@ -100,6 +100,8 @@ export const test = base.extend({
   page: async ({ page, session }, use) => {
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
+    // The first visit to Sync explains itself in a dialog. Its own test starts without this.
+    await page.addInitScript(() => { if (!sessionStorage.getItem('explain-sync')) localStorage.setItem('verenu-sync-explained', '1'); });
     await page.goto(session.access.localAccessUrl);
     await expect(page.getByRole('button', { name: /^Dev tests/ })).toBeVisible({ timeout: 30_000 });
     await use(page);

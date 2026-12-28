@@ -8,6 +8,7 @@
   import type { Snippet } from 'svelte';
   import { unfold } from '../../motion';
   import Disclosure from '../Disclosure.svelte';
+  import Swap from '../Swap.svelte';
 
   /** One thing Verenu works with: what it is for, whether it works, and the next step. Put it straight into a Group. */
   let {
@@ -22,6 +23,7 @@
     action,
     menu,
     details,
+    view = '',
     children,
   }: {
     name: string;
@@ -37,6 +39,8 @@
     menu?: Snippet;
     /** Facts most people never need. */
     details?: Snippet;
+    /** Names what the lower part shows, such as "form". When it changes, the part swaps in place. */
+    view?: string;
     /** A form or a list that belongs to this integration. */
     children?: Snippet;
   } = $props();
@@ -67,8 +71,10 @@
       {#if problem.action}<button type="button" class="btn-ghost btn-compact" disabled={problem.action.disabled} onclick={problem.action.onclick}>{problem.action.label}</button>{/if}
     </div>
   {/if}
-  {#if children}<div class="body">{@render children()}</div>{/if}
-  {#if details}<div class="body details"><Disclosure label="Details" id="{id}-details">{@render details()}</Disclosure></div>{/if}
+  <Swap {view}>
+    {#if children}<div class="body">{@render children()}</div>{/if}
+    {#if details}<div class="body details"><Disclosure label="Details" id="{id}-details">{@render details()}</Disclosure></div>{/if}
+  </Swap>
 </section>
 
 <style>
@@ -95,7 +101,7 @@
   .problem button { margin-top: 10px; }
   .details { margin-top: 6px; }
 
-  .integration :global(.int-form) { padding-top: 14px; }
+  .integration :global(.int-form) { padding: 14px 0 4px; }
   .integration :global(.int-form label) { color: var(--ink-strong); display: block; font-size: 13px; font-weight: 500; margin: 0 0 6px; }
   .integration :global(.int-row) { align-items: stretch; display: flex; flex-wrap: wrap; gap: 8px; }
   .integration :global(.int-row .ui-input) { flex: 1 1 200px; min-width: 0; }

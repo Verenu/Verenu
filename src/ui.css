@@ -726,6 +726,14 @@ button.ui-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -
 
 .ui-num { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 
+/* What a search found, marked in the text. */
+mark {
+  background: color-mix(in srgb, var(--voice) 30%, transparent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--voice) 30%, transparent);
+  color: inherit;
+}
+
 .ui-link {
   background: none;
   border: 0;

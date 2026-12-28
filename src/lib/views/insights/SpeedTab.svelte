@@ -5,6 +5,7 @@
   import type { ProviderId } from '../../settings';
   import { costPerThousandWords, fmtPercent } from './analytics';
   import ChartFrame from './ChartFrame.svelte';
+  import { growing } from './chartMotion.svelte';
   import { fmtDuration, fmtNumber } from './helpers';
   import { hasUnknownPrice, hasWaits, isLocalModel, modelRows, money } from './overview';
   import { estimateCost, type PricingSnapshot } from './pricing';
@@ -23,6 +24,7 @@
   const max = $derived(Math.max(1, ...waits));
   const middle = $derived(Math.min(lastBucket, Math.floor(speed.median_ms / 1000 / BUCKET_S)));
   const tall = (i: number) => (waits[i] > 0 ? Math.max(3, (waits[i] / max) * (HEIGHT - 4)) : 0);
+  const bars = growing(() => waits.map((_, i) => tall(i)));
   const span = (i: number) => (i === lastBucket ? `${i * BUCKET_S} s or more` : `${(i * BUCKET_S).toFixed(1)} to ${((i + 1) * BUCKET_S).toFixed(1)} s`);
   const dictations = (n: number) => `${fmtNumber(n)} ${n === 1 ? 'dictation' : 'dictations'}`;
 
@@ -68,8 +70,8 @@
         bind:active
       >
         {#snippet children({ width, band, x, active })}
-          {#each waits as count, i (i)}
-            {#if count > 0}<path class="wait" class:middle={i === middle} class:on={active === i} d={barPath(x(i) - Math.min(48, band - 2) / 2, HEIGHT - tall(i), Math.min(48, band - 2), tall(i))} />{/if}
+          {#each bars.current as height, i (i)}
+            {#if height > 0}<path class="wait" class:middle={i === middle} class:on={active === i} d={barPath(x(i) - Math.min(48, band - 2) / 2, HEIGHT - height, Math.min(48, band - 2), height)} />{/if}
           {/each}
           <line x1="0" x2={width} y1={HEIGHT} y2={HEIGHT} />
         {/snippet}
@@ -121,10 +123,10 @@
 
 <style>
   .chart { margin-top: var(--s-5); }
-  .wait { fill: var(--ink-faint); opacity: 0.6; }
-  .wait.middle { fill: var(--voice); opacity: 1; }
-  .wait.on { opacity: 1; }
-  .wait.on:not(.middle) { fill: var(--ink-soft); }
+  .wait { fill: var(--voice); opacity: 0.4; transition: opacity 160ms var(--ui-ease-out); }
+  .wait.middle { opacity: 1; }
+  .wait.on { opacity: 0.8; }
+  .wait.on.middle { opacity: 1; }
   line { stroke: var(--line-strong); shape-rendering: crispEdges; }
   .model { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   th small { display: block; color: var(--ink-mute); font-size: var(--fs-small); font-weight: 400; }

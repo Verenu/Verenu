@@ -356,3 +356,149 @@ test('the Insights overview leads from each part to its page and back', async ({
     db.close();
   }
 });
+
+test('Sync explains itself once, and again when asked', async ({ page }) => {
+  await page.evaluate(() => { sessionStorage.setItem('explain-sync', '1'); localStorage.removeItem('verenu-sync-explained'); });
+  await page.reload();
+  const openSync = async () => {
+    await page.locator('[data-debug-id="nav.settings"]').click();
+    await page.locator('[data-debug-id="settings.sync"]').click();
+    await expect(page.getByRole('heading', { name: 'Sync', exact: true, level: 2 })).toBeVisible();
+  };
+  await openSync();
+  const dialog = page.getByRole('dialog', { name: 'What syncs' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'I understand' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await openSync();
+  await page.waitForTimeout(700);
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'What syncs', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('going to Settings and back never shows two pages at once', async ({ page }) => {
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await expect(page.locator('.settings-page')).toBeVisible();
+  for (const target of ['.settings-back', '[data-debug-id="nav.settings"]']) {
+    const both = await page.evaluate(async (selector) => {
+      document.querySelector(selector).click();
+      let frames = 0;
+      const shown = (node) => {
+        if (!node) return false;
+        const style = getComputedStyle(node);
+        return style.visibility !== 'hidden' && Number(style.opacity) > 0.01;
+      };
+      for (let frame = 0; frame < 40; frame++) {
+        await new Promise(requestAnimationFrame);
+        if (shown(document.querySelector('.settings-page')) && shown(document.querySelector('.content'))) frames++;
+      }
+      return frames;
+    }, target);
+    expect(both, target).toBe(0);
+  }
+});
+
+test('search marks what matched, moves with the arrow keys, and lights the setting it opens', async ({ page }) => {
+  // The narrow rail shows icons only.
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  const search = page.getByRole('searchbox', { name: 'Search settings' });
+  await search.fill('sound');
+  const results = page.locator('.settings-search-result');
+  await expect(results.first()).toBeVisible();
+  expect(await results.count()).toBeGreaterThan(1);
+  await expect(results.first().locator('mark')).toHaveText(/sound/i);
+  await expect(results.first()).toHaveAttribute('aria-selected', 'true');
+  await search.press('ArrowDown');
+  await expect(search).toBeFocused();
+  await expect(results.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(search).toHaveAttribute('aria-activedescendant', await results.nth(1).getAttribute('id'));
+  await search.press('Enter');
+  await expect(page.locator('.settings-search-hit')).toHaveCount(1);
+  await expect(page.locator('.settings-search-hit')).toHaveCount(0, { timeout: 6000 });
+  await search.fill('zzqx');
+  await expect(page.getByText('Nothing matches')).toBeVisible();
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+});
+
+test('the label over a chart glides from bar to bar', async ({ page }) => {
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,40,9000,?) RETURNING id').get('Synthetic glide', 'Synthetic glide', 'fixture');
+  countWords(db, 40);
+  try {
+    await page.reload();
+    await page.locator('[data-debug-id="nav.insights"]').click();
+    const plot = page.locator('.plot').first();
+    await expect(plot).toBeVisible();
+    await page.waitForTimeout(900);
+    const box = await plot.boundingBox();
+    const tooltip = plot.locator('.chart-tooltip');
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+    await expect(tooltip).toHaveClass(/visible/);
+    await page.waitForTimeout(400);
+    const from = (await tooltip.boundingBox()).x;
+    await tooltip.evaluate((node) => {
+      window.seen = [];
+      const until = performance.now() + 600;
+      const look = () => { window.seen.push(node.getBoundingClientRect().x); if (performance.now() < until) requestAnimationFrame(look); };
+      requestAnimationFrame(look);
+    });
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2);
+    await page.waitForTimeout(700);
+    const to = (await tooltip.boundingBox()).x;
+    expect(to).toBeGreaterThan(from + 40);
+    const between = (await page.evaluate(() => window.seen)).filter((x) => x > from + 2 && x < to - 2);
+    expect(new Set(between.map(Math.round)).size, 'positions on the way').toBeGreaterThan(2);
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    countWords(db, -40);
+    db.close();
+  }
+});
+
+test('Set up turns into Cancel in the same place, and the banner bars keep round ends', async ({ page, session }) => {
+  await session.invoke('save_setting', { key: 'github_username', value: '' });
+  await page.reload();
+  const bars = page.locator('.voice i');
+  if (await bars.count()) {
+    for (const bar of await bars.all()) {
+      const { radius, scale } = await bar.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return { radius: style.borderTopLeftRadius.split(' ').map(parseFloat), scale: new DOMMatrix(style.transform).d };
+      });
+      // The corner is squashed by exactly what the bar is stretched, so it comes out round.
+      expect(Math.abs(radius[0] - (radius[1] ?? radius[0]) * scale)).toBeLessThan(0.2);
+    }
+  }
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.locator('[data-debug-id="settings.integrations"]').click();
+  const open = page.getByRole('button', { name: 'Set up GitHub', exact: true });
+  const place = async (button) => {
+    const [box, row] = [await button.boundingBox(), await page.getByRole('region', { name: 'GitHub' }).boundingBox()];
+    return { right: box.x + box.width - row.x, top: box.y - row.y };
+  };
+  const scrolled = () => open.or(cancel).evaluate((node) => {
+    let parent = node.parentElement;
+    while (parent && parent.scrollHeight <= parent.clientHeight + 1) parent = parent.parentElement;
+    return parent?.scrollTop ?? 0;
+  });
+  const cancel = page.getByRole('region', { name: 'GitHub' }).getByRole('button', { name: 'Cancel' });
+  // The page has settled.
+  await page.waitForTimeout(600);
+  const [before, scroll] = [await place(open), await scrolled()];
+  await open.evaluate((node) => node.click());
+  await expect(cancel).toBeVisible();
+  await page.waitForTimeout(400);
+  const after = await place(cancel);
+  expect(Math.abs(before.right - after.right)).toBeLessThan(1);
+  expect(Math.abs(before.top - after.top)).toBeLessThan(1);
+  expect(await scrolled(), 'opening the form leaves the page where it is').toBe(scroll);
+  await cancel.click();
+  await expect(open).toBeFocused();
+});

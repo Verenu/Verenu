@@ -72,7 +72,12 @@ Measured in WebKitGTK, where these caused the click lag people noticed.
 
 ## Charts
 
-Insights sets the pattern. The title of a chart says what it shows ("You talk most around 2 PM"). The series that matters uses `--voice` and the rest use neutrals. Every chart has a readable axis or labels, a tooltip that also works from the keyboard, and a sensible picture with one day of data. A figure that is an estimate says so in one short line.
+Insights sets the pattern. The title of a chart says what it shows ("You talk most around 2 PM"). One hue, `--voice`, at 40% with the bar that matters at full strength. Every chart has a readable axis or labels, a tooltip that also works from the keyboard, and a sensible picture with one day of data. A figure that is an estimate says so in one short line.
+
+- Bars stand on a baseline: flat at the bottom, 4 px corners at the top (`barPath` in `story.ts`), and at most 24 px wide. Only the voice bars, which are Verenu's mark and not a chart, are round at both ends. The Android layout keeps its round bars.
+- Bars grow in once and then change shape into the next data (`growing` in `chartMotion.svelte.ts`). They never blink out and start over.
+- The tooltip appears in place, then glides from point to point with its column marker (`follows`, `ChartTooltip`). It says the value first and stays above the bars it describes.
+- In a ranked list the bar lies behind the name, starts at the text edge, and is flat on that side.
 
 ## Page layout
 
@@ -250,8 +255,10 @@ One motion language covers the app. Use the helper that matches what happens, an
 | A menu opens | `menuPop`. It unrolls from its button and the rows follow, through `menu-row` in `src/ui.css`. |
 | A section, form, or list expands | `unfold` instead of Svelte's `slide`. |
 | The current item in a list changes | `travel`. The highlight slides from the previous item to the new one. |
+| Content of a row or card is replaced | `Swap.svelte`. The old content goes at once, the new content fades in, and the height follows. The button that opened a form turns into **Cancel** in the same place (`SetupToggle.svelte`). |
+| Something is searched | `Highlight.svelte` marks the matched words, and the row a result opens stays lit until it has been noticed. |
 | A message arrives | `Notice`, which uses `noticeSlide`. |
-| A page arrives | `App.svelte` moves the page and its first parts in the direction of the sidebar. Pages add no entrance of their own. The old page is gone at once (`pageGone`) and the new one can be read from its first frame, so the window never looks empty. |
+| A page arrives | `App.svelte` moves the page and its first parts in the direction of the sidebar. Pages add no entrance of their own. The old page is gone at once (`pageGone`) and the new one can be read from its first frame, so the window never looks empty. The same goes for Settings, in both directions: two pages are never on screen together. |
 
 Each one runs once after an action and then stops. Nothing loops while the window is idle.
 

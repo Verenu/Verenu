@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { follows } from './chartMotion.svelte';
   import ChartTooltip from './ChartTooltip.svelte';
 
   /**
    * The part every bar chart here shares: equal bands across a measured width, one tab stop,
-   * arrow keys that do what hovering does, and a tooltip that stays inside the chart.
+   * arrow keys that do what hovering does, a marker on the band under the pointer, and a tooltip that stays inside the chart.
    */
   let {
     count,
@@ -13,6 +14,9 @@
     valueText,
     gutter = 0,
     start = 0,
+    plot = height,
+    plotTop = 0,
+    marked = true,
     active = $bindable(null),
     tooltipY = () => 0,
     children,
@@ -25,8 +29,12 @@
     /** What the chart shows, for a screen reader. */
     label: string;
     valueText: (index: number) => string;
-    /** Space kept at the left for value labels. */
+    /** Space kept at the right for value labels, so the bars start where the page's text does. */
     gutter?: number;
+    /** Where the band marker starts and ends. */
+    plotTop?: number;
+    plot?: number;
+    marked?: boolean;
     /** Where the keyboard starts before anything was picked. */
     start?: number;
     active?: number | null;
@@ -42,10 +50,21 @@
   let last = $state(0);
   const band = $derived(count > 0 ? Math.max(0, width - gutter) / count : 0);
   /** Middle of a band. */
-  const x = (index: number) => gutter + band * (index + 0.5);
+  const x = (index: number) => band * (index + 0.5);
   const clamp = (index: number) => Math.max(0, Math.min(count - 1, index));
   const current = $derived(count > 0 ? clamp(active ?? last ?? start) : 0);
   const shown = $derived(clamp(active ?? last));
+  let tipWidth = $state(0);
+  /** Above everything the tooltip would cover, so it rides along the tops and never hides a bar. */
+  const tipY = $derived.by(() => {
+    if (count === 0) return 0;
+    const reach = band > 0 ? Math.floor((tipWidth / 2 + band * 0.4) / band) : 0;
+    let top = Infinity;
+    for (let i = Math.max(0, shown - reach); i <= Math.min(count - 1, shown + reach); i += 1) top = Math.min(top, tooltipY(i));
+    return top;
+  });
+
+  const following = follows(() => active !== null);
   let touchTimer: ReturnType<typeof setTimeout> | undefined;
 
   $effect(() => { last = start; });
@@ -60,7 +79,7 @@
   function onpointer(event: PointerEvent) {
     if (count === 0 || band === 0) return;
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    select(Math.floor((event.clientX - rect.left - gutter) / band));
+    select(Math.floor((event.clientX - rect.left) / band));
   }
 
   function onpointerleave(event: PointerEvent) {
@@ -105,10 +124,13 @@
   onpointerdown={onpointer}
   {onpointerleave}
 >
+  {#if marked && count > 0}
+    <i class="band" class:on={active !== null} class:following={following.current} style:width="{Math.max(0, band)}px" style:height="{plot - plotTop}px" style:transform="translate3d({x(shown) - band / 2}px, {plotTop}px, 0)"></i>
+  {/if}
   <svg {width} {height} aria-hidden="true">{@render children({ width, band, x, active })}</svg>
   {#if axis}<div class="axis" aria-hidden="true">{@render axis({ width, x })}</div>{/if}
   {#if count > 0}
-    <ChartTooltip x={x(shown)} y={tooltipY(shown)} visible={active !== null} boundsWidth={width}>{@render tooltip(shown)}</ChartTooltip>
+    <ChartTooltip x={x(shown)} y={tipY} visible={active !== null} following={following.current} boundsWidth={width} bind:width={tipWidth}>{@render tooltip(shown)}</ChartTooltip>
   {/if}
 </div>
 
@@ -116,7 +138,11 @@
   .plot { position: relative; min-width: 0; touch-action: pan-y; }
   .plot:focus { outline: none; }
   .plot:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 4px; }
-  svg { display: block; max-width: 100%; overflow: visible; }
+  .band { position: absolute; top: 0; left: 0; background: var(--control-hover); opacity: 0; pointer-events: none; transition: opacity 140ms var(--ui-ease-out); }
+  .band.on { opacity: 1; }
+  .band.following { transition: opacity 140ms var(--ui-ease-out), transform 240ms var(--ui-ease-out); }
+  svg { position: relative; display: block; max-width: 100%; overflow: visible; }
   .axis { position: relative; height: 18px; margin-top: 6px; color: var(--ink-mute); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) { .band.band { transition: none; } }
   .axis :global(span) { position: absolute; top: 0; left: 0; white-space: nowrap; }
 </style>

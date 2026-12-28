@@ -56,6 +56,24 @@
   const summary = $derived(syncStore.loaded ? summarize(status, now, online) : null);
   const base = () => motionMs(MOTION_MS.base);
 
+  // What syncs is explained once, the first time someone opens this page, and stays one click away.
+  const EXPLAINED_KEY = 'verenu-sync-explained';
+  let explaining = $state(false);
+  let understood = $state<HTMLButtonElement | null>(null);
+  let whatSyncs = $state<HTMLButtonElement | null>(null);
+  function explained() {
+    explaining = false;
+    try { localStorage.setItem(EXPLAINED_KEY, '1'); } catch { /* It explains itself again next time. */ }
+  }
+  onMount(() => {
+    let seen = false;
+    try { seen = localStorage.getItem(EXPLAINED_KEY) !== null; } catch { /* As above. */ }
+    if (seen || phone.on) return;
+    // The page lands first, so it is clear what the dialog is about.
+    const timer = setTimeout(() => { if (!document.querySelector('[role="dialog"]')) explaining = true; }, 350);
+    return () => clearTimeout(timer);
+  });
+
   onMount(() => {
     void refreshSyncStatus().then(() => { deviceName = nameSaved = thisDeviceName(); });
     void muting.load();
@@ -196,7 +214,8 @@
 
 <svelte:window ononline={() => (online = true)} onoffline={() => (online = false)} />
 
-<h2 class="settings-h">Sync</h2>
+{#if phone.on}<h2 class="settings-h">Sync</h2>
+{:else}<div class="title"><h2 class="settings-h">Sync</h2><button type="button" class="btn-quiet btn-compact what" bind:this={whatSyncs} aria-haspopup="dialog" onclick={() => (explaining = true)}>What syncs</button></div>{/if}
 
 {#snippet notices()}
   {#if failedPairing}
@@ -320,8 +339,13 @@
   </Row>
   {@render mutingRow()}
 </Group>
+{/if}
 
-<WhatSyncs />
+{#if explaining}
+  <Dialog title="What syncs" width={520} closable={false} initialFocus={() => understood} restoreFocus={() => whatSyncs} onclose={explained}>
+    <WhatSyncs />
+    {#snippet footer()}<button type="button" class="btn-primary" bind:this={understood} onclick={explained}>I understand</button>{/snippet}
+  </Dialog>
 {/if}
 
 {#if outgoing}<PairCodeDialog pairing={outgoing} oncancel={() => void cancelPairing()} />{/if}
@@ -344,6 +368,9 @@
 {/if}
 
 <style>
+  .title { align-items: baseline; display: flex; gap: var(--s-3); justify-content: space-between; }
+  /* Its words end where the cards do. */
+  .what { margin-right: calc(-1 * var(--s-3)); }
   .top { display: flex; flex-direction: column; gap: var(--s-3); margin-bottom: var(--s-6); }
   .device-slot + .device-slot { border-top: 1px solid var(--line-soft); }
   .name { width: 220px; }

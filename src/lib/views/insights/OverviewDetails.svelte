@@ -42,8 +42,8 @@
   </h2>
 {/snippet}
 
-{#snippet bar(fraction: number, first: boolean)}
-  <span class="rank-track" aria-hidden="true"><span class:strong={first} style:width="{Math.max(0.006, fraction) * 100}%"></span></span>
+{#snippet bar(fraction: number)}
+  <span class="rank-track" aria-hidden="true"><span style:width="{Math.max(0.006, fraction) * 100}%"></span></span>
 {/snippet}
 
 <section class="part">
@@ -59,11 +59,10 @@
     {@render head('places', data.places.count > places.length ? `${fmtNumber(data.places.count)} in all` : '')}
     {#if places.length}
       <ol class="list" style:--digits={digits(places.map((place) => place.words))}>
-        {#each places as place, i (`${place.kind}:${place.name}`)}
+        {#each places as place (`${place.kind}:${place.name}`)}
           {@const name = placeName(place.name, place.kind)}
           <li>
-            <span class="name">{#if place.kind === 'site'}<SiteIcon domain={place.name} size={18} />{:else}<AppIcon exe={place.name} label={name} size={18} />{/if}<span title={name}>{name}</span></span>
-            {@render bar(place.words / mostPlace, i === 0)}
+            <span class="rank-name">{#if place.kind === 'site'}<SiteIcon domain={place.name} size={18} />{:else}<AppIcon exe={place.name} label={name} size={18} />{/if}<span class="name" title={name}>{name}</span>{@render bar(place.words / mostPlace)}</span>
             <span class="num ui-num">{fmtNumber(place.words)}</span>
           </li>
         {/each}
@@ -75,8 +74,8 @@
     {@render head('words', row('words').value)}
     {#if words.length}
       <ol class="list" style:--digits={digits(words.map((entry) => entry.count))}>
-        {#each words as entry, i (entry.word)}
-          <li><span class="name"><span title={entry.word}>{entry.word}</span></span>{@render bar(entry.count / mostWord, i === 0)}<span class="num ui-num">{fmtNumber(entry.count)}</span></li>
+        {#each words as entry (entry.word)}
+          <li><span class="rank-name"><span class="name" title={entry.word}>{entry.word}</span>{@render bar(entry.count / mostWord)}</span><span class="num ui-num">{fmtNumber(entry.count)}</span></li>
         {/each}
       </ol>
     {:else}<p class="none">The text from this period is gone, or there is too little of it.</p>{/if}
@@ -100,8 +99,8 @@
   .parts > .part { margin-top: var(--s-8); }
   .two > div { min-width: 0; }
 
-  .head { margin: 0 0 var(--s-4); border-bottom: 1px solid var(--line-soft); font: inherit; }
-  .head button { display: flex; align-items: baseline; gap: var(--s-3); width: calc(100% + 2 * var(--s-2)); margin: 0 calc(-1 * var(--s-2)); padding: 7px var(--s-2) 9px; border: 0; border-radius: var(--r-sm) var(--r-sm) 0 0; background: transparent; color: var(--ink-faint); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out); }
+  .head { margin: 0 0 var(--s-4); padding-bottom: 3px; border-bottom: 1px solid var(--line-soft); font: inherit; }
+  .head button { display: flex; align-items: baseline; gap: var(--s-3); width: calc(100% + 2 * var(--s-2)); margin: 0 calc(-1 * var(--s-2)); padding: 6px var(--s-2); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-faint); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out); }
   .title { flex: 0 0 auto; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; }
   .value { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--ink-mute); font-size: var(--fs-small); text-align: right; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .go { display: grid; align-self: center; transition: transform var(--ui-duration-base) var(--ui-ease-out); }
@@ -117,9 +116,8 @@
   .none { margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; }
 
   .list { margin: 0; padding: 0; list-style: none; }
-  .list li { display: grid; grid-template-columns: minmax(0, 132px) minmax(0, 1fr) max(56px, var(--digits)); align-items: center; gap: var(--s-3); min-height: 32px; color: var(--ink-strong); font-size: var(--fs-body); }
-  .name { display: flex; align-items: center; gap: 9px; min-width: 0; }
-  .name > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list li { display: grid; grid-template-columns: minmax(0, 1fr) max(44px, var(--digits)); align-items: center; gap: var(--s-2); min-height: 34px; color: var(--ink-strong); font-size: var(--fs-body); }
+  .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .num { color: var(--ink-soft); font-size: var(--fs-small); text-align: right; }
   .list .rank-track > :global(span) { transform-origin: 0 50%; animation: grow 520ms var(--ui-ease-out) backwards; }
   .list li:nth-child(2) .rank-track > :global(span) { animation-delay: 35ms; }

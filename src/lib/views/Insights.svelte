@@ -331,17 +331,16 @@
   .insights :global(.note) { margin: var(--s-3) 0 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; }
   .insights :global(.block > h2 + .note) { margin: calc(-1 * var(--s-4)) 0 0; }
 
-  /* Ranked bars, shared by every tab. */
-  .insights :global(.rank-track) { position: relative; display: block; height: 6px; overflow: hidden; border-radius: 3px; }
-  .insights :global(.rank-track > span) { position: absolute; top: 0; bottom: 0; left: 0; min-width: 6px; border-radius: 3px; background: var(--line-strong); }
-  .insights :global(.rank-track > .strong) { background: var(--voice); }
+  /* Ranked bars, shared by every tab. The bar lies behind its own name, so there is nothing to match up across the row. */
+  .insights :global(.rank-name) { position: relative; isolation: isolate; display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 30px; padding: 0 var(--s-2); }
+  .insights :global(.rank-track) { position: absolute; z-index: -1; inset: 0; }
+  .insights :global(.rank-track > span) { display: block; height: 100%; min-width: 3px; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: color-mix(in srgb, var(--voice) 18%, transparent); }
 
   .insights :global(.rank-table) { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--fs-body); }
   .insights :global(.rank-table th), .insights :global(.rank-table td) { padding: 11px 0 11px var(--s-5); border-top: 1px solid var(--line-soft); font-weight: 400; vertical-align: middle; }
   .insights :global(.rank-table th:first-child) { width: 100%; max-width: 0; padding-left: 0; text-align: left; }
   .insights :global(.rank-table tbody th) { color: var(--ink-strong); }
   .insights :global(.rank-table tr:first-child > *) { border-top: 0; }
-  .insights :global(.rank-table .rank-track) { margin-top: 7px; }
   .insights :global(.rank-table td.num) { color: var(--ink-soft); }
   .insights :global(.rank-table .num) { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   .insights :global(.rank-table .strong) { font-weight: 600; }
