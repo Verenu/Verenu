@@ -817,10 +817,10 @@ impl Drop for CancelledRun<'_> {
 pub(crate) async fn discard_recording(
     app: &AppHandle,
     state: &SharedState,
-    session: audio::RecordingSession,
+    mut session: audio::RecordingSession,
     exclusive_mic_session_id: Option<u64>,
 ) {
-    let _closing = super::failover::Closing::begin();
+    let _closing = session.closing.take();
     let _run = CancelledRun { app, run_id: super::state::analytics_run_id(state) };
     let for_app = session.for_app;
     let stopped = tokio::task::spawn_blocking(move || {
@@ -861,12 +861,12 @@ pub async fn cancel_recording_with_resume(
 async fn keep_cancelled_recording(
     app: &AppHandle,
     state: &SharedState,
-    session: audio::RecordingSession,
+    mut session: audio::RecordingSession,
     exclusive_mic_session_id: Option<u64>,
     prepend_audio: Option<CapturedAudio>,
     recording_context: ResolvedContextIdentity,
 ) {
-    let _closing = super::failover::Closing::begin();
+    let _closing = session.closing.take();
     let run = CancelledRun { app, run_id: super::state::analytics_run_id(state) };
     let stopped_capture = match stop_and_capture_audio(app, session, exclusive_mic_session_id).await {
         Ok(capture) => capture,

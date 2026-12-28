@@ -687,12 +687,14 @@ fn take_recording(
     }
     match std::mem::replace(&mut st.lifecycle, DictationLifecycle::Idle) {
         DictationLifecycle::Recording {
-            session,
+            mut session,
             mute_claim,
             exclusive_mic_session_id,
             prepend_audio,
             ..
         } => {
+            // Before anyone can start the next one.
+            session.closing = Some(super::failover::Closing::begin());
             release_media();
             if let Some(claim) = mute_claim {
                 claim.release();

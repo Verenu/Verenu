@@ -218,6 +218,8 @@ pub(crate) fn cancel_earlier(state: &SharedState) {
             let _ = active.cancel_tx.send(true);
             false
         }
+        // The recording is still being closed. It ends when it finds its place gone.
+        DictationLifecycle::Stopping { .. } => false,
         _ => true,
     });
     TURN.notify_waiters();

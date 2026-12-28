@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -121,30 +121,38 @@ fn slot_dir(root: &Path, live: bool) -> PathBuf {
     root.join(if live { LIVE_DIR } else { COMMITTED_DIR })
 }
 
-/// How many recordings are being closed. Their files are not in their final place yet.
-static CLOSING: AtomicUsize = AtomicUsize::new(0);
+/// The recordings that are being closed. Their files are not in their final place yet.
+static CLOSING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 /// How long the files of the next recording wait for that.
 const CLOSING_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Held from the end of a recording until its copy is stored or thrown away. The next
 /// recording can start meanwhile, but writes its own files only afterwards.
-pub(super) struct Closing;
+pub(crate) struct Closing(u64);
 
 impl Closing {
-    pub(super) fn begin() -> Self {
-        CLOSING.fetch_add(1, Ordering::SeqCst);
-        Self
+    pub(crate) fn begin() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, Ordering::SeqCst);
+        CLOSING.lock().unwrap_or_else(|error| error.into_inner()).push(number);
+        Self(number)
     }
 }
 
 impl Drop for Closing {
     fn drop(&mut self) {
-        CLOSING.fetch_sub(1, Ordering::SeqCst);
+        CLOSING.lock().unwrap_or_else(|error| error.into_inner()).retain(|number| *number != self.0);
     }
 }
 
-fn is_closing() -> bool {
-    CLOSING.load(Ordering::SeqCst) > 0
+/// The ones a recording that starts now has to wait for. Its own closing comes later, and must
+/// not count, because that waits for its files.
+fn closing_now() -> Vec<u64> {
+    CLOSING.lock().unwrap_or_else(|error| error.into_inner()).clone()
+}
+
+fn any_still_closing(before: &[u64]) -> bool {
+    CLOSING.lock().unwrap_or_else(|error| error.into_inner()).iter().any(|number| before.contains(number))
 }
 
 static IN_USE: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -1113,16 +1121,16 @@ struct Early {
     finished: bool,
 }
 
-/// Collects the new recording in memory until `is_closing` says that the files of the one
-/// before are in place. Returns nothing when that takes too long.
+/// Collects the new recording in memory until the files of the recordings that were closing
+/// when it started are in place. Returns nothing when that takes too long.
 fn wait_for_previous(
     rx: &std::sync::mpsc::Receiver<WriterMessage>,
-    is_closing: impl Fn() -> bool,
+    before: &[u64],
     timeout: Duration,
 ) -> Option<Early> {
     let started = Instant::now();
     let mut early = Early::default();
-    while is_closing() {
+    while any_still_closing(before) {
         if started.elapsed() >= timeout {
             return None;
         }
@@ -1208,10 +1216,11 @@ pub fn open_live_writer(
             .inspect_err(|error| report_open_failure(&app, &state, &id, error))
             .ok()
     };
-    let handle = if is_closing() {
+    let before = closing_now();
+    let handle = if !before.is_empty() {
         let prepend = prepend_16k.map(<[f32]>::to_vec);
         std::thread::spawn(move || {
-            if let Some(early) = wait_for_previous(&rx, is_closing, CLOSING_TIMEOUT) {
+            if let Some(early) = wait_for_previous(&rx, &before, CLOSING_TIMEOUT) {
                 if let Some(writer) = open(prepend.as_deref()) {
                     return write_recording(writer, early, &rx, &failed_thread);
                 }
@@ -1354,9 +1363,9 @@ mod tests {
     #[test]
     fn a_new_recording_is_kept_in_memory_until_the_last_one_is_stored() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let closing = Arc::new(AtomicBool::new(true));
-        let is_closing = { let closing = closing.clone(); move || closing.load(Ordering::SeqCst) };
-        let waiting = std::thread::spawn(move || wait_for_previous(&rx, is_closing, Duration::from_secs(10)));
+        let previous = Closing::begin();
+        let before = vec![previous.0];
+        let waiting = std::thread::spawn(move || wait_for_previous(&rx, &before, Duration::from_secs(10)));
         // More than the queue holds.
         for sample in [0.1, 0.2, 0.3] {
             tx.send(WriterMessage::Samples(vec![sample])).unwrap();
@@ -1364,11 +1373,15 @@ mod tests {
         tx.send(WriterMessage::Finish).unwrap();
         drop(tx);
         assert!(!waiting.is_finished());
-        closing.store(false, Ordering::SeqCst);
+        // This one is over already as well, and its own closing waits for its files.
+        let own = Closing::begin();
+        drop(previous);
+        let started = Instant::now();
         let early = waiting.join().unwrap().expect("in time");
+        assert!(started.elapsed() < Duration::from_secs(5), "it does not wait for itself");
         assert_eq!(early.samples, [[0.1], [0.2], [0.3]]);
         let (_tx, rx) = std::sync::mpsc::sync_channel(1);
-        assert!(wait_for_previous(&rx, || true, Duration::from_millis(30)).is_none());
+        assert!(wait_for_previous(&rx, &[own.0], Duration::from_millis(30)).is_none());
     }
 
     fn tone(samples: usize, amp: f32) -> Vec<f32> {
