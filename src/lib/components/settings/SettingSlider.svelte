@@ -87,7 +87,7 @@
     margin: 8px 0 0;
     border: 0;
     border-radius: 10px;
-    background: linear-gradient(to right, var(--accent) var(--pct), var(--line-strong) var(--pct)) center / 100% 4px no-repeat;
+    background: linear-gradient(to right, var(--live) var(--pct), var(--line-strong) var(--pct)) center / 100% 4px no-repeat;
     cursor: pointer;
   }
   .slider-input:disabled { cursor: not-allowed; }
@@ -97,7 +97,7 @@
     appearance: none;
     width: 16px;
     height: 16px;
-    border: 2px solid var(--accent);
+    border: 2px solid var(--live);
     border-radius: 50%;
     background: var(--bg-elev);
     cursor: pointer;
@@ -109,7 +109,7 @@
   .slider-input::-moz-range-thumb {
     width: 12px;
     height: 12px;
-    border: 2px solid var(--accent);
+    border: 2px solid var(--live);
     border-radius: 50%;
     background: var(--bg-elev);
     cursor: pointer;

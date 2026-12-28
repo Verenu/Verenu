@@ -17,7 +17,9 @@
   import { cubicOut, quartOut } from 'svelte/easing';
   import { splitWords } from '../../searchMatch';
   import Highlight from '../Highlight.svelte';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
+  import { keepOrder } from '../../keepOrder';
   import { fly } from 'svelte/transition';
 
   const settingsGroups = $derived(
@@ -52,6 +54,8 @@
   const swap = (node: Element) => fly(node, { y: motionPx(MOTION_PX.nudge), opacity: 0.3, duration: motionMs(MOTION_MS.base), easing: quartOut });
 
   let settingsQuery = $state('');
+  /** The narrow rail has no room for a search, so it goes back to the list and keeps what was typed. */
+  const narrow = new MediaQuery('(max-width: 720px)');
   const settingsSearchResults = $derived(
     searchSettings(
       settingsQuery,
@@ -83,11 +87,34 @@
   let picked = $state<string | null>(null);
   const chosen = $derived(listedResults.find((entry) => entry.id === picked) ?? listedResults[0] ?? null);
 
-  /** What stays in the list slides to its new place. What left is gone at once, so nothing waits for it. */
-  function searchResultReorder(_node: Element, { from, to }: { from: DOMRect; to: DOMRect }) {
-    const dy = motionPx(from.top - to.top);
-    return { duration: motionMs(MOTION_MS.base), easing: quartOut, css: (_t: number, u: number) => `transform: translate3d(0, ${u * dy}px, 0);` };
+  let resultsEl = $state<HTMLElement | null>(null);
+  let sliding: Animation[] = [];
+  const SLIDE_PX = 96;
+
+  function resultsDrawn(): Map<string, HTMLElement> {
+    return new Map([...(resultsEl?.querySelectorAll<HTMLElement>('[data-found]') ?? [])].map((node) => [node.dataset.found!, node]));
   }
+
+  /** Results that keep their order slide to their new place. The rest fades in where it belongs, so nothing crosses. */
+  $effect.pre(() => {
+    void settingsSearchGroups;
+    const before = new Map([...untrack(resultsDrawn)].map(([key, node]) => [key, { top: node.getBoundingClientRect().top, opacity: Number(getComputedStyle(node).opacity) }]));
+    if (!before.size) return;
+    void tick().then(() => {
+      for (const animation of sliding) animation.cancel();
+      const after = resultsDrawn();
+      const kept = keepOrder([...before.keys()], [...after.keys()]);
+      const moved = [...after].map(([key, node]) => ({ node, opacity: before.get(key)?.opacity ?? 0, by: kept.has(key) ? before.get(key)!.top - node.getBoundingClientRect().top : null }));
+      const still = moved.every(({ by }) => by === null || Math.abs(by) < 1);
+      sliding = moved.flatMap(({ node, by, opacity }) => {
+        if (by === null) return node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(MOTION_MS.base), delay: still ? 0 : motionMs(MOTION_MS.fast), easing: 'ease-out', fill: 'backwards' });
+        if (Math.abs(by) < 1 && opacity === 1) return [];
+        // One that was still fading in goes on from there. One from far away shows only the last bit of its way.
+        const near = Math.max(-SLIDE_PX, Math.min(SLIDE_PX, by));
+        return node.animate([{ transform: `translateY(${motionPx(near)}px)`, opacity: near === by ? opacity : Math.min(opacity, 0.3) }, { transform: 'none', opacity: 1 }], { duration: motionMs(MOTION_MS.base), easing: 'cubic-bezier(0.25, 1, 0.5, 1)' });
+      });
+    });
+  });
 
   function goToSection(id: SettingsSectionId) {
     if (id === page) return;
@@ -154,12 +181,12 @@
         ><Icon name="close" size={12} /></button>
       {/if}
     </div>
-    {#if settingsQuery.trim()}
+    {#if settingsQuery.trim() && !narrow.current}
       <p class="sr" role="status">{listedResults.length === 1 ? '1 setting found' : `${listedResults.length} settings found`}</p>
-      <div class="settings-search-results scroll-styled" id="settings-search-results" role="listbox" aria-label="Settings found" in:swap>
+      <div class="settings-search-results scroll-styled" id="settings-search-results" role="listbox" aria-label="Settings found" bind:this={resultsEl} in:swap>
         {#each settingsSearchGroups as group (group.section.id)}
-          <div class="settings-search-group" role="group" aria-label={group.section.label} animate:searchResultReorder in:swap>
-            <div class="settings-search-section" aria-hidden="true"><Icon name={group.section.icon} size={13} />{group.section.label}</div>
+          <div class="settings-search-group" role="group" aria-label={group.section.label}>
+            <div class="settings-search-section" data-found="section-{group.section.id}" aria-hidden="true"><Icon name={group.section.icon} size={13} />{group.section.label}</div>
             {#each group.results as result (result.id)}
               {@const reason = searchReason(result, starts) || (sharedNames.has(result.label) ? result.description : '')}
               <!-- The pointer picks only when it moves, so a list that shifts under it changes nothing. -->
@@ -173,9 +200,8 @@
                 aria-selected={chosen?.id === result.id}
                 title={result.description}
                 onpointermove={() => (picked = result.id)}
+                data-found={result.id}
                 onclick={() => openSettingsSearchResult(result)}
-                animate:searchResultReorder
-                in:swap
               >
                 {#if chosen?.id === result.id}<i class="rail-pill" use:travel={'settings-search'}></i>{/if}
                 <span class="settings-search-result-title"><Highlight parts={splitWords(result.label, starts)} /></span>

@@ -28,6 +28,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Pages now switch at once. Before, the old page stayed on screen and animated beside the new one, which froze Linux for about a tenth of a second around Insights.
 - Home has the "Hold Ctrl Super to dictate" banner again. Its keys stay down and it says so while you dictate. A new dictation makes room for itself at the top of the list, a deleted one closes its gap, and your total goes up by what you said.
 - Searching Home or picking an app no longer swaps the list in one jump. The dictations that do not match fold away while the results move up to the top, and clearing the filter opens the list again.
+- Settings search results no longer slide through each other while you type, and narrowing the window during a search no longer leaves the sidebar empty.
 - The figures at the top of Home are buttons. Each one opens the part of Insights it comes from.
 - Charts, highlights, and progress on desktop now use your accent color, also when it is black or white. Before, they turned blue unless you had picked another color.
 - Home shows your total all-time words with today's count, one next step when something is missing, and a history that is quicker to scan, search, filter by app, and copy from.

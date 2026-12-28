@@ -96,7 +96,7 @@
   .toggle.gated { opacity: 0.5; }
 
   .toggle.on {
-    background: var(--accent);
+    background: var(--live);
   }
 
   .toggle.on .toggle-thumb { background: var(--on-accent); }

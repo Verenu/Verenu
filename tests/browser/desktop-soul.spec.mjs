@@ -862,9 +862,13 @@ test('a search closes the menu of a dictation, and Escape closes one thing at a 
   }
 });
 
-test('Escape closes the custom accent editor before Settings, and Default follows the system', async ({ page }) => {
+test('Escape closes the custom accent editor before Settings, and Default follows the system', async ({ page, session }) => {
   await page.setViewportSize({ width: 1000, height: 820 });
+  const look = { appearance_mode: 'system', accent_color: null };
+  const previous = Object.fromEntries(await Promise.all(Object.keys(look).map(async (key) => [key, await session.invoke('get_setting', { key })])));
   try {
+    for (const [key, value] of Object.entries(look)) await session.invoke('save_setting', { key, value });
+    await page.reload();
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.appearance"]').click();
@@ -880,7 +884,19 @@ test('Escape closes the custom accent editor before Settings, and Default follow
     await expect(swatch).toHaveCSS('background-color', 'rgb(0, 0, 0)');
   } finally {
     await page.emulateMedia({ colorScheme: null });
+    for (const key of Object.keys(look)) await session.invoke('save_setting', { key, value: previous[key] ?? look[key] });
   }
+});
+
+test('a settings search gives way to the list of pages when the window gets narrow, and comes back', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 820 });
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.getByLabel('Search settings', { exact: true }).fill('microphone');
+  await expect(page.locator('.settings-search-result').first()).toBeVisible();
+  await page.setViewportSize({ width: 720, height: 820 });
+  await expect(page.locator('[data-debug-id="settings.general"]')).toBeVisible();
+  await page.setViewportSize({ width: 1000, height: 820 });
+  await expect(page.locator('.settings-search-result').first()).toBeVisible();
 });
 
 test('the figures on Home open the part of Insights they come from, and the page name leads back', async ({ page }) => {
