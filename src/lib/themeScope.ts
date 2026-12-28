@@ -72,8 +72,9 @@ function lookTokens(look: ScopedLook): Tokens {
 
 /** The tokens the small picture in a card is drawn with. Fewer tokens on each card make every theme change faster. */
 const PICTURE_TOKENS = [
-  '--paper', '--sidebar-bg', '--card', '--shadow-card', '--line',
-  '--ink', '--ink-soft', '--ink-mute', '--control-active', '--accent', '--voice',
+  '--paper', '--sidebar-bg', '--line',
+  '--ink', '--ink-soft', '--ink-mute', '--control-active', '--accent', '--live', '--voice',
+  '--pill-bg', '--pill-line', '--pill-bar',
 ];
 
 function pick(values: Tokens, names: readonly string[]): Tokens {

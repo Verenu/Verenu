@@ -3,7 +3,7 @@
 const { chromium } = require('playwright');
 const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
 
-const APP_NAV_LABELS = ['Home', 'Dictionary', 'Snippets', 'Style'];
+const APP_NAV_LABELS = ['Home', 'Dictionary', 'Snippets'];
 const SECTION_LABELS = ['General', 'App Mappings', 'Models & providers', 'Privacy', 'Microphone & sound', 'About'];
 
 const errors = [];
@@ -164,11 +164,11 @@ async function gotoSection(page, label) {
       'Expected exactly one .rail-pill highlight in the rail');
 
     const pillTravel = await page.evaluate(async () => {
-      const pill = document.querySelector('.rail-pill');
+      // The chosen section draws its own highlight, so look it up again on every frame.
+      const top = () => document.querySelector('.rail-pill')?.getBoundingClientRect().top - document.querySelector('.nav-section').getBoundingClientRect().top;
       const target = [...document.querySelectorAll('.settings-nav-item')]
         .find((b) => b.textContent.includes('Privacy'));
-      if (!pill || !target) return null;
-      const top = () => parseFloat(getComputedStyle(pill).top);
+      if (!document.querySelector('.rail-pill') || !target) return null;
       const before = top();
       target.click();
       const seen = new Set();

@@ -3,7 +3,7 @@
   import Dropdown from '../Dropdown.svelte';
   import Dialog from '../Dialog.svelte';
   import { phone } from '../../phone/phone.svelte';
-  import { popoverPop, MOTION_MS } from '../../motion';
+  import { menuPop } from '../../motion';
 
   let {
     label,
@@ -54,8 +54,7 @@
         class="ui-dropdown-menu ui-dropdown-menu--padded integration-menu-popover"
         role="menu"
         aria-label={label}
-        in:popoverPop={{ duration: MOTION_MS.base }}
-        out:popoverPop={{ duration: 110 }}
+        transition:menuPop
       >
         {#each items as item (item.label)}
           {#if item.danger}<div class="menu-rule" role="separator"></div>{/if}

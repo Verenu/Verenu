@@ -16,8 +16,9 @@ const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
     });
     await page.goto(TARGET_URL, { waitUntil: 'networkidle', timeout: TIMEOUT });
     await page.locator('h1.page-h:has-text("Welcome back")').waitFor({ state: 'visible', timeout: TIMEOUT });
-    await page.locator('.nav-item:has-text("Style")').click();
-    await page.locator('h1.page-h:has-text("Style")').waitFor({ state: 'visible', timeout: TIMEOUT });
+    await page.locator('[data-debug-id="nav.settings"]').click();
+    await page.locator('.settings-nav-item:has-text("Style")').click();
+    await page.locator('.settings-page h2.settings-h:has-text("Style")').waitFor({ state: 'visible', timeout: TIMEOUT });
     return page;
   }
 
@@ -31,11 +32,11 @@ const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
         legacy_features_enabled: false,
       });
 
-      if (await page.locator('[role="tablist"]').count()) {
+      if (await page.locator('.settings-body [role="tablist"]').count()) {
         errors.push('Merged Style page still rendered a tablist');
       }
-      await page.locator('h2:text-is("Cleanup")').waitFor({ state: 'visible', timeout: TIMEOUT });
-      await page.locator('h2:text-is("Tone")').waitFor({ state: 'visible', timeout: TIMEOUT });
+      await page.locator(':is(h2, h3):text-is("Cleanup")').waitFor({ state: 'visible', timeout: TIMEOUT });
+      await page.locator(':is(h2, h3):text-is("Tone")').waitFor({ state: 'visible', timeout: TIMEOUT });
 
       await page.locator('.style-card:has-text("Strong")').click();
       await page.locator('.style-card:has-text("Formal")').click();
@@ -57,7 +58,7 @@ const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
       });
 
       // Legacy pages keep the same Style page, without the parts that point to context groups.
-      if (await page.locator('[role="tablist"]').count()) errors.push('Legacy Style page rendered a tablist');
+      if (await page.locator('.settings-body [role="tablist"]').count()) errors.push('Legacy Style page rendered a tablist');
       if (await page.locator('.changed-by').count()) errors.push('Legacy Style page listed context groups');
       await page.locator('.style-card:has-text("Strong")').click();
       await page.locator('.style-card:has-text("Formal")').click();
@@ -71,9 +72,9 @@ const { TARGET_URL, TIMEOUT, seedDevState } = require('./_dev-helpers.cjs');
 
     {
       const page = await newPage({ setup_complete: true, cleanup_enabled: true });
-      const navSvgPaths = await page.locator('.nav-item:has-text("Style") svg path').evaluateAll((els) => els.map((el) => el.getAttribute('d')));
+      const navSvgPaths = await page.locator('.settings-nav-item:has-text("Style") svg path').evaluateAll((els) => els.map((el) => el.getAttribute('d')));
       if (!navSvgPaths.some((d) => d?.includes('16.5 3.5'))) {
-        errors.push(`Style nav icon does not look like the pencil glyph (paths=${JSON.stringify(navSvgPaths)})`);
+        errors.push(`Style settings icon does not look like the pencil glyph (paths=${JSON.stringify(navSvgPaths)})`);
       }
       await page.close();
     }

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invoke, emit } from '../tauri';
   import { appStore } from '../stores';
+  import { isAndroid } from '../platform';
   import { openCleanupPromptEditor } from '../stores.svelte';
   import type { ToneId } from '../settings';
   import { splitModelId } from '../components/settings/models';
@@ -48,8 +49,8 @@
 
 </script>
 
-<div class="content-inner style-page">
-  <PageHeader title="Style" titleClass="page-h" />
+<div class={isAndroid ? 'content-inner style-page' : 'in-settings'}>
+  {#if isAndroid}<PageHeader title="Style" titleClass="page-h" />{:else}<h2 class="settings-h">Style</h2>{/if}
 
   {#if error || !appStore.cleanupEnabled || current.cleanup === 'rules'}
     <div class="style-notices">
@@ -64,12 +65,12 @@
   {/if}
 
   <div class="style-sections" class:is-off={!appStore.cleanupEnabled} aria-disabled={!appStore.cleanupEnabled} inert={!appStore.cleanupEnabled}>
-    <Group title="Cleanup">
+    <Group title="Cleanup" target="style-cleanup">
       <StyleChoices label="Cleanup" choices={cleanupChoices} value={current.cleanup} onpick={(id) => void choose({ cleanup: id })}
         onedit={(id, event) => void editPrompt(id, event, 'cleanup')} editLabel={(choice) => `Edit ${choice.name} cleanup prompt`} />
     </Group>
     <div class="tone" class:is-off={toneInactive && appStore.cleanupEnabled} inert={toneInactive}>
-      <Group title="Tone">
+      <Group title="Tone" target="style-tone">
         {#snippet actions()}{#if !reads && appStore.cleanupEnabled}<span class="unused">{toneInactive ? 'Not used while cleanup is off' : 'Only for groups with their own cleanup'}</span>{/if}{/snippet}
         <StyleChoices label="Tone" choices={toneChoices} value={current.tone} onpick={(id) => void choose({ tone: id })}
           onedit={(id, event) => void editPrompt(id, event, 'tone')} editLabel={(choice) => `Edit ${choice.name} tone instructions`} />

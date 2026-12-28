@@ -15,6 +15,16 @@
   --ui-dropdown-option-radius: calc(var(--ui-dropdown-menu-radius) - var(--ui-dropdown-menu-padding) - 1px);
 }
 
+/*
+ * In the desktop window, live and measured things use the accent as picked, black and white included. `--voice-ink` is for
+ * text in it. The pill does not load this file, and the phone layout keeps the hue in theme.css.
+ */
+:root:not([data-phone='true']) body {
+  --voice: var(--live);
+  --voice-ink: var(--focus);
+  --voice-soft: color-mix(in srgb, var(--focus) 14%, var(--paper));
+}
+
 .ui-focus-ring:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -250,6 +260,12 @@
   z-index: 20;
 }
 
+/* Set by `fitMenu` when there is more room above the button. */
+.ui-dropdown-menu.open-above {
+  bottom: calc(100% + 4px);
+  top: auto;
+}
+
 :where(button).ui-dropdown-option {
   background: transparent;
   border: 0;
@@ -290,6 +306,25 @@
   flex-direction: column;
   gap: 2px;
   padding: var(--ui-dropdown-menu-padding);
+}
+
+/* The first rows drop in after the shell opens. The rest are below the fold or arrive with it. */
+.ui-dropdown-menu--padded > :nth-child(-n + 7) {
+  animation: menu-row var(--ui-duration-base) var(--ui-ease-out) backwards;
+}
+.ui-dropdown-menu--padded > :nth-child(2) { animation-delay: 14ms; }
+.ui-dropdown-menu--padded > :nth-child(3) { animation-delay: 28ms; }
+.ui-dropdown-menu--padded > :nth-child(4) { animation-delay: 42ms; }
+.ui-dropdown-menu--padded > :nth-child(5) { animation-delay: 54ms; }
+.ui-dropdown-menu--padded > :nth-child(6) { animation-delay: 64ms; }
+.ui-dropdown-menu--padded > :nth-child(7) { animation-delay: 72ms; }
+
+@keyframes menu-row {
+  from { opacity: 0; transform: translate3d(0, -5px, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-dropdown-menu--padded > * { animation: none !important; }
 }
 
 .ui-dropdown-menu--padded .ui-dropdown-option {
@@ -352,6 +387,16 @@
     background-color var(--ui-duration-fast) var(--ui-ease-out),
     color var(--ui-duration-fast) var(--ui-ease-out);
   width: 28px;
+}
+
+/* A small icon gives under the pointer and springs back. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .icon-btn > svg { transition: transform var(--ui-duration-base) var(--ui-ease-spring); }
+  .icon-btn:not(:disabled):active > svg { transform: scale(0.82); transition-duration: var(--ui-duration-press); }
+  :where(button).ui-dropdown-trigger { transition-property: background-color, border-color, color, box-shadow, transform; }
+  :where(button).ui-dropdown-trigger:not(:disabled):active { transform: scale(0.975); }
+  :where(button).ui-dropdown-option { transition-property: background-color, color, transform; }
+  :where(button).ui-dropdown-option:active { transform: scale(0.985); }
 }
 
 :where(button).icon-btn:hover {
@@ -683,7 +728,7 @@ button.ui-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -
 .ui-badge--ok { background: var(--success-bg); color: var(--success); }
 .ui-badge--warn { background: var(--warning-bg); color: var(--warning); }
 .ui-badge--bad { background: var(--danger-bg); color: var(--danger); }
-.ui-badge--voice { background: var(--voice-soft); color: var(--voice); }
+.ui-badge--voice { background: var(--voice-soft); color: var(--voice-ink, var(--voice)); }
 
 .ui-dot {
   background: var(--ink-faint);
@@ -700,6 +745,14 @@ button.ui-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -
 .ui-dot--voice { background: var(--voice); }
 
 .ui-num { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+
+/* What a search found, marked in the text. */
+mark {
+  background: color-mix(in srgb, var(--voice) 30%, transparent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--voice) 30%, transparent);
+  color: inherit;
+}
 
 .ui-link {
   background: none;

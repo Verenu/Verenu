@@ -94,11 +94,13 @@ export function labelIndexes(count: number, width: number, minGap = 68): number[
 }
 
 /** Bar with both ends rounded, like every other bar in Insights. */
-export function barPath(x: number, y: number, width: number, height: number, radius = 4): string {
+export function barPath(x: number, y: number, width: number, height: number, radius = 4, round = false): string {
   if (!(height > 0) || !(width > 0)) return '';
-  const r = Math.min(radius, width / 2, height / 2);
+  const r = Math.min(radius, width / 2, round ? height / 2 : height);
   const [right, bottom] = [x + width, y + height];
-  return `M${x} ${bottom - r}V${y + r}Q${x} ${y} ${x + r} ${y}H${right - r}Q${right} ${y} ${right} ${y + r}V${bottom - r}Q${right} ${bottom} ${right - r} ${bottom}H${x + r}Q${x} ${bottom} ${x} ${bottom - r}Z`;
+  const top = `V${y + r}Q${x} ${y} ${x + r} ${y}H${right - r}Q${right} ${y} ${right} ${y + r}`;
+  if (!round) return `M${x} ${bottom}${top}V${bottom}Z`;
+  return `M${x} ${bottom - r}${top}V${bottom - r}Q${right} ${bottom} ${right - r} ${bottom}H${x + r}Q${x} ${bottom} ${x} ${bottom - r}Z`;
 }
 
 /** The share of what was said that is in the finished text. Nobody would have typed the rest. */

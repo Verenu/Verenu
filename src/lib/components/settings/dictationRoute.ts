@@ -46,7 +46,7 @@ const FASTEST_FIRST = 'Starts with whichever has been fastest.';
  * Where a dictation goes and what that costs, worked out from both steps so it never promises more privacy than there is.
  * `cleaners` lists every service that may clean up the text first, and is empty when cleanup is off.
  */
-export function dictationRoute(speechId: string, cleaners: ProviderId[], shared: SharedSpeech | null = null, backups: AwayBackups | null = null): DictationRoute {
+export function dictationRoute(speechId: string, cleaners: ProviderId[], shared: SharedSpeech | null = null, backups: AwayBackups | null = null, cleanupDown = false): DictationRoute {
   const speech = splitModelId(speechId)?.provider ?? null;
   if (!speech) return { headline: 'Nothing is chosen yet', detail: 'Pick what turns your speech into text below.' };
 
@@ -66,7 +66,7 @@ export function dictationRoute(speechId: string, cleaners: ProviderId[], shared:
         : listeners.length === 2 ? 'Both count toward your bill or plan.' : 'Two are compared each time, and both count toward your bill or plan.';
     }
     if (also.length) return FASTEST_FIRST;
-    const off = cleaners.length ? '' : ' Cleanup is off.';
+    const off = cleaners.length ? '' : cleanupDown ? ' Cleanup is not working.' : ' Cleanup is off.';
     if (!listeners.length) {
       const speechBackups = backups?.speech ?? [];
       const textBackups = backups?.cleanup ?? [];

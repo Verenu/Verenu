@@ -23,6 +23,12 @@ export function formatForwardedValue(value: unknown): string {
   }
 }
 
+/**
+ * Browsers raise this as an error when a size observer changes sizes again in the same frame. They finish the work in
+ * the next frame, so nothing is lost and there is nothing to fix.
+ */
+export const isObserverLoopNotice = (message: string | undefined): boolean => /^ResizeObserver loop /.test(message ?? '');
+
 export function formatForwardedArgs(args: unknown[]): string {
   return args.map(formatForwardedValue).join(' ');
 }
@@ -66,6 +72,7 @@ export function installFrontendLogForwarding(
   };
 
   target.addEventListener('error', (event: ErrorEvent) => {
+    if (isObserverLoopNotice(event.message)) return;
     const where = event.filename ? ` at ${event.filename}:${event.lineno}:${event.colno}` : '';
     forward('error', 'window.error', `${event.message || 'error'}${where}`);
   });

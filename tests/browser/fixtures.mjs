@@ -100,6 +100,8 @@ export const test = base.extend({
   page: async ({ page, session }, use) => {
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
+    // The first visit to Sync explains itself in a dialog. Its own test starts without this.
+    await page.addInitScript(() => { if (!sessionStorage.getItem('explain-sync')) localStorage.setItem('verenu-sync-explained', '1'); });
     await page.goto(session.access.localAccessUrl);
     await expect(page.getByRole('button', { name: /^Dev tests/ })).toBeVisible({ timeout: 30_000 });
     await use(page);
@@ -107,6 +109,13 @@ export const test = base.extend({
   },
 });
 export { expect };
+
+/** Style is a page of Settings on a computer. */
+export async function openStyle(page) {
+  if (!(await page.locator('.settings-page').isVisible())) await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.locator('[data-debug-id="settings.style"]').click();
+  await expect(page.getByRole('heading', { name: 'Style', level: 2 })).toBeVisible();
+}
 
 // The picker lists only providers with a saved key. Present these providers as keyed without touching the real credential store.
 export async function keyProviders(page, session, providers) {

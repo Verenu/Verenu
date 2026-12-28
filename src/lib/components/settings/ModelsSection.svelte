@@ -2,8 +2,6 @@
   import { refreshAppleIntelligence } from '../../appleIntelligence.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { beginCustomProviderRefresh, customProviderStore } from '../../customProviders.svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import { invoke } from '../../tauri';
   import {
     localSttStore,
@@ -26,7 +24,8 @@
     cancelLocalLlmModelDownload,
     deleteLocalLlmModel,
   } from '../../localLlmStore.svelte';
-  import { MOTION_MS, motionMs, reducedMotionEnabled } from '../../motion';
+  import { MOTION_MS, motionMs, reducedMotionEnabled, unfold } from '../../motion';
+  import { fade } from 'svelte/transition';
   import Toggle from '../Toggle.svelte';
   import Callout from '../Callout.svelte';
   import CompactSelect from '../CompactSelect.svelte';
@@ -35,6 +34,7 @@
   import InfoTip from '../InfoTip.svelte';
   import Segmented from '../Segmented.svelte';
   import { formatIpcError } from '../../errors';
+  import { fmtWait } from '../../views/insights/story';
   import { currentProblems, dictationHealth } from '../../dictationHealthStore.svelte';
   import { presetLogoHtml } from '../../customProviderLogos';
   import { displayHost, presetForUrl } from '../../customProviderPresets';
@@ -147,7 +147,7 @@
       });
       const text = `${result.initially_loaded ? 'First run' : 'Load and first run'}: ${(result.initial_ms / 1000).toFixed(1)}s. Warm speech: ${(result.warm_ms / 1000).toFixed(1)}s.${result.cleanup_ms === null ? '' : ` Warm cleanup: ${(result.cleanup_ms / 1000).toFixed(1)}s.`} Uses bundled English sample audio; this measures speed, not accuracy.`;
       localTest = { id: preset.id, text };
-      performance = await invoke<ModelPerformance[]>('get_model_performance');
+      performance = (await invoke<ModelPerformance[] | null>('get_model_performance')) ?? [];
     } catch {
       localTest = { id: preset.id, text: 'The local test could not finish. Check that the models and cleanup engine are installed and no dictation is running.' };
     } finally { testingLocal = false; }
@@ -519,7 +519,7 @@
     apiKeyStatus = { ...apiKeyStatus, ...keyStatus, local: true };
     transcriptionLanguage = language ?? 'en';
     modelSelectionMode = selectionMode === 'fastest' || selectionMode === 'balanced' || selectionMode === 'quality' ? selectionMode : 'manual';
-    invoke<ModelPerformance[]>('get_model_performance').then(value => { performance = value; }).catch(() => {});
+    invoke<ModelPerformance[] | null>('get_model_performance').then(value => { performance = value ?? []; }).catch(() => {});
     applyCustomProviders(all.custom_providers ?? []);
     hydrateCatalogCache(all.provider_model_cache);
     if (typeof cleanupRaw === 'boolean') {
@@ -678,7 +678,7 @@
     }
   }
 
-  const ADVANCED_ONLY_TARGETS = ['models-automatic', 'models-transcription', 'models-cleanup', 'models-strategy', 'models-memory', 'models-folder', 'advanced-models'];
+  const ADVANCED_ONLY_TARGETS = [...(phone.on ? ['models-transcription', 'models-cleanup'] : []), 'models-automatic', 'models-strategy', 'models-memory', 'models-folder', 'advanced-models'];
 
   $effect(() => {
     const target = settingsSearchNavigation.request?.target;
@@ -687,7 +687,7 @@
     }
     if (target?.startsWith('api-key-')) openRow = target.slice('api-key-'.length);
     if (target === 'model-presets') openRow = 'local';
-    if (target === 'models-active' && speechProvider) openRow = speechProvider;
+    if (target === 'models-active' && speechProvider && phone.on) openRow = speechProvider;
     if (target === 'custom-providers') showAll = true;
   });
 
@@ -830,6 +830,17 @@
     listEl?.querySelector<HTMLElement>('.hit')?.focus({ preventScroll: true });
   }
 
+  let runningEl = $state<HTMLElement | null>(null);
+  /** The order lives with the models. The phone keeps those under More options. */
+  function changeOrder() {
+    if (phone.on) { if (!advancedModelUi) void handleAdvancedModelUi(true); return; }
+    runningEl?.scrollIntoView({ block: 'nearest', behavior: reducedMotionEnabled() ? 'auto' : 'smooth' });
+    // Never land on Remove, where one more press of Enter would drop the backup. With nothing to move, the list itself takes the focus.
+    const target = runningEl?.querySelector<HTMLElement>('.fallback-list button[aria-label^="Move"]:not(:disabled)')
+      ?? runningEl?.querySelector<HTMLElement>('.fallback-list');
+    target?.focus({ preventScroll: true });
+  }
+
   let handledNavigation = serviceNavigation.nonce;
   if (serviceNavigation.id) openRow = serviceNavigation.id;
   $effect(() => {
@@ -911,6 +922,14 @@
     return levelsFor(provider).find(option => match === `cloud-${option.value}`)?.value ?? null;
   }
 
+  /** The service that turns speech into text, when it offers more than one speed. */
+  const levelService = $derived(services.find(service => service.id === speechProvider && service.connected && levelsFor(service.id).length > 1) ?? null);
+  /** How long a model took lately on this device, once it has been used enough to say. */
+  function usualTime(type: TaskType, id: string): string {
+    const measured = performance.find(entry => entry.task === type && entry.id === id && entry.samples >= 3);
+    return measured ? `Takes ${fmtWait(measured.latency_ms)}` : '';
+  }
+
   let undo = $state<{ label: string; selection: ModelChoice } | null>(null);
   let undoIsNew = false;
   function rememberSelection(label: string) {
@@ -973,10 +992,29 @@
     persistAll().catch((err) => console.error('persist backup removal failed', err));
   }
 
-  const backupNames = $derived([...new Set([...transcriptionFallbackModels.filter(usable('transcription')), ...(cleanupEnabled ? cleanupFallbackModels.filter(usable('cleanup')) : [])]
+  /** Services that can take over from the one this step uses. Another model of the same service goes down with it. */
+  const backupsFor = (type: TaskType, main: string) => [...new Set(runnable(type, taskFallbacks(type))
     .map(id => splitModelId(id)?.provider)
-    .filter((id): id is ProviderId => !!id && id !== speechProvider))]
-    .map(id => id === 'local' ? THIS_DEVICE : services.find(service => service.id === id)?.name ?? id));
+    .filter((id): id is ProviderId => !!id && id !== splitModelId(main)?.provider))]
+    .map(id => id === 'local' ? THIS_DEVICE : services.find(service => service.id === id)?.name ?? id);
+  const speechBackups = $derived(backupsFor('transcription', transcriptionDefaultModel));
+  const cleanupBackups = $derived(cleanupEnabled ? backupsFor('cleanup', cleanupDefaultModel) : []);
+  const hasBackup = $derived(speechBackups.length + cleanupBackups.length > 0);
+  /** Speech and cleanup each have their own order, so two different orders are never written as one. */
+  const backupText = $derived.by(() => {
+    const [speech, cleanup] = [speechBackups.join(', then '), cleanupBackups.join(', then ')];
+    if (!cleanup || speech === cleanup) return speech || 'None';
+    return speech ? `Speech: ${speech}. Cleanup: ${cleanup}.` : `Cleanup: ${cleanup}`;
+  });
+  function withoutService(service: Service): string {
+    const left = (chain: string[]) => chain.some(id => splitModelId(id)?.provider !== service.id);
+    const until = 'until you connect it again or choose something else.';
+    const uses = useOf(service.id);
+    if (uses.transcription !== 'main') return `Cleanup uses ${service.name} now, so ${left(cleanupChain) ? 'it moves to your backup' : 'your text is not tidied up'} ${until}`;
+    if (!left(speechChain)) return `Dictation uses ${service.name} now, so it stops working ${until}`;
+    return `Dictation uses ${service.name} now, so it moves to your backup${uses.cleanup === 'main' && !left(cleanupChain) ? ', and your text is not tidied up,' : ''} ${until}`;
+  }
+  const canReorder = $derived(transcriptionFallbackModels.length > 1 || cleanupFallbackModels.length > 1);
   /** Connected and able to do speech, but not used for anything yet. */
   const spareService = $derived(connectedSpeech.find(service => usageLevel(useOf(service.id)) === 'idle'));
   const offlinePreset = $derived(localPresets.find(preset => preset.id === 'local-fastest') ?? localPresets[0]);
@@ -1003,13 +1041,15 @@
   /** Two compared models, or every service an automatic mode may start with. */
   const sharedSpeech = $derived<SharedSpeech>({ providers: goesFirst('transcription'), how: dualTranscriptionEnabled ? 'compared' : 'fastest' });
   /** An automatic mode may start cleanup with any service too, also with one that speech never uses. */
+  const cleanupDown = $derived(cleanupEnabled && !cleanupChain.length);
   const cleaners = $derived.by<ProviderId[]>(() => {
+    if (cleanupDown) return [];
     const services = goesFirst('cleanup');
     const first = firstCleanup ? splitModelId(firstCleanup)?.provider : null;
     return services.length || !first ? services : [first];
   });
   const away = (chain: string[]) => [...new Set(chain.map(id => splitModelId(id)?.provider).filter((id): id is ProviderId => !!id && !runsHere(id)))];
-  const route = $derived(dictationRoute(firstSpeech, cleaners, sharedSpeech, { speech: away(speechChain.slice(1)), cleanup: away(cleanupChain.slice(1)) }));
+  const route = $derived(dictationRoute(firstSpeech, cleaners, sharedSpeech, { speech: away(speechChain.slice(1)), cleanup: away(cleanupChain.slice(1)) }, cleanupDown));
 
   /** One service for everything is already marked In use in the list. The card is for when the answer is longer than that. */
   const split = $derived.by(() => {
@@ -1077,6 +1117,55 @@
   <ProviderTile name={service.name} logo={service.custom ? presetLogoHtml(match?.id) : getProviderLogo(service.id)} plate={service.custom ? 'none' : getProviderPlate(service.id)} color={match?.color} />
 {/snippet}
 
+{#snippet tiles()}
+  <ModelTaskTile
+    type="transcription"
+    {advancedModelUi}
+    {apiKeyStatus}
+    context={pickerContext('transcription')}
+    defaultModel={transcriptionDefaultModel}
+    fallbackModels={transcriptionFallbackModels}
+    onSelectModel={selectModel}
+    onAddFallback={addFallbackModel}
+    onRemoveFallback={removeFallbackModel}
+    onMoveFallback={moveFallbackModel}
+    onAddCustomModel={addCustomModelForTask}
+    onOpenApiKeys={openApiKeysSection}
+    local={localControls('transcription')}
+    time={phone.on ? '' : usualTime('transcription', transcriptionDefaultModel)}
+    role={phone.on ? '' : 'Turns your voice into text'}
+    inUse={phone.on ? undefined : speechChain[0] ?? null}
+  />
+  <ModelTaskTile
+    type="cleanup"
+    enabled={cleanupEnabled}
+    {advancedModelUi}
+    {apiKeyStatus}
+    context={pickerContext('cleanup')}
+    defaultModel={cleanupDefaultModel}
+    fallbackModels={cleanupFallbackModels}
+    onSelectModel={selectModel}
+    onAddFallback={addFallbackModel}
+    onRemoveFallback={removeFallbackModel}
+    onMoveFallback={moveFallbackModel}
+    onAddCustomModel={addCustomModelForTask}
+    onOpenApiKeys={openApiKeysSection}
+    local={localControls('cleanup')}
+    time={phone.on ? '' : usualTime('cleanup', cleanupDefaultModel)}
+    role={phone.on ? '' : 'Tidies the text up'}
+    inUse={phone.on || !cleanupEnabled ? undefined : cleanupChain[0] ?? null}
+  />
+{/snippet}
+
+{#snippet levels(service: Service)}
+  {@const options = levelsFor(service.id)}
+  {@const current = levelOf(service.id)}
+  <div class="level" data-setting-target="models-active">
+    <Segmented value={current ?? 'custom'} options={current ? options : [...options, { value: 'custom', label: 'Custom' }]} label="Speed or quality" onchange={(next) => { if (next !== 'custom') chooseLevel(service, next); }} />
+    <p class="body-text level-note">{!current ? 'You picked these models yourself.' : current === 'accurate' && !(dualTranscriptionEnabled && speechChain.length > 1) ? ONE_MODEL_QUALITY_NOTE : LEVEL_NOTE[current]}</p>
+  </div>
+{/snippet}
+
 <h2 class="settings-h">Models &amp; providers</h2>
 
 {#if modelConflict}
@@ -1095,20 +1184,26 @@
   {#if phone.on}
     {#if !blocked}<p class="ph-say">{voiceSentence(dictationHealth.input, null, automatic ? 'fastest' : 'manual')}</p>{/if}
     {#if undo && !blocked}<button type="button" class="btn-ghost phone-undo" onclick={undoSelection}><Icon name="undo" size={18} />Undo the change</button>{/if}
-  {:else if !blocked && (split || undo)}
-    <div class="route">
-      <span class="ui-dot ui-dot--ok" aria-hidden="true"></span>
-      <div>
-        <p class="route-title">{route.headline}</p>
-        <p class="route-detail">{route.detail}</p>
-      </div>
-      {#if undo}<button type="button" class="btn-ghost btn-compact route-undo" onclick={undoSelection}><Icon name="undo" size={14} />Undo</button>{/if}
+  {:else}
+    <h3 class="settings-subhead" class:first={!problems.length} id="models-running">In use now</h3>
+    <div class="ui-card running" role="group" aria-labelledby="models-running" bind:this={runningEl}>
+      {@render tiles()}
+      {#if levelService}
+        {@render levels(levelService)}
+      {/if}
+      {#if !blocked}
+        <div class="route">
+          <Icon name={route.headline.startsWith('Your voice stays') ? 'lock' : 'globe'} size={15} />
+          <p><span class="route-title">{route.headline.replace(/\.?$/, '.')}</span> <span class="route-detail">{route.detail}</span></p>
+          {#if undo}<button type="button" class="btn-ghost btn-compact route-undo" onclick={undoSelection} in:fade={{ duration: motionMs(MOTION_MS.base) }}><Icon name="undo" size={14} />Undo</button>{/if}
+        </div>
+      {/if}
     </div>
   {/if}
   <!-- The card above already names the new choice, so the switch is only announced. -->
   <p class="sr-only" role="status">{undo?.label ?? ''}</p>
   {#if notice || (undo && blocked)}
-    <p class="after" role="status" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <p class="after" role="status" transition:unfold>
       <Icon name="check" size={14} />
       <span>{undo && blocked ? undo.label : ''} {notice}</span>
       {#if undo && blocked}<button type="button" class="ui-link" onclick={undoSelection}>Undo</button>{/if}
@@ -1117,7 +1212,7 @@
   {#if pageError}<div class="page-error"><Callout severity="error" compact>{pageError}</Callout></div>{/if}
 </div>
 
-<h3 class="settings-subhead" class:first={!statusShown} id="models-choices">Services</h3>
+<h3 class="settings-subhead" class:first={phone.on && !statusShown} id="models-choices">Services</h3>
 <ul class="ui-card services" aria-labelledby="models-choices" data-setting-target="models-status" bind:this={listEl}>
   {#if localModelsSupported || localPresets.length}
     <ServiceRow
@@ -1195,14 +1290,7 @@
           onconnect={() => connectService(service, takesOver)}
         />
       {:else}
-        {#if use.transcription === 'main' && levelsFor(service.id).length > 1}
-          {@const levels = levelsFor(service.id)}
-          {@const current = levelOf(service.id)}
-          <div class="level" data-setting-target="models-active">
-            <Segmented value={current ?? 'custom'} options={current ? levels : [...levels, { value: 'custom', label: 'Custom' }]} label="Speed or quality" onchange={(next) => { if (next !== 'custom') chooseLevel(service, next); }} />
-            {#if current}<p class="body-text level-note">{current === 'accurate' && !(dualTranscriptionEnabled && speechChain.length > 1) ? ONE_MODEL_QUALITY_NOTE : LEVEL_NOTE[current]}</p>{/if}
-          </div>
-        {/if}
+        {#if phone.on && use.transcription === 'main' && levelsFor(service.id).length > 1}{@render levels(service)}{/if}
         <div class="body-actions">
           {#if level !== 'main' && service.connected && (doesSpeech || cleanupEnabled)}
             <button type="button" class="btn-primary btn-compact" onclick={() => useService(service)}>{doesSpeech ? `Use ${service.name}` : 'Use for cleanup'}</button>
@@ -1235,10 +1323,10 @@
   <div class="setting-row" data-setting-target="models-backups">
     <div>
       <div class="label">Backup</div>
-      <div class="desc">{backupNames.length ? backupNames.join(', then ') : 'None'}</div>
+      <div class="desc">{backupText}</div>
     </div>
-    {#if backupNames.length}
-      <button type="button" class="btn-ghost btn-compact" onclick={() => { if (!advancedModelUi) void handleAdvancedModelUi(true); }}>Change order</button>
+    {#if hasBackup}
+      <button type="button" class="btn-ghost btn-compact" onclick={changeOrder}>{canReorder ? 'Change order' : 'Change'}</button>
     {:else if spareService}
       <button type="button" class="btn-ghost btn-compact" aria-label="Use {spareService.name} as a backup" onclick={() => addBackup(spareService)}>Use {spareService.name}</button>
     {/if}
@@ -1257,39 +1345,7 @@
 <div class="settings-fold" data-setting-target="advanced-models">
   <Disclosure label="More options" id="models-fine-tune" bind:open={() => advancedModelUi, (value) => { void handleAdvancedModelUi(value); }}>
     {#if advancedModelUiError}<Callout severity="error" compact>Could not remember that this is open.</Callout>{/if}
-    <div class="flow">
-      <ModelTaskTile
-        type="transcription"
-        {advancedModelUi}
-        {apiKeyStatus}
-        context={pickerContext('transcription')}
-        defaultModel={transcriptionDefaultModel}
-        fallbackModels={transcriptionFallbackModels}
-        onSelectModel={selectModel}
-        onAddFallback={addFallbackModel}
-        onRemoveFallback={removeFallbackModel}
-        onMoveFallback={moveFallbackModel}
-        onAddCustomModel={addCustomModelForTask}
-        onOpenApiKeys={openApiKeysSection}
-        local={localControls('transcription')}
-      />
-      <ModelTaskTile
-        type="cleanup"
-        enabled={cleanupEnabled}
-        {advancedModelUi}
-        {apiKeyStatus}
-        context={pickerContext('cleanup')}
-        defaultModel={cleanupDefaultModel}
-        fallbackModels={cleanupFallbackModels}
-        onSelectModel={selectModel}
-        onAddFallback={addFallbackModel}
-        onRemoveFallback={removeFallbackModel}
-        onMoveFallback={moveFallbackModel}
-        onAddCustomModel={addCustomModelForTask}
-        onOpenApiKeys={openApiKeysSection}
-        local={localControls('cleanup')}
-      />
-    </div>
+    {#if phone.on}<div class="flow">{@render tiles()}</div>{/if}
     <div class="fine-rows">
       {#if offerFastest}
         <div class="setting-row" data-setting-target="models-automatic">
@@ -1353,7 +1409,7 @@
   <ConfirmDialog
     title={service.builtin ? `Remove your ${service.name} key?` : `Remove ${service.name}?`}
     body={usageLevel(useOf(service.id)) === 'main'
-      ? `Dictation uses ${service.name} now, so it ${backupNames.length ? 'moves to your backup' : 'stops working'} until you connect it again or choose something else.`
+      ? withoutService(service)
       : service.builtin ? 'You can connect it again at any time with a new key.' : 'Its address, models and saved key are deleted from Verenu.'}
     confirmLabel={service.builtin ? 'Remove key' : 'Remove'}
     danger
@@ -1367,12 +1423,17 @@
   .models-body { transition: opacity var(--ui-duration-base) var(--ui-ease-out); }
   .models-body.hydrating { opacity: 0; }
 
-  .route { display: flex; gap: var(--s-3); padding: 14px var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); }
-  .route .ui-dot { margin-top: 7px; }
+  /* The two steps every dictation goes through, how hard they try, and where the words end up. */
+  .running :global(.task-tile) { padding: 12px 14px; border: 0; border-radius: 0; background: none; }
+  .running :global(.task-tile + .task-tile) { border-top: 1px solid var(--line-soft); }
+  .running .level { display: flex; align-items: center; gap: var(--s-2) var(--s-4); flex-wrap: wrap; margin: 0; padding: 10px 14px; border-top: 1px solid var(--line-soft); }
+  .running .level-note { flex: 1 1 200px; color: var(--ink-mute); }
+  .route { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 14px; border-top: 1px solid var(--line-soft); color: var(--ink-mute); }
+  .route > :global(svg) { flex: 0 0 auto; }
+  .route p { margin: 0; font-size: var(--fs-small); line-height: 1.5; text-wrap: pretty; }
   .phone-undo { margin-bottom: 8px; }
-  .route-undo { align-self: center; margin-left: auto; }
-  .route-title { margin: 0; color: var(--ink-strong); font-size: var(--fs-lead); font-weight: 600; line-height: 1.4; text-wrap: balance; }
-  .route-detail { margin: 1px 0 0; color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.5; }
+  .route-undo { margin-left: auto; }
+  .route-title { color: var(--ink-soft); font-weight: 500; }
   .after { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 2px 0; color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.45; }
   .page-error { margin-top: 8px; }
 

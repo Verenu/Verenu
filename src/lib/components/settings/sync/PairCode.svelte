@@ -74,7 +74,7 @@
   .digit.placeholder { animation: code-wait 1.4s ease-in-out infinite alternate; }
 
   .editable .digit { background: var(--card); border-color: var(--line-strong); }
-  .editable:focus-within .digit.current { border-color: var(--accent); box-shadow: var(--ui-focus-ring); }
+  .editable:focus-within .digit.current { border-color: var(--focus); box-shadow: var(--ui-focus-ring); }
   .invalid .digit { border-color: var(--danger); }
   .disabled { opacity: var(--ui-disabled-opacity); }
   input { appearance: none; background: transparent; border: 0; caret-color: transparent; color: transparent; cursor: text; font-size: 16px; inset: 0; outline: none; padding: 0; position: absolute; width: 100%; }

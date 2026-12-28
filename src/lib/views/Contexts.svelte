@@ -8,10 +8,10 @@
   import type { AppMapping } from '../appMappings';
   import { joinNames } from '../contextTargets';
   import { classifyIpcError } from '../errors';
-  import { MOTION_MS, MOTION_PX, motionMs, motionPx, pageSwap } from '../motion';
+  import { MOTION_MS, MOTION_PX, motionMs, motionPx, pageGone, pageSwap } from '../motion';
   import { isAndroid } from '../platform';
   import { loadDesktopShortcuts } from '../shortcutStatus.svelte';
-  import { appStore, type Context } from '../stores';
+  import { appStore, type Context, type PageId } from '../stores';
   import Callout from '../components/Callout.svelte';
   import ContextIcon from '../components/ContextIcon.svelte';
   import Icon from '../components/Icon.svelte';
@@ -29,8 +29,14 @@
   /** Why the page could not load. */
   let error = $state('');
   let mappings = $state<AppMapping[]>([]);
-  let dialog = $state<{ mode: 'create' } | { mode: 'edit'; context: Context } | null>(null);
+  let dialog = $state<{ mode: 'create'; from?: PageId; selected: number | null } | { mode: 'edit'; context: Context } | null>(null);
   let library = $state<ContextLibrary | null>(null);
+
+  /** Canceling goes back to the page the button was pressed on. A new group is selected, so it stays open. */
+  function closeCreate() {
+    if (dialog?.mode === 'create' && dialog.from && contextsStore.selectedId === dialog.selected) appStore.currentPage = dialog.from;
+    dialog = null;
+  }
 
   /** A change that failed says so in a message over the page, so nothing on it moves. */
   function showError(message: string) {
@@ -59,7 +65,7 @@
     contextsStore.modalRequest = null;
     if (request.mode === 'create') {
       if (atLimit) showError('You have 200 context groups, which is the most Verenu keeps. Delete one to make room.');
-      else dialog = { mode: 'create' };
+      else dialog = { mode: 'create', from: request.from, selected: contextsStore.selectedId };
       return;
     }
     contextsStore.selectedId = request.id;
@@ -85,7 +91,7 @@
       {#if context}
         <div class="context-content"
           in:pageSwap|global={{ axis: 'y', distance: contextsStore.selectDir * motionPx(MOTION_PX.page), duration: motionMs(MOTION_MS.panel) }}
-          out:pageSwap|global={{ axis: 'y', distance: -contextsStore.selectDir * motionPx(MOTION_PX.lift), duration: motionMs(MOTION_MS.base) }}>
+          out:pageGone|global>
           <header class="context-header">
             <div class="context-heading">
               <div class="title-line">
@@ -110,7 +116,7 @@
 </div>
 
 {#if dialog?.mode === 'create'}
-  <NewContextDialog onclose={() => { dialog = null; }} onerror={showError} />
+  <NewContextDialog onclose={closeCreate} onerror={showError} />
 {:else if dialog?.mode === 'edit'}
   <EditContextDialog context={dialog.context} onclose={() => { dialog = null; }} />
 {/if}

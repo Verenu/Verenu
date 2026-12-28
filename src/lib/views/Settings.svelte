@@ -3,7 +3,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { listen } from '../tauri';
   import { fade } from 'svelte/transition';
-  import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, modalBackdrop, motionMs, motionPx, pageSwap, reducedMotionEnabled } from '../motion';
+  import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, modalBackdrop, motionMs, motionPx, pageGone, pageSwap, reducedMotionEnabled } from '../motion';
   import { isSettingsSectionId, settingsPage, visibleSettingsSections, type SettingsSectionId } from '../settingsSections';
   import { icons } from '../icons';
   import { scrollEdges, type ScrollEdgeCallback } from '../scrollFade';
@@ -17,6 +17,7 @@
   import AboutSection from '../components/settings/AboutSection.svelte';
   import { isAndroid, isMac } from '../platform';
   import Icon from '../components/Icon.svelte';
+  import { overlayOpen } from '../overlays';
   import { phone } from '../phone/phone.svelte';
   import { haptic } from '../phone/native';
   import PhoneSettings from '../phone/PhoneSettings.svelte';
@@ -34,12 +35,15 @@
     advanced: lazyComponent(() => import('../components/settings/AudioSection.svelte')),
     permissions: lazyComponent(() => import('../components/settings/PermissionsSection.svelte')),
     developer: lazyComponent(() => import('../components/settings/DeveloperSection.svelte')),
+    style: lazyComponent(() => import('./Style.svelte')),
     subapps: lazyComponent(() => import('../components/settings/SubAppsSection.svelte')),
   };
 
   let settingsPageEl = $state<HTMLDivElement | null>(null);
   let settingsPanelEl = $state<HTMLDivElement | null>(null);
   let previousFocusEl: HTMLElement | null = null;
+  /** Long enough to find the row after the page has moved to it. */
+  const SEARCH_HIT_MS = 2600;
   let searchHighlightTimer: ReturnType<typeof setTimeout> | null = null;
   let externalSettingsChange = $state(false);
   let settingsReload = $state(0);
@@ -88,11 +92,6 @@
     );
     appStore.settingsSection = next;
   }
-
-  const SETTINGS_SWAP_PX = 26;
-  const SETTINGS_SWAP_MS = 320;
-  /** The old section fades out first, then the new one fades in, so the two never overlap. */
-  const SECTION_OUT_MS = 100;
 
   onMount(() => {
     const onAgentSettingsChanged = () => {
@@ -270,7 +269,7 @@
       searchHighlightTimer = setTimeout(() => {
         target.classList.remove('settings-search-hit');
         searchHighlightTimer = null;
-      }, 1600);
+      }, SEARCH_HIT_MS);
       clearSettingsSearchNavigation(request.nonce);
     };
 
@@ -303,12 +302,15 @@
     if (appStore.settingsOpen && !phone.on && e.key === 'Escape') {
       if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) {
+      // A field keeps Escape for itself, except the search once it is empty.
+      const field = target?.closest('input, textarea, select, [contenteditable="true"]');
+      if (field && !(field.matches('.settings-search input') && !(field as HTMLInputElement).value)) {
         return;
       }
-      if (typeof document !== 'undefined' && document.querySelector('[aria-expanded="true"], [role="dialog"], [aria-modal="true"]')) {
-        return;
-      }
+      // An open menu or dialog closes first. A section that is merely unfolded is part of the page.
+      if (overlayOpen()) return;
+      // The page behind must not take the same press.
+      e.preventDefault();
       close();
     }
   }
@@ -357,16 +359,16 @@
   </PhoneStack>
 {:else if appStore.settingsOpen}
   <div class="settings-overlay-wrap">
-    <div class="settings-overlay" aria-hidden="true" onclick={close} in:modalBackdrop={{ duration: motionMs(MOTION_MS.panel) }} out:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }}></div>
+    <!-- Only this empty sheet fades out. The page on it is gone at once, so two pages never show together. -->
+    <div class="settings-overlay" aria-hidden="true" onclick={close} in:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }} out:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }}></div>
     <div
       bind:this={settingsPageEl}
       class="settings-page"
       role="region"
       aria-label="Settings"
       tabindex="-1"
-     
-      in:pageSwap={{ axis: 'y', distance: motionPx(SETTINGS_SWAP_PX), duration: motionMs(SETTINGS_SWAP_MS) }}
-      out:pageSwap={{ axis: 'y', distance: motionPx(SETTINGS_SWAP_PX), duration: motionMs(SETTINGS_SWAP_MS) }}
+      in:pageSwap={{ axis: 'y', distance: motionPx(MOTION_PX.panel), duration: motionMs(MOTION_MS.panel) }}
+      out:pageGone
     >
       {#if appStore.setupComplete === false}
         <div class="setup-return-bar">
@@ -402,8 +404,8 @@
             bind:this={settingsPanelEl}
             class="panel scroll-styled"
             use:scrollEdges={setFades}
-            in:pageSwap={{ axis: 'y', distance: animDir * motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.panel), delay: motionMs(SECTION_OUT_MS) }}
-            out:pageSwap={{ axis: 'y', distance: 0, duration: motionMs(SECTION_OUT_MS) }}
+            in:pageSwap={{ axis: 'y', distance: animDir * motionPx(MOTION_PX.panel), duration: motionMs(MOTION_MS.panel) }}
+            out:pageGone
           >
             {@render reloadNote()}
             <div class="panel-inner" inert={sectionNavigation.pending || (externalSettingsChange && section !== 'models')} aria-busy={sectionNavigation.pending}>
@@ -563,6 +565,8 @@
     height: 100%;
     padding: var(--page-pad-y) var(--page-pad-x) 36px;
     overflow-y: auto;
+    /* Keeps what the keyboard reaches out from under the fades. */
+    scroll-padding-block: 34px;
     scrollbar-gutter: stable;
   }
 
@@ -600,44 +604,30 @@
     scroll-margin-block: 72px;
   }
 
-  .settings-body :global(.settings-search-hit) {
-    outline: none;
-  }
-
-  .settings-body :global(.settings-search-hit::before) {
+  /* The setting a search opened. The whole row lights up, so the eye lands on it wherever the page stopped. */
+  .settings-body :global(.settings-search-hit) { isolation: isolate; outline: none; }
+  .settings-body :global(.settings-search-hit::after) {
     content: '';
     position: absolute;
-    top: 50%;
-    left: 0;
-    width: 3px;
-    height: min(28px, calc(100% - 12px));
-    border-radius: 999px;
-    background: var(--accent);
+    z-index: -1;
+    inset: 4px;
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--voice) 16%, transparent);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--voice) 75%, transparent);
     pointer-events: none;
-    animation: settings-search-locator 1600ms var(--ui-ease-out);
+    animation: settings-search-found 2600ms var(--ui-ease-out) both;
   }
+  /* A group or a heading has no padding of its own to light up. */
+  .settings-body :global(.ui-group.settings-search-hit::after), .settings-body :global(.settings-h.settings-search-hit::after) { inset: -8px -10px; border-radius: var(--r-md); }
 
-  @keyframes settings-search-locator {
-    0% {
-      opacity: 0;
-      transform: translate3d(-4px, -50%, 0) scaleY(0.45);
-    }
-    16%, 55% {
-      opacity: 0.9;
-      transform: translate3d(0, -50%, 0) scaleY(1);
-    }
-    100% {
-      opacity: 0;
-      transform: translate3d(0, -50%, 0) scaleY(0.72);
-    }
+  @keyframes settings-search-found {
+    0% { opacity: 0; transform: scale(1.03, 1.12); }
+    14%, 72% { opacity: 1; transform: none; }
+    100% { opacity: 0; transform: none; }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .settings-body :global(.settings-search-hit::before) {
-      animation: none;
-      opacity: 0.9;
-      transform: translate3d(0, -50%, 0);
-    }
+    .settings-body :global(.settings-search-hit::after) { animation: none; }
   }
 
   @container settings-panel (max-width: 440px) {

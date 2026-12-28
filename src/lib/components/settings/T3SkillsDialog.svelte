@@ -53,7 +53,8 @@
       </label>
       <button type="button" class="btn-ghost" disabled={!visible.length} onclick={toggleVisible}>{allVisibleOn ? 'Uncheck' : 'Check'} {query.trim() ? visible.length : 'all'}</button>
     </div>
-    <ul class="list scrollbar-standard" aria-label="Shared T3 skill names">
+    <!-- As tall as every name needs, so a search does not resize the dialog. -->
+    <ul class="list scrollbar-standard" aria-label="Shared T3 skill names" style:--rows={names.length}>
       {#each visible as name (name)}
         <li>
           <label>
@@ -62,9 +63,10 @@
             <code>{skillToken(name)}</code>
           </label>
         </li>
+      {:else}
+        <li class="empty">No skill name contains "{query.trim()}".</li>
       {/each}
     </ul>
-    {#if !visible.length}<p class="empty">No skill name contains "{query.trim()}".</p>{/if}
   {:else}
     <p class="empty">T3 Code has not shared any skills. Turn on skills in T3 Code, then try again.</p>
   {/if}
@@ -75,7 +77,7 @@
 </Dialog>
 
 <style>
-  :global(.skills-dialog) { height: min(600px, calc(100vh - 40px)); }
+  :global(.skills-dialog) { max-height: min(600px, calc(100vh - 40px)); }
   :global(.skills-dialog .dialog-body) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
   :global(.skills-dialog .ui-modal-foot) { border-top: 1px solid var(--line-soft); padding-top: 14px; }
   :global(.skills-dialog .ui-modal-actions) { align-items: center; }
@@ -85,7 +87,7 @@
   .search input { padding-left: 34px; width: 100%; }
   .search input::-webkit-search-cancel-button { appearance: none; }
   .tools button { flex: 0 0 auto; font-variant-numeric: tabular-nums; min-width: 92px; }
-  .list { border-top: 1px solid var(--line-soft); flex: 1; list-style: none; margin: 12px 0 0; min-height: 0; overflow-y: auto; padding: 4px 0; }
+  .list { border-top: 1px solid var(--line-soft); box-sizing: border-box; flex: 0 1 calc(var(--rows) * var(--row, 36px) + 13px); list-style: none; margin: 12px 0 0; min-height: 56px; overflow-y: auto; padding: 4px 0 8px; }
   li label { align-items: center; border-radius: var(--r-sm); cursor: pointer; display: flex; gap: 12px; min-height: 36px; padding: 6px 8px; position: relative; }
   @media (hover: hover) { li label:hover { background: var(--control-hover); } }
   li input { cursor: pointer; height: 100%; inset: 0; margin: 0; opacity: 0; position: absolute; width: 100%; }
@@ -96,5 +98,5 @@
   li input:checked ~ code { color: var(--ink-strong); }
   .empty { color: var(--ink-mute); font-size: 13px; line-height: 1.5; margin: 12px 0; }
   .count { color: var(--ink-mute); font-size: var(--fs-small); font-variant-numeric: tabular-nums; margin: 0 auto 0 0; }
-  @media (pointer: coarse) { li label { min-height: 44px; } }
+  @media (pointer: coarse) { .list { --row: 44px; } li label { min-height: 44px; } }
 </style>

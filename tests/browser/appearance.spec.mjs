@@ -62,7 +62,7 @@ test('theme editor previews, stays open during navigation, cancels and saves', a
   }
 });
 
-test('appearance tab saves accent and font, undoes a theme, and General keeps a quick mode switch', async ({ page, session }) => {
+test('Appearance saves accent and font, undoes a theme, and turns one off in one step', async ({ page, session }) => {
   const keys = ['appearance_mode', 'accent_color', 'custom_theme', 'interface_font'];
   const previous = Object.fromEntries(await Promise.all(keys.map(async key => [key, await session.invoke('get_setting', { key })])));
   try {
@@ -76,7 +76,7 @@ test('appearance tab saves accent and font, undoes a theme, and General keeps a 
     await expect(page.locator('html')).toHaveAttribute('data-font', 'mono');
 
     const before = await session.invoke('get_setting', { key: 'appearance_mode' }) ?? 'system';
-    await page.getByRole('button', { name: 'Show all themes', exact: true }).click();
+    await page.getByRole('button', { name: /^Show all \d+ themes$/ }).click();
     const solarized = page.getByRole('button', { name: 'Solarized Light', exact: true });
     await solarized.click();
     await expect(solarized).toHaveAttribute('aria-pressed', 'true');
@@ -90,12 +90,26 @@ test('appearance tab saves accent and font, undoes a theme, and General keeps a 
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-font', 'mono');
 
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.general"]').click();
-    const quick = page.locator('[data-setting-target="general-appearance"]');
-    await quick.getByRole('radio', { name: 'Light', exact: true }).click();
+    // However many themes were tried, one press goes back to the mode from before them.
+    await openAppearance(page);
+    await expect(page.getByRole('button', { name: 'Turn off theme', exact: true })).toHaveCount(0);
+    await page.getByRole('radio', { name: 'Light', exact: true }).click();
     await expect.poll(() => session.invoke('get_setting', { key: 'appearance_mode' })).toBe('light');
+    for (const name of ['Tokyo Night', 'Nord']) {
+      const tile = page.getByRole('button', { name, exact: true });
+      await tile.click();
+      await expect(tile).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    }
+    await page.getByRole('button', { name: 'Turn off theme', exact: true }).click();
+    await expect.poll(() => session.invoke('get_setting', { key: 'appearance_mode' })).toBe('light');
+    await expect(page.getByRole('button', { name: 'No theme', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+    // General holds no second copy of these choices.
+    await page.locator('[data-debug-id="settings.general"]').click();
+    await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
+    await expect(page.getByRole('radio', { name: 'Light', exact: true })).toHaveCount(0);
     await page.locator('[data-debug-id="settings.appearance"]').click();
     await expect(page.getByRole('heading', { name: 'Appearance', level: 2 })).toBeVisible();
 

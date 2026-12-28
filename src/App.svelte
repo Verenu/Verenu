@@ -41,9 +41,7 @@
   import { SETTINGS_SAVE_ERROR_EVENT } from './lib/settings';
   import type { SettingsSectionId } from './lib/settingsSections';
   import { scrollEdges } from './lib/scrollFade';
-  import { fly } from 'svelte/transition';
-  import { expoOut } from 'svelte/easing';
-  import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx, setSheetMotion } from './lib/motion';
+  import { NAV_ORDER, SETTINGS_SECTION_ORDER, directionFromOrder, noticeSlide, setSheetMotion } from './lib/motion';
   import { icons } from './lib/icons';
   import { applyAccentTheme, normalizeAccentColor } from './lib/accentTheme';
   import { OMARCHY_THEME_EVENT, applyOmarchyPalette, effectiveAccent, isOmarchyTheme, resolvePalette, type OmarchyTheme } from './lib/omarchyTheme';
@@ -56,6 +54,7 @@
   import PhoneShell from './lib/phone/PhoneShell.svelte';
   import { startBack } from './lib/phone/back';
   import { setNativeTheme } from './lib/phone/native';
+  import { isObserverLoopNotice } from './lib/frontendLog';
   import { startPill } from './lib/phone/pill';
   import { phone } from './lib/phone/phone.svelte';
   import WindowControls from './lib/components/layout/WindowControls.svelte';
@@ -208,7 +207,6 @@
   let modelNoticeTimer: ReturnType<typeof setTimeout>;
   let offlineDismissed = $state(false);
   let contentEl = $state<HTMLDivElement | null>(null);
-  const noticeMotion = { y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.base), easing: expoOut };
   const offlineIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${icons.wifiOff}</svg>`;
   let fadeTop = $state(false);
   let fadeBottom = $state(false);
@@ -225,6 +223,24 @@
     target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true });
     target.focus({ preventScroll: true });
   }
+
+  /** A page further down the rail comes up from below, and one further up comes down from above. */
+  let pageFrom = $state(1);
+  let shownPage: string = pageNavigation.current;
+  $effect.pre(() => {
+    const next = pageNavigation.current;
+    if (next === shownPage) return;
+    pageFrom = directionFromOrder(shownPage, next, NAV_ORDER);
+    shownPage = next;
+    arriving = true;
+  });
+  /** Only while a page arrives. A menu or dialog that opens on it later has its own entrance. */
+  let arriving = $state(true);
+  $effect(() => {
+    if (!arriving) return;
+    const timer = setTimeout(() => { arriving = false; }, 450);
+    return () => clearTimeout(timer);
+  });
 
   const PAGE_TEARDOWN_MS = 260;
 
@@ -421,7 +437,7 @@
         }).catch(() => {});
       }
     };
-    const onWindowError = (event: ErrorEvent) => reportFrontendException(event.error, event);
+    const onWindowError = (event: ErrorEvent) => { if (!isObserverLoopNotice(event.message)) reportFrontendException(event.error, event); };
     const onUnhandledRejection = (event: PromiseRejectionEvent) => reportFrontendException(event.reason);
     window.addEventListener(SETTINGS_SAVE_ERROR_EVENT, onSettingsSaveError);
     window.addEventListener('error', onWindowError);
@@ -751,7 +767,9 @@
       {#key pageNavigation.current}
         <div
           class="page-wrapper"
+          class:arriving
           data-page={pageNavigation.current}
+          style:--from="{pageFrom * 10}px"
           out:deferTeardown
         >
           {#if pageNavigation.current === 'home'}
@@ -790,12 +808,12 @@
   <div class="notices" class:notices-full={appStore.setupComplete === false || consentPrompt || deletionPending}>
     {#if !isAndroid}<UpdateNotices />{/if}
     {#if modelNotice}
-      <div class="notice model-notice" transition:fly={noticeMotion}>
+      <div class="notice model-notice" transition:noticeSlide>
         <Callout severity="info" onDismiss={() => { modelNotice = ''; clearTimeout(modelNoticeTimer); }} dismissLabel="Dismiss model notice">{modelNotice}</Callout>
       </div>
     {/if}
     {#if errorToast}
-      <div class="notice error-toast" transition:fly={noticeMotion}>
+      <div class="notice error-toast" transition:noticeSlide>
         <Callout
           severity={errorToastKind ? severityForKind(errorToastKind) : 'error'}
           role="alert"
@@ -807,7 +825,7 @@
       </div>
     {/if}
     {#if !appStore.isOnline && !offlineDismissed && !appStore.settingsOpen && appStore.setupComplete !== false}
-      <div class="notice offline-toast" transition:fly={noticeMotion}>
+      <div class="notice offline-toast" transition:noticeSlide>
         <Callout severity="info" iconHtml={offlineIcon} dismissLabel="Dismiss offline notice" onDismiss={() => { offlineDismissed = true; }}>No internet connection</Callout>
       </div>
     {/if}
@@ -953,6 +971,8 @@
     background: transparent;
     overflow-y: auto;
     overflow-x: hidden;
+    /* Keeps what the keyboard reaches out from under the fades. */
+    scroll-padding-block: 34px;
     scrollbar-gutter: stable;
     position: relative;
     display: grid;
@@ -976,18 +996,14 @@
     font-size: 12px;
   }
 
-  /* Settings covers the page. Hide it at once and let it settle back when Settings closes. */
-  .content {
-    transition:
-      opacity var(--ui-duration-base) var(--ui-ease-out),
-      transform var(--ui-duration-base) var(--ui-ease-out);
-  }
+  /* Settings covers the page. Going either way, the page that is left is gone at once and the new one settles in, so two never show together. */
+  .content { animation: page-back var(--ui-duration-base) var(--ui-ease-out); }
 
   .content.content-behind {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 10px, 0);
     visibility: hidden;
-    transition: none;
+    animation: none;
   }
 
   .page-wrapper {
@@ -999,6 +1015,12 @@
     padding-right: 14px;
     animation: page-settle var(--ui-duration-base) var(--ui-ease-out);
   }
+  /* The parts of a page follow each other in, so the eye lands on the title and is led down. */
+  .page-wrapper.arriving > :global(* > :nth-child(-n + 6)) { animation: part-settle 300ms var(--ui-ease-out) backwards; }
+  .page-wrapper.arriving > :global(* > :nth-child(2)) { animation-delay: 30ms; }
+  .page-wrapper.arriving > :global(* > :nth-child(3)) { animation-delay: 55ms; }
+  .page-wrapper.arriving > :global(* > :nth-child(4)) { animation-delay: 75ms; }
+  .page-wrapper.arriving > :global(* > :nth-child(n + 5):nth-child(-n + 6)) { animation-delay: 90ms; }
 
   .skip-link {
     position: absolute;
@@ -1020,14 +1042,21 @@
   /* !important: the phone layout sets a display of its own, and two pages must never show at once. */
   .page-wrapper:global(:is([hidden], [inert])) { display: none !important; }
 
+  /* The first frame already shows the new page. Starting from nothing would flash an empty window. */
   @keyframes page-settle {
-    from { opacity: 0.001; transform: translate3d(0, 5px, 0); }
+    from { opacity: 0.5; }
+  }
+  @keyframes page-back {
+    from { opacity: 0.5; transform: translate3d(0, 10px, 0); }
+  }
+  @keyframes part-settle {
+    from { opacity: 0.5; transform: translate3d(0, var(--from, 10px), 0); }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .content { transition-property: opacity; }
+    .content { animation-name: page-settle; }
     .content.content-behind { transform: none; }
-    @keyframes page-settle { from { opacity: 0.001; } }
+    .page-wrapper > :global(* > *) { animation: none !important; }
   }
 
   /* One place for everything the app says on its own: bottom center of the page. */

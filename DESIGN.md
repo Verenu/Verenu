@@ -17,6 +17,7 @@ This is the source of truth for shared frontend controls. Use it before adding o
 | [`PageHeader`](src/lib/components/PageHeader.svelte), [`Group`](src/lib/components/Group.svelte), [`Row`](src/lib/components/Row.svelte) | Every page's title block, titled cards, and label-plus-control rows. |
 | [`Segmented`](src/lib/components/Segmented.svelte), [`Tabs`](src/lib/components/Tabs.svelte) | Two to four short choices, and switching views inside a page. |
 | [`Dialog`](src/lib/components/Dialog.svelte) | Every modal: focus trap, Escape, backdrop, phone bottom sheet. |
+| [`Notice`](src/lib/components/Notice.svelte), [`CopiedMark`](src/lib/components/CopiedMark.svelte) | A message with one action at the bottom edge, and the answer to every copy of a dictation. |
 | [`InfoTip`](src/lib/components/InfoTip.svelte), [`EmptyState`](src/lib/components/EmptyState.svelte), [`Icon`](src/lib/components/Icon.svelte) | Help on demand, empty lists, and icons from `src/lib/icons.ts`. |
 | [`docs/colors.md`](docs/colors.md) | Palette and typography reference. |
 
@@ -28,7 +29,8 @@ Do not define `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.ui-dropdown-*`, or 
 - **Type.** Use the steps in `theme.css`: `--fs-caption` 11.5, `--fs-small` 12.5, `--fs-body` 13.5, `--fs-lead` 15, `--fs-heading` 17, `--fs-title` 24, `--fs-display` 32. Nothing is smaller than 11.5px. Weights are 400, 500, 600. Leave letter spacing alone below 17px. Figures use `ui-num`.
 - **Space.** `--s-1` to `--s-10` on a 4px grid. Rows are at least 52px tall, groups are 28px apart, a page header is followed by 24px.
 - **Corners.** `--r-xs` 6 for chips and menu options, `--r-sm` 8 for controls, `--r-md` 12 for cards, `--r-lg` 16 for dialogs. Inner corners are concentric.
-- **Color.** Ink does the work. `--voice` is only for live and measured things in the window. The pill shows a voice in the accent instead. Status colors always come with a word or icon. Never write a hex value in a component; custom and Omarchy themes replace the tokens.
+- **Color.** Ink does the work. `--voice` is only for live and measured things, and in the desktop window it is always the accent the person has, black or white included. The pill shows a voice in the accent too. Status colors always come with a word or icon. Never write a hex value in a component; custom and Omarchy themes replace the tokens.
+- **Rearranging.** When a filter changes a list, the rows that stay glide to their new places while the others fold away or open up between them (`home/rearrange.ts`). Results start at the top. Never swap one list for another.
 - **Copy.** A label, then at most one short sentence. Anything longer goes in `help` on a `Row`, which shows an info button. Delete text that repeats the label.
 - **Motion.** Things respond on press, move a few pixels, and settle in under 260ms. Animate only `transform` and `opacity`. No blur, backdrop filters, or animated shadows: WebKitGTK repaints them in software. The phone dock is the one exception, see [Phone layout](#phone-layout). Exits are faster than entrances. `--ui-ease-spring` is for thumbs, checks, and the pill. Under reduced motion, movement becomes a short fade.
 
@@ -52,8 +54,9 @@ A page opens with one answer and a few controls. Everything else is one click aw
 - **Show one number once.** A figure worth a card is worth the top of the page. The rest belongs on a detail screen.
 - **Do not link to what the sidebar already shows.**
 - **Say an inherited value in lighter text,** such as "Medium (default)". Pass it to `CompactSelect` as `display`. "Default" alone hides the answer.
-- **Report a failed action in a message over the page** with `verenu:error`, so nothing on it moves. An inline callout is for a page that could not load. A message with Undo goes to the same place: `use:portal` with `.notices`, for about 8 seconds.
+- **Report a failed action in a message over the page** with `verenu:error`, so nothing on it moves. An inline callout is for a page that could not load. A message with Undo is a `Notice`, which goes to the same place for about 8 seconds and slides in from the window's bottom edge.
 - **Put a form error under its field.** At the bottom of a dialog it points at the wrong thing.
+- **A back button includes the title.** The arrow and the name of the page are one button.
 - **If it looks like a row, all of it is clickable.** A row that opens or goes somewhere is one button, not a label beside a small chevron.
 - **Never highlight a suggestion nobody asked for.** A search list highlights an option only after typing or an arrow key, so Enter cannot add something by surprise.
 - **Say what does not apply beside the heading,** such as "Not used while cleanup is off". A banner that appears above a list moves the list out from under the pointer.
@@ -71,21 +74,28 @@ Measured in WebKitGTK, where these caused the click lag people noticed.
 
 ## Charts
 
-Insights sets the pattern. The title of a chart says what it shows ("You talk most around 2 PM"). The series that matters uses `--voice` and the rest use neutrals. Every chart has a readable axis or labels, a tooltip that also works from the keyboard, and a sensible picture with one day of data. A figure that is an estimate says so in one short line.
+Insights sets the pattern. The title of a chart says what it shows ("You talk most around 2 PM"). One hue, `--voice`, dimmed, with the bar that matters at full strength. Every chart has a readable axis or labels, a tooltip that also works from the keyboard, and a sensible picture with one day of data. A figure that is an estimate says so in one short line.
+
+- Bars stand on a baseline: flat at the bottom, 4 px corners at the top (`barPath` in `story.ts`), and at most 24 px wide. Only the voice bars, which are Verenu's mark and not a chart, are round at both ends. The Android layout keeps its round bars.
+- Bars grow in once and then change shape into the next data (`growing` in `chartMotion.svelte.ts`). They never blink out and start over.
+- The tooltip appears in place, then glides from point to point with its column marker (`follows`, `ChartTooltip`). It says the value first and stays above the bars it describes.
+- In a ranked list the bar lies behind the name and is flat where it starts. An icon gets its own column before the bars (`rank-name led`), on the page's edge.
 
 ## Page layout
 
-Home, Insights, Style, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title on the left and at most one control or readout on the right. The content follows without a description. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
+Verenu is a tool, not a showcase. Fill a page with what people came for, at normal text sizes: the models in use, the top apps, the devices. Do not fill it with large sentences, artwork, or a list of links to the real content. Motion answers something the person did or something that just happened. One small touch of character on a page is enough, such as the keys in the Home banner.
+
+Home, Insights, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title on the left and at most one control or readout on the right. Insights has two, the context group and the period, because each needs its own name on screen. The content follows without a description. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
 
 ### Models & providers
 
-One page, id `models`. The old Providers id, `keys`, still opens it, so keep that alias for saved links and setup. The order answers four questions: does it work, what can run dictation, what happens when that stops, and how do I choose exact models.
+One page, id `models`. The old Providers id, `keys`, still opens it, so keep that alias for saved links and setup. The order answers four questions: what runs my dictation now, what else can run it, what happens when that stops, and what can I fine-tune.
 
-- **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. When speech and cleanup go to different services, or an undo is on offer, one sentence from `dictationRoute` says where the voice and the text go and what that costs. With one service for both, its row says "In use" and the sentence stays away. It reads both steps, so never write "stays on this computer" by hand.
+- **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. Below it, **In use now** shows the two steps with their exact models, how long each usually takes, the choice between speed and quality, and one sentence from `dictationRoute` about where the voice and the text go and what that costs. That sentence reads both steps, so never write "stays on this computer" by hand.
 - **Rows, not cards.** Every choice is a `ServiceRow` with a name, a short price, and its state. Where the voice goes is in the open row. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
 - **Adding a service is a dialog.** `AddServiceDialog` has two steps, pick then connect. The headings say what a service can do, so tiles carry only a logo and a name. A service from the list asks for a key and nothing else; its address and models wait under More options.
-- **Plain words.** Say service, backup, speech, and cleanup. "API key" is explained once, by `KEY_NOTE`, under the field for the key. Model names appear only when a size is in use and inside More options.
-- **More options.** Exact models, one row for speech and one for cleanup, their backups in order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`.
+- **Plain words.** Say service, backup, speech, and cleanup. "API key" is explained once, by `KEY_NOTE`, under the field for the key. Model names appear in **In use now** and where someone picks one.
+- **More options.** Service order, comparing two models, and memory stay in one disclosure whose state is the saved `advanced_model_ui`. The phone keeps the two model rows in there as well.
 
 ### Dictation pill
 
@@ -106,7 +116,7 @@ One capsule covers every state. Its twelve strokes are the only ink: they are vo
 
 ### Appearance
 
-Appearance is its own Settings section. It shows mode, pill position, accent, interface font, and one row of themes with the rest behind "Show all themes". A choice applies to the whole window at once, so there is no separate preview. A new pill position also moves a pill that is on screen, even during a dictation, and moves the pill in the picker with the same springs. A mode is a small picture of the app and a theme is a swatch of its own colors. On both, the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. General keeps a compact System, Light, and Dark switch.
+Appearance is its own Settings section. It shows mode, pill position, accent, interface font, and one row of themes with the rest behind "Show all themes". A choice applies to the whole window at once, so there is no separate preview. A new pill position also moves a pill that is on screen, even during a dictation, and moves the pill in the picker with the same springs. A mode and a theme are both small pictures of the app with its pill, so they read as the same thing in different colors. **No theme** is the first tile and **Turn off theme** sits in the heading while a theme is on. Both return to the mode used before it. On both, the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. Android keeps a compact System, Light, and Dark switch in General. Desktop has the mode only here.
 
 ## Standard controls
 
@@ -149,7 +159,7 @@ For a plain single-choice select, use [`CompactSelect.svelte`](src/lib/component
 />
 ```
 
-`CompactSelect` also accepts a per-option `description`, a fixed trigger `width` (use it where the label changes with the value, so neighboring text never moves), `menuMinWidth`, and a `menuId`. Pass `second` for one more choice under its own heading in the same menu, as the Insights period menu does for the context group. Show that choice next to the page title while it is active, since the button keeps showing the first one.
+`CompactSelect` also accepts a per-option `description`, a fixed trigger `width` (use it where the label changes with the value, so neighboring text never moves), `menuMinWidth`, and a `menuId`. One menu holds one choice. Two choices are two menus.
 
 The menu opens toward the side with more room and never grows past the nearest scrolling area, so a page does not need its own placement rules. Typing jumps to the closest option, with the menu open or closed.
 
@@ -244,7 +254,21 @@ On Android windows under 840 px, `src/lib/phone/` and `src/phone.css` replace th
 | `MOTION_MS.base` | `200` | Standard Svelte transitions. |
 | `MOTION_MS.panel` | `260` | Menu and panel entrance transitions. |
 
-Shared controls must use opacity, color, border, or transform for motion. Do not animate layout properties in CSS. `src/lib/motion.ts` scales transition duration and distance for users who prefer reduced motion; `src/ui.css` shortens its CSS durations to match.
+Shared controls must use opacity, color, border, or transform for motion. Do not animate layout properties in CSS. `src/lib/motion.ts` shortens transitions and drops their travel for users who prefer reduced motion; `src/ui.css` shortens its CSS durations to match.
+
+One motion language covers the app. Use the helper that matches what happens, and do not write a new transition for one place.
+
+| What happens | Helper |
+| --- | --- |
+| A menu opens | `menuPop`. It unrolls from its button and the rows follow, through `menu-row` in `src/ui.css`. |
+| A section, form, or list expands | `unfold` instead of Svelte's `slide`. |
+| The current item in a list changes | `travel`. The highlight slides from the previous item to the new one. |
+| Content of a row or card is replaced | `Swap.svelte`. The old content goes at once, the new content fades in, and the height follows. The button that opened a form turns into **Cancel** in the same place (`SetupToggle.svelte`). |
+| Something is searched | `Highlight.svelte` marks the matched words, and the row a result opens stays lit until it has been noticed. |
+| A message arrives | `Notice`, which uses `noticeSlide`. |
+| A page arrives | `App.svelte` moves the page and its first parts in the direction of the sidebar. Pages add no entrance of their own. The old page is gone at once (`pageGone`) and the new one can be read from its first frame, so the window never looks empty. The same goes for Settings, in both directions: two pages are never on screen together. |
+
+Each one runs once after an action and then stops. Nothing loops while the window is idle.
 
 ## Current inventory
 
@@ -270,7 +294,7 @@ Audit performed 2026-08-05. The app contains 172 `<button>` elements, two visual
 ## Adoption rules
 
 1. Start with `btn-primary`, `btn-ghost`, or `btn-danger` for a new action. Add `btn-compact` only when density requires it.
-2. Use `CompactSelect` for a new plain single-choice dropdown. Only when the options or the selection behavior need more than it supports, start with the five `ui-dropdown` classes and the headless `Dropdown` controller. Give a feature its own behavior only when the selection logic needs it.
+2. Use `CompactSelect` for a new plain single-choice dropdown. Only when the options or the selection behavior need more than it supports, start with the five `ui-dropdown` classes and the headless `Dropdown` controller. Give a feature its own behavior only when the selection logic needs it. Put `use:fitMenu` from [`menuFit.ts`](src/lib/menuFit.ts) and `transition:menuPop` on a menu you build yourself, so it opens toward the side with room and stays inside its page.
 3. Before extracting another control, confirm the same semantic intent appears at least three times. Similar pixels are not enough.
 4. Keep colors, radii, focus states, and core motion in `src/theme.css`, `src/ui.css`, or `src/lib/motion.ts`, never in a copied component rule.
 5. Preserve selectors named in `AGENTS.md`'s smoke-test contract, even when their visual treatment moves into a shared primitive.

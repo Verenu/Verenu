@@ -3,8 +3,11 @@ import {
   applyAccentTheme,
   foregroundForAccent,
   foregroundForDarkSurface,
+  accentPickedInTheme,
   isAdaptiveDefaultAccent,
+  isPlainInk,
   normalizeAccentColor,
+  liveAccent,
   voiceForAccent,
 } from './accentTheme';
 import { READABLE, contrast, mixHex } from './colorMath';
@@ -21,6 +24,12 @@ describe('accent theme', () => {
     expect(isAdaptiveDefaultAccent('#ffffff')).toBe(true);
     expect(isAdaptiveDefaultAccent('#000001')).toBe(false);
     expect(isAdaptiveDefaultAccent('#FEFEFE')).toBe(false);
+    // White picked in a theme is kept as white, and goes back to the default without one.
+    expect(accentPickedInTheme('#ffffff')).toBe('#FEFEFE');
+    expect(accentPickedInTheme('#4F7FD8')).toBe('#4F7FD8');
+    expect(accentPickedInTheme(null)).toBeNull();
+    expect(isPlainInk('#FEFEFE')).toBe(true);
+    expect(isPlainInk('#4F7FD8')).toBe(false);
   });
 
   it('chooses a readable foreground for light and dark accents', () => {
@@ -47,6 +56,12 @@ describe('accent theme', () => {
       }
     }
     expect(voiceForAccent('#8FA9FF', '#1e1e2e')).toBe('#8FA9FF');
+  });
+
+  it('leaves the accent for charts as it was picked unless it would vanish', () => {
+    for (const paper of [null, '#1e1e2e', '#fdf6e3']) for (const accent of ['#4F7FD8', '#D9733B', '#398E94']) expect(liveAccent(accent, paper)).toBe(accent);
+    expect(contrast(liveAccent('#14163A', '#1e1e2e'), '#1e1e2e')).toBeGreaterThanOrEqual(2);
+    expect(liveAccent('#FFF6C0', null)).toMatch(/var\(--ink\)/);
   });
 
   it('mixes the voice with the text color on the stock page, which can change theme on its own', () => {

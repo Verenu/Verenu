@@ -88,7 +88,6 @@ async function waitForSingleSettingsPanel(page) {
     const navMap = [
       { label: 'Home',     heading: 'Welcome back' },
       { label: 'Insights', heading: 'Insights'      },
-      { label: 'Style',    heading: 'Style'        },
     ];
 
     for (const { label, heading } of navMap) {
@@ -165,7 +164,7 @@ async function waitForSingleSettingsPanel(page) {
     }
 
     // ── Settings sections: each click must show the correct h2 ────────────────
-    const sections = ['General', 'Providers', 'Models', 'Privacy', 'Microphone', 'About'];
+    const sections = ['General', 'Style', 'Providers', 'Models', 'Privacy', 'Microphone', 'About'];
     for (const sec of sections) {
       console.log(`  Clicking Settings section: ${sec}`);
       const secBtn = page.locator(`.settings-nav-item:has-text("${sec}")`);

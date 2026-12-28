@@ -74,6 +74,13 @@ export function installActionLabel(update: UpdateInfo): string {
   return updateActionLabel(update);
 }
 
+/** Where an item belongs in the whole history, newest first. A heading comes before anything that can be said on its day. */
+export function itemOrder(item: RenderItem): [time: number, id: number] {
+  if (item.type === 'row') return [parseTimestamp(item.entry.created_at).getTime() || 0, item.entry.id];
+  const [, year, month, day] = item.key.split('-').map(Number);
+  return [(new Date(year, month - 1, day + 1).getTime() || 0) - 0.5, 0];
+}
+
 /** Rows with a heading before each new day. The first day has none, because the sticky heading shows it. */
 export function historyItems(entries: readonly Entry[]): RenderItem[] {
   const items: RenderItem[] = [];

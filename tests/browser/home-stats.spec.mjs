@@ -28,8 +28,10 @@ test('history renders while its independent stats request is still pending', asy
     await requested;
     await expect(page.getByText(text, { exact: true })).toBeVisible();
     releaseStats();
-    // The first figure is today's words, the total is one hover away.
-    await expect(page.locator('.stat-line').first()).toHaveAttribute('title', `${expectedStats.total_words.toLocaleString('en-US')} words in total`);
+    // The first figure is every word so far. Today's words are one hover away.
+    await expect(page.locator('.stat-line').first()).toContainText('total all-time words');
+    await expect(page.locator('.stat-num').first()).toHaveText(expectedStats.total_words.toLocaleString('en-US'));
+    await expect(page.locator('.stat-line').first()).toHaveAttribute('title', `${expectedStats.words_today.toLocaleString('en-US')} today`);
   } finally {
     releaseStats();
     try {
@@ -108,7 +110,7 @@ test('Home teaches the shortcut until the first dictation, then keeps it to one 
   const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000');
   const lesson = page.locator('.first-dictation');
-  const hint = page.locator('.home-head .hint');
+  const hint = page.locator('.dictate-banner .hint');
   let row;
   try {
     await expect(page.locator('.empty-state')).toContainText('No dictations yet');
@@ -144,7 +146,7 @@ test('Home shows one next step while dictation setup is incomplete', async ({ pa
     await expect(page.getByText(text, { exact: true })).toBeVisible();
     await expect(page.locator('.readiness-notice')).toHaveCount(1);
     await expect(page.locator('.readiness-notice')).toContainText('Finish dictation setup');
-    await expect(page.locator('.first-dictation, .home-head .hint')).toHaveCount(0);
+    await expect(page.locator('.first-dictation, .dictate-banner')).toHaveCount(0);
   } finally {
     if (row) db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
     db.close();

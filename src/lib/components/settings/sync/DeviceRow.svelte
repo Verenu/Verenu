@@ -1,11 +1,9 @@
 <script lang="ts">
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import Disclosure from '../../Disclosure.svelte';
   import Icon from '../../Icon.svelte';
   import IntegrationMenu from '../IntegrationMenu.svelte';
   import { icons } from '../../../icons';
-  import { MOTION_MS, motionMs } from '../../../motion';
+  import { unfold } from '../../../motion';
   import type { PairedDevice } from '../../../syncStore.svelte';
   import ConnectionEditor from './ConnectionEditor.svelte';
   import { describeDevice, deviceIcon, relativeTime, type NextStep } from './deviceState';
@@ -36,7 +34,6 @@
   const route = $derived(device.connection_address ? 'through Tailscale' : device.online ? 'on this network' : '');
   const time = $derived(device.last_sync_at ? `Last synced ${relativeTime(device.last_sync_at, now)}${route ? `, ${route}` : ''}` : route ? `Never synced, ${route}` : 'Never synced');
   const menuId = $derived(`sync-menu-${device.uuid}`);
-  const slideParams = () => ({ duration: motionMs(MOTION_MS.base), easing: cubicOut });
   let copied = $state(false);
 
   function closeEditor() {
@@ -73,7 +70,7 @@
   </div>
 
   {#if view.problem}
-    <div class="problem" transition:slide={slideParams()}>
+    <div class="problem" transition:unfold>
       <p>{view.problem.cause}{view.problem.next ? ` ${view.problem.next}` : ''}</p>
       <div class="problem-actions">
         <button type="button" class="btn-ghost btn-compact" disabled={working || blocked || removing} onclick={() => onstep(view.problem!.step)}>
@@ -87,7 +84,7 @@
   {/if}
 
   {#if returnDetails && !editing}
-    <div class="problem" transition:slide={slideParams()}>
+    <div class="problem" transition:unfold>
       <p><strong>One more step on {device.name}.</strong> Copy this device's details. Then open Sync on {device.name}, choose Add an address in the menu beside {thisName || 'this device'}, and paste them.</p>
       <div class="problem-actions">
         <button type="button" class="btn-primary btn-compact" onclick={async () => { copied = await oncopy(); }}>{copied ? 'Copied' : 'Copy details'}</button>
@@ -97,7 +94,7 @@
   {/if}
 
   {#if editing}
-    <div class="problem" transition:slide={slideParams()}>
+    <div class="problem" transition:unfold>
       <ConnectionEditor {device} onclose={closeEditor} onsaved={() => { closeEditor(); onsaved(); }} />
     </div>
   {/if}

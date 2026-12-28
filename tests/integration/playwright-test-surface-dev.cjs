@@ -99,12 +99,12 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings, closeSettings } = requi
     const dictInspector = (await dictionaryInspector.textContent()) || '';
     if (!dictInspector.includes('verenu')) errors.push('Dictionary inspector did not show mistake text');
 
-    await page.locator('.nav-item:has-text("Style")').click();
-    await page.locator('h1.page-h:has-text("Style")').waitFor({ state: 'visible', timeout: TIMEOUT });
+    await openSettings(page);
+    await page.locator('.settings-nav-item:has-text("Style")').click();
+    await page.locator('.settings-page h2.settings-h:has-text("Style")').waitFor({ state: 'visible', timeout: TIMEOUT });
     await page.locator('.style-card:has-text("Strong")').click();
     await page.locator('.style-card:has-text("Formal")').click();
 
-    await openSettings(page);
     await page.locator('.settings-nav-item:has-text("Privacy")').click();
     const historyRetentionButton = page.getByRole('button', { name: 'Transcription history retention' });
     await historyRetentionButton.click();

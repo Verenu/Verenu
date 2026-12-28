@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { fmtPercent } from './analytics';
   import { fmtDay, fmtNumber, parseLocalDay } from './helpers';
   import { fmtFutureDay, nextMilestone, paceOf } from './story';
+  import { MOTION_MS, motionMs, reducedMotionEnabled } from '../../motion';
+  import { insightsSession } from './session.svelte';
   import type { InsightsPayload } from './types';
 
   let { data }: { data: InsightsPayload } = $props();
@@ -27,6 +30,17 @@
     if (fastest) rows.push({ label: 'Fastest dictation', value: `${fmtNumber(paceOf(fastest.words, fastest.duration_ms) ?? 0)} wpm`, detail: when(fastest.day) });
     return rows;
   });
+
+  /** The page opens at its top, with its name and the way back. Then it scrolls down to the row, only as far as needed. */
+  function streakRow(node: HTMLElement, wanted: boolean) {
+    if (!wanted) return;
+    insightsSession.showStreak = false;
+    const timer = setTimeout(() => {
+      node.scrollIntoView({ block: 'nearest', behavior: reducedMotionEnabled() ? 'auto' : 'smooth' });
+      node.classList.add('lit');
+    }, motionMs(MOTION_MS.panel));
+    return { destroy: () => clearTimeout(timer) };
+  }
 </script>
 
 <section class="block" aria-labelledby="total-h">
@@ -41,8 +55,8 @@
     <h2 id="bests-h">All-time bests</h2>
     <table class="rank-table">
       <tbody>
-        {#each bests as best (best.label)}
-          <tr><th scope="row">{best.label}</th><td class="num">{best.detail}</td><td class="num strong">{best.value}</td></tr>
+        {#each bests as best, index (best.label)}
+          <tr use:streakRow={index === 0 && best.label.endsWith('streak') && untrack(() => insightsSession.showStreak)}><th scope="row">{best.label}</th><td class="num">{best.detail}</td><td class="num strong">{best.value}</td></tr>
         {/each}
       </tbody>
     </table>
@@ -53,5 +67,10 @@
   .total { margin: calc(-1 * var(--s-2)) 0 var(--s-4); color: var(--ink); font-size: 34px; font-weight: 600; line-height: 1.15; letter-spacing: -0.025em; overflow-wrap: anywhere; }
   .track { height: 6px; overflow: hidden; border-radius: var(--r-full); background: var(--paper-3); }
   .track span { display: block; height: 100%; min-width: 6px; border-radius: inherit; background: var(--voice); }
+  /* The same light as a setting that search opened, reaching past the text like a row on Home. */
+  tr { scroll-margin-block: 72px; }
+  tr:global(.lit) { position: relative; isolation: isolate; }
+  tr:global(.lit) th::before { content: ''; position: absolute; z-index: -1; inset: 0 -10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--voice) 16%, transparent); opacity: 0; animation: streak-lit 2200ms 420ms var(--ui-ease-out); pointer-events: none; }
+  @keyframes streak-lit { 14%, 72% { opacity: 1; } }
   .next { margin: var(--s-2) 0 0; color: var(--ink-mute); font-size: var(--fs-small); }
 </style>

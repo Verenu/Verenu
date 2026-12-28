@@ -31,7 +31,7 @@ test('pinned context rows stay one line, and the menu button takes the place of 
   const pinned = await session.invoke('create_context', { name: 'Synthetic pinned row', contextualFormattingDisabled: false });
   const plain = await session.invoke('create_context', { name: 'Synthetic plain row', contextualFormattingDisabled: false });
   try {
-    await session.invoke('assign_context_target', { contextId: pinned.id, executable: 'chatgpt.exe', appName: 'Chat GPT' });
+    await session.invoke('assign_context_target', { contextId: pinned.id, executable: 'synthetic-chat.exe', appName: 'Synthetic Chat' });
     await session.invoke('assign_context_website', { contextId: pinned.id, domain: 'example.com' });
     await session.invoke('set_context_pinned', { contextId: pinned.id, pinned: true });
     await page.reload();
@@ -41,7 +41,7 @@ test('pinned context rows stay one line, and the menu button takes the place of 
       await expect(pinnedRow).toBeAttached();
       return;
     }
-    await expect(pinnedRow).toHaveAttribute('title', /Chat GPT, example\.com/);
+    await expect(pinnedRow).toHaveAttribute('title', /Synthetic Chat, example\.com/);
     const pinnedBox = await pinnedRow.boundingBox();
     const plainBox = await plainRow.boundingBox();
     expect(pinnedBox.height).toBeCloseTo(plainBox.height, 0);

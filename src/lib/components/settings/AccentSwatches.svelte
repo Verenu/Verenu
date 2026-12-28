@@ -32,6 +32,7 @@
   const custom = $derived(selected < 0 ? value : null);
 
   let customOpen = $state(false);
+  let customButton = $state<HTMLButtonElement | null>(null);
   /** What is being typed, which may not be a color yet. Null shows the accent in use. */
   let draft = $state<string | null>(null);
   let invalid = $state(false);
@@ -42,6 +43,14 @@
     customOpen = !customOpen;
     draft = null;
     invalid = false;
+  }
+
+  /** Settings leaves Escape alone while this is open, so it closes this first. */
+  function closeOnEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !customOpen) return;
+    event.preventDefault();
+    toggleCustom();
+    customButton?.focus();
   }
 
   function handleHex(event: Event) {
@@ -70,7 +79,7 @@
 </script>
 
 {#snippet customPanel()}
-  <div class="custom-panel">
+  <div class="custom-panel" role="presentation" onkeydown={closeOnEscape}>
     <label class="well" style:background={current}>
       <input
         type="color"
@@ -128,7 +137,9 @@
       title="Custom color"
       style:--swatch={custom}
       style:--tick={custom ? foregroundForAccent(custom) : undefined}
+      bind:this={customButton}
       onclick={toggleCustom}
+      onkeydown={closeOnEscape}
     ><Icon name={custom ? 'check' : 'plus'} size={12} stroke={custom ? 3 : 2.2} /></button>
   </div>
 </Row>
@@ -168,7 +179,7 @@
   .well:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
   .well input { cursor: pointer; height: 100%; inset: 0; opacity: 0; position: absolute; width: 100%; }
   .hex { align-items: center; background: var(--paper); border: 1px solid var(--line-strong); border-radius: var(--r-sm); color: var(--ink-mute); display: flex; font: 12.5px var(--mono); height: 30px; padding: 0 10px; }
-  .hex:focus-within { border-color: var(--accent); }
+  .hex:focus-within { border-color: var(--focus); box-shadow: var(--ui-focus-ring); }
   .hex.invalid { border-color: var(--danger); }
   .hex input { background: transparent; border: 0; color: var(--ink); font: inherit; outline: 0; padding: 0 0 0 2px; width: 7ch; }
   .hint { color: var(--danger); font-size: var(--fs-small); order: -1; }

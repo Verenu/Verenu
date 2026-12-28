@@ -131,7 +131,7 @@ test('slow Context data fills the same tab panel without replaying its entrance'
 // The phone layout slides its pages side by side and keeps their place. See phone-layout.spec.mjs.
 test('page swaps show one page in every frame and start at the top', async ({ page }) => {
   await expect(page.locator('h1.page-h').filter({ hasText: 'Welcome back' })).toBeVisible();
-  for (const target of ['insights', 'home', 'insights', 'style', 'home']) {
+  for (const target of ['insights', 'home', 'insights', 'home']) {
     await page.evaluate(() => {
       const content = document.querySelector('.content');
       const filler = document.createElement('div');
@@ -176,7 +176,11 @@ test('returning to a page mid-swap brings it back at the top', async ({ page }) 
 
 test('rapid navigation keeps leaving pages out of sight and out of assistive tech', async ({ page }) => {
   await expect(page.locator('h1.page-h').filter({ hasText: 'Welcome back' })).toBeVisible();
-  await warmPages(page, ['insights', 'style']);
+  await warmPages(page, ['insights']);
+  await page.locator('.ctx-row').first().click();
+  await expect(page.locator('.context-header h2')).toBeVisible();
+  await page.locator('[data-debug-id="nav.home"]').click();
+  await expect(page.locator('h1.page-h').filter({ hasText: 'Welcome back' })).toBeVisible();
   await page.evaluate(() => {
     const content = document.querySelector('.content');
     const filler = document.createElement('div');
@@ -185,7 +189,7 @@ test('rapid navigation keeps leaving pages out of sight and out of assistive tec
     content.scrollTop = 300;
   });
   await page.locator('[data-debug-id="nav.insights"]').click();
-  await page.locator('[data-debug-id="nav.style"]').click();
+  await page.locator('.ctx-row').first().click();
   const first = await page.evaluate(() => document.querySelector('.content .page-wrapper[data-page="home"]')?.checkVisibility() ?? false);
   expect(first).toBe(false);
   await page.waitForTimeout(700);

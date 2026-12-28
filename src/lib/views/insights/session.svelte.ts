@@ -15,6 +15,10 @@ export const insightsSession = $state({
   /** The open detail screen, or null for the overview. */
   tab: null as InsightsTab | null,
   metric: 'words' as ChartMetric,
+  /** Someone came for the streak: the page opens at that row and lights it once. */
+  showStreak: false,
+  /** A figure on Home led here. That button is gone, so the page takes the focus. */
+  fromHome: false,
 });
 
 const MAX_ENTRIES = 6;
@@ -79,7 +83,7 @@ export const rememberPricing = (snapshot: PricingSnapshot | null) => { pricing =
 export function resetInsightsSessionForTests(): void {
   results.clear();
   pricing = null;
-  Object.assign(insightsSession, { range: 30, contextId: null, tab: null, metric: 'words' });
+  Object.assign(insightsSession, { range: 30, contextId: null, tab: null, metric: 'words', showStreak: false, fromHome: false });
 }
 
 const TYPING_KEY = 'verenu:typing-wpm';

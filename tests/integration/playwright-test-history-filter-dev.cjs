@@ -4,6 +4,7 @@ const path = require('path');
 const os = require('os');
 
 const { chromium } = require('playwright');
+const { TARGET_URL } = require('./_dev-helpers.cjs');
 const { tauriMock } = require('../smoke/_tauri-mock.cjs');
 
 const FAILURE_SCREENSHOT = path.join(os.tmpdir(), 'verenu-history-filter-fail.png');
@@ -56,7 +57,7 @@ const historyMockWrap = function () {
   await page.addInitScript(historyMockWrap);
 
   try {
-    await page.goto('http://localhost:1420', { waitUntil: 'networkidle', timeout: 15_000 });
+    await page.goto(TARGET_URL, { waitUntil: 'networkidle', timeout: 15_000 });
     await page.locator('h1.page-h:has-text("Welcome back")').waitFor({ state: 'visible', timeout: 12_000 });
 
     await page.locator('.day-row').first().waitFor({ state: 'visible', timeout: 12_000 });

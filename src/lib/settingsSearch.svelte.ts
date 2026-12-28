@@ -98,29 +98,31 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'privacy-service-checks', section: 'privacy', label: 'Outage and service checks', description: 'Control background provider and service health requests', target: 'privacy-service-checks', keywords: ['network', 'status', 'api.verenu.com', 'provider down', 'messages'], formerly: ['Allow Verenu service checks', 'Verenu service checks'] },
   { id: 'privacy-model-details', section: 'privacy', label: 'Model details from models.dev', description: 'Label models using a public catalog', target: 'privacy-model-details', keywords: ['network', 'catalog', 'models dev'] },
   { id: 'privacy-local-downloads', section: 'privacy', label: 'Local model downloads', description: 'Allow or block downloads of on-device models', target: 'privacy-local-downloads', keywords: ['hugging face', 'network', 'block download', 'offline'] },
-  { id: 'privacy-terms', section: 'privacy', label: 'Terms and Privacy Policy', description: 'See or accept the terms', target: 'privacy-consent-status', keywords: ['consent', 'legal', 'accept', 'agreement'] },
+  { id: 'privacy-terms', section: 'privacy', label: 'Terms and privacy', description: 'See or accept the terms', target: 'privacy-consent-status', keywords: ['consent', 'legal', 'accept', 'agreement'], formerly: ['Terms and Privacy Policy'] },
   { id: 'privacy-install-id', section: 'privacy', label: 'Install ID', description: 'Copy the random ID of this installation for support', target: 'privacy-install-id', keywords: ['support', 'identifier'] },
   { id: 'privacy-delete-data', section: 'privacy', label: 'Delete my data', description: 'Erase history, settings, words, and keys', target: 'privacy-delete-data', keywords: ['erase', 'reset', 'wipe', 'remove everything', 'gdpr'] },
   { id: 'text-learning', section: 'text', label: 'Auto-learn corrections', description: 'Remember words after you correct them', target: 'text-learning', keywords: ['dictionary', 'corrections', 'auto learn', 'on-device learning', 'activity', 'names', 'misheard'] },
   { id: 'text-expiration', section: 'text', label: 'Delete unused words', description: 'Remove words you have not said for a while, and restore them', target: 'text-vocabulary-expiration', keywords: ['expire', 'cleanup words', 'dictionary', 'restore', 'deleted vocabulary', 'review'], formerly: ['Delete unused vocabulary', 'Vocabulary expiration'] },
+  { id: 'style-cleanup', section: 'style', label: 'Cleanup', description: 'Choose how much Verenu tidies what you say', target: 'style-cleanup', keywords: ['style', 'light', 'medium', 'high', 'intensity', 'rewrite', 'prompt'], formerly: ['Cleanup level'], desktopOnly: true },
+  { id: 'style-tone', section: 'style', label: 'Tone', description: 'Choose how your text reads', target: 'style-tone', keywords: ['style', 'casual', 'formal', 'friendly', 'professional', 'voice'], desktopOnly: true },
   { id: 'privacy-history', section: 'privacy', label: 'Transcription history', description: 'Choose how long past dictations are kept', target: 'privacy-history', keywords: ['retention', 'delete history', 'clear history', 'storage', 'recordings', 'old dictations'] },
   { id: 'privacy-cache', section: 'privacy', label: 'Cleanup cache', description: 'Turn caching of cleaned text on or off, and clear stored results', target: 'privacy-cache', keywords: ['storage', 'clear'] },
   { id: 'privacy-export', section: 'privacy', label: 'Export backup', description: 'Save a backup of Verenu data', target: 'privacy-backup', keywords: ['backup', 'download', 'data', 'move to new computer'] },
   { id: 'privacy-import', section: 'privacy', label: 'Import backup', description: 'Restore Verenu data from a backup', target: 'privacy-backup', keywords: ['backup', 'restore', 'data'] },
 
-  { id: 'audio-microphone', section: 'advanced', label: 'Microphone', description: 'Choose the microphone and how it is processed', target: 'audio-microphone', keywords: ['mic', 'input', 'headset', 'device'], formerly: ['Audio'] },
+  { id: 'audio-microphone', section: 'advanced', label: 'Input device', description: 'Choose the microphone and how it is processed', target: 'audio-microphone', keywords: ['mic', 'input', 'headset', 'device'], formerly: ['Microphone', 'Audio'] },
   { id: 'audio-gain', section: 'advanced', label: 'Microphone gain', description: 'Make quiet speech louder', target: 'audio-gain', keywords: ['mic', 'volume', 'input', 'clipping', 'quiet', 'too quiet', 'sensitivity'] },
   { id: 'audio-system-mute', section: 'advanced', label: 'Music and other sound', description: 'Keep it playing, pause it, turn it down or mute it while you dictate', target: 'audio-system-mute', keywords: ['music', 'speaker', 'volume', 'ducking', 'duck', 'fade', 'turn down', 'stop muting', 'keep playing', 'computer audio', 'media', 'spotify', 'youtube', 'videos', 'mpris', 'playback', 'stop music'], formerly: ['Mute other sound', 'Mute system audio', 'Mute PC audio', 'Mute device audio', 'Pause music and videos', 'Pause media while dictating', 'Volume of audio while dictating', 'Advanced volume fades'] },
   ...(isMac ? [{ id: 'audio-exclusive', section: 'advanced' as const, label: 'Exclusive microphone access', description: 'Stop other apps from hearing you while you dictate', target: 'audio-exclusive', keywords: ['mic', 'input', 'other apps', 'reserve'] }] : []),
   { id: 'sub-apps-shortcut', section: 'subapps', label: 'Sub-app capture shortcut', description: 'Change the shortcut that saves the focused window as a sub-app', target: 'sub-apps-shortcut', keywords: ['sub-app', 'subapp', 'capture', 'shortcut', 'hotkey', 'window', 'discord', 'slack'] },
-  ...(isWindows || (isLinux && !isAndroid) ? [{ id: 'audio-mic-mute-button', section: 'advanced' as const, label: 'Use microphone mute button for dictation', description: 'Mute then unmute the mic to toggle hands-free dictation', target: 'audio-mic-mute-button', keywords: ['pipewire', 'mute', 'microphone', 'handsfree', 'headset button'] }] : []),
+  ...(isWindows || (isLinux && !isAndroid) ? [{ id: 'audio-mic-mute-button', section: 'advanced' as const, label: "Dictate with the mic's mute button", description: 'Mute then unmute the mic to toggle hands-free dictation', target: 'audio-mic-mute-button', keywords: ['pipewire', 'mute', 'microphone', 'handsfree', 'headset button'], formerly: ['Use microphone mute button for dictation'] }] : []),
   { id: 'audio-noise', section: 'advanced', label: 'Noise reduction', description: 'Remove background noise before transcription', target: 'audio-noise', keywords: ['rnnoise', 'background', 'mic', 'fan', 'static'] },
   ...(isLinux && !isAndroid ? [{ id: 'audio-echo', section: 'advanced' as const, label: 'Echo cancellation', description: 'Stop speakers being picked up by the microphone', target: 'audio-echo-cancellation', keywords: ['aec', 'speakers', 'pipewire', 'feedback'] }] : []),
   { id: 'audio-nvidia', section: 'advanced', label: 'NVIDIA noise removal (RE-USE)', description: 'Stronger noise removal on an NVIDIA graphics card', target: 'audio-nvidia-reuse', keywords: ['gpu', 'reuse', 'rtx', 'real-time', 'experimental'], formerly: ['NVIDIA RE-USE'], fallbackTarget: 'audio-noise', desktopOnly: true },
   { id: 'audio-sounds', section: 'advanced', label: 'Sound effects volume', description: 'Set the volume of dictation chimes', target: 'audio-sounds', keywords: ['chime', 'sound', 'mute', 'beep', 'ding', 'start sound'] },
 
   { id: 'sync-this-device', section: 'sync', label: 'This device', description: 'Rename this device and manage its sync identity', target: 'sync-this-device', keywords: ['device name', 'lan'] },
-  { id: 'sync-paired', section: 'sync', label: 'Paired devices', description: 'View, sync, or remove paired devices', target: 'sync-paired', keywords: ['lan', 'remove', 'sync now'] },
+  { id: 'sync-paired', section: 'sync', label: 'Your devices', description: 'View, sync, or remove paired devices', target: 'sync-paired', keywords: ['lan', 'remove', 'sync now'], formerly: ['Paired devices'] },
   { id: 'sync-nearby', section: 'sync', label: 'Nearby devices', description: 'Find and pair another Verenu device', target: 'sync-nearby', keywords: ['lan', 'pair', 'network'] },
   { id: 'sync-muting', section: 'sync', label: 'Mute my other devices while I dictate', description: 'Mute paired devices during dictation', target: 'sync-muting', keywords: ['mute', 'mute paired devices', 'dictation', 'audio', 'tailscale', 'lan'], formerly: ['Synchronous muting'] },
 
@@ -251,4 +253,19 @@ export function searchSettings(
   if (loose.length >= 3 || useful.length < 2) return loose;
   // A whole sentence rarely matches every word. Add the settings that match the most of it.
   return [...new Set([...loose, ...rank(useful, true)])].slice(0, 6);
+}
+
+/** What to mark in a result: the start of each word that was typed, and its stem when only that matches. */
+export function searchStarts(rawQuery: string): string[] {
+  const all = normalize(rawQuery).split(' ').filter(Boolean);
+  const useful = all.filter((token) => !FILLER_WORDS.has(token));
+  return [...new Set((useful.length ? useful : all).flatMap((token) => [token, stem(token)]))];
+}
+
+/** Why a setting is in the list, when its own name does not say. */
+export function searchReason(entry: SettingsSearchEntry, starts: readonly string[]): string {
+  const names = (value: string) => normalize(value).split(' ').some((word) => starts.some((start) => word.startsWith(start)));
+  if (names(entry.label)) return '';
+  const former = entry.formerly?.find(names);
+  return former ? `Was called ${former}` : entry.description;
 }

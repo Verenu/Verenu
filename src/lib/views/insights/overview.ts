@@ -1,4 +1,4 @@
-import { activeDayCount, peakWeekday, weekdayStats, WEEKDAY_LONG } from './analytics';
+import { activeDayCount, costPerThousandWords, peakWeekday, weekdayStats, WEEKDAY_LONG } from './analytics';
 import { fmtHour, fmtNumber, fmtUsd } from './helpers';
 import { estimateCost, type PricingSnapshot } from './pricing';
 import { fmtWait, peakHour, type InsightsTab } from './story';
@@ -70,8 +70,26 @@ export function overviewRows(
   // "Free" is only true when every model has a known price of nothing.
   const free = summary.rows.length > 0 && !hasUnknownPrice(summary.rows);
   add('speed', [
-    data.speed.measured > 0 && fmtWait(data.speed.median_ms),
+    hasWaits(data) && fmtWait(data.speed.median_ms),
     summary.total > 0 ? `about ${money(summary.total)}` : free && 'free',
   ].filter(Boolean).join(', '));
   return rows;
+}
+
+/** Older logs count as dictations but do not say how long they took. */
+export const hasWaits = (data: InsightsPayload) => data.speed.waits.some((count) => count > 0);
+
+/** The figures about speed and cost worth a place on the overview. Only the ones that are known. */
+export function overviewFacts(data: InsightsPayload, pricing: PricingSnapshot | null): { label: string; value: string }[] {
+  const { measured, median_ms, fallbacks, insert_failures } = data.speed;
+  const { total, rows } = estimateCost(data.providers, pricing);
+  const free = rows.length > 0 && !hasUnknownPrice(rows);
+  const perThousand = costPerThousandWords(total, data.totals.words_in_range);
+  const ofAll = (count: number) => (count > 0 ? `${fmtNumber(count)} of ${fmtNumber(measured)}` : 'None');
+  return [
+    ...(hasWaits(data) ? [{ label: 'Usual wait', value: fmtWait(median_ms) }] : []),
+    ...(total > 0 ? [{ label: 'Estimated cost', value: money(total) }] : free ? [{ label: 'Cost', value: 'Free' }] : []),
+    ...(total > 0 && perThousand !== null ? [{ label: 'Per 1,000 words', value: money(perThousand) }] : []),
+    ...(measured > 0 ? [{ label: 'Used a backup model', value: ofAll(fallbacks) }, { label: 'Could not insert the text', value: ofAll(insert_failures) }] : []),
+  ];
 }

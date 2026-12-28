@@ -17,7 +17,7 @@
 
 <script lang="ts">
   import { formatIpcError } from '../errors';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { invoke, getVersion, listen, emit } from '../tauri';
   import { appStore } from '../stores';
   import { installAvailableUpdate } from '../updateActions';
@@ -27,7 +27,7 @@
   import { HISTORY_PAGE_SIZE, type Entry, type Stats } from './home/helpers';
   import { forgetInsights } from './insights/session.svelte';
   import { applyHistoryPage, HISTORY_MAX_RETAINED } from './home/historyCache';
-  import DictateHint from './home/DictateHint.svelte';
+  import DictateBanner from './home/DictateBanner.svelte';
   import FirstDictation from './home/FirstDictation.svelte';
   import UpdateBanner from './home/UpdateBanner.svelte';
   import HiddenPillBanner from './home/HiddenPillBanner.svelte';
@@ -110,6 +110,8 @@
   let appFilter: string | null = null;
   let apps: string[] = [];
   let installedApps: InstalledApp[] = [];
+  /** The search and app the rows on screen answer. Empty for the whole history. */
+  let resultsFor = '';
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   const statsGate = createLatestGate();
   const refreshStats = createLatestRefresher(
@@ -207,9 +209,11 @@
   async function copyText(entry: Entry) {
     try {
       await navigator.clipboard.writeText(entry.clean_text);
-      copiedId = entry.id;
       clearTimeout(copiedTimer);
-      copiedTimer = setTimeout(() => { copiedId = null; }, 1500);
+      // Copying the same one again plays the answer again.
+      if (copiedId === entry.id) { copiedId = null; await tick(); }
+      copiedId = entry.id;
+      copiedTimer = setTimeout(() => { copiedId = null; }, 1700);
     } catch (err) {
       void emit('verenu:error', formatIpcError(err, 'Could not copy this dictation to the clipboard'));
     }
@@ -310,6 +314,7 @@
       if (reset) {
         historyError = '';
         unfilteredPageCurrent = !debouncedSearch.trim() && !appFilter;
+        resultsFor = unfilteredPageCurrent ? '' : JSON.stringify([debouncedSearch.trim(), appFilter]);
       }
       hasMoreHistory = cached.hasMore;
     },
@@ -527,17 +532,16 @@
 {:else}
 <div class="content-inner">
   <header class="ui-page-head home-head">
-    <div>
-      <h1 class="ui-page-title page-h">Welcome back</h1>
-      {#if showHint}<h2 class="ui-page-desc hint"><DictateHint {keyLabels} android={isAndroid} /></h2>{/if}
-    </div>
+    <h1 class="ui-page-title page-h">Welcome back</h1>
     <!-- Three zeros tell someone new nothing. -->
     {#if !statsLoaded || stats.total_words > 0}
       <div class="stat-stack" class:pending={!statsLoaded}>
-        <StatsCard {stats} />
+        <StatsCard {stats} loaded={statsLoaded} />
       </div>
     {/if}
   </header>
+
+  {#if showHint}<DictateBanner {keyLabels} android={isAndroid} />{/if}
 
   <!-- What stops dictation comes first, then news. -->
   <div class="home-notices">{@render notices()}</div>
@@ -558,6 +562,7 @@
     {apps}
     {installedApps}
     {appFilter}
+    {resultsFor}
     onSearchChange={handleSearchChange}
     onAppFilterChange={handleAppFilterChange}
     onClearFilters={clearHistoryFilters}
@@ -598,18 +603,18 @@
     min-width: 0;
   }
 
-  .hint { font-weight: 400; }
-  .hint :global(kbd) { padding: 1px 5px; font-size: 11.5px; }
-
   /* Stats stay invisible until the first read so the header never shows zeros that then change width. */
   .stat-stack { flex: none; transition: opacity var(--ui-duration-base) var(--ui-ease-out); }
   .stat-stack.pending { opacity: 0; }
+
+  /* Over the padding of the sticky heading below, which reaches up to here. */
+  .home-head, .content-inner > :global(.dictate-banner), .home-notices { position: relative; z-index: 7; }
 
   .home-notices { display: flex; flex-direction: column; gap: 8px; }
   .home-notices:global(:has(> *)) { margin-bottom: 24px; }
   .home-notices :global(.shortcut-recovery) { margin-bottom: 0; }
 
   @media (max-width: 720px) {
-    .home-head { align-items: flex-start; flex-direction: column; gap: 16px; }
+    .home-head { align-items: flex-start; flex-direction: column; gap: 20px; }
   }
 </style>

@@ -210,6 +210,11 @@ pub(crate) fn has_input_device() -> bool {
     cpal::default_host().default_input_device().is_some()
 }
 
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn default_input_device_name() -> Option<String> {
+    cpal::default_host().default_input_device()?.name().ok()
+}
+
 pub fn list_input_devices() -> Vec<String> {
     let host = cpal::default_host();
     let names: Vec<String> = host
@@ -366,7 +371,7 @@ fn recording_start_error(error: anyhow::Error) -> anyhow::Error {
             if let Ok(dump) = serde_json::from_slice(&output.stdout) {
                 if pipewire_has_no_capture_sources(&dump) {
                     return anyhow::anyhow!(
-                        "No microphone detected. Reconnect your mic or choose another input in Settings > General."
+                        "No microphone detected. Reconnect your mic or choose another input in Settings > Microphone & sound."
                     );
                 }
             }

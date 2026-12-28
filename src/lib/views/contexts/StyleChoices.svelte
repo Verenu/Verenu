@@ -46,8 +46,8 @@
   .style-card:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
   .style-radio { display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid var(--line-strong); border-radius: 50%; transition: border-color var(--ui-duration-fast) var(--ui-ease-out); }
-  .style-radio::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); opacity: 0; transform: scale(0.4); transition: opacity var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-fast) var(--ui-ease-out); }
-  .style-card.active .style-radio { border-color: var(--accent); }
+  .style-radio::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--live); opacity: 0; transform: scale(0.4); transition: opacity var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-fast) var(--ui-ease-out); }
+  .style-card.active .style-radio { border-color: var(--live); }
   .style-card.active .style-radio::after { opacity: 1; transform: none; }
 
   .style-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }

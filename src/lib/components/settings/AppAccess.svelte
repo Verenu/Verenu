@@ -4,7 +4,9 @@
   import { createListenerScope } from '../../listenerScope';
   import { formatIpcError } from '../../errors';
   import { KIND_LABELS, expiryText, lastUsedText, permissionText, type AccessGrant } from '../../appAccess';
+  import { phone } from '../../phone/phone.svelte';
   import Callout from '../Callout.svelte';
+  import Icon from '../Icon.svelte';
   import IntegrationConfirmDialog from './IntegrationConfirmDialog.svelte';
 
   let grants = $state<AccessGrant[] | null>(null);
@@ -75,7 +77,16 @@
       {/each}
     </ul>
   {:else if grants}
-    <p class="empty">No apps have access. An app appears here after it asks and you allow it.</p>
+    <div class="empty">
+      <p>No apps have access. An app appears here after it asks and you allow it.</p>
+      {#if !phone.on}
+      <ul class="how">
+        <li><Icon name="message" size={15} />The app asks first, and you see what it wants to do.</li>
+        <li><Icon name="mic" size={15} />The pill shows whenever an app is recording.</li>
+        <li><Icon name="lock" size={15} />You can take access back here at any time.</li>
+      </ul>
+      {/if}
+    </div>
   {:else if !loadError}
     <p class="empty" role="status">Loading…</p>
   {/if}
@@ -104,6 +115,11 @@
   p { color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.5; margin: 0; text-wrap: pretty; }
   .meta, .empty { color: var(--ink-mute); }
   .empty { padding: 14px var(--s-4); }
+  .empty p { color: var(--ink-soft); }
+  .how { display: grid; gap: 6px; margin-top: 10px; }
+  .how li { align-items: center; color: var(--ink-mute); font-size: var(--fs-small); gap: 10px; justify-content: flex-start; line-height: 1.5; padding: 0; }
+  .how li::before { content: none; }
+  .how :global(svg) { flex: 0 0 auto; color: var(--ink-faint); }
   .recording { color: var(--danger); font-size: var(--fs-small); margin-left: 6px; }
   li button { flex: 0 0 auto; }
 </style>

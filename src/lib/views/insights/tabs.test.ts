@@ -37,19 +37,30 @@ describe('HabitsTab', () => {
 });
 
 describe('Overview', () => {
-  it('opens with three figures and one line per detail screen', () => {
-    const data = payload({ totals: totals({ words_in_range: 1_284, total_words: 1_284, total_transcriptions: 7, total_speaking_ms: 9 * 60_000 }), daily: week.map((d) => day(d, 180)) });
+  it('opens with three figures and one part per detail screen', () => {
+    const data = payload({ totals: totals({ words_in_range: 1_284, total_words: 1_284, total_transcriptions: 7, total_speaking_ms: 9 * 60_000 }), daily: week.map((d) => day(d, 180)), speed: { ...EMPTY_INSIGHTS.speed, measured: 7, median_ms: 1_400, waits: [0, 0, 7] } });
     const rows = overviewRows(data, null, (name) => name);
-    const body = text(render(Overview, { props: { data, metric: 'words', rows, rangeText: 'the last 7 days', onmetric: () => {}, onopen: () => {} } }).body);
-    for (const part of ['Words 1,284', 'Time saved', 'Pace', 'Your habits', 'Apps and sites', 'Your words', 'Speed and cost']) expect(body).toContain(part);
+    const body = text(render(Overview, { props: { data, metric: 'words', rows, rangeText: 'the last 7 days', placeName: (name: string) => name, onmetric: () => {}, onopen: () => {} } }).body);
+    for (const part of ['Words 1,284', 'Time saved', 'Pace', 'Your habits', 'Apps and sites', 'Your words', 'Speed and cost', 'Usual wait 1.4 s']) expect(body).toContain(part);
   });
 
   it('answers each line only when there is something to say', () => {
     const rows = (patch: Partial<InsightsPayload>) => Object.fromEntries(overviewRows(payload(patch), null, (name) => name).map((row) => [row.tab, row.value]));
     expect(Object.values(rows({}))).toEqual(['', '', '', '']);
     const place = { name: 'code', kind: 'app' as const, words: 900, transcriptions: 9, speaking_ms: 1, prev_words: 300 };
-    expect(rows({ places: { top: [place], count: 1, dictations: 9, unknown: 0, prev_comparable: true }, speed: { ...EMPTY_INSIGHTS.speed, measured: 9, median_ms: 1_400 } }))
+    expect(rows({ places: { top: [place], count: 1, dictations: 9, unknown: 0, prev_comparable: true }, speed: { ...EMPTY_INSIGHTS.speed, measured: 9, median_ms: 1_400, waits: [0, 0, 9] } }))
       .toMatchObject({ places: 'Mostly code', speed: '1.4 s', habits: '' });
+  });
+
+  it('leaves the wait out when no log says how long it took, and says when a cost is partial', () => {
+    const usage = (provider: string, model: string) => ({ provider, model, task: 'transcription', audio_ms: 3_600_000, input_chars: 0, output_chars: 0, calls: 1 }) as never;
+    const body = (providers: never[]) => {
+      const data = payload({ totals: totals({ words_in_range: 1_284, total_words: 1_284, total_transcriptions: 7 }), daily: week.map((d) => day(d, 180)), speed: { ...EMPTY_INSIGHTS.speed, measured: 7 }, providers });
+      return text(render(Overview, { props: { data, metric: 'words', rows: overviewRows(data, null, (name) => name), rangeText: 'the last 7 days', placeName: (name: string) => name, onmetric: () => {}, onopen: () => {} } }).body);
+    };
+    expect(body([usage('groq', 'whisper-large-v3')])).not.toContain('Usual wait');
+    expect(body([usage('groq', 'whisper-large-v3')])).not.toContain('no known price');
+    expect(body([usage('groq', 'whisper-large-v3'), usage('custom', 'unlisted')])).toContain('Models with no known price are left out.');
   });
 
   it('calls it free only when no price is missing', () => {

@@ -45,7 +45,7 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
     // The page being left stays in the document until its fade ends.
     await page.waitForFunction(() => document.querySelectorAll('.settings-page .panel h2.settings-h').length === 1, null, { timeout: TIMEOUT });
 
-    const expectedOrder = ['Services', 'If Groq is down'];
+    const expectedOrder = ['In use now', 'Services', 'If Groq is down'];
     const subheads = await page.locator('.settings-page .panel h3.settings-subhead:visible').evaluateAll((els) => els
       .map((el) => el.textContent?.trim())
       .filter(Boolean));

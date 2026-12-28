@@ -1,7 +1,7 @@
 import { emit, invoke } from './tauri';
 import { appStore } from './stores';
 import { type AppearanceMode } from './settings';
-import { ACCENT_CHANGE_EVENT, isAdaptiveDefaultAccent, normalizeAccentColor } from './accentTheme';
+import { ACCENT_CHANGE_EVENT, isAdaptiveDefaultAccent, isPlainInk, normalizeAccentColor } from './accentTheme';
 import {
   CUSTOM_THEME_CHANGE_EVENT,
   defaultCustomTheme,
@@ -9,6 +9,7 @@ import {
   normalizeCustomTheme,
   type CustomTheme,
 } from './customTheme';
+import { resolvePalette } from './omarchyTheme';
 
 const APPEARANCE_MODE_CHANGE_EVENT = 'verenu:appearance-mode-changed';
 
@@ -74,7 +75,9 @@ let shownVersion = 0;
  * look back on screen. An outside change made meanwhile wins.
  */
 export function applyLook(look: AppearanceSnapshot, from: AppearanceSnapshot = snapshotAppearance()): Promise<boolean> {
-  const next = { ...look, accent: isAdaptiveDefaultAccent(look.accent) ? null : look.accent };
+  // Without a theme, black and white are the standard look, which turns over between light and dark.
+  const themed = resolvePalette(look.mode, appStore.omarchyTheme, look.customTheme) !== null;
+  const next = { ...look, accent: (themed ? isAdaptiveDefaultAccent : isPlainInk)(look.accent) ? null : look.accent };
   shownVersion = ++appStore.appearanceChangeVersion;
   wanted = next;
   if (!saving) {

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { fly, slide } from 'svelte/transition';
+  import { fly } from 'svelte/transition';
   import { expoOut } from 'svelte/easing';
   import { invoke, listen } from '../tauri';
   import { startPolling } from '../polling';
   import { isMac } from '../platform';
-  import { motionMs } from '../motion';
+  import { motionMs, unfold } from '../motion';
   import { formatIpcError } from '../errors';
   import type { ProviderId } from '../settings';
 
@@ -569,7 +569,7 @@
   </div>
 
   {#if showDiagnostics}
-    <div class="permission-diagnostics" transition:slide={{ duration: motionMs(200) }}>
+    <div class="permission-diagnostics" transition:unfold>
       {#if canRepairStaleGrant}
         <div class="permission-repair">
           <p class="repair-copy">

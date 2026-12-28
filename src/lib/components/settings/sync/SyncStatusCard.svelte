@@ -3,12 +3,15 @@
   import type { icons } from '../../../icons';
   import type { SyncSummary } from './deviceState';
 
-  let { summary, thisIcon, otherIcon, count }: {
+  let { summary, thisIcon, otherIcon, count, syncing = false, onsync }: {
     summary: SyncSummary | null;
     thisIcon: keyof typeof icons;
     /** Icon of the only other device. Several devices show their number instead. */
     otherIcon: keyof typeof icons;
     count: number;
+    syncing?: boolean;
+    /** Syncs every device that can be reached. Left out when there is none. */
+    onsync?: () => void;
   } = $props();
 
   const tone = $derived(summary?.tone ?? 'quiet');
@@ -26,6 +29,7 @@
     <strong>{summary?.title ?? 'Checking sync…'}</strong>
     {#if summary?.detail}<span>{summary.detail}</span>{/if}
   </div>
+  {#if onsync}<button type="button" class="btn-ghost btn-compact all" disabled={syncing} onclick={onsync}><span class="glyph" class:spin={syncing}><Icon name="refresh" size={14} /></span>{syncing ? 'Syncing…' : 'Sync now'}</button>{/if}
 </div>
 
 <style>
@@ -44,7 +48,16 @@
   .words strong { color: var(--ink); font-size: var(--fs-heading); font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; overflow-wrap: anywhere; }
   .words span { color: var(--ink-mute); font-size: var(--fs-body); line-height: 1.45; overflow-wrap: anywhere; text-wrap: pretty; }
 
+  .words { flex: 1 1 auto; min-width: 0; }
+  .all { flex: 0 0 auto; }
+  .glyph { display: grid; }
+  .glyph.spin { animation: turn 1s linear infinite; }
+  /* The line is drawn from this device to the others when a sync lands. */
+  [data-tone='ok'] .wire { transform-origin: 0 50%; animation: join 420ms var(--ui-ease-out); }
+  @keyframes join { from { transform: scaleX(0); } }
+  @keyframes turn { to { transform: rotate(360deg); } }
+
   @keyframes wire-travel { from { transform: translateX(0); } to { transform: translateX(20px); } }
-  @media (prefers-reduced-motion: reduce) { .wire i { animation: none; transform: translateX(10px); } }
-  @container settings-panel (max-width: 440px) { .status { align-items: flex-start; flex-direction: column; gap: var(--s-4); } }
+  @media (prefers-reduced-motion: reduce) { .glyph.spin, [data-tone='ok'] .wire { animation: none; } .wire i { animation: none; transform: translateX(10px); } }
+  @container settings-panel (max-width: 540px) { .status { align-items: flex-start; flex-direction: column; gap: var(--s-4); } }
 </style>

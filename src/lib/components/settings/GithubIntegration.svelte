@@ -1,17 +1,17 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import { invoke } from '../../tauri';
   import { formatIpcError } from '../../errors';
   import { icons } from '../../icons';
-  import { MOTION_MS, motionMs } from '../../motion';
   import { githubState, refreshGithub, setGithubUsername } from '../../githubStore.svelte';
   import githubLight from '../../../assets/integrations/github-light.svg';
   import githubDark from '../../../assets/integrations/github-dark.svg';
+  import { phone } from '../../phone/phone.svelte';
+  import GithubStrip from './GithubStrip.svelte';
   import IntegrationConfirmDialog from './IntegrationConfirmDialog.svelte';
   import IntegrationMenu from './IntegrationMenu.svelte';
   import IntegrationRow, { type IntegrationProblem, type IntegrationState } from './IntegrationRow.svelte';
+  import SetupToggle from './SetupToggle.svelte';
   import { timeAgo } from './t3SkillNames';
 
   type Suggestion = { username: string; source: 'github_cli' | 'git_config' };
@@ -98,16 +98,21 @@
   }
 </script>
 
-<IntegrationRow name="GitHub" label="GitHub integration" purpose="See your contributions next to your dictated words in Insights." target="github-integration" busy={githubState.loading} {status} {problem} action={!connected && !editing && githubState.ready ? setup : undefined} menu={connected ? menuSnippet : undefined} details={connected && !editing ? details : undefined}>
+<IntegrationRow name="GitHub" label="GitHub integration" purpose="See your contributions next to your dictated words in Insights." target="github-integration" busy={githubState.loading} {status} {problem} action={(phone.on ? !connected && !editing : !connected || editing) && githubState.ready ? setup : undefined} menu={connected ? menuSnippet : undefined} details={connected && !editing ? details : undefined} view={editing ? 'form' : connected ? 'connected' : githubState.ready ? 'example' : ''}>
   {#snippet icon()}<img class="github-light" src={githubLight} alt="" /><img class="github-dark" src={githubDark} alt="" />{/snippet}
 
+  {#if !phone.on && connected && !editing && githubState.snapshot}<GithubStrip snapshot={githubState.snapshot} />{/if}
+  {#if !phone.on && !connected && !editing && githubState.ready}
+    <dl class="int-facts example"><dt>Reads</dt><dd>Your public contribution calendar, without signing in</dd><dt>Shows</dt><dd>Small bars under your words in Insights, so you can compare the two</dd></dl>
+  {/if}
+
   {#if editing}
-    <form class="int-form" onsubmit={connect} transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <form class="int-form" onsubmit={connect}>
       <label for="github-username">GitHub username</label>
       <div class="int-row">
-        <input id="github-username" class="ui-input" bind:value={draft} maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={saving} aria-invalid={!!error} aria-describedby="github-help" oninput={() => { error = ''; }} />
+        <input id="github-username" class="ui-input" bind:value={draft} maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={saving} aria-invalid={!!error} aria-describedby="github-help" onkeydown={(event) => { if (event.key === 'Escape' && !saving) { event.preventDefault(); closeForm(); } }} oninput={() => { error = ''; }} />
         <button type="submit" class="btn-primary" disabled={saving || !draft.trim()}>{saving ? 'Connecting…' : connected ? 'Save account' : 'Connect GitHub'}</button>
-        <button type="button" class="btn-ghost" disabled={saving} onclick={closeForm}>Cancel</button>
+        {#if phone.on}<button type="button" class="btn-ghost" disabled={saving} onclick={closeForm}>Cancel</button>{/if}
       </div>
       <p id="github-help" class="int-help">{suggestion && draft === suggestion.username ? `Found in your ${suggestion.source === 'github_cli' ? 'GitHub CLI' : 'Git settings'}. ` : ''}Verenu reads only what GitHub shows publicly, so you do not need to sign in.</p>
     </form>
@@ -116,7 +121,7 @@
 </IntegrationRow>
 
 {#snippet setup()}
-  <button id="github-setup" type="button" class="btn-ghost btn-compact" aria-label="Set up GitHub" onclick={openForm}>Set up</button>
+  <SetupToggle id="github-setup" name="GitHub" open={editing} disabled={saving} onclick={() => (editing ? closeForm() : openForm())} />
 {/snippet}
 {#snippet menuSnippet()}<IntegrationMenu label="GitHub actions" triggerId="github-integration-menu" items={menuItems} />{/snippet}
 {#snippet details()}

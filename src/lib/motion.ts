@@ -1,4 +1,4 @@
-import { cubicIn, cubicOut } from 'svelte/easing';
+import { cubicIn, cubicOut, quartOut } from 'svelte/easing';
 import { dragSheet, sheetOffset } from './phone/sheet';
 
 export { SETTINGS_SECTION_ORDER } from './settingsSections';
@@ -17,7 +17,8 @@ export const MOTION_PX = {
   page: 8,
 } as const;
 
-export const NAV_ORDER = ['home', 'insights', 'dictionary', 'snippets', 'style'] as const;
+/** Top to bottom, as the rail lists them. */
+export const NAV_ORDER = ['home', 'insights', 'dictionary', 'snippets', 'style', 'contexts'] as const;
 export const STYLE_TAB_ORDER = ['cleanup', 'personal', 'apps'] as const;
 
 export function directionFromOrder(current: string, next: string, order: readonly string[]): 1 | -1 {
@@ -35,8 +36,9 @@ export function motionMs(ms: number): number {
   return reducedMotionEnabled() ? Math.max(80, Math.round(ms * 0.6)) : ms;
 }
 
+/** Under reduced motion nothing travels, so only the fade is left. */
 export function motionPx(px: number): number {
-  return reducedMotionEnabled() ? Math.max(2, Math.round(px * 0.5)) : px;
+  return reducedMotionEnabled() ? 0 : px;
 }
 
 /** Set by the phone layout, where every popup is a sheet that comes up from the bottom. */
@@ -84,7 +86,7 @@ export function modalCard(node: Element, params: MotionTransitionParams = {}, op
   if (sheets) return sheetSlide(node as HTMLElement, options);
   const duration = motionMs(params.duration ?? 220);
   const distance = params.distance ?? motionPx(MOTION_PX.panel);
-  const scaleFrom = params.scaleFrom ?? 0.97;
+  const scaleFrom = reducedMotionEnabled() ? 1 : params.scaleFrom ?? 0.97;
 
   return {
     duration,
@@ -112,6 +114,8 @@ export function pageSwap(node: HTMLElement, params: MotionTransitionParams = {},
   const axis = params.axis ?? 'y';
   const distance = params.distance ?? motionPx(MOTION_PX.page);
   const isOutro = options.direction === 'out';
+  // Something that takes a place at once is readable from its first frame. Only one that waits for the old one starts from nothing.
+  const start = isOutro || params.delay ? 0.001 : 0.5;
 
   node.inert = isOutro;
   if (isOutro) node.setAttribute('aria-hidden', 'true');
@@ -126,16 +130,23 @@ export function pageSwap(node: HTMLElement, params: MotionTransitionParams = {},
       const u = 1 - t;
       const x = axis === 'x' ? u * distance : 0;
       const y = axis === 'y' ? u * distance : 0;
-      return `opacity:${0.001 + t * 0.999}; -webkit-transform: translate3d(${x}px, ${y}px, 0); transform: translate3d(${x}px, ${y}px, 0);`;
+      return `opacity:${start + t * (1 - start)}; -webkit-transform: translate3d(${x}px, ${y}px, 0); transform: translate3d(${x}px, ${y}px, 0);`;
     },
   };
+}
+
+/** The old page is gone from the first frame. Taking it apart waits a moment, so that work never lands in the new page's first frames. */
+export function pageGone(node: HTMLElement) {
+  node.inert = true;
+  node.setAttribute('aria-hidden', 'true');
+  return { duration: MOTION_MS.base, css: () => 'opacity:0; visibility:hidden; pointer-events:none;' };
 }
 
 /** Scale and fade a popover from its top-right corner, like it grows out of its trigger. */
 export function popoverPop(_node: Element, params: MotionTransitionParams & { origin?: string } = {}) {
   const duration = motionMs(params.duration ?? MOTION_MS.fast);
   const distance = params.distance ?? motionPx(MOTION_PX.nudge) * 0.6;
-  const scaleFrom = params.scaleFrom ?? 0.94;
+  const scaleFrom = reducedMotionEnabled() ? 1 : params.scaleFrom ?? 0.94;
   const origin = params.origin ?? 'top right';
   return {
     duration,
@@ -148,8 +159,84 @@ export function popoverPop(_node: Element, params: MotionTransitionParams & { or
   };
 }
 
+/**
+ * A menu unrolls from the edge that touches its button and rolls back into it. `.open-above` menus unroll upward.
+ * Only the shell moves here. The first rows follow it in CSS (`menu-row` in ui.css).
+ */
+export function menuPop(node: Element, _params: object = {}, options: TransitionOptions = {}) {
+  const out = options.direction === 'out';
+  const duration = motionMs(out ? 110 : MOTION_MS.base);
+  if (reducedMotionEnabled()) return { duration, css: (t: number) => `opacity:${t};` };
+  return () => {
+    // Read after actions ran, so a menu that opens upward is already marked.
+    const up = node.classList.contains('open-above');
+    return {
+      duration,
+      easing: out ? cubicIn : quartOut,
+      css: (t: number, u: number) =>
+        `opacity:${Math.min(1, t * 1.6)}; transform-origin: ${up ? 'bottom' : 'top'}; transform: translate3d(0, ${(up ? 6 : -6) * u}px, 0) scale(${1 - 0.02 * u}, ${1 - 0.1 * u});`,
+    };
+  };
+}
+
+/** Opens a section by making room for it, then bringing its content in from under the row that opened it. `duration` is already scaled for reduced motion. */
+export function unfold(node: HTMLElement, params: { duration?: number } = {}) {
+  const style = getComputedStyle(node);
+  const sizes = (['height', 'paddingTop', 'paddingBottom', 'marginTop', 'marginBottom', 'borderTopWidth', 'borderBottomWidth'] as const)
+    .map((name) => [name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`), parseFloat(style[name]) || 0] as const)
+    .filter(([, value]) => value !== 0);
+  const still = reducedMotionEnabled();
+  return {
+    duration: params.duration ?? motionMs(MOTION_MS.panel),
+    easing: quartOut,
+    css: (t: number) =>
+      `overflow:hidden; opacity:${still ? t : Math.max(0, (t - 0.25) / 0.75)}; ${still ? '' : sizes.map(([name, value]) => `${name}:${value * t}px`).join(';')}`,
+  };
+}
+
+/** Comes in from under the bottom edge of the window and leaves the same way. */
+export function noticeSlide(node: HTMLElement) {
+  // On a phone the notice sits above the bottom bar, so it only lifts into place.
+  const distance = sheets ? MOTION_PX.nudge : node.offsetHeight + 28;
+  const still = reducedMotionEnabled();
+  return {
+    duration: motionMs(MOTION_MS.panel),
+    easing: quartOut,
+    css: (t: number, u: number) => `opacity:${still || sheets ? t : Math.min(1, t * 3)}; ${still ? '' : `transform: translate3d(0, ${u * distance}px, 0);`}`,
+  };
+}
+
+type Mark = { node: HTMLElement; rect: DOMRect; left: number };
+const marks = new Map<string, Mark>();
+
+/**
+ * The highlight of a chosen item slides over from the item that had it, across separate lists too.
+ * Each chosen item draws its own highlight, and highlights with the same name take over from each other.
+ */
+export function travel(node: HTMLElement, name: string) {
+  const previous = marks.get(name);
+  const from = previous?.node.isConnected && previous.node !== node ? previous.node.getBoundingClientRect()
+    : previous && performance.now() - previous.left < 120 ? previous.rect : null;
+  const to = node.getBoundingClientRect();
+  marks.set(name, { node, rect: to, left: Infinity });
+  if (from?.width && to.width && !reducedMotionEnabled() && (from.x !== to.x || from.y !== to.y)) {
+    const [dx, dy] = [from.left - to.left, from.top - to.top];
+    const start = `translate3d(${dx}px, ${dy}px, 0) scale(${from.width / to.width}, ${from.height / to.height})`;
+    node.style.transformOrigin = '0 0';
+    node.animate([{ transform: start }, { transform: 'none' }], { duration: MOTION_MS.panel, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+  }
+  return {
+    destroy() {
+      const mark = marks.get(name);
+      // Svelte may have taken it out of the page already, where it measures as nothing.
+      if (mark?.node === node) marks.set(name, { node, rect: node.isConnected ? node.getBoundingClientRect() : mark.rect, left: performance.now() });
+    },
+  };
+}
+
 export function listItemCollapse(node: HTMLElement, params: MotionTransitionParams = {}) {
   const duration = motionMs(params.duration ?? 200);
+  if (reducedMotionEnabled()) return { duration, css: (t: number) => `opacity: ${t};` };
   const style = getComputedStyle(node);
   const height = node.offsetHeight;
   const paddingTop = parseFloat(style.paddingTop) || 0;
@@ -187,7 +274,7 @@ export function expandFromOrigin(node: Element, params: ExpandFromOriginParams =
   const nodeRect = node.getBoundingClientRect();
   const originX = params.origin ? params.origin.x - nodeRect.left : nodeRect.width / 2;
   const originY = params.origin ? params.origin.y - nodeRect.top : nodeRect.height / 2;
-  const scaleFrom = 0.18;
+  const scaleFrom = reducedMotionEnabled() ? 1 : 0.18;
 
   return {
     duration,

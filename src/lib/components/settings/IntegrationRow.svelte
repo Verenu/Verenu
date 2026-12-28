@@ -6,10 +6,9 @@
 
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { unfold } from '../../motion';
   import Disclosure from '../Disclosure.svelte';
+  import Swap from '../Swap.svelte';
 
   /** One thing Verenu works with: what it is for, whether it works, and the next step. Put it straight into a Group. */
   let {
@@ -24,6 +23,7 @@
     action,
     menu,
     details,
+    view = '',
     children,
   }: {
     name: string;
@@ -39,6 +39,8 @@
     menu?: Snippet;
     /** Facts most people never need. */
     details?: Snippet;
+    /** Names what the lower part shows, such as "form". When it changes, the part swaps in place. */
+    view?: string;
     /** A form or a list that belongs to this integration. */
     children?: Snippet;
   } = $props();
@@ -64,13 +66,15 @@
   </div>
 
   {#if problem}
-    <div class="body problem" role="status" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <div class="body problem" role="status" transition:unfold>
       <p>{problem.text}</p>
       {#if problem.action}<button type="button" class="btn-ghost btn-compact" disabled={problem.action.disabled} onclick={problem.action.onclick}>{problem.action.label}</button>{/if}
     </div>
   {/if}
-  {#if children}<div class="body">{@render children()}</div>{/if}
-  {#if details}<div class="body details"><Disclosure label="Details" id="{id}-details">{@render details()}</Disclosure></div>{/if}
+  <Swap {view}>
+    {#if children}<div class="body">{@render children()}</div>{/if}
+    {#if details}<div class="body details"><Disclosure label="Details" id="{id}-details">{@render details()}</Disclosure></div>{/if}
+  </Swap>
 </section>
 
 <style>
@@ -97,13 +101,14 @@
   .problem button { margin-top: 10px; }
   .details { margin-top: 6px; }
 
-  .integration :global(.int-form) { padding-top: 14px; }
+  .integration :global(.int-form) { padding: 14px 0 4px; }
   .integration :global(.int-form label) { color: var(--ink-strong); display: block; font-size: 13px; font-weight: 500; margin: 0 0 6px; }
   .integration :global(.int-row) { align-items: stretch; display: flex; flex-wrap: wrap; gap: 8px; }
   .integration :global(.int-row .ui-input) { flex: 1 1 200px; min-width: 0; }
   .integration :global(.int-help) { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; margin: 8px 0 0; max-width: 62ch; text-wrap: pretty; }
   .integration :global(.int-error) { color: var(--danger); font-size: var(--fs-small); line-height: 1.5; margin: 8px 0 0; overflow-wrap: anywhere; }
   .integration :global(.int-facts) { display: grid; font-size: var(--fs-small); gap: 4px 16px; grid-template-columns: max-content minmax(0, 1fr); line-height: 1.5; margin: 4px 0 2px; }
+  .integration :global(.int-facts.example) { grid-template-columns: 56px minmax(0, 1fr); margin: 8px 0 0; }
   .integration :global(.int-facts dt) { color: var(--ink-mute); }
   .integration :global(.int-facts dd) { color: var(--ink-soft); margin: 0; overflow-wrap: anywhere; }
 

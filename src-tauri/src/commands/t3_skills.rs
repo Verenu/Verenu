@@ -9,9 +9,17 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
+const PAIRING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+
 fn operation_lock() -> &'static tokio::sync::Mutex<()> {
     static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// Wakes a pairing that someone cancelled while it waited for T3.
+fn pairing_cancelled() -> &'static tokio::sync::Notify {
+    static CANCELLED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    &CANCELLED
 }
 
 /// What Verenu last shared into T3's shared dictionary.
@@ -264,15 +272,28 @@ pub async fn connect_t3(app: AppHandle, pairing_link: String) -> Result<Status, 
         return Err("Pair T3 from the installed desktop app. Browser test sessions cannot write native credentials.".into());
     }
     let target = t3::parse_pairing_link(&pairing_link)?;
-    let guard = operation_lock().lock().await;
-    let descriptor = t3::descriptor(&target.base_url).await?;
-    let environment = descriptor
-        .get("environmentId")
-        .and_then(serde_json::Value::as_str)
-        .ok_or("T3 did not identify its environment.")?;
-    let exchange = t3::exchange(&target).await?;
+    // Everything here waits for T3 and changes nothing in Verenu, so it can end at any point.
+    let negotiate = async {
+        let guard = operation_lock().lock().await;
+        let descriptor = t3::descriptor(&target.base_url).await?;
+        let environment = descriptor
+            .get("environmentId")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("T3 did not identify its environment.")?
+            .to_string();
+        let exchange = t3::exchange(&target).await?;
+        // The skills T3 already holds. Asking it to look again probes every provider, which can take
+        // most of a minute, so the caller does that after the pairing is saved.
+        let catalogs = t3::fetch_catalogs(&target.base_url, &exchange.token, &environment, false).await?;
+        Ok::<_, String>((guard, descriptor, environment, exchange, catalogs))
+    };
+    let (guard, descriptor, environment, exchange, catalogs) = tokio::select! {
+        result = tokio::time::timeout(PAIRING_TIMEOUT, negotiate) => result
+            .map_err(|_| "T3 Code did not answer in time. Check that it is running, then paste a fresh link.".to_string())??,
+        _ = pairing_cancelled().notified() => return Err("Pairing cancelled.".into()),
+    };
+    let environment = environment.as_str();
     let token = exchange.token.clone();
-    let catalogs = t3::fetch_catalogs(&target.base_url, &token, environment, true).await?;
     let settings = store::settings_handle(&app)?;
     let previous_snapshot = settings.snapshot()?;
     let previous_value = previous_snapshot
@@ -333,9 +354,13 @@ pub async fn connect_t3(app: AppHandle, pairing_link: String) -> Result<Status, 
             |provider, value| crate::data::credentials::save(&app_copy, provider, value),
         )
     })
-    .await?;
-    drop(_consent);
-    pull_t3_skills(app, Some(true)).await
+    .await
+}
+
+/// Ends a pairing that still waits for T3. One that is already being saved finishes.
+#[tauri::command]
+pub fn cancel_t3_connect() {
+    pairing_cancelled().notify_waiters();
 }
 
 fn commit_pairing(

@@ -66,7 +66,7 @@ test('Insights details come in from the right and the overview from the left, on
     };
     await habits.click();
     expect(await entries()).toEqual([{ part: 'DIV', from: 1, screens: 1 }, { part: 'H1', from: 1, screens: 1 }]);
-    const back = page.getByRole('button', { name: 'Back to Insights', exact: true });
+    const back = page.getByRole('button', { name: 'Your habits, back to Insights', exact: true });
     await expect(back).toBeFocused();
     await back.click();
     expect(await entries()).toEqual([{ part: 'DIV', from: -1, screens: 1 }, { part: 'H1', from: -1, screens: 1 }]);
@@ -96,7 +96,7 @@ async function watchFrames(page) {
         settingsRail: box('.rail-list-settings'),
         notices: document.querySelectorAll('.readiness-notice, .loading-state').length,
         rows: document.querySelectorAll('.page-wrapper[data-page="home"] .day-row').length,
-        hint: box('.page-wrapper[data-page="home"] .home-head .hint'),
+        hint: box('.page-wrapper[data-page="home"] .dictate-banner .hint'),
       });
       requestAnimationFrame(tick);
     };
@@ -148,7 +148,7 @@ test('returning to Home repaints the previous rows without a loading state or a 
   try {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByText(text, { exact: true })).toBeVisible();
-    await expect(page.locator('.home-head .hint')).toBeVisible();
+    await expect(page.locator('.dictate-banner .hint')).toBeVisible();
     await expect(page.locator('.stat-stack')).not.toHaveClass(/pending/);
 
     await navButton(page, 'insights').click();
@@ -166,7 +166,7 @@ test('returning to Home repaints the previous rows without a loading state or a 
     expect(Math.max(...frames.map(frame => frame.notices))).toBe(0);
     expect(Math.min(...frames.map(frame => frame.rows))).toBeGreaterThan(0);
     expect(spread(frames.map(frame => frame.hint.width))).toBeLessThan(1);
-    await expect(page.locator('.home-head .hint')).toBeVisible();
+    await expect(page.locator('.dictate-banner .hint')).toBeVisible();
   } finally {
     db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
     countWords(db, -8);

@@ -1,6 +1,6 @@
 import { invoke } from './tauri';
 import { classifyIpcError } from './errors';
-import type { Context, ContextSubApp, ContextTarget, ContextWebsiteTarget } from './stores';
+import type { Context, ContextSubApp, ContextTarget, ContextWebsiteTarget, PageId } from './stores';
 import type { SubAppCapture } from './subApps';
 import type { InstalledApp } from './appMappings';
 import { cleanAppName, normalizeExe } from './appMappings';
@@ -19,7 +19,7 @@ export const contextsStore = $state({
   selectDir: 1 as 1 | -1,
   loaded: false,
   error: '',
-  modalRequest: null as null | { mode: 'create' } | { mode: 'edit'; id: number },
+  modalRequest: null as null | { mode: 'create'; from?: PageId } | { mode: 'edit'; id: number },
   /** The Style page's app-wide defaults, which Everywhere uses. */
   defaults: { cleanup: 'medium', tone: 'casual', formatting: true } as StyleDefaults,
   installedApps: [] as InstalledApp[],
