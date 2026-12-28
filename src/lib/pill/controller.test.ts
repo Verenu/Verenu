@@ -138,6 +138,19 @@ it('keeps the reason a retry failed', async () => {
   expect(pill.view.state).toBe('idle');
 });
 
+it('says why Undo could not start the microphone again', async () => {
+  const { pill, invoke, send } = setup();
+  send({ state: 'cancelled' });
+  invoke.mockImplementation(async (command) => {
+    if (command !== 'resume_cancelled_capture') return undefined;
+    send({ state: 'clipboard_warning', message: 'Failed to start recording: No microphone was found.' });
+    throw new Error('no microphone');
+  });
+  await pill.act();
+  expect(pill.view).toMatchObject({ state: 'clipboard_warning', message: expect.stringMatching(/no microphone/i) });
+  expect(invoke).not.toHaveBeenCalledWith('hide_dictation_pill', expect.anything());
+});
+
 it('confirms a copy and then leaves', async () => {
   const { pill, send } = setup();
   send({ state: 'paste_failed', message: 'Partly pasted' });

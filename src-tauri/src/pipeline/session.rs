@@ -274,7 +274,7 @@ pub struct RecordingStartOptions {
 }
 
 /// Someone cancelled the start while the microphone was still opening.
-const START_CANCELLED: &str = "Recording start reservation was lost before the microphone opened";
+pub(crate) const START_CANCELLED: &str = "Recording start reservation was lost before the microphone opened";
 
 pub fn start_recording_session(
     app: &AppHandle,
