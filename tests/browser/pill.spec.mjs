@@ -376,7 +376,10 @@ test('clears its words before anything passes them on the way to the opposite ed
   expect(crossings).toEqual([]);
   // It flew away from the pointer, so it lands closed, with its words back.
   expect((await settle(pill)).height).toBe(32);
-  await expect(page.locator('.word', { hasText: 'Service isn’t answering' })).toHaveCSS('opacity', '1');
+  // The copy that faded out at takeoff keeps its text.
+  const strengths = () => page.locator('.word', { hasText: 'Service isn’t answering' })
+    .evaluateAll(nodes => nodes.map(node => Number(getComputedStyle(node).opacity)).filter(opacity => opacity > 0));
+  await expect.poll(strengths).toEqual([1]);
 });
 
 test('keeps the sign and its words together while the capsule grows on the right edge', async ({ page, session }) => {
