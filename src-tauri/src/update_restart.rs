@@ -237,14 +237,27 @@ pub(crate) fn should_start_quietly() -> bool {
 }
 
 /// For an update that goes in without the usual restart. If it did not, the
-/// next start can say so.
+/// next start can say so. The user opens Verenu then, so it opens normally.
 #[cfg(windows)]
 pub(crate) fn note_pending_install() {
     let version = lock(&STATUS).version.clone();
-    let window = WindowState { focused: true, saved_at: chrono::Utc::now().timestamp(), ..Default::default() };
-    if let Err(error) = write_marker(&Marker { version, window }) {
+    if let Err(error) = write_marker(&Marker { version, window: WindowState::default() }) {
         log::warn!("update restart: could not leave a note: {error}");
     }
+}
+
+/// The user opened Verenu while the update went in, so the next start shows
+/// the window as usual, even if it was hidden before.
+#[cfg(windows)]
+pub(crate) fn open_normally() {
+    let Some(marker) = std::fs::read(marker_path()).ok().and_then(|bytes| without_window(&bytes)) else { return };
+    let _ = write_marker(&marker);
+}
+
+#[cfg(any(windows, test))]
+fn without_window(bytes: &[u8]) -> Option<Marker> {
+    let marker = serde_json::from_slice::<Marker>(bytes).ok()?;
+    Some(Marker { window: WindowState::default(), ..marker })
 }
 
 /// Drops the note, so the next start is an ordinary one.
@@ -366,6 +379,14 @@ mod tests {
         let (window, failed) = parse_marker(&marker("0.22.0", window), "0.21.0", 1010);
         assert!(window.unwrap().hidden);
         assert_eq!(failed.as_deref(), Some("0.22.0"));
+    }
+
+    #[test]
+    fn opening_verenu_by_hand_drops_the_window_but_not_the_version() {
+        let window = WindowState { hidden: true, saved_at: 1000, ..Default::default() };
+        let opened = serde_json::to_vec(&without_window(&marker("0.22.0", window)).unwrap()).unwrap();
+        assert_eq!(parse_marker(&opened, "0.22.0", 1_800_000_000), (None, None));
+        assert_eq!(parse_marker(&opened, "0.21.0", 1_800_000_000), (None, Some("0.22.0".into())));
     }
 
     #[test]

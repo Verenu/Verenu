@@ -1,5 +1,4 @@
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::time::Duration;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
@@ -11,6 +10,8 @@ use windows::Win32::System::Threading::{
 
 const MUTEX_NAME: &str = "Local\\Verenu.SingleInstance.v1";
 const EVENT_NAME: &str = "Local\\Verenu.SingleInstance.Takeover.v1";
+/// How often a waiting launch repeats its request to take over.
+const REPEAT_MS: u32 = 500;
 
 /// Exists for as long as an update is being installed.
 const INSTALLING_NAME: &str = "Local\\Verenu.Installing.v1";
@@ -36,48 +37,41 @@ pub(crate) fn acquire() -> Guard {
     let mutex_name = wide(MUTEX_NAME);
     let event_name = wide(EVENT_NAME);
 
-    loop {
-        let event = unsafe {
-            CreateEventW(None, false, false, PCWSTR(event_name.as_ptr()))
-                .expect("failed to create Verenu takeover event")
-        };
-        let event = unsafe { OwnedHandle::from_raw_handle(event.0) };
-        let mutex = unsafe {
-            CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr()))
-                .expect("failed to create Verenu single-instance mutex")
-        };
-        let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-        let mutex = unsafe { OwnedHandle::from_raw_handle(mutex.0) };
+    let event = unsafe {
+        CreateEventW(None, false, false, PCWSTR(event_name.as_ptr()))
+            .expect("failed to create Verenu takeover event")
+    };
+    let event = unsafe { OwnedHandle::from_raw_handle(event.0) };
+    let mutex = unsafe {
+        CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr()))
+            .expect("failed to create Verenu single-instance mutex")
+    };
+    let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let mutex = unsafe { OwnedHandle::from_raw_handle(mutex.0) };
 
-        if !already_exists {
-            return Guard {
-                mutex,
-                _event: event,
-            };
-        }
-
-        unsafe {
-            let _ = SetEvent(HANDLE(event.as_raw_handle()));
-        }
-        let result = unsafe { WaitForSingleObject(HANDLE(mutex.as_raw_handle()), 15_000) };
-        if result == WAIT_OBJECT_0 || result == WAIT_ABANDONED_0 {
-            // A process that never listened leaves the request behind, and this
-            // one would take it for its own.
+    if already_exists {
+        // Repeated often, so a launch that is still waiting takes over while
+        // the one before it starts, not when it is already in use.
+        let result = loop {
             unsafe {
-                let _ = ResetEvent(HANDLE(event.as_raw_handle()));
+                let _ = SetEvent(HANDLE(event.as_raw_handle()));
             }
-            return Guard {
-                mutex,
-                _event: event,
-            };
-        }
-
-        drop(mutex);
-        drop(event);
-        if result != WAIT_TIMEOUT {
+            let result = unsafe { WaitForSingleObject(HANDLE(mutex.as_raw_handle()), REPEAT_MS) };
+            if result != WAIT_TIMEOUT {
+                break result;
+            }
+        };
+        if result != WAIT_OBJECT_0 && result != WAIT_ABANDONED_0 {
             panic!("failed waiting for the previous Verenu instance to exit");
         }
-        std::thread::sleep(Duration::from_millis(100));
+        // Requests meant for the previous process would end this one.
+        unsafe {
+            let _ = ResetEvent(HANDLE(event.as_raw_handle()));
+        }
+    }
+    Guard {
+        mutex,
+        _event: event,
     }
 }
 
@@ -187,6 +181,27 @@ fn wide(value: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_waiting_launch_repeats_its_request_and_does_not_keep_it() {
+        let running = acquire();
+        let request = event(EVENT_NAME, false).unwrap();
+        let (started, has_started) = std::sync::mpsc::channel();
+        let (finish, may_finish) = std::sync::mpsc::channel::<()>();
+        let waiting = std::thread::spawn(move || {
+            let guard = acquire();
+            started.send(()).unwrap();
+            let _ = may_finish.recv();
+            drop(guard);
+        });
+        assert!(wait(&request, 5_000));
+        assert!(wait(&request, 5_000));
+        drop(running);
+        has_started.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert!(!wait(&request, 0));
+        finish.send(()).unwrap();
+        waiting.join().unwrap();
+    }
 
     #[test]
     fn a_launch_during_an_install_ends_and_is_made_up_for() {
