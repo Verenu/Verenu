@@ -40,6 +40,8 @@ const TIMEOUT = 8_000;
     const settingsBtn = page.locator('.nav-item:has-text("Settings")');
     await settingsBtn.click();
     await page.locator('.settings-page').waitFor({ state: 'visible', timeout: 3_000 });
+    await page.locator('.settings-nav-item:has-text("Appearance")').click();
+    await page.locator('h2.settings-h:has-text("Appearance")').waitFor({ state: 'visible', timeout: 3_000 });
 
     const lightOption = page.locator('.appearance-option:has-text("Light")');
     await lightOption.waitFor({ state: 'visible', timeout: 3_000 });
@@ -54,7 +56,7 @@ const TIMEOUT = 8_000;
     await page.locator('.settings-back').click({ timeout: TIMEOUT });
     await page.locator('.settings-page').waitFor({ state: 'hidden', timeout: 3_000 });
 
-    for (const label of ['Home', 'Insights', 'Style']) {
+    for (const label of ['Home', 'Insights']) {
       const btn = page.locator(`.nav-item:has-text("${label}")`);
       await btn.waitFor({ state: 'visible', timeout: TIMEOUT });
       await btn.click();

@@ -357,7 +357,8 @@
   </PhoneStack>
 {:else if appStore.settingsOpen}
   <div class="settings-overlay-wrap">
-    <div class="settings-overlay" aria-hidden="true" onclick={close} in:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }} out:pageGone></div>
+    <!-- Only this empty sheet fades out. The page on it is gone at once, so two pages never show together. -->
+    <div class="settings-overlay" aria-hidden="true" onclick={close} in:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }} out:modalBackdrop={{ duration: motionMs(MOTION_MS.base) }}></div>
     <div
       bind:this={settingsPageEl}
       class="settings-page"

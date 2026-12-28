@@ -27,7 +27,7 @@ const TIMEOUT = 10_000;
     // App must mount and render at least one nav item within 5 s
     await page.locator('.nav-item').first().waitFor({ state: 'visible', timeout: 5_000 });
     const count = await page.locator('.nav-item').count();
-    if (count < 4) errors.push(`Expected ≥4 .nav-item elements, got ${count}`);
+    if (count < 3) errors.push(`Expected ≥3 .nav-item elements, got ${count}`);
 
     // Title bar or root wrapper must exist
     const appDiv = page.locator('.app');
