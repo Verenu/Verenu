@@ -16,10 +16,10 @@
   import { fmtDuration } from '../insights/helpers';
   import HistoryToolbar from './HistoryToolbar.svelte';
   import HistoryRowMenu from './HistoryRowMenu.svelte';
-  import { lookOf, planMoves, playMoves, type Box, type Look } from './rearrange';
+  import { lookOf, planMoves, playMoves, type Box, type Look, type Order } from './rearrange';
   import { indexAt, offsets, viewFor, type VirtualView } from './virtualWindow';
   import type { InstalledApp } from '../../appMappings';
-  import { fmtTime, formatAppLabel, historyItems, type Entry, type RenderItem } from './helpers';
+  import { fmtTime, formatAppLabel, historyItems, itemOrder, type Entry, type RenderItem } from './helpers';
 
   type Props = {
     recents: Entry[];
@@ -291,7 +291,7 @@
     untrack(refreshView);
   });
 
-  const keyOf = new WeakMap<Element, { key: string; id: number | null }>();
+  const keyOf = new WeakMap<Element, { key: string; id: number | null; order: Order }>();
   // Chromium holds the reading position itself when rows above change height. WebKit does not.
   const holdsPosition = typeof CSS !== 'undefined' && CSS.supports('overflow-anchor', 'auto');
 
@@ -337,7 +337,7 @@
 
   function measured(node: HTMLElement, item: RenderItem) {
     const id = item.type === 'row' && (item.entry.clean_text.length > MAYBE_LONG || item.entry.clean_text.includes('\n')) ? item.entry.id : null;
-    keyOf.set(node, { key: item.key, id });
+    keyOf.set(node, { key: item.key, id, order: itemOrder(item) });
     rowObserver.observe(node);
     return { destroy: () => rowObserver.unobserve(node) };
   }
@@ -390,6 +390,8 @@
   let bodyEl = $state<HTMLElement | null>(null);
   let shownFor = untrack(() => resultsFor);
   let endMoves = () => {};
+  /** Where the rows on their way out belong, in case the next filter wants them back. */
+  let leaving = new Map<string, Order>();
 
   /** A heading's key names the first entry under it. Here it is the same heading as long as the day is. */
   const sameKey = (key: string) => key.replace(/^(day-.+)-\d+$/, '$1');
@@ -402,7 +404,7 @@
       if (!known) continue;
       const key = sameKey(known.key);
       const { top, height } = node.getBoundingClientRect();
-      boxes.push({ key, top, height });
+      boxes.push({ key, top, height, order: known.order });
       nodes.set(key, node as HTMLElement);
     }
     return { boxes, nodes };
@@ -418,12 +420,13 @@
       // Rows that are still folding away from the last change are on screen too.
       for (const node of bodyEl.querySelectorAll<HTMLElement>('.leaving-rows > *')) {
         const key = node.dataset.key ?? '';
-        if (nodes.has(key)) continue;
+        const order = leaving.get(key);
+        if (!order || nodes.has(key)) continue;
         const { top, height } = node.getBoundingClientRect();
-        boxes.push({ key, top, height });
+        boxes.push({ key, top, height, order });
         nodes.set(key, node);
       }
-      const before = boxes.filter((box) => box.top < floor && box.top + box.height > ceiling).sort((a, b) => a.top - b.top);
+      const before = boxes.filter((box) => box.top < floor && box.top + box.height > ceiling);
       const looks = new Map<string, Look>();
       for (const { key } of before) {
         const look = lookOf(nodes.get(key)!);
@@ -466,6 +469,7 @@
     }
     const listed = new Set(items.map((item) => sameKey(item.key)));
     const after = longer ? rowsDrawn().boxes : boxes;
+    leaving = new Map(before.map((box) => [box.key, box.order]));
     // Rows on their way in or out reach past the end of the list. The page must not grow a scroll bar for them.
     fill(0);
     style.marginBottom = `${-padding}px`;

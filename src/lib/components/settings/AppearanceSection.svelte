@@ -15,6 +15,7 @@
     type CustomTheme,
     type SavedTheme,
   } from '../../customTheme';
+  import { accentPickedInTheme, isPlainInk } from '../../accentTheme';
   import { applyLook, appearanceSettled, snapshotAppearance, type AppearanceSnapshot } from '../../appearanceActions';
   import { effectiveAccent, resolvePalette } from '../../omarchyTheme';
   import { guardThemeEditor, openThemeEditor, themeEditor } from '../../themeEditor.svelte';
@@ -127,7 +128,7 @@
   const themeName = $derived(activeSaved?.name ?? activePreset?.label ?? 'your colors');
 
   function stockLook(theme: 'light' | 'dark'): ScopedLook {
-    return { theme, palette: null, accent: carriedAccent };
+    return { theme, palette: null, accent: isPlainInk(carriedAccent) ? null : carriedAccent };
   }
   function modeLook(mode: AppearanceMode): ScopedLook {
     const omarchy = mode === 'system' || mode === 'omarchy' ? appStore.omarchyTheme : null;
@@ -188,7 +189,8 @@
     void guardThemeEditor(() => void changeLook('Theme turned off', (from) => ({ ...from, mode: plainMode(), accent: carriedAccent })));
   }
 
-  function chooseAccent(color: string | null) {
+  function chooseAccent(picked: string | null) {
+    const color = currentPalette ? accentPickedInTheme(picked) : picked;
     if (busy || color === appStore.accentColor) return;
     // Dragging through the color picker is one change, not fifty.
     const sameDrag = lastChange?.label === ACCENT_CHANGE && Date.now() - accentChangedAt < 1200;

@@ -3,6 +3,7 @@
   import { fmtPercent } from './analytics';
   import { fmtDay, fmtNumber, parseLocalDay } from './helpers';
   import { fmtFutureDay, nextMilestone, paceOf } from './story';
+  import { MOTION_MS, motionMs, reducedMotionEnabled } from '../../motion';
   import { insightsSession } from './session.svelte';
   import type { InsightsPayload } from './types';
 
@@ -30,12 +31,15 @@
     return rows;
   });
 
-  /** The next frame, because a page that opens first goes to its top. */
+  /** The page opens at its top, with its name and the way back. Then it scrolls down to the row, only as far as needed. */
   function streakRow(node: HTMLElement, wanted: boolean) {
     if (!wanted) return;
     insightsSession.showStreak = false;
-    const frame = requestAnimationFrame(() => { node.scrollIntoView({ block: 'center' }); node.classList.add('lit'); });
-    return { destroy: () => cancelAnimationFrame(frame) };
+    const timer = setTimeout(() => {
+      node.scrollIntoView({ block: 'nearest', behavior: reducedMotionEnabled() ? 'auto' : 'smooth' });
+      node.classList.add('lit');
+    }, motionMs(MOTION_MS.panel));
+    return { destroy: () => clearTimeout(timer) };
   }
 </script>
 
@@ -64,8 +68,9 @@
   .track { height: 6px; overflow: hidden; border-radius: var(--r-full); background: var(--paper-3); }
   .track span { display: block; height: 100%; min-width: 6px; border-radius: inherit; background: var(--voice); }
   /* The same light as a setting that search opened, reaching past the text like a row on Home. */
+  tr { scroll-margin-block: 72px; }
   tr:global(.lit) { position: relative; isolation: isolate; }
-  tr:global(.lit) th::before { content: ''; position: absolute; z-index: -1; inset: 0 -10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--voice) 16%, transparent); opacity: 0; animation: streak-lit 2200ms 200ms var(--ui-ease-out); pointer-events: none; }
+  tr:global(.lit) th::before { content: ''; position: absolute; z-index: -1; inset: 0 -10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--voice) 16%, transparent); opacity: 0; animation: streak-lit 2200ms 420ms var(--ui-ease-out); pointer-events: none; }
   @keyframes streak-lit { 14%, 72% { opacity: 1; } }
   .next { margin: var(--s-2) 0 0; color: var(--ink-mute); font-size: var(--fs-small); }
 </style>

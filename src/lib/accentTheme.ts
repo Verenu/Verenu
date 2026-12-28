@@ -38,6 +38,20 @@ export function isAdaptiveDefaultAccent(value: unknown): boolean {
   return normalized === '#000000' || normalized === '#FFFFFF';
 }
 
+/**
+ * Exact black and white are stored as "no accent", which a theme fills with its own. Someone who picks one of them in a
+ * theme gets the neighboring color, which looks the same and stays.
+ */
+const PICKED: Record<string, string> = { '#000000': '#010101', '#FFFFFF': '#FEFEFE' };
+export function accentPickedInTheme(value: string | null): string | null {
+  const normalized = normalizeAccentColor(value);
+  return normalized ? PICKED[normalized] ?? normalized : null;
+}
+
+export function isPlainInk(value: string | null): boolean {
+  return isAdaptiveDefaultAccent(value) || Object.values(PICKED).includes(normalizeAccentColor(value) ?? '');
+}
+
 export function foregroundForAccent(hex: string): '#17100C' | '#FFFFFF' {
   const normalized = normalizeAccentColor(hex);
   if (!normalized) return '#FFFFFF';

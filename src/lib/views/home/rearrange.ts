@@ -1,7 +1,10 @@
 import { MOTION_MS } from '../../motion';
 
-/** Where a row is in the window. */
-export type Box = { key: string; top: number; height: number };
+/** Newest first: a time, and the id for entries of the same second. */
+export type Order = readonly [time: number, id: number];
+
+/** Where a row is in the window, and where it belongs among all rows, also those of another filter. */
+export type Box = { key: string; top: number; height: number; order: Order };
 
 /**
  * `glide` rows are in both lists, or come in from past the end of the old one. `unfold` rows are new between two others,
@@ -11,55 +14,47 @@ export type Move = { key: string; kind: 'glide' | 'unfold' | 'fold' | 'leave'; f
 
 /**
  * Works out how one list turns into another. Every row moves along the same curve from its old place to its new one, and a
- * row that comes or goes has no height at that end. That is what a real fold would look like, so rows never cross.
+ * row that comes or goes has no height at that end. The rows of both lists keep one order, so they never cross, not even
+ * when the next filter takes over halfway.
  *
- * @param before The rows on screen, top to bottom.
- * @param after The rows drawn now, top to bottom.
+ * @param before The rows on screen, in any order.
+ * @param after The rows drawn now.
  * @param listed Whether a row that is not drawn is still in the list.
  */
 export function planMoves(before: readonly Box[], after: readonly Box[], listed: (key: string) => boolean): Move[] {
-  const drawn = new Set(after.map((box) => box.key));
-  const afterEnd = after.length ? after[after.length - 1].top + after[after.length - 1].height : before[0]?.top ?? 0;
-  // Rows that are listed but not drawn are further down than anything on screen, one after the other.
-  const target = new Map(after.map((box) => [box.key, box]));
-  const leaving: Box[] = [];
-  let end = afterEnd;
-  for (const box of before) {
-    if (drawn.has(box.key) || !listed(box.key)) continue;
-    target.set(box.key, { ...box, top: end });
-    leaving.push(box);
-    end += box.height;
-  }
-  const source = new Map(before.map((box) => [box.key, box.top]));
-  const sequence = [...after, ...leaving];
+  const old = new Map(before.map((box) => [box.key, box]));
+  const drawn = new Map(after.map((box) => [box.key, box]));
+  const all = [...after, ...before.filter((box) => !drawn.has(box.key))]
+    .sort((a, b) => b.order[0] - a.order[0] || b.order[1] - a.order[1]);
 
-  const moves: Move[] = [];
-  let shared = -1;
-  sequence.forEach((box, index) => { if (source.has(box.key)) shared = index; });
-  let nextOld = 0;
-  for (let index = shared; index >= 0; index -= 1) {
-    const box = sequence[index];
-    const from = source.get(box.key);
-    if (from !== undefined) nextOld = from;
-    if (drawn.has(box.key)) moves.push({ key: box.key, kind: from === undefined ? 'unfold' : 'glide', from: from ?? nextOld, to: box.top, height: box.height });
-    else moves.push({ key: box.key, kind: 'leave', from: from ?? nextOld, to: target.get(box.key)?.top ?? end, height: box.height });
+  // Where each row starts. A new one opens right above the next row that was there, or follows the old list up in one piece.
+  const from = new Map<string, number>();
+  let last = -1;
+  all.forEach((box, index) => { if (old.has(box.key)) last = index; });
+  let next = 0;
+  for (let index = last; index >= 0; index -= 1) {
+    next = old.get(all[index].key)?.top ?? next;
+    from.set(all[index].key, next);
   }
-  // Past the last row both lists share, the new ones follow the old list up in one piece.
-  const last = before[before.length - 1];
-  let start = last ? last.top + last.height : (after[0]?.top ?? 0) + 10;
-  for (const box of sequence.slice(shared + 1)) {
-    moves.push({ key: box.key, kind: 'glide', from: start, to: box.top, height: box.height, fade: true });
+  const bottom = last < 0 ? undefined : old.get(all[last].key);
+  let start = bottom ? bottom.top + bottom.height : (after[0]?.top ?? 0) + 10;
+  for (const box of all.slice(last + 1)) {
+    from.set(box.key, start);
     start += box.height;
   }
 
-  // A row that is gone folds away right under the shared row above it, and ahead of any new ones there.
-  let gap = sequence[0]?.top ?? before[0]?.top ?? 0;
-  for (const box of before) {
-    const to = target.get(box.key);
-    if (to) gap = to.top + to.height;
-    else moves.push({ key: box.key, kind: 'fold', from: box.top, to: gap, height: box.height });
-  }
-  return moves;
+  // Where each row ends. One that is gone folds away right under the row above it. One that is listed but not drawn is
+  // further down than anything on screen.
+  let end = Math.min(...[...after, ...(after.length ? [] : before)].map((box) => box.top));
+  return all.map((box, index) => {
+    const place = drawn.get(box.key);
+    const move = { key: box.key, from: from.get(box.key)!, to: place?.top ?? end, height: box.height };
+    if (!place && !listed(box.key)) return { ...move, kind: 'fold' };
+    end = move.to + box.height;
+    if (!place) return { ...move, kind: 'leave' };
+    if (index > last) return { ...move, kind: 'glide', fade: true };
+    return { ...move, kind: old.has(box.key) ? 'glide' : 'unfold' };
+  });
 }
 
 /** How much of a row shows while it is on its way in or out. */

@@ -31,7 +31,7 @@ The sidebar is visibly darker than the page in both themes, so the page reads as
 
 ## Accent
 
-Ink is the default accent: black in light mode, white in dark mode. Users can replace it in **Settings -> Appearance**. Custom accents are stored as a six-digit hex color, and the app derives readable soft, ink, and foreground variants. Exact `#000000` and `#FFFFFF` picks are treated as adaptive defaults and stored as unset.
+Ink is the default accent: black in light mode, white in dark mode. Users can replace it in **Settings -> Appearance**. Custom accents are stored as a six-digit hex color, and the app derives readable soft, ink, and foreground variants. Exact `#000000` and `#FFFFFF` picks are treated as adaptive defaults and stored as unset. While a theme is active they are stored as `#010101` and `#FEFEFE` instead, so the theme does not replace them with its own accent.
 
 | Token | Usage |
 |---|---|

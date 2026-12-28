@@ -3,7 +3,9 @@ import {
   applyAccentTheme,
   foregroundForAccent,
   foregroundForDarkSurface,
+  accentPickedInTheme,
   isAdaptiveDefaultAccent,
+  isPlainInk,
   normalizeAccentColor,
   liveAccent,
   voiceForAccent,
@@ -22,6 +24,12 @@ describe('accent theme', () => {
     expect(isAdaptiveDefaultAccent('#ffffff')).toBe(true);
     expect(isAdaptiveDefaultAccent('#000001')).toBe(false);
     expect(isAdaptiveDefaultAccent('#FEFEFE')).toBe(false);
+    // White picked in a theme is kept as white, and goes back to the default without one.
+    expect(accentPickedInTheme('#ffffff')).toBe('#FEFEFE');
+    expect(accentPickedInTheme('#4F7FD8')).toBe('#4F7FD8');
+    expect(accentPickedInTheme(null)).toBeNull();
+    expect(isPlainInk('#FEFEFE')).toBe(true);
+    expect(isPlainInk('#4F7FD8')).toBe(false);
   });
 
   it('chooses a readable foreground for light and dark accents', () => {

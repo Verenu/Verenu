@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { planMoves, type Box, type Move } from './rearrange';
 
-/** Stacks rows from `top`, 40 px each unless said otherwise. */
-const stack = (keys: string, top = 100, height = 40): Box[] => [...keys].map((key, index) => ({ key, top: top + index * height, height }));
+/** Stacks rows from `top`, 40 px each unless said otherwise. They belong in alphabetical order. */
+const stack = (keys: string, top = 100, height = 40): Box[] => [...keys].map((key, index) => ({ key, top: top + index * height, height, order: [-key.charCodeAt(0), 0] }));
 const all = (keys: string) => (key: string) => keys.includes(key);
 
 /** Where a move is at `t`, from 0 to 1. */
@@ -39,9 +39,22 @@ describe('planMoves', () => {
   });
 
   it('never lets rows cross when the lists have nothing or only something in common', () => {
-    expectNoCrossing(planMoves(stack('abc'), stack('xyz'), all('xyz')));
-    expectNoCrossing(planMoves(stack('ab'), stack('xb'), all('xb')));
-    expectNoCrossing(planMoves(stack('abcd', 60, 90), stack('xbydz'), all('xbydz')));
+    expectNoCrossing(planMoves(stack('ace'), stack('bdf'), all('bdf')));
+    expectNoCrossing(planMoves(stack('bc'), stack('ac'), all('ac')));
+    expectNoCrossing(planMoves(stack('bdfh', 60, 90), stack('adegx'), all('adegx')));
+  });
+
+  it('keeps the order when another filter takes over at any moment', () => {
+    for (const caught of [0.1, 0.5, 0.9]) {
+      let boxes = stack('abcdefgh');
+      for (const keys of ['beh', 'cdg', 'abcdefgh', 'f', 'ah']) {
+        const after = stack(keys);
+        const moves = planMoves(boxes, after, all(keys));
+        const order = [...moves].sort((a, b) => at(a, caught).top - at(b, caught).top || a.key.localeCompare(b.key)).map((move) => move.key);
+        expect(order, `${keys} at ${caught}`).toEqual([...order].sort());
+        boxes = moves.map((move) => ({ key: move.key, top: at(move, caught).top, height: move.height, order: [-move.key.charCodeAt(0), 0] }));
+      }
+    }
   });
 
   it('copes with an empty list on either side', () => {

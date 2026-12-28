@@ -60,7 +60,7 @@
       autocomplete="off"
       aria-label="Search history"
       oninput={(event) => onSearchChange(event.currentTarget.value)}
-      onkeydown={(event) => { if (event.key === 'Escape' && search) { event.stopPropagation(); onSearchChange(''); } }}
+      onkeydown={(event) => { if (event.key === 'Escape' && search && !open) { event.stopPropagation(); onSearchChange(''); } }}
     />
     {#if search}
       <button type="button" class="icon-btn clear-btn" aria-label="Clear search" onclick={() => { onSearchChange(''); inputEl?.focus(); }} transition:scale={{ start: 0.5, duration: motionMs(MOTION_MS.fast), easing: quartOut }}><Icon name="close" size={12} /></button>

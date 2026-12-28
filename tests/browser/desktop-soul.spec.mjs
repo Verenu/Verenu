@@ -818,8 +818,8 @@ test('a search closes the menu of a dictation, and Escape closes one thing at a 
   await page.setViewportSize({ width: 1280, height: 820 });
   const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
   db.exec('PRAGMA busy_timeout=5000');
-  const insert = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,app_name) VALUES(?1,?1,2,2,2000,'escape-fixture','Synthetic App') RETURNING id");
-  const ids = ['Synthetic heron', 'Synthetic otter'].map((text) => insert.get(text).id);
+  const insert = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used,app_name) VALUES(?1,?1,2,2,2000,'escape-fixture',?2) RETURNING id");
+  const ids = [['Synthetic heron', 'Synthetic App'], ['Synthetic otter', 'Synthetic App'], ['Synthetic third', 'Synthetic Other']].map((row) => insert.get(...row).id);
   try {
     await page.reload();
     const row = page.locator('.day-row').filter({ hasText: 'Synthetic otter' });
@@ -831,6 +831,13 @@ test('a search closes the menu of a dictation, and Escape closes one thing at a 
     await expect(row).toHaveCount(0);
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(page.getByLabel('Search history')).toBeFocused();
+    // The app menu is open over a search. The search stays until the menu is gone.
+    const apps = page.locator('.history-app-dropdown .ui-dropdown-trigger');
+    await apps.click();
+    await page.keyboard.press('Control+f');
+    await page.keyboard.press('Escape');
+    await expect(apps).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByLabel('Search history')).toHaveValue('heron');
 
     await page.locator('[data-debug-id="nav.insights"]').click();
     await page.locator('[data-insight="places"]').click();
