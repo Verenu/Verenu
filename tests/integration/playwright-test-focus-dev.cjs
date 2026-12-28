@@ -12,7 +12,11 @@ const expected = 'The model picker opens from the keyboard, retains focus, and c
   const failures = [];
 
   try {
-    await seedDevState(page, { settings: { setup_complete: true, advanced_model_ui: true } });
+    // The picker opens when there is a model to pick. With nothing set up the same button leads to the choices below it.
+    await seedDevState(page, {
+      settings: { setup_complete: true, advanced_model_ui: true },
+      localSttModels: { 'parakeet-v3': { downloaded: true } },
+    });
     await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
     await openSettings(page);
     await page.locator('.settings-nav-item', { hasText: 'Models' }).click({ timeout: TIMEOUT });

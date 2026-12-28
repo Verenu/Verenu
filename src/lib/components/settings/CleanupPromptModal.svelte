@@ -8,6 +8,7 @@
     closeCleanupPromptEditor,
   } from '../../stores.svelte';
   import { portal } from '../../portal';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import { qualifiedModelLabel } from './models';
   import { modalFocusTrap } from '../../modalFocus';
   import { phone } from '../../phone/phone.svelte';
@@ -42,6 +43,8 @@
   let modalEl = $state<HTMLDivElement | null>(null);
 
   let draft = $state('');
+  let savedText = $state('');
+  let leaving = $state(false);
   let defaultText = $state('');
   let loading = $state(false);
   let testState = $state<TestStatus>({ status: 'idle' });
@@ -130,7 +133,7 @@
       if (styleKey) stylePrompts = await invoke<typeof stylePrompts>('get_setting', { key: 'style_prompt_instructions' }) ?? {};
       const saved = (styleKey ? stylePrompts[styleKey] ?? '' : cleanupPromptStore.override).trim();
       const text = saved || def;
-      draft = text;
+      draft = savedText = text;
       runLint(text);
     } catch (err) {
       if (isMounted) console.error('CleanupPromptModal loadDraft failed:', err);
@@ -217,8 +220,11 @@
     runLint(defaultText);
   }
 
+  /** Asks only when words someone typed would be lost. The saved text and the default can both be had again. */
   function handleClose() {
-    closeCleanupPromptEditor();
+    const typed = ![savedText.trim(), defaultText.trim()].includes(draft.trim());
+    if (!phone.on && !loading && testState.status !== 'passed' && typed) leaving = true;
+    else closeCleanupPromptEditor();
   }
 
   function onBackdropClick() {
@@ -251,6 +257,17 @@
   );
   const showSaveAnyway = $derived(testState.status === 'failed');
 </script>
+
+{#if leaving}
+  <ConfirmDialog
+    title="Close without saving?"
+    body={`Your changes to ${styleKey ? 'these instructions' : 'the prompt'} are not saved yet.`}
+    confirmLabel="Discard changes"
+    danger
+    oncancel={() => (leaving = false)}
+    onconfirm={() => { leaving = false; closeCleanupPromptEditor(); }}
+  />
+{/if}
 
 <div class="prompt-modal-wrap" use:portal>
   <div

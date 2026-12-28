@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PICKED } from './modelChoice';
 import type { Preset } from './modelPresets';
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -10,7 +11,7 @@ vi.mock('../../transcriptionModelStore.svelte', () => ({ refreshTranscriptionMod
 import { localLlmStore } from '../../localLlmStore.svelte';
 import { localSttStore } from '../../localSttStore.svelte';
 import { localModelDownloads } from './localModelDownloads';
-import { presetDownload } from './presetDownload.svelte';
+import { downloadPercent, presetDownload } from './presetDownload.svelte';
 
 const chosen = { speech: 'groq/whisper-large-v3-turbo', cleanup: 'groq/qwen/qwen3.8-27b' };
 const speech = { task: 'transcription', id: 'parakeet-v3', name: 'Parakeet', sizeMb: 1 } as const;
@@ -120,5 +121,52 @@ describe('a preset that finishes downloading while the page is closed', () => {
     presetDownload.start(preset, [cleanup], true, chosen);
     await settled();
     expect(saves()).toEqual([]);
+  });
+
+  it('ends as soon as one of its downloads is given up, also while the other goes on', async () => {
+    Object.assign(files, { speech: false });
+    vi.spyOn(localModelDownloads.transcription, 'download').mockReturnValueOnce(new Promise(() => {}));
+    vi.mocked(localModelDownloads.cleanup.download).mockResolvedValueOnce(false);
+    presetDownload.start(preset, [speech, cleanup], true, chosen);
+    expect(presetDownload.preset).toBe(preset);
+    await settled();
+    expect(saves()).toEqual([]);
+  });
+
+  it('stops the other download when one of the two is cancelled, but not when one goes wrong', async () => {
+    Object.assign(files, { speech: false });
+    localSttStore.models = [{ id: speech.id, is_downloaded: false, is_downloading: false }] as unknown as typeof localSttStore.models;
+    localLlmStore.models = [{ id: cleanup.id, is_downloaded: false, is_downloading: true }] as unknown as typeof localLlmStore.models;
+    const cancel = vi.spyOn(localModelDownloads.cleanup, 'cancel').mockResolvedValue(undefined as never);
+    const giveUp = async (error: string | null) => {
+      cancel.mockClear();
+      localSttStore.downloadError = (error ? { [speech.id]: error } : {}) as typeof localSttStore.downloadError;
+      vi.spyOn(localModelDownloads.transcription, 'download').mockResolvedValueOnce(false);
+      presetDownload.start(preset, [speech, cleanup], true, chosen);
+      await settled();
+      return cancel.mock.calls.map(([id]) => id);
+    };
+    expect(await giveUp(null)).toEqual([cleanup.id]);
+    expect(await giveUp('disk full')).toEqual([]);
+    localSttStore.downloadError = {};
+  });
+
+  it('keeps waiting for an exact model when only the other step was changed', () => {
+    const picked = { ...preset, id: PICKED, target: { ...preset.target, requiredLocalModels: [cleanup] } } as unknown as Preset;
+    vi.mocked(localModelDownloads.cleanup.download).mockReturnValueOnce(new Promise(() => {}));
+    presetDownload.start(picked, [cleanup], true, chosen);
+    presetDownload.compare({ ...chosen, speech: 'openai/gpt-transcribe' });
+    expect(presetDownload.preset).toBe(picked);
+    presetDownload.compare({ ...chosen, cleanup: 'openai/gpt-6-luna' });
+    expect(presetDownload.preset).toBeNull();
+  });
+
+  it('counts only the files that were still missing', () => {
+    vi.mocked(localModelDownloads.cleanup.download).mockReturnValueOnce(new Promise(() => {}));
+    presetDownload.start(preset, [cleanup], true, chosen);
+    localLlmStore.downloadProgress = { [cleanup.id]: { progress: 0.5 } } as unknown as typeof localLlmStore.downloadProgress;
+    expect(downloadPercent(preset)).toBe(50);
+    localLlmStore.downloadProgress = {};
+    presetDownload.clear();
   });
 });

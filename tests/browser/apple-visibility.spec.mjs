@@ -10,7 +10,7 @@ test('native device eligibility controls Apple picker options without replacing 
     await page.reload();
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.models"]').click();
-    await page.getByRole('button', { name: 'Change model', exact: true }).last().click();
+    await page.getByRole('button', { name: /^Change the cleanup model/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     if (supported) await expect(dialog).toContainText('Apple Intelligence');

@@ -10,7 +10,7 @@ The format is under **More options**.
 | Anthropic compatible | Not supported | `/messages` |
 | xAI compatible | `/stt`, multipart audio | `/chat/completions` |
 
-Enter at least one model for each task. These IDs belong to your endpoint. Verenu does not discover or verify their capabilities. Choose them in **Settings > Models & providers > More options > Change model**, where they appear under your provider's name. They can also be used as fallbacks.
+Enter at least one model for each task. These IDs belong to your endpoint. Verenu does not discover or verify their capabilities. Choose them in **Settings > Models & providers** with **Change** beside Speech or Cleanup, where they appear under your provider's name. They can also be used as backups.
 
 Paste the API key while adding the service, or edit the service to add it later. A failed `/models` check can be inconclusive when the endpoint does not implement model listing. A definitive authentication rejection prevents saving the key, and a new service is then not added. Keys remain in the operating system's credential store and are never returned to the UI. Leave the key empty for an address that needs none.
 

@@ -61,7 +61,7 @@ test('custom provider editor persists, offers task models, renames, and removes 
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Models & providers', exact: true }).click();
     const transcriptionTile = page.locator('[data-setting-target="models-transcription"]');
-    await transcriptionTile.getByRole('button', { name: /Change model/ }).click();
+    await transcriptionTile.getByRole('button', { name: /^Change the speech model/ }).click();
     await page.getByText('Fixture endpoint', { exact: true }).first().waitFor();
     await page.getByText('vendor/speech', { exact: true }).first().waitFor();
     await page.getByRole('dialog').screenshot({ path: path.join(evidence, 'desktop-picker.png') });

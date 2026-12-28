@@ -1,7 +1,7 @@
 import { readinessModel } from '../../dictationReadiness';
 import type { ProviderId, ProviderModelMap, SettingsSnapshot } from '../../settings';
 import type { ActiveConfig, Preset, PresetTarget } from './modelPresets';
-import { mergeProviderModelMap, migrateSpeechPicks, splitModelId } from './models';
+import { mergeProviderModelMap, migrateSpeechPicks, splitModelId, type TaskType } from './models';
 
 export type ModelSelectionMode = 'manual' | 'fastest' | 'balanced' | 'quality';
 /** Everything that decides which models a dictation uses. */
@@ -24,13 +24,35 @@ function withOfflineBackup(target: PresetTarget, current: ModelChoice): ModelCho
   };
 }
 
+/** The id of a preset that stands for exact models someone picked before their files were here. */
+export const PICKED = 'picked';
+
+/** What is chosen now, with only the models that had to be downloaded in their place. */
+function withPicked(target: PresetTarget, current: ModelChoice, cleanupWas: boolean): ModelChoice {
+  const picked = (task: TaskType) => target.requiredLocalModels.some(model => model.task === task);
+  const next = { ...current, mode: 'manual' as const };
+  if (picked('transcription')) {
+    next.transcriptionDefaultModel = target.transcriptionDefaultModel;
+    next.transcriptionFallbacks = current.transcriptionFallbacks.filter(id => id !== target.transcriptionDefaultModel);
+  }
+  if (picked('cleanup') && target.cleanupDefaultModel) {
+    next.cleanupDefaultModel = target.cleanupDefaultModel;
+    next.cleanupFallbacks = current.cleanupFallbacks.filter(id => id !== target.cleanupDefaultModel);
+    // Choosing what does cleanup also turns it on, unless it was switched while the file downloaded.
+    if (current.cleanupEnabled === cleanupWas) next.cleanupEnabled = true;
+  }
+  return next;
+}
+
 /**
  * The choice a preset makes of what is chosen now. A download can sit between choosing a preset and using it, so
- * `cleanupWas` says whether cleanup was on back then: turning it on or off in the meantime wins.
+ * `cleanupWas` says whether cleanup was on back then: turning it on or off in the meantime wins. With `cleanupMoves` a
+ * cleanup that is off follows the preset too, so turning it on later does not bring back the service someone left.
  */
-export function presetChoice(preset: Preset, current: ModelChoice, { pickFastest = false, cleanupWas = current.cleanupEnabled } = {}): ModelChoice {
+export function presetChoice(preset: Preset, current: ModelChoice, { pickFastest = false, cleanupWas = current.cleanupEnabled, cleanupMoves = false } = {}): ModelChoice {
   const target = preset.target!;
   if (preset.id.startsWith('fallback-')) return withOfflineBackup(target, current);
+  if (preset.id === PICKED) return withPicked(target, current, cleanupWas);
   const ranked = (main: string | null, backups: string[]) => !!main && isCloudModel(main)
     && backups.some(id => isCloudModel(id) && splitModelId(id)?.provider !== splitModelId(main)?.provider);
   const others = ranked(target.transcriptionDefaultModel, target.transcriptionFallbacks) || ranked(target.cleanupDefaultModel, target.cleanupFallbacks);
@@ -42,10 +64,40 @@ export function presetChoice(preset: Preset, current: ModelChoice, { pickFastest
     transcriptionDefaultModel: target.transcriptionDefaultModel,
     transcriptionFallbacks: [...target.transcriptionFallbacks],
     dualTranscription: target.dualTranscription,
-    cleanupDefaultModel: (target.cleanupEnabled && target.cleanupDefaultModel) || current.cleanupDefaultModel,
+    cleanupDefaultModel: ((target.cleanupEnabled || (cleanupMoves && isCloudModel(target.cleanupDefaultModel ?? ''))) && target.cleanupDefaultModel) || current.cleanupDefaultModel,
     cleanupFallbacks: [...target.cleanupFallbacks],
     cleanupEnabled: current.cleanupEnabled === cleanupWas ? target.cleanupEnabled : current.cleanupEnabled,
   };
+}
+
+/**
+ * A ready-made speed for the services that are chosen now. It changes which model of a service is used, but no service
+ * joins, leaves or changes places, and a backup picked by hand stays that exact model. `readyMade` are the presets that
+ * the other backups can have come from.
+ */
+export function keepServices(preset: Preset, current: ActiveConfig, readyMade: Preset[]): Preset {
+  const target = preset.target;
+  if (!target) return preset;
+  const provider = (id: string | null | undefined) => (id ? splitModelId(id)?.provider : undefined);
+  const known = new Set(readyMade.flatMap(({ target: of }) => (of
+    ? [of.transcriptionDefaultModel, ...of.transcriptionFallbacks, of.cleanupDefaultModel, ...of.cleanupFallbacks] : [])));
+  /** The model this speed uses for the service of `id`. One on this device stays, because speeds are about services. */
+  const swap = (id: string, offered: string[]) => (isCloudModel(id) ? offered.find(other => provider(other) === provider(id)) : id);
+  const backups = (main: string | null, offered: string[], mine: string[], first: string[] = []) =>
+    [...new Set([...first, ...mine.map(id => (known.has(id) && swap(id, offered)) || id)])].filter(id => id !== main);
+
+  const speech = [target.transcriptionDefaultModel, ...target.transcriptionFallbacks];
+  // The model that was compared with another one of the same service was never a backup.
+  const [partner, ...rest] = current.transcriptionFallbacks;
+  const compared = current.dualTranscription && known.has(partner) && provider(partner) === provider(current.transcriptionDefaultModel);
+  const cleanup = target.cleanupDefaultModel ? [target.cleanupDefaultModel, ...target.cleanupFallbacks] : [];
+  const cleanupMain = cleanup.length ? swap(current.cleanupDefaultModel, cleanup) ?? target.cleanupDefaultModel : target.cleanupDefaultModel;
+  return { ...preset, target: {
+    ...target,
+    transcriptionFallbacks: backups(target.transcriptionDefaultModel, speech, compared ? rest : current.transcriptionFallbacks, target.dualTranscription ? target.transcriptionFallbacks.slice(0, 1) : []),
+    cleanupDefaultModel: cleanupMain,
+    cleanupFallbacks: backups(cleanupMain, cleanup, current.cleanupFallbacks),
+  } };
 }
 
 const modelKeys = [

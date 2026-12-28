@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dictationProblems, failureFromError } from './dictationHealth';
+import { dictationProblems, failureFromError, notSetUp } from './dictationHealth';
 import type { ReadinessInput } from './dictationReadiness';
 
 const groq: ReadinessInput = {
@@ -39,6 +39,41 @@ describe('dictation problems', () => {
     });
   });
 
+  it('says who does the work while a key is not accepted, and that nothing is blocked', () => {
+    const failure = failureFromError(REJECTED);
+    const keys = { groq: true, openai: true };
+    const [problem] = dictationProblems({ ...groq, keys, transcriptionFallbacks: ['openai/gpt-transcribe'], cleanupFallbacks: ['openai/gpt-6-luna'] }, { failure });
+    expect(problem.level).toBe('warning');
+    expect(problem.detail).toMatch(/For now, OpenAI does it instead\.$/);
+    expect(problem.detail).not.toContain('dictation failed');
+    // Another model of the same service has the same key.
+    expect(dictationProblems({ ...groq, transcriptionFallbacks: ['groq/whisper-large-v3'] }, { failure })[0].level).toBe('blocked');
+    const [speechOnly] = dictationProblems({ ...groq, keys, transcriptionFallbacks: ['openai/gpt-transcribe'] }, { failure });
+    expect(speechOnly.detail).toMatch(/For now, OpenAI does it instead, without cleanup\.$/);
+  });
+
+  it('does not blame the last dictation for a key that was turned down before other models were chosen', () => {
+    const earlier = { ...failureFromError(REJECTED)!, earlier: true };
+    const [speech] = dictationProblems(groq, { failure: earlier });
+    expect(speech).toMatchObject({ level: 'blocked', title: 'Groq did not accept your API key' });
+    expect(speech.detail).not.toContain('last dictation');
+    // Without cleanup a dictation still works.
+    const [cleanup] = dictationProblems({ ...groq, keys: { groq: true, openai: true }, transcriptionModel: 'openai/gpt-transcribe' }, { failure: earlier });
+    expect(cleanup.level).toBe('warning');
+  });
+
+  it('knows a new installation from one that lost its key', () => {
+    const untouched = { ...groq, keys: {} };
+    expect(notSetUp(untouched)).toBe(true);
+    expect(notSetUp({ ...untouched, transcriptionModel: 'openai/gpt-transcribe' })).toBe(false);
+    expect(notSetUp({ ...untouched, keys: { openai: true } })).toBe(false);
+    // One that only does cleanup leaves the question where speech runs open.
+    const custom = { id: 'custom:1', name: 'DeepSeek', requires_key: true, supports_transcription: false, supports_cleanup: true };
+    expect(notSetUp({ ...untouched, keys: { 'custom:1': true }, customProviders: [custom] })).toBe(true);
+    expect(notSetUp({ ...untouched, keys: { 'custom:1': true }, customProviders: [{ ...custom, supports_transcription: true }] })).toBe(false);
+    expect(notSetUp({ ...untouched, transcriptionFallbacks: ['local/parakeet-v3'] })).toBe(false);
+  });
+
   it('drops a failure once its service is no longer used', () => {
     const failure = failureFromError(REJECTED);
     const local = { ...groq, transcriptionModel: 'local/parakeet-v3', cleanupEnabled: false, cleanupModel: 'local/x', speechModels: [{ id: 'parakeet-v3', is_downloaded: true }] };
@@ -72,5 +107,10 @@ describe('dictation problems', () => {
   it('keeps cleanup trouble a warning, because dictation still works', () => {
     const [problem] = dictationProblems({ ...groq, cleanupModel: 'openai/gpt-6-luna' });
     expect(problem).toMatchObject({ level: 'warning', title: 'OpenAI is not connected, so cleanup is off' });
+    expect(problem.detail).toMatch(/^Dictation works/);
+    // Unless speech is out too.
+    const both = dictationProblems({ ...groq, keys: {}, cleanupModel: 'openai/gpt-6-luna' });
+    expect(both.map(({ level }) => level)).toEqual(['blocked', 'warning']);
+    expect(both[1].detail).not.toContain('Dictation works');
   });
 });

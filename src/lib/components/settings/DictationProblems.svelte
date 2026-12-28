@@ -4,6 +4,7 @@
   import { localLlmStore } from '../../localLlmStore.svelte';
   import { localSttStore } from '../../localSttStore.svelte';
   import { unfold } from '../../motion';
+  import { phone } from '../../phone/phone.svelte';
   import { BUILTIN_PROVIDERS } from './builtinProviders';
   import { localModelDownloads } from './localModelDownloads';
   import { splitModelId } from './models';
@@ -11,14 +12,17 @@
   import { openService } from './serviceNavigation.svelte';
 
   /** What stops or weakens dictation right now, each with the one thing that fixes it. Renders nothing when all is well. */
-  let { onconnected, onchoose }: {
+  let { onconnected, onchoose, problems: given, connecting = $bindable(null) }: {
     onconnected?: (provider: string) => void;
     /** Used where the choices are already on this page. Elsewhere the button opens Models & providers. */
     onchoose?: () => void;
+    /** From a page that knows more than the last check. */
+    problems?: DictationProblem[];
+    /** The service whose key is being typed here. */
+    connecting?: string | null;
   } = $props();
 
-  const problems = $derived(currentProblems());
-  let connecting = $state<string | null>(null);
+  const problems = $derived(given ?? currentProblems());
 
   const builtin = (provider: string | null) => BUILTIN_PROVIDERS.find(entry => entry.id === provider);
 
@@ -55,14 +59,14 @@
 </script>
 
 {#each problems as problem (problem.title)}
-  <section class="problem" class:blocked={problem.level === 'blocked'} role={problem.level === 'blocked' ? 'alert' : 'status'} transition:unfold>
+  <section class="problem" class:desktop={!phone.on} class:blocked={problem.level === 'blocked'} role={problem.level === 'blocked' ? 'alert' : 'status'} transition:unfold>
     <div class="line">
       <span class="ui-dot" class:ui-dot--bad={problem.level === 'blocked'} class:ui-dot--warn={problem.level === 'warning'} aria-hidden="true"></span>
       <div class="text">
         <p class="title">{problem.title}</p>
         <p class="detail">{problem.detail}</p>
       </div>
-      {#if problem.fix && connecting !== problem.provider}
+      {#if problem.fix && (!connecting || connecting !== problem.provider)}
         <div class="buttons">
           {#if problem.fix.kind === 'connect'}
             <button type="button" class="btn-ghost btn-compact" onclick={choose}>Use something else</button>
@@ -96,10 +100,12 @@
   .problem.blocked { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
   .line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px var(--s-3); }
   .line > .ui-dot { align-self: flex-start; margin-top: 7px; }
-  .text { flex: 1 1 260px; min-width: 0; }
+  .text { flex: 1 1 min(260px, calc(100% - 20px)); min-width: 0; }
   .title { margin: 0; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; line-height: 1.45; }
   .detail { margin: 1px 0 0; color: var(--ink-soft); font-size: var(--fs-small); line-height: 1.5; text-wrap: pretty; }
   .buttons { display: flex; flex-wrap: wrap; gap: var(--s-2); }
   .inline { margin: var(--s-3) 0 2px; padding: var(--s-3) 0 0 20px; border-top: 1px solid var(--line-soft); }
   @container settings-panel (max-width: 520px) { .inline { padding-left: 0; } }
+  /* Under the text there, so they start where it starts. */
+  @container settings-panel (max-width: 560px) { .desktop .buttons { padding-left: 20px; } }
 </style>

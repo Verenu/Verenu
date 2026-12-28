@@ -5,12 +5,12 @@ import { appStore } from '../../stores.svelte';
 import { invoke } from '../../tauri';
 import { refreshTranscriptionModel } from '../../transcriptionModelStore.svelte';
 import { localModelDownloads } from './localModelDownloads';
-import { modelSnapshot, presetValues } from './modelChoice';
+import { modelSnapshot, PICKED, presetValues } from './modelChoice';
 import type { Preset, RequiredLocalModel } from './modelPresets';
 import { migrateCleanupModelId, migrateSpeechModelId } from './models';
 
 /** `chosen` is what was in use when the download started, to notice a newer choice made elsewhere. */
-type Pending = { preset: Preset; cleanupWas: boolean; chosen: Chosen };
+type Pending = { preset: Preset; missing: RequiredLocalModel[]; cleanupWas: boolean; chosen: Chosen };
 export type Chosen = { speech: string; cleanup: string };
 /** `saved` ends when everything the page has asked to save so far is done. */
 type Page = { saved: () => Promise<void> };
@@ -71,20 +71,28 @@ class PresetDownload {
   }
 
   start(preset: Preset, missing: RequiredLocalModel[], cleanupWas: boolean, chosen: Chosen): void {
-    const pending = { preset, cleanupWas, chosen };
+    const pending = { preset, missing, cleanupWas, chosen };
     this.ready = null;
     this.pending = pending;
     const stopped = () => this.pending !== pending;
+    /** Someone can also cancel one of the two in the sidebar. The other is of no use without it, so it stops too. After a fault it goes on, to use later. */
+    const lost = (model: RequiredLocalModel) => {
+      if (stopped()) return false;
+      this.pending = null;
+      if (model.task === 'transcription' && localSttStore.downloadError[model.id]) return false;
+      for (const other of missing) if (other !== model && isDownloading(other)) void localModelDownloads[other.task].cancel(other.id);
+      return false;
+    };
     void Promise.all((['transcription', 'cleanup'] as const).map(async (task) => {
       for (const model of missing.filter(entry => entry.task === task)) {
         if (stopped()) return false;
-        if (!isDownloading(model) && !await localModelDownloads[task].download(model.id)) return false;
+        if (!isDownloading(model) && !await localModelDownloads[task].download(model.id)) return lost(model);
         while (!isInstalled(model)) {
           if (stopped()) return false;
           if (!isDownloading(model)) {
             if (task === 'transcription') await refreshLocalModels();
             else await Promise.all([refreshLocalLlmModels(), refreshLocalLlmRuntimeInfo()]);
-            if (!isInstalled(model)) return false;
+            if (!isInstalled(model)) return lost(model);
             break;
           }
           await new Promise(resolve => setTimeout(resolve, 200));
@@ -132,9 +140,11 @@ class PresetDownload {
   }
 }
 
-/** The offline backup goes with any choice. */
+/** The offline backup goes with any choice, and a model picked for one step with any choice for the other. */
 function isOutdated({ preset, chosen }: Pending, now: Chosen): boolean {
-  return !preset.id.startsWith('fallback-') && (now.speech !== chosen.speech || now.cleanup !== chosen.cleanup);
+  if (preset.id.startsWith('fallback-')) return false;
+  const matters = (task: RequiredLocalModel['task']) => preset.id !== PICKED || preset.target!.requiredLocalModels.some(model => model.task === task);
+  return (matters('transcription') && now.speech !== chosen.speech) || (matters('cleanup') && now.cleanup !== chosen.cleanup);
 }
 
 export const presetDownload = new PresetDownload();
@@ -159,6 +169,26 @@ export function isInstalled(model: RequiredLocalModel): boolean {
   return model.task === 'transcription'
     ? localSttStore.models.some(entry => entry.id === model.id && entry.is_downloaded)
     : localLlmStore.models.some(entry => entry.id === model.id && entry.is_downloaded) && localLlmStore.runtime?.installed === true;
+}
+
+function underWay(preset: Preset): RequiredLocalModel[] {
+  const waiting = presetDownload.pending;
+  return waiting && (waiting.preset.id === preset.id || waiting.preset.id === `fallback-${preset.id}`)
+    ? waiting.missing : (preset.target?.requiredLocalModels ?? []).filter(isDownloading);
+}
+/** The size of the whole download, which stays the same while one file after the other arrives. */
+export const downloadMb = (preset: Preset): number => underWay(preset).reduce((sum, model) => sum + model.sizeMb, 0);
+
+/** How far the files are that this preset still needed when its download started, weighted by how large each one is. */
+export function downloadPercent(preset: Preset): number {
+  const models = underWay(preset);
+  const total = models.reduce((sum, model) => sum + model.sizeMb, 0);
+  const done = models.reduce((sum, model) => {
+    const store = model.task === 'transcription' ? localSttStore : localLlmStore;
+    const here = store.models.some(entry => entry.id === model.id && entry.is_downloaded);
+    return sum + model.sizeMb * (here ? 1 : store.downloadProgress[model.id]?.progress ?? 0);
+  }, 0);
+  return total ? (done / total) * 100 : 0;
 }
 
 export function isDownloading(model: RequiredLocalModel): boolean {

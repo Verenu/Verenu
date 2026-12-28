@@ -1,7 +1,7 @@
 <script lang="ts">
   import Callout from '../Callout.svelte';
   import { refreshAppleIntelligence } from '../../appleIntelligence.svelte';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { customProviderStore } from '../../customProviders.svelte';
   import { fade, fly } from 'svelte/transition';
   import { flip } from 'svelte/animate';
@@ -13,7 +13,8 @@
   import { phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
   import type { ProviderId } from '../../settings';
-  import { migrateSpeechModelId, modelId, providerDisplayLabel, splitModelId, taskLabel, type TaskType } from './models';
+  import { migrateSpeechModelId, modelId, providerDisplayLabel, splitModelId, type TaskType } from './models';
+  import { doerName, THIS_DEVICE } from './dictationRoute';
   import {
     curatedRows,
     localModelOffered,
@@ -41,8 +42,17 @@
     onClose,
     local,
     origin = null,
+    layer = 60,
+    mainNote = 'In use',
+    from = null,
   }: {
     mode: 'select' | 'fallback';
+    /** Stacking order, for a picker opened from a dialog. */
+    layer?: number;
+    /** What the first row is right now. A step that is off has a model, but does not use it. */
+    mainNote?: string;
+    /** The service to show first, when the button that opened this was about one. */
+    from?: ProviderId | null;
     task: TaskType;
     context: PickerContext;
     defaultModel: string;
@@ -68,6 +78,13 @@
   const sizeLabel = (mb?: number) =>
     mb ? (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.round(mb)} MB`) : '';
 
+  /** The one thing about a speech model on this computer that decides whether it is any use to someone. */
+  function languages(id: string): string {
+    const list = localModel(id)?.supported_languages ?? [];
+    if (phone.on || !list.length || list[0].startsWith('System')) return '';
+    return list.length > 1 ? `${list.length} languages` : list[0] === 'Multilingual' ? 'Many languages' : `${list[0]} only`;
+  }
+
   const runtimePending = $derived(
     !!local.runtime && !local.runtime.info?.installed && !!local.runtime.info,
   );
@@ -80,7 +97,7 @@
           const provider = splitModelId(defaultModel)?.provider;
           return provider && provider !== 'apple-intelligence' ? provider : 'all';
         })
-      : 'all',
+      : untrack(() => from) ?? 'all',
   );
 
   const cardMotion = (node: Element, params: { origin?: { x: number; y: number }; duration?: number }, options?: { direction: 'in' | 'out' | 'both' }) =>
@@ -90,6 +107,11 @@
   let showUnverified = $state(false);
   let railEl = $state<HTMLElement | null>(null);
   let ink = $state({ x: 0, w: 0, ready: false });
+  /** Which sides have more tabs than fit, so those fade out there. */
+  let more = $state({ left: false, right: false });
+  function measureRail() {
+    if (!phone.on && railEl) more = { left: railEl.scrollLeft > 2, right: railEl.scrollLeft + railEl.clientWidth < railEl.scrollWidth - 2 };
+  }
   $effect(() => {
     filter;
     tabProviders;
@@ -97,6 +119,13 @@
     if (!active) return;
     const ready = untrack(() => ink.ready);
     ink = { x: active.offsetLeft, w: active.offsetWidth, ready };
+    if (!phone.on && railEl) {
+      // Enough of the next tab stays in view to show that there is one.
+      const [left, right] = [active.offsetLeft - 48, active.offsetLeft + active.offsetWidth + 48];
+      if (left < railEl.scrollLeft) railEl.scrollLeft = left;
+      else if (right > railEl.scrollLeft + railEl.clientWidth) railEl.scrollLeft = right - railEl.clientWidth;
+      measureRail();
+    }
     if (!ready) requestAnimationFrame(() => (ink.ready = true));
   });
   let panelLeft = $state(0);
@@ -123,10 +152,12 @@
     ...customProviderStore.providers.filter(p => task === 'transcription' ? p.supports_transcription : p.supports_cleanup).map(p => p.id)]);
 
   const pinned = $derived([defaultModel, ...fallbackModels].filter(Boolean));
+  const taskName = $derived(task === 'transcription' ? 'speech' : 'cleanup');
+  const title = $derived(mode === 'fallback' ? `Add a ${taskName} backup` : `Choose a ${taskName} model`);
   const supportedHere = (row: ModelRow) => row.provider !== 'local' || localModelOffered(local, task, row.id);
   const curated = $derived([...curatedRows(context, pinned), ...discoveredRows(context)].filter(supportedHere));
   const unverified = $derived(unverifiedRows(context).filter(supportedHere));
-  // Providers without a saved key stay out of the picker; "+ Provider" is the way in.
+  // Providers without a saved key stay out of the picker; "+ Service" is the way in.
   const usable = (row: ModelRow) => row.remedy !== 'add-key';
 
   const tabProviders = $derived(
@@ -183,6 +214,8 @@
   const phonePreferred = (row: ModelRow) =>
     isAndroid && row.provider === 'local' && row.id === 'qwen2.5-0.5b-instruct' ? 0 : 1;
 
+  const suggested = (row: ModelRow) => row.provider === 'local' && local.suggested?.includes(row.id) ? 0 : 1;
+
   const everyRow = $derived([...curated, ...(showUnverified ? unverified : [])]);
   const pinnedRows = $derived(
     pinned
@@ -194,7 +227,7 @@
     everyRow
       .filter((row) => usable(row) && wanted(row) && !pinned.includes(row.key))
       .sort((a, b) => RAIL_ORDER.indexOf(a.provider) - RAIL_ORDER.indexOf(b.provider)
-        || RANK[a.state] - RANK[b.state] || phonePreferred(a) - phonePreferred(b) || a.label.localeCompare(b.label)),
+        || RANK[a.state] - RANK[b.state] || suggested(a) - suggested(b) || phonePreferred(a) - phonePreferred(b) || a.label.localeCompare(b.label)),
   );
 
   const PER_PROVIDER = 8;
@@ -211,10 +244,16 @@
   const byProvider = $derived(
     RAIL_ORDER.map((provider) => restRows.filter((row) => row.provider === provider)).filter((rows) => rows.length > 0),
   );
-  const listed = $derived(collapsed ? byProvider.flatMap((rows) => rows.slice(0, PER_PROVIDER)) : restRows.slice(0, limit));
+  /** For this device only what is here or on its way, and what the ready-made sizes use. The rest are names that say nothing to most people. */
+  function short(rows: ModelRow[]): ModelRow[] {
+    const known = rows[0].provider === 'local' && local.suggested?.length
+      ? rows.filter((row) => suggested(row) === 0 || isDownloaded(row.id) || isDownloading(row.id)) : [];
+    return known.length ? known : rows.slice(0, PER_PROVIDER);
+  }
+  const listed = $derived(collapsed ? byProvider.flatMap(short) : restRows.slice(0, limit));
   const overflow = $derived(
     collapsed
-      ? byProvider.filter((rows) => rows.length > PER_PROVIDER).map((rows) => ({ provider: rows[0].provider, count: rows.length - PER_PROVIDER }))
+      ? byProvider.map((rows) => ({ provider: rows[0].provider, count: rows.length - short(rows).length })).filter((group) => group.count > 0)
       : [],
   );
   const showProvider = $derived(filter === 'all' || !!needle);
@@ -226,6 +265,12 @@
   function activate(row: ModelRow) {
     if (row.remedy === 'add-key') return onOpenApiKeys();
     if (row.provider === 'local' && row.state === 'unavailable') return;
+    // On the desktop a choice is a choice: the page downloads what is missing and then uses it.
+    if (!phone.on && row.provider === 'local' && row.key !== defaultModel && !fallbackModels.includes(row.key) && (row.remedy === 'download' || runtimePending)) {
+      if (mode === 'select') onSelect(row.key);
+      else { onAddFallback(row.key); if (!isDownloading(row.id)) local.onDownload(row.id); }
+      return onClose();
+    }
     if (row.remedy === 'download') return local.onDownload(row.id);
     if (row.provider === 'local' && runtimePending) {
       if (!local.runtime?.info?.is_downloading) local.runtime?.onDownload();
@@ -246,6 +291,16 @@
       return;
     }
     onAddFallback(row.key);
+  }
+
+  /** These buttons turn into others or move with their row, so the keyboard goes to the model they were for. */
+  async function keepPlace(row: ModelRow, act: () => void | Promise<void>) {
+    await act();
+    if (phone.on) return;
+    await tick();
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const rows = [...(modalEl?.querySelectorAll<HTMLElement>('.row-main') ?? [])];
+    (rows.find((el) => el.dataset.key === row.key) ?? modalEl?.querySelector<HTMLElement>('.picker-search'))?.focus({ preventScroll: true });
   }
 
   const customProvider = $derived<ProviderId>(
@@ -317,37 +372,39 @@
     <button
       class="row-main"
       type="button"
+      data-key={row.key}
       title={row.note ? `${row.id} · ${row.note}` : row.id}
       aria-current={isMain ? 'true' : undefined}
       onclick={() => activate(row)}
     >
       <span class="row-num" class:row-state={position >= 0} aria-hidden="true">{position >= 0 ? position + 1 : ''}</span>
       <span class="row-name">{row.label}</span>
+      {#if isLocal && languages(row.id)}<span class="row-langs" title={localModel(row.id)?.supported_languages?.join(', ')}>{languages(row.id)}</span>{/if}
       {#if position >= 0}
-        <span class="sr-only">{isMain ? 'Main model' : `Fallback ${position}`}</span>
+        <span class="sr-only">{isMain ? 'Main model' : `Backup ${position}`}</span>
       {/if}
     </button>
 
     <span class="row-meta">
       {#if localManaged && isDownloading(row.id)}
         <span>{downloadPercent(row.id) === null ? '…' : `${downloadPercent(row.id)}%`}</span>
-        <button class="row-tool" data-testid="cancel-model-download" type="button" onclick={() => local.onCancel(row.id)}>Cancel</button>
+        <button class="row-tool" data-testid="cancel-model-download" type="button" onclick={() => keepPlace(row, () => local.onCancel(row.id))}>Cancel</button>
       {:else if localManaged && !isDownloaded(row.id)}
-        <button class="row-tool row-tool-strong" data-testid="download-model" type="button" onclick={() => local.onDownload(row.id)}>
+        <button class="row-tool row-tool-strong" data-testid="download-model" type="button" onclick={() => activate(row)}>
           Download{row.sizeMb ? ` ${sizeLabel(row.sizeMb)}` : ''}
         </button>
       {:else}
-        <span class="row-swap">
-          <span class="row-provider">{showProvider ? providerDisplayLabel(row.provider) : ''}</span>
+        <span class="row-swap" class:beside={!phone.on}>
+          <span class="row-provider">{isMain && !phone.on ? mainNote : ''}{isMain && !phone.on && showProvider ? ' · ' : ''}{showProvider ? doerName(row.provider) : ''}</span>
           <span class="row-acts">
             {#if localManaged}
-              <button class="row-tool" data-testid="delete-model" type="button" onclick={() => local.onDelete(row.id)}>Delete</button>
+              <button class="row-tool" data-testid="delete-model" type="button" onclick={() => keepPlace(row, () => local.onDelete(row.id))}>Delete</button>
             {/if}
             {#if mode === 'select' && !isMain && row.remedy === 'none'}
               {#if fallbackModels.includes(row.key)}
-                <button class="row-tool" type="button" onclick={() => onRemoveFallback(row.key)}>Remove</button>
+                <button class="row-tool" type="button" onclick={() => keepPlace(row, () => onRemoveFallback(row.key))}>Remove</button>
               {:else}
-                <button class="row-tool" type="button" onclick={() => addFallback(row)}>Add fallback</button>
+                <button class="row-tool" type="button" onclick={() => keepPlace(row, () => addFallback(row))}>Add as backup</button>
               {/if}
             {/if}
           </span>
@@ -360,7 +417,7 @@
   </div>
 {/snippet}
 
-<div class="picker-wrap" use:portal style="padding-left: {panelLeft}px">
+<div class="picker-wrap" use:portal style="padding-left: {layer > 60 ? 0 : panelLeft}px; --layer: {layer}">
   <div
     class="picker-backdrop"
     onclick={onClose}
@@ -386,15 +443,13 @@
     }}
     role="dialog"
     aria-modal="true"
-    aria-label={mode === 'fallback'
-      ? `Add a ${taskLabel(task).toLowerCase()} fallback`
-      : `Choose a ${taskLabel(task).toLowerCase()} model`}
+    aria-label={title}
     tabindex="-1"
     onkeydown={onKeydown}
     in:cardMotion={{ origin: origin ?? undefined, duration: MOTION_MS.base }}
     out:cardMotion={{ origin: origin ?? undefined, duration: MOTION_MS.fast }}
   >
-    {#if phone.on}<div class="ui-modal-head"><h2 class="ui-modal-title">{mode === 'fallback' ? `Add a ${taskLabel(task).toLowerCase()} fallback` : `Choose a ${taskLabel(task).toLowerCase()} model`}</h2></div>{/if}
+    {#if phone.on}<div class="ui-modal-head"><h2 class="ui-modal-title">{title}</h2></div>{/if}
     <div class="picker-search-row">
       <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
         <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
@@ -402,7 +457,7 @@
       <input
         class="picker-search"
         type="search"
-        placeholder={mode === 'fallback' ? `Search ${taskLabel(task).toLowerCase()} fallbacks` : `Search ${taskLabel(task).toLowerCase()} models`}
+        placeholder={mode === 'fallback' ? `Search for a ${taskName} backup` : `Search ${taskName} models`}
         bind:value={query}
         onkeydown={onSearchKeydown}
         autocomplete="off"
@@ -417,7 +472,7 @@
     </div>
 
     <div class="picker-tabs">
-      <nav class="picker-rail" aria-label="Filter by provider" bind:this={railEl}>
+      <nav class="picker-rail" class:more-left={more.left} class:more-right={more.right} aria-label="Filter by service" bind:this={railEl} onscroll={measureRail}>
         {#each ['all', ...tabProviders] as provider (provider)}
           <button
             type="button"
@@ -425,13 +480,13 @@
             class:rail-active={filter === provider}
             aria-pressed={filter === provider}
             onclick={() => (providerFilter = provider as ProviderId | 'all')}
-          >{provider === 'all' ? 'All' : providerDisplayLabel(provider as ProviderId)}</button>
+          >{provider === 'all' ? 'All' : doerName(provider as ProviderId)}</button>
         {/each}
         <span class="rail-ink" class:rail-ink-ready={ink.ready} style="transform: translateX({ink.x}px) scaleX({ink.w})" aria-hidden="true"></span>
       </nav>
-      <button type="button" class="tab-tool tab-add" aria-label="Add provider" onclick={onOpenApiKeys}>
+      <button type="button" class="tab-tool tab-add" aria-label="Add service" onclick={onOpenApiKeys}>
         <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" /></svg>
-        <span class="tab-add-label">Provider</span>
+        <span class="tab-add-label">Service</span>
       </button>
       <button
         type="button"
@@ -481,7 +536,7 @@
 
       {#each overflow as group (group.provider)}
         <button type="button" class="list-more" onclick={() => (providerFilter = group.provider)}>
-          {group.count} more on {providerDisplayLabel(group.provider)}
+          {group.count} more {group.provider === 'local' ? `for ${THIS_DEVICE}` : `on ${providerDisplayLabel(group.provider)}`}
         </button>
       {/each}
       {#if !collapsed && restRows.length > limit}
@@ -547,7 +602,7 @@
     position: fixed;
     inset: 0;
     box-sizing: border-box;
-    z-index: 60;
+    z-index: var(--layer);
     display: grid;
     place-items: center;
   }
@@ -630,6 +685,9 @@
   }
 
   .picker-rail::-webkit-scrollbar { display: none; }
+  .more-left, .more-right { --fade-left: 0px; --fade-right: 0px; mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent); }
+  .more-left { --fade-left: 36px; }
+  .more-right { --fade-right: 36px; }
 
   .rail-item,
   .tab-tool {
@@ -694,6 +752,10 @@
     border-radius: 6px;
   }
 
+  /* Around the whole row, which the buttons at its end are a part of. */
+  .row-main:focus-visible { outline: none; }
+  .model-row:has(> .row-main:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+
   .picker-list {
     flex: 1;
     min-height: 0;
@@ -748,6 +810,7 @@
   }
 
   .row-pinned .row-name { font-weight: 500; }
+  .row-langs { flex: none; margin-left: 10px; color: var(--ink-mute); font-size: 12px; }
 
   .row-meta {
     flex-shrink: 0;
@@ -796,6 +859,10 @@
     opacity: 1;
     pointer-events: auto;
   }
+
+  /* Who a model is from matters most when someone is about to pick it, so it stays. */
+  .beside { display: flex; gap: 14px; }
+  .beside .row-provider { order: 1; opacity: 1 !important; }
 
   @media (hover: none) {
     .row-acts { display: none; }

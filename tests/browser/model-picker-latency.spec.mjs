@@ -71,12 +71,12 @@ for (const task of ['transcription', 'cleanup']) {
       await page.reload();
       await page.locator('[data-debug-id="nav.settings"]').click();
       await page.locator('[data-debug-id="settings.models"]').click();
-      const trigger = page.getByRole('button', { name: 'Change model', exact: true }).nth(task === 'transcription' ? 0 : 1);
+      const trigger = page.getByRole('button', { name: task === 'transcription' ? /^Change the speech model/ : /^Change the cleanup model/ });
       await trigger.click();
-      const dialog = page.getByRole('dialog');
+      let dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible();
       await expect(dialog.locator('.row-main[aria-current="true"]')).toContainText(model);
-      await dialog.getByRole('navigation', { name: 'Filter by provider' }).getByRole('button', { name: /OpenRouter/ }).click();
+      await dialog.getByRole('navigation', { name: 'Filter by service' }).getByRole('button', { name: /OpenRouter/ }).click();
       await expect(dialog.getByText('synthetic/model-0000', { exact: true }).first()).toBeVisible();
       expect(pending.filter(entry => entry.provider === 'openrouter')).toHaveLength(0);
       await dialog.getByRole('button', { name: 'Refresh models', exact: true }).click();
@@ -99,7 +99,7 @@ for (const task of ['transcription', 'cleanup']) {
       await failPending();
       await expect(dialog.getByText('Refresh unavailable. Keeping cached models.', { exact: true })).toBeVisible();
       await dialog.locator('.picker-search').fill('');
-      await dialog.getByRole('navigation', { name: 'Filter by provider' }).getByRole('button', { name: /Synthetic picker provider/ }).click();
+      await dialog.getByRole('navigation', { name: 'Filter by service' }).getByRole('button', { name: /Synthetic picker provider/ }).click();
       const nextModel = task === 'transcription' ? 'speech-one' : 'cleanup-one';
       await dialog.locator('.picker-search').fill(nextModel);
       await dialog.locator('.row-main').filter({ has: page.locator('.row-name', { hasText: nextModel }) }).click();
@@ -112,8 +112,11 @@ for (const task of ['transcription', 'cleanup']) {
       await trigger.click();
       await expect(dialog.locator('.row-main[aria-current="true"]')).toContainText(nextModel);
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-      await page.locator(`[data-setting-target="models-${task}"]`).getByRole('button', { name: /Add backup/ }).click();
-      await dialog.getByRole('navigation', { name: 'Filter by provider' }).getByRole('button', { name: /Synthetic picker provider/ }).click();
+      // This step already has backups, so they open first, and another one is added there.
+      await page.locator(`[data-setting-target="models-${task}"]`).getByRole('button', { name: / 25 backups/ }).click();
+      await page.getByRole('dialog', { name: /^Backups for / }).getByRole('button', { name: 'Add a backup', exact: true }).click();
+      dialog = page.getByRole('dialog', { name: /^Add a .* backup$/ });
+      await dialog.getByRole('navigation', { name: 'Filter by service' }).getByRole('button', { name: /Synthetic picker provider/ }).click();
       const fallback = model;
       await dialog.locator('.picker-search').fill(fallback);
       await dialog.locator('.row-main').filter({ has: page.locator('.row-name', { hasText: fallback }) }).click();

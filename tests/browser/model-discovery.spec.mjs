@@ -30,9 +30,9 @@ test('capability discoveries survive reload without changing selected models', a
     for (let pass = 0; pass < 2; pass++) {
       await page.locator('[data-debug-id="nav.settings"]').click();
       await page.locator('[data-debug-id="settings.models"]').click();
-      await page.getByRole('button', { name: 'Change model', exact: true }).nth(1).click();
+      await page.getByRole('button', { name: /^Change the cleanup model/ }).click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByRole('navigation', { name: 'Filter by provider' }).getByRole('button', { name: /OpenRouter/ }).click();
+      await dialog.getByRole('navigation', { name: 'Filter by service' }).getByRole('button', { name: /OpenRouter/ }).click();
       await expect(dialog.getByText('Synthetic future cleanup', { exact: true })).toBeVisible();
       await expect(dialog.getByText('Synthetic incompatible model', { exact: true })).toHaveCount(0);
       await expect(dialog.getByRole('button', { name: 'Refresh models', exact: true })).toBeVisible();

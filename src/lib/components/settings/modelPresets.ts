@@ -479,8 +479,23 @@ export function distinctPresets(presets: Preset[]): Preset[] {
     && matchActivePreset(presets, { ...target, cleanupDefaultModel: target.cleanupDefaultModel ?? '' }) === id);
 }
 
+const compares = (config: Pick<ActiveConfig, 'dualTranscription' | 'transcriptionFallbacks'>) => config.dualTranscription && config.transcriptionFallbacks.length > 0;
+
+/**
+ * The speed whose models do the work now, whichever service does the cleanup. Backups do not count, for a page that
+ * shows them as a choice of their own.
+ */
+export function matchSpeed(presets: Preset[], current: ActiveConfig): string | null {
+  return presets.find(({ target }) => target
+    && target.transcriptionDefaultModel === current.transcriptionDefaultModel
+    && compares(target) === compares(current)
+    // The first of the others is no backup when two speech models are compared.
+    && (!compares(target) || target.transcriptionFallbacks.includes(current.transcriptionFallbacks[0]))
+    && target.cleanupEnabled === current.cleanupEnabled
+    && (!target.cleanupEnabled || [target.cleanupDefaultModel, ...target.cleanupFallbacks].includes(current.cleanupDefaultModel)))?.id ?? null;
+}
+
 export function matchActivePreset(presets: Preset[], current: ActiveConfig): string | null {
-  const compares = (config: Pick<ActiveConfig, 'dualTranscription' | 'transcriptionFallbacks'>) => config.dualTranscription && config.transcriptionFallbacks.length > 0;
   for (const preset of presets) {
     const target = preset.target;
     if (!target) continue;

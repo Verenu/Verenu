@@ -45,7 +45,7 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
     // The page being left stays in the document until its fade ends.
     await page.waitForFunction(() => document.querySelectorAll('.settings-page .panel h2.settings-h').length === 1, null, { timeout: TIMEOUT });
 
-    const expectedOrder = ['In use now', 'Services', 'If Groq is down'];
+    const expectedOrder = ['Your dictation', 'This computer and online services'];
     const subheads = await page.locator('.settings-page .panel h3.settings-subhead:visible').evaluateAll((els) => els
       .map((el) => el.textContent?.trim())
       .filter(Boolean));
@@ -55,12 +55,12 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
 
     const tiles = page.locator('.task-tile');
     if (await tiles.count() !== 2) errors.push(`Expected transcription and cleanup model tiles, found ${await tiles.count()}`);
-    const cleanupTile = tiles.filter({ hasText: 'Cleanup model' }).first();
+    const cleanupTile = tiles.filter({ hasText: 'tidies the text' }).first();
 
     await cleanupTile.locator('.tile-btn-primary').click();
     const picker = page.locator('.picker-card');
     await picker.waitFor({ state: 'visible', timeout: TIMEOUT });
-    await picker.locator('.rail-item:has-text("Local")').click();
+    await picker.locator('.rail-item:has-text("This computer")').click();
     const installedLocalRow = picker.locator('.model-row').filter({ hasText: 'Qwen 2.5 3B Instruct' });
     await installedLocalRow.waitFor({ state: 'visible', timeout: TIMEOUT });
     if (!(await installedLocalRow.locator('[data-testid="delete-model"]').isVisible().catch(() => false))) {
@@ -69,11 +69,11 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
 
     await picker.getByRole('button', { name: 'Install engine', exact: true }).waitFor({ state: 'visible', timeout: TIMEOUT });
     await installedLocalRow.locator('.row-main').click();
-    await picker.locator('.runtime-note').filter({ hasText: 'Fetching' }).waitFor({ state: 'visible', timeout: TIMEOUT });
+    // Choosing it also gets the engine. The step waits for that before it uses the model.
+    await picker.waitFor({ state: 'hidden', timeout: TIMEOUT });
+    await cleanupTile.filter({ hasText: 'Downloading' }).waitFor({ state: 'visible', timeout: TIMEOUT });
     const pending = await page.evaluate(() => JSON.parse(localStorage.getItem('verenu:dev-settings') || '{}'));
     if (pending.cleanup_default_model?.startsWith('local/')) errors.push('Local cleanup activated before its engine was installed');
-    await picker.locator('.runtime-note').waitFor({ state: 'hidden', timeout: TIMEOUT });
-    await installedLocalRow.locator('.row-main').click();
     await page.waitForFunction(
       () => {
         try {
@@ -90,22 +90,28 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings } = require('./_dev-help
       errors.push(`cleanup_default_model did not persist local selection: ${stored.cleanup_default_model}`);
     }
     const providerChip = (await cleanupTile.locator('.provider-chip').textContent()) || '';
-    if (!providerChip.toLowerCase().includes('local')) {
-      errors.push('Cleanup summary chip did not update to Local after selecting a local cleanup model');
+    if (!providerChip.toLowerCase().includes('this computer')) {
+      errors.push('Cleanup summary chip did not update to This computer after selecting a local cleanup model');
     }
 
     await cleanupTile.locator('.tile-btn-primary').click();
     await picker.waitFor({ state: 'visible', timeout: TIMEOUT });
-    await picker.locator('.rail-item:has-text("Local")').click();
+    await picker.locator('.rail-item:has-text("This computer")').click();
     const gemmaRow = picker.locator('.model-row').filter({ hasText: 'Gemma 4 E2B' });
+    // Downloading a model here also chooses it, so the list closes and the step says what it waits for.
     await gemmaRow.locator('[data-testid="download-model"]').click();
+    await picker.waitFor({ state: 'hidden', timeout: TIMEOUT });
+    await cleanupTile.filter({ hasText: 'until Gemma 4 E2B' }).waitFor({ state: 'visible', timeout: TIMEOUT });
+    await cleanupTile.locator('.tile-btn-primary').click();
+    await picker.waitFor({ state: 'visible', timeout: TIMEOUT });
+    await picker.locator('.rail-item:has-text("This computer")').click();
     await gemmaRow.locator('[data-testid="cancel-model-download"]').waitFor({ state: 'visible', timeout: TIMEOUT });
     await gemmaRow.locator('[data-testid="cancel-model-download"]').click();
     await gemmaRow.locator('[data-testid="download-model"]').waitFor({ state: 'visible', timeout: TIMEOUT });
 
     await picker.locator('.picker-close').click();
     await picker.waitFor({ state: 'hidden', timeout: TIMEOUT });
-    await cleanupTile.locator('.tile-btn', { hasText: 'Edit prompt' }).click();
+    await cleanupTile.getByRole('button', { name: 'Edit prompt' }).click();
     const promptCard = page.locator('.prompt-modal-card');
     await promptCard.waitFor({ state: 'visible', timeout: TIMEOUT });
     await promptCard.locator('.prompt-btn:has-text("Save")').click();

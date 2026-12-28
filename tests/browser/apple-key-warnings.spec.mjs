@@ -16,7 +16,7 @@ test('Apple availability refresh stays reachable with device-appropriate picker 
     await page.reload();
     await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.models"]').click();
-    await page.locator('[data-setting-target="models-cleanup"]').getByRole('button', { name: 'Change model' }).click();
+    await page.locator('[data-setting-target="models-cleanup"]').getByRole('button', { name: /^Change the cleanup model/ }).click();
     const appleRail = page.locator('.picker-rail').getByRole('button', { name: /Apple Intelligence/ });
     if (supported) await appleRail.click();
     else {
@@ -61,11 +61,13 @@ test('Apple cleanup defaults and fallbacks stay keyless while keyed endpoints re
       const tile = page.locator('[data-setting-target="models-cleanup"]');
       await expect(tile).toBeVisible();
       await expect(tile).toContainText('Apple Intelligence');
-      const warnings = tile.locator('.warn-banner').filter({ hasText: 'Missing API keys for:' });
+      const change = tile.getByRole('button', { name: /^Change the cleanup model/ });
       if (fallbacks.length) {
-        await expect(warnings).toContainText('Missing API keys for: Synthetic keyed endpoint');
+        await expect(change).toContainText('Synthetic keyed endpoint');
+        await expect(change).toContainText('not connected');
       } else {
-        await expect(warnings).toHaveCount(0);
+        await expect(change).toContainText('Apple Intelligence');
+        await expect(tile).not.toContainText('not connected');
       }
       expect(await session.invoke('get_setting', { key: 'cleanup_default_model' })).toBe(defaultModel);
       expect((await session.invoke('get_api_key_status'))['apple-intelligence'] === true).toBe(false);

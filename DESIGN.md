@@ -87,13 +87,19 @@ Home, Insights, and context group pages sit in one centered column, `--page-colu
 
 ### Models & providers
 
-One page, id `models`. The old Providers id, `keys`, still opens it, so keep that alias for saved links and setup. The order answers four questions: what runs my dictation now, what else can run it, what happens when that stops, and what can I fine-tune.
+One page, id `models`. The old Providers id, `keys`, still opens it, so keep that alias for saved links and setup. The order answers four questions: what turns my voice into text and tidies it, where that happens, what else could do it, and what can I fine-tune.
 
-- **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. Below it, **In use now** shows the two steps with their exact models, how long each usually takes, the choice between speed and quality, and one sentence from `dictationRoute` about where the voice and the text go and what that costs. That sentence reads both steps, so never write "stays on this computer" by hand.
-- **Rows, not cards.** Every choice is a `ServiceRow` with a name, a short price, and its state. Where the voice goes is in the open row. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
+- **What needs fixing comes first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. When nobody has set anything up, it asks where dictation should run instead of naming a missing key.
+- **Your dictation shows the two steps.** Each step is a `StepRow`: what it does in a few words, one field with the service and model that opens the picker, and one line from `stepRoute` that says **Online** or **On this computer** and where the voice or the text goes. `stepRoute` counts everything that may do the step, so never write "stays here" by hand. Each step also has its own link to its backups, which open in `BackupsDialog`. Speed and the offline backup sit under the steps because they change them.
+- **Trying a speed moves nothing.** The speeds, **Custom** included, are always all there, their notes share one spot, and a step keeps its height. **Custom** and each speed bring back the models they had when someone left them. A test in `models-flow.spec.mjs` compares the position of every row before, during, and after each change.
+- **A speed changes models, not services.** No service joins, leaves, or changes places because someone tried a speed (`keepServices`). A service that is only connected starts to matter when they press **Use** or **Use as a backup**.
+- **Say what else changed.** One press may also send the voice online, add a backup, or stop the automatic order. The message with **Undo** names that part in the same sentence style.
+- **Going back goes back.** **Use** keeps the service that was in use as a backup. Pressing **Use** on that one again, with nothing else changed since, restores exactly what was there, so a service someone only tried does not stay behind.
+- **A download is used when it lands.** Picking a model that is not on this computer downloads it, and the step says what it is waiting for and how far that is. Until then the step works as before. A service whose key was turned down stays marked **Key not accepted** until the key is replaced, and is not offered as a backup.
+- **Rows, not cards.** Every choice is a `ServiceRow` with a name, a short price, and its state. A row says **Online** or **Works offline** before the price. What the service keeps is in the open row. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
 - **Adding a service is a dialog.** `AddServiceDialog` has two steps, pick then connect. The headings say what a service can do, so tiles carry only a logo and a name. A service from the list asks for a key and nothing else; its address and models wait under More options.
-- **Plain words.** Say service, backup, speech, and cleanup. "API key" is explained once, by `KEY_NOTE`, under the field for the key. Model names appear in **In use now** and where someone picks one.
-- **More options.** Service order, comparing two models, and memory stay in one disclosure whose state is the saved `advanced_model_ui`. The phone keeps the two model rows in there as well.
+- **Plain words.** Say service, backup, speech, and cleanup. "API key" is explained once, by `KEY_NOTE`, under the field for the key. Model names appear in **Your dictation**, in the backups, and where someone picks one.
+- **More options.** Service order, comparing two models, and memory stay in one disclosure whose state is the saved `advanced_model_ui`. The phone keeps its two model tiles (`ModelTaskTile`) in there as well, and does not use `StepRow`.
 
 ### Dictation pill
 

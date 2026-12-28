@@ -1,19 +1,40 @@
-import { dictationProblems, failureFromError, type DictationFailure, type DictationProblem } from './dictationHealth';
+import { dictationProblems, failureFromError, notSetUp, setupProblem, type DictationFailure, type DictationProblem } from './dictationHealth';
+import { splitModelId } from './components/settings/models';
+import { presetDownload } from './components/settings/presetDownload.svelte';
 import type { ReadinessInput } from './dictationReadiness';
+import { phone } from './phone/phone.svelte';
 import { loadReadinessInput } from './readinessInput';
+import type { ProviderId } from './settings';
 import { appStore } from './stores.svelte';
 import { listen } from './tauri';
 
-/** What the last check read, and why the last dictation failed. Change it only through this module. */
-export const dictationHealth = $state<{ input: ReadinessInput | null; failure: DictationFailure | null; checked: boolean }>({ input: null, failure: null, checked: false });
+/** What the last check read, why the last dictation failed, and whose key was turned down. Change it only through this module. */
+export const dictationHealth = $state<{ input: ReadinessInput | null; failure: DictationFailure | null; refused: ProviderId[]; checked: boolean }>({ input: null, failure: null, refused: [], checked: false });
 let sequence = 0;
 
-export function currentProblems(): DictationProblem[] {
-  if (!dictationHealth.input) return [];
-  return dictationProblems({ ...dictationHealth.input, isOnline: appStore.isOnline }, {
-    failure: dictationHealth.failure,
+/** A page that changes the models itself can pass what is `chosen` now, which the last check does not know yet. */
+export function currentProblems(chosen?: ReadinessInput | null): DictationProblem[] {
+  const input = chosen ?? dictationHealth.input;
+  if (!input) return [];
+  if (!chosen && !phone.on && notSetUp(input)) return [setupProblem({ downloading: !!presetDownload.preset, here: false })];
+  const refused = chosenProviders(input).find(id => dictationHealth.refused.includes(id));
+  return dictationProblems({ ...input, isOnline: appStore.isOnline }, {
+    failure: dictationHealth.failure ?? (refused ? { kind: 'auth-401', provider: refused, message: '', earlier: true } : null),
     outages: appStore.providerStatusAlerts,
   });
+}
+
+/** The services that speech and cleanup are set to, without their backups. */
+function chosenProviders(input: ReadinessInput): ProviderId[] {
+  return [input.transcriptionModel, input.cleanupEnabled ? input.cleanupModel : ''].flatMap(id => splitModelId(id)?.provider ?? []);
+}
+
+/** Other models or a new key can remove the cause of a failure. A key that was turned down is still no good until it is `replaced`. */
+function settleFailure(replaced: ProviderId | null = null) {
+  const { failure, refused } = dictationHealth;
+  const add = failure?.kind === 'auth-401' && failure.provider && !refused.includes(failure.provider) ? [failure.provider] : [];
+  dictationHealth.refused = [...refused, ...add].filter(id => id !== replaced);
+  dictationHealth.failure = null;
 }
 
 export async function refreshDictationHealth(): Promise<void> {
@@ -41,18 +62,23 @@ export function startDictationFailureTracking(): () => void {
     if (last && Date.now() - last.at < 5000) dictationHealth.failure = last.failure;
     last = null;
   }));
-  track(listen('verenu:transcribed', () => { dictationHealth.failure = null; }));
-  const clear = () => { dictationHealth.failure = null; };
-  // A new key or another model removes the cause. The next dictation says whether it helped.
-  window.addEventListener('verenu:api-key-saved', clear);
-  window.addEventListener('verenu:api-key-deleted', clear);
-  window.addEventListener('verenu:models-changed', clear);
+  track(listen('verenu:transcribed', () => {
+    dictationHealth.failure = null;
+    const working = dictationHealth.input ? chosenProviders(dictationHealth.input) : [];
+    dictationHealth.refused = dictationHealth.refused.filter(id => !working.includes(id));
+  }));
+  // The next dictation says whether it helped.
+  const onKey = (event: Event) => settleFailure((event as CustomEvent<{ provider?: ProviderId } | null>).detail?.provider ?? null);
+  const onModels = () => settleFailure();
+  window.addEventListener('verenu:api-key-saved', onKey);
+  window.addEventListener('verenu:api-key-deleted', onKey);
+  window.addEventListener('verenu:models-changed', onModels);
   return () => {
     stopped = true;
     stops.forEach(stop => stop());
-    window.removeEventListener('verenu:api-key-saved', clear);
-    window.removeEventListener('verenu:api-key-deleted', clear);
-    window.removeEventListener('verenu:models-changed', clear);
+    window.removeEventListener('verenu:api-key-saved', onKey);
+    window.removeEventListener('verenu:api-key-deleted', onKey);
+    window.removeEventListener('verenu:models-changed', onModels);
   };
 }
 

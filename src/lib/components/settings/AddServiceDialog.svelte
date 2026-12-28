@@ -553,6 +553,7 @@
   .field { display: grid; gap: 6px; align-content: start; min-width: 0; }
   .field > label, .label { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 500; }
   .field .ui-input { width: 100%; box-sizing: border-box; min-height: 36px; font-size: var(--fs-body); }
+  .ui-input::-webkit-search-cancel-button { appearance: none; }
   .ui-input[aria-invalid] { border-color: var(--danger); }
   .code { font-family: var(--mono); font-size: var(--fs-small); resize: none; overflow: hidden; }
   .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s-4); }

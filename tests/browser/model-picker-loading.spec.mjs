@@ -39,7 +39,7 @@ for (const [index, task] of ['transcription', 'cleanup'].entries()) {
       await page.reload();
       await page.locator('[data-debug-id="nav.settings"]').click();
       await page.locator('[data-debug-id="settings.models"]').click();
-      const trigger = page.getByRole('button', { name: 'Change model', exact: true }).nth(index);
+      const trigger = page.getByRole('button', { name: /^Change the (speech|cleanup) model/ }).nth(index);
       await trigger.waitFor();
       const dialog = page.getByRole('dialog');
       async function openPromptly() {
@@ -64,7 +64,7 @@ for (const [index, task] of ['transcription', 'cleanup'].entries()) {
       }
       await openPromptly();
       expect(await dialog.locator('.model-row').count()).toBeLessThan(160);
-      const rail = dialog.getByRole('navigation', { name: 'Filter by provider' });
+      const rail = dialog.getByRole('navigation', { name: 'Filter by service' });
       await rail.getByRole('button', { name: /OpenRouter/ }).click();
       await page.route('**/__verenu_dev/invoke', route);
       await dialog.getByRole('button', { name: 'Refresh models', exact: true }).click();

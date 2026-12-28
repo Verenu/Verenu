@@ -413,11 +413,10 @@ describe('unavailableMessages', () => {
       [],
       ctx({ cache: goneGroq(), apiKeyStatus: { ...ALL_KEYS, openai: false, google: false } }),
     );
-    expect(message).toMatch(/no fallback is usable/);
-    expect(message).toMatch(/transcription will fail/);
+    expect(message).toMatch(/No backup can take over, so dictation stops working/);
   });
 
-  it('says a dead fallback will be skipped, not that the task changes model', () => {
+  it('says a dead backup will be skipped, not that the task changes model', () => {
     const cache = { ...goneGroq(), openai: providerCache({ ids: ['gpt-transcribe'] }) };
     const [message] = unavailableMessages(
       'transcription',
@@ -426,7 +425,7 @@ describe('unavailableMessages', () => {
       ctx({ cache }),
     );
     expect(message).toBe(
-      'Fallback #1 Whisper Large v3 is no longer offered by Groq and will be skipped.',
+      'Backup 1, Whisper Large v3, is no longer offered by Groq and will be skipped.',
     );
   });
 

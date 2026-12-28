@@ -52,16 +52,19 @@ export type LocalModelInfo = {
   size_mb?: number;
   quantization?: string;
   prompt_family?: string;
+  supported_languages?: string[];
 };
 
 export type LocalControls = {
   models: LocalModelInfo[];
+  /** The models of the ready-made sizes, which come first in a list. */
+  suggested?: string[];
   supported: boolean;
   downloadProgress: Record<string, { progress?: number } | undefined>;
   downloadStage: Record<string, string | undefined>;
   onDownload: (id: string) => void;
-  onCancel: (id: string) => void;
-  onDelete: (id: string) => void;
+  onCancel: (id: string) => void | Promise<void>;
+  onDelete: (id: string) => void | Promise<void>;
   runtime?: {
     info?: { installed: boolean; backend?: string; approx_download_mb?: number; is_downloading?: boolean };
     progress?: { stage?: string; progress?: number };
@@ -358,17 +361,18 @@ export function unavailableMessages(
   ctx: PickerContext,
 ): string[] {
   const chain = [defaultModel, ...fallbacks];
-  const taskName = task === 'transcription' ? 'Transcription' : 'Cleanup';
+  const taskName = task === 'transcription' ? 'Speech' : 'Cleanup';
+  const stops = `No backup can take over, so ${task === 'transcription' ? 'dictation stops working' : 'your words are typed as you said them'} until you pick another model.`;
 
   const unsupported = chain.flatMap((id, index) => {
     if (!unsupportedLocalPick(id, ctx)) return [];
     const name = modelDisplayLabel('local', splitModelId(id)!.model);
     if (index > 0) {
-      return [`Fallback #${index} ${name} isn't available on this device and will be skipped.`];
+      return [`Backup ${index}, ${name}, isn't available on this device and will be skipped.`];
     }
     const next = firstRunnable(fallbacks, ctx);
     if (!next) {
-      return [`${name} isn't available on this device and no fallback is usable — ${taskName.toLowerCase()} will fail until you pick another model.`];
+      return [`${name} isn't available on this device. ${stops}`];
     }
     const parsed = splitModelId(next)!;
     return [`${name} isn't available on this device. ${taskName} will use ${qualifiedModelLabel(parsed.provider, parsed.model)} instead.`];
@@ -382,12 +386,12 @@ export function unavailableMessages(
       return `Verenu can't find ${name} in ${provider}'s model list. Check the id or pick another model.`;
     }
     if (entry.position !== 'default') {
-      return `Fallback #${entry.position + 1} ${name} is no longer offered by ${provider} and will be skipped.`;
+      return `Backup ${entry.position + 1}, ${name}, is no longer offered by ${provider} and will be skipped.`;
     }
 
     const next = firstRunnable(fallbacks, ctx);
     if (!next) {
-      return `${name} is no longer offered by ${provider} and no fallback is usable — ${taskName.toLowerCase()} will fail until you pick another model.`;
+      return `${name} is no longer offered by ${provider}. ${stops}`;
     }
     const parsed = splitModelId(next)!;
     const nextName = qualifiedModelLabel(parsed.provider, parsed.model);
