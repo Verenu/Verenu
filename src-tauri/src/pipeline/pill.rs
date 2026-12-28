@@ -179,6 +179,9 @@ fn publish_to_pill(app: &AppHandle, change: impl FnOnce(&mut PillSnapshot)) {
 
 /// `change` says whether there is anything new to send.
 pub(super) fn change_steps(app: &AppHandle, change: impl FnOnce(&mut Steps) -> bool) {
+    if is_overtaken(app) {
+        return;
+    }
     let mut snapshot = match CURRENT_PILL_SNAPSHOT.lock() {
         Ok(snapshot) => snapshot,
         Err(poisoned) => poisoned.into_inner(),
@@ -209,6 +212,45 @@ const APP_RECORDING: &str = "handsfree";
 fn app_keeps_pill(app: &AppHandle, next: &str) -> bool {
     next != APP_RECORDING
         && app.try_state::<SharedState>().is_some_and(|state| state.lock().is_ok_and(|state| state.pill_is_held_by_app()))
+}
+
+/// Messages the user may have to act on.
+fn needs_an_answer(state: &str) -> bool {
+    matches!(state, "error" | "paste_failed" | "copied" | "clipboard_warning" | "cancelled" | "interrupted")
+}
+
+fn with_state<T>(app: &AppHandle, fallback: T, read: impl FnOnce(&mut super::AppState) -> T) -> T {
+    match app.try_state::<SharedState>() {
+        Some(state) => match state.lock() {
+            Ok(mut state) => read(&mut state),
+            Err(_) => fallback,
+        },
+        None => fallback,
+    }
+}
+
+/// Whether the current task works for a dictation that the user has moved on from.
+pub(super) fn is_overtaken(app: &AppHandle) -> bool {
+    let run = super::queue::current_run();
+    run.is_some() && with_state(app, false, |state| state.pill_owner(run) == super::queue::PillOwner::Newer)
+}
+
+/// Shows what an older dictation is doing, or had to say, once the newer one is over.
+pub(crate) fn settle_pill(app: &AppHandle) {
+    let (is_older, notice) = with_state(app, (false, None), |state| {
+        (state.pill_owner(None) == super::queue::PillOwner::Older, state.take_notice_if_idle())
+    });
+    let current = current_pill_state();
+    if is_older && matches!(current.as_str(), "idle" | "recording" | "handsfree") {
+        show_pill(app, "processing");
+    }
+    // One Retry covers both failures.
+    if let Some(notice) = notice.filter(|notice| notice.state != "error" || current != "error") {
+        if super::start_stop_sounds_enabled(app) {
+            crate::media::sound::play(crate::media::sound::SoundCue::Error);
+        }
+        show_pill_msg(app, &notice.state, notice.message.as_deref());
+    }
 }
 
 /// Puts the pill back if an event that raced with the start of an app recording replaced it.
@@ -548,6 +590,12 @@ pub(crate) fn update_pill_state(app: &AppHandle, state: &str) {
 
 fn show_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
     if app_keeps_pill(app, state) {
+        return;
+    }
+    if is_overtaken(app) {
+        if needs_an_answer(state) {
+            with_state(app, (), |st| st.hold_notice(state, message));
+        }
         return;
     }
     if crate::is_dev_session() {
@@ -947,7 +995,11 @@ pub(crate) fn dismiss_pill(app: &AppHandle, expected_state: Option<&str>) {
 }
 
 pub(crate) fn hide_pill(app: &AppHandle) {
-    if app_keeps_pill(app, "idle") {
+    if app_keeps_pill(app, "idle") || is_overtaken(app) || keeps_newer_message(app) {
+        return;
+    }
+    if with_state(app, false, |state| state.has_more_to_show() || state.pill_owner(None) == super::queue::PillOwner::Older && !state.is_returned(super::queue::current_run())) {
+        settle_after_hiding(app);
         return;
     }
     if crate::is_dev_session() {
@@ -992,9 +1044,28 @@ pub(crate) fn hide_pill(app: &AppHandle) {
     let _ = generation;
 }
 
+/// The dismissed message or recording makes room for the older dictation.
+fn settle_after_hiding(app: &AppHandle) {
+    if with_state(app, false, |state| state.pill_owner(None) == super::queue::PillOwner::Older) && needs_an_answer(&current_pill_state()) {
+        show_pill(app, "processing");
+    } else {
+        settle_pill(app);
+    }
+}
+
+/// An older dictation that ends after a newer one leaves the newer one's message on screen.
+fn keeps_newer_message(app: &AppHandle) -> bool {
+    needs_an_answer(&current_pill_state())
+        && with_state(app, false, |state| state.is_returned(super::queue::current_run()))
+}
+
 /// Ends a successful dictation with a short confirmation.
 pub(super) fn show_done_pill(app: &AppHandle) {
-    if app_keeps_pill(app, "done") {
+    if app_keeps_pill(app, "done")
+        || is_overtaken(app)
+        || keeps_newer_message(app)
+        || with_state(app, false, |state| state.has_more_to_show())
+    {
         return;
     }
     if crate::is_dev_session() {
@@ -1163,7 +1234,7 @@ pub(super) fn show_interrupted_pill(app: &AppHandle) {
 }
 
 pub(super) fn show_paste_failed_pill(app: &AppHandle) {
-    if super::start_stop_sounds_enabled(app) {
+    if !is_overtaken(app) && super::start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Error);
     }
     show_pill_msg(app, "paste_failed", Some("Not pasted"));
@@ -1177,13 +1248,16 @@ pub(crate) fn show_copied_pill(app: &AppHandle, msg: &str) {
     if current_app(app).is_some() {
         return;
     }
-    if super::start_stop_sounds_enabled(app) {
+    if !is_overtaken(app) && super::start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Stop);
     }
     show_pill_msg(app, "copied", Some(msg));
 }
 
 pub(crate) fn emit_pill_stage(app: &AppHandle, stage: &str) {
+    if is_overtaken(app) {
+        return;
+    }
     if crate::is_dev_session() {
         app.emit("verenu:pill-stage", stage).ok();
         return;
@@ -1215,6 +1289,9 @@ fn swap_working_state(app: &AppHandle, from: &str, to: &str) {
 }
 
 pub(crate) fn emit_pill_context(app: &AppHandle, context: &str) {
+    if is_overtaken(app) {
+        return;
+    }
     let label = current_app(app);
     let is_app = label.is_some();
     let context = label.as_deref().unwrap_or(context);
@@ -1226,7 +1303,7 @@ pub(crate) fn emit_pill_context(app: &AppHandle, context: &str) {
 }
 
 pub(crate) fn emit_pill_cleanup(app: &AppHandle, cleanup: &str) {
-    if !crate::is_dev_session() {
+    if !crate::is_dev_session() && !is_overtaken(app) {
         publish_to_pill(app, |snapshot| snapshot.set_cleanup(cleanup));
     }
 }
@@ -1252,7 +1329,7 @@ pub(super) fn show_hint_pill(app: &AppHandle, msg: &str) {
 
 pub(super) fn reject_with_pill(app: &AppHandle, msg: &str) {
     super::emit_error(app, msg);
-    if super::start_stop_sounds_enabled(app) {
+    if !is_overtaken(app) && super::start_stop_sounds_enabled(app) {
         crate::media::sound::play(crate::media::sound::SoundCue::Error);
     }
     show_pill_msg(app, error_state(app), Some(msg));

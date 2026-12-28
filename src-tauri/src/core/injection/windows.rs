@@ -323,6 +323,7 @@ pub(super) async fn inject_text(
     target: &crate::core::window_geometry::WindowTarget,
     options: &Options<'_>,
     paste_in_chunks: bool,
+    quiet: &super::Quiet<'_>,
 ) -> anyhow::Result<InjectionOutcome> {
     use ::windows::Win32::Foundation::HWND;
     use ::windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -425,10 +426,12 @@ pub(super) async fn inject_text(
             tokio::time::sleep(std::time::Duration::from_millis(WIN_KEY_GRACE_POLL_MS)).await;
         }
         let mut backend = ChunkBackend { target_hwnd, restore: &mut restore_guard };
-        let result = chunks::paste(&mut backend, &adjusted).await;
+        let result = chunks::paste(&mut backend, &adjusted, quiet).await;
         restore_guard.restore_now();
         if let Err(error) = result {
-            insertion::paste_uncertain(&place);
+            if !error.is::<super::TalkingAgain>() {
+                insertion::paste_uncertain(&place);
+            }
             return Err(error);
         }
         insertion::pasted(&adjusted, options, &place, &injection_probe);
@@ -439,6 +442,8 @@ pub(super) async fn inject_text(
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
+    // Leaving early puts the clipboard back.
+    quiet.check()?;
     let mut clipboard_written = false;
     for attempt in 0..3u32 {
         if unsafe { write_clipboard_unicode(&wide) }.is_ok() {
@@ -461,6 +466,8 @@ pub(super) async fn inject_text(
     ))
     .await;
 
+    // The next events release Ctrl and the Windows key, also for a shortcut held down now.
+    quiet.check()?;
     let clear = [
         ki(VK_CONTROL, 0),
         ki(VK_LMENU, KEYEVENTF_KEYUP.0),
@@ -492,6 +499,7 @@ pub(super) async fn inject_text(
         log::debug!(
             "inject: win_key grace poll attempts_used={poll_attempts_used} still_down={still_down}"
         );
+        quiet.check()?;
         if still_down {
             log::warn!("inject: Win key reads stuck down before paste, attempting recovery");
             crate::core::hotkey::force_release_win_key();
@@ -508,6 +516,7 @@ pub(super) async fn inject_text(
         }
     }
 
+    quiet.check()?;
     if crate::core::hotkey::is_win_key_down() {
         restore_guard.restore_now();
         log::warn!("inject: aborting — Win key down at the last check before Ctrl+V");

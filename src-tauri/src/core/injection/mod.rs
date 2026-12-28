@@ -5,6 +5,47 @@ pub(super) fn injection_lock() -> &'static tokio::sync::Mutex<()> {
     INJECTION_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
+/// Knows whether the user is talking. The shortcut keys can be held down then, and the keys
+/// that paste a text could end the recording.
+#[cfg_attr(not(any(desktop, test)), allow(dead_code))]
+pub(super) struct Quiet<'a>(&'a (dyn Fn() -> bool + Send + Sync));
+
+/// The user started to talk before anything was inserted.
+#[derive(Debug)]
+pub(super) struct TalkingAgain;
+
+impl std::fmt::Display for TalkingAgain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The next dictation started before the text was inserted")
+    }
+}
+impl std::error::Error for TalkingAgain {}
+
+#[cfg_attr(not(any(desktop, test)), allow(dead_code))]
+impl Quiet<'_> {
+    async fn wait(&self) {
+        while (self.0)() {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+    }
+
+    fn check(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!(self.0)(), TalkingAgain);
+        Ok(())
+    }
+
+    /// Inserts a text while the user is not talking, and starts over if that changes too early.
+    async fn insert<T, F: std::future::Future<Output = anyhow::Result<T>>>(&self, mut insert: impl FnMut() -> F) -> anyhow::Result<T> {
+        loop {
+            self.wait().await;
+            match insert().await {
+                Err(error) if error.is::<TalkingAgain>() => log::info!("injection: waiting for the next dictation to be spoken"),
+                result => return result,
+            }
+        }
+    }
+}
+
 use crate::core::context_probe::{ContextProbeSource, InjectionContextProbe};
 use crate::core::insertion::{self, Options, Place, Plan};
 #[cfg(any(desktop, test))]
@@ -92,6 +133,28 @@ fn full_text_confirms_paste(injected: &str, full_text: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_text_starts_over_when_the_user_talks_before_it_is_inserted() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let polls = AtomicU32::new(0);
+        // Quiet at first, talking for a while, then quiet again.
+        let talks = || (2..5).contains(&polls.fetch_add(1, Ordering::SeqCst));
+        let quiet = Quiet(&talks);
+        let attempts = AtomicU32::new(0);
+        let inserted = quiet
+            .insert(|| async {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                quiet.check()?;
+                quiet.check()?;
+                Ok("text")
+            })
+            .await;
+        assert_eq!(inserted.unwrap(), "text");
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        let failed: anyhow::Result<()> = Quiet(&|| false).insert(|| async { anyhow::bail!("No window") }).await;
+        assert_eq!(failed.unwrap_err().to_string(), "No window", "other failures are not repeated");
+    }
+
     #[test]
     fn paste_tail_matches_matches_our_suffix() {
         assert!(paste_tail_matches("hello world", "some prefix hello world"));
@@ -176,6 +239,8 @@ pub async fn copy_to_clipboard(text: &str) -> anyhow::Result<()> {
 pub async fn read_current_clipboard_text() -> Option<String> {
     #[cfg(windows)]
     {
+        // An earlier dictation may have its text on the clipboard for its paste.
+        let _guard = injection_lock().lock().await;
         windows::read_clipboard_text().await
     }
     #[cfg(not(windows))]
@@ -195,6 +260,7 @@ pub async fn inject_text(
     language: &str,
     protected_initial_case: bool,
     paste_in_chunks: bool,
+    is_talking: &(dyn Fn() -> bool + Send + Sync),
 ) -> anyhow::Result<InjectionOutcome> {
     #[cfg(any(test, debug_assertions))]
     if crate::testing::injection_capture_enabled() {
@@ -223,12 +289,14 @@ pub async fn inject_text(
         language,
         protected_initial_case,
     };
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let quiet = Quiet(is_talking);
     #[cfg(target_os = "windows")]
-    return windows::inject_text(text, target, &options, paste_in_chunks).await;
+    return quiet.insert(|| windows::inject_text(text, target, &options, paste_in_chunks, &quiet)).await;
     #[cfg(target_os = "macos")]
-    return macos::inject_text(text, target, &options, paste_in_chunks).await;
+    return quiet.insert(|| macos::inject_text(text, target, &options, paste_in_chunks, &quiet)).await;
     #[cfg(target_os = "linux")]
-    return linux::inject_text(text, target, &options, paste_in_chunks).await;
+    return quiet.insert(|| linux::inject_text(text, target, &options, paste_in_chunks, &quiet)).await;
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {

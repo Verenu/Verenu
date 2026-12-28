@@ -270,18 +270,7 @@ mod common {
                     return;
                 }
 
-                let busy = {
-                    let Ok(st) = state.lock() else {
-                        log::error!("mic_mute_trigger: state lock poisoned");
-                        return;
-                    };
-                    !matches!(st.lifecycle, pipeline::DictationLifecycle::Idle)
-                };
-                if busy {
-                    log::info!("mic_mute_trigger: ignored pulse — lifecycle busy");
-                    return;
-                }
-                if pipeline::reserve_starting(state).is_err() {
+                if pipeline::reserve_next(state).is_err() {
                     log::info!("mic_mute_trigger: ignored pulse — could not reserve starting");
                     return;
                 }

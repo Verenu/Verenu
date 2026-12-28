@@ -307,6 +307,11 @@ pub(crate) async fn delete_my_data(app: AppHandle) -> Result<ConsentState, Strin
                     result
                 }).await;
             }
+            // The ones that were still being worked on behind the recording.
+            crate::pipeline::cancel_earlier(shared.inner());
+            if let Some(active) = crate::pipeline::take_active_pipeline_for_escape(shared.inner()) {
+                let _ = active.cancel_tx.send(true);
+            }
             crate::pipeline::clear_cancelled_capture(shared.inner());
         }
         if let Some(manager) = app.try_state::<crate::local_llm::LocalLlmManager>() { manager.unload(&app); }

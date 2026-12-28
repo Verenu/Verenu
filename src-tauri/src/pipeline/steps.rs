@@ -259,6 +259,7 @@ impl StepFeed {
         match stage {
             Stage::Vad => self.attempt(stage, crate::data::store::LOCAL),
             Stage::Insertion => {
+                // Also for an older dictation, which must not paste into the pill either.
                 super::pill_pointer::close_for_paste(self.app.get_webview_window("pill"));
                 let target = self.target.lock().ok().and_then(|target| target.clone());
                 self.change(|steps| {

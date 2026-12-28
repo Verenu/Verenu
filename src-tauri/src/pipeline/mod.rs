@@ -67,6 +67,10 @@ mod pill {
     pub(crate) fn preview_pill_edge(_app: &AppHandle) {}
     pub(crate) fn move_pill(_app: &AppHandle, _animate: bool) {}
     pub(crate) fn show_done_pill(_app: &AppHandle) {}
+    pub(crate) fn settle_pill(_app: &AppHandle) {}
+    pub(crate) fn is_overtaken(_app: &AppHandle) -> bool {
+        false
+    }
 
     pub(crate) async fn show_error_pill(app: &AppHandle, msg: &str) {
         if !super::is_for_app(app) {
@@ -103,6 +107,7 @@ mod pill_flight;
 mod pill_pointer;
 #[cfg(not(target_os = "android"))]
 mod pill_position;
+mod queue;
 mod session;
 mod stages_cleanup;
 mod stages_style;
@@ -162,7 +167,7 @@ pub(crate) use pill::native_test_pill;
 pub(crate) use pill::{
     current_pill_state, dismiss_pill, emit_pill_cleanup, emit_pill_context, emit_pill_stage,
     hide_pill, keep_app_pill, move_pill, pill_model_loading, pill_model_ready, preview_pill_edge, replay_pill_state,
-    set_pill_hit_rect, set_pill_interactive, show_clipboard_warning_pill, show_copied_pill,
+    set_pill_hit_rect, set_pill_interactive, settle_pill, show_clipboard_warning_pill, show_copied_pill,
     show_pill, update_pill_state,
 };
 use pill::{
@@ -171,6 +176,8 @@ use pill::{
 };
 #[cfg(target_os = "linux")]
 pub(crate) use pill_position::{placement_backend, PlacementBackend};
+#[cfg_attr(not(desktop), allow(unused_imports))]
+pub(crate) use queue::{cancel_earlier, reserve_next};
 pub(crate) use session::*;
 use stages_cleanup::*;
 #[cfg(test)]
@@ -555,6 +562,8 @@ async fn run_pipeline_with_delivery(
     ended_early: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) {
     let started_at = std::time::Instant::now();
+    // From before the next dictation can start.
+    let closing = failover::Closing::begin();
     let handoff = if let Some(input) = &provided {
         Some((
             None,
@@ -563,11 +572,12 @@ async fn run_pipeline_with_delivery(
             input.generation,
             None,
             input.context.clone(),
+            RunIds { analytics: state::analytics_run_id(&state), ..Default::default() },
         ))
     } else {
         state::take_recording_for_stopping(&state, ended_early.as_ref()).map(
-            |(session, target, mic, generation, prepend, context)| {
-                (Some(session), target, mic, generation, prepend, context)
+            |(session, target, mic, generation, prepend, context, ids)| {
+                (Some(session), target, mic, generation, prepend, context, ids)
             },
         )
     };
@@ -578,6 +588,7 @@ async fn run_pipeline_with_delivery(
         generation,
         prepend_audio,
         resolved_context_identity,
+        ids,
     )) = handoff
     else {
         if ended_early.is_some() {
@@ -592,9 +603,66 @@ async fn run_pipeline_with_delivery(
         }
         return;
     };
+    let work = work_on_recording(StoppedRecording {
+        app: app.clone(),
+        state,
+        event_only,
+        provided,
+        ended_early: ended_early.is_some(),
+        started_at,
+        session,
+        target,
+        exclusive_mic_session_id,
+        generation,
+        prepend_audio,
+        resolved_context_identity,
+        ids,
+        closing,
+    });
+    queue::RUN.scope(generation, work).await;
+    settle_pill(&app);
+}
+
+struct StoppedRecording {
+    app: AppHandle,
+    state: SharedState,
+    event_only: bool,
+    provided: Option<ProvidedCapture>,
+    ended_early: bool,
+    started_at: std::time::Instant,
+    session: Option<audio::RecordingSession>,
+    target: crate::core::window_geometry::WindowTarget,
+    exclusive_mic_session_id: Option<u64>,
+    generation: u64,
+    prepend_audio: Option<CapturedAudio>,
+    resolved_context_identity: crate::core::context::ResolvedContextIdentity,
+    ids: RunIds,
+    closing: failover::Closing,
+}
+
+/// Everything after the microphone closes. The user may start another dictation meanwhile.
+async fn work_on_recording(recording: StoppedRecording) {
+    let StoppedRecording {
+        app,
+        state,
+        event_only,
+        provided,
+        ended_early,
+        started_at,
+        session,
+        target,
+        exclusive_mic_session_id,
+        generation,
+        prepend_audio,
+        resolved_context_identity,
+        mut ids,
+        closing,
+    } = recording;
+    let _end = queue::EndOnDrop { state: state.clone(), generation };
+    let _in_use = ids.recovery.as_deref().map(failover::InUse::new);
     let app_session = lock_state(&state).ok().and_then(|st| st.current_app().cloned());
     let for_app = app_session.is_some();
-    if ended_early.is_some() || for_app {
+    if ended_early || for_app {
         crate::core::hotkey::set_handless_active(false);
     }
     let trace = diagnostics::start_trace("dictation", None);
@@ -602,7 +670,7 @@ async fn run_pipeline_with_delivery(
     let telemetry = PipelineTelemetry::new(
         app.try_state::<crate::analytics::Analytics>()
             .map(|a| a.inner().clone()),
-        state::analytics_run_id(&state),
+        ids.analytics.clone(),
     )
     .with_archive(crate::data::archive::Draft::start(&app))
     .with_steps(&app)
@@ -700,8 +768,11 @@ async fn run_pipeline_with_delivery(
         mut rms,
         mut raw_rms,
         stream_error,
-        ..
+        recovery_write_failed,
     } = stopped_capture;
+    if recovery_write_failed {
+        ids.recovery = None;
+    }
     let has_prepend = prepend_audio.is_some();
     if let Some(prev) = prepend_audio {
         let (merged, merged_rms, merged_raw_rms) =
@@ -749,7 +820,7 @@ async fn run_pipeline_with_delivery(
         state::leave_stopping_if_owned(&state, generation);
         return;
     }
-    if audio_cfg.sound_effects_volume > 0.0 {
+    if audio_cfg.sound_effects_volume > 0.0 && !pill::is_overtaken(&app) {
         crate::media::sound::set_volume(audio_cfg.sound_effects_volume);
         crate::media::sound::play(crate::media::sound::SoundCue::Stop);
     }
@@ -770,13 +841,11 @@ async fn run_pipeline_with_delivery(
         context: resolved_context_identity.clone(),
         target: target.clone(),
         for_app,
+        ids: ids.clone(),
     };
     {
-        let (id, started) = lock_state(&state)
-            .ok()
-            .map(|st| (st.failover_session_id.clone(), st.failover_started_at_unix))
-            .unwrap_or((None, 0));
-        if let Some(id) = id {
+        let started = ids.started_at_unix;
+        if let Some(id) = &ids.recovery {
             let started = if started != 0 {
                 started
             } else {
@@ -787,13 +856,14 @@ async fn run_pipeline_with_delivery(
             };
             failover::commit_capture_with_context(
                 &captured_audio,
-                &id,
+                id,
                 failover::FailoverKind::Processing,
                 started,
                 Some(resolved_context_identity.id),
             );
         }
     }
+    drop(closing);
     if !state::install_processing(&state, generation, active) {
         telemetry.cancelled();
         return;
@@ -926,20 +996,29 @@ async fn run_pipeline_with_delivery(
 
     let retry_captured_at = std::time::Instant::now();
     // Retry would insert the app's text into a window.
-    if let Some(mut st) = lock_state(&state).ok().filter(|_| !for_app) {
-        st.retry_capture = Some(RetryCapture {
-            speech_vocabulary: cfg.speech_vocabulary.clone(),
-            audio: captured_audio.clone(),
-            captured_at: retry_captured_at,
-            target: target.clone(),
-            process_name: process_name.clone(),
-            context: resolved_context_identity.clone(),
-            profile: profile.clone(),
-            paste_in_chunks: cfg.paste_in_chunks,
-            caps_lock_on,
-        });
-        st.retry_is_newest = true;
+    let retry = (!for_app).then(|| RetryCapture {
+        speech_vocabulary: cfg.speech_vocabulary.clone(),
+        audio: captured_audio.clone(),
+        captured_at: retry_captured_at,
+        target: target.clone(),
+        process_name: process_name.clone(),
+        context: resolved_context_identity.clone(),
+        profile: profile.clone(),
+        paste_in_chunks: cfg.paste_in_chunks,
+        caps_lock_on,
+        before: Vec::new(),
+    });
+    if let (Some(retry), Ok(mut st)) = (&retry, lock_state(&state)) {
+        if st.is_current(generation) {
+            st.retry_capture = Some(retry.clone());
+            st.retry_is_newest = true;
+        }
     }
+    let keep_failed = || {
+        if let Some(retry) = &retry {
+            queue::keep_failed(&state, generation, retry);
+        }
+    };
 
     let vad_span = diagnostics::start_span(trace_guard.trace_id(), "vad_gate", Some("vad"), None);
     telemetry.start_stage(Stage::Vad);
@@ -1019,6 +1098,7 @@ async fn run_pipeline_with_delivery(
     };
     let Ok((raw_unorm, api_used, alternate)) = transcribe_outcome else {
         telemetry.transcription_failed();
+        keep_failed();
         if state::leave_processing_if_owned(&state, generation) {
             emit_pipeline_failed(&app);
         }
@@ -1151,6 +1231,7 @@ async fn run_pipeline_with_delivery(
     let Ok((final_text, dict_entries, cleanup_cache_key, cleanup_cache_result_hash, cleanup_api_used, snippet_expansions)) = cleanup_outcome
     else {
         telemetry.failed(FailureCategory::Internal);
+        keep_failed();
         if state::leave_processing_if_owned(&state, generation) {
             emit_pipeline_failed(&app);
         }
@@ -1186,11 +1267,11 @@ async fn run_pipeline_with_delivery(
         stage_cleanup.elapsed().as_millis()
     );
 
-    emit_pill_stage(&app, "pasting");
-    if !state::enter_finalizing(&state, generation) {
+    if !queue::enter_finalizing_in_turn(&state, generation).await {
         telemetry.cancelled();
         return;
     }
+    emit_pill_stage(&app, "pasting");
 
     let finalize_span = diagnostics::start_span(
         trace_guard.trace_id(),
@@ -1222,6 +1303,7 @@ async fn run_pipeline_with_delivery(
             event_only,
             caps_lock_on,
             context: resolved_context_identity,
+            recovery_id: ids.recovery.as_deref(),
         },
     )
     .await
@@ -1238,6 +1320,7 @@ async fn run_pipeline_with_delivery(
             }
             log::error!("pipeline finalize failed: {e}");
             telemetry.failed_at(Stage::Formatting, FailureCategory::StorageFailed);
+            keep_failed();
             state::leave_finalizing(&state, generation);
             return;
         }
@@ -1428,7 +1511,9 @@ fn is_for_app(app: &AppHandle) -> bool {
 fn emit_error(app: &AppHandle, message: &str) {
     if !is_for_app(app) {
         if let Some(state) = app.try_state::<SharedState>() {
-            if let Ok(mut st) = lock_state(&state) {
+            // Asked first, because it takes the same lock.
+            let is_overtaken = pill::is_overtaken(app);
+            if let Some(mut st) = lock_state(&state).ok().filter(|_| !is_overtaken) {
                 st.last_error = Some(message.to_string());
             }
         }
@@ -1484,16 +1569,63 @@ async fn retry_failure(app: &AppHandle, message: &str) -> anyhow::Error {
 async fn run_retry(
     app: &AppHandle,
     state: &SharedState,
-    _reservation: state::RetryReservation,
+    reservation: state::RetryReservation,
     newest_only: bool,
 ) -> anyhow::Result<db::RecentEntry> {
-    let mut capture = match state::retry_source(state, newest_only) {
+    let Some(generation) = reservation.generation else {
+        return retry_all(app, state, None, newest_only).await;
+    };
+    let result = queue::RUN.scope(generation, retry_all(app, state, Some(generation), newest_only)).await;
+    drop(reservation);
+    settle_pill(app);
+    result
+}
+
+/// Several dictations can have failed. Each goes into its own window, in the order they were spoken.
+async fn retry_all(
+    app: &AppHandle,
+    state: &SharedState,
+    generation: Option<u64>,
+    newest_only: bool,
+) -> anyhow::Result<db::RecentEntry> {
+    let capture = match state::retry_source(state, newest_only) {
         Ok(capture) => capture,
         Err(reason) => {
             return Err(retry_failure(app, &reason).await);
         }
     };
     state::note_sensitivity_retry(state);
+    let mut failure = None;
+    let mut last = None;
+    for capture in capture.split() {
+        let result = retry_one(app, state, capture.clone(), generation).await;
+        if let (Err(_), Some(generation)) = (&result, generation) {
+            queue::keep_failed(state, generation, &capture);
+        }
+        match result {
+            Ok(entry) => last = Some(entry),
+            Err(error) => {
+                last = None;
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    match (failure, last) {
+        (None, Some(entry)) => Ok(entry),
+        // The text after it replaced the message.
+        (Some(error), Some(_)) => Err(retry_failure(app, &error.to_string()).await),
+        (error, None) => Err(error.unwrap_or_else(|| anyhow::anyhow!("There is no recording to retry"))),
+    }
+}
+
+async fn retry_one(
+    app: &AppHandle,
+    state: &SharedState,
+    mut capture: RetryCapture,
+    generation: Option<u64>,
+) -> anyhow::Result<db::RecentEntry> {
+    // The shared state describes the next dictation as soon as that starts.
+    let is_current = |st: &AppState| generation.is_none_or(|generation| st.is_current(generation));
     let analytics = app
         .try_state::<crate::analytics::Analytics>()
         .map(|a| a.inner().clone());
@@ -1503,13 +1635,13 @@ async fn run_retry(
         a.retry_attempted(&id, 2, "user_requested");
         id
     });
-    if let Ok(mut st) = lock_state(state) {
+    if let Some(mut st) = lock_state(state).ok().filter(|st| is_current(st)) {
         st.analytics_run_id = run_id.clone();
     }
     let telemetry = PipelineTelemetry::new(analytics, run_id)
         .with_archive(crate::data::archive::Draft::start(app));
     capture.target = capture.target.refreshed();
-    if let Ok(mut st) = lock_state(state) {
+    if let Some(mut st) = lock_state(state).ok().filter(|st| is_current(st)) {
         st.target = capture.target.clone();
         st.pill_placement_stale = true;
     }
@@ -1619,6 +1751,12 @@ async fn run_retry(
     }
     let api_used = append_cleanup_api_used(api_used, &cleanup_api_used);
 
+    if let Some(generation) = generation {
+        if !queue::retry_in_turn(state, generation).await {
+            telemetry.cancelled();
+            return Err(retry_failure(app, "The retry was cancelled").await);
+        }
+    }
     emit_pill_stage(app, "pasting");
     let result = finalize_pipeline_completion(
         app,
@@ -1644,6 +1782,7 @@ async fn run_retry(
             event_only: false,
             caps_lock_on: capture.caps_lock_on,
             context: capture.context,
+            recovery_id: None,
         },
     )
     .await;

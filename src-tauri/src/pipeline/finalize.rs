@@ -22,6 +22,8 @@ pub(super) struct PipelineCompletionContext<'a> {
     pub(super) event_only: bool,
     pub(super) caps_lock_on: bool,
     pub(super) context: ResolvedContextIdentity,
+    /// What this recording is called on disk, for a dictation that has one.
+    pub(super) recovery_id: Option<&'a str>,
 }
 
 /// Where the finished text goes.
@@ -214,10 +216,14 @@ pub(super) async fn finalize_pipeline_completion(
     {
         Ok(Ok(entry)) => {
             // An app dictation has no durable copy. What is on disk belongs to the user.
-            if app_session.is_none() {
-                super::failover::discard_durable();
+            if let Some(id) = ctx.recovery_id.filter(|_| app_session.is_none()) {
+                super::failover::discard_recording_with(id);
             }
-            if let Ok(mut st) = lock_state(state) {
+            // Under the lock, so that no other dictation can start and store something meanwhile.
+            if let Some(mut st) = lock_state(state).ok().filter(|st| st.is_alone(super::queue::current_run())) {
+                if app_session.is_none() {
+                    super::failover::discard_durable();
+                }
                 st.failover_session_id = None;
                 st.failover_reuse_id = false;
                 st.failover_started_at_unix = 0;
@@ -339,6 +345,7 @@ pub(super) async fn finalize_pipeline_completion(
             &ctx.cfg.transcription_language,
             protected_initial_case,
             ctx.cfg.paste_in_chunks,
+            &|| lock_state(state).is_ok_and(|st| st.is_capturing()),
         )
         .await
         {
@@ -346,8 +353,10 @@ pub(super) async fn finalize_pipeline_completion(
             Err(e) => {
                 log::error!("inject: {e}");
                 if let Ok(mut st) = lock_state(state) {
+                    // The pill can offer one text, so it offers both in the order they were spoken.
+                    let earlier = st.paste_failure.take().filter(|_| st.holds_paste_failure());
                     st.paste_failure = Some(PasteFailure {
-                        text: delivered_text.clone(),
+                        text: earlier.map_or_else(|| delivered_text.clone(), |earlier| format!("{} {delivered_text}", earlier.text.trim_end())),
                         captured_at: std::time::Instant::now(),
                     });
                 }

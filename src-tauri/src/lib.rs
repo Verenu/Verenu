@@ -275,6 +275,7 @@ pub fn run() {
         reservation: 0,
         restarting: false,
         app_session: None,
+    queue: Default::default(),
     }));
 
     crate::system::logger::init_early();

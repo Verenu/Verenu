@@ -82,6 +82,7 @@ pub(super) async fn inject_text(
     target: &crate::core::window_geometry::WindowTarget,
     options: &Options<'_>,
     paste_in_chunks: bool,
+    quiet: &super::Quiet<'_>,
 ) -> anyhow::Result<InjectionOutcome> {
     use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGKeyCode};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
@@ -120,15 +121,18 @@ pub(super) async fn inject_text(
 
     if paste_in_chunks {
         let mut backend = ChunkBackend { target_pid: target_pid as i32, restore: &mut restore_guard };
-        let result = chunks::paste(&mut backend, &adjusted).await;
+        let result = chunks::paste(&mut backend, &adjusted, quiet).await;
         restore_guard.restore_now();
         if let Err(error) = result {
-            insertion::paste_uncertain(&place);
+            if !error.is::<super::TalkingAgain>() {
+                insertion::paste_uncertain(&place);
+            }
             return Err(error);
         }
         insertion::pasted(&adjusted, options, &place, &injection_probe);
         return Ok(InjectionOutcome::new(plan, &injection_probe));
     }
+    quiet.check()?;
     let change_count = match crate::system::mac_app::pasteboard_write_string(&adjusted) {
         Ok(change_count) => change_count,
         Err(change_count) => {
@@ -138,6 +142,7 @@ pub(super) async fn inject_text(
     };
     restore_guard.mark_temporary_write(change_count);
     tokio::time::sleep(Duration::from_millis(20)).await;
+    quiet.check()?;
 
     if !crate::system::mac_app::is_accessibility_verified()
         && !crate::commands::check_accessibility_permission(false)

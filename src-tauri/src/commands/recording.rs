@@ -360,7 +360,7 @@ pub async fn resume_cancelled_capture(
     app: AppHandle,
     state: tauri::State<'_, SharedState>,
 ) -> Result<(), String> {
-    pipeline::reserve_starting(state.inner())?;
+    pipeline::reserve_next(state.inner())?;
     let Some(capture) = pipeline::peek_cancelled_capture_if_fresh(state.inner()) else {
         pipeline::cancel_starting_reservation(state.inner());
         return Err("Nothing to resume".to_string());
@@ -419,7 +419,7 @@ pub async fn resume_cancelled_capture(
                 st.failover_reuse_id = false;
                 st.failover_started_at_unix = 0;
             }
-            pipeline::failover::abandon_live();
+            pipeline::failover::abandon_live_of(&capture.id);
             // The recording is kept. Without this, Undo on the pill would only make it vanish.
             if err != pipeline::START_CANCELLED {
                 pipeline::show_clipboard_warning_pill(

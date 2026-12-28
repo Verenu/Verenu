@@ -39,11 +39,22 @@ pub(super) fn capture_is_usable(duration_ms: u64, gate_rms: f32, min_rms: f32) -
 fn disable_recovery_after_write_failure(app: &AppHandle) {
     super::failover::abandon_live();
     if let Some(state) = app.try_state::<SharedState>() {
-        if let Ok(mut st) = lock_state(state.inner()) {
+        // The next recording may have its own already.
+        if let Some(mut st) = lock_state(state.inner()).ok().filter(|st| !st.is_capturing()) {
             st.failover_session_id = None;
             st.failover_reuse_id = false;
             st.failover_started_at_unix = 0;
         }
+    }
+}
+
+/// The next recording may have started already.
+pub(super) fn note_recording_ended(app: &AppHandle) {
+    let next_is_on = app.try_state::<SharedState>().is_some_and(|state| {
+        lock_state(state.inner()).is_ok_and(|st| st.is_capturing())
+    });
+    if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>().filter(|_| !next_is_on) {
+        manager.set_recording_active(false);
     }
 }
 
@@ -60,9 +71,7 @@ pub(super) async fn stop_and_capture_audio(
         session.stop()
     })
     .await;
-    if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>() {
-        manager.set_recording_active(false);
-    }
+    note_recording_ended(app);
     let audio::RecordingResult {
         samples_16k,
         sample_rate,

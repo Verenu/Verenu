@@ -614,6 +614,8 @@ pub struct RecordingSession {
     pub(crate) started_at: std::time::Instant,
     /// Recorded for another app, so the audio is never kept for this user to resume.
     pub(crate) for_app: bool,
+    /// Set when a recording is cancelled, until its copy is stored or thrown away.
+    pub(crate) closing: Option<crate::pipeline::failover::Closing>,
 }
 
 /// The microphone delivered no samples before the recording stopped.
@@ -808,6 +810,7 @@ impl RecordingSession {
             ended_early: Arc::new(AtomicBool::new(false)),
             started_at: std::time::Instant::now(),
             for_app: false,
+            closing: None,
         }
     }
 
@@ -1329,6 +1332,7 @@ impl RecordingSession {
             ended_early,
             started_at: std::time::Instant::now(),
             for_app: false,
+            closing: None,
         })
     }
 
