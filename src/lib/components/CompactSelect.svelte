@@ -94,7 +94,8 @@
     {#snippet finder()}
       <label class="ph-field"><Icon name="search" size={20} /><input bind:value={query} type="text" inputmode="search" enterkeyhint="search" aria-label="Search" placeholder="Search" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
     {/snippet}
-    <Dialog title={label} layer={90} class={options.length > LONG ? 'sheet-tall sheet-field' : ''} footer={options.length > LONG ? finder : undefined} onclose={() => { open = false; }}>
+    <!-- Setup covers the window at 100, and its languages open from there. -->
+    <Dialog title={label} layer={110} class={options.length > LONG ? 'sheet-tall sheet-field' : ''} footer={options.length > LONG ? finder : undefined} onclose={() => { open = false; }}>
       <div id={menuId} use:atChoice class="ph-options" role="listbox" aria-label={label}>
         {#each found as option (option.value)}
           <button type="button" class="ph-option" role="option" aria-selected={option.value === value} onclick={() => pick(option.value)}>

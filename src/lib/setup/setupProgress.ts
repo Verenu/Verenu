@@ -11,8 +11,8 @@ export interface SetupProgress {
   version?: number;
   step: number;
   provider?: ProviderId;
-  /** The person agreed to download the speech model. */
-  downloading?: boolean;
+  /** The speech models the person agreed to download. */
+  downloading?: string[];
 }
 
 /** The longer setup: 0 intro, 1 analytics, 2 provider, 3 key or model, then permissions and the rest. */
@@ -28,11 +28,13 @@ export function parseSetupProgress(raw: unknown, providers: readonly string[]): 
   const { version, step, provider, downloading } = raw as Partial<Record<keyof SetupProgress, unknown>>;
   if (typeof step !== 'number' || !Number.isInteger(step) || step < 0) return null;
   const known = typeof provider === 'string' && providers.includes(provider) ? provider as ProviderId : null;
+  const agreed = version === SETUP_PROGRESS_VERSION && Array.isArray(downloading)
+    ? downloading.filter((id): id is string => typeof id === 'string') : [];
   return {
     step: version === SETUP_PROGRESS_VERSION ? step : SCENES.indexOf(sceneOfOlderStep(step, known)),
     ...(known ? { provider: known } : {}),
-    // The longer setup had other downloads, so the ones here still have to be agreed to.
-    ...(version === SETUP_PROGRESS_VERSION && downloading === true ? { downloading } : {}),
+    // The longer setup had other downloads, and only said that there was one. Those have to be agreed to again.
+    ...(agreed.length ? { downloading: agreed } : {}),
   };
 }
 

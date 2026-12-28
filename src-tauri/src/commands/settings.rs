@@ -483,7 +483,10 @@ fn is_setup_progress(value: &serde_json::Value) -> bool {
             .is_some_and(|step| step <= SETUP_PROGRESS_MAX_STEP),
         "provider" => value.as_str().is_some_and(|v| store::PROVIDERS.contains(&v)),
         "version" => value.as_u64() == Some(SETUP_PROGRESS_VERSION),
-        "downloading" => value.is_boolean(),
+        // The names of the speech models the user agreed to. Older setups saved only whether there was one.
+        "downloading" => value.is_boolean() || value.as_array().is_some_and(|models| {
+            models.len() <= 16 && models.iter().all(|model| model.as_str().is_some_and(|id| id.len() <= 64))
+        }),
         _ => false,
     }) && map.contains_key("step")
 }
@@ -611,6 +614,7 @@ mod setting_key_tests {
             serde_json::json!({"step": 12, "provider": "local"}),
             serde_json::json!({"version": 2, "step": 3, "provider": "groq"}),
             serde_json::json!({"version": 2, "step": 4, "provider": "local", "downloading": true}),
+            serde_json::json!({"version": 2, "step": 4, "provider": "local", "downloading": ["parakeet-v3"]}),
         ] {
             assert!(validate_setting(store::SETUP_PROGRESS, &valid).is_ok(), "{valid}");
         }
@@ -620,6 +624,8 @@ mod setting_key_tests {
             serde_json::json!({"step": 13}),
             serde_json::json!({"version": 3, "step": 1}),
             serde_json::json!({"version": 2, "step": 1, "downloading": "yes"}),
+            serde_json::json!({"version": 2, "step": 1, "downloading": [3]}),
+            serde_json::json!({"version": 2, "step": 1, "downloading": ["x".repeat(65)]}),
             serde_json::json!({"step": -1}),
             serde_json::json!({"step": 1.5}),
             serde_json::json!({"step": 2, "provider": "nope"}),

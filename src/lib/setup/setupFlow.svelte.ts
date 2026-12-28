@@ -6,7 +6,7 @@ import { loadSettingsSnapshot, saveSetting, type AppearanceMode, type CleanupInt
 import { refreshTranscriptionModel } from '../transcriptionModelStore.svelte';
 import { needsConsentPrompt } from '../legal/consent';
 import { acceptConsent, consentStore, skipConsent } from '../legal/consentStore.svelte';
-import { transcriptionLanguages, type TranscriptionLanguageCode } from '../transcriptionLanguages';
+import { getTranscriptionLanguageLabel, transcriptionLanguages, type TranscriptionLanguageCode } from '../transcriptionLanguages';
 import { isAndroid, isMac } from '../platform';
 import { loadHotkey } from '../hotkey.svelte';
 import { downloadLocalModel, localSttStore, refreshLocalModels, refreshLocalState } from '../localSttStore.svelte';
@@ -109,8 +109,8 @@ export class SetupFlow {
   private keyChecks = 0;
   private keyRevision = 0;
 
-  /** The person agreed to the download. Until then nothing is fetched. */
-  downloading = $state(false);
+  /** The on-device models the person agreed to download. Nothing else is ever fetched. */
+  private approved = $state<string[]>([]);
   modelsLoaded = $state(false);
   localSupported = $state<boolean | null>(null);
   localUnsupportedReason = $state('');
@@ -140,6 +140,22 @@ export class SetupFlow {
     if (this.localSupported === null || !this.hardware || !this.modelsLoaded) return undefined;
     return speechPlan({ language: this.language, hardware: this.hardware, models: localSttStore.models, localSupported: this.localSupported });
   });
+
+  /** The person agreed to fetch what is still missing. Another language can need a model they have not seen yet. */
+  readonly downloading = $derived.by(() => {
+    if (this.plan === undefined) return this.approved.length > 0;
+    const next = this.plan && nextDownload(this.plan, localSttStore.models);
+    return !!this.plan && (!next || this.approved.includes(next.id));
+  });
+
+  /** The chosen language, when it alone rules out on-device speech here. Empty otherwise. */
+  readonly unsupportedLanguage = $derived.by(() => {
+    if (this.plan !== null || !this.hardware || this.localSupported === null) return '';
+    const english = speechPlan({ language: 'en', hardware: this.hardware, models: localSttStore.models, localSupported: this.localSupported });
+    return english ? getTranscriptionLanguageLabel(this.language) : '';
+  });
+  /** On-device speech was chosen, but no model here can do it. Only the person may pick a cloud service instead. */
+  readonly deviceBlocked = $derived(this.engine === 'device' && this.plan === null);
 
   private readonly savedSpeech = $derived(migrateSpeechPicks(
     firstModel([this.baseline?.transcription_default_model, this.baseline?.transcription_model], 'groq/whisper-large-v3-turbo'),
@@ -191,6 +207,8 @@ export class SetupFlow {
   });
   /** Dictation can produce text once the choices below are saved. */
   readonly engineReady = $derived(this.readiness.kind === 'ready');
+  /** The chosen language needs a model they have not agreed to download. */
+  readonly needsDownloadApproval = $derived(this.engine === 'device' && !!this.plan && !this.engineReady && !this.downloading);
   /** A recording made right now becomes text. */
   readonly canDictate = $derived(this.engineReady && this.save === 'saved');
 
@@ -223,7 +241,7 @@ export class SetupFlow {
       const reached: Scene = tested ? 'choices' : this.scene;
       const progress: SetupProgress = { version: SETUP_PROGRESS_VERSION, step: SCENES.indexOf(reached) };
       if (this.engine) progress.provider = this.engine === 'key' ? this.keyProvider : 'local';
-      if (this.engine === 'device' && this.downloading) progress.downloading = true;
+      if (this.engine === 'device' && this.approved.length) progress.downloading = [...this.approved];
       if (this.loaded && !this.keepSavedProgress) void saveSetting('setup_progress', progress).catch(() => {});
     });
 
@@ -263,7 +281,7 @@ export class SetupFlow {
         this.engine = saved.provider === 'local' ? 'device' : 'key';
         if (this.engine === 'key') this.keyProvider = saved.provider as KeyProvider;
       }
-      this.downloading = this.engine === 'device' && saved?.downloading === true;
+      this.approved = this.engine === 'device' ? saved?.downloading ?? [] : [];
       this.scene = resumeScene(saved?.step ?? 0, { asksPermission: this.asksPermission, engineReady: this.engineReady, downloading: this.downloading });
       this.keepSavedProgress = (!keysKnown || localKnown === null) && SCENES.indexOf(this.scene) < (saved?.step ?? 0);
     } catch (err) {
@@ -324,8 +342,15 @@ export class SetupFlow {
 
   chooseDevice() {
     this.engine = 'device';
-    this.downloading = true;
     this.cleanup = this.cleanup === 'none' ? 'none' : null;
+    this.approveDownload();
+  }
+
+  /** Agrees to the models the chosen language needs, and to no others. */
+  approveDownload() {
+    if (!this.plan) return;
+    const { main, starter } = this.plan;
+    this.approved = [...new Set([...this.approved, ...(starter ? [starter.id] : []), main.id])];
     if (this.failedDownload) this.retryDownload();
   }
 
@@ -402,7 +427,7 @@ export class SetupFlow {
   }
 
   private values(baseline: Record<string, unknown>): Record<string, unknown> {
-    const speech = this.speechModel ?? 'groq/whisper-large-v3-turbo';
+    const speech = this.speechModel ?? '';
     const cleanup = this.cleanupModel;
     const quiet = !this.usesHeadphones;
     const values: Record<string, unknown> = {
@@ -421,7 +446,8 @@ export class SetupFlow {
     };
     for (const key of ['noise_reduction', 'contextual_formatting_enabled', 'contextual_caps_enabled',
       'auto_spacing_enabled', 'caps_lock_uppercase_enabled', 'auto_learn_enabled']) values[key] = baseline[key] ?? true;
-    if (this.engine === 'saved') for (const key of MODEL_KEYS) values[key] = baseline[key];
+    // Without a speech model of their own choice, whatever was saved stays. Setup never picks a service for them.
+    if (this.engine === 'saved' || !speech) for (const key of MODEL_KEYS) values[key] = baseline[key];
     if (this.keepDisabledIntensity && this.cleanupLevel === 'none') values.cleanup_intensity = baseline.cleanup_intensity;
     return values;
   }
@@ -435,7 +461,7 @@ export class SetupFlow {
     await invoke('save_model_settings_if_unchanged', { expected: baseline, values });
     this.baseline = values;
     // Kept from here on: after a restart these models count as already chosen, and nothing else would fetch the main one.
-    if (this.engine === 'device' && this.plan) planSpeechUpgrade(this.plan.main.id);
+    if (this.engine === 'device' && this.plan && this.approved.includes(this.plan.main.id)) planSpeechUpgrade(this.plan.main.id);
     window.dispatchEvent(new Event('verenu:setting-saved'));
     void refreshTranscriptionModel().catch((error) => console.error('Failed to refresh transcription model:', error));
     const version = ++appStore.cleanupChangeVersion;
@@ -589,6 +615,12 @@ export class SetupFlow {
       if (this.conflict) return false;
       if (!this.baseline) {
         this.saveError = 'Could not load your settings. Reload setup and try again.';
+        return false;
+      }
+      if (this.deviceBlocked) {
+        this.saveError = this.unsupportedLanguage
+          ? `No speech model on this device understands ${this.unsupportedLanguage}. Pick another language, or use a cloud service.`
+          : 'This device cannot run a speech model. Use a cloud service instead.';
         return false;
       }
       if (this.appleCleanup) {

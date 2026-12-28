@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Callout from '../../components/Callout.svelte';
   import CompactSelect from '../../components/CompactSelect.svelte';
   import Keycaps from '../../components/Keycaps.svelte';
   import Row from '../../components/Row.svelte';
@@ -10,13 +11,15 @@
   import { openSetupSettings } from '../../settingsNavigation';
   import { desktopShortcut } from '../../shortcutStatus.svelte';
   import { appStore } from '../../stores';
+  import { localSttStore } from '../../localSttStore.svelte';
   import { transcriptionLanguages, type TranscriptionLanguageCode } from '../../transcriptionLanguages';
   import { cleanupCards, toneCards } from '../setupData';
-  import { chordNames } from '../words';
+  import { nextDownload, sizeLabel } from '../speechPlan';
+  import { chordNames, computerWord } from '../words';
   import type { SetupFlow } from '../setupFlow.svelte';
 
   /** The first settings, asked once dictation has already worked. Every row has a sensible answer picked. */
-  let { flow, next, onnext }: { flow: SetupFlow; next: string; onnext: () => void } = $props();
+  let { flow, next, onnext, onkey }: { flow: SetupFlow; next: string; onnext: () => void; onkey: () => void } = $props();
 
   const levels = $derived([
     { value: 'none' as CleanupIntensity, label: 'Off' },
@@ -37,6 +40,14 @@
   const languages = [...transcriptionLanguages]
     .sort((a, b) => a.label.localeCompare(b.label))
     .map((language) => ({ value: language.code as TranscriptionLanguageCode, label: language.label }));
+  const spoken = $derived(languages.find((language) => language.value === flow.language)?.label ?? '');
+  /** Everything the chosen language still has to download, the starter included. */
+  const missing = $derived.by(() => {
+    const plan = flow.plan;
+    const first = plan && nextDownload(plan, localSttStore.models);
+    return first ? sizeLabel(first.sizeMb + (first.id === plan.main.id ? 0 : plan.main.sizeMb)) : '';
+  });
+  const arriving = $derived(flow.engine === 'device' && !flow.engineReady && flow.downloading && !flow.failedDownload);
   const noShortcut = $derived(desktopShortcut('dictation')?.active === null);
 </script>
 
@@ -65,8 +76,21 @@
   <Row label="Theme">
     <Segmented value={appStore.appearanceMode} options={looks} label="Theme" onchange={(value) => flow.setLook(value)} />
   </Row>
-  <Row label="You speak">
+  <Row label="You speak" description={arriving ? 'Its speech model is downloading. You can carry on.' : ''}>
     <CompactSelect value={flow.language} options={languages} label="Language you speak" onchange={(value) => (flow.language = value)} />
+    {#snippet below()}
+      {#if flow.deviceBlocked}
+        <Callout compact data-testid="language-blocked" action={{ label: 'Use a cloud service', onclick: onkey }}>
+          No speech model on this {computerWord} understands {spoken}. Pick another language, or use a cloud service.
+        </Callout>
+      {:else if flow.needsDownloadApproval}
+        <Callout severity="info" compact data-testid="language-download" action={{ label: `Download, ${missing}`, onclick: () => flow.approveDownload() }}>
+          {spoken} needs another speech model.
+        </Callout>
+      {:else if flow.engine === 'device' && !flow.engineReady && flow.failedDownload}
+        <Callout compact action={{ label: 'Try again', onclick: () => flow.retryDownload() }}>The download stopped.</Callout>
+      {/if}
+    {/snippet}
   </Row>
   {#if !isAndroid}
     <Row label="Shortcut" description={noShortcut ? 'Your desktop has not turned it on yet.' : ''}>
@@ -78,7 +102,7 @@
     <button class="btn-ghost btn-compact" aria-label="Change the speech model" onclick={() => openSetupSettings('models')}>Change</button>
   </Row>
   <div class="acts finish">
-    <button class="btn-primary main" data-primary disabled={flow.finishing} onclick={onnext}>{next}</button>
+    <button class="btn-primary main" data-primary disabled={flow.finishing || flow.deviceBlocked || flow.needsDownloadApproval} onclick={onnext}>{next}</button>
   </div>
   {#if flow.saveError}
     <p class="note bad" role="alert">{flow.saveError} {#if flow.conflict}<button class="ui-link" onclick={() => location.reload()}>Reload setup</button>{/if}</p>
@@ -101,6 +125,7 @@
     .choices :global(.ui-row:has([aria-label='Tone'])) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
     .choices :global([aria-label='Tone']) { width: 100%; }
   }
+  .choices :global(.ui-row-below .callout) { margin-top: 6px; }
   .choices .more { font-size: 13px; }
   /* The way on stays in reach while the choices scroll behind it. */
   .finish { position: sticky; z-index: 1; bottom: calc(-24px - var(--safe-bottom, 0px)); margin-top: 0; padding-block: 10px 24px; background: var(--paper); }

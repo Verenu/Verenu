@@ -72,7 +72,7 @@ const STARTER = 'moonshine-small';
       return page;
     },
     async 'people can practice while the model downloads, and nothing is transcribed'() {
-      const page = await open({ settings: at(STEP.try, 'local', { downloading: true }), localSttState: downloading(STARTER) });
+      const page = await open({ settings: at(STEP.try, 'local', { downloading: [STARTER, MAIN] }), localSttState: downloading(STARTER) });
       await emit(page, 'local-stt-model-download-progress', { model_id: STARTER, downloaded_bytes: 42, total_bytes: 100, progress: 0.42 });
       await expect(heading(page, 'Practice while it downloads.')).toBeVisible();
       await expect(page.getByRole('progressbar', { name: 'Speech model download' })).toHaveAttribute('aria-valuenow', /^4\d$/);
@@ -205,7 +205,7 @@ const STARTER = 'moonshine-small';
       return page;
     },
     async 'a failed download says why and can be retried'() {
-      const page = await open({ settings: at(STEP.try, 'local', { downloading: true }), localSttState: downloading(STARTER) });
+      const page = await open({ settings: at(STEP.try, 'local', { downloading: [STARTER, MAIN] }), localSttState: downloading(STARTER) });
       await expect(heading(page, 'Practice while it downloads.')).toBeVisible();
       await page.evaluate(() => localStorage.setItem('verenu:dev-local-stt-state', JSON.stringify({ is_downloading: false, downloading_model_id: null })));
       await emit(page, 'local-stt-model-download-failed', { model_id: STARTER, error: 'error sending request: connection refused' });
@@ -353,6 +353,45 @@ const STARTER = 'moonshine-small';
       await page.waitForTimeout(400);
       await page.keyboard.press('Enter');
       await expect(page.getByLabel('Groq API key')).toBeFocused();
+      return page;
+    },
+    async 'another language never picks a cloud service or a download by itself'() {
+      // Phones have the fewest speech models: none knows Swahili, and Japanese needs its own.
+      const page = await open({ os: 'android', viewport: { width: 390, height: 844 }, settings: { __android_permissions: { microphone: 'granted' } } });
+      const speak = async (language) => {
+        await press(page, 'Language you speak');
+        await page.getByRole('option', { name: language, exact: true }).click();
+        await expect(button(page, 'Language you speak')).toHaveText(language);
+      };
+      const installed = () => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('verenu:dev-local-stt-models') || '{}')).sort());
+      await press(page, 'Get started');
+      await speak('Swahili');
+      await expect(heading(page, 'Swahili needs a cloud service.')).toBeVisible();
+      await speak('English');
+      await press(page, /^Download, 31 MB$/);
+      await press(page, 'Speak');
+      await page.waitForTimeout(900);
+      await button(page, 'Stop').click();
+      await emit(page, 'verenu:transcribed', 'From a phone.');
+      await press(page, 'Continue');
+      await expect(heading(page, 'Make it yours.')).toBeVisible();
+      assert.deepEqual(await installed(), ['moonshine-tiny']);
+
+      await speak('Swahili');
+      await expect(page.getByTestId('language-blocked')).toContainText('understands Swahili');
+      await expect(button(page, 'Continue')).toBeDisabled();
+      assert.equal((await savedSettings(page)).transcription_default_model, 'local/moonshine-tiny');
+
+      await speak('Japanese');
+      await expect(page.getByTestId('language-download')).toContainText('Japanese needs another speech model.');
+      await expect(button(page, 'Continue')).toBeDisabled();
+      await page.waitForTimeout(500);
+      assert.deepEqual(await installed(), ['moonshine-tiny'], 'downloaded a model for the new language without asking');
+      await press(page, /^Download, \d+ MB$/);
+      await expect.poll(async () => (await savedSettings(page)).transcription_default_model).toBe('local/sense-voice');
+      assert.deepEqual(await installed(), ['moonshine-tiny', 'sense-voice']);
+      await press(page, 'Open Verenu');
+      await expect(setup(page)).toHaveCount(0);
       return page;
     },
     async 'a phone asks for the microphone, then the test, then the button above the keyboard'() {
