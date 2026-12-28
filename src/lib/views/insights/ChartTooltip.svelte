@@ -56,9 +56,10 @@
 
   .chart-tooltip.visible { opacity: 1; }
   /* The box and its width move together, so it stays centered on its bar while the text in it changes. */
-  .chart-tooltip.following { transition: opacity 140ms var(--ui-ease-out), transform 240ms var(--ui-ease-out), width 240ms var(--ui-ease-out); }
-
-  .chart-tooltip.following.grew { transition: opacity 140ms var(--ui-ease-out), transform 240ms var(--ui-ease-out); }
+  @media (prefers-reduced-motion: no-preference) {
+    .chart-tooltip.following { transition: opacity 140ms var(--ui-ease-out), transform 240ms var(--ui-ease-out), width 240ms var(--ui-ease-out); }
+    .chart-tooltip.following.grew { transition: opacity 140ms var(--ui-ease-out), transform 240ms var(--ui-ease-out); }
+  }
 
   .body {
     box-sizing: border-box;
@@ -83,6 +84,6 @@
   .chart-tooltip :global(small) { margin-left: 8px; color: var(--ink-mute); font-size: var(--fs-caption); font-weight: 400; }
 
   @media (prefers-reduced-motion: reduce) {
-    .chart-tooltip.chart-tooltip { transition: opacity 80ms linear; }
+    .chart-tooltip { transition: opacity 80ms linear; }
   }
 </style>

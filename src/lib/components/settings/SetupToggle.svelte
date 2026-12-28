@@ -8,10 +8,10 @@
   /** Escape leaves an open form from anywhere on the page, before it leaves Settings. A form being saved stays. */
   function onkeydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented || !open || !button?.offsetParent || overlayOpen()) return;
-    // A field elsewhere, or another open form, handles its own.
+    // Another open form handles its own, and so does a field elsewhere. The Settings search has no use for it once empty.
     const at = event.target instanceof Element ? event.target : null;
     const row = at?.closest('.integration');
-    if (!row?.contains(button) && (at?.closest('input, textarea, select') || row?.querySelector('.setup-toggle.open'))) return;
+    if (!row?.contains(button) && (at?.closest('input:not(.settings-search input:placeholder-shown), textarea, select') || row?.querySelector('.setup-toggle.open'))) return;
     event.preventDefault();
     if (!disabled) onclick();
   }

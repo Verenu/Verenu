@@ -589,10 +589,11 @@ test('Escape closes an open setup form first, wherever the focus is', async ({ p
   await page.locator('[data-debug-id="settings.integrations"]').click();
   const settingsPage = page.locator('.settings-page');
   const name = page.locator('#github-username');
-  for (const leave of ['Tab', 'blur']) {
+  for (const leave of ['Tab', 'blur', 'search']) {
     await page.getByRole('button', { name: 'Set up GitHub' }).click();
     await name.fill('synthetic-user');
     if (leave === 'Tab') await page.keyboard.press('Tab');
+    else if (leave === 'search') await page.getByRole('searchbox', { name: 'Search settings' }).click();
     else await page.evaluate(() => document.activeElement.blur());
     await expect(name).not.toBeFocused();
     await page.keyboard.press('Escape');
@@ -637,4 +638,43 @@ test('a new window width keeps the dictation being read in its place', async ({ 
     for (const id of ids) db.prepare('DELETE FROM transcriptions WHERE id=?').run(id);
     db.close();
   }
+});
+
+test('a chart label only glides when motion is allowed, and Sync comes to rest', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === 'phone', 'the narrow layout has the same charts');
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES('Synthetic label','Synthetic label',900000,9000000,'fixture') RETURNING id").get();
+  countWords(db, 900_000);
+  try {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.reload();
+    await page.locator('[data-debug-id="nav.insights"]').click();
+    await page.getByRole('button', { name: /Your habits/ }).first().click();
+    const calendar = page.locator('.calendar');
+    await calendar.scrollIntoViewIfNeeded();
+    const label = calendar.locator('.chart-tooltip');
+    // New colors hold every transition back for a moment after the page loads.
+    await page.waitForTimeout(600);
+    const moves = () => label.evaluate((node) => getComputedStyle(node).transitionProperty);
+    // From a short text to a long one and back, because a growing label once kept its glide.
+    for (const key of ['Home', 'End', 'Home', 'End']) {
+      await calendar.focus();
+      await page.keyboard.press(key);
+      await page.waitForTimeout(60);
+      expect(await moves()).toBe('opacity');
+    }
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect.poll(moves).toContain('transform');
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    countWords(db, -900_000);
+    db.close();
+  }
+
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.locator('[data-debug-id="settings.sync"]').click();
+  await expect(page.locator('.settings-page')).toBeVisible();
+  const endless = () => page.evaluate(() => document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations === Infinity).length);
+  await expect.poll(endless).toBe(0);
 });

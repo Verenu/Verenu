@@ -136,8 +136,9 @@
   .ring.on { opacity: 1; }
   .ring.following { transition: opacity 120ms var(--ui-ease-out), transform 180ms var(--ui-ease-out); }
   @media (prefers-reduced-motion: reduce) { .ring.ring { transition: none; } }
-  .legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; width: fit-content; margin: var(--s-3) 0 0 auto; color: var(--ink-mute); font-size: var(--fs-caption); transition: opacity 140ms var(--ui-ease-out); }
-  .legend.crowded { opacity: 0; }
+  .legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; width: fit-content; margin: var(--s-3) 0 0 auto; color: var(--ink-mute); font-size: var(--fs-caption); transition: opacity 140ms var(--ui-ease-out) 200ms; }
+  /* Gives way to the label at once, and fades back in after it has left. */
+  .legend.crowded { opacity: 0; transition: none; }
   .legend i { width: 11px; height: 11px; border-radius: 3px; background: var(--shade); }
   .legend i:first-of-type { margin-left: 5px; }
   .legend i:last-of-type { margin-right: 5px; }
