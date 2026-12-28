@@ -154,6 +154,26 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'developer-installer', section: 'developer', label: 'Installer test', description: 'Test the installer update flow', target: 'developer-installer', keywords: ['update', 'release'] },
 ];
 
+/** What Models & providers calls these on the desktop. The phone's page keeps the names above. */
+const DESKTOP_MODELS_PAGE: Record<string, Partial<SettingsSearchEntry>> = isAndroid ? {} : {
+  'custom-providers': { label: 'Add provider', description: 'Ollama, LM Studio, Anthropic, or any compatible address' },
+  'api-keys': { description: 'Connect a provider, or replace or remove its key' },
+  'models-status': { label: 'Your providers', description: 'See what turns your voice into text, what tidies it, and what is wrong' },
+  'models-presets': { label: 'This computer' },
+  'models-speed': { label: 'Priority', description: 'Choose between price and accuracy' },
+  'models-backups': { description: 'What takes over when a provider does not answer' },
+  'models-offline': { label: 'Offline backup', description: 'A model on this computer takes over without internet' },
+  'models-automatic': { label: 'Use the fastest provider', description: 'Start with whichever provider has been quickest' },
+  'models-advanced': { label: 'Advanced options', description: 'Exact models, backups, cleanup prompt and memory' },
+  'models-prompt': { target: 'models-prompt' },
+  'models-memory': { description: 'When models on this computer are unloaded' },
+  'models-folder': { description: 'See, delete, or find the files of models on this computer' },
+};
+const named = (entry: SettingsSearchEntry): SettingsSearchEntry => {
+  const names = DESKTOP_MODELS_PAGE[entry.id];
+  return names ? { ...entry, ...names, formerly: names.label ? [entry.label, ...(entry.formerly ?? [])] : entry.formerly } : entry;
+};
+
 const MODEL_ENTRIES: SettingsSearchEntry[] = CATALOG.flatMap((model) =>
   model.tasks.map((task) => ({
     id: `model-${task}-${model.provider}-${model.id}`,
@@ -172,7 +192,7 @@ const ANDROID_ENTRIES: SettingsSearchEntry[] = [
 ];
 
 export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
-  ...BASE_ENTRIES,
+  ...BASE_ENTRIES.map(named),
   ...ANDROID_ENTRIES,
   ...MODEL_ENTRIES,
 ];

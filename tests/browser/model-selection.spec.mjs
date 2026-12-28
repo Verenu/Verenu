@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openModels } from './fixtures.mjs';
 
 const syntheticProvider = {
   id: 'custom:12345678-1234-1234-1234-123456789012', name: 'Synthetic provider',
@@ -15,13 +15,19 @@ const modelSettingDefaults = {
   transcription_models_by_provider: {}, cleanup_models_by_provider: {},
   transcription_fallback_models: [], cleanup_fallback_models: [],
   dual_transcription_enabled: false, cleanup_enabled: true,
-  model_selection_mode: 'manual', transcription_language: 'en',
+  model_selection_mode: 'manual', transcription_language: 'en', advanced_model_ui: false, model_picker: null,
 };
 
 async function restoreModelSettings(session, before, keys) {
   for (const key of keys) {
     await session.invoke('save_setting', { key, value: before[key] ?? modelSettingDefaults[key] });
   }
+}
+
+/** Picks the first speech model of the synthetic provider under Advanced options. */
+async function pickSynthetic(page) {
+  await page.getByRole('button', { name: /^Speech model:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'synthetic-primary', exact: true }).click();
 }
 
 /** A device with no working model shows its own alert on this page, so look for this one by its text. */
@@ -141,7 +147,7 @@ test('a late Text settings load cannot restore old cleanup state', async ({ page
 
 test('a late model save response cannot restore state after an agent change', async ({ page, session }) => {
   const before = await session.invoke('get_all_settings');
-  const keys = ['transcription_default_model', 'cleanup_default_model', 'transcription_fallback_models', 'cleanup_fallback_models', 'dual_transcription_enabled', 'cleanup_enabled', 'transcription_provider', 'cleanup_provider', 'transcription_model', 'cleanup_model', 'transcription_models_by_provider', 'cleanup_models_by_provider', 'model_selection_mode', 'transcription_language'];
+  const keys = ['transcription_default_model', 'cleanup_default_model', 'transcription_fallback_models', 'cleanup_fallback_models', 'dual_transcription_enabled', 'cleanup_enabled', 'transcription_provider', 'cleanup_provider', 'transcription_model', 'cleanup_model', 'transcription_models_by_provider', 'cleanup_models_by_provider', 'model_selection_mode', 'transcription_language', 'advanced_model_ui', 'model_picker'];
   let release;
   const held = new Promise(resolve => { release = resolve; });
   let committed;
@@ -150,10 +156,9 @@ test('a late model save response cannot restore state after an agent change', as
     await session.invoke('save_setting', { key: 'custom_providers', value: [syntheticProvider] });
     await session.invoke('save_setting', { key: 'transcription_default_model', value: 'groq/whisper-large-v3-turbo' });
     await session.invoke('save_setting', { key: 'transcription_language', value: 'en' });
+    await session.invoke('save_setting', { key: 'advanced_model_ui', value: true });
     await page.reload();
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.models"]').click();
-    await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
+    await openModels(page);
     await page.route('**/__verenu_dev/invoke', async route => {
       if (route.request().postDataJSON().command !== 'save_model_settings_if_unchanged') return route.fallback();
       const response = await route.fetch();
@@ -161,7 +166,7 @@ test('a late model save response cannot restore state after an agent change', as
       await held;
       await route.fulfill({ response });
     });
-    await page.getByRole('button', { name: `Use ${syntheticProvider.name}`, exact: true }).click();
+    await pickSynthetic(page);
     await saved;
     await session.invoke('save_setting', { key: 'transcription_default_model', value: 'local/parakeet-v2' });
     const refreshed = page.waitForResponse(response => response.url().includes('/__verenu_dev/invoke') && response.request().postDataJSON()?.command === 'get_effective_transcription_model');
@@ -189,14 +194,11 @@ test('external model-related changes block preset writes until reload', async ({
   try {
     await session.invoke('save_setting', { key: 'custom_providers', value: [syntheticProvider] });
     await page.reload();
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.models"]').click();
-    await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
-    await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
+    await openModels(page);
     await session.invoke('save_setting', { key: 'cleanup_enabled', value: false });
     await page.evaluate(async () => (await import('/src/lib/tauri.ts')).emit('verenu:agent-settings-changed', ['cleanup_enabled']));
     await expect(modelsChanged(page)).toBeVisible();
-    await expect(page.getByRole('button', { name: `Use ${syntheticProvider.name}`, exact: true }).locator('xpath=ancestor::*[@inert]')).toHaveCount(1);
+    await expect(page.locator(`[data-row="${syntheticProvider.id}"]`).locator('xpath=ancestor::*[@inert]')).toHaveCount(1);
     expect(await session.invoke('get_setting', { key: 'cleanup_enabled' })).toBe(false);
     await page.getByRole('button', { name: 'Reload model settings' }).click();
     await expect(modelsChanged(page)).toHaveCount(0);
@@ -245,10 +247,7 @@ test('model settings warn and reload after an external change', async ({ page, s
   try {
   await session.invoke('save_setting', { key: 'custom_providers', value: [syntheticProvider] });
   await page.reload();
-  await page.locator('[data-debug-id="nav.settings"]').click();
-  await page.locator('[data-debug-id="settings.models"]').click();
-  await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
-  await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
+  await openModels(page);
   await session.invoke('save_setting', { key: 'transcription_default_model', value: 'groq/agent-model' });
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('verenu:agent-settings-changed', { detail: ['transcription_default_model'] })));
   await expect(modelsChanged(page)).toBeVisible();
@@ -280,36 +279,31 @@ test('other settings remain protected until the user reloads after an external c
   }
 });
 
-test('Quality compares two models and is still chosen after a reload', async ({ page, session }) => {
+test('comparing two speech models of one provider is still on after a reload', async ({ page, session }) => {
   const provider = syntheticProvider;
   const before = await session.invoke('get_all_settings');
-  const mode = await session.invoke('get_setting', { key: 'model_selection_mode' });
-  const keys = ['transcription_default_model', 'cleanup_default_model', 'transcription_fallback_models', 'cleanup_fallback_models', 'dual_transcription_enabled', 'cleanup_enabled', 'transcription_provider', 'cleanup_provider', 'transcription_model', 'cleanup_model', 'transcription_models_by_provider', 'cleanup_models_by_provider'];
-  const open = async () => {
-    await page.reload();
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.models"]').click();
-    await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
-  };
-  const row = page.locator(`[data-setting-target="api-key-${provider.id}"]`);
-  const quality = page.locator('.running').getByRole('radio', { name: 'Quality', exact: true });
+  const keys = Object.keys(modelSettingDefaults).filter(key => key !== 'transcription_language');
+  const compare = page.getByRole('switch', { name: 'Compare two speech models', exact: true });
   try {
     await session.invoke('save_setting', { key: 'custom_providers', value: [provider] });
-    await session.invoke('save_setting', { key: 'transcription_default_model', value: 'groq/whisper-large-v3-turbo' });
-    await open();
-    await row.getByRole('button', { name: `Use ${provider.name}`, exact: true }).click();
-    await expect(row).toContainText('In use');
-    await quality.click();
+    await session.invoke('save_setting', { key: 'transcription_default_model', value: `${provider.id}/synthetic-primary` });
+    await session.invoke('save_setting', { key: 'transcription_fallback_models', value: [`${provider.id}/synthetic-secondary`] });
+    await session.invoke('save_setting', { key: 'advanced_model_ui', value: true });
+    await page.reload();
+    await openModels(page);
+    await expect(page.locator(`[data-row="${provider.id}"]`)).toContainText('synthetic-primary');
+    await compare.click();
     await expect.poll(async () => (await session.invoke('get_all_settings')).dual_transcription_enabled).toBe(true);
     const saved = await session.invoke('get_all_settings');
-    expect([saved.transcription_default_model, ...saved.transcription_fallback_models].filter(id => id.startsWith(provider.id))).toHaveLength(2);
-    await open();
-    await expect(quality).toBeChecked();
+    expect([saved.transcription_default_model, ...saved.transcription_fallback_models].slice(0, 2)).toEqual([`${provider.id}/synthetic-primary`, `${provider.id}/synthetic-secondary`]);
+    await page.reload();
+    await openModels(page);
+    await expect(compare).toBeChecked();
+    await expect(page.locator(`[data-row="${provider.id}"]`)).toContainText('synthetic-primary + synthetic-secondary');
     expect((await session.invoke('get_all_settings')).transcription_default_model).toBe(saved.transcription_default_model);
-    await page.screenshot({ path: test.info().outputPath('model-selection-quality.png') });
+    await page.screenshot({ path: test.info().outputPath('model-selection-compare.png') });
   } finally {
     await session.invoke('save_setting', { key: 'custom_providers', value: before.custom_providers ?? [] });
     await restoreModelSettings(session, before, keys);
-    await session.invoke('save_setting', { key: 'model_selection_mode', value: mode ?? 'manual' });
   }
 });

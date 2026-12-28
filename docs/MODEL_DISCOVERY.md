@@ -1,7 +1,9 @@
 # Live model discovery
 
-Settings refreshes cloud model lists daily, after a saved API key, or with
-**Refresh models** in either model picker. Provider calls stay in Rust and use
+Settings refreshes cloud model lists daily and after a saved API key. On desktop,
+opening a provider in **Settings > Models & providers** also refreshes its list,
+unless that was tried less than a minute ago. On a phone, use **Refresh models**
+in either model picker. Provider calls stay in Rust and use
 the native credential store. OpenRouter's public list is available before a key
 is saved; selecting a model still requires a key.
 
@@ -12,7 +14,8 @@ architecture and xAI's language-model modalities taking priority. OpenRouter is
 queried with `output_modalities=all` so its dedicated speech models are included;
 only `transcription` output qualifies for its speech endpoint. Metadata only
 classifies model IDs present in the provider response. Compatible discoveries
-appear automatically; unknown capabilities remain under **Show more models**.
+appear automatically; unknown capabilities remain under **Show more models** on a phone
+and in the search of an opened provider on desktop.
 Audio models that require a different endpoint, such as OpenAI Realtime, are
 excluded. Listing and metadata establish compatibility, not dictation quality.
 

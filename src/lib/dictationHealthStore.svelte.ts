@@ -1,11 +1,13 @@
 import { dictationProblems, failureFromError, type DictationFailure, type DictationProblem } from './dictationHealth';
-import type { ReadinessInput } from './dictationReadiness';
+import { splitModelId } from './components/settings/models';
+import { modelChain, type ReadinessInput } from './dictationReadiness';
 import { loadReadinessInput } from './readinessInput';
+import type { ProviderId } from './settings';
 import { appStore } from './stores.svelte';
 import { listen } from './tauri';
 
-/** What the last check read, and why the last dictation failed. Change it only through this module. */
-export const dictationHealth = $state<{ input: ReadinessInput | null; failure: DictationFailure | null; checked: boolean }>({ input: null, failure: null, checked: false });
+/** What the last check read, why the last dictation failed, and whose key was turned down. Change it only through this module. */
+export const dictationHealth = $state<{ input: ReadinessInput | null; failure: DictationFailure | null; refused: ProviderId[]; checked: boolean }>({ input: null, failure: null, refused: [], checked: false });
 let sequence = 0;
 
 export function currentProblems(): DictationProblem[] {
@@ -38,20 +40,35 @@ export function startDictationFailureTracking(): () => void {
     last = { failure: failureFromError(event.payload ?? ''), at: Date.now() };
   }));
   track(listen('verenu:pipeline-failed', () => {
-    if (last && Date.now() - last.at < 5000) dictationHealth.failure = last.failure;
+    if (last && Date.now() - last.at < 5000) {
+      dictationHealth.failure = last.failure;
+      const provider = last.failure?.kind === 'auth-401' ? last.failure.provider : null;
+      if (provider && !dictationHealth.refused.includes(provider)) dictationHealth.refused.push(provider);
+    }
     last = null;
   }));
-  track(listen('verenu:transcribed', () => { dictationHealth.failure = null; }));
+  track(listen('verenu:transcribed', () => {
+    dictationHealth.failure = null;
+    // Only one provider could have done it, so its key works again.
+    const able = new Set(dictationHealth.input ? modelChain('transcription', dictationHealth.input).filter(model => model.ready).map(model => splitModelId(model.id)?.provider) : []);
+    if (able.size === 1) dictationHealth.refused = dictationHealth.refused.filter(id => !able.has(id));
+  }));
   const clear = () => { dictationHealth.failure = null; };
+  // A key that was turned down is still no good after other models were chosen, only after it was replaced.
+  const onKey = (event: Event) => {
+    clear();
+    const provider = (event as CustomEvent<{ provider?: ProviderId } | null>).detail?.provider;
+    dictationHealth.refused = dictationHealth.refused.filter(id => id !== provider);
+  };
   // A new key or another model removes the cause. The next dictation says whether it helped.
-  window.addEventListener('verenu:api-key-saved', clear);
-  window.addEventListener('verenu:api-key-deleted', clear);
+  window.addEventListener('verenu:api-key-saved', onKey);
+  window.addEventListener('verenu:api-key-deleted', onKey);
   window.addEventListener('verenu:models-changed', clear);
   return () => {
     stopped = true;
     stops.forEach(stop => stop());
-    window.removeEventListener('verenu:api-key-saved', clear);
-    window.removeEventListener('verenu:api-key-deleted', clear);
+    window.removeEventListener('verenu:api-key-saved', onKey);
+    window.removeEventListener('verenu:api-key-deleted', onKey);
     window.removeEventListener('verenu:models-changed', clear);
   };
 }

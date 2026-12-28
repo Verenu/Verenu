@@ -548,6 +548,8 @@ pub const CLEANUP_DEFAULT_MODEL: &str = "cleanup_default_model";
 pub const TRANSCRIPTION_FALLBACK_MODELS: &str = "transcription_fallback_models";
 pub const DUAL_TRANSCRIPTION_ENABLED: &str = "dual_transcription_enabled";
 pub const MODEL_SELECTION_MODE: &str = "model_selection_mode";
+/// How the automatic picker on the desktop Models & providers page is set. It writes its result into the keys above.
+pub const MODEL_PICKER: &str = "model_picker";
 pub const CLEANUP_FALLBACK_MODELS: &str = "cleanup_fallback_models";
 pub const CLEANUP_ENABLED: &str = "cleanup_enabled";
 pub const CLEANUP_CACHE_ENABLED: &str = "cleanup_cache_enabled";

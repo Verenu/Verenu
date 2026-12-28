@@ -1,4 +1,6 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, androidPhone, openModels, phoneBack } from './fixtures.mjs';
+
+test.use(androidPhone);
 
 test('Apple availability refresh stays reachable with device-appropriate picker navigation', async ({ page, session, cachedCatalogs }) => {
   void cachedCatalogs;
@@ -14,8 +16,7 @@ test('Apple availability refresh stays reachable with device-appropriate picker 
   try {
     await session.invoke('save_setting', { key: 'advanced_model_ui', value: true });
     await page.reload();
-    await page.locator('[data-debug-id="nav.settings"]').click();
-    await page.locator('[data-debug-id="settings.models"]').click();
+    await openModels(page, { phone: true });
     await page.locator('[data-setting-target="models-cleanup"]').getByRole('button', { name: 'Change model' }).click();
     const appleRail = page.locator('.picker-rail').getByRole('button', { name: /Apple Intelligence/ });
     if (supported) await appleRail.click();
@@ -31,7 +32,8 @@ test('Apple availability refresh stays reachable with device-appropriate picker 
     await refresh.click();
     await expect.poll(() => availabilityRequests).toBeGreaterThan(before);
     await expect(refresh).toBeEnabled({ timeout: 40_000 });
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await phoneBack(page);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
   } finally {
     await session.invoke('save_setting', { key: 'advanced_model_ui', value: previous ?? false });
   }
@@ -56,8 +58,7 @@ test('Apple cleanup defaults and fallbacks stay keyless while keyed endpoints re
       await session.invoke('save_setting', { key: 'cleanup_default_model', value: defaultModel });
       await session.invoke('save_setting', { key: 'cleanup_fallback_models', value: fallbacks });
       await page.reload();
-      await page.locator('[data-debug-id="nav.settings"]').click();
-      await page.locator('[data-debug-id="settings.models"]').click();
+      await openModels(page, { phone: true });
       const tile = page.locator('[data-setting-target="models-cleanup"]');
       await expect(tile).toBeVisible();
       await expect(tile).toContainText('Apple Intelligence');

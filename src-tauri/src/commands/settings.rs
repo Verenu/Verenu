@@ -79,6 +79,7 @@ enum SettingKind {
     LocalModelMemoryPolicy,
     InterfaceFont,
     ModelSelectionMode,
+    ModelPicker,
     ModelMap,
     StringArray,
     CleanupPromptOverride,
@@ -128,6 +129,7 @@ setting_specs! {
     TRANSCRIPTION_LANGUAGE: TranscriptionLanguage = true,
     CLEANUP_PROVIDER: Provider = true,
     MODEL_SELECTION_MODE: ModelSelectionMode = true,
+    MODEL_PICKER: ModelPicker = true,
     TRANSCRIPTION_MODEL: StringOrNull = true,
     CLEANUP_MODEL: StringOrNull = true,
     TRANSCRIPTION_MODELS_BY_PROVIDER: ModelMap = true,
@@ -400,6 +402,7 @@ pub fn validate_setting(key: &str, value: &serde_json::Value) -> Result<(), Stri
         SettingKind::InterfaceFont => value.as_str().is_some_and(store::is_supported_interface_font),
         SettingKind::ModelMap => is_model_map(value),
         SettingKind::ModelSelectionMode => value.as_str().is_some_and(|mode| matches!(mode, "manual" | "fastest" | "balanced" | "quality")),
+        SettingKind::ModelPicker => is_model_picker(value),
         SettingKind::SubAppChord => value
             .as_str()
             .is_some_and(|v| crate::core::hotkey::chord::Chord::parse(v).is_some()),
@@ -465,6 +468,26 @@ pub fn validate_setting(key: &str, value: &serde_json::Value) -> Result<(), Stri
     } else {
         Err(format!("Invalid or unsupported setting: {key}"))
     }
+}
+
+fn is_model_picker(value: &serde_json::Value) -> bool {
+    if value.is_null() {
+        return true;
+    }
+    let is_task = |name: &str| matches!(name, "transcription" | "cleanup");
+    let is_model_list = |value: &serde_json::Value| value.as_array().is_some_and(|ids| {
+        ids.len() <= 1000 && ids.iter().all(|id| id.as_str().is_some_and(|id| !id.trim().is_empty() && id.len() <= 300))
+    });
+    value.as_object().is_some_and(|map| {
+        map.len() == 5 && map.iter().all(|(key, value)| match key.as_str() {
+            "priority" => value.as_str().is_some_and(|v| matches!(v, "price" | "balanced" | "accuracy")),
+            "picked" => value.as_array().is_some_and(|tasks| tasks.len() <= 2 && tasks.iter().all(|task| task.as_str().is_some_and(is_task))),
+            "saved" | "on" | "off" => value.as_object().is_some_and(|tasks| {
+                tasks.len() == 2 && tasks.iter().all(|(task, ids)| is_task(task) && is_model_list(ids))
+            }),
+            _ => false,
+        })
+    })
 }
 
 const SETUP_PROGRESS_MAX_STEP: u64 = 12;
@@ -604,6 +627,26 @@ mod setting_key_tests {
         assert!(validate_setting(store::SOUND_EFFECTS_VOLUME, &serde_json::json!(100)).is_ok());
         assert!(validate_setting(store::SOUND_EFFECTS_VOLUME, &serde_json::json!(-1)).is_err());
         assert!(validate_setting(store::SOUND_EFFECTS_VOLUME, &serde_json::json!(101)).is_err());
+    }
+
+    #[test]
+    fn model_picker_accepts_only_its_own_shape() {
+        let lists = serde_json::json!({"transcription": ["groq/whisper-large-v3"], "cleanup": []});
+        let valid = serde_json::json!({"priority": "price", "picked": ["cleanup"], "saved": lists, "on": lists, "off": lists});
+        assert!(validate_setting(store::MODEL_PICKER, &valid).is_ok());
+        assert!(validate_setting(store::MODEL_PICKER, &serde_json::Value::Null).is_ok());
+        for (key, value) in [
+            ("priority", serde_json::json!("speed")),
+            ("picked", serde_json::json!(["speech"])),
+            ("saved", serde_json::json!({"transcription": []})),
+            ("on", serde_json::json!({"transcription": [""], "cleanup": []})),
+            ("off", serde_json::json!({"transcription": ["x".repeat(301)], "cleanup": []})),
+            ("apiKey", serde_json::json!("secret")),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[key] = value;
+            assert!(validate_setting(store::MODEL_PICKER, &invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]
@@ -781,9 +824,14 @@ fn commit_model_settings(
     expected: serde_json::Map<String, serde_json::Value>,
     values: serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
-    let valid_keys = [MODEL_KEYS, SETUP_KEYS, APPEARANCE_KEYS].iter().any(|keys|
-        values.len() == keys.len() && expected.len() == keys.len()
-            && keys.iter().all(|key| values.contains_key(*key) && expected.contains_key(*key)));
+    let has_exactly = |keys: &[&str], and: &[&str]| {
+        let count = keys.len() + and.len();
+        values.len() == count && expected.len() == count
+            && keys.iter().chain(and).all(|key| values.contains_key(*key) && expected.contains_key(*key))
+    };
+    // Only the desktop page knows the picker. The phone and a finished download save the models without it.
+    let valid_keys = has_exactly(MODEL_KEYS, &[store::MODEL_PICKER])
+        || [MODEL_KEYS, SETUP_KEYS, APPEARANCE_KEYS].iter().any(|keys| has_exactly(keys, &[]));
     if !valid_keys
     {
         return Err("Invalid model settings snapshot".into());
@@ -863,8 +911,23 @@ mod model_settings_conflict_tests {
         assert_eq!(settings.get(store::CLEANUP_ENABLED), Some(json!(false)));
         assert_eq!(settings.get(store::CLEANUP_DEFAULT_MODEL), None);
         current.insert(store::CLEANUP_ENABLED.into(), json!(false));
-        commit_model_settings(&settings, current, values).unwrap();
+        commit_model_settings(&settings, current, values.clone()).unwrap();
         assert_eq!(settings.get(store::CLEANUP_DEFAULT_MODEL), Some(json!("groq/model")));
+
+        // The desktop page saves its picker with the models it chose, or not at all.
+        let picker = json!({
+            "priority": "balanced", "picked": [], "saved": {"transcription": ["groq/whisper"], "cleanup": ["groq/model"]},
+            "on": {"transcription": [], "cleanup": []}, "off": {"transcription": [], "cleanup": []}
+        });
+        let mut before = values.clone();
+        before.insert(store::MODEL_PICKER.into(), Value::Null);
+        let mut after = values;
+        after.insert(store::MODEL_PICKER.into(), picker.clone());
+        commit_model_settings(&settings, before.clone(), after.clone()).unwrap();
+        assert_eq!(settings.get(store::MODEL_PICKER), Some(picker));
+        after.insert(store::TRANSCRIPTION_DEFAULT_MODEL.into(), json!("groq/other"));
+        assert!(commit_model_settings(&settings, before, after).is_err());
+        assert_eq!(settings.get(store::TRANSCRIPTION_DEFAULT_MODEL), Some(json!("groq/whisper")));
         let _ = std::fs::remove_file(path);
     }
 
@@ -1422,6 +1485,7 @@ pub struct AllSettings {
     pub transcription_fallback_models: Option<Vec<String>>,
     pub dual_transcription_enabled: Option<bool>,
     pub model_selection_mode: Option<String>,
+    pub model_picker: Option<serde_json::Value>,
     pub cleanup_fallback_models: Option<Vec<String>>,
     pub advanced_model_ui: Option<bool>,
     pub cleanup_enabled: Option<bool>,
@@ -1532,6 +1596,7 @@ all_settings! {
     transcription_fallback_models = str_array_val(store::TRANSCRIPTION_FALLBACK_MODELS),
     dual_transcription_enabled = bool_val(store::DUAL_TRANSCRIPTION_ENABLED),
     model_selection_mode = str_val(store::MODEL_SELECTION_MODE),
+    model_picker = json_val(store::MODEL_PICKER),
     cleanup_fallback_models = str_array_val(store::CLEANUP_FALLBACK_MODELS),
     advanced_model_ui = bool_val(store::ADVANCED_MODEL_UI),
     cleanup_enabled = bool_val(store::CLEANUP_ENABLED),

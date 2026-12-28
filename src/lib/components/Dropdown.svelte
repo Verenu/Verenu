@@ -59,7 +59,7 @@
     if (!root) return;
     const options = Array.from(root.querySelectorAll<HTMLElement>(optionSelector));
     if (options.length === 0) return;
-    const selected = options.find((option) => option.getAttribute('aria-selected') === 'true');
+    const selected = options.find((option) => option.matches('[aria-selected="true"], [aria-checked="true"]'));
     const target = selected ?? options[0];
     target.focus();
     setOptionTabindexes(options, target);

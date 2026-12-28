@@ -122,3 +122,39 @@ describe('a preset that finishes downloading while the page is closed', () => {
     expect(saves()).toEqual([]);
   });
 });
+
+describe('how a download is going', () => {
+  const sizes = [{ ...speech, sizeMb: 100 }, { ...cleanup, sizeMb: 300 }];
+
+  it('counts the files by their size, and is done when every one is here', async () => {
+    let finish = () => {};
+    vi.spyOn(localModelDownloads.cleanup, 'download').mockImplementation(() => new Promise(resolve => { finish = () => { files.cleanup = true; resolve(true); }; }));
+    presetDownload.start(preset, sizes, true, chosen);
+    expect(presetDownload.progress).toBeCloseTo(0.25);
+    localLlmStore.downloadProgress = { [cleanup.id]: { progress: 0.5 } } as unknown as typeof localLlmStore.downloadProgress;
+    expect(presetDownload.progress).toBeCloseTo(0.625);
+    finish();
+    await settled();
+    expect(presetDownload.failed).toBe(false);
+  });
+
+  it('says that it failed, until it is started again or put away', async () => {
+    vi.spyOn(localModelDownloads.cleanup, 'download').mockResolvedValue(false);
+    presetDownload.start(preset, sizes, true, chosen);
+    await settled();
+    expect(presetDownload.failed).toBe(true);
+    expect(saves()).toEqual([]);
+    presetDownload.clear();
+    expect(presetDownload.failed).toBe(false);
+  });
+
+  it('is not a failure when someone stops it', async () => {
+    let finish = () => {};
+    vi.spyOn(localModelDownloads.cleanup, 'download').mockImplementation(() => new Promise(resolve => { finish = () => resolve(false); }));
+    presetDownload.start(preset, sizes, true, chosen);
+    presetDownload.clear();
+    finish();
+    await settled();
+    expect(presetDownload.failed).toBe(false);
+  });
+});

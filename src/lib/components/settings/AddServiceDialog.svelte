@@ -24,8 +24,8 @@
   import ProviderTile from './ProviderTile.svelte';
   import ServiceConnect from './ServiceConnect.svelte';
 
-  /** Adds a service that is not on the page yet, or edits one that was added here: pick it, then connect it. */
-  let { builtins, keyStatus, allowCustom = true, listed, connectBuiltin, onchange, onsaved }: {
+  /** Adds a provider that is not on the page yet, or edits one that was added here: pick it, then connect it. */
+  let { builtins, keyStatus, allowCustom = true, listed, connectBuiltin, restoreFocus, onchange, onsaved }: {
     /** Built-in services without a key. */
     builtins: BuiltinProvider[];
     keyStatus: Record<string, boolean>;
@@ -33,6 +33,8 @@
     /** Services the page always shows. They only turn up here in a search. */
     listed: string[];
     connectBuiltin: (id: BuiltinProviderId) => (notice: string) => void;
+    /** Where the keyboard goes afterwards, when this opens from another dialog. */
+    restoreFocus?: () => HTMLElement | null;
     onchange: () => Promise<void>;
     onsaved: (id: string, notice: string) => void;
   } = $props();
@@ -44,6 +46,9 @@
     constructor(field: Field, message: string) { super(message); this.field = field; }
   }
 
+  /** The phone's page calls them services. */
+  const NOUN = phone.on ? 'service' : 'provider';
+  const OWN = phone.on ? 'Use your own address' : 'My own server';
   const FORM = 'add-service-form';
   const IN_MORE: Field[] = ['header', 'headers', 'options'];
   const FORMATS = { openai: 'OpenAI compatible', anthropic: 'Anthropic compatible', xai: 'xAI compatible' } as const;
@@ -74,6 +79,11 @@
   export function openPicker() {
     search = '';
     step = 'pick';
+  }
+
+  /** Skips the list, for a server of your own. */
+  export function openOwn() {
+    startForm(null);
   }
 
   export function edit(provider: CustomProvider) {
@@ -269,7 +279,7 @@
       close();
       onsaved(provider.id, `${provider.name} ${isNew ? 'added' : 'saved'}.${note}`);
     } catch (error) {
-      problem = error instanceof FieldError ? { field: error.field, text: error.message } : { field: 'form', text: formatIpcError(error, 'Could not save this service') };
+      problem = error instanceof FieldError ? { field: error.field, text: error.message } : { field: 'form', text: formatIpcError(error, `Could not save this ${NOUN}`) };
       if (IN_MORE.includes(problem.field) || (known && !['key', 'account', 'form'].includes(problem.field))) more = true;
       void tick().then(() => formEl?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus({ preventScroll: false }));
     } finally {
@@ -307,11 +317,11 @@
     return { destroy: () => node.removeEventListener('input', fit) };
   }
 
-  const title = $derived(step === 'pick' ? 'Add a service'
+  const title = $derived(step === 'pick' ? phone.on ? 'Add a service' : 'More providers'
     : step === 'builtin' ? `Connect ${builtin?.label}`
     : original ? `Edit ${original.name}`
-    : preset ? `${known ? 'Connect' : 'Add'} ${preset.name}` : 'Use your own address');
-  const submitLabel = $derived(step === 'builtin' ? `Connect ${builtin?.label}` : original ? 'Save' : known ? `Connect ${preset?.name}` : preset ? `Add ${preset.name}` : 'Add service');
+    : preset ? `${known ? 'Connect' : 'Add'} ${preset.name}` : OWN);
+  const submitLabel = $derived(step === 'builtin' ? `Connect ${builtin?.label}` : original ? 'Save' : known ? `Connect ${preset?.name}` : preset ? `Add ${preset.name}` : `Add ${NOUN}`);
   const invalid = (field: Field) => problem?.field === field;
 </script>
 
@@ -434,7 +444,7 @@
 
 {#snippet footer()}
   {#if step === 'pick'}
-    {#if allowCustom}<button type="button" class="btn-ghost" onclick={() => startForm(null)}>Use your own address</button>{/if}
+    {#if allowCustom}<button type="button" class="btn-ghost" onclick={() => startForm(null)}>{OWN}</button>{/if}
   {:else}
     <button type="submit" form={FORM} class="btn-primary" disabled={busy || (step === 'builtin' ? !ready : !canSubmit)}>{busy ? (key.trim() || step === 'builtin' ? 'Checking…' : 'Saving…') : submitLabel}</button>
   {/if}
@@ -451,17 +461,18 @@
     backLabel="Back to the list"
     mark={step === 'builtin' || (step === 'form' && suggestions) ? mark : undefined}
     initialFocus={() => searchEl}
+    {restoreFocus}
     {footer}
   >
     {#if step === 'pick'}
-      <div class="step" role="group" aria-label="Choose a service" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>
-        <input bind:this={searchEl} use:takeFocus class="ui-input" type="search" bind:value={search} placeholder="Search services" aria-label="Search services" autocomplete="off" spellcheck="false" onkeydown={onsearchkey} />
+      <div class="step" role="group" aria-label="Choose a {NOUN}" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>
+        <input bind:this={searchEl} use:takeFocus class="ui-input" type="search" bind:value={search} placeholder="Search {NOUN}s" aria-label="Search {NOUN}s" autocomplete="off" spellcheck="false" onkeydown={onsearchkey} />
         <div class="list scroll-styled">
           {#if query}
             {#if matches.builtins.length || matches.presets.length}
               {@render tiles(matches.builtins, matches.presets)}
             {:else}
-              <p class="body-text none" role="status">Nothing matches "{search.trim()}". Any service with an OpenAI-style address works with your own address.</p>
+              <p class="body-text none" role="status">Nothing matches "{search.trim()}". {phone.on ? 'Any service with an OpenAI-style address works with your own address.' : 'Anything with an OpenAI-style address works as your own server.'}</p>
             {/if}
           {:else}
             {#each groups as group (group.title)}
@@ -479,7 +490,7 @@
       </div>
     {:else if draft}
       {#key draft.id}
-        <form id={FORM} bind:this={formEl} class="step" aria-label="Service details" novalidate onsubmit={submit} oninput={() => (problem = null)} in:fade={{ duration: motionMs(MOTION_MS.fast) }}>
+        <form id={FORM} bind:this={formEl} class="step" aria-label={phone.on ? 'Service details' : 'Provider details'} novalidate onsubmit={submit} oninput={() => (problem = null)} in:fade={{ duration: motionMs(MOTION_MS.fast) }}>
           {#if about && !local}<p class="body-text">{about}</p>{/if}
           {#if local && preset}
             <p class="body-text">{about} {#each preset.note.split('`') as part, index}{#if index % 2}<code>{part}</code>{:else}{part}{/if}{/each}</p>

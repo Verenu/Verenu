@@ -142,13 +142,13 @@ You choose the providers. Verenu does not lock you into one stack.
 
 In 0.21.0 beta, the cleanup defaults are `gpt-4o-mini` for OpenAI, `openai/gpt-4o-mini` for OpenRouter, and `grok-4-fast-non-reasoning` for xAI. The OpenAI transcription default is `gpt-4o-transcribe`.
 
-Setup offers Groq (recommended), Google Gemini, OpenAI, and On this device. Add AssemblyAI, OpenRouter, xAI, or a [custom endpoint](docs/CUSTOM_PROVIDERS.md) later in **Settings → Models & providers**. That page shows what runs your dictation, what it costs, and what is wrong when something is. Each service offers Fastest, Balanced, and Quality, or fewer when its models are the same, and **More options** lets you pick exact models and backups. [Model lists refresh](docs/MODEL_DISCOVERY.md) from most providers, and you can enter other model IDs yourself. See [API keys](docs/API_KEYS.md).
+Setup offers Groq (recommended), Google Gemini, OpenAI, and On this device. Add AssemblyAI, OpenRouter, xAI, or a [custom endpoint](docs/CUSTOM_PROVIDERS.md) later in **Settings → Models & providers**. That page picks a speech and a cleanup model from all the providers you add and uses the others as backups. **Priority** says whether price or accuracy matters more, and **Advanced options** lets you pick exact models and backups. On a phone, each service offers Fastest, Balanced, and Quality instead. [Model lists refresh](docs/MODEL_DISCOVERY.md) from most providers, and you can enter other model IDs yourself. See [API keys](docs/API_KEYS.md).
 
 If you care about privacy, speed, retention, or cost, judge the provider on its own policy. Once data leaves Verenu and hits a provider API, that provider's rules apply. Local transcription with cloud cleanup is still not fully local because the transcript text leaves the device.
 
 ### Enhanced transcription
 
-**More options** includes **Compare two speech models**, which Quality turns on. It runs the primary model and the first configured transcription fallback (together for cloud models, one at a time for local ones), then sends two successful candidates to the cleanup model for reconciliation. If a candidate fails, later fallbacks are tried until two models work or the chain is exhausted. This can improve word choices when providers disagree, but it uses another transcription request and may add latency.
+**Advanced options** includes **Compare two speech models**. On a phone it is under **More options**, and Quality turns it on. It runs the primary model and the first configured transcription fallback (together for cloud models, one at a time for local ones), then sends two successful candidates to the cleanup model for reconciliation. If a candidate fails, later fallbacks are tried until two models work or the chain is exhausted. This can improve word choices when providers disagree, but it uses another transcription request and may add latency.
 
 For more details: [Add Your API Key](docs/API_KEYS.md) and [Privacy & Data](docs/PRIVACY_SUMMARY.md).
 

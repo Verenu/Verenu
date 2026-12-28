@@ -206,6 +206,17 @@ export function noticeSlide(node: HTMLElement) {
   };
 }
 
+/** Brings something in from the place that had it before. Text keeps its size, lined up on its right edge. */
+export function slideFrom(node: HTMLElement, from: DOMRect, { resize = true } = {}): void {
+  const to = node.getBoundingClientRect();
+  if (!from.width || !to.width || reducedMotionEnabled()) return;
+  const [dx, dy] = [resize ? from.left - to.left : from.right - to.right, from.top - to.top];
+  if (!dx && !dy) return;
+  if (resize) node.style.transformOrigin = '0 0';
+  const start = `translate3d(${dx}px, ${dy}px, 0)${resize ? ` scale(${from.width / to.width}, ${from.height / to.height})` : ''}`;
+  node.animate([{ transform: start }, { transform: 'none' }], { duration: MOTION_MS.panel, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+}
+
 type Mark = { node: HTMLElement; rect: DOMRect; left: number };
 const marks = new Map<string, Mark>();
 
@@ -219,12 +230,7 @@ export function travel(node: HTMLElement, name: string) {
     : previous && performance.now() - previous.left < 120 ? previous.rect : null;
   const to = node.getBoundingClientRect();
   marks.set(name, { node, rect: to, left: Infinity });
-  if (from?.width && to.width && !reducedMotionEnabled() && (from.x !== to.x || from.y !== to.y)) {
-    const [dx, dy] = [from.left - to.left, from.top - to.top];
-    const start = `translate3d(${dx}px, ${dy}px, 0) scale(${from.width / to.width}, ${from.height / to.height})`;
-    node.style.transformOrigin = '0 0';
-    node.animate([{ transform: start }, { transform: 'none' }], { duration: MOTION_MS.panel, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
-  }
+  if (from) slideFrom(node, from);
   return {
     destroy() {
       const mark = marks.get(name);

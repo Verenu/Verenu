@@ -112,6 +112,7 @@ export type SettingsValueMap = {
   transcription_fallback_models: string[];
   dual_transcription_enabled: boolean;
   model_selection_mode: 'manual' | 'fastest' | 'balanced' | 'quality';
+  model_picker: import('./components/settings/desktopModels/picker').PickerSettings | null;
   analytics_enabled: boolean;
   cleanup_fallback_models: string[];
   cleanup_enabled: boolean;

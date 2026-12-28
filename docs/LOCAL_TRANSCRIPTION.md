@@ -50,11 +50,11 @@ All local cleanup models share one downloaded runtime. Verenu downloads that run
 - Local cleanup models are stored in the app-data `models/cleanup` directory.
 - The local cleanup runtime is stored in the app-data `models/bin` directory.
 - Downloads are verified and installed atomically before a model becomes selectable.
-- Settings -> Models provides download, cancel, and delete actions for local models and the cleanup runtime.
+- Settings -> Models & providers provides download, cancel, and delete actions for local models and the cleanup runtime. On desktop, **This computer** downloads the recommended pair, and **Advanced options** has every other model and the list of downloaded files.
 
 ## Fallback behavior
 
-- A missing selected model produces a download prompt in the model picker.
+- A missing selected model produces a download prompt on the Models & providers page.
 - A retryable local transcription failure can move to a configured cloud transcription fallback.
 - A non-retryable local model or configuration error is reported instead of silently switching to the cloud path.
 - Cloud fallback models still require the corresponding provider key.
