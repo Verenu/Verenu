@@ -25,7 +25,7 @@ mod gates;
 mod pill;
 #[cfg(target_os = "android")]
 mod pill {
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Emitter};
 
     pub(crate) fn queue_pill_context(_context: &str) {}
 

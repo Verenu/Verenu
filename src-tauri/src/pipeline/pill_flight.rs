@@ -48,6 +48,7 @@ static FLIGHT: Mutex<Option<Flight>> = Mutex::new(None);
 static FLIGHTS: AtomicU64 = AtomicU64::new(0);
 
 /// While the window is in the air, nothing else may place it.
+#[cfg(target_os = "linux")]
 pub(super) fn in_progress() -> bool {
     FLIGHT.lock().is_ok_and(|flight| flight.is_some())
 }
