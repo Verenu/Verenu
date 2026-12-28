@@ -1,12 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import { invoke } from '../../tauri';
   import { formatIpcError } from '../../errors';
   import { icons } from '../../icons';
   import type { BrowserApps } from '../../appAccess';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { unfold } from '../../motion';
   import IntegrationRow, { type IntegrationProblem, type IntegrationState } from './IntegrationRow.svelte';
 
   let current = $state<BrowserApps | null>(null);
@@ -70,7 +68,7 @@
   {#snippet icon()}<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{@html icons.browser}</svg>{/snippet}
 
   {#if current && open}
-    <div id="browser-apps-form" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <div id="browser-apps-form" transition:unfold>
       <form class="int-form" onsubmit={add}>
         <label for="browser-app-id">App ID</label>
         <div class="int-row">

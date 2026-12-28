@@ -111,7 +111,7 @@
   async function clearContext() {
     pickContext(null);
     await tick();
-    page?.querySelector<HTMLElement>('.back, .head button')?.focus({ preventScroll: true });
+    page?.querySelector<HTMLElement>('.back, .head-tools button')?.focus({ preventScroll: true });
   }
 
   /** The nearest scrolling parent, so each screen starts at its top. */
@@ -265,12 +265,11 @@
         {/if}
         <h1 class="ui-page-title page-h" in:enter>{session.tab ? TAB_TITLES[session.tab] : 'Insights'}</h1>
       {/key}
-      {#if activeContext}
-        <button type="button" class="filter" aria-label="Show every context group, not only {activeContext.name}" onclick={clearContext}><span>{activeContext.name}</span><Icon name="close" size={12} /></button>
-      {/if}
     </div>
-    <CompactSelect value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange}
-      second={contexts.length > 1 ? { label: 'Context group', value: session.contextId ?? 0, options: groupOptions, onchange: (id) => pickContext(id || null) } : undefined} />
+    <div class="head-tools">
+      {#if contexts.length > 1}<CompactSelect value={session.contextId ?? 0} options={groupOptions} label="Context group" onchange={(id) => pickContext(id || null)} />{/if}
+      <CompactSelect value={session.range} options={RANGE_OPTIONS} label="Date range" onchange={pickRange} />
+    </div>
   </header>
 
   {@render notes()}
@@ -308,14 +307,12 @@
   .insights { position: relative; width: min(100%, var(--page-column)); min-width: 0; margin-inline: auto; padding: var(--page-pad-y) var(--page-pad-x) 48px; container: insights / inline-size; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); margin: var(--native-chrome-below-clearance, 0px) 0 var(--s-8); }
   /* The menu is taller than the title, and must not push it lower than on the other pages. */
-  .head > :global(.compact-select) { margin-block: -8px; }
+  .head-tools { display: flex; gap: var(--s-2); min-width: 0; margin-block: -8px; }
+  .head-tools :global(.compact-select-label) { max-width: 180px; }
   .head-title { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
   .back { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 -4px 0 -8px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-mute); cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
-  @media (hover: hover) { .back:hover { background: var(--control-hover); color: var(--ink-strong); } .filter:hover { background: var(--control-active); } }
-  .back:focus-visible, .filter:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
-  .filter { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-xs); background: var(--control-hover); color: var(--ink-soft); font: inherit; font-size: var(--fs-small); cursor: pointer; }
-  .filter span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .filter :global(svg) { flex: 0 0 auto; }
+  @media (hover: hover) { .back:hover { background: var(--control-hover); color: var(--ink-strong); } }
+  .back:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
   .head h1 { flex: 0 0 auto; }
 
   .github-warning { margin: calc(var(--s-3) * -1) 0 var(--s-5); color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; }
@@ -365,13 +362,12 @@
 
   @container insights (max-width: 620px) { .insights :global(.pair) { grid-template-columns: minmax(0, 1fr); } }
   @container insights (max-width: 520px) {
-    /* The chosen group gets its own line, so the title keeps to one. */
+    /* The filters get their own line, so the title keeps to one. */
     .head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0; margin-bottom: var(--s-6); }
     .head-title { display: contents; }
     .head h1 { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .head > :global(.compact-select) { grid-column: 3; grid-row: 1; margin-left: var(--s-3); }
+    .head-tools { grid-column: 1 / -1; grid-row: 2; margin: var(--s-3) 0 0; }
     .back { margin-right: var(--s-2); }
-    .filter { grid-row: 2; grid-column: 1 / -1; justify-self: start; max-width: 100%; height: 32px; margin-top: var(--s-3); }
     .insights :global(.wide-only) { display: none; }
     .insights :global(.rank-table th), .insights :global(.rank-table td) { padding-left: var(--s-3); }
   }

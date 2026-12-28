@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { fly, slide } from 'svelte/transition';
+  import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { formatSyncError } from '../../errors';
-  import { MOTION_MS, MOTION_PX, listItemCollapse, motionMs, motionPx } from '../../motion';
+  import { MOTION_MS, MOTION_PX, listItemCollapse, motionMs, motionPx, unfold } from '../../motion';
   import PhoneSync from '../../phone/PhoneSync.svelte';
   import { phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
@@ -190,7 +190,7 @@
 
 {#snippet notices()}
   {#if failedPairing}
-    <div transition:slide={{ duration: base(), easing: cubicOut }}>
+    <div transition:unfold>
       <Callout
         severity="error"
         title="Could not pair with {failedPairing.peer_name}"
@@ -200,7 +200,7 @@
     </div>
   {/if}
   {#if message}
-    <div transition:slide={{ duration: base(), easing: cubicOut }}>
+    <div transition:unfold>
       <Callout severity={message.failed ? 'error' : 'info'} compact onDismiss={() => (message = null)}>{message.text}</Callout>
     </div>
   {/if}

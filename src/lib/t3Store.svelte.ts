@@ -107,6 +107,11 @@ export async function connectT3(pairingLink: string): Promise<boolean> {
   }
 }
 
+/** Stops waiting for T3 Code. The pairing in use stays. */
+export function cancelT3Connect(): void {
+  void invoke('cancel_t3_connect').catch(() => {});
+}
+
 export function startT3Refresh(): () => void {
   return startPolling(() => updateT3('pull_t3_skills', { force: false }, { background: true }), 60_000, { hiddenIntervalMs: 60_000 }).stop;
 }

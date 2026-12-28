@@ -147,7 +147,7 @@ describe('settings search', () => {
 });
 
 const sources = Object.values(
-  import.meta.glob(['./components/**/*.svelte', './legal/*.svelte'], { query: '?raw', import: 'default', eager: true }),
+  import.meta.glob(['./components/**/*.svelte', './legal/*.svelte', './views/Style.svelte'], { query: '?raw', import: 'default', eager: true }),
 ).join('\n');
 
 describe('settings search targets', () => {

@@ -3,7 +3,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { listen } from '../tauri';
   import { fade } from 'svelte/transition';
-  import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, modalBackdrop, motionMs, motionPx, pageSwap, reducedMotionEnabled } from '../motion';
+  import { MOTION_MS, MOTION_PX, SETTINGS_SECTION_ORDER, directionFromOrder, modalBackdrop, motionMs, motionPx, pageGone, pageSwap, reducedMotionEnabled } from '../motion';
   import { isSettingsSectionId, settingsPage, visibleSettingsSections, type SettingsSectionId } from '../settingsSections';
   import { icons } from '../icons';
   import { scrollEdges, type ScrollEdgeCallback } from '../scrollFade';
@@ -34,6 +34,7 @@
     advanced: lazyComponent(() => import('../components/settings/AudioSection.svelte')),
     permissions: lazyComponent(() => import('../components/settings/PermissionsSection.svelte')),
     developer: lazyComponent(() => import('../components/settings/DeveloperSection.svelte')),
+    style: lazyComponent(() => import('./Style.svelte')),
     subapps: lazyComponent(() => import('../components/settings/SubAppsSection.svelte')),
   };
 
@@ -91,8 +92,6 @@
 
   const SETTINGS_SWAP_PX = 26;
   const SETTINGS_SWAP_MS = 320;
-  /** The old section fades out first, then the new one fades in, so the two never overlap. */
-  const SECTION_OUT_MS = 100;
 
   onMount(() => {
     const onAgentSettingsChanged = () => {
@@ -402,8 +401,8 @@
             bind:this={settingsPanelEl}
             class="panel scroll-styled"
             use:scrollEdges={setFades}
-            in:pageSwap={{ axis: 'y', distance: animDir * motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.panel), delay: motionMs(SECTION_OUT_MS) }}
-            out:pageSwap={{ axis: 'y', distance: 0, duration: motionMs(SECTION_OUT_MS) }}
+            in:pageSwap={{ axis: 'y', distance: animDir * motionPx(MOTION_PX.panel), duration: motionMs(MOTION_MS.panel) }}
+            out:pageGone
           >
             {@render reloadNote()}
             <div class="panel-inner" inert={sectionNavigation.pending || (externalSettingsChange && section !== 'models')} aria-busy={sectionNavigation.pending}>
@@ -563,6 +562,8 @@
     height: 100%;
     padding: var(--page-pad-y) var(--page-pad-x) 36px;
     overflow-y: auto;
+    /* Keeps what the keyboard reaches out from under the fades. */
+    scroll-padding-block: 34px;
     scrollbar-gutter: stable;
   }
 

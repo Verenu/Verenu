@@ -479,6 +479,9 @@ fn allowed(command: &str) -> bool {
             | "lint_cleanup_prompt"
             | "test_cleanup_prompt"
             | "get_microphones"
+            | "get_microphone_choices"
+            | "start_microphone_test"
+            | "stop_microphone_test"
             | "get_echo_cancellation_problem"
             | "get_memory_mb"
             | "get_hardware_capabilities"
@@ -611,6 +614,12 @@ async fn invoke(State(bridge): State<Bridge>, Json(mut command): Json<Command>) 
     }
     if command.command == "get_microphones" && !bridge.host_mic {
         return Ok(Json(json!([])));
+    }
+    if command.command == "start_microphone_test" && !bridge.host_mic {
+        return Err(error(StatusCode::FORBIDDEN, "This session may not use the host microphone"));
+    }
+    if command.command == "get_microphone_choices" && !bridge.host_mic {
+        return Ok(Json(json!({ "devices": [], "default_name": null })));
     }
     if command.command == "save_setting" || command.command == "save_setting_if_unchanged" || command.command == "save_model_settings_if_unchanged" {
         use crate::data::store;

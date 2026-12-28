@@ -1,8 +1,6 @@
 <script lang="ts">
   import { onDestroy, type Snippet } from 'svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { unfold } from '../../motion';
   import Icon from '../Icon.svelte';
 
   export type Badge = { tone: 'ok' | 'warn' | 'bad' | 'plain'; text: string };
@@ -61,7 +59,7 @@
   </div>
   {#if open}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div {id} class="body" onclick={keepFocus} transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>{@render children()}</div>
+    <div {id} class="body" onclick={keepFocus} transition:unfold>{@render children()}</div>
   {/if}
 </li>
 

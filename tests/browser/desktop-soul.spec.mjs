@@ -1,0 +1,227 @@
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test, expect, countWords } from './fixtures.mjs';
+
+const near = (a, b, message) => expect(Math.abs(a - b), message).toBeLessThanOrEqual(0.6);
+const center = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+
+test('an emoji group lines up with the groups that have a drawn icon', async ({ page, session }) => {
+  // The narrow rail shows icons only.
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const icon = 'custom-icon:' + JSON.stringify({ kind: 'emoji', text: '🤖', background: '#333333', foreground: '#ffffff' });
+  const robot = await session.invoke('create_context', { name: 'Synthetic robot', contextualFormattingDisabled: false });
+  const plain = await session.invoke('create_context', { name: 'Synthetic plain', contextualFormattingDisabled: false });
+  try {
+    await session.invoke('update_context_settings', { contextId: robot.id, icon, tone: null, cleanupIntensity: null, customInstructions: null, contextualFormattingDisabled: false, pasteInChunks: null });
+    await page.reload();
+    const parts = async (id) => {
+      const row = page.locator(`[data-debug-id="context.${id}"]`);
+      await expect(row).toBeVisible();
+      return row.evaluate((node) => {
+        const box = (element) => { const { x, y, width, height } = element.getBoundingClientRect(); return { x, y, width, height }; };
+        return { row: box(node), icon: box(node.querySelector('.ctx-icon')), name: box(node.querySelector('.ctx-name')) };
+      });
+    };
+    const [emoji, drawn] = [await parts(robot.id), await parts(plain.id)];
+    near(emoji.name.x, drawn.name.x, 'names start at the same place');
+    near(center(emoji.icon).x, center(drawn.icon).x, 'icons share one column');
+    near(center(emoji.icon).y - emoji.row.y, center(drawn.icon).y - drawn.row.y, 'icons sit at the same height');
+  } finally {
+    await session.invoke('delete_context', { contextId: robot.id });
+    await session.invoke('delete_context', { contextId: plain.id });
+  }
+});
+
+test('the sidebar holds no Style page and no memory figure', async ({ page }) => {
+  await expect(page.locator('.sidebar')).not.toContainText(/Memory|Style/);
+});
+
+test('long dictations do not make the size observer loop', async ({ page }) => {
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const insert = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,10,1000,?) RETURNING id');
+  const ids = [];
+  try {
+    for (let i = 0; i < 80; i++) {
+      const text = `Synthetic long dictation ${i}. ${'It goes on for a good while and says very little. '.repeat(i % 4 === 0 ? 30 : 1)}`;
+      ids.push(insert.get(text, text, 'fixture').id);
+    }
+    countWords(db, 800);
+    await page.addInitScript(() => { window.loops = []; addEventListener('error', (event) => { if (/ResizeObserver/.test(event.message)) window.loops.push(event.message); }); });
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Show all', exact: true }).first()).toBeVisible();
+    for (let i = 0; i < 12; i++) {
+      await page.evaluate(() => { document.querySelector('.content').scrollTop += 600; });
+      await page.waitForTimeout(40);
+    }
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: size.width - 40, height: size.height });
+    await page.waitForTimeout(150);
+    expect(await page.evaluate(() => window.loops)).toEqual([]);
+  } finally {
+    const remove = db.prepare('DELETE FROM transcriptions WHERE id=?');
+    for (const id of ids) remove.run(id);
+    if (ids.length === 80) countWords(db, -800);
+    db.close();
+  }
+});
+
+test('copying a dictation answers in its row, again on every copy, and then shows the time again', async ({ page }) => {
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const text = 'Synthetic row to copy';
+  const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,4,1000,?) RETURNING id').get(text, text, 'fixture');
+  try {
+    await page.evaluate(() => { navigator.clipboard.writeText = async (value) => { window.copied = value; }; });
+    await page.addInitScript(() => { navigator.clipboard.writeText = async (value) => { window.copied = value; }; });
+    await page.reload();
+    const entry = page.locator('.day-row').filter({ hasText: text });
+    await entry.locator('.day-text').click();
+    await expect(entry.locator('.copied-mark')).toContainText('Copied');
+    await expect(entry.locator('.copy-wash')).toHaveCount(1);
+    expect(await page.evaluate(() => window.copied)).toBe(text);
+    await expect(entry.locator('.copied-mark')).toHaveCount(0, { timeout: 4000 });
+    await expect(entry.locator('.day-time')).toContainText(/\d/);
+
+    // Moving on by keyboard while "Copied" is up must not land on something hidden.
+    await entry.getByRole('button', { name: 'Copy', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await expect(entry.locator('.copied-mark')).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(entry.locator('.day-actions')).toHaveCSS('opacity', '1', { timeout: 1000 });
+    await expect(entry.locator('.copied-mark')).toHaveCount(1);
+    // The page's own entrance once caught menus too and held them half faded.
+    await entry.hover();
+    await entry.getByRole('button', { name: 'More actions' }).click();
+    const menu = page.getByRole('menu', { name: 'Dictation actions' });
+    await expect(menu).toBeVisible();
+    expect(await menu.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    db.close();
+  }
+});
+
+test('Insights has one menu for the group and one for the period', async ({ page, session }) => {
+  const group = await session.invoke('create_context', { name: 'Synthetic filter', contextualFormattingDisabled: false });
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const text = 'Synthetic insights sample';
+  const row = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,4,1000,?) RETURNING id').get(text, text, 'fixture');
+  countWords(db, 4);
+  try {
+    await page.reload();
+    await page.locator('[data-debug-id="nav.insights"]').click();
+    const [groups, period] = [page.getByRole('button', { name: 'Context group', exact: true }), page.getByRole('button', { name: 'Date range', exact: true })];
+    await period.click();
+    await expect(page.getByRole('listbox', { name: 'Date range' }).getByRole('option')).toHaveCount(4);
+    await page.keyboard.press('Escape');
+    await groups.click();
+    await page.getByRole('option', { name: 'Synthetic filter', exact: true }).click();
+    await expect(groups).toContainText('Synthetic filter');
+    await expect(page.getByText('Nothing dictated in Synthetic filter yet')).toBeVisible();
+    await page.getByRole('button', { name: 'Show all context groups', exact: true }).click();
+    await expect(groups).toContainText('All groups');
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    countWords(db, -4);
+    db.close();
+    await session.invoke('delete_context', { contextId: group.id });
+  }
+});
+
+test('a notice comes in from the bottom edge of the window, not from the middle of the page', async ({ page, session }) => {
+  const keys = ['appearance_mode', 'custom_theme'];
+  const previous = Object.fromEntries(await Promise.all(keys.map(async key => [key, await session.invoke('get_setting', { key })])));
+  try {
+    await page.locator('[data-debug-id="nav.settings"]').click();
+    await page.locator('[data-debug-id="settings.appearance"]').click();
+    await page.getByRole('button', { name: 'Tokyo Night', exact: true }).click();
+    const notice = page.locator('.notices').getByRole('status').filter({ hasText: 'Switched to Tokyo Night' });
+    await expect(notice).toBeVisible();
+    await page.waitForTimeout(400);
+    const box = await notice.boundingBox();
+    expect(page.viewportSize().height - box.y - box.height).toBeLessThan(40);
+  } finally {
+    for (const key of keys.reverse()) await session.invoke('save_setting', { key, value: previous[key] ?? (key === 'appearance_mode' ? 'system' : null) });
+  }
+});
+
+test('key caps never break inside a name and sit in no second box', async ({ page }) => {
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.locator('[data-debug-id="settings.general"]').click();
+  const button = page.locator('.keybind-btn');
+  await expect(button).toBeVisible();
+  const look = await button.evaluate((node) => ({ border: getComputedStyle(node).borderTopColor, heights: [...node.querySelectorAll('kbd')].map((key) => key.getClientRects().length), tops: [...node.querySelectorAll('kbd')].map((key) => Math.round(key.getBoundingClientRect().top)) }));
+  expect(look.border).toBe('rgba(0, 0, 0, 0)');
+  expect(new Set(look.heights)).toEqual(new Set([1]));
+  expect(new Set(look.tops).size).toBe(1);
+});
+
+test('the language menu opens toward the side with room and stays inside after a resize', async ({ page }) => {
+  await page.setViewportSize({ width: 860, height: 620 });
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.locator('[data-debug-id="settings.general"]').click();
+  await page.getByRole('button', { name: 'Spoken language', exact: true }).click();
+  const menu = page.locator('#spoken-language-menu');
+  const inside = async () => {
+    const [box, panel] = [await menu.boundingBox(), await page.locator('.settings-page .panel:visible').last().boundingBox()];
+    return box.y >= panel.y && box.y + box.height <= panel.y + panel.height;
+  };
+  await expect(menu).toBeVisible();
+  await expect.poll(inside).toBe(true);
+  await page.setViewportSize({ width: 640, height: 560 });
+  await expect.poll(inside).toBe(true);
+});
+
+test('reduced motion leaves only a fade between Settings pages', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.locator('[data-debug-id="settings.text"]').click();
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    window.moved = false;
+    const look = () => {
+      for (const panel of document.querySelectorAll('.settings-page .panel')) if (!['none', 'matrix(1, 0, 0, 1, 0, 0)'].includes(getComputedStyle(panel).transform)) window.moved = true;
+      window.frame = requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.locator('[data-debug-id="settings.general"]').click();
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => { cancelAnimationFrame(window.frame); return window.moved; })).toBe(false);
+});
+
+test('canceling a new group goes back to the page it was started from', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.locator('[data-debug-id="nav.insights"]').click();
+  await expect(page.locator('.page-wrapper:visible')).toHaveAttribute('data-page', 'insights');
+  await page.locator('.sidebar').getByRole('button', { name: 'New context group', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'New context group', exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('.page-wrapper:visible').last()).toHaveAttribute('data-page', 'insights');
+});
+
+test('what the keyboard reaches in Settings stays clear of the fades', async ({ page }) => {
+  await page.setViewportSize({ width: 860, height: 560 });
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.locator('[data-debug-id="settings.appearance"]').click();
+  const panel = page.locator('.settings-page .panel:visible').last();
+  await expect(panel.getByRole('button', { name: 'Create theme' })).toBeAttached();
+  await page.waitForTimeout(350);
+  await panel.evaluate((node) => { node.scrollTop = 0; node.querySelector('button, input, [tabindex="0"]').focus(); });
+  for (let i = 0; i < 24; i++) {
+    await page.keyboard.press('Tab');
+    const hidden = await panel.evaluate((node) => {
+      const active = document.activeElement;
+      if (!node.contains(active)) return null;
+      const [box, area] = [active.getBoundingClientRect(), node.getBoundingClientRect()];
+      const below = box.bottom > area.bottom - 30 && node.scrollTop + node.clientHeight < node.scrollHeight - 1;
+      const above = box.top < area.top + 30 && node.scrollTop > 1;
+      return box.height < node.clientHeight - 80 && (below || above) ? active.getAttribute('aria-label') ?? active.textContent.trim().slice(0, 40) : null;
+    });
+    expect(hidden).toBeNull();
+  }
+});

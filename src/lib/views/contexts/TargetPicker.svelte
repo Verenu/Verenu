@@ -13,13 +13,11 @@
 </script>
 
 <script lang="ts">
-  import { cubicOut } from 'svelte/easing';
-  import { slide } from 'svelte/transition';
   import { appLabel, contextsStore } from '../../contextsStore.svelte';
   import { isLikelyValidDomain, normalizeDomainInput } from '../../contextTargets';
   import { matchesAppSearch, rankAppMatches } from '../../components/appMappings/helpers';
   import { normalizeExe } from '../../appMappings';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { unfold } from '../../motion';
   import { phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
   import AppIcon from '../../components/AppIcon.svelte';
@@ -151,7 +149,7 @@
       {onkeydown}
     />
   </div>
-  {#if open}<div bind:this={list} id="{id}-list" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }} class="picker-list scrollbar-standard" role="listbox" aria-label="Apps and websites" tabindex="-1">
+  {#if open}<div bind:this={list} id="{id}-list" transition:unfold class="picker-list scrollbar-standard" role="listbox" aria-label="Apps and websites" tabindex="-1">
     {#each sections as section, s (section.title)}
       {@const start = sections.slice(0, s).reduce((sum, item) => sum + item.options.length, 0)}
       <div role="group" aria-label={section.title || 'Apps'}>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Icon from '../../components/Icon.svelte';
+  import { menuPop } from '../../motion';
 
   /** One menu for the whole list, placed next to the row button that opened it. */
   let { trigger, note = '', keyboard = false, oncopy, onviewlogs, ondelete, onclose }: {
@@ -83,6 +84,7 @@
   style:top="{place.top}px"
   style:left="{place.left}px"
   onkeydown={onKeydown}
+  transition:menuPop
 >
   {#if note}<p class="menu-note">{note}</p>{/if}
   <button type="button" role="menuitem" class="ui-dropdown-option" onclick={() => choose(oncopy)}><Icon name="copy" size={14} />Copy</button>
@@ -104,16 +106,10 @@
     min-width: 176px;
     max-width: 280px;
     outline: 0;
-    transform-origin: top right;
-    animation: menu-in var(--ui-duration-fast) var(--ui-ease-out);
   }
-  @keyframes menu-in { from { opacity: 0; transform: translate3d(0, -4px, 0) scale(0.98); } }
   .menu-note { margin: 0; padding: 6px 10px 7px; color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.45; overflow-wrap: anywhere; }
   button { display: flex; align-items: center; gap: 9px; }
   .menu-danger:hover { color: var(--danger); }
   .menu-danger.confirming,
   .menu-danger.confirming:hover { background: var(--danger-bg); color: var(--danger); font-weight: 500; }
-  @media (prefers-reduced-motion: reduce) {
-    .history-row-menu { animation: none; }
-  }
 </style>

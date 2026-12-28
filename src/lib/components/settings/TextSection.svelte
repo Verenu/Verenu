@@ -8,6 +8,7 @@
   import Disclosure from '../Disclosure.svelte';
   import CompactSelect from '../CompactSelect.svelte';
   import { appStore } from '../../stores.svelte';
+  import { openStylePage } from '../../navigation.svelte';
   import {
     loadSettingsSnapshot,
     saveSetting,
@@ -228,11 +229,6 @@
     await applyCleanup(false);
   }
 
-  function openStyle() {
-    appStore.settingsOpen = false;
-    appStore.currentPage = 'style';
-  }
-
   async function handleContextualFormatting(value: boolean) {
     contextualFormatting = value;
     try {
@@ -311,7 +307,7 @@
 
 <div class="setting-row" data-setting-target="text-cleanup">
   <div><div class="label">Cleanup</div>
-    <div class="row-links"><button type="button" class="ui-link" onclick={openStyle}>Choose a style</button></div></div>
+    <div class="row-links"><button type="button" class="ui-link" onclick={openStylePage}>Choose a style</button></div></div>
   <Toggle checked={appStore.cleanupEnabled} onchange={handleCleanup} label="Cleanup" bind:error={cleanupError} />
 </div>
 
@@ -408,7 +404,7 @@
 {#if confirmCleanupOff}
   <ConfirmDialog
     title="Turn Cleanup off?"
-    body="Verenu will type exactly what it hears. That is faster, but tone, formatting, and the Style page stop having any effect. You can turn this back on anytime."
+    body="Verenu will type exactly what it hears. That is faster, but tone, formatting, and the Style settings stop having any effect. You can turn this back on anytime."
     confirmLabel="Turn off"
     oncancel={() => (confirmCleanupOff = false)}
     onconfirm={confirmCleanupOffAction}

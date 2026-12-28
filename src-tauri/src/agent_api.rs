@@ -1108,6 +1108,8 @@ async fn dispatch(app: &AppHandle, request: Request) -> Result<Value, String> {
             let result = commands::connect_t3(app.clone(), args.pairing_link)
                 .await
                 .map_err(|_| "Could not connect T3".to_string())?;
+            // The pairing is saved either way. A failed refresh is reported in the status.
+            let result = commands::pull_t3_skills(app.clone(), Some(true)).await.unwrap_or(result);
             serde_json::to_value(result).map_err(|_| "Could not encode T3 status".to_string())
         }
         "credentials.save" => {

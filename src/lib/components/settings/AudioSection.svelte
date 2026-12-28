@@ -4,12 +4,12 @@
 </script>
 
 <script lang="ts">
-  import { slide } from 'svelte/transition';
   import { onDestroy } from 'svelte';
   import Toggle from '../Toggle.svelte';
   import Callout from '../Callout.svelte';
   import Disclosure from '../Disclosure.svelte';
   import MicrophonePicker from './MicrophonePicker.svelte';
+  import MicrophoneTest from './MicrophoneTest.svelte';
   import InfoTip from '../InfoTip.svelte';
   import Segmented from '../Segmented.svelte';
   import { otherSoundChoice, otherSoundOptions, otherSoundSettings, type OtherSound } from './otherSound';
@@ -18,7 +18,7 @@
   import LocalDownloadProgress from './LocalDownloadProgress.svelte';
   import { isAndroid, isLinux, isMac, isWindows } from '../../platform';
   import { booleanSettingHandler, loadSettingsSnapshot, saveSetting, saveSettingIfUnchanged } from '../../settings';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { unfold } from '../../motion';
   import { defaultMicGain, micGainAdvice, shouldPersistMicGain } from './audioGain';
   import { invoke, listen } from '../../tauri';
   import { createListenerScope } from '../../listenerScope';
@@ -416,6 +416,9 @@
 <div class="audio-settings-fields" inert={!micGainLoaded || audioSettingsRetrying} aria-busy={(!micGainLoaded && !audioSettingsLoadError) || audioSettingsRetrying} data-audio-settings>
 
 <MicrophonePicker value={microphone} target="audio-microphone" onselect={saveMicrophone} />
+{#if !isAndroid}
+  <div class="setting-row full-row" data-setting-target="audio-test"><MicrophoneTest gain={micGain} device={microphone} /></div>
+{/if}
 <div class="setting-row full-row" data-setting-target="audio-gain">
   <SettingSlider
     bind:value={micGain}
@@ -429,7 +432,7 @@
   >
     {#if micGainError}<div class="row-callout"><Callout severity="error" compact>Could not save microphone gain. Reload this page before trying again.</Callout></div>{/if}
     {#if gainAdvice}
-      <div class="row-callout" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+      <div class="row-callout" transition:unfold>
         <Callout severity="warning" compact role="note">{gainAdvice}</Callout>
       </div>
     {/if}
@@ -447,7 +450,7 @@
   <Segmented value={soundChoice} options={otherSoundOptions(soundSupport)} label="Other sound while dictating" onchange={chooseOtherSound} />
   {#if duckSettingError}<div class="span-row"><Callout severity="error" compact>Could not save this. Try again.</Callout></div>{/if}
   {#if soundChoice === 'lower'}
-    <div class="span-row lowered" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+    <div class="span-row lowered" transition:unfold>
       <SettingSlider bind:value={duckTarget} label="Turn down to" ariaLabel="Volume of audio while dictating" min={1} max={99} step={1} suffix="%" sliderClass="sound-volume-slider" valueClass="sound-volume-value" onchange={() => setOtherSound({ volume: duckTarget, pauses: pauseMediaDuringDictation })} />
       <Disclosure label="Fade timing" id="volume-fades-details" bind:open={fadesOpen}>
         <div class="fade-rows">
@@ -480,7 +483,7 @@
     <div class="label">Echo cancellation <InfoTip text="Removes what your speakers are playing from the microphone. Needs PipeWire and covers the default output device. Leave this off if your microphone already cancels echo." label="About Echo cancellation" /></div>
     <Toggle checked={echoCancellation} onchange={handleEchoCancellation} label="Echo cancellation" bind:error={echoCancellationError} />
     {#if echoCancellation && echoProblem}
-      <div class="span-row" transition:slide={{ duration: motionMs(MOTION_MS.base) }}><Callout severity="warning" compact role="note">{echoProblem}</Callout></div>
+      <div class="span-row" transition:unfold><Callout severity="warning" compact role="note">{echoProblem}</Callout></div>
     {/if}
   </div>
 {/if}
@@ -498,7 +501,7 @@
 {/if}
 
 {#if reuseResolved && ((reuseEligible && reuseStatus.state !== 'unavailable') || reuseCleanupOnly)}
-  <div class="reuse" data-setting-target="audio-nvidia-reuse" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+  <div class="reuse" data-setting-target="audio-nvidia-reuse" transition:unfold>
     <div class="setting-row">
       {#if reuseCleanupOnly}
         <div><div class="label">Downloaded NVIDIA RE-USE files</div><div class="desc">A compatible NVIDIA GPU is unavailable. You can delete the downloaded files.</div></div>
@@ -510,7 +513,7 @@
         <Toggle checked={reuseEnabled} onchange={changeReuse} label="Use NVIDIA RE-USE" disabled={reuseBusy} bind:error={reuseError} />
       {/if}
       {#if reuseBusy}
-        <div class="reuse-progress" transition:slide={{ duration: motionMs(MOTION_MS.base) }} role="status" aria-live="polite">
+        <div class="reuse-progress" transition:unfold role="status" aria-live="polite">
           <LocalDownloadProgress stage="downloading" label={reuseProgressLabel} percent={reuseStatus.progress ?? 0} indeterminate={reuseStatus.progress == null} />
           {#if reuseStatus.message}<div class="desc reuse-note">{reuseStatus.message}</div>{/if}
         </div>
@@ -529,17 +532,17 @@
       {/if}
     {/if}
     {#if reuseStatus.state === 'error' && !reuseRemoveError && !reuseCleanupOnly}
-      <div class="reuse-extra" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+      <div class="reuse-extra" transition:unfold>
         <Callout severity="error" compact title="NVIDIA RE-USE needs attention" action={{ label: 'Retry setup', onclick: () => changeReuse(true) }} secondaryAction={{ label: 'Check again', onclick: checkReuse }}>{reuseStatus.message}</Callout>
       </div>
     {/if}
     {#if reuseRemoveError}
-      <div class="reuse-extra" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+      <div class="reuse-extra" transition:unfold>
         <Callout severity="error" compact title="Could not delete runtime" onDismiss={() => (reuseRemoveError = '')}>{reuseRemoveError}</Callout>
       </div>
     {/if}
     {#if reuseCanRemove}
-      <div class="reuse-actions" transition:slide={{ duration: motionMs(MOTION_MS.base) }}>
+      <div class="reuse-actions" transition:unfold>
         {#if reuseConfirmRemove}
           <span class="desc">Delete the downloaded runtime{reuseEnabled ? ' and turn off NVIDIA RE-USE' : ''}?</span>
           <button type="button" class="btn-danger btn-compact" onclick={removeReuse}>Delete files</button>

@@ -31,16 +31,22 @@
   }
 
   /** Slide the underline from the tab that had it, using a transform only. */
-  let last: DOMRect | null = null;
+  let last: { left: number; width: number } | null = null;
   function underline(node: HTMLElement) {
-    const rect = node.getBoundingClientRect();
-    if (last && rect.width && last.width) {
+    const tab = node.parentElement!;
+    const mark = { left: tab.offsetLeft, width: tab.offsetWidth };
+    if (last?.width && mark.width) {
       node.animate(
-        [{ transform: `translateX(${last.left - rect.left}px) scaleX(${last.width / rect.width})` }, { transform: 'none' }],
+        [{ transform: `translateX(${last.left - mark.left}px) scaleX(${last.width / mark.width})` }, { transform: 'none' }],
         { duration: motionMs(MOTION_MS.base), easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
       );
     }
-    last = rect;
+    last = mark;
+    // In a narrow window the row scrolls, so bring the chosen tab all the way into view.
+    const row = tab.parentElement!;
+    const [box, view] = [tab.getBoundingClientRect(), row.getBoundingClientRect()];
+    if (box.left < view.left) row.scrollLeft -= view.left - box.left;
+    else if (box.right > view.right) row.scrollLeft += box.right - view.right;
   }
 </script>
 
@@ -55,7 +61,7 @@
 </div>
 
 <style>
-  .tabs { display: flex; gap: var(--s-5); overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+  .tabs { display: flex; gap: clamp(12px, 2.4vw, var(--s-5)); overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
   .tabs:focus { outline: none; }
   .tab { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--ink-mute); font-size: 13.5px; font-weight: 500; white-space: nowrap; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
   .tab:hover, .tab.active { color: var(--ink-strong); }

@@ -82,6 +82,14 @@ describe('installFrontendLogForwarding', () => {
     expect(send).toHaveBeenNthCalledWith(2, 'error', 'unhandledrejection', 'Error: lost');
   });
 
+  it('does not report a ResizeObserver that only finishes in the next frame', () => {
+    const target = fakeTarget();
+    const send = vi.fn().mockResolvedValue(undefined);
+    installFrontendLogForwarding(send, target as never);
+    target.listeners.error({ message: 'ResizeObserver loop completed with undelivered notifications.' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('does not let a failing forward break the console call', () => {
     const target = fakeTarget();
     const send = vi.fn().mockRejectedValue(new Error('no command'));

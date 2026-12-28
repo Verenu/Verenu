@@ -80,6 +80,19 @@
     justify-content: center;
   }
 
+  /* A second disc under the thumb. It leans the way the switch will go, and catches up after the thumb has moved. */
+  .toggle-thumb::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 50%;
+    background: inherit;
+    transition: transform var(--ui-duration-base) var(--ui-ease-out);
+  }
+  .toggle:not(:disabled, .gated, .error):active .toggle-thumb::before { transform: translateX(4px); }
+  .toggle.on:not(:disabled, .gated, .error):active .toggle-thumb::before { transform: translateX(-4px); }
+
   .toggle.gated { opacity: 0.5; }
 
   .toggle.on {

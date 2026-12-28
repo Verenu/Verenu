@@ -44,7 +44,10 @@
     mask: linear-gradient(to right, transparent, #000 20px), linear-gradient(to top, transparent, #000 6px);
     mask-composite: intersect;
     pointer-events: none;
+    transition: opacity 160ms var(--ui-ease-out);
   }
+  /* A dialog dims the page but not these buttons, so the backing would glow in the corner. */
+  :global(body:has(> .ui-modal-backdrop)) .window-controls::before { opacity: 0; }
   button {
     display: grid;
     place-items: center;

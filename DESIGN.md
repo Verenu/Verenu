@@ -17,6 +17,7 @@ This is the source of truth for shared frontend controls. Use it before adding o
 | [`PageHeader`](src/lib/components/PageHeader.svelte), [`Group`](src/lib/components/Group.svelte), [`Row`](src/lib/components/Row.svelte) | Every page's title block, titled cards, and label-plus-control rows. |
 | [`Segmented`](src/lib/components/Segmented.svelte), [`Tabs`](src/lib/components/Tabs.svelte) | Two to four short choices, and switching views inside a page. |
 | [`Dialog`](src/lib/components/Dialog.svelte) | Every modal: focus trap, Escape, backdrop, phone bottom sheet. |
+| [`Notice`](src/lib/components/Notice.svelte), [`CopiedMark`](src/lib/components/CopiedMark.svelte) | A message with one action at the bottom edge, and the answer to every copy of a dictation. |
 | [`InfoTip`](src/lib/components/InfoTip.svelte), [`EmptyState`](src/lib/components/EmptyState.svelte), [`Icon`](src/lib/components/Icon.svelte) | Help on demand, empty lists, and icons from `src/lib/icons.ts`. |
 | [`docs/colors.md`](docs/colors.md) | Palette and typography reference. |
 
@@ -52,7 +53,7 @@ A page opens with one answer and a few controls. Everything else is one click aw
 - **Show one number once.** A figure worth a card is worth the top of the page. The rest belongs on a detail screen.
 - **Do not link to what the sidebar already shows.**
 - **Say an inherited value in lighter text,** such as "Medium (default)". Pass it to `CompactSelect` as `display`. "Default" alone hides the answer.
-- **Report a failed action in a message over the page** with `verenu:error`, so nothing on it moves. An inline callout is for a page that could not load. A message with Undo goes to the same place: `use:portal` with `.notices`, for about 8 seconds.
+- **Report a failed action in a message over the page** with `verenu:error`, so nothing on it moves. An inline callout is for a page that could not load. A message with Undo is a `Notice`, which goes to the same place for about 8 seconds and slides in from the window's bottom edge.
 - **Put a form error under its field.** At the bottom of a dialog it points at the wrong thing.
 - **If it looks like a row, all of it is clickable.** A row that opens or goes somewhere is one button, not a label beside a small chevron.
 - **Never highlight a suggestion nobody asked for.** A search list highlights an option only after typing or an arrow key, so Enter cannot add something by surprise.
@@ -75,7 +76,7 @@ Insights sets the pattern. The title of a chart says what it shows ("You talk mo
 
 ## Page layout
 
-Home, Insights, Style, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title on the left and at most one control or readout on the right. The content follows without a description. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
+Home, Insights, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title on the left and at most one control or readout on the right. Insights has two, the context group and the period, because each needs its own name on screen. The content follows without a description. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
 
 ### Models & providers
 
@@ -100,7 +101,7 @@ One capsule covers every state. Its twelve strokes are the only ink: they are vo
 
 ### Appearance
 
-Appearance is its own Settings section. It shows mode, pill position, accent, interface font, and one row of themes with the rest behind "Show all themes". A choice applies to the whole window at once, so there is no separate preview. A mode is a small picture of the app and a theme is a swatch of its own colors. On both, the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. General keeps a compact System, Light, and Dark switch.
+Appearance is its own Settings section. It shows mode, pill position, accent, interface font, and one row of themes with the rest behind "Show all themes". A choice applies to the whole window at once, so there is no separate preview. A mode and a theme are both small pictures of the app with its pill, so they read as the same thing in different colors. **No theme** is the first tile and **Turn off theme** sits in the heading while a theme is on. Both return to the mode used before it. On both, the selection ring and check badge fade and scale on separate layers so selection never animates layout. Keep `appearance-option` on the mode radios; the smoke tests select them by that class. Android keeps a compact System, Light, and Dark switch in General. Desktop has the mode only here.
 
 ## Standard controls
 
@@ -143,7 +144,7 @@ For a plain single-choice select, use [`CompactSelect.svelte`](src/lib/component
 />
 ```
 
-`CompactSelect` also accepts a per-option `description`, a fixed trigger `width` (use it where the label changes with the value, so neighboring text never moves), `menuMinWidth`, and a `menuId`. Pass `second` for one more choice under its own heading in the same menu, as the Insights period menu does for the context group. Show that choice next to the page title while it is active, since the button keeps showing the first one.
+`CompactSelect` also accepts a per-option `description`, a fixed trigger `width` (use it where the label changes with the value, so neighboring text never moves), `menuMinWidth`, and a `menuId`. One menu holds one choice. Two choices are two menus.
 
 The menu opens toward the side with more room and never grows past the nearest scrolling area, so a page does not need its own placement rules. Typing jumps to the closest option, with the menu open or closed.
 
@@ -238,7 +239,19 @@ On Android windows under 840 px, `src/lib/phone/` and `src/phone.css` replace th
 | `MOTION_MS.base` | `200` | Standard Svelte transitions. |
 | `MOTION_MS.panel` | `260` | Menu and panel entrance transitions. |
 
-Shared controls must use opacity, color, border, or transform for motion. Do not animate layout properties in CSS. `src/lib/motion.ts` scales transition duration and distance for users who prefer reduced motion; `src/ui.css` shortens its CSS durations to match.
+Shared controls must use opacity, color, border, or transform for motion. Do not animate layout properties in CSS. `src/lib/motion.ts` shortens transitions and drops their travel for users who prefer reduced motion; `src/ui.css` shortens its CSS durations to match.
+
+One motion language covers the app. Use the helper that matches what happens, and do not write a new transition for one place.
+
+| What happens | Helper |
+| --- | --- |
+| A menu opens | `menuPop`. It unrolls from its button and the rows follow, through `menu-row` in `src/ui.css`. |
+| A section, form, or list expands | `unfold` instead of Svelte's `slide`. |
+| The current item in a list changes | `travel`. The highlight slides from the previous item to the new one. |
+| A message arrives | `Notice`, which uses `noticeSlide`. |
+| A page arrives | `App.svelte` moves the page and its first parts in the direction of the sidebar. Pages add no entrance of their own. The old page is gone at once (`pageGone`) and the new one can be read from its first frame, so the window never looks empty. |
+
+Each one runs once after an action and then stops. Nothing loops while the window is idle.
 
 ## Current inventory
 
@@ -264,7 +277,7 @@ Audit performed 2026-08-05. The app contains 172 `<button>` elements, two visual
 ## Adoption rules
 
 1. Start with `btn-primary`, `btn-ghost`, or `btn-danger` for a new action. Add `btn-compact` only when density requires it.
-2. Use `CompactSelect` for a new plain single-choice dropdown. Only when the options or the selection behavior need more than it supports, start with the five `ui-dropdown` classes and the headless `Dropdown` controller. Give a feature its own behavior only when the selection logic needs it.
+2. Use `CompactSelect` for a new plain single-choice dropdown. Only when the options or the selection behavior need more than it supports, start with the five `ui-dropdown` classes and the headless `Dropdown` controller. Give a feature its own behavior only when the selection logic needs it. Put `use:fitMenu` from [`menuFit.ts`](src/lib/menuFit.ts) and `transition:menuPop` on a menu you build yourself, so it opens toward the side with room and stays inside its page.
 3. Before extracting another control, confirm the same semantic intent appears at least three times. Similar pixels are not enough.
 4. Keep colors, radii, focus states, and core motion in `src/theme.css`, `src/ui.css`, or `src/lib/motion.ts`, never in a copied component rule.
 5. Preserve selectors named in `AGENTS.md`'s smoke-test contract, even when their visual treatment moves into a shared primitive.

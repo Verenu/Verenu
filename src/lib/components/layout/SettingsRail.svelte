@@ -3,8 +3,9 @@
   import { contextsStore } from '../../contextsStore.svelte';
   import { currentProblems } from '../../dictationHealthStore.svelte';
   import { icons } from '../../icons';
+  import Icon from '../Icon.svelte';
   import { isMac, isWindows } from '../../platform';
-  import { MOTION_MS, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx } from '../../motion';
+  import { MOTION_MS, SETTINGS_SECTION_ORDER, directionFromOrder, motionMs, motionPx, travel } from '../../motion';
   import { settingsPage, visibleSettingsSections, type SettingsSectionId } from '../../settingsSections';
   import {
     requestSettingsSearchNavigation,
@@ -119,37 +120,13 @@
   }
 
   let railEl = $state<HTMLElement | null>(null);
-  let pillTop = $state(0);
-  let pillHeight = $state(0);
-  let pillSnap = $state(true);
-
-  $effect(() => {
-    appStore.settingsSection;
-    settingsEntries;
-    settingsSearchResults;
-    const frame = requestAnimationFrame(() => {
-      const active = railEl?.querySelector<HTMLElement>('.settings-nav-item.active');
-      if (!railEl || !active) return;
-      const item = active.getBoundingClientRect();
-      pillTop = item.top - railEl.getBoundingClientRect().top;
-      pillHeight = item.height;
-      requestAnimationFrame(() => { pillSnap = false; });
-    });
-    return () => cancelAnimationFrame(frame);
-  });
 </script>
 
 <!-- Sidebar.svelte mounts this while settings is open and animates it in and out as one piece. -->
 <div class="settings-rail" class:settings-rail-windows={isWindows} bind:this={railEl}>
-  <div
-    class="rail-pill"
-    class:rail-pill-snap={pillSnap}
-    class:rail-pill-hidden={Boolean(settingsQuery.trim())}
-    style="top:{pillTop}px; height:{pillHeight}px"
-  ></div>
   <div class="settings-rail-content" class:searching={Boolean(settingsQuery.trim())}>
     <div class="settings-search">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <Icon name="search" />
       <input type="search" bind:value={settingsQuery} placeholder="Search settings" aria-label="Search settings" onkeydown={onSettingsSearchKeydown} />
       {#if settingsQuery}
         <button
@@ -159,7 +136,7 @@
           onclick={() => settingsQuery = ''}
           in:fly={{ x: motionPx(3), duration: motionMs(MOTION_MS.fast), easing: cubicOut }}
           out:fly={{ x: motionPx(3), duration: motionMs(120), easing: cubicOut }}
-        >×</button>
+        ><Icon name="close" size={12} /></button>
       {/if}
     </div>
     {#if settingsQuery.trim()}
@@ -208,7 +185,8 @@
               data-debug-id={`settings.${entry.id}`}
               onclick={() => goToSection(entry.id)}
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={page === entry.id ? '2.2' : '1.6'} stroke-linecap="round" stroke-linejoin="round">{@html icons[entry.icon]}</svg>
+              {#if page === entry.id}<i class="rail-pill" use:travel={'settings-rail'}></i>{/if}
+              <Icon name={entry.icon} />
               <span>{entry.label}</span>
               {#if entry.id === 'models' && problem}
                 <span class="ui-dot rail-dot" class:ui-dot--bad={problem === 'blocked'} class:ui-dot--warn={problem === 'warning'} role="img" aria-label={problem === 'blocked' ? 'Dictation is not working' : 'Needs a look'}></span>
@@ -223,9 +201,8 @@
 
 <style>
   .settings-rail {
-    --rail-pill-ms: 300ms;
     min-width: 0;
-    padding: 20px 8px 4px;
+    padding: 14px 8px 4px;
     position: relative;
   }
 
@@ -252,12 +229,11 @@
   .settings-search {
     align-items: center;
     display: flex;
-    gap: 7px;
-    margin: 0 2px;
-    min-height: 30px;
-    padding: 0 8px;
+    gap: 10px;
+    min-height: 32px;
+    padding: 0 9px;
     border: 1px solid var(--line);
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     color: var(--ink-faint);
     transition:
       border-color var(--ui-duration-fast) var(--ui-ease-out),
@@ -274,7 +250,7 @@
     border: 0;
     color: var(--ink);
     flex: 1;
-    font: 12px var(--sans);
+    font: 13px var(--sans);
     min-width: 0;
     outline: 0;
   }
@@ -383,25 +359,14 @@
     line-height: 1.3;
   }
 
+  /* The same highlight as the app's own rail. */
   .rail-pill {
     position: absolute;
-    left: 8px;
-    right: 8px;
-    border-radius: 7px;
-    background: var(--control-hover);
+    z-index: -1;
+    inset: 0;
+    border-radius: var(--r-sm);
+    background: var(--control-active);
     pointer-events: none;
-    transition:
-      top var(--rail-pill-ms) cubic-bezier(0.33, 1, 0.68, 1),
-      height var(--rail-pill-ms) cubic-bezier(0.33, 1, 0.68, 1);
-  }
-
-  .rail-pill.rail-pill-snap { transition: none; }
-
-  .rail-pill.rail-pill-hidden { opacity: 0; }
-  .rail-pill { opacity: 1; transition: opacity 160ms ease, top var(--rail-pill-ms) cubic-bezier(0.33, 1, 0.68, 1), height var(--rail-pill-ms) cubic-bezier(0.33, 1, 0.68, 1); }
-
-  @media (prefers-reduced-motion: reduce) {
-    .settings-rail { --rail-pill-ms: 170ms; }
   }
 
   .settings-nav-item {
@@ -409,30 +374,23 @@
     background: transparent;
     display: flex;
     align-items: center;
-    gap: 9px;
-    min-height: 28px;
-    padding: 5px 6px;
-    border-radius: 7px;
+    gap: 10px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--r-sm);
     color: var(--ink-soft);
     cursor: pointer;
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 450;
+    line-height: 20px;
     user-select: none;
     position: relative;
     text-align: left;
     width: 100%;
+    transition: background-color var(--ui-duration-press) var(--ui-ease-out);
   }
 
-  .settings-nav-item :global(svg) {
-    opacity: 0.75;
-    flex-shrink: 0;
-    transition: opacity var(--rail-pill-ms) ease, stroke-width var(--rail-pill-ms) ease;
-  }
-
-  .settings-rail-windows .settings-nav-item :global(svg) {
-    width: 15px;
-    height: 15px;
-  }
+  .settings-nav-item :global(svg) { color: var(--ink-mute); }
 
   .settings-nav-item:hover { color: var(--ink-strong); background: var(--control-hover); }
 
@@ -441,20 +399,21 @@
     outline-offset: -2px;
   }
 
-  .rail-dot { margin-left: auto; margin-right: 6px; }
+  .rail-dot { margin-left: auto; }
 
   .settings-nav-item.active {
+    background: transparent;
     color: var(--ink);
-    font-weight: 500;
+    font-weight: 550;
   }
-  .settings-nav-item.active :global(svg) { opacity: 1; }
+  .settings-nav-item.active :global(svg) { color: var(--ink); }
 
   .settings-section-label {
     font-family: var(--sans);
     font-size: var(--fs-caption);
     font-weight: 500;
     color: var(--ink-mute);
-    padding: 6px 10px 3px;
+    padding: 8px 10px 3px;
   }
 
 

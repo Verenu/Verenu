@@ -1,8 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
-  import { MOTION_MS, motionMs } from '../motion';
+  import { unfold } from '../motion';
 
   let {
     label,
@@ -32,7 +30,7 @@
     <svg class="ui-chevron" class:open width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
   </button>
   {#if open}
-    <div {id} class="disclosure-body" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <div {id} class="disclosure-body" transition:unfold>
       {@render children()}
     </div>
   {/if}

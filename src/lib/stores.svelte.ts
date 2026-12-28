@@ -5,7 +5,7 @@ import type { SettingsSectionId } from './settingsSections';
 import type { OmarchyTheme } from './omarchyTheme';
 import type { CustomTheme, SavedTheme } from './customTheme';
 
-type PageId = 'home' | 'insights' | 'contexts' | 'dictionary' | 'snippets' | 'style';
+export type PageId = 'home' | 'insights' | 'contexts' | 'dictionary' | 'snippets' | 'style';
 export type AppearanceMode = 'system' | 'light' | 'dark' | 'omarchy' | 'custom';
 export type PillState = 'idle' | 'recording' | 'processing' | 'handsfree';
 type FetchStatus = 'idle' | 'loading' | 'loaded' | 'error';

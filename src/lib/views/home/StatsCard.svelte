@@ -3,13 +3,13 @@
 
   let { stats }: { stats: Stats } = $props();
 
-  const total = $derived(`${stats.total_words.toLocaleString()} words in total`);
+  const today = $derived(stats.words_today === undefined ? 'Every word you have dictated' : `${stats.words_today.toLocaleString()} today`);
 </script>
 
 <dl class="stat-card">
-  <div class="stat-line" title={total}>
-    <dt class="stat-label">{stats.words_today === undefined ? 'total words' : 'words today'}</dt>
-    <dd class="stat-num ui-num">{(stats.words_today ?? stats.total_words).toLocaleString()}</dd>
+  <div class="stat-line" title={today}>
+    <dt class="stat-label">total words</dt>
+    <dd class="stat-num ui-num">{stats.total_words.toLocaleString()}</dd>
   </div>
   <div class="stat-line" title="Your average speed, in words per minute">
     <dt class="stat-label">wpm</dt>

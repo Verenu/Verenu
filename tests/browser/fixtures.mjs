@@ -108,6 +108,13 @@ export const test = base.extend({
 });
 export { expect };
 
+/** Style is a page of Settings on a computer. */
+export async function openStyle(page) {
+  if (!(await page.locator('.settings-page').isVisible())) await page.locator('[data-debug-id="nav.settings"]').click();
+  await page.locator('[data-debug-id="settings.style"]').click();
+  await expect(page.getByRole('heading', { name: 'Style', level: 2 })).toBeVisible();
+}
+
 // The picker lists only providers with a saved key. Present these providers as keyed without touching the real credential store.
 export async function keyProviders(page, session, providers) {
   const status = await session.invoke('get_api_key_status');

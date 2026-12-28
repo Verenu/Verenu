@@ -3,8 +3,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { listenForSyncCompletion } from '../../syncStore.svelte';
   import { emit, invoke, listen } from '../../tauri';
-  import { fly, fade } from 'svelte/transition';
-  import { expoOut } from 'svelte/easing';
+  import { fade } from 'svelte/transition';
   import { isAndroid, isLinux, isMac, isWindows, formatKeyLabel, defaultHotkey } from '../../platform';
   import Toggle from '../Toggle.svelte';
   import CompactSelect from '../CompactSelect.svelte';
@@ -33,12 +32,13 @@
     type AndroidPillScreenPosition,
     type AppearanceMode,
   } from '../../settings';
-  import { MOTION_MS, MOTION_PX, motionMs, motionPx, animateWidth } from '../../motion';
+  import { MOTION_MS, motionMs, animateWidth, menuPop } from '../../motion';
   import {
     getTranscriptionLanguageLabel,
     transcriptionLanguages,
     type TranscriptionLanguageCode,
   } from '../../transcriptionLanguages';
+  import { fitMenu } from '../../menuFit';
   import { getLanguageSupport } from '../../transcriptionLanguageSupport';
   import { transcriptionModelStore } from '../../transcriptionModelStore.svelte';
   import { modelDisplayLabel, splitModelId } from './models';
@@ -252,11 +252,6 @@
     hidePillOffline = settings?.android_pill_hide_offline ?? true;
 
     if (snapshotResult.status === 'rejected') console.error('GeneralSection: settings snapshot failed:', snapshotResult.reason);
-  }
-
-  /** The list is taller than a small window has left below the row, so scroll the page to fit it. */
-  function keepInView(menu: HTMLElement) {
-    requestAnimationFrame(() => menu.scrollIntoView({ block: 'nearest' }));
   }
 
   /** On the mic button, the saved position stays as the place for keyboards without one. */
@@ -654,10 +649,9 @@
         id={LANGUAGE_MENU_ID}
         class="ui-dropdown-menu ui-dropdown-menu--padded language-menu scroll-styled scroll-thumb-elev"
         role="listbox"
-        use:keepInView
+        use:fitMenu
         aria-label="Spoken language options"
-        in:fly={{ y: -motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.panel), easing: expoOut }}
-        out:fade={{ duration: motionMs(MOTION_MS.fast) }}
+        transition:menuPop
       >
         {#each visibleLanguages as language}
           <button
@@ -680,7 +674,7 @@
 </div>
 
 <h3 class="settings-subhead">App</h3>
-<QuickAppearance />
+{#if isAndroid}<QuickAppearance />{/if}
 {#if !isAndroid}
   <div class="setting-row" data-setting-target="general-startup">
     <div><div class="label">Open at startup</div></div>
@@ -706,31 +700,41 @@
 {/if}
 
 <style>
-  .keybind-btn, .secondary-keybind-btn {
-    cursor: pointer;
-    transition:
-      width 240ms cubic-bezier(0.22, 1, 0.36, 1),
-      background 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-    user-select: none;
-    transform-origin: center;
-    white-space: normal;
+  /* The key caps are the button. There is no box around them. */
+  :is(.keybind-btn, .secondary-keybind-btn).key-badge {
     max-width: 100%;
+    margin-right: -6px;
+    padding: 4px 6px;
+    border-color: transparent;
+    border-radius: var(--r-sm);
+    color: var(--ink-strong);
+    cursor: pointer;
+    font-family: var(--sans);
+    font-size: 12.5px;
+    letter-spacing: 0;
     overflow-wrap: anywhere;
+    user-select: none;
+    white-space: normal;
+    transition:
+      width 240ms var(--ui-ease-out),
+      background-color var(--ui-duration-fast) var(--ui-ease-out),
+      color var(--ui-duration-fast) var(--ui-ease-out),
+      opacity var(--ui-duration-fast) var(--ui-ease-out);
   }
+  .keybind-btn :global(kbd), .secondary-keybind-btn :global(kbd) {
+    transition: transform var(--ui-duration-fast) var(--ui-ease-out), box-shadow var(--ui-duration-fast) var(--ui-ease-out), border-color var(--ui-duration-fast) var(--ui-ease-out), background-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out);
+  }
+  /* A key comes up under the pointer and goes down when pressed. */
+  :is(.keybind-btn, .secondary-keybind-btn):hover:not(:disabled) :global(kbd) { transform: translateY(-1px); box-shadow: 0 3px 0 var(--line-strong); }
+  :is(.keybind-btn, .secondary-keybind-btn):active:not(:disabled) :global(kbd) { transform: translateY(2px); box-shadow: 0 0 0 var(--line-strong); }
+  :is(.keybind-btn, .secondary-keybind-btn).recording { color: var(--accent-ink); font-weight: 500; }
+  :is(.keybind-btn, .secondary-keybind-btn).recording :global(kbd) { transform: translateY(2px); box-shadow: 0 0 0 var(--line-strong); border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  .keybind-btn.saving { opacity: 0.7; }
+  .keybind-btn.success { color: var(--success); font-weight: 500; }
+  .keybind-btn.success :global(kbd) { border-color: var(--success); animation: key-up 260ms var(--ui-ease-spring); }
+  .keybind-btn.error { color: var(--danger); font-weight: 500; }
   .desc.hotkey-error { color: var(--danger); }
-  .keybind-btn:hover, .secondary-keybind-btn:hover { background: var(--control-hover); }
-  .keybind-btn.recording, .secondary-keybind-btn.recording { background: var(--accent); border-color: var(--accent); color: var(--on-accent); animation: pulse 1.5s infinite; }
-  .keybind-btn.armed { transform: scale(1.02); }
-  .keybind-btn.first { transform: scale(1.03); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
-  .keybind-btn.saving { opacity: 0.9; }
-  .keybind-btn.success { background: color-mix(in srgb, var(--accent) 82%, white 18%); border-color: transparent; color: var(--on-accent); transform: scale(1.03); }
-  .keybind-btn.error { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-line); animation: none; }
-  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
+  @keyframes key-up { from { transform: translateY(2px); } }
   .lang-setting-text { min-width: 0; flex: 1; padding-right: 14px; }
   .language-btn { max-width: 210px; }
   .language-btn span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }

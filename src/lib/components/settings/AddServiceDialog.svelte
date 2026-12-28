@@ -1,8 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { fade, slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { fade } from 'svelte/transition';
+  import { MOTION_MS, motionMs, unfold } from '../../motion';
   import { phone } from '../../phone/phone.svelte';
   import { presetLogoHtml } from '../../customProviderLogos';
   import { ACCOUNT_PLACEHOLDER, CUSTOM_PROVIDER_PRESETS, POPULAR_PRESET_IDS, displayHost, presetForUrl, type CustomProviderPreset } from '../../customProviderPresets';
@@ -340,7 +339,7 @@
 
 {#snippet trouble(field: Field)}
   {#if problem?.field === field}
-    <div id="{FORM}-{field}-error" transition:slide={{ duration: motionMs(MOTION_MS.fast), easing: cubicOut }}><Callout severity="error" compact>{problem.text}</Callout></div>
+    <div id="{FORM}-{field}-error" transition:unfold={{ duration: motionMs(MOTION_MS.fast) }}><Callout severity="error" compact>{problem.text}</Callout></div>
   {/if}
 {/snippet}
 
@@ -539,7 +538,8 @@
   .note { margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; text-wrap: pretty; }
 
   /* The list keeps its height while a search narrows it, so the dialog does not jump under the pointer. */
-  .list { height: min(440px, calc(100vh - 260px)); margin: 0 -8px; overflow-y: auto; overscroll-behavior: contain; }
+  /* Fades out above the footer. The padding lets the last row scroll clear of the fade. */
+  .list { box-sizing: border-box; height: min(440px, calc(100vh - 260px)); margin: 0 -8px; padding-bottom: 28px; overflow-y: auto; overscroll-behavior: contain; -webkit-mask: linear-gradient(to top, transparent, #000 28px); mask: linear-gradient(to top, transparent, #000 28px); }
   .group { margin: 0; padding: var(--s-4) 8px 6px; color: var(--ink-mute); font-size: var(--fs-small); font-weight: 500; }
   .group:first-child { padding-top: 0; }
   .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }

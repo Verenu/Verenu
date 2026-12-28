@@ -1,7 +1,5 @@
 <script lang="ts">
-  import { animateWidth, MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
-  import { fly, fade } from 'svelte/transition';
-  import { expoOut } from 'svelte/easing';
+  import { animateWidth, menuPop } from '../../motion';
   import {
     cleanAppName,
     cleanupIntensityOptions,
@@ -201,8 +199,7 @@
           tabindex="-1"
           aria-label="Installed apps"
           onpointerdown={(event) => event.stopPropagation()}
-          in:fly={{ y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.fast), easing: expoOut }}
-          out:fade={{ duration: motionMs(100) }}
+          transition:menuPop
         >
           {#each filteredApps as app}
             <button
@@ -227,8 +224,7 @@
         <div
           class="app-picker-menu app-picker-empty"
           role="presentation"
-          in:fly={{ y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.fast), easing: expoOut }}
-          out:fade={{ duration: motionMs(100) }}
+          transition:menuPop
         >
           <span>
             No matching apps found. Press Enter to map custom executable:
@@ -268,8 +264,7 @@
             tabindex="-1"
             aria-label="Tone options"
             onpointerdown={(event) => event.stopPropagation()}
-            in:fly={{ y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.fast), easing: expoOut }}
-            out:fade={{ duration: motionMs(100) }}
+            transition:menuPop
           >
             {#each profileOptions as profile}
               <button
@@ -321,8 +316,7 @@
             tabindex="-1"
             aria-label="Cleanup intensity options"
             onpointerdown={(event) => event.stopPropagation()}
-            in:fly={{ y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.fast), easing: expoOut }}
-            out:fade={{ duration: motionMs(100) }}
+            transition:menuPop
           >
             {#each cleanupIntensityChoices as choice}
               <button

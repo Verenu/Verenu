@@ -1,7 +1,5 @@
 <script lang="ts">
   import { formatIpcError } from '../../errors';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import { invoke } from '../../tauri';
   import { saveSetting } from '../../settings';
   import {
@@ -13,14 +11,7 @@
   import { qualifiedModelLabel } from './models';
   import { modalFocusTrap } from '../../modalFocus';
   import { phone } from '../../phone/phone.svelte';
-  import {
-    modalBackdrop,
-    expandFromOrigin,
-    MOTION_MS,
-    MOTION_PX,
-    motionMs,
-    motionPx,
-  } from '../../motion';
+  import { modalBackdrop, expandFromOrigin, MOTION_MS, motionMs, unfold } from '../../motion';
 
   const CLEANUP_PROMPT_TAGS = [
     '{{ cleanup_preset }}',
@@ -330,7 +321,7 @@
         class="prompt-result"
         class:prompt-result--warn={testState.status !== 'failed'}
         class:prompt-result--fail={testState.status === 'failed'}
-        transition:slide={{ duration: motionMs(MOTION_MS.fast), easing: cubicOut }}
+        transition:unfold={{ duration: motionMs(MOTION_MS.fast) }}
       >
         <ul>
           {#each allErrors as msg}
@@ -638,6 +629,13 @@
   }
   .prompt-textarea:focus { outline: none; border-color: var(--line-strong); }
   .prompt-textarea:disabled { opacity: 0.6; cursor: not-allowed; }
+
+  /* Beside the buttons there is no room for the note on one line, so it goes under the title. */
+  @media (max-width: 860px) {
+    .prompt-head { align-items: flex-start; }
+    .prompt-head-info { flex-direction: column; align-items: flex-start; gap: 2px; }
+    .prompt-head-model { white-space: normal; }
+  }
 
   @media (max-width: 600px) {
     .prompt-head { flex-direction: column; align-items: flex-start; }

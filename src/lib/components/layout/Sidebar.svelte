@@ -5,11 +5,9 @@
   import ContextIcon from '../ContextIcon.svelte';
   import Icon from '../Icon.svelte';
   import { invoke } from '../../tauri';
-  import { startPolling } from '../../polling';
-  import { MEMORY_BASELINE_KEY, MEMORY_SAMPLE_INTERVAL_MS, parseMemoryBaseline, sampleMemoryBaseline } from '../../memoryBaseline';
   import { appStore } from '../../stores';
   import { isAndroid } from '../../platform';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { MOTION_MS, menuPop, motionMs, travel } from '../../motion';
   import { preloadPage } from '../../navigation.svelte';
   import { insightsSession } from '../../views/insights/session.svelte';
   import Brand from './Brand.svelte';
@@ -32,44 +30,12 @@
     acknowledgeDownloads,
   } from '../../downloadManager.svelte';
 
-  /** Smaller changes than this are noise, and redrawing for them keeps an idle window busy. */
-  const MEMORY_STEP_MB = 5;
-  let memoryMb = $state(0);
-  let memoryBaseline = $state.raw(parseMemoryBaseline(null));
-  const memoryTitle = $derived(
-    `Verenu is using about ${memoryMb} MB of memory.` +
-      (memoryBaseline.samples > 0 ? ` Your average is ${Math.round(memoryBaseline.averageMb)} MB.` : ''),
-  );
-
-  onMount(() => {
-    let active = true;
-    let lastSampleAt = -Infinity;
-    try { memoryBaseline = parseMemoryBaseline(localStorage.getItem(MEMORY_BASELINE_KEY)); } catch {}
-    const refresh = async () => {
-      try {
-        const next = await invoke<number>('get_memory_mb');
-        if (!active || !Number.isFinite(next) || next <= 0) return;
-        const now = performance.now();
-        if (now - lastSampleAt >= MEMORY_SAMPLE_INTERVAL_MS) {
-          const updated = sampleMemoryBaseline(memoryBaseline, next);
-          lastSampleAt = now;
-          if (updated !== memoryBaseline) {
-            memoryBaseline = updated;
-            try { localStorage.setItem(MEMORY_BASELINE_KEY, JSON.stringify(updated)); } catch {}
-          }
-        }
-        if (Math.abs(next - memoryMb) >= MEMORY_STEP_MB) memoryMb = Math.round(next);
-      } catch {}
-    };
-    const poll = startPolling(refresh, MEMORY_SAMPLE_INTERVAL_MS);
-    return () => { active = false; poll.stop(); };
-  });
-
   const HOME_NAV_ITEMS = [
     { id: 'home', label: 'Home', icon: 'home' },
     { id: 'insights', label: 'Insights', icon: 'chart' },
   ] as const;
-  const STYLE_NAV_ITEMS = [{ id: 'style', label: 'Style', icon: 'pencil' }] as const;
+  /** On a computer Style is a page of Settings. Android keeps it here. */
+  const STYLE_NAV_ITEMS = isAndroid ? [{ id: 'style', label: 'Style', icon: 'pencil' }] as const : [];
   const LEGACY_NAV_ITEMS = [
     { id: 'dictionary', label: 'Dictionary', icon: 'book' },
     { id: 'snippets', label: 'Snippets', icon: 'scissors' },
@@ -104,7 +70,6 @@
   const showFilter = $derived(contextRows.length >= FILTER_FROM);
   const query = $derived(showFilter ? filter.trim().toLowerCase() : '');
   const visibleRows = $derived(query ? contextRows.filter((context) => context.name.toLowerCase().includes(query)) : contextRows);
-  const lastPinnedId = $derived(visibleRows.filter(isPinned).pop()?.id);
 
   onMount(() => { void loadContexts(); });
 
@@ -131,7 +96,7 @@
   }
 
   function createContext() {
-    contextsStore.modalRequest = { mode: 'create' };
+    contextsStore.modalRequest = { mode: 'create', from: appStore.currentPage };
     appStore.currentPage = 'contexts';
     closeContextMenu();
   }
@@ -391,6 +356,7 @@
             onfocus={() => preloadPage(entry.id)}
             onclick={() => { if (entry.id === 'insights') insightsSession.tab = null; appStore.currentPage = entry.id; }}
           >
+            {#if active}<i class="row-mark" use:travel={'sidebar'}></i>{/if}
             <Icon name={entry.icon} />
             <span>{entry.label}</span>
           </button>
@@ -436,7 +402,6 @@
           {@const active = appStore.currentPage === 'contexts' && contextsStore.selectedId === context.id}
           <div
             class="ctx-row-wrap"
-            class:last-pinned={context.id === lastPinnedId}
             class:menu-open={contextMenu?.id === context.id}
             oncontextmenu={(event) => handleContextRowContextMenu(context.id, event)}
             role="presentation"
@@ -456,6 +421,7 @@
               onkeydown={(event) => handleRowKeydown(context.id, event)}
               onclick={() => openContext(context.id)}
             >
+              {#if active}<i class="row-mark" use:travel={'sidebar'}></i>{/if}
               <span class="ctx-icon" class:ctx-icon-plain={!context.icon && !context.is_everywhere} style:color={context.color || null} aria-hidden="true">
                 {#if context.is_everywhere}<Icon name="globe" />{:else}<ContextIcon icon={context.icon} size={16} />{/if}
               </span>
@@ -524,14 +490,9 @@
       <Icon name={appStore.settingsOpen ? 'chevronLeft' : 'settings'} />
       <span>{appStore.settingsOpen ? 'Back to app' : 'Settings'}</span>
     </button>
-    {#if !appStore.isOnline || (memoryMb > 0 && !isAndroid)}
+    {#if !appStore.isOnline}
       <div class="side-status">
-        {#if !appStore.isOnline}
-          <span class="side-offline" title="No internet connection"><Icon name="wifiOff" size={14} /><span>Offline</span></span>
-        {/if}
-        {#if memoryMb > 0 && !isAndroid}
-          <span class="side-memory ui-num" title={memoryTitle}>{appStore.isOnline ? 'Memory ' : ''}{memoryMb} MB</span>
-        {/if}
+        <span class="side-offline" title="No internet connection"><Icon name="wifiOff" size={14} /><span>Offline</span></span>
       </div>
     {/if}
   </div>
@@ -548,6 +509,7 @@
     onpointerdown={(event) => event.stopPropagation()}
     onkeydown={handleMenuKeydown}
     oncontextmenu={(event) => event.preventDefault()}
+    transition:menuPop
   >
     <button class="ui-dropdown-option" type="button" role="menuitem" onclick={() => editContextById(menuContext.id)}>Edit</button>
     {#if !menuContext.is_everywhere}
@@ -602,7 +564,7 @@
   .rail-view,
   .ctx-section:not(.ctx-section-hidden) { animation: rail-settle var(--ui-duration-base) var(--ui-ease-out); }
 
-  @keyframes rail-settle { from { opacity: 0.001; } }
+  @keyframes rail-settle { from { opacity: 0.5; } }
 
   .rail-settings .nav-section {
     flex: 1;
@@ -622,6 +584,7 @@
   .nav-item,
   .settings-back,
   .ctx-row {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -647,7 +610,9 @@
   .menu-open .ctx-row { background: var(--control-hover); color: var(--ink-strong); }
 
   .nav-item.active,
-  .ctx-row-wrap .ctx-row.active { background: var(--control-active); color: var(--ink); font-weight: 550; }
+  .ctx-row-wrap .ctx-row.active { background: transparent; color: var(--ink); font-weight: 550; }
+  /* Under every row's text, so it can slide past the rows between the old choice and the new one. */
+  .row-mark { position: absolute; z-index: -1; inset: 0; border-radius: var(--r-sm); background: var(--control-active); }
   .nav-item.active :global(svg) { color: var(--ink); }
 
   .nav-item:focus-visible,
@@ -753,12 +718,15 @@
 
   .ctx-row-wrap { position: relative; }
   .ctx-row-wrap + .ctx-row-wrap { margin-top: 1px; }
-  .ctx-row-wrap.last-pinned:not(:last-child) { margin-bottom: 10px; }
 
+  /* A fixed 16px cell. Emoji and letter badges are drawn larger and overhang it evenly, so names always line up. */
   .ctx-icon {
     display: grid;
+    grid-template: 16px / 16px;
     place-items: center;
     flex: 0 0 16px;
+    width: 16px;
+    min-width: 0;
     height: 16px;
     color: var(--ink-mute);
   }
@@ -806,10 +774,7 @@
     z-index: 70;
     min-width: 148px;
     outline: 0;
-    transform-origin: top;
-    animation: menu-in var(--ui-duration-fast) var(--ui-ease-out);
   }
-  @keyframes menu-in { from { opacity: 0; transform: translate3d(0, -4px, 0) scale(0.98); } }
   .ctx-menu .ctx-menu-delete:hover { color: var(--danger); }
   .ctx-menu .ctx-menu-delete.is-armed,
   .ctx-menu .ctx-menu-delete.is-armed:hover { color: var(--danger); font-weight: 500; background: var(--danger-bg); }
@@ -848,8 +813,6 @@
   .side-status {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
     padding: 6px 10px 0;
     color: var(--ink-mute);
     font-size: var(--fs-caption);
@@ -872,7 +835,6 @@
     .ctx-pin,
     .ctx-kebab,
     .ctx-icon-plain,
-    .side-memory,
     .side-offline > span,
     .dl-name,
     .dl-cancel { display: none; }
@@ -891,7 +853,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .ctx-menu { animation-name: rail-settle; }
     .dl-track span { transition: none; }
   }
 </style>

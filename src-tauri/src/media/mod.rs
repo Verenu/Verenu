@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod input_devices;
 pub mod nvidia_reuse;
 pub mod realtime_reuse;
 #[cfg(any(windows, target_os = "linux", test))]

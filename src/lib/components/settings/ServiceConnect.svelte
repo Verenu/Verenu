@@ -1,7 +1,5 @@
 <script lang="ts">
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
-  import { MOTION_MS, motionMs, reducedMotionEnabled } from '../../motion';
+  import { MOTION_MS, motionMs, reducedMotionEnabled, unfold } from '../../motion';
   import Callout from '../Callout.svelte';
   import type { BuiltinProvider } from './builtinProviders';
   import KeyField from './KeyField.svelte';
@@ -83,7 +81,7 @@
     after={formId ? undefined : buttons}
   />
   {#if error}
-    <div transition:slide={{ duration: motionMs(MOTION_MS.fast), easing: cubicOut }}><Callout severity="error" compact>{error}</Callout></div>
+    <div transition:unfold={{ duration: motionMs(MOTION_MS.fast) }}><Callout severity="error" compact>{error}</Callout></div>
   {/if}
   <p id="service-key-{provider.id}-note" class="key-note">{KEY_NOTE}</p>
 </form>

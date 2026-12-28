@@ -714,6 +714,31 @@ function devPreview<T>(name: string): T | null {
   try { return JSON.parse(localStorage.getItem(`verenu:dev-${name}`) ?? 'null') as T | null; } catch { return null; }
 }
 
+const devMicrophones = [
+  { id: 'sysdefault:CARD=Desk', name: 'Desk Mic', system: false },
+  { id: 'sysdefault:CARD=Generic', name: 'Built-in audio', system: false },
+  { id: 'jack', name: 'JACK', system: true },
+  { id: 'pipewire', name: 'PipeWire', system: true },
+  { id: 'pulse', name: 'PulseAudio', system: true },
+  { id: 'default', name: 'ALSA default', system: true },
+  { id: 'front:CARD=Desk,DEV=0', name: 'Desk Mic, front channels', system: true },
+  { id: 'surround51:CARD=Generic,DEV=0', name: 'Built-in audio, surround 5.1', system: true },
+];
+
+let devMicrophoneTimer: ReturnType<typeof setInterval> | undefined;
+/** Speech-shaped levels, without a microphone. */
+function devMicrophoneTest(): void {
+  clearInterval(devMicrophoneTimer);
+  let tick = 0;
+  devMicrophoneTimer = setInterval(() => {
+    const phrase = Math.max(0, Math.sin(tick / 9)) * (0.55 + 0.45 * Math.sin(tick * 1.7));
+    emitDevTauriEvent('verenu:microphone-test-level', Math.max(0.004, 0.42 * phrase));
+    if (++tick < 300) return;
+    clearInterval(devMicrophoneTimer);
+    emitDevTauriEvent('verenu:microphone-test-ended', false);
+  }, 50);
+}
+
 /** Set these localStorage keys to preview access requests, granted apps and browsers. */
 const DEV_PAIRING_KEY = 'verenu-dev-pairing';
 const DEV_ACCESS_KEY = 'verenu-dev-access';
@@ -1298,8 +1323,17 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return [...new Set(readDevList<DevHistoryEntry>(DEV_HISTORY_KEY).flatMap((row) => row.app_name ? [row.app_name] : []))] as T;
     case 'get_echo_cancellation_problem':
       return null as T;
-    case 'get_recent_auto_learn_activity':
     case 'get_microphones':
+      return devMicrophones.map((device) => device.id) as T;
+    case 'get_microphone_choices':
+      return { devices: devMicrophones, default_name: 'Desk Mic' } as T;
+    case 'start_microphone_test':
+      devMicrophoneTest();
+      return undefined as T;
+    case 'stop_microphone_test':
+      clearInterval(devMicrophoneTimer);
+      return undefined as T;
+    case 'get_recent_auto_learn_activity':
     case 'get_recent_logs':
     case 'get_installed_apps':
       return [

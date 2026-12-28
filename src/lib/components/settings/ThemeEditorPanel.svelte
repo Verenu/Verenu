@@ -1,7 +1,5 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import { normalizeAccentColor } from '../../accentTheme';
   import {
     CUSTOM_THEME_FIELDS,
@@ -12,7 +10,7 @@
     isDarkColor,
     type CustomThemeField,
   } from '../../customTheme';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { MOTION_MS, motionMs, unfold } from '../../motion';
   import {
     confirmDiscardThemeEditor,
     deleteThemeFromEditor,
@@ -259,7 +257,7 @@
   {#if themeEditor.error && themeEditor.error !== nameError}<p class="error" role="alert">{themeEditor.error}</p>{/if}
 
   {#if themeEditor.pendingAction}
-    <div class="ask" role="alertdialog" aria-label="Discard unsaved changes" transition:slide={{ duration: motionMs(MOTION_MS.fast), easing: cubicOut }}>
+    <div class="ask" role="alertdialog" aria-label="Discard unsaved changes" transition:unfold={{ duration: motionMs(MOTION_MS.fast) }}>
       <p>Discard your changes?</p>
       <div class="actions">
         <button type="button" class="btn-ghost btn-compact" onclick={keepEditing}>Keep editing</button>
@@ -267,7 +265,7 @@
       </div>
     </div>
   {:else if themeEditor.confirmingDelete}
-    <div class="ask" role="alertdialog" aria-label="Delete theme" transition:slide={{ duration: motionMs(MOTION_MS.fast), easing: cubicOut }}>
+    <div class="ask" role="alertdialog" aria-label="Delete theme" transition:unfold={{ duration: motionMs(MOTION_MS.fast) }}>
       <p>Delete "{themeEditor.draft.name}"? This cannot be undone.</p>
       <div class="actions">
         <button type="button" class="btn-ghost btn-compact" disabled={themeEditor.saving} onclick={() => (themeEditor.confirmingDelete = false)}>Keep theme</button>

@@ -30,6 +30,64 @@ pub async fn get_microphones() -> Vec<String> {
     }
 }
 
+/// The microphones to choose from, with names people can read.
+#[tauri::command]
+pub async fn get_microphone_choices() -> Result<crate::media::input_devices::MicrophoneChoices, String> {
+    run_blocking("list microphones", || Ok(crate::media::input_devices::list())).await
+}
+
+/// How long a microphone test listens before it stops by itself.
+const MICROPHONE_TEST: std::time::Duration = std::time::Duration::from_secs(15);
+static MICROPHONE_TEST_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Listens to the chosen microphone and reports only how loud it is. The audio is thrown away.
+/// It ends when it is stopped, when a newer test or a dictation starts, or after `MICROPHONE_TEST`.
+#[tauri::command]
+pub async fn start_microphone_test(app: AppHandle, state: tauri::State<'_, SharedState>) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+
+    if !lock_state(&state)?.lifecycle.is_idle() {
+        return Err("Finish the current dictation first".to_owned());
+    }
+    let run = MICROPHONE_TEST_RUN.fetch_add(1, Ordering::SeqCst) + 1;
+    let state = state.inner().clone();
+    run_blocking("start microphone test", move || {
+        let config = store::load_audio_config(&store::settings_snapshot(&app)?);
+        let limit = MICROPHONE_TEST.as_secs() as usize * 16_000;
+        let session = audio::RecordingSession::start(config.device, false, config.mic_gain, None, Some(limit), false, None)
+            .map_err(|err| err.to_string())?;
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let current = || MICROPHONE_TEST_RUN.load(Ordering::SeqCst) == run;
+            let mut failed = false;
+            while current() && started.elapsed() < MICROPHONE_TEST {
+                if state.lock().map_or(true, |st| !st.lifecycle.is_idle()) {
+                    break;
+                }
+                failed = session.stream_error.load(Ordering::Relaxed);
+                if failed {
+                    break;
+                }
+                let level = f32::from_bits(session.level.load(Ordering::Relaxed));
+                let _ = app.emit("verenu:microphone-test-level", if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 });
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            drop(session.stop());
+            // Whoever stopped or replaced this test already knows it is over.
+            if MICROPHONE_TEST_RUN.compare_exchange(run, run + 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                let _ = app.emit("verenu:microphone-test-ended", failed);
+            }
+        });
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn stop_microphone_test() {
+    MICROPHONE_TEST_RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Why echo cancellation is not working, for the Audio settings page.
 #[tauri::command]
 pub fn get_echo_cancellation_problem() -> Option<&'static str> {

@@ -103,6 +103,10 @@ export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | nul
   // Rows are drawn on the page and on the sidebar. In a light theme the darker of the two decides, or one would hide them.
   const under = !dark && relativeLuminance(sidebar) < relativeLuminance(bg) ? sidebar : bg;
   const control = (amount: number) => mixHex(under, ink, amount);
+  // Lines are drawn on the page and on cards. Mix them from whichever is closer to the text, or one would hide them.
+  const card = mixHex(bg, elevated, 0.6);
+  const distance = (color: string) => Math.abs(relativeLuminance(color) - relativeLuminance(ink));
+  const line = (amount: number) => mixHex(distance(card) < distance(bg) ? card : bg, ink, amount);
   const alpha = (amount: number) => `color-mix(in srgb, ${ink} ${amount}%, transparent)`;
   const shade = (amount: number) => `color-mix(in srgb, ${dark ? '#000000' : ink} ${amount}%, transparent)`;
 
@@ -129,9 +133,9 @@ export function applyOmarchyPalette(root: TokenTarget, theme: OmarchyTheme | nul
     '--arm-800': ink,
     '--arm-900': ink,
     '--arm-950': dark ? (hex(c.darker_background) ?? sidebar) : mixHex('#000000', ink, 0.45),
-    '--line': mix(0.11),
-    '--line-soft': mix(0.07),
-    '--line-strong': mix(0.19),
+    '--line': line(0.11),
+    '--line-soft': line(0.07),
+    '--line-strong': line(0.19),
     '--control-hover': control(0.06),
     '--control-active': control(0.1),
     '--accent-theme-default': paletteAccent(theme) ?? ink,

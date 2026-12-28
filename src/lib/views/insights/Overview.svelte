@@ -1,9 +1,7 @@
 <script lang="ts">
-  import { fly } from 'svelte/transition';
-  import { expoOut } from 'svelte/easing';
   import Dropdown from '../../components/Dropdown.svelte';
   import Icon from '../../components/Icon.svelte';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { menuPop } from '../../motion';
   import ActivityChart from './ActivityChart.svelte';
   import type { GithubSnapshot } from './github';
   import { fmtDayLong, fmtNumber } from './helpers';
@@ -63,7 +61,7 @@
           {typing.wpm} words a minute<Icon name="chevronDown" size={13} />
         </button>
         {#if speedOpen}
-          <div class="ui-dropdown-menu typing-panel" role="dialog" aria-label="Your typing speed" in:fly={{ y: 5, duration: motionMs(MOTION_MS.fast), easing: expoOut }} out:fly={{ y: 3, duration: motionMs(110), easing: expoOut }}>
+          <div class="ui-dropdown-menu typing-panel" role="dialog" aria-label="Your typing speed" transition:menuPop>
             <div class="typing-head"><span>Your typing speed</span><b class="ui-num">{typing.wpm}</b></div>
             <input
               bind:this={slider}

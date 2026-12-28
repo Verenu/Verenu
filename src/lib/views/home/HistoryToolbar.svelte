@@ -4,6 +4,8 @@
   import Icon from '../../components/Icon.svelte';
   import AppIcon from '../../components/AppIcon.svelte';
   import { appStore } from '../../stores';
+  import { fitMenu } from '../../menuFit';
+  import { menuPop } from '../../motion';
   import { formatAppLabel } from './helpers';
   import type { InstalledApp } from '../../appMappings';
 
@@ -79,7 +81,7 @@
           <Icon name="chevronDown" size={12} stroke={2} />
         </button>
         {#if open}
-          <div id="history-app-menu" class="ui-dropdown-menu ui-dropdown-menu--padded scroll-styled" role="listbox" aria-label="Filter history by app">
+          <div id="history-app-menu" class="ui-dropdown-menu ui-dropdown-menu--padded scroll-styled" role="listbox" aria-label="Filter history by app" use:fitMenu transition:menuPop>
             <button type="button" class="ui-dropdown-option" class:active={!appFilter} role="option" aria-selected={!appFilter} onclick={() => selectApp(null)}>All apps</button>
             {#each apps as app}
               <button type="button" class="ui-dropdown-option app-option" class:active={appFilter === app} role="option" aria-selected={appFilter === app} onclick={() => selectApp(app)}>
@@ -103,16 +105,12 @@
   .clear-btn { position: absolute; top: 50%; right: 4px; width: 22px; height: 22px; transform: translateY(-50%); }
 
   .app-trigger-label { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #history-app-menu { width: max-content; min-width: 180px; max-width: 280px; animation: menu-in var(--ui-duration-fast) var(--ui-ease-out); transform-origin: top right; }
+  #history-app-menu { width: max-content; min-width: 180px; max-width: 280px; }
   .app-option { display: flex; align-items: center; gap: 9px; }
   .app-option span { overflow: hidden; text-overflow: ellipsis; }
-  @keyframes menu-in { from { opacity: 0; transform: translate3d(0, -4px, 0) scale(0.98); } }
 
   @media (max-width: 720px) {
     .history-search { flex: 1 1 auto; }
     .app-trigger-label { max-width: 88px; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    #history-app-menu { animation: none; }
   }
 </style>

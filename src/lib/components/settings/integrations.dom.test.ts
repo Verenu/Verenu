@@ -64,6 +64,52 @@ describe('Integrations', () => {
     expect(row('T3 Code integration').getByRole('button', { name: step })).toBeTruthy();
   });
 
+  describe('pairing with T3 Code', () => {
+    const base = async (command: string) => (command === 'get_t3_skills' || command === 'pull_t3_skills')
+      ? { minimumVersion: '0.46', connection: t3, skills: t3 ? [{ name: 'file-pr' }] : [] } : command === 'get_setting' ? '' : null;
+    const submitLink = async () => {
+      await fireEvent.input(screen.getByLabelText<HTMLInputElement>(/pairing link/i), { target: { value: 'https://t3.test/pair#one-time' } });
+      await fireEvent.click(screen.getByRole('button', { name: 'Connect T3 Code' }));
+    };
+
+    it('keeps the link in view while it waits, and Cancel stops the wait', async () => {
+      let fail: (reason: string) => void = () => {};
+      ipc.invoke.mockImplementation((command: string) => {
+        if (command === 'connect_t3') return new Promise((_, reject) => { fail = reject; });
+        if (command === 'cancel_t3_connect') fail('Pairing was cancelled.');
+        return base(command);
+      });
+      render(IntegrationsSection);
+      await fireEvent.click(await screen.findByRole('button', { name: 'Set up T3 Code' }));
+      await submitLink();
+      await screen.findByText('Connecting to T3 Code…');
+      expect(screen.getByLabelText<HTMLInputElement>('T3 Code pairing link').value).toBe('https://t3.test/pair#one-time');
+      await fireEvent.click(row('T3 Code integration').getByRole('button', { name: 'Cancel' }));
+      expect(ipc.invoke).toHaveBeenCalledWith('cancel_t3_connect');
+      await screen.findByRole('button', { name: 'Set up T3 Code' });
+      expect(t3State.error).toBe('');
+    });
+
+    it('explains a link that did not work and leaves the form open for a new one', async () => {
+      ipc.invoke.mockImplementation((command: string) => command === 'connect_t3' ? Promise.reject('This pairing link was already used.') : base(command));
+      render(IntegrationsSection);
+      await fireEvent.click(await screen.findByRole('button', { name: 'Set up T3 Code' }));
+      await submitLink();
+      expect((await screen.findByRole('alert')).textContent).toContain('already used');
+      expect(screen.getByLabelText<HTMLInputElement>('T3 Code pairing link').disabled).toBe(false);
+    });
+
+    it('does not call an expired pairing connected while the form is open', async () => {
+      t3 = connection({ expiresAt: seconds - 60 });
+      render(IntegrationsSection);
+      await screen.findByText('Pairing expired');
+      await fireEvent.click(row('T3 Code integration').getByRole('button', { name: 'Pair again' }));
+      await screen.findByLabelText('New pairing link');
+      expect(row('T3 Code integration').queryByText(/^Connected to/)).toBeNull();
+      expect(row('T3 Code integration').queryByText(/keeps working until/)).toBeNull();
+    });
+  });
+
   it('refuses a username GitHub cannot have, without saving it', async () => {
     render(IntegrationsSection);
     await fireEvent.click(await screen.findByRole('button', { name: 'Set up GitHub' }));

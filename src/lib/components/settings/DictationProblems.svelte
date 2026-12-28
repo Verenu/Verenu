@@ -1,11 +1,9 @@
 <script lang="ts">
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import type { DictationProblem } from '../../dictationHealth';
   import { currentProblems, dictationHealth } from '../../dictationHealthStore.svelte';
   import { localLlmStore } from '../../localLlmStore.svelte';
   import { localSttStore } from '../../localSttStore.svelte';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { unfold } from '../../motion';
   import { BUILTIN_PROVIDERS } from './builtinProviders';
   import { localModelDownloads } from './localModelDownloads';
   import { splitModelId } from './models';
@@ -57,7 +55,7 @@
 </script>
 
 {#each problems as problem (problem.title)}
-  <section class="problem" class:blocked={problem.level === 'blocked'} role={problem.level === 'blocked' ? 'alert' : 'status'} transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+  <section class="problem" class:blocked={problem.level === 'blocked'} role={problem.level === 'blocked' ? 'alert' : 'status'} transition:unfold>
     <div class="line">
       <span class="ui-dot" class:ui-dot--bad={problem.level === 'blocked'} class:ui-dot--warn={problem.level === 'warning'} aria-hidden="true"></span>
       <div class="text">
@@ -78,7 +76,7 @@
     {#if problem.fix?.kind === 'connect' && connecting === problem.provider}
       {@const provider = builtin(problem.provider)}
       {#if provider}
-        <div class="inline" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+        <div class="inline" transition:unfold>
           <ServiceConnect
             {provider}
             autofocus

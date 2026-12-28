@@ -1,11 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import { invoke } from '../../tauri';
   import { formatIpcError } from '../../errors';
   import { icons } from '../../icons';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { unfold } from '../../motion';
   import { githubState, refreshGithub, setGithubUsername } from '../../githubStore.svelte';
   import githubLight from '../../../assets/integrations/github-light.svg';
   import githubDark from '../../../assets/integrations/github-dark.svg';
@@ -102,7 +100,7 @@
   {#snippet icon()}<img class="github-light" src={githubLight} alt="" /><img class="github-dark" src={githubDark} alt="" />{/snippet}
 
   {#if editing}
-    <form class="int-form" onsubmit={connect} transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <form class="int-form" onsubmit={connect} transition:unfold>
       <label for="github-username">GitHub username</label>
       <div class="int-row">
         <input id="github-username" class="ui-input" bind:value={draft} maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={saving} aria-invalid={!!error} aria-describedby="github-help" oninput={() => { error = ''; }} />

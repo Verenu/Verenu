@@ -1,12 +1,15 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
+  import { fade } from 'svelte/transition';
   import { appStore } from '../../stores';
+  import { MOTION_MS, motionMs } from '../../motion';
   import { feedbackUrl } from '../../feedback';
   import { openExternal } from '../../openExternal';
   import Callout from '../../components/Callout.svelte';
   import Icon from '../../components/Icon.svelte';
   import AppIcon from '../../components/AppIcon.svelte';
+  import CopiedMark from '../../components/CopiedMark.svelte';
   import SiteIcon from '../../components/SiteIcon.svelte';
   import { fmtDuration } from '../insights/helpers';
   import HistoryToolbar from './HistoryToolbar.svelte';
@@ -217,30 +220,45 @@
   // Chromium holds the reading position itself when rows above change height. WebKit does not.
   const holdsPosition = typeof CSS !== 'undefined' && CSS.supports('overflow-anchor', 'auto');
 
+  /**
+   * Changing rows inside a size observer makes the browser measure again in the same frame, and it reports the leftovers
+   * as an error. So observers only take notes, and the list changes once at the start of the next frame.
+   */
+  let settleFrame = 0;
+  const settle = () => { settleFrame ||= requestAnimationFrame(settleNow); };
+  const overflowing = new Map<number, boolean>();
+  let widthChanged: HTMLElement | null = null;
+
   const rowObserver = new ResizeObserver((entries) => {
-    let changed = false;
     for (const { target, borderBoxSize } of entries) {
       const row = keyOf.get(target);
       const height = borderBoxSize?.[0]?.blockSize ?? 0;
       if (!row || height <= 0) continue;
       if (heights.get(row.key) !== height) {
         heights.set(row.key, height);
-        changed = true;
+        settle();
       }
       if (row.id !== null && !openRows.has(row.id)) {
         const text = target.querySelector<HTMLElement>('.day-text');
-        if (text && text.scrollHeight > text.clientHeight + 2) longRows.add(row.id);
-        else longRows.delete(row.id);
+        const long = Boolean(text && text.scrollHeight > text.clientHeight + 2);
+        if (long !== longRows.has(row.id)) { overflowing.set(row.id, long); settle(); }
       }
     }
-    if (!changed || !scroller) return;
+  });
+
+  function settleNow() {
+    settleFrame = 0;
+    for (const [id, long] of overflowing) if (long) longRows.add(id); else longRows.delete(id);
+    overflowing.clear();
+    if (widthChanged) return settleWidth(widthChanged);
+    if (!scroller) return;
     const scrolled = scrolledPast();
     const anchor = indexAt(tops, scrolled);
     const before = tops[anchor];
     relayout();
     if (!holdsPosition && scrolled > 0 && tops[anchor] !== before) scroller.scrollTop += tops[anchor] - before;
     refreshView();
-  });
+  }
 
   function measured(node: HTMLElement, item: RenderItem) {
     const id = item.type === 'row' && (item.entry.clean_text.length > MAYBE_LONG || item.entry.clean_text.includes('\n')) ? item.entry.id : null;
@@ -256,19 +274,25 @@
       const next = node.clientWidth;
       if (!next || next === width) return;
       width = next;
-      const stacked = window.innerWidth <= STACK_BELOW;
-      charsPerLine = Math.max(20, Math.floor((stacked ? next : next - 230) / 6.7));
-      rowExtra = ROW_PADDING + (stacked ? 24 : 0);
-      heights.clear();
-      for (const row of node.querySelectorAll<HTMLElement>('[data-item]')) {
-        const known = keyOf.get(row);
-        if (known) heights.set(known.key, row.getBoundingClientRect().height);
-      }
-      relayout();
-      refreshView();
+      widthChanged = node;
+      settle();
     });
     observer.observe(node);
-    return { destroy: () => observer.disconnect() };
+    return { destroy: () => { observer.disconnect(); widthChanged = null; } };
+  }
+
+  function settleWidth(node: HTMLElement) {
+    widthChanged = null;
+    const stacked = window.innerWidth <= STACK_BELOW;
+    charsPerLine = Math.max(20, Math.floor((stacked ? node.clientWidth : node.clientWidth - 230) / 6.7));
+    rowExtra = ROW_PADDING + (stacked ? 24 : 0);
+    heights.clear();
+    for (const row of node.querySelectorAll<HTMLElement>('[data-item]')) {
+      const known = keyOf.get(row);
+      if (known) heights.set(known.key, row.getBoundingClientRect().height);
+    }
+    relayout();
+    refreshView();
   }
 
   onMount(() => {
@@ -286,6 +310,7 @@
       window.removeEventListener('resize', refreshView);
       for (const name of intents) target.removeEventListener(name, markScrolled);
       rowObserver.disconnect();
+      cancelAnimationFrame(settleFrame);
       scroller = null;
     };
   });
@@ -360,11 +385,13 @@
           <div
             class="day-row"
             class:menu-open={menu?.entry.id === entry.id}
+            class:just-copied={copiedId === entry.id}
             data-item
             use:measured={item}
             onpointerdown={() => { hadSelection = hasSelection(); }}
             onclick={(event) => copyFromRow(entry, event)}
           >
+            {#if copiedId === entry.id}<span class="copy-wash" aria-hidden="true"></span>{/if}
             <div class="day-app" title={details(entry)}>
               {#if entry.website_domain}
                 <SiteIcon domain={entry.website_domain} size={18} />
@@ -382,7 +409,7 @@
               {/if}
             </div>
             <div class="day-end" class:copied={copiedId === entry.id}>
-              <time class="day-time ui-num" datetime={entry.created_at}>{copiedId === entry.id ? 'Copied' : fmtTime(entry.created_at)}</time>
+              <time class="day-time ui-num" datetime={entry.created_at}>{#if copiedId === entry.id}<CopiedMark />{:else}<span in:fade={{ duration: motionMs(MOTION_MS.base) }}>{fmtTime(entry.created_at)}</span>{/if}</time>
               <div class="day-actions">
                 <button type="button" class="icon-btn" class:copied={copiedId === entry.id} aria-label={copiedId === entry.id ? 'Copied' : 'Copy'} title="Copy" onclick={() => onCopy(entry)}>
                   <Icon name={copiedId === entry.id ? 'check' : 'copy'} size={15} stroke={copiedId === entry.id ? 2.25 : 1.75} />
@@ -513,9 +540,31 @@
   .day-row:has(:focus-visible) .day-time,
   .menu-open .day-time { opacity: 0; }
   /* For a moment "Copied" takes the place of both. */
-  .day-row .day-end.copied .day-time { color: var(--success); font-weight: 500; opacity: 1; }
+  .day-row .day-end.copied .day-time { display: flex; justify-content: flex-end; opacity: 1; }
   .day-row .day-end.copied .day-actions { opacity: 0; }
-  .day-actions .copied { color: var(--success); }
+  /* Moving on to the next button brings them back, so focus is never on something hidden. */
+  .day-row .day-end.copied:has(.icon-btn:not(.copied):focus-visible) .day-actions { opacity: 1; }
+  .day-row .day-end.copied:has(.icon-btn:not(.copied):focus-visible) .day-time { opacity: 0; }
+  .day-actions .copied { color: var(--voice); }
+
+  /* A copied row is read once: the voice color runs along the words and is gone. */
+  .copy-wash { position: absolute; z-index: -1; inset: 0 -10px; overflow: hidden; border-radius: var(--r-sm); pointer-events: none; }
+  .copy-wash::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--voice) 10%, transparent) 40%, color-mix(in srgb, var(--voice) 34%, transparent) 96%, transparent);
+    transform: translateX(-100%);
+    animation: copy-wash 820ms cubic-bezier(0.4, 0.2, 0.5, 1);
+  }
+  @keyframes copy-wash { to { transform: translateX(100%); } }
+  .just-copied .day-app > :global(:first-child) { animation: copy-hop 420ms var(--ui-ease-spring); }
+  @keyframes copy-hop { 40% { transform: translateY(-3px) scale(1.12); } }
+  @media (prefers-reduced-motion: reduce) {
+    .copy-wash::before { animation: copy-glow 500ms var(--ui-ease-out); background: color-mix(in srgb, var(--voice) 16%, transparent); transform: none; opacity: 0; }
+    .just-copied .day-app > :global(:first-child) { animation: none; }
+  }
+  @keyframes copy-glow { from { opacity: 1; } }
 
   @media (hover: hover) {
     .day-row { cursor: pointer; }

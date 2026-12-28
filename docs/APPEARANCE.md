@@ -1,6 +1,6 @@
 # Appearance and settings
 
-Open **Settings -> Appearance** to change how Verenu looks. Appearance preferences are stored locally and apply to the main window and dictation pill. **Settings -> General** also has the System, Light, and Dark switch. In 0.21.0 beta, all appearance controls are under General.
+Open **Settings -> Appearance** to change how Verenu looks. Appearance preferences are stored locally and apply to the main window and dictation pill. In 0.21.0 beta, all appearance controls are under General.
 
 The page starts with a small picture of the app. It is drawn from the app's own components and colors, so it shows what a look really does. The text in it is sample text, never your dictations.
 

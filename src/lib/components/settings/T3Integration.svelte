@@ -1,9 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
-  import { MOTION_MS, motionMs } from '../../motion';
-  import { t3State, connectT3, updateT3 } from '../../t3Store.svelte';
+  import { unfold } from '../../motion';
+  import { cancelT3Connect, connectT3, t3State, updateT3 } from '../../t3Store.svelte';
   import { isAndroid } from '../../platform';
   import { icons } from '../../icons';
   import IntegrationRow, { type IntegrationProblem, type IntegrationState } from './IntegrationRow.svelte';
@@ -32,8 +30,8 @@
   const error = $derived(t3State.error || connection?.error || '');
   const updating = $derived(t3State.loading && !t3State.connecting);
 
-  const problem = $derived.by((): (IntegrationProblem & { short: string; tone: 'warn' | 'bad' }) | null => {
-    if (updating || editing) return null;
+  /** What is wrong with the pairing in use, whether or not there is room to explain it. */
+  const issue = $derived.by((): (IntegrationProblem & { short: string; tone: 'warn' | 'bad' }) | null => {
     const retry = { label: 'Try again', disabled: t3State.loading, onclick: pullNow };
     const repair = { label: 'Pair again', disabled: t3State.loading, onclick: openForm };
     const saved = skillCount ? ` Verenu keeps using the ${skillCount === 1 ? 'skill' : `${skillCount} skills`} it saved.` : '';
@@ -46,11 +44,13 @@
     if (connection.dictionary?.error) return { short: 'Dictionary not shared', tone: 'warn', text: connection.dictionary.error, action: retry };
     return null;
   });
+  // The form explains itself, and an update may be about to fix it.
+  const problem = $derived(updating || editing ? null : issue);
   const status = $derived.by((): IntegrationState | null => {
     if (isAndroid) return { tone: 'off', text: 'Pair from Verenu on Windows, macOS, or Linux' };
     if (!connection) return problem ? { tone: problem.tone, text: problem.short } : t3State.status ? null : { tone: 'busy', text: 'Checking…' };
     const meta = [...(skillCount ? [skillsText] : []), updating ? 'Updating…' : `Updated ${timeAgo(connection.fetchedAt, now)}`];
-    if (problem) return { tone: problem.tone, text: problem.short, meta };
+    if (issue && !updating) return { tone: issue.tone, text: issue.short, meta };
     return { tone: updating ? 'busy' : 'ok', text: `Connected to ${connection.label}`, meta };
   });
   const menuItems = $derived([
@@ -92,11 +92,27 @@
     confirmDisconnect = null;
   }
 
+  /** T3 Code normally answers at once. After this long, say what to check instead of only waiting. */
+  const SLOW_MS = 6_000;
+  let slow = $state(false);
+  let cancelled = false;
+
   async function connect(event: SubmitEvent) {
     event.preventDefault();
-    const link = draft;
+    slow = cancelled = false;
+    const timer = setTimeout(() => (slow = true), SLOW_MS);
+    const ok = await connectT3(draft);
+    clearTimeout(timer);
+    // The link stays in view while it is in use. It works once, so a failed one is of no more use.
     draft = '';
-    if (await connectT3(link)) closeForm();
+    if (ok || cancelled) closeForm();
+    if (ok) pullNow();
+  }
+
+  function cancel() {
+    if (!t3State.connecting) return closeForm();
+    cancelled = true;
+    cancelT3Connect();
   }
 </script>
 
@@ -115,15 +131,15 @@
   {#snippet icon()}<img src={t3Icon} alt="" />{/snippet}
 
   {#if editing}
-    <form class="int-form" onsubmit={connect} aria-busy={t3State.connecting} transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <form class="int-form" onsubmit={connect} aria-busy={t3State.connecting} transition:unfold>
       <label for="t3-pairing-link">{connection ? 'New pairing link' : 'T3 Code pairing link'}</label>
       <div class="int-row">
         <input id="t3-pairing-link" class="ui-input" type="password" bind:value={draft} autocomplete="off" spellcheck="false" placeholder="Paste a fresh link" disabled={t3State.connecting} aria-describedby="t3-pairing-help" />
         <button type="submit" class="btn-primary" disabled={t3State.connecting || !draft.trim()}>{t3State.connecting ? 'Connecting…' : 'Connect T3 Code'}</button>
-        <button type="button" class="btn-ghost" disabled={t3State.connecting} onclick={closeForm}>Cancel</button>
+        <button type="button" class="btn-ghost" onclick={cancel}>Cancel</button>
       </div>
-      <p id="t3-pairing-help" class="int-help">In T3 Code, open Settings, Sharing & access and create a link, or run <code>t3 pair</code>. Use a localhost, private LAN, Tailscale, or HTTPS address. Needs T3 Code {t3State.status?.minimumVersion ?? '0.1.16'} or newer. T3 Code also gets the words in your dictionary.{connection ? ' Your current pairing keeps working until the new one connects.' : ''}</p>
-      {#if t3State.connecting}<p class="int-help" role="status">{t3State.notice || 'Connecting to T3 Code…'}</p>
+      <p id="t3-pairing-help" class="int-help">In T3 Code, open Settings, Sharing & access and create a link, or run <code>t3 pair</code>. Use a localhost, private LAN, Tailscale, or HTTPS address. Needs T3 Code {t3State.status?.minimumVersion ?? '0.1.16'} or newer. T3 Code also gets the words in your dictionary.{connection && !expired ? ' Your current pairing keeps working until the new one connects.' : ''}</p>
+      {#if t3State.connecting}<p class="int-help" role="status">{slow ? 'Still waiting for T3 Code. Check that it is running and that this computer can reach its address.' : 'Connecting to T3 Code…'}</p>
       {:else if t3State.error}<p class="int-error" role="alert">{t3State.error}</p>{/if}
     </form>
   {/if}

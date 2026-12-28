@@ -4,6 +4,7 @@ import { isAndroid } from './platform';
 export type SettingsSectionId =
   | 'general'
   | 'text'
+  | 'style'
   | 'advanced'
   | 'subapps'
   | 'apps'
@@ -34,6 +35,8 @@ const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: 'models',       label: 'Models & providers', icon: 'cpu',     group: 'Dictation' },
   { id: 'advanced',     label: 'Microphone & sound', icon: 'mic',     group: 'Dictation' },
   { id: 'text',         label: 'Text',               icon: 'type',    group: 'Dictation' },
+  // Android keeps Style inside Groups, or as its own page in the older layout.
+  { id: 'style',        label: 'Style',              icon: 'pencil',  group: 'Dictation', desktopOnly: true },
   { id: 'subapps',      label: 'Sub-apps',           icon: 'apps',    group: 'Dictation', desktopOnly: true },
   { id: 'apps',         label: 'App Mappings',       icon: 'apps',    group: 'Dictation', legacyOnly: true },
   { id: 'privacy',      label: 'Privacy',            icon: 'lock',    group: 'Your data' },
@@ -54,6 +57,7 @@ export function isSettingsSectionId(value: string): value is SettingsSectionId {
 
 /** The page an id opens. Providers used to be its own page, and links to it now open Models & providers. */
 export function settingsPage(id: SettingsSectionId): SettingsSectionId {
+  if (id === 'style' && isAndroid) return 'text';
   return id === 'keys' ? 'models' : id;
 }
 

@@ -1,8 +1,6 @@
 <script lang="ts">
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import Icon from '../Icon.svelte';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { unfold } from '../../motion';
   import { formatDuration, type SpanRecord } from '../../diagnostics';
   import { stageLabel } from '../../diagnosticsInsights';
   import { STAGE_ORDER, shortDuration, type Run, type RunStage, type typicalRun } from '../../diagnosticsProblems';
@@ -76,7 +74,7 @@
         <p class="why"><strong>{broken?.label ?? 'Error'}</strong> <code>{run.error}</code></p>
       {/if}
       {#if open}
-        <div class="detail" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+        <div class="detail" transition:unfold>
           <ol>
             {#each run.trace.spans as span (span.span_id)}
               <li>

@@ -26,7 +26,8 @@ test('cleanup style prompts edit independently, audit, persist, and reset', { ti
     for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
       await page.goto(access.localAccessUrl);
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
+      await page.locator('[data-debug-id="nav.settings"]').click();
+      await page.locator('[data-debug-id="settings.style"]').click();
       await page.setViewportSize(viewport);
       const edits = page.getByRole('button', { name: /^Edit .* cleanup prompt$/ });
       await edits.first().waitFor({ state: 'attached' });
@@ -37,7 +38,7 @@ test('cleanup style prompts edit independently, audit, persist, and reset', { ti
       await page.waitForFunction(() => getComputedStyle(document.querySelector('.style-edit')).opacity === '1');
       const artifacts = path.join(path.dirname(accessFile), 'style-screenshots');
       await fs.mkdir(artifacts, { recursive: true });
-      await page.locator('.content-inner').filter({ has: page.getByRole('heading', { name: 'Style', exact: true }) }).screenshot({ path: path.join(artifacts, `style-after-${viewport.width}.png`) });
+      await page.locator('.panel').filter({ has: page.getByRole('heading', { name: 'Style', exact: true }) }).screenshot({ path: path.join(artifacts, `style-after-${viewport.width}.png`) });
       for (const [label, key] of [['Light', 'light'], ['Medium', 'medium'], ['Strong', 'high']]) {
         await page.getByRole('button', { name: `Edit ${label} cleanup prompt` }).click();
         const dialog = page.getByRole('dialog', { name: `Edit ${label} cleanup instructions` });

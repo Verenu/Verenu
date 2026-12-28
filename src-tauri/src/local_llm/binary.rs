@@ -112,11 +112,16 @@ pub fn detect_backend() -> LlamaBackend {
     { LlamaBackend::Cpu }
 }
 
+/// `vulkaninfo` wakes the graphics driver, which takes 0.3 s and several times that when a page asks more than once
+/// at the same time. The graphics card does not change while Verenu runs, so the first answer is kept and shared.
 #[cfg(target_os = "linux")]
 fn vulkan_gpu_present() -> bool {
-    std::process::Command::new("vulkaninfo").arg("--summary")
-        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
-        .status().map(|status| status.success()).unwrap_or(false)
+    static PRESENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PRESENT.get_or_init(|| {
+        std::process::Command::new("vulkaninfo").arg("--summary")
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+            .status().map(|status| status.success()).unwrap_or(false)
+    })
 }
 
 #[cfg(windows)]

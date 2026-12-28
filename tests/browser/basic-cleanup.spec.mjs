@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openStyle } from './fixtures.mjs';
 import path from 'node:path';
 
 test('a context group offers no Basic cleanup, and voice commands stay in Settings Text', async ({ page, session }) => {
@@ -25,9 +25,8 @@ test('Previous Basic remains active until a replacement is selected; voice comma
     await session.invoke('save_setting', { key: 'cleanup_intensity', value: 'rules' });
     await session.invoke('save_setting', { key: 'voice_commands_enabled', value: false });
     await page.reload();
-    await page.locator('[data-debug-id="nav.style"]').click();
+    await openStyle(page);
     await expect(page.getByRole('switch', { name: 'Voice commands', exact: true })).toHaveCount(0);
-    await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.text"]').click();
     const commands = page.getByRole('switch', { name: 'Voice commands', exact: true });
     await expect(commands).toHaveAttribute('aria-checked', 'false');
@@ -35,7 +34,7 @@ test('Previous Basic remains active until a replacement is selected; voice comma
     await expect(commands).toHaveAttribute('aria-checked', 'true');
     expect(await session.invoke('get_setting', { key: 'voice_commands_enabled' })).toBe(true);
     await page.reload();
-    await page.locator('[data-debug-id="nav.style"]').click();
+    await openStyle(page);
     const basic = page.getByRole('button', { name: /^Basic / });
     await expect(basic).toHaveCount(0);
     for (const level of ['Off', 'Light', 'Medium', 'Strong']) {
@@ -48,12 +47,11 @@ test('Previous Basic remains active until a replacement is selected; voice comma
     await page.locator('[data-debug-id="settings.text"]').click();
     await expect(commands).toHaveAttribute('aria-checked', 'true');
     await page.reload();
-    await page.locator('[data-debug-id="nav.style"]').click();
+    await openStyle(page);
     expect(await session.invoke('get_setting', { key: 'cleanup_intensity' })).toBe('rules');
     await page.getByRole('button', { name: /^Light / }).click();
     await expect.poll(() => session.invoke('get_setting', { key: 'cleanup_intensity' })).toBe('light');
     await expect(page.getByText('Your previous Basic cleanup setting is still active', { exact: false })).toHaveCount(0);
-    await page.locator('[data-debug-id="nav.settings"]').click();
     await page.locator('[data-debug-id="settings.text"]').click();
     await commands.scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), `basic-cleanup-${testInfo.project.name}.png`) });
@@ -127,7 +125,7 @@ for (const reducedMotion of ['no-preference', 'reduce']) {
       await more.click();
       await expect(more).toHaveAttribute('aria-expanded', 'true');
       await expect(more).toHaveAttribute('aria-controls', 'voice-commands-details');
-      await expect.poll(durations).toContain(reducedMotion === 'reduce' ? 120 : 200);
+      await expect.poll(durations).toContain(reducedMotion === 'reduce' ? 156 : 260);
       await expect(details).toBeVisible();
       await expect(details).toContainText('scratch that');
       await expect(details).toContainText('never edit text already in another app');

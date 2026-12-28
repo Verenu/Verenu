@@ -6,9 +6,7 @@
 
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { unfold } from '../../motion';
   import Disclosure from '../Disclosure.svelte';
 
   /** One thing Verenu works with: what it is for, whether it works, and the next step. Put it straight into a Group. */
@@ -64,7 +62,7 @@
   </div>
 
   {#if problem}
-    <div class="body problem" role="status" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <div class="body problem" role="status" transition:unfold>
       <p>{problem.text}</p>
       {#if problem.action}<button type="button" class="btn-ghost btn-compact" disabled={problem.action.disabled} onclick={problem.action.onclick}>{problem.action.label}</button>{/if}
     </div>

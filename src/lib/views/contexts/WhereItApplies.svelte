@@ -1,15 +1,12 @@
 <script lang="ts">
-  import { cubicOut } from 'svelte/easing';
-  import { fly } from 'svelte/transition';
   import type { Context, ContextSubApp, ContextTarget, ContextWebsiteTarget } from '../../stores';
   import { appLabel, assignApp, assignSubApp, assignWebsite, contextsStore, removeApp, removeWebsite } from '../../contextsStore.svelte';
   import { overlapNotes } from '../../contextTargets';
   import { classifyIpcError } from '../../errors';
-  import { MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
-  import { portal } from '../../portal';
   import { isAndroid } from '../../platform';
   import AppIcon from '../../components/AppIcon.svelte';
   import Icon from '../../components/Icon.svelte';
+  import Notice from '../../components/Notice.svelte';
   import SiteIcon from '../../components/SiteIcon.svelte';
   import SubAppIcon from '../../components/SubAppIcon.svelte';
   import AddTargetsDialog from './AddTargetsDialog.svelte';
@@ -131,9 +128,7 @@
     {/if}
     {#if notice && !adding}
       <!-- Over the page, so removing one app never moves the next one from under the pointer. -->
-      <div class="notice" use:portal={document.querySelector<HTMLElement>('.notices')} transition:fly={{ y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
-        <span role="status">{notice.text}</span><button type="button" class="btn-quiet btn-compact" onclick={undo}><Icon name="undo" size={14} />Undo</button>
-      </div>
+      <Notice text={notice.text} onundo={undo} />
     {/if}
   {#each notes.slice(0, 3) as text (text)}<p class="note"><Icon name="info" size={14} />{text}</p>{/each}
 </section>
@@ -147,8 +142,6 @@
   .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
   .lead { margin-right: var(--s-1); color: var(--ink-mute); font-size: var(--fs-body); }
   .chip-action { min-height: 30px; }
-  .notice { display: flex; align-items: center; gap: var(--s-2); width: fit-content; max-width: 100%; min-height: 40px; padding: 4px 6px 4px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--bg-elev); box-shadow: var(--shadow-popover); color: var(--ink); font-size: var(--fs-small); font-weight: 500; overflow-wrap: anywhere; pointer-events: auto; }
-  .notice .btn-quiet { flex: 0 0 auto; }
   .note { display: flex; align-items: flex-start; gap: 7px; margin: var(--s-2) 2px 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.45; overflow-wrap: anywhere; }
   .note :global(svg) { flex: 0 0 auto; margin-top: 2px; }
 </style>

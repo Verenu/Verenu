@@ -1,9 +1,8 @@
 <script lang="ts">
   import { openCleanupPromptEditor, cleanupPromptStore } from '../../stores.svelte';
-  import { fade, fly } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
-  import { MOTION_MS, motionMs, motionPx } from '../../motion';
+  import { MOTION_MS, motionMs, motionPx, menuPop } from '../../motion';
   import { getProviderLogo, getProviderPlate } from '../../setup/ProviderLogos';
   import type { ProviderId } from '../../settings';
   import { customProvider } from '../../customProviders.svelte';
@@ -135,7 +134,7 @@
     <ol class="fallback-list" aria-label="Backups, in order">
       {#each fallbackModels as id, index (id)}
         <li class="fallback-chip-item" animate:flip={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}
-          in:fly={{ y: motionPx(-6), duration: motionMs(MOTION_MS.base), easing: cubicOut }} out:fade={{ duration: motionMs(MOTION_MS.fast) }}>
+          transition:menuPop>
           <span class="chip-index" aria-hidden="true">{index + 1}</span>
           <span class="chip-name" title={chipLabel(id)}>{chipLabel(id)}</span>
           <button class="icon-btn" type="button" disabled={index === 0} aria-label="Move {chipLabel(id)} earlier" onclick={() => onMoveFallback(type, id, -1)}><Icon name="chevronUp" size={14} /></button>

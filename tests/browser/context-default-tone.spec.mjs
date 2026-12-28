@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openStyle } from './fixtures.mjs';
 import path from 'node:path';
 
 for (const intensity of ['rules', 'none']) {
@@ -14,7 +14,7 @@ for (const intensity of ['rules', 'none']) {
       await session.invoke('save_setting', { key: 'cleanup_intensity', value: intensity });
       await session.invoke('save_setting', { key: 'default_tone', value: 'casual' });
       await page.reload();
-      await page.locator('[data-debug-id="nav.style"]').click();
+      await openStyle(page);
       const toneTab = page.getByRole('tab', { name: 'Personal Tone', exact: true });
       if (await toneTab.isVisible()) await toneTab.click();
       const grid = page.locator('.style-grid:visible').filter({ has: page.getByText('Formal', { exact: true }) });
@@ -28,7 +28,7 @@ for (const intensity of ['rules', 'none']) {
       await expect.poll(() => session.invoke('get_setting', { key: 'default_tone' })).toBe('formal');
       expect(await session.invoke('get_setting', { key: 'cleanup_intensity' })).toBe(intensity);
       await page.reload();
-      await page.locator('[data-debug-id="nav.style"]').click();
+      await openStyle(page);
       if (await toneTab.isVisible()) await toneTab.click();
       await expect(grid.getByRole('button', { name: /^Formal / })).toHaveAttribute('aria-pressed', 'true');
       const savedContext = (await session.invoke('get_contexts')).find(row => row.id === context.id);

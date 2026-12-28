@@ -17,7 +17,7 @@
 
 <script lang="ts">
   import { formatIpcError } from '../errors';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { invoke, getVersion, listen, emit } from '../tauri';
   import { appStore } from '../stores';
   import { installAvailableUpdate } from '../updateActions';
@@ -206,9 +206,11 @@
   async function copyText(entry: Entry) {
     try {
       await navigator.clipboard.writeText(entry.clean_text);
-      copiedId = entry.id;
       clearTimeout(copiedTimer);
-      copiedTimer = setTimeout(() => { copiedId = null; }, 1500);
+      // Copying the same one again plays the answer again.
+      if (copiedId === entry.id) { copiedId = null; await tick(); }
+      copiedId = entry.id;
+      copiedTimer = setTimeout(() => { copiedId = null; }, 1700);
     } catch (err) {
       void emit('verenu:error', formatIpcError(err, 'Could not copy this dictation to the clipboard'));
     }

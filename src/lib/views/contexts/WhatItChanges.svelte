@@ -1,14 +1,13 @@
 <script lang="ts">
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
-  import { appStore, type Context } from '../../stores';
+  import type { Context } from '../../stores';
+  import { openStylePage } from '../../navigation.svelte';
   import { appLabel, contextsStore, saveContextChanges, saveEverywhereStyle, type ContextPatch } from '../../contextsStore.svelte';
   import { everywhereStyle, groupStyle, readsInstructions } from '../../contextStyle';
   import { CLEANUP_LEVELS, cleanupName, TONES, toneName } from '../../styleExamples';
   import { normalizeExe, type AppMapping } from '../../appMappings';
   import { classifyIpcError } from '../../errors';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { unfold } from '../../motion';
   import { isAndroid, isMobile } from '../../platform';
   import { isT3App } from '../../t3Skills';
   import CompactSelect from '../../components/CompactSelect.svelte';
@@ -165,7 +164,7 @@
 {:else}
 <section class="writes" aria-label={solo ? 'How it writes' : 'How it writes here'}>
   {#if solo}
-    <button type="button" class="line opens" data-part="style" onclick={() => { appStore.currentPage = 'style'; }}>
+    <button type="button" class="line opens" data-part="style" onclick={openStylePage}>
       <span class="name">Style</span><span class="now">{cleanupName(here.cleanup)}{reads ? `, ${toneName(here.tone)}` : ''}</span><Icon name="chevronRight" size={15} />
     </button>
   {:else}
@@ -182,7 +181,7 @@
     <span class="name">Instructions</span><span class="now" title={ownInstructions || undefined}>{writing ? '' : ownInstructions || 'None'}</span><Icon name="chevronDown" size={15} />
   </button>
   {#if writing}
-    <div id="context-instructions" class="instructions" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <div id="context-instructions" class="instructions" transition:unfold>
       <textarea bind:this={box} aria-label="Instructions" id="context-custom-instructions" class="ui-input scrollbar-standard" placeholder="Always write dates as DD/MM/YYYY." value={draft} oninput={(event) => { typed = event.currentTarget.value; }} maxlength={INSTRUCTIONS_LIMIT} rows="2" spellcheck="false" dir="auto" onblur={flushInstructions}></textarea>
       {#if unusedNote}<span class="count">{unusedNote}</span>{/if}
       {#if draft.length >= INSTRUCTIONS_LIMIT}<span class="count" role="status">{INSTRUCTIONS_LIMIT} characters is the limit</span>{/if}
@@ -195,7 +194,7 @@
     <span class="name">More options</span><span class="now"></span><Icon name="chevronDown" size={15} />
   </button>
   {#if more}
-    <div id="context-more" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <div id="context-more" transition:unfold>
       {@render advanced()}
     </div>
   {/if}

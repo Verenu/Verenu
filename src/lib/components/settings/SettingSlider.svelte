@@ -72,8 +72,8 @@
     flex-shrink: 0;
     min-width: 44px;
     color: var(--ink-strong);
-    font-family: var(--mono);
     font-size: 13px;
+    font-variant-numeric: tabular-nums;
     font-weight: 500;
     text-align: right;
   }
@@ -118,7 +118,6 @@
     display: flex;
     justify-content: space-between;
     color: var(--ink-mute);
-    font-family: var(--mono);
     font-size: var(--fs-caption);
     user-select: none;
   }

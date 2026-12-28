@@ -8,7 +8,7 @@
     shouldRefreshContextDictionary, type DictionaryUpdatedPayload,
   } from '../../contextDictionary';
   import { classifyIpcError } from '../../errors';
-  import { directionFromOrder, MOTION_MS, MOTION_PX, motionMs, motionPx, pageSwap, popoverPop } from '../../motion';
+  import { directionFromOrder, MOTION_MS, MOTION_PX, motionMs, motionPx, pageSwap, menuPop } from '../../motion';
   import { portal } from '../../portal';
   import Dialog from '../../components/Dialog.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -380,7 +380,7 @@
     </div>
   </Dialog>
 {:else if menu && (menuEntry || menuSnippet)}
-  <div class="ui-dropdown-menu ui-dropdown-menu--padded row-menu-fixed" use:portal use:placeMenu={menu.above} role="menu" tabindex="-1" aria-label="Actions" style:right="{menu.right}px" onkeydown={onmenukeydown} transition:popoverPop>
+  <div class="ui-dropdown-menu ui-dropdown-menu--padded row-menu-fixed" use:portal use:placeMenu={menu.above} role="menu" tabindex="-1" aria-label="Actions" style:right="{menu.right}px" onkeydown={onmenukeydown} transition:menuPop>
     {#if menuMove}
       <button class="ui-dropdown-option" type="button" role="menuitem" onclick={() => void showMove(false)}><Icon name="chevronLeft" size={13} />Back</button>
       <div class="menu-move" role="group" aria-label="Move to context group">

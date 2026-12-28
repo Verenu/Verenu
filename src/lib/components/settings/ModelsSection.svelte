@@ -2,8 +2,6 @@
   import { refreshAppleIntelligence } from '../../appleIntelligence.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { beginCustomProviderRefresh, customProviderStore } from '../../customProviders.svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import { invoke } from '../../tauri';
   import {
     localSttStore,
@@ -26,7 +24,7 @@
     cancelLocalLlmModelDownload,
     deleteLocalLlmModel,
   } from '../../localLlmStore.svelte';
-  import { MOTION_MS, motionMs, reducedMotionEnabled } from '../../motion';
+  import { reducedMotionEnabled, unfold } from '../../motion';
   import Toggle from '../Toggle.svelte';
   import Callout from '../Callout.svelte';
   import CompactSelect from '../CompactSelect.svelte';
@@ -1108,7 +1106,7 @@
   <!-- The card above already names the new choice, so the switch is only announced. -->
   <p class="sr-only" role="status">{undo?.label ?? ''}</p>
   {#if notice || (undo && blocked)}
-    <p class="after" role="status" transition:slide={{ duration: motionMs(MOTION_MS.base), easing: cubicOut }}>
+    <p class="after" role="status" transition:unfold>
       <Icon name="check" size={14} />
       <span>{undo && blocked ? undo.label : ''} {notice}</span>
       {#if undo && blocked}<button type="button" class="ui-link" onclick={undoSelection}>Undo</button>{/if}

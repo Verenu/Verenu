@@ -2,8 +2,6 @@
   import { formatIpcError } from '../../errors';
   import { invoke, isTauriRuntime } from '../../tauri';
   import { isAndroid } from '../../platform';
-  import { fly, fade } from 'svelte/transition';
-  import { expoOut } from 'svelte/easing';
   import Toggle from '../Toggle.svelte';
   import PrivacyConsentSettings from '../../legal/PrivacyConsentSettings.svelte';
   import ConsentHint from '../../legal/ConsentHint.svelte';
@@ -16,7 +14,8 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import SettingsFold from './SettingsFold.svelte';
   import InfoTip from '../InfoTip.svelte';
-  import { animateWidth, MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
+  import { fitMenu } from '../../menuFit';
+  import { animateWidth, menuPop } from '../../motion';
 
   const historyOptions = ['7 days', '30 days', '90 days', 'Forever'];
   const HISTORY_MENU_ID = 'history-retention-menu';
@@ -38,7 +37,6 @@
 
   let historyRetention = $state('30 days');
   let historyDropdownOpen = $state(false);
-  let historyMenuOpensUp = $state(false);
   let serviceChecksEnabled = $state(true);
   let analyticsEnabled = $state(true);
   let modelDetailsOnline = $state(true);
@@ -244,37 +242,6 @@
   let importMsgKind = $state<'ok' | 'err' | ''>('');
   let fileInput: HTMLInputElement | null = $state(null);
   let historyRetentionButton: HTMLButtonElement | null = $state(null);
-  let historyRetentionMenu: HTMLDivElement | null = $state(null);
-
-  $effect(() => {
-    if (!historyDropdownOpen) {
-      historyMenuOpensUp = false;
-      return;
-    }
-
-    const frame = requestAnimationFrame(() => {
-      const trigger = historyRetentionButton;
-      const menu = historyRetentionMenu;
-      if (!trigger || !menu) return;
-
-      const triggerRect = trigger.getBoundingClientRect();
-      const menuHeight = menu.getBoundingClientRect().height;
-      let clipTop = 0;
-      let clipBottom = window.innerHeight;
-      for (let parent = trigger.parentElement; parent; parent = parent.parentElement) {
-        const overflowY = getComputedStyle(parent).overflowY;
-        if (overflowY !== 'auto' && overflowY !== 'scroll' && overflowY !== 'hidden' && overflowY !== 'clip') continue;
-        const bounds = parent.getBoundingClientRect();
-        clipTop = Math.max(clipTop, bounds.top + parent.clientTop);
-        clipBottom = Math.min(clipBottom, bounds.top + parent.clientTop + parent.clientHeight);
-      }
-
-      const spaceAbove = triggerRect.top - clipTop - 4;
-      const spaceBelow = clipBottom - triggerRect.bottom - 4;
-      historyMenuOpensUp = menuHeight > spaceBelow && spaceAbove > spaceBelow;
-    });
-    return () => cancelAnimationFrame(frame);
-  });
 
   async function handleExport() {
     exporting = true;
@@ -382,15 +349,13 @@
       </button>
       {#if historyDropdownOpen}
         <div
-          bind:this={historyRetentionMenu}
+          use:fitMenu
           id={HISTORY_MENU_ID}
           class="ui-dropdown-menu ui-dropdown-menu--padded mic-menu scroll-styled scroll-thumb-elev"
-          class:open-up={historyMenuOpensUp}
           role="listbox"
           tabindex="-1"
           aria-label="History retention options"
-          in:fly={{ y: -motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.panel), easing: expoOut }}
-          out:fade={{ duration: motionMs(MOTION_MS.fast) }}
+          transition:menuPop
         >
           {#each historyOptions as opt}
           <button
@@ -531,7 +496,6 @@
   .mic-btn { max-width: 180px; }
   .mic-btn span { overflow: hidden; white-space: nowrap; }
   .mic-menu { min-width: 200px; max-width: 280px; max-height: 200px; z-index: 10; }
-  .mic-menu.open-up { top: auto; bottom: calc(100% + 4px); }
   @media (max-width: 600px) {
     .history-dropdown .mic-menu { left: 0; right: auto; }
   }

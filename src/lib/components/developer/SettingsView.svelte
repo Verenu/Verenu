@@ -1,7 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import CompactSelect from '../CompactSelect.svelte';
   import Group from '../Group.svelte';
   import Row from '../Row.svelte';
@@ -13,7 +11,7 @@
   import { invoke } from '../../tauri';
   import { saveSetting, type ProviderId } from '../../settings';
   import { reinstallLatestUpdate } from '../../updateActions';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { MOTION_MS, motionMs, unfold } from '../../motion';
 
   const PROVIDERS: { value: ProviderId; label: string }[] = [
     { value: 'groq', label: 'Groq' }, { value: 'openai', label: 'OpenAI' },
@@ -106,7 +104,7 @@
     <Row label="An announcement"><button type="button" class="btn-ghost btn-compact" onclick={globalMessage}>Show</button></Row>
     <Row label="Drive is full" description="The notice only."><button type="button" class="btn-ghost btn-compact" onclick={driveFull}>Show</button></Row>
     <Row label="Saving fails" description="Every write to storage fails until you turn this off." target="developer-storage-simulation"><Toggle checked={storageFull} onchange={toggleStorage} label="Storage writes fail" /></Row>
-    {#if message}<p class="message" role="status" transition:slide={{ duration: motionMs(MOTION_MS.fast), easing: cubicOut }}>{message}</p>{/if}
+    {#if message}<p class="message" role="status" transition:unfold={{ duration: motionMs(MOTION_MS.fast) }}>{message}</p>{/if}
   </Group>
 
   <Group title="Try the real thing">
@@ -114,7 +112,7 @@
     <Row label="Installer" description={appStore.updateReinstall.message || 'Downloads and installs the newest version again.'} target="developer-installer"><button type="button" class="btn-ghost btn-compact" disabled={appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging} onclick={() => void reinstallLatestUpdate(appStore.updateReinstall)}>Reinstall latest</button></Row>
     <Row label="Provider status" description="Shows the raw answer from the status service." target="developer-status">
       <button type="button" class="btn-ghost btn-compact" onclick={() => void providerStatus()}>Check providers</button>
-      {#snippet below()}{#if statusRaw}<pre transition:slide={{ duration: motionMs(MOTION_MS.fast), easing: cubicOut }}>{statusRaw}</pre>{/if}{/snippet}
+      {#snippet below()}{#if statusRaw}<pre transition:unfold={{ duration: motionMs(MOTION_MS.fast) }}>{statusRaw}</pre>{/if}{/snippet}
     </Row>
   </Group>
   <p class="sr-only" role="status">{appStore.updateReinstall.message}</p>

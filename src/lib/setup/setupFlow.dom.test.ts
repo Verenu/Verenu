@@ -78,6 +78,10 @@ const calls = (command: string) => invoke.mock.calls.filter(([name]) => name ===
 const say = (name: string, payload: unknown) => listeners.get(name)?.forEach((handler) => handler({ payload }));
 
 beforeEach(() => {
+  // happy-dom's Web Animations reject when Svelte cancels a transition; finish them at once instead.
+  Element.prototype.animate = function () {
+    return { cancel() {}, effect: null as unknown, set onfinish(fn: () => void) { queueMicrotask(fn); } } as unknown as Animation;
+  };
   invoke.mockReset();
   listeners.clear();
   localStorage.clear();

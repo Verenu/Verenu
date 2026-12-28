@@ -1,10 +1,8 @@
 <script lang="ts">
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import CompactSelect from '../CompactSelect.svelte';
   import Icon from '../Icon.svelte';
   import Segmented from '../Segmented.svelte';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { MOTION_MS, motionMs, unfold } from '../../motion';
   import { filterLogs, formatDuration, type StructuredLogEntry } from '../../diagnostics';
   import { clockTime, formatLogs, subsystemLabel } from '../../diagnosticsInsights';
 
@@ -83,7 +81,7 @@
           {#if line.repeat > 1}<span class="repeat" title="{line.repeat} identical lines in a row">{line.repeat}x</span>{/if}
         </button>
         {#if open}
-          <div class="extra" transition:slide={{ duration: motionMs(MOTION_MS.fast), easing: cubicOut }}>
+          <div class="extra" transition:unfold={{ duration: motionMs(MOTION_MS.fast) }}>
             <span>{facts(entry)}</span>
             <button type="button" class="ui-link" onclick={() => oncopy(formatLogs([entry]), 'Line copied.')}>Copy line</button>
           </div>

@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { fly } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
+  import { untrack } from 'svelte';
   import { isAndroid, isLinux, isMac } from '../../platform';
   import { appStore } from '../../stores';
-  import { MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
+  import { unfold } from '../../motion';
   import { saveSetting, type AppearanceMode, type InterfaceFont } from '../../settings';
   import {
     CUSTOM_THEME_PRESETS,
@@ -21,10 +20,11 @@
   import { guardThemeEditor, openThemeEditor, themeEditor } from '../../themeEditor.svelte';
   import { DEFAULT_INTERFACE_FONT, INTERFACE_FONT_OPTIONS, applyInterfaceFont, normalizeInterfaceFont } from '../../interfaceFont';
   import { radioKeydown } from '../../radioKeys';
-  import { scopedThemeStyle, type ScopedLook } from '../../themeScope';
+  import type { ScopedLook } from '../../themeScope';
   import { invoke } from '../../tauri';
   import Group from '../Group.svelte';
   import Icon from '../Icon.svelte';
+  import Notice from '../Notice.svelte';
   import Row from '../Row.svelte';
   import AccentSwatches from './AccentSwatches.svelte';
   import PillEdgePicker from './PillEdgePicker.svelte';
@@ -91,15 +91,40 @@
     { label: 'Light', themes: builtIn.filter((theme) => !isDarkColor(theme.palette.background)) },
   ].filter((shelf) => shelf.themes.length));
 
-  const FIRST_ROW = 5;
+  /** "No theme" takes the first place in the row, so there is always one click back to the normal look. */
+  const FIRST_ROW = 4;
   let allThemes = $state(false);
   const everyTheme = $derived([...themes, ...builtIn]);
-  /** One row while the list is closed. The theme in use is always in it. */
-  const firstRow = $derived.by(() => {
+  function firstKeys(): string[] {
     const row = everyTheme.slice(0, FIRST_ROW);
     const current = everyTheme.find(themeSelected);
-    return current && !row.includes(current) ? [...row.slice(0, -1), current] : row;
+    return (current && !row.includes(current) ? [...row.slice(0, -1), current] : row).map((theme) => theme.key);
+  }
+  /** Chosen while the list is closed, with the theme in use always in it. An open list keeps its order while someone tries themes. */
+  let rowKeys = $state.raw<string[]>([]);
+  $effect.pre(() => {
+    const next = firstKeys();
+    if (!allThemes || untrack(() => rowKeys).some((key) => !everyTheme.some((theme) => theme.key === key))) rowKeys = next;
   });
+  const firstRow = $derived(everyTheme.filter((theme) => rowKeys.includes(theme.key)));
+  const moreShelves = $derived(shelves
+    .map((shelf) => ({ ...shelf, themes: shelf.themes.filter((theme) => !rowKeys.includes(theme.key)) }))
+    .filter((shelf) => shelf.themes.length));
+
+  /** What the window goes back to when a theme is turned off: the mode in use before it. */
+  const PLAIN_MODE_KEY = 'verenu:mode-before-theme';
+  function plainMode(): AppearanceMode {
+    try {
+      const stored = localStorage.getItem(PLAIN_MODE_KEY);
+      if (stored === 'light' || stored === 'dark' || (stored === 'omarchy' && appStore.omarchyTheme)) return stored;
+    } catch { /* Private storage can be off. System is a fine place to land. */ }
+    return 'system';
+  }
+  function rememberPlainMode() {
+    if (customMode) return;
+    try { localStorage.setItem(PLAIN_MODE_KEY, appStore.appearanceMode); } catch { /* See plainMode. */ }
+  }
+  const themeName = $derived(activeSaved?.name ?? activePreset?.label ?? 'your colors');
 
   function stockLook(theme: 'light' | 'dark'): ScopedLook {
     return { theme, palette: null, accent: carriedAccent };
@@ -118,9 +143,21 @@
 
   // ---------- Changing it ----------
 
+  /** Long enough to read and reach Undo. Ctrl+Z keeps working after the notice has left. */
+  const NOTICE_MS = 8000;
+  let noticeOpen = $state(false);
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  function showNotice() {
+    noticeOpen = true;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { noticeOpen = false; }, NOTICE_MS);
+  }
+  $effect(() => () => clearTimeout(noticeTimer));
+
   function record(label: string): Change {
     const change = { label, look: snapshotAppearance(), font: appStore.interfaceFont };
     changes = [...changes.slice(-19), change];
+    showNotice();
     return change;
   }
 
@@ -140,9 +177,15 @@
 
   function chooseTheme(theme: Theme) {
     if (busy || themeSelected(theme)) return;
+    rememberPlainMode();
     void guardThemeEditor(() => void changeLook(`Switched to ${theme.name}`, () => ({
       mode: 'custom', customTheme: theme.palette, accent: theme.accent, themeId: theme.saved?.id ?? null,
     })));
+  }
+
+  function turnThemeOff() {
+    if (busy || (!customMode && !themeEditor.open)) return;
+    void guardThemeEditor(() => void changeLook('Theme turned off', (from) => ({ ...from, mode: plainMode(), accent: carriedAccent })));
   }
 
   function chooseAccent(color: string | null) {
@@ -151,6 +194,7 @@
     const sameDrag = lastChange?.label === ACCENT_CHANGE && Date.now() - accentChangedAt < 1200;
     accentChangedAt = Date.now();
     if (sameDrag) {
+      showNotice();
       void applyLook({ ...snapshotAppearance(), accent: color }).then((ok) => { if (!ok) error = SAVE_FAILED; });
       return;
     }
@@ -242,8 +286,9 @@
     const change = lastChange;
     if (!change || busy || fontSaving || themeEditor.open) return;
     changes = changes.slice(0, -1);
+    noticeOpen = false;
     error = '';
-    if (!changes.length) document.querySelector<HTMLElement>('.appearance-head .settings-h')?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>('.appearance-head .settings-h')?.focus({ preventScroll: true });
     if (!(await applyLook(change.look))) {
       error = 'Could not undo that. Try again.';
       return;
@@ -259,7 +304,6 @@
     void undo();
   }
 
-  const flyParams = $derived({ y: motionPx(MOTION_PX.panel), duration: motionMs(MOTION_MS.base), easing: cubicOut });
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
@@ -267,8 +311,9 @@
 {#snippet swatch(theme: Theme)}
   {@const selected = themeSelected(theme)}
   <div class="look" class:selected>
-    <div class="look-picture swatch" style={scopedThemeStyle(themeLook(theme))} aria-hidden="true">
-      <span class="swatch-side"></span><span class="swatch-page"><i></i><i></i><b></b></span>
+    <div class="look-picture">
+      <ThemePreview look={themeLook(theme)} />
+      <span class="look-check" aria-hidden="true"><Icon name="check" size={11} stroke={3} /></span>
     </div>
     <button type="button" class="look-pick" aria-pressed={selected} aria-disabled={busy} title={theme.name} onclick={() => chooseTheme(theme)}>{theme.name}</button>
     <button
@@ -282,13 +327,26 @@
   </div>
 {/snippet}
 
+{#snippet noTheme()}
+  <div class="look" class:selected={!customMode}>
+    <div class="look-picture">
+      <ThemePreview look={modeLook('system')} other={appStore.omarchyTheme ? null : stockLook('dark')} />
+      <span class="look-check" aria-hidden="true"><Icon name="check" size={11} stroke={3} /></span>
+    </div>
+    <button type="button" class="look-pick" aria-pressed={!customMode} aria-disabled={busy} onclick={turnThemeOff}>No theme</button>
+  </div>
+{/snippet}
+
 {#snippet resetButton()}
+  {#if customMode && !isAndroid}
+    <button type="button" class="btn-ghost btn-compact" title="Turn off {themeName}" aria-disabled={busy} onclick={turnThemeOff}>Turn off theme</button>
+  {/if}
   <button type="button" class="btn-ghost btn-compact" disabled={isDefaultLook} aria-disabled={busy || fontSaving} onclick={reset}>Reset look</button>
 {/snippet}
 
 <div class="appearance-head">
   <h2 class="settings-h" tabindex="-1">Appearance</h2>
-  {#if !isAndroid}{@render resetButton()}{/if}
+  {#if !isAndroid}<div class="head-actions">{@render resetButton()}</div>{/if}
 </div>
 
 <Group title="Mode" flush target="appearance-mode">
@@ -350,32 +408,35 @@
     {#snippet actions()}
       <button type="button" class="btn-ghost btn-compact" aria-disabled={busy} onclick={createTheme}><Icon name="plus" size={14} />Create theme</button>
     {/snippet}
-    <div id="all-themes">
-      {#each allThemes ? shelves : [{ label: 'Themes', themes: firstRow }] as shelf (shelf.label)}
-        {#if allThemes}<h3 class="shelf-label">{shelf.label}</h3>{/if}
-        <div class="theme-grid" class:one-row={!allThemes} role="group" aria-label={allThemes ? `${shelf.label} themes` : 'Themes'}>
-          {#each shelf.themes as theme (theme.key)}{@render swatch(theme)}{/each}
-        </div>
-      {/each}
+    <div class="theme-grid" role="group" aria-label="Themes">
+      {@render noTheme()}
+      {#each firstRow as theme (theme.key)}{@render swatch(theme)}{/each}
     </div>
-    {#if allThemes || everyTheme.length > firstRow.length}
-      <button type="button" class="btn-quiet btn-compact all-themes" aria-expanded={allThemes} aria-controls="all-themes" onclick={() => (allThemes = !allThemes)}>{allThemes ? 'Show fewer' : 'Show all themes'}</button>
+    {#if allThemes}
+      <div id="all-themes" transition:unfold>
+        {#each moreShelves as shelf (shelf.label)}
+          <h3 class="shelf-label">{shelf.label}</h3>
+          <div class="theme-grid" role="group" aria-label="{shelf.label} themes">
+            {#each shelf.themes as theme (theme.key)}{@render swatch(theme)}{/each}
+          </div>
+        {/each}
+      </div>
+    {/if}
+    {#if everyTheme.length > firstRow.length}
+      <button type="button" class="btn-quiet btn-compact all-themes" aria-expanded={allThemes} aria-controls={allThemes ? 'all-themes' : undefined} onclick={() => (allThemes = !allThemes)}>{allThemes ? 'Show fewer' : `Show all ${everyTheme.length} themes`}<Icon name="chevronDown" size={14} /></button>
     {/if}
   </Group>
 {/if}
 
 {#if error}
-  <div class="notice" role="alert" transition:fly={flyParams}><span>{error}</span></div>
-{:else if changes.length && !themeEditor.open}
-  <div class="notice" transition:fly={flyParams}>
-    <span role="status">{lastChange?.label}</span>
-    <button type="button" class="btn-quiet btn-compact" aria-keyshortcuts="Control+Z Meta+Z" aria-disabled={busy || fontSaving} onclick={undo}><Icon name="undo" size={14} />Undo</button>
-    <button type="button" class="icon-btn" aria-label="Dismiss" onclick={() => (changes = [])}><Icon name="close" size={13} /></button>
-  </div>
+  <Notice text={error} error />
+{:else if noticeOpen && lastChange && !themeEditor.open}
+  <Notice text={lastChange.label} busy={busy || fontSaving} keys="Control+Z Meta+Z" onundo={undo} onclose={() => { noticeOpen = false; }} />
 {/if}
 
 <style>
   .appearance-head { align-items: center; display: flex; gap: 16px; justify-content: space-between; margin-bottom: 20px; }
+  .head-actions { display: flex; gap: 8px; }
   .phone-reset { margin-top: 20px; }
   .appearance-head .settings-h { margin: 0; outline: none; }
 
@@ -383,38 +444,31 @@
   .theme-grid { display: grid; gap: 12px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .all-themes { margin: var(--s-2) 0 0 calc(var(--s-3) * -1); }
 
-  /* A theme as its own few colors: sidebar, page, two lines of text and its color. */
-  .swatch { display: flex; height: 58px; background: var(--paper); }
-  .swatch-side { flex: 0 0 26%; background: var(--sidebar-bg); border-right: 1px solid var(--line); }
-  .swatch-page { position: relative; flex: 1; padding: 12px 10px; }
-  .swatch-page i { display: block; width: 78%; height: 4px; border-radius: 2px; background: var(--ink); }
-  .swatch-page i + i { width: 52%; margin-top: 6px; background: var(--ink-mute); }
-  .swatch-page b { position: absolute; right: 8px; bottom: 8px; width: 12px; height: 12px; border-radius: 50%; background: var(--voice); }
+  .all-themes > :global(svg) { transition: transform var(--ui-duration-base) var(--ui-ease-out); }
+  .all-themes[aria-expanded='true'] > :global(svg) { transform: rotate(180deg); }
   .shelf-label { color: var(--ink-mute); font-size: var(--fs-small); font-weight: 500; margin: 20px 2px 8px; }
-  .shelf-label:first-of-type { margin-top: 4px; }
 
   .look { min-width: 0; position: relative; }
   .look-picture { border-radius: 10px; outline: 1px solid var(--line-strong); outline-offset: -1px; overflow: hidden; position: relative; }
   /* Drawn over the picture: an outline there would sit under it. */
   .look-picture::after { border-radius: inherit; content: ''; inset: 0; outline: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); outline-offset: -1px; position: absolute; }
   .look:hover .look-picture::after { outline-color: color-mix(in srgb, var(--ink) 34%, transparent); }
-  .look.selected .look-picture::after { outline: 2px solid var(--focus); outline-offset: -2px; }
-  .swatch::after { z-index: 1; }
+  .look.selected .look-picture::after { z-index: 1; outline: 2px solid var(--focus); outline-offset: -2px; }
   .look-check {
     align-items: center;
     background: var(--accent);
     border-radius: 50%;
-    bottom: 8px;
+    bottom: 7px;
     color: var(--on-accent);
     display: flex;
-    height: 20px;
+    height: 18px;
     justify-content: center;
-    left: 8px;
+    left: 7px;
     opacity: 0;
     position: absolute;
     transform: scale(0.6);
     transition: opacity var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-base) var(--ui-ease-spring);
-    width: 20px;
+    width: 18px;
     z-index: 1;
   }
   .selected .look-check { opacity: 1; transform: none; }
@@ -475,29 +529,6 @@
   .font-default { font-family: 'Inter Variable', 'Inter', ui-sans-serif, sans-serif; }
   .font-system { font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, sans-serif; }
   .font-mono { font-family: var(--mono); letter-spacing: -0.02em; }
-
-  .notice {
-    align-items: center;
-    background: var(--bg-elev);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-md);
-    bottom: 16px;
-    box-shadow: var(--shadow-popover);
-    color: var(--ink);
-    display: flex;
-    font-size: var(--fs-small);
-    font-weight: 500;
-    gap: 6px;
-    margin: 20px auto 0;
-    max-width: 100%;
-    min-height: 40px;
-    padding: 4px 6px 4px 14px;
-    position: sticky;
-    width: fit-content;
-    z-index: 4;
-  }
-  .notice[role='alert'] { color: var(--danger); padding-right: 14px; }
-  .notice > span { margin-right: 6px; min-width: 0; }
 
   @container settings-panel (max-width: 520px) {
     .mode-grid { gap: 10px; }

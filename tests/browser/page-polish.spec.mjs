@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openStyle } from './fixtures.mjs';
 
 test.use({ reducedMotion: 'reduce', colorScheme: 'dark' });
 
@@ -14,13 +14,11 @@ const settledBox = async (locator) => {
   return previous;
 };
 
-test('Home, Insights, Style, and a context group start their title at the same place', async ({ page }, testInfo) => {
+test('Home, Insights, and a context group start their title at the same place', async ({ page }, testInfo) => {
   const titles = {};
   titles.home = await settledBox(page.locator('.page-wrapper[data-page="home"] h1'));
   await page.locator('[data-debug-id="nav.insights"]').click();
   titles.insights = await settledBox(page.locator('.page-wrapper[data-page="insights"] h1'));
-  await page.locator('[data-debug-id="nav.style"]').click();
-  titles.style = await settledBox(page.locator('.page-wrapper[data-page="style"] h1'));
   await page.locator('.ctx-row').first().click();
   titles.context = await settledBox(page.locator('.context-header h2'));
   await page.screenshot({ path: testInfo.outputPath('context-page.png') });
@@ -35,7 +33,7 @@ test('Style marks exactly one cleanup level and one tone as selected', async ({ 
   try {
     await session.invoke('save_setting', { key: 'cleanup_intensity', value: 'medium' });
     await page.reload();
-    await page.locator('[data-debug-id="nav.style"]').click();
+    await openStyle(page);
     const grids = page.locator('.style-grid');
     await expect(grids).toHaveCount(2);
     const dot = (card) => card.locator('.style-radio').evaluate((el) => getComputedStyle(el, '::after').opacity);

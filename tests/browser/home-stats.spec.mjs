@@ -28,8 +28,10 @@ test('history renders while its independent stats request is still pending', asy
     await requested;
     await expect(page.getByText(text, { exact: true })).toBeVisible();
     releaseStats();
-    // The first figure is today's words, the total is one hover away.
-    await expect(page.locator('.stat-line').first()).toHaveAttribute('title', `${expectedStats.total_words.toLocaleString('en-US')} words in total`);
+    // The first figure is every word so far. Today's words are one hover away.
+    await expect(page.locator('.stat-line').first()).toContainText('total words');
+    await expect(page.locator('.stat-num').first()).toHaveText(expectedStats.total_words.toLocaleString('en-US'));
+    await expect(page.locator('.stat-line').first()).toHaveAttribute('title', `${expectedStats.words_today.toLocaleString('en-US')} today`);
   } finally {
     releaseStats();
     try {
