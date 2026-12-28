@@ -26,7 +26,7 @@
   import { HISTORY_PAGE_SIZE, type Entry, type Stats } from './home/helpers';
   import { forgetInsights } from './insights/session.svelte';
   import { applyHistoryPage, HISTORY_MAX_RETAINED } from './home/historyCache';
-  import DictateHint from './home/DictateHint.svelte';
+  import DictateBanner from './home/DictateBanner.svelte';
   import FirstDictation from './home/FirstDictation.svelte';
   import UpdateBanner from './home/UpdateBanner.svelte';
   import HiddenPillBanner from './home/HiddenPillBanner.svelte';
@@ -527,17 +527,16 @@
 {:else}
 <div class="content-inner">
   <header class="ui-page-head home-head">
-    <div>
-      <h1 class="ui-page-title page-h">Welcome back</h1>
-      {#if showHint}<h2 class="ui-page-desc hint"><DictateHint {keyLabels} android={isAndroid} /></h2>{/if}
-    </div>
+    <h1 class="ui-page-title page-h">Welcome back</h1>
     <!-- Three zeros tell someone new nothing. -->
     {#if !statsLoaded || stats.total_words > 0}
       <div class="stat-stack" class:pending={!statsLoaded}>
-        <StatsCard {stats} />
+        <StatsCard {stats} loaded={statsLoaded} />
       </div>
     {/if}
   </header>
+
+  {#if showHint}<DictateBanner {keyLabels} android={isAndroid} />{/if}
 
   <!-- What stops dictation comes first, then news. -->
   <div class="home-notices">{@render notices()}</div>
@@ -597,9 +596,6 @@
     padding: var(--page-pad-y) var(--page-pad-x) 36px;
     min-width: 0;
   }
-
-  .hint { font-weight: 400; }
-  .hint :global(kbd) { padding: 1px 5px; font-size: 11.5px; }
 
   /* Stats stay invisible until the first read so the header never shows zeros that then change width. */
   .stat-stack { flex: none; transition: opacity var(--ui-duration-base) var(--ui-ease-out); }

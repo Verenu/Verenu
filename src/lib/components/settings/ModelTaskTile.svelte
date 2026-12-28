@@ -37,6 +37,9 @@
     onAddCustomModel,
     onOpenApiKeys,
     local,
+    time = '',
+    role = '',
+    inUse,
   }: {
     type: TaskType;
     advancedModelUi: boolean;
@@ -52,6 +55,12 @@
     onAddCustomModel: (type: TaskType, id: string) => void;
     onOpenApiKeys: () => void;
     local: LocalControls;
+    /** How long it usually takes, when that is known. */
+    time?: string;
+    /** What this step does. With it, the model is the headline of the row instead of the step. */
+    role?: string;
+    /** The model that really answers now, null when none can. Left out where nobody asks. */
+    inUse?: string | null;
   } = $props();
 
   let picker = $state<'select' | 'fallback' | null>(null);
@@ -64,6 +73,8 @@
   }
 
   const parsedDefault = $derived(splitModelId(defaultModel));
+  /** The chosen model cannot answer, so a backup does, or nothing. */
+  const standsIn = $derived(enabled && !!parsedDefault && inUse !== undefined && inUse !== defaultModel);
   const activeRow = $derived(rowForSelection(defaultModel, context));
 
   const missingKeys = $derived(
@@ -107,16 +118,17 @@
   }
 </script>
 
-<section class="task-tile" class:is-off={!enabled} data-setting-target={`models-${type}`} aria-label={title}>
+<section class="task-tile" class:is-off={!enabled || standsIn} class:headline={!!role} data-setting-target={`models-${type}`} aria-label={title}>
   <div class="tile-main">
     <span class="logo" class:plate-bleed={parsedDefault && getProviderPlate(parsedDefault.provider, parsedDefault.model) === 'bleed'} aria-hidden="true">
       {#if parsedDefault}{@html getProviderLogo(parsedDefault.provider, parsedDefault.model)}{/if}
     </span>
     <div class="tile-text">
-      <div class="label">{title}{#if !enabled}<span class="ui-badge">Off</span>{/if}</div>
+      <div class="label">{title}{#if !enabled}<span class="ui-badge">Off</span>{:else if standsIn}<span class="ui-badge">Not in use</span>{/if}</div>
+      {#if role}<div class="role">{role}</div>{/if}
       <div class="desc" bind:this={activeEl}>
         {#if parsedDefault && activeRow}
-          <span class="summary-item model-chip" title={parsedDefault.model}>{activeRow.label}</span><span class="summary-item provider-chip">{providerDisplayLabel(parsedDefault.provider)}</span>{#if fallbackModels.length}<span class="summary-item fallback-chip">{fallbackModels.length} {fallbackModels.length === 1 ? 'backup' : 'backups'}</span>{/if}
+          <span class="summary-item model-chip" title={parsedDefault.model}>{activeRow.label}</span><span class="summary-item provider-chip">{providerDisplayLabel(parsedDefault.provider)}</span>{#if time}<span class="summary-item ui-num">{time}</span>{/if}{#if fallbackModels.length}<span class="summary-item fallback-chip">{fallbackModels.length} {fallbackModels.length === 1 ? 'backup' : 'backups'}</span>{/if}
         {:else}None chosen{/if}
       </div>
     </div>
@@ -137,6 +149,7 @@
           transition:menuPop>
           <span class="chip-index" aria-hidden="true">{index + 1}</span>
           <span class="chip-name" title={chipLabel(id)}>{chipLabel(id)}</span>
+          {#if standsIn && id === inUse}<span class="ui-badge">In use</span>{/if}
           <button class="icon-btn" type="button" disabled={index === 0} aria-label="Move {chipLabel(id)} earlier" onclick={() => onMoveFallback(type, id, -1)}><Icon name="chevronUp" size={14} /></button>
           <button class="icon-btn" type="button" disabled={index === fallbackModels.length - 1} aria-label="Move {chipLabel(id)} later" onclick={() => onMoveFallback(type, id, 1)}><Icon name="chevronDown" size={14} /></button>
           <button class="icon-btn" type="button" aria-label="Remove {chipLabel(id)} from the backups" onclick={() => onRemoveFallback(type, id)}><Icon name="close" size={13} /></button>
@@ -145,7 +158,7 @@
     </ol>
   {/if}
 
-  {#if missingKeysMessage || unavailable.length}
+  {#if enabled && (missingKeysMessage || unavailable.length)}
     <div class="tile-warnings">
       {#if missingKeysMessage}
         <Callout class="warn-banner" severity="warning" compact action={{ label: 'Add API key', onclick: onOpenApiKeys }}>{missingKeysMessage}</Callout>
@@ -192,6 +205,14 @@
   .label { display: flex; align-items: center; gap: 8px; }
   .desc { display: flex; flex-wrap: wrap; column-gap: 6px; overflow-wrap: anywhere; }
   .summary-item:not(:first-child)::before { content: '·'; margin-right: 6px; color: var(--ink-faint); }
+  .headline .tile-text { display: flex; flex-wrap: wrap; column-gap: 8px; }
+  .headline .label { color: var(--ink-mute); font-size: var(--fs-small); font-weight: 500; }
+  .role { min-width: 0; color: var(--ink-faint); font-size: var(--fs-small); line-height: 1.5; }
+  .headline .desc { flex: 1 0 100%; min-width: 0; align-items: baseline; margin: 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 20px; }
+  .headline .model-chip { color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; }
+  .headline .logo { width: 36px; height: 36px; border-radius: 9px; background: var(--paper-2); }
+  .headline .tile-main { flex-wrap: nowrap; }
+  .headline .fallback-list { margin-left: 48px; }
   .tile-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 
   .fallback-list { margin: var(--s-2) 0 0 40px; padding: 0; list-style: none; }
@@ -201,7 +222,12 @@
   .fallback-chip-item .icon-btn:disabled { opacity: 0.3; cursor: default; }
   .tile-warnings { display: grid; gap: 8px; margin-top: 10px; }
 
+  @container settings-panel (max-width: 600px) {
+    .headline .tile-main { flex-wrap: wrap; }
+    .headline .tile-actions { margin-left: 48px; }
+  }
   @container settings-panel (max-width: 480px) {
+    .headline .tile-actions, .headline .fallback-list { margin-left: 0; }
     .fallback-list { margin-left: 0; }
     .fallback-chip-item { min-height: 40px; }
   }

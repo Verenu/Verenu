@@ -225,3 +225,134 @@ test('what the keyboard reaches in Settings stays clear of the fades', async ({ 
     expect(hidden).toBeNull();
   }
 });
+
+test('Home keeps the shortcut in a banner that follows a dictation, and the new one makes room for itself', async ({ page }) => {
+  const emit = (name, payload) => page.evaluate(async ([name, payload]) => (await import('/src/lib/tauri.ts')).emit(name, payload), [name, payload]);
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES('Synthetic first','Synthetic first',2,1000,'fixture') RETURNING id").get();
+  try {
+    await page.reload();
+    const banner = page.locator('.dictate-banner');
+    await expect(banner.getByRole('heading', { name: /^Hold .* to dictate$/ })).toBeVisible();
+    // The history heading once lay over the bottom edge of the banner.
+    // Both are read in one go, because the page may still be moving into place.
+    const gap = await page.evaluate(() => document.querySelector('.history-head').getBoundingClientRect().top - document.querySelector('.dictate-banner').getBoundingClientRect().bottom);
+    expect(gap).toBeGreaterThanOrEqual(-0.5);
+
+    await emit('verenu:pill-state', { state: 'recording' });
+    await expect(banner.getByRole('status')).toHaveText('Listening');
+    // Leaving Home and coming back in the middle of a dictation still shows it.
+    await page.locator('[data-debug-id="nav.insights"]').click();
+    await expect(banner).toHaveCount(0);
+    await page.locator('[data-debug-id="nav.home"]').click();
+    await expect(banner.getByRole('status')).toHaveText('Listening');
+    await emit('verenu:pill-state', { state: 'processing' });
+    await expect(banner.getByRole('status')).toHaveText('Writing it down');
+    await emit('verenu:pill-state', { state: 'idle' });
+    await expect(banner.getByRole('status')).toHaveText('');
+    // At rest nothing on the page keeps moving.
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations === Infinity).length)).toBe(0);
+
+    await page.evaluate(() => {
+      window.heights = [];
+      const watch = () => { const node = document.querySelector('.day-row'); if (node?.textContent.includes('just arrived')) window.heights.push(node.getBoundingClientRect().height); requestAnimationFrame(watch); };
+      requestAnimationFrame(watch);
+    });
+    await emit('verenu:history-updated', { id: row.id + 1_000, clean_text: 'Synthetic one that just arrived', words: 5, created_at: new Date().toISOString(), app_name: null });
+    await expect(page.locator('.day-row').first()).toContainText('just arrived');
+    await expect.poll(() => page.evaluate(() => window.heights.length)).toBeGreaterThan(20);
+    const heights = await page.evaluate(() => window.heights);
+    expect(heights[0]).toBeLessThan(heights.at(-1) - 5);
+    // It grows once and never jumps back.
+    expect(heights.every((height, i) => i === 0 || height >= heights[i - 1] - 0.5)).toBe(true);
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    db.close();
+  }
+});
+
+test('a long dictation arrives at its full height, and a deleted one closes its gap only when motion is allowed', async ({ page }) => {
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const add = (text) => db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used) VALUES(?,?,2,1000,'fixture') RETURNING id").get(text, text).id;
+  const ids = ['Synthetic kept', 'Synthetic gone quietly', 'Synthetic gone'].map(add);
+  const remove = async (text) => {
+    const row = page.locator('.day-row').filter({ has: page.getByText(text, { exact: true }) });
+    await row.hover();
+    await row.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await row.evaluate((node) => {
+      window.sizes = [];
+      const watch = () => { if (!node.isConnected) { window.sizes.push(null); return; } window.sizes.push(node.offsetHeight); requestAnimationFrame(watch); };
+      watch();
+    });
+    await page.getByRole('menuitem', { name: 'Confirm delete', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.sizes.at(-1))).toBe(null);
+    return page.evaluate(() => new Set(window.sizes.slice(0, -1)).size);
+  };
+  try {
+    await page.reload();
+    await expect(page.locator('.day-row').first()).toContainText('Synthetic gone');
+    expect(await remove('Synthetic gone')).toBeGreaterThan(3);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    expect(await remove('Synthetic gone quietly')).toBe(1);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+    // "Show all" is there from the first frame, so the row does not grow again once it has opened.
+    await page.evaluate(() => {
+      window.offered = null;
+      const watch = () => {
+        const node = document.querySelector('.day-row');
+        if (node?.textContent.includes('just arrived')) window.offered = !!node.querySelector('.day-more');
+        else requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+    });
+    await page.evaluate(async (payload) => (await import('/src/lib/tauri.ts')).emit('verenu:history-updated', payload), {
+      id: ids[2] + 1_000, clean_text: 'Synthetic long one that just arrived. '.repeat(30), words: 180, created_at: new Date().toISOString(), app_name: null,
+    });
+    await expect.poll(() => page.evaluate(() => window.offered)).toBe(true);
+    await page.waitForTimeout(500);
+
+    // Pressed again halfway, it turns around from the height it has, instead of growing on and snapping shut.
+    const back = await page.evaluate(() => new Promise((resolve) => {
+      const button = document.querySelector('.day-more');
+      const text = button.parentElement.querySelector('.day-text');
+      const closed = text.offsetHeight;
+      const sizes = [];
+      const watch = () => { sizes.push(text.offsetHeight); if (sizes.at(-1) > closed && sizes.length < 400) requestAnimationFrame(watch); else resolve(sizes); };
+      button.click();
+      setTimeout(() => { button.click(); requestAnimationFrame(watch); }, 80);
+    }));
+    expect(back.length).toBeGreaterThan(3);
+    expect(back.every((height, i) => i === 0 || height <= back[i - 1] + 1)).toBe(true);
+  } finally {
+    for (const id of ids) db.prepare('DELETE FROM transcriptions WHERE id=?').run(id);
+    db.close();
+  }
+});
+
+test('the Insights overview leads from each part to its page and back', async ({ page }) => {
+  const db = new DatabaseSync(path.join(path.dirname(process.env.VERENU_SESSION_ACCESS_FILE), 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const text = 'Synthetic overview words overview words';
+  const row = db.prepare("INSERT INTO transcriptions(raw_text,clean_text,words,duration_ms,api_used,app_name) VALUES(?,?,5,2000,'fixture','Synthetic app') RETURNING id").get(text, text);
+  countWords(db, 5);
+  try {
+    await page.reload();
+    await page.locator('[data-debug-id="nav.insights"]').click();
+    const places = page.locator('[data-insight="places"]');
+    await expect(places).toBeVisible();
+    await expect(page.locator('.insights')).toContainText('By time of day');
+    await expect(page.locator('.part').filter({ has: places }).last()).toContainText('Synthetic App');
+    await places.click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Apps and sites' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(places).toBeFocused();
+  } finally {
+    db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
+    countWords(db, -5);
+    db.close();
+  }
+});

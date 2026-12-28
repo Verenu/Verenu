@@ -141,6 +141,16 @@
     if (failure && !(after && describeDevice(after, now).problem)) say(formatSyncError(failure, `Could not sync with ${device.name}`), true);
   }
 
+  /** The ones worth asking right now. A device that is off catches up on its own. */
+  const reachable = $derived(peers.filter((device) => device.online));
+  let syncingAll = $state(false);
+  async function syncAll() {
+    if (syncingAll || syncingUuid) return;
+    syncingAll = true;
+    for (const device of reachable) await syncNow(device);
+    syncingAll = false;
+  }
+
   function takeStep(device: PairedDevice, step: NextStep) {
     if (step === 'retry') void syncNow(device);
     else if (step === 'remove') confirmRemove = device;
@@ -247,7 +257,7 @@
   />
 {:else}
 <div class="top">
-  <SyncStatusCard {summary} count={peers.length} thisIcon={isAndroid ? 'phone' : 'monitor'} otherIcon={peers.length ? deviceIcon(peers[0].name) : 'plus'} />
+  <SyncStatusCard {summary} count={peers.length} thisIcon={isAndroid ? 'phone' : 'monitor'} otherIcon={peers.length ? deviceIcon(peers[0].name) : 'plus'} syncing={syncingAll || !!syncingUuid} onsync={reachable.length ? () => void syncAll() : undefined} />
 
   {@render notices()}
 </div>

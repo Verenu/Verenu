@@ -292,20 +292,18 @@ test('Quality compares two models and is still chosen after a reload', async ({ 
     await expect(page.locator('.models-body:not(.hydrating)')).toBeVisible();
   };
   const row = page.locator(`[data-setting-target="api-key-${provider.id}"]`);
-  const quality = row.getByRole('radio', { name: 'Quality', exact: true });
+  const quality = page.locator('.running').getByRole('radio', { name: 'Quality', exact: true });
   try {
     await session.invoke('save_setting', { key: 'custom_providers', value: [provider] });
     await session.invoke('save_setting', { key: 'transcription_default_model', value: 'groq/whisper-large-v3-turbo' });
     await open();
     await row.getByRole('button', { name: `Use ${provider.name}`, exact: true }).click();
     await expect(row).toContainText('In use');
-    await row.locator('.hit').click();
     await quality.click();
     await expect.poll(async () => (await session.invoke('get_all_settings')).dual_transcription_enabled).toBe(true);
     const saved = await session.invoke('get_all_settings');
     expect([saved.transcription_default_model, ...saved.transcription_fallback_models].filter(id => id.startsWith(provider.id))).toHaveLength(2);
     await open();
-    await row.locator('.hit').click();
     await expect(quality).toBeChecked();
     expect((await session.invoke('get_all_settings')).transcription_default_model).toBe(saved.transcription_default_model);
     await page.screenshot({ path: test.info().outputPath('model-selection-quality.png') });

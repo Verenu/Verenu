@@ -295,7 +295,7 @@
       {#key session.tab}
         <div class="screen" in:enter>
           {#if session.tab}{@render screen(session.tab, data)}
-          {:else}<Overview {data} {rows} metric={session.metric} {github} {rangeText} onmetric={(metric) => (session.metric = metric)} onopen={open} />{/if}
+          {:else}<Overview {data} {rows} {pricing} {placeName} metric={session.metric} {github} {rangeText} onmetric={(metric) => (session.metric = metric)} onopen={open} />{/if}
         </div>
       {/key}
     </div>

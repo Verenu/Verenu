@@ -6,16 +6,20 @@
   import type { GithubSnapshot } from './github';
   import { fmtDayLong, fmtNumber } from './helpers';
   import type { InsightsRow } from './overview';
+  import OverviewDetails from './OverviewDetails.svelte';
+  import type { PricingSnapshot } from './pricing';
   import { setTypingWpm, typing, TYPING_MAX, TYPING_MIN } from './session.svelte';
-  import { fmtSpokenDuration, keptShare, savedAgainstTyping, type ChartMetric, type InsightsTab } from './story';
-  import type { InsightsPayload } from './types';
+  import { fmtChange, fmtSpokenDuration, keptShare, savedAgainstTyping, type ChartMetric, type InsightsTab } from './story';
+  import type { InsightsPayload, InsightsPlace } from './types';
 
-  let { data, metric, rows, github = null, rangeText, onmetric, onopen }: {
+  let { data, metric, rows, pricing = null, github = null, rangeText, placeName, onmetric, onopen }: {
     data: InsightsPayload;
     metric: ChartMetric;
     rows: InsightsRow[];
+    pricing?: PricingSnapshot | null;
     github?: GithubSnapshot | null;
     rangeText: string;
+    placeName: (name: string, kind: InsightsPlace['kind']) => string;
     onmetric: (metric: ChartMetric) => void;
     onopen: (tab: InsightsTab) => void;
   } = $props();
@@ -31,6 +35,15 @@
     { metric: 'pace', label: 'Pace', value: data.totals.avg_wpm > 0 ? fmtNumber(data.totals.avg_wpm) : '–', unit: data.totals.avg_wpm > 0 ? 'wpm' : '' },
   ]);
   const quiet = $derived(data.totals.total_transcriptions === 0);
+  /** One plain sentence about the chosen figure, for the line under the chart. */
+  const remark = $derived.by(() => {
+    const { words_in_range: words, words_prev_range: before, best_wpm: best } = data.totals;
+    if (metric === 'pace') return best > 0 ? `Your fastest dictation was ${fmtNumber(best)} words a minute.` : '';
+    const change = data.range_days > 0 && before > 0 ? fmtChange(words, before) : null;
+    if (!change) return '';
+    const past = `the ${data.range_days} days before`;
+    return change.direction === 'same' ? `About as much as in ${past}.` : `${change.direction === 'up' ? 'Up' : 'Down'} ${change.text} from ${past}.`;
+  });
   const lastActive = $derived([...data.streak_daily].reverse().find((day) => day.words > 0));
 </script>
 
@@ -78,20 +91,10 @@
         {/if}
       </span>
     </Dropdown>
-  {/if}
+  {:else}{remark}{/if}
 </div>{/if}
 
-<ul class="rows">
-  {#each rows as row (row.tab)}
-    <li>
-      <button type="button" data-insight={row.tab} onclick={() => onopen(row.tab)}>
-        <span class="row-label">{row.label}</span>
-        <span class="row-value" title={row.value}>{row.value}</span>
-        <Icon name="chevronRight" size={15} />
-      </button>
-    </li>
-  {/each}
-</ul>
+{#if !quiet}<OverviewDetails {data} {rows} {pricing} {placeName} {onopen} />{/if}
 
 <style>
   .quiet { margin: 0 0 var(--s-8); color: var(--ink-mute); font-size: var(--fs-lead); }
@@ -106,15 +109,6 @@
   .figure-value small { margin-left: 5px; font-size: var(--fs-lead); font-weight: 500; letter-spacing: 0; }
   @media (hover: hover) { .figure:hover { background: var(--control-hover); } }
   .figure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-
-  .rows { margin: var(--s-4) 0 0; padding: 0; list-style: none; }
-  .rows li + li { border-top: 1px solid var(--line-soft); }
-  .rows button { display: flex; align-items: center; gap: var(--s-3); width: calc(100% + 2 * var(--s-3)); min-height: 48px; margin: 0 calc(-1 * var(--s-3)); padding: 0 var(--s-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-faint); font: inherit; font-size: var(--fs-body); text-align: left; cursor: pointer; transition: background-color var(--ui-duration-fast) var(--ui-ease-out); }
-  @media (hover: hover) { .rows button:hover { background: var(--control-hover); } }
-  .rows button:active { background: var(--control-active); }
-  .rows button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-  .row-label { flex: 0 0 auto; color: var(--ink-strong); font-weight: 500; }
-  .row-value { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--ink-mute); text-align: right; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
   .against { min-height: 24px; margin-top: var(--s-2); color: var(--ink-mute); font-size: var(--fs-small); }
   .typing-speed { display: inline-block; }
@@ -133,7 +127,6 @@
     .figures { justify-content: space-between; gap: 0; margin-bottom: var(--s-5); }
     .figure-value { font-size: 24px; }
     .figure-value small { margin-left: 3px; font-size: var(--fs-small); }
-    .rows button { min-height: 52px; }
     .against { position: relative; }
     .typing-speed.typing-speed { position: static; }
   }

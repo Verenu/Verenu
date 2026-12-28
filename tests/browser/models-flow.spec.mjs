@@ -37,13 +37,11 @@ test('choosing a service names it in the status line, and its level can change',
     await expect(status).toContainText(`Switched to ${provider.name}.`);
     await expect(row).toContainText('In use');
 
-    await row.locator('.hit').click();
-    const levels = row.getByRole('radiogroup', { name: 'Speed or quality' });
+    const levels = page.getByRole('radiogroup', { name: 'Speed or quality' });
     await levels.getByRole('radio', { name: 'Quality', exact: true }).click();
     await expect.poll(async () => (await saved()).dual_transcription_enabled).toBe(true);
     await expect(levels.getByRole('radio', { name: 'Quality', exact: true })).toBeChecked();
     await openModels(page);
-    await row.locator('.hit').click();
     await expect(levels.getByRole('radio', { name: 'Quality', exact: true })).toBeChecked();
     await page.screenshot({ path: testInfo.outputPath('models-service.png') });
   } finally {
@@ -66,18 +64,17 @@ test('Undo puts the previous models back', async ({ page, session }) => {
   }
 });
 
-test('More options shows the two steps in order and remembers that it is open', async ({ page, session }, testInfo) => {
+test('the two steps are on the page in order, and More options remembers that it is open', async ({ page, session }, testInfo) => {
   const before = await session.invoke('get_all_settings');
   try {
     await session.invoke('save_setting', { key: 'advanced_model_ui', value: false });
     await openModels(page);
     const transcription = page.locator('[data-setting-target="models-transcription"]');
     const cleanup = page.locator('[data-setting-target="models-cleanup"]');
-    await expect(transcription).toHaveCount(0);
-    await page.getByRole('button', { name: 'More options', exact: true }).click();
-    await expect.poll(async () => (await session.invoke('get_all_settings')).advanced_model_ui).toBe(true);
-    await expect(transcription.locator('.label')).toHaveText('Speech model');
-    await expect(cleanup.locator('.label')).toHaveText('Cleanup model');
+    const compare = page.getByRole('switch', { name: 'Compare two speech models' });
+    await expect(compare).toHaveCount(0);
+    await expect(transcription.locator('.label')).toContainText('Speech model');
+    await expect(cleanup.locator('.label')).toContainText('Cleanup model');
     await expect(transcription.getByRole('button', { name: 'Change model' })).toBeVisible();
     await expect(transcription.getByRole('button', { name: 'Add backup' })).toBeVisible();
     await expect(cleanup.getByRole('button', { name: /Edit prompt/ })).toBeVisible();
@@ -86,9 +83,11 @@ test('More options shows the two steps in order and remembers that it is open', 
       const [first, second] = [await transcription.boundingBox(), await cleanup.boundingBox()];
       return second.y > first.y + first.height - 1;
     }).toBe(true);
-    await expect(page.getByRole('switch', { name: 'Compare two speech models' })).toBeVisible();
+    await page.getByRole('button', { name: 'More options', exact: true }).click();
+    await expect.poll(async () => (await session.invoke('get_all_settings')).advanced_model_ui).toBe(true);
+    await expect(compare).toBeVisible();
     await openModels(page);
-    await expect(transcription).toBeVisible();
+    await expect(compare).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
     await page.screenshot({ path: testInfo.outputPath('models-more-options.png') });
   } finally {
@@ -149,6 +148,32 @@ test('"Connect and use" switches to that service once its key is saved', async (
     await row.getByRole('button', { name: 'Connect and use OpenAI', exact: true }).click();
     await expect.poll(saved).toMatch(/^openai\//);
     await expect(row).toContainText('In use');
+  } finally { await restore(page, session, before); }
+});
+
+test('the page tells a chosen model from the backup that answers, and keeps the two backup orders apart', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  const speech = page.locator('[data-setting-target="models-transcription"]');
+  const backups = page.locator('[data-setting-target="models-backups"]');
+  try {
+    for (const [key, value] of Object.entries({
+      custom_providers: [], transcription_default_model: 'groq/whisper-large-v3-turbo', transcription_fallback_models: ['openai/gpt-transcribe'],
+      cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_fallback_models: ['google/gemini-3.5-flash-lite'], cleanup_enabled: true, dual_transcription_enabled: false, model_selection_mode: 'manual',
+    })) await session.invoke('save_setting', { key, value });
+    await fakeKeys(page, ['groq', 'openai', 'google']);
+    await openModels(page);
+    await expect(speech).not.toContainText('Not in use');
+    await expect(backups).toContainText('Speech: OpenAI. Cleanup: Gemini.');
+    await backups.getByRole('button', { name: 'Change', exact: true }).click();
+    // Never on Remove, where one more Enter would drop the backup.
+    await expect(speech.getByRole('button', { name: 'Add backup' })).toBeFocused();
+
+    await fakeKeys(page, ['openai']);
+    await openModels(page);
+    await expect(speech.locator('.label')).toContainText('Not in use');
+    await expect(speech.locator('.fallback-chip-item')).toContainText('In use');
+    await expect(page.getByTestId('dictation-status')).toContainText('Your voice goes to OpenAI.');
+    await expect(page.getByTestId('dictation-status')).toContainText('Cleanup is not working.');
   } finally { await restore(page, session, before); }
 });
 

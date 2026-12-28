@@ -236,6 +236,7 @@ export function travel(node: HTMLElement, name: string) {
 
 export function listItemCollapse(node: HTMLElement, params: MotionTransitionParams = {}) {
   const duration = motionMs(params.duration ?? 200);
+  if (reducedMotionEnabled()) return { duration, css: (t: number) => `opacity: ${t};` };
   const style = getComputedStyle(node);
   const height = node.offsetHeight;
   const paddingTop = parseFloat(style.paddingTop) || 0;

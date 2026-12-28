@@ -21,6 +21,7 @@ describe('where a dictation goes', () => {
 
   it('says when cleanup is off', () => {
     expect(dictationRoute('groq/whisper-large-v3', []).detail).toContain('Cleanup is off');
+    expect(dictationRoute('groq/whisper-large-v3', [], null, null, true).detail).toContain('Cleanup is not working');
   });
 
   it('names every service it may start with when it picks the fastest', () => {

@@ -23,7 +23,7 @@ async function openSync(page, status = snapshot()) {
     syncStore.status = next;
     syncStore.loaded = true;
   }, status);
-  await expect(page.getByRole('heading', { name: 'Sync', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sync', exact: true, level: 2 })).toBeVisible();
 }
 
 const setStatus = (page, status) => page.evaluate(async (next) => {
@@ -96,7 +96,7 @@ test('Connection editor opens inside its device, closes with Escape, and returns
   await page.keyboard.press('Escape');
   await expect(input).toHaveCount(0);
   await expect(button).toBeFocused();
-  await expect(page.getByRole('heading', { name: 'Sync', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sync', exact: true, level: 2 })).toBeVisible();
 });
 
 test('A device that is only asleep is not a problem, and long names fit', async ({ page }) => {

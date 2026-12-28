@@ -23,7 +23,9 @@
   const importedSkills = $derived(t3State.status?.skills ?? []);
   const skillNames = $derived(sortedSkillNames(importedSkills));
   const skillCount = $derived(skillNames.length);
-  const activeCount = $derived(skillNames.filter((name) => !isSkillExcluded(connection?.excludedSkills, name)).length);
+  const activeSkills = $derived(skillNames.filter((name) => !isSkillExcluded(connection?.excludedSkills, name)));
+  const activeCount = $derived(activeSkills.length);
+  const SHOWN_SKILLS = 8;
   const skillsText = $derived(`${activeCount === skillCount ? skillCount : `${activeCount} of ${skillCount}`} ${skillCount === 1 ? 'skill' : 'skills'}`);
   const expired = $derived(!!connection && connection.expiresAt * 1000 <= now);
   const dictionary = $derived(connection ? dictionaryStatus(connection, now) : null);
@@ -130,6 +132,12 @@
 >
   {#snippet icon()}<img src={t3Icon} alt="" />{/snippet}
 
+  {#if !isAndroid && !editing && activeSkills.length}
+    <p class="skills"><span>Skills you can say</span>{#each activeSkills.slice(0, SHOWN_SKILLS) as name (name)}<code>${name}</code>{/each}{#if activeSkills.length > SHOWN_SKILLS}<span>and {activeSkills.length - SHOWN_SKILLS} more</span>{/if}</p>
+  {:else if !isAndroid && !editing && t3State.status && !connection}
+    <dl class="int-facts example"><dt>You say</dt><dd>use the file PR skill</dd><dt>It types</dt><dd>use the <code>$file-pr</code> skill</dd></dl>
+  {/if}
+
   {#if editing}
     <form class="int-form" onsubmit={connect} aria-busy={t3State.connecting} transition:unfold>
       <label for="t3-pairing-link">{connection ? 'New pairing link' : 'T3 Code pairing link'}</label>
@@ -179,3 +187,9 @@
     restoreFocus={() => document.getElementById('t3-integration-menu') ?? document.getElementById('t3-setup')}
   />
 {/if}
+
+<style>
+  .skills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 22px; }
+  .skills span:first-child { margin-right: 4px; }
+  code { padding: 1px 6px; overflow-wrap: anywhere; border-radius: 5px; background: var(--paper-2); color: var(--ink-soft); font-family: var(--mono); font-size: var(--fs-caption); }
+</style>

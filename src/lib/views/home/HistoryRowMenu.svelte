@@ -64,6 +64,8 @@
 
     const away = (event: Event) => {
       if (event.target instanceof Node && (menu?.contains(event.target) || trigger.contains(event.target))) return;
+      // The list can report a scroll while it settles without moving anything.
+      if (event.type === 'scroll' && Math.abs(trigger.getBoundingClientRect().top - anchor.top) < 1) return;
       close();
     };
     window.addEventListener('pointerdown', away);

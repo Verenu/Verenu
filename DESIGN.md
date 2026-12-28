@@ -76,17 +76,19 @@ Insights sets the pattern. The title of a chart says what it shows ("You talk mo
 
 ## Page layout
 
+Verenu is a tool, not a showcase. Fill a page with what people came for, at normal text sizes: the models in use, the top apps, the devices. Do not fill it with large sentences, artwork, or a list of links to the real content. Motion answers something the person did or something that just happened. One small touch of character on a page is enough, such as the keys in the Home banner.
+
 Home, Insights, and context group pages sit in one centered column, `--page-column` in `src/theme.css`. A page starts with its title on the left and at most one control or readout on the right. Insights has two, the context group and the period, because each needs its own name on screen. The content follows without a description. On Linux the header takes `--native-chrome-below-clearance` as its top margin so the title clears the window controls and stays on the same line on every page. Settings keeps its own narrower measure and the legacy two-pane pages keep `--page-max`; both take the same top clearance, so only their left edge differs.
 
 ### Models & providers
 
-One page, id `models`. The old Providers id, `keys`, still opens it, so keep that alias for saved links and setup. The order answers four questions: does it work, what can run dictation, what happens when that stops, and how do I choose exact models.
+One page, id `models`. The old Providers id, `keys`, still opens it, so keep that alias for saved links and setup. The order answers four questions: what runs my dictation now, what else can run it, what happens when that stops, and what can I fine-tune.
 
-- **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. When speech and cleanup go to different services, or an undo is on offer, one sentence from `dictationRoute` says where the voice and the text go and what that costs. With one service for both, its row says "In use" and the sentence stays away. It reads both steps, so never write "stays on this computer" by hand.
+- **Status first.** `DictationProblems` lists what is wrong from `dictationHealth.ts`, worst first, each with the one button that fixes it. Below it, **In use now** shows the two steps with their exact models, how long each usually takes, the choice between speed and quality, and one sentence from `dictationRoute` about where the voice and the text go and what that costs. That sentence reads both steps, so never write "stays on this computer" by hand.
 - **Rows, not cards.** Every choice is a `ServiceRow` with a name, a short price, and its state. Where the voice goes is in the open row. Prices, privacy, and key steps live in `providerFacts.ts` with the month they were checked. Update them there only.
 - **Adding a service is a dialog.** `AddServiceDialog` has two steps, pick then connect. The headings say what a service can do, so tiles carry only a logo and a name. A service from the list asks for a key and nothing else; its address and models wait under More options.
-- **Plain words.** Say service, backup, speech, and cleanup. "API key" is explained once, by `KEY_NOTE`, under the field for the key. Model names appear only when a size is in use and inside More options.
-- **More options.** Exact models, one row for speech and one for cleanup, their backups in order, and memory stay in one disclosure whose state is the saved `advanced_model_ui`.
+- **Plain words.** Say service, backup, speech, and cleanup. "API key" is explained once, by `KEY_NOTE`, under the field for the key. Model names appear in **In use now** and where someone picks one.
+- **More options.** Service order, comparing two models, and memory stay in one disclosure whose state is the saved `advanced_model_ui`. The phone keeps the two model rows in there as well.
 
 ### Dictation pill
 

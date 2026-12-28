@@ -102,6 +102,7 @@
   .integration :global(.int-help) { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; margin: 8px 0 0; max-width: 62ch; text-wrap: pretty; }
   .integration :global(.int-error) { color: var(--danger); font-size: var(--fs-small); line-height: 1.5; margin: 8px 0 0; overflow-wrap: anywhere; }
   .integration :global(.int-facts) { display: grid; font-size: var(--fs-small); gap: 4px 16px; grid-template-columns: max-content minmax(0, 1fr); line-height: 1.5; margin: 4px 0 2px; }
+  .integration :global(.int-facts.example) { grid-template-columns: 56px minmax(0, 1fr); margin: 8px 0 0; }
   .integration :global(.int-facts dt) { color: var(--ink-mute); }
   .integration :global(.int-facts dd) { color: var(--ink-soft); margin: 0; overflow-wrap: anywhere; }
 

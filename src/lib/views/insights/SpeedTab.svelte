@@ -6,7 +6,7 @@
   import { costPerThousandWords, fmtPercent } from './analytics';
   import ChartFrame from './ChartFrame.svelte';
   import { fmtDuration, fmtNumber } from './helpers';
-  import { hasUnknownPrice, isLocalModel, modelRows, money } from './overview';
+  import { hasUnknownPrice, hasWaits, isLocalModel, modelRows, money } from './overview';
   import { estimateCost, type PricingSnapshot } from './pricing';
   import { barPath, fmtWait } from './story';
   import type { InsightsPayload, InsightsProviderUsage } from './types';
@@ -54,7 +54,7 @@
   <div><EmptyState icon="gauge" title="No timings in this period" /></div>
 {/if}
 
-{#if speed.measured > 0}
+{#if hasWaits(data)}
   <section class="block" aria-labelledby="wait-h">
     <h2 id="wait-h">{speed.measured === 1 ? `Your text took ${fmtWait(speed.median_ms)}` : `Your text usually takes ${fmtWait(speed.median_ms)}`}</h2>
     <div class="chart">

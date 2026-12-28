@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { flushSync, onMount, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { fade } from 'svelte/transition';
+  import { fade, fly } from 'svelte/transition';
   import { appStore } from '../../stores';
-  import { MOTION_MS, motionMs } from '../../motion';
+  import { MOTION_MS, listItemCollapse, motionMs, motionPx, reducedMotionEnabled, unfold } from '../../motion';
   import { feedbackUrl } from '../../feedback';
   import { openExternal } from '../../openExternal';
   import Callout from '../../components/Callout.svelte';
@@ -122,14 +122,61 @@
   }
 
   async function toggleOpen(id: number, button: HTMLElement) {
-    if (!openRows.delete(id)) {
-      openRows.add(id);
-      return;
-    }
-    // Closing a long entry from its end would leave the reader far below it.
+    const text = button.parentElement?.querySelector<HTMLElement>('.day-text');
+    const from = text?.offsetHeight ?? 0;
+    const closing = openRows.delete(id);
+    if (!closing) openRows.add(id);
     await tick();
-    button.closest('.day-row')?.scrollIntoView({ block: 'nearest' });
+    // Closing a long entry from its end would leave the reader far below it.
+    if (closing) button.closest('.day-row')?.scrollIntoView({ block: 'nearest' });
+    if (!text) return;
+    // Pressed again halfway: turn around from the height it has now.
+    for (const running of text.getAnimations()) running.cancel();
+    text.classList.remove('closing');
+    const to = text.offsetHeight;
+    if (from === to || reducedMotionEnabled()) return;
+    // The text keeps its lines until the box has closed over them.
+    text.classList.toggle('closing', closing);
+    const animation = text.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: MOTION_MS.panel, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+    animation.onfinish = () => text.classList.remove('closing');
   }
+
+  /**
+   * Rows come and go while scrolling, which must not animate. Only two things do: a dictation that just
+   * arrived makes room for itself, and one that was deleted closes its gap.
+   */
+  const arrived = new SvelteSet<number>();
+  const deleted = new Set<number>();
+  let newest: number | null = null;
+  $effect.pre(() => {
+    const top = recents[0]?.id ?? null;
+    untrack(() => {
+      if (newest !== null && top !== null && top > newest && !filtersActive) {
+        const fresh = recents.filter((entry) => entry.id > newest!);
+        // More than a few at once is another device catching up, not someone talking.
+        if (fresh.length <= 3) for (const { id } of fresh) { arrived.add(id); setTimeout(() => arrived.delete(id), 1600); }
+      }
+      if (top !== null) newest = Math.max(newest ?? 0, top);
+    });
+  });
+  const still = { duration: 0 };
+  const arrive = (node: HTMLElement, id: number) => (arrived.has(id) ? () => {
+    // "Show all" counts towards the height it opens to. Added afterwards, it would push the list down in one jump.
+    const text = node.querySelector<HTMLElement>('.day-text');
+    if (text && text.scrollHeight > text.clientHeight + 2) flushSync(() => longRows.add(id));
+    return unfold(node);
+  } : still);
+  const remove = (node: HTMLElement, id: number) => (deleted.delete(id) && !recents.some((entry) => entry.id === id) ? listItemCollapse(node) : still);
+
+  // Another search or app: the new rows come up out of the old ones instead of blinking in.
+  let shownFilter = '';
+  $effect(() => {
+    void recents;
+    const filter = `${appFilter ?? ''} ${search.trim()}`;
+    if (filter === shownFilter) return;
+    shownFilter = filter;
+    untrack(() => listEl)?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: motionMs(MOTION_MS.base), easing: 'ease-out' });
+  });
 
   let menu = $state.raw<{ entry: Entry; trigger: HTMLElement; keyboard: boolean } | null>(null);
 
@@ -361,7 +408,7 @@
   {/if}
 {:else}
   <div class="history-head" bind:this={headEl}>
-    <h2 class="history-day">{recents.length === 0 ? 'History' : day}</h2>
+    <h2 class="history-day">{#key day}<span in:fly={{ y: motionPx(5), duration: motionMs(MOTION_MS.base) }}>{recents.length === 0 ? 'History' : day}</span>{/key}</h2>
     <HistoryToolbar {search} {apps} {installedApps} {appFilter} {onSearchChange} {onAppFilterChange} />
   </div>
 
@@ -388,10 +435,12 @@
             class:just-copied={copiedId === entry.id}
             data-item
             use:measured={item}
+            in:arrive|global={entry.id}
+            out:remove|global={entry.id}
             onpointerdown={() => { hadSelection = hasSelection(); }}
             onclick={(event) => copyFromRow(entry, event)}
           >
-            {#if copiedId === entry.id}<span class="copy-wash" aria-hidden="true"></span>{/if}
+            {#if copiedId === entry.id || arrived.has(entry.id)}<span class="copy-wash" aria-hidden="true"></span>{/if}
             <div class="day-app" title={details(entry)}>
               {#if entry.website_domain}
                 <SiteIcon domain={entry.website_domain} size={18} />
@@ -447,7 +496,7 @@
       note={details(entry)}
       oncopy={() => onCopy(entry)}
       onviewlogs={() => onViewLogs(entry)}
-      ondelete={() => onDelete(entry)}
+      ondelete={() => { deleted.add(entry.id); onDelete(entry); }}
       onclose={() => { menu = null; }}
     />
   {/key}
@@ -472,6 +521,7 @@
   :global(:is(.app-linux, .app-windows)) .history-head { padding-top: var(--native-titlebar-height, 36px); margin-top: -20px; }
 
   .history-day { flex: 0 0 auto; margin: 0; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; line-height: 30px; }
+  .history-day span { display: inline-block; }
 
   .day-head {
     box-sizing: border-box;
@@ -496,15 +546,18 @@
   .day-row,
   .day-row button { scroll-margin-top: 96px; }
   /* The highlight reaches past the text, so rows line up with the page title. */
-  .day-row:hover::before,
-  .day-row.menu-open::before {
+  .day-row::before {
     content: '';
     position: absolute;
     z-index: -1;
     inset: 0 -10px;
     border-radius: var(--r-sm);
     background: var(--paper-2);
+    opacity: 0;
+    transition: opacity var(--ui-duration-base) var(--ui-ease-out), background-color var(--ui-duration-press) var(--ui-ease-out);
   }
+  .day-row:hover::before,
+  .day-row.menu-open::before { opacity: 1; transition-duration: 60ms; }
 
   .day-app { display: flex; align-items: center; gap: 9px; min-width: 0; height: 21px; color: var(--ink-mute); font-size: var(--fs-small); }
   .day-app-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -522,7 +575,7 @@
     line-height: 21px;
     overflow-wrap: anywhere;
   }
-  .day-text.open { display: block; white-space: pre-wrap; }
+  .day-text.open, .day-text:global(.closing) { display: block; white-space: pre-wrap; }
   .recovery .day-text { display: inline; color: inherit; font-size: inherit; line-height: inherit; }
 
   .day-more { margin: 4px 0 0; padding: 0; border: 0; background: none; color: var(--ink-mute); font: 500 var(--fs-small)/18px var(--sans); }
@@ -532,7 +585,8 @@
   /* The time gives its place to the actions, so a row never changes size. */
   .day-end { position: relative; height: 21px; text-align: right; }
   .day-time { color: var(--ink-mute); font-size: var(--fs-small); line-height: 21px; white-space: nowrap; }
-  .day-actions { position: absolute; top: -4px; right: -6px; display: flex; gap: 2px; opacity: 0; }
+  .day-actions { position: absolute; top: -4px; right: -6px; display: flex; gap: 2px; opacity: 0; transition: opacity var(--ui-duration-fast) var(--ui-ease-out); }
+  .day-time { transition: opacity var(--ui-duration-fast) var(--ui-ease-out); }
   .day-row:hover .day-actions,
   .day-row:has(:focus-visible) .day-actions,
   .menu-open .day-actions { opacity: 1; }
@@ -568,6 +622,14 @@
 
   @media (hover: hover) {
     .day-row { cursor: pointer; }
+    .day-row:active:not(:has(button:active))::before { background: var(--control-active); }
+  }
+  /* The buttons come out of the edge the time leaves toward. */
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .day-actions .icon-btn { translate: 6px 0; transition: translate var(--ui-duration-base) var(--ui-ease-out), background-color var(--ui-duration-fast) var(--ui-ease-out), color var(--ui-duration-fast) var(--ui-ease-out), transform var(--ui-duration-press) var(--ui-ease-out); }
+    .day-row:hover .day-actions .icon-btn,
+    .day-row:has(:focus-visible) .day-actions .icon-btn,
+    .menu-open .day-actions .icon-btn { translate: 0 0; }
   }
 
   .load-older { display: flex; justify-content: center; padding-top: 20px; }
@@ -595,7 +657,7 @@
     /* A tap leaves its hover fill behind, which would sit on the text below. */
     .day-actions .icon-btn { width: 40px; height: 40px; }
     .day-actions .icon-btn:not(:active) { background: none; }
-    .day-row:hover::before { content: none; }
+    .day-row::before { content: none; }
     .day-row:hover .day-time,
     .day-row .day-end.copied .day-actions { opacity: 1; }
   }

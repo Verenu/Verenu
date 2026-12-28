@@ -96,7 +96,7 @@ async function watchFrames(page) {
         settingsRail: box('.rail-list-settings'),
         notices: document.querySelectorAll('.readiness-notice, .loading-state').length,
         rows: document.querySelectorAll('.page-wrapper[data-page="home"] .day-row').length,
-        hint: box('.page-wrapper[data-page="home"] .home-head .hint'),
+        hint: box('.page-wrapper[data-page="home"] .dictate-banner .hint'),
       });
       requestAnimationFrame(tick);
     };
@@ -148,7 +148,7 @@ test('returning to Home repaints the previous rows without a loading state or a 
   try {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByText(text, { exact: true })).toBeVisible();
-    await expect(page.locator('.home-head .hint')).toBeVisible();
+    await expect(page.locator('.dictate-banner .hint')).toBeVisible();
     await expect(page.locator('.stat-stack')).not.toHaveClass(/pending/);
 
     await navButton(page, 'insights').click();
@@ -166,7 +166,7 @@ test('returning to Home repaints the previous rows without a loading state or a 
     expect(Math.max(...frames.map(frame => frame.notices))).toBe(0);
     expect(Math.min(...frames.map(frame => frame.rows))).toBeGreaterThan(0);
     expect(spread(frames.map(frame => frame.hint.width))).toBeLessThan(1);
-    await expect(page.locator('.home-head .hint')).toBeVisible();
+    await expect(page.locator('.dictate-banner .hint')).toBeVisible();
   } finally {
     db.prepare('DELETE FROM transcriptions WHERE id=?').run(row.id);
     countWords(db, -8);

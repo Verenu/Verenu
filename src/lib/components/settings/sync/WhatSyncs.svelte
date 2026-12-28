@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Disclosure from '../../Disclosure.svelte';
+  import Group from '../../Group.svelte';
   import Icon from '../../Icon.svelte';
 
   /** For the phone: without the heading that opens it, and with the names the phone uses. */
@@ -26,11 +26,11 @@
 {#if plain}
   <div class="plain">{@render lists()}</div>
 {:else}
-  <div class="what"><Disclosure label="What syncs" id="what-syncs">{@render lists()}</Disclosure></div>
+  <Group title="What syncs"><div class="what">{@render lists()}</div></Group>
 {/if}
 
 <style>
-  .what { margin-top: var(--s-6); }
+  .what { padding: 8px var(--s-4) 0; }
   .lists { display: grid; gap: 16px 24px; grid-template-columns: 1fr 1fr; padding: 8px 0 14px; }
   h3 { color: var(--ink-mute); font-size: var(--fs-small); font-weight: 500; margin: 0 0 6px; }
   ul { list-style: none; margin: 0; padding: 0; }

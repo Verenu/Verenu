@@ -7,6 +7,8 @@
   import { githubState, refreshGithub, setGithubUsername } from '../../githubStore.svelte';
   import githubLight from '../../../assets/integrations/github-light.svg';
   import githubDark from '../../../assets/integrations/github-dark.svg';
+  import { phone } from '../../phone/phone.svelte';
+  import GithubStrip from './GithubStrip.svelte';
   import IntegrationConfirmDialog from './IntegrationConfirmDialog.svelte';
   import IntegrationMenu from './IntegrationMenu.svelte';
   import IntegrationRow, { type IntegrationProblem, type IntegrationState } from './IntegrationRow.svelte';
@@ -98,6 +100,11 @@
 
 <IntegrationRow name="GitHub" label="GitHub integration" purpose="See your contributions next to your dictated words in Insights." target="github-integration" busy={githubState.loading} {status} {problem} action={!connected && !editing && githubState.ready ? setup : undefined} menu={connected ? menuSnippet : undefined} details={connected && !editing ? details : undefined}>
   {#snippet icon()}<img class="github-light" src={githubLight} alt="" /><img class="github-dark" src={githubDark} alt="" />{/snippet}
+
+  {#if !phone.on && connected && !editing && githubState.snapshot}<GithubStrip snapshot={githubState.snapshot} />{/if}
+  {#if !phone.on && !connected && !editing && githubState.ready}
+    <dl class="int-facts example"><dt>Reads</dt><dd>Your public contribution calendar, without signing in</dd><dt>Shows</dt><dd>A line above your words in Insights, so you can compare the two</dd></dl>
+  {/if}
 
   {#if editing}
     <form class="int-form" onsubmit={connect} transition:unfold>
