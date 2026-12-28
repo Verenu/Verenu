@@ -216,13 +216,14 @@ pub(super) async fn finalize_pipeline_completion(
     {
         Ok(Ok(entry)) => {
             // An app dictation has no durable copy. What is on disk belongs to the user.
-            let is_alone = lock_state(state).is_ok_and(|st| st.is_alone(super::queue::current_run()));
-            if app_session.is_none() && is_alone {
-                super::failover::discard_durable();
-            } else if let Some(id) = ctx.recovery_id.filter(|_| app_session.is_none()) {
+            if let Some(id) = ctx.recovery_id.filter(|_| app_session.is_none()) {
                 super::failover::discard_recording_with(id);
             }
-            if let Some(mut st) = lock_state(state).ok().filter(|_| is_alone) {
+            // Under the lock, so that no other dictation can start and store something meanwhile.
+            if let Some(mut st) = lock_state(state).ok().filter(|st| st.is_alone(super::queue::current_run())) {
+                if app_session.is_none() {
+                    super::failover::discard_durable();
+                }
                 st.failover_session_id = None;
                 st.failover_reuse_id = false;
                 st.failover_started_at_unix = 0;
@@ -344,6 +345,7 @@ pub(super) async fn finalize_pipeline_completion(
             &ctx.cfg.transcription_language,
             protected_initial_case,
             ctx.cfg.paste_in_chunks,
+            &|| lock_state(state).is_ok_and(|st| st.is_capturing()),
         )
         .await
         {

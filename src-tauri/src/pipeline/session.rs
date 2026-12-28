@@ -349,6 +349,19 @@ pub fn start_recording_session_ex_with_context(
     options: RecordingStartOptions,
     captured_context: Option<ResolvedContextIdentity>,
 ) -> Result<(), String> {
+    open_recording(app, state, pill_state, handless, options, captured_context)
+        // The recording before it may have left this to the new one.
+        .inspect_err(|_| super::stages_transcription::note_recording_ended(app))
+}
+
+fn open_recording(
+    app: &AppHandle,
+    state: &SharedState,
+    pill_state: &str,
+    handless: bool,
+    options: RecordingStartOptions,
+    captured_context: Option<ResolvedContextIdentity>,
+) -> Result<(), String> {
     let settings = store::settings_snapshot(app);
     let audio_config = match settings {
         Ok(ref settings) => store::load_audio_config(settings),
@@ -508,6 +521,12 @@ pub fn start_recording_session_ex_with_context(
         let mute_claim = mute_audio.then(crate::media::sound::claim_local_mute);
         (durable_id, prepend_audio, mute_claim)
     };
+    let recovery_id = durable_id.clone();
+    let abandon_recovery = || {
+        if let Some(id) = &recovery_id {
+            super::failover::abandon_live_of(id);
+        }
+    };
     let durable_sink = durable_id.and_then(|id| {
         super::failover::open_live_writer(
             id,
@@ -583,9 +602,7 @@ pub fn start_recording_session_ex_with_context(
                         if let Some(session_id) = exclusive_mic_session_id {
                             crate::system::volume::release_mic(session_id);
                         }
-                        if options.durable {
-                            super::failover::abandon_live();
-                        }
+                        abandon_recovery();
                         return Err(e.to_string());
                     }
                 };
@@ -604,9 +621,7 @@ pub fn start_recording_session_ex_with_context(
                     if let Some(session_id) = exclusive_mic_session_id {
                         crate::system::volume::release_mic(session_id);
                     }
-                    if options.durable {
-                        super::failover::abandon_live();
-                    }
+                    abandon_recovery();
                     return Err(START_CANCELLED.to_string());
                 }
                 if pause_media {
@@ -710,9 +725,7 @@ pub fn start_recording_session_ex_with_context(
             if let Some(session_id) = exclusive_mic_session_id {
                 crate::system::volume::release_mic(session_id);
             }
-            if options.durable {
-                super::failover::abandon_live();
-            }
+            abandon_recovery();
             release_starting_reservation_for_claim(state, mute_claim, options.app_session);
             if let Some(claim) = mute_claim {
                 claim.release();
@@ -807,6 +820,7 @@ pub(crate) async fn discard_recording(
     session: audio::RecordingSession,
     exclusive_mic_session_id: Option<u64>,
 ) {
+    let _closing = super::failover::Closing::begin();
     let _run = CancelledRun { app, run_id: super::state::analytics_run_id(state) };
     let for_app = session.for_app;
     let stopped = tokio::task::spawn_blocking(move || {
@@ -852,6 +866,7 @@ async fn keep_cancelled_recording(
     prepend_audio: Option<CapturedAudio>,
     recording_context: ResolvedContextIdentity,
 ) {
+    let _closing = super::failover::Closing::begin();
     let run = CancelledRun { app, run_id: super::state::analytics_run_id(state) };
     let stopped_capture = match stop_and_capture_audio(app, session, exclusive_mic_session_id).await {
         Ok(capture) => capture,

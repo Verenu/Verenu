@@ -12,12 +12,13 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// The model takes one recording at a time. The dictation before this one can still be using it.
+/// The model takes one recording at a time. The dictation before this one can still be using it,
+/// except on Android, where there is never one before.
 async fn next_permit(manager: &LocalTranscriptionManager) -> Option<super::manager::TranscriptionPermit> {
     let deadline = tokio::time::Instant::now() + LOCAL_TRANSCRIPTION_TIMEOUT;
     loop {
         let permit = manager.transcription_permit();
-        if permit.is_some() || tokio::time::Instant::now() >= deadline {
+        if permit.is_some() || !cfg!(desktop) || tokio::time::Instant::now() >= deadline {
             return permit;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;

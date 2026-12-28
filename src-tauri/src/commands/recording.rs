@@ -361,7 +361,7 @@ pub async fn resume_cancelled_capture(
                 st.failover_reuse_id = false;
                 st.failover_started_at_unix = 0;
             }
-            pipeline::failover::abandon_live();
+            pipeline::failover::abandon_live_of(&capture.id);
             // The recording is kept. Without this, Undo on the pill would only make it vanish.
             if err != pipeline::START_CANCELLED {
                 pipeline::show_clipboard_warning_pill(

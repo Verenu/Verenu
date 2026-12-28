@@ -230,7 +230,7 @@ mod chunk_native_tests {
         let sentinel = "Public synthetic clipboard sentinel";
         write_clipboard(sentinel.into(), true).await.unwrap();
         let text = "First public synthetic line about dictation.\nSecond public synthetic line about clipboard insertion.\nThird public synthetic line about preserving formatting.\nFourth public synthetic line about reviewing the prompt.\nFifth public synthetic line completing this fixture. Unicode: 👩🏽‍💻 café 尾.";
-        let result = inject_text(text, &target, &OFF, true).await;
+        let result = inject_text(text, &target, &OFF, true, &super::super::Quiet(&|| false)).await;
         let preserved = current_clipboard_text().await.as_deref() == Some(sentinel);
         restore_owned_clipboard(Some(original), Some(sentinel)).await;
         assert_eq!(result.unwrap().text, text);
@@ -243,6 +243,7 @@ pub(super) async fn inject_text(
     target: &crate::core::window_geometry::WindowTarget,
     options: &insertion::Options<'_>,
     paste_in_chunks: bool,
+    quiet: &super::Quiet<'_>,
 ) -> anyhow::Result<InjectionOutcome> {
     let _guard = super::injection_lock().lock().await;
     let linux_target = target.linux.as_ref().ok_or_else(|| anyhow::anyhow!(
@@ -288,17 +289,24 @@ pub(super) async fn inject_text(
     };
     if paste_in_chunks {
         let mut backend = ChunkBackend { target: linux_target, expected: None };
-        let result = chunks::paste(&mut backend, &adjusted).await;
+        let result = chunks::paste(&mut backend, &adjusted, quiet).await;
         restore_owned_clipboard(saved, backend.expected.as_deref()).await;
         if let Err(error) = result {
-            insertion::paste_uncertain(&place);
+            if !error.is::<super::TalkingAgain>() {
+                insertion::paste_uncertain(&place);
+            }
             return Err(error);
         }
         insertion::pasted(&adjusted, options, &place, &probe);
         return Ok(InjectionOutcome::new(plan, &probe));
     }
+    quiet.check()?;
     write_clipboard(adjusted.clone(), true).await?;
     tokio::time::sleep(CLIPBOARD_SETTLE).await;
+    if let Err(talking) = quiet.check() {
+        restore_owned_clipboard(saved, Some(&adjusted)).await;
+        return Err(talking);
+    }
     crate::core::hyprland::dispatch_paste_for_target(&linux_target.class_name, &linux_target.tags)
         .map_err(anyhow::Error::msg)?;
     tokio::time::sleep(PASTE_SETTLE).await;

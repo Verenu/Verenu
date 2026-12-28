@@ -197,6 +197,7 @@ pub async fn run_pipeline_fixture(
         &request.config.transcription_language,
         false,
         request.config.paste_in_chunks,
+        &|| false,
     )
     .await?;
     let recent = db::query_recent(&db_handle)?;

@@ -34,7 +34,8 @@ pub struct Queue {
     earlier: Vec<DictationLifecycle>,
     /// An older dictation that became the current one again, because the newer one is over.
     returned: Option<u64>,
-    held: Option<HeldNotice>,
+    /// Oldest first, one of each kind.
+    held: Vec<HeldNotice>,
     /// Failed dictations that the user can still retry, kept until all of them are over.
     failed: Vec<(u64, RetryCapture)>,
 }
@@ -58,7 +59,7 @@ fn working_generation(lifecycle: &DictationLifecycle) -> Option<u64> {
 }
 
 impl AppState {
-    fn is_capturing(&self) -> bool {
+    pub(super) fn is_capturing(&self) -> bool {
         matches!(self.lifecycle, DictationLifecycle::Starting { .. } | DictationLifecycle::Recording { .. })
     }
 
@@ -144,23 +145,25 @@ impl AppState {
 
     /// Whether the pill has more to show once the current dictation is over.
     pub(super) fn has_more_to_show(&self) -> bool {
-        !self.queue.earlier.is_empty() || self.queue.held.is_some()
+        !self.queue.earlier.is_empty() || !self.queue.held.is_empty()
     }
 
     pub(super) fn hold_notice(&mut self, state: &str, message: Option<&str>) {
-        self.queue.held = Some(HeldNotice { state: state.into(), message: message.map(str::to_owned) });
+        // One Retry or Copy covers all of a kind.
+        self.queue.held.retain(|held| held.state != state);
+        self.queue.held.push(HeldNotice { state: state.into(), message: message.map(str::to_owned) });
     }
 
     pub(super) fn holds_paste_failure(&self) -> bool {
-        self.queue.held.as_ref().is_some_and(|held| held.state == "paste_failed")
+        self.queue.held.iter().any(|held| held.state == "paste_failed")
     }
 
     pub(super) fn take_notice_if_idle(&mut self) -> Option<HeldNotice> {
-        self.lifecycle.is_idle().then(|| self.queue.held.take()).flatten()
+        (self.lifecycle.is_idle() && !self.queue.held.is_empty()).then(|| self.queue.held.remove(0))
     }
 
     pub(super) fn forget_notice(&mut self) {
-        self.queue.held = None;
+        self.queue.held.clear();
     }
 
     /// One Retry covers every dictation that failed, in the order they were spoken.
@@ -174,11 +177,59 @@ impl AppState {
     }
 }
 
-fn join(older: RetryCapture, newer: RetryCapture) -> RetryCapture {
-    let mut samples = (*older.audio.samples_16k).clone();
-    samples.extend_from_slice(&newer.audio.samples_16k);
-    let duration_ms = older.audio.duration_ms + newer.audio.duration_ms;
-    RetryCapture { audio: CapturedAudio::from_samples(samples, newer.audio.sample_rate, duration_ms), ..newer }
+/// Each keeps its own window and Context.
+fn join(older: RetryCapture, mut newer: RetryCapture) -> RetryCapture {
+    let mut before = older.split();
+    before.append(&mut newer.before);
+    newer.before = before;
+    newer
+}
+
+impl RetryCapture {
+    /// The dictations to retry, oldest first.
+    pub(super) fn split(mut self) -> Vec<RetryCapture> {
+        let mut all = std::mem::take(&mut self.before);
+        all.push(self);
+        all
+    }
+}
+
+/// Ends a dictation when the work on it stops for any reason, or it would hold up every later text.
+pub(super) struct EndOnDrop {
+    pub(super) state: SharedState,
+    pub(super) generation: u64,
+}
+
+impl Drop for EndOnDrop {
+    fn drop(&mut self) {
+        let mut st = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if st.working_mut(self.generation).is_some() {
+            log::warn!("lifecycle: gen={} ended without saying so", self.generation);
+            st.finish(self.generation);
+        }
+    }
+}
+
+/// Cancels the dictations that are being worked on behind the current one.
+pub(crate) fn cancel_earlier(state: &SharedState) {
+    let Ok(mut st) = lock_state(state) else { return };
+    st.queue.earlier.retain(|earlier| match earlier {
+        DictationLifecycle::Processing(active) => {
+            let _ = active.cancel_tx.send(true);
+            false
+        }
+        _ => true,
+    });
+    TURN.notify_waiters();
+}
+
+/// Makes a retry count as a dictation that is being worked on, so that the next one can start.
+pub(super) fn reserve_retry(state: &SharedState) -> Result<u64, String> {
+    let mut st = lock_state(state).map_err(|e| e.to_string())?;
+    state::reserve_locked(&mut st, None)?;
+    let generation = state::next_pipeline_generation();
+    st.lifecycle = DictationLifecycle::Stopping { generation, prepend_audio: None };
+    Ok(generation)
 }
 
 /// Reserves the start of a dictation of the user, also while an earlier one is being worked on.
@@ -203,6 +254,22 @@ pub(crate) fn reserve_next(state: &SharedState) -> Result<bool, String> {
 /// Waits until every text spoken before this one is inserted and the user is not talking.
 /// False when the dictation was cancelled meanwhile.
 pub(super) async fn enter_finalizing_in_turn(state: &SharedState, generation: u64) -> bool {
+    in_turn(state, generation, state::enter_finalizing_locked).await
+}
+
+/// The same for a retry, which has no processing phase and can insert several texts.
+pub(super) async fn retry_in_turn(state: &SharedState, generation: u64) -> bool {
+    in_turn(state, generation, |st, generation| match st.working_mut(generation) {
+        Some(lifecycle) => {
+            *lifecycle = DictationLifecycle::Finalizing { generation };
+            true
+        }
+        None => false,
+    })
+    .await
+}
+
+async fn in_turn(state: &SharedState, generation: u64, enter: impl Fn(&mut AppState, u64) -> bool) -> bool {
     loop {
         let changed = TURN.notified();
         tokio::pin!(changed);
@@ -214,7 +281,7 @@ pub(super) async fn enter_finalizing_in_turn(state: &SharedState, generation: u6
                     return false;
                 }
                 if st.may_insert(generation) {
-                    return state::enter_finalizing_locked(&mut st, generation);
+                    return enter(&mut st, generation);
                 }
             }
             Err(_) => return false,

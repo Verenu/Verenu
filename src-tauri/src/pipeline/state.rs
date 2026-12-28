@@ -172,6 +172,8 @@ pub struct RetryCapture {
     pub profile: String,
     pub caps_lock_on: bool,
     pub paste_in_chunks: bool,
+    /// Dictations that failed before this one and are retried with it, oldest first.
+    pub before: Vec<RetryCapture>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,7 +290,7 @@ pub fn note_sensitivity_success(state: &SharedState) {
 
 static PIPELINE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
-fn next_pipeline_generation() -> u64 {
+pub(super) fn next_pipeline_generation() -> u64 {
     PIPELINE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
 }
 
@@ -341,20 +343,31 @@ pub(super) fn retry_source(state: &SharedState, newest_only: bool) -> Result<Ret
     }
 }
 
-/// Holds a start reservation and releases it on drop, unless another start replaced it.
+/// Keeps the state busy for a retry and releases it on drop, unless another start replaced it.
 pub(super) struct RetryReservation {
     state: SharedState,
     reservation: u64,
+    /// Lets the next dictation start during the retry. Android has one at a time.
+    pub(super) generation: Option<u64>,
 }
 
 impl RetryReservation {
     pub(super) fn new(state: &SharedState) -> Result<Self, String> {
-        Ok(Self { state: state.clone(), reservation: reserve(state, None)? })
+        if cfg!(desktop) {
+            return Ok(Self { state: state.clone(), reservation: 0, generation: Some(super::queue::reserve_retry(state)?) });
+        }
+        Ok(Self { state: state.clone(), reservation: reserve(state, None)?, generation: None })
     }
 }
 
 impl Drop for RetryReservation {
     fn drop(&mut self) {
+        if let Some(generation) = self.generation {
+            if let Ok(mut st) = lock_state(&self.state) {
+                st.finish(generation);
+            }
+            return;
+        }
         cancel_starting_reservation_with(&self.state, Some(self.reservation), crate::media::sound::coordinated_unmute);
     }
 }
@@ -416,11 +429,11 @@ pub(crate) fn allow_new_dictations(app: &AppHandle) {
 /// Clears the hands-free flag that a failed start left behind. Returns whether nothing runs.
 pub(crate) fn clear_handless_if_idle(state: &SharedState) -> bool {
     let Ok(st) = lock_state(state) else { return false };
-    let is_idle = st.lifecycle.is_idle();
-    if is_idle {
+    // An older dictation can still be worked on.
+    if !st.is_capturing() {
         crate::core::hotkey::set_handless_active(false);
     }
-    is_idle
+    st.lifecycle.is_idle()
 }
 
 pub(crate) fn is_running_for(app: &AppHandle, session: uuid::Uuid) -> bool {
@@ -455,6 +468,7 @@ pub fn release_expired_capture_audio(state: &SharedState) {
     if let Ok(mut st) = lock_state(state) {
         if let Some(retry) = st.retry_capture.as_mut() {
             if retry.captured_at.elapsed() > RETRY_WINDOW {
+                retry.before.clear();
                 release(&mut retry.audio);
             }
         }
@@ -1144,11 +1158,8 @@ pub(super) mod tests {
         assert!(lock_state(&state).unwrap().lifecycle.is_idle());
 
         let retry = RetryReservation::new(&state).unwrap();
-        assert!(cancel_starting_reservation(&state));
-        let app = AppSession::fixture();
-        reserve_starting_for_app(&state, &app).unwrap();
+        assert_eq!(crate::pipeline::reserve_next(&state), Ok(true), "a retry does not hold up the next dictation");
         drop(retry);
-        assert!(!app.is_finished());
         assert!(matches!(lock_state(&state).unwrap().lifecycle, DictationLifecycle::Starting { .. }));
     }
 
@@ -1164,6 +1175,7 @@ pub(super) mod tests {
             profile: String::new(),
             caps_lock_on: false,
             paste_in_chunks: false,
+            before: Vec::new(),
         });
         st.retry_is_newest = true;
     }
@@ -1485,6 +1497,7 @@ pub(super) mod tests {
                 profile: String::new(),
                 caps_lock_on: false,
                 paste_in_chunks: false,
+                before: Vec::new(),
             });
         }
         release_expired_capture_audio(&state);

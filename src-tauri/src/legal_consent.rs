@@ -308,7 +308,8 @@ pub(crate) async fn delete_my_data(app: AppHandle) -> Result<ConsentState, Strin
                 }).await;
             }
             // The ones that were still being worked on behind the recording.
-            while let Some(active) = crate::pipeline::take_active_pipeline_for_escape(shared.inner()) {
+            crate::pipeline::cancel_earlier(shared.inner());
+            if let Some(active) = crate::pipeline::take_active_pipeline_for_escape(shared.inner()) {
                 let _ = active.cancel_tx.send(true);
             }
             crate::pipeline::clear_cancelled_capture(shared.inner());

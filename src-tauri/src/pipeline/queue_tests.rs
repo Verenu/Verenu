@@ -55,6 +55,7 @@ fn retry(spoken: f32) -> RetryCapture {
         profile: String::new(),
         caps_lock_on: false,
         paste_in_chunks: false,
+        before: Vec::new(),
     }
 }
 
@@ -227,12 +228,64 @@ fn one_retry_covers_every_failed_dictation_in_order() {
     let second = speak_another(&state);
     // The newer one fails first.
     for (generation, spoken) in [(second, 0.2), (first, 0.1)] {
-        keep_failed(&state, generation, &retry(spoken));
+        let mut failed = retry(spoken);
+        failed.process_name = format!("app {spoken}");
+        keep_failed(&state, generation, &failed);
         assert!(state::leave_processing_if_owned(&state, generation));
     }
     let kept = state::retry_source(&state, true).expect("something to retry");
-    assert_eq!(*kept.audio.samples_16k, [0.1, 0.1, 0.1, 0.1, 0.2, 0.2, 0.2, 0.2]);
-    assert_eq!(kept.audio.duration_ms, 2000);
+    let kept: Vec<_> = kept.split().into_iter().map(|one| (one.audio.samples_16k[0], one.process_name)).collect();
+    assert_eq!(kept, [(0.1, "app 0.1".to_string()), (0.2, "app 0.2".to_string())], "each for its own window");
+}
+
+#[tokio::test]
+async fn a_dictation_can_start_during_a_retry_and_follows_it() {
+    let state = fresh_state();
+    let retry = state::RetryReservation::new(&state).unwrap();
+    let generation = retry.generation.expect("counts as a dictation");
+    let next = speak_another(&state);
+    assert_eq!(owner(&state, generation), PillOwner::Newer);
+    let following = {
+        let state = state.clone();
+        tokio::spawn(async move { enter_finalizing_in_turn(&state, next).await })
+    };
+    // Two texts of the same retry.
+    for _ in 0..2 {
+        assert!(retry_in_turn(&state, generation).await);
+        tokio::task::yield_now().await;
+        assert!(!following.is_finished());
+    }
+    drop(retry);
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(5), following).await.unwrap().unwrap());
+}
+
+#[test]
+fn work_that_ends_unexpectedly_does_not_hold_up_the_next_text() {
+    let state = fresh_state();
+    let first = speak_another(&state);
+    let second = speak_another(&state);
+    let work = EndOnDrop { state: state.clone(), generation: first };
+    assert!(!lock_state(&state).unwrap().may_insert(second));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _work = work;
+        panic!("synthetic");
+    }))
+    .is_err());
+    assert!(lock_state(&state).unwrap().may_insert(second));
+}
+
+#[test]
+fn the_pill_tells_about_a_failed_paste_and_a_failed_dictation_one_after_the_other() {
+    let state = fresh_state();
+    let mut st = lock_state(&state).unwrap();
+    st.hold_notice("paste_failed", None);
+    st.hold_notice("error", Some("No connection"));
+    st.hold_notice("error", Some("Request was refused"));
+    assert!(st.holds_paste_failure());
+    assert_eq!(st.take_notice_if_idle().unwrap().state, "paste_failed");
+    assert!(st.has_more_to_show());
+    assert_eq!(st.take_notice_if_idle().unwrap().message.as_deref(), Some("Request was refused"));
+    assert!(st.take_notice_if_idle().is_none());
 }
 
 #[test]

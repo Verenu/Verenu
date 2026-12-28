@@ -176,7 +176,8 @@ use pill::{
 };
 #[cfg(target_os = "linux")]
 pub(crate) use pill_position::{placement_backend, PlacementBackend};
-pub(crate) use queue::reserve_next;
+#[cfg_attr(not(desktop), allow(unused_imports))]
+pub(crate) use queue::{cancel_earlier, reserve_next};
 pub(crate) use session::*;
 use stages_cleanup::*;
 #[cfg(test)]
@@ -561,6 +562,8 @@ async fn run_pipeline_with_delivery(
     ended_early: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) {
     let started_at = std::time::Instant::now();
+    // From before the next dictation can start.
+    let closing = failover::Closing::begin();
     let handoff = if let Some(input) = &provided {
         Some((
             None,
@@ -614,6 +617,7 @@ async fn run_pipeline_with_delivery(
         prepend_audio,
         resolved_context_identity,
         ids,
+        closing,
     });
     queue::RUN.scope(generation, work).await;
     settle_pill(&app);
@@ -633,6 +637,7 @@ struct StoppedRecording {
     prepend_audio: Option<CapturedAudio>,
     resolved_context_identity: crate::core::context::ResolvedContextIdentity,
     ids: RunIds,
+    closing: failover::Closing,
 }
 
 /// Everything after the microphone closes. The user may start another dictation meanwhile.
@@ -651,7 +656,10 @@ async fn work_on_recording(recording: StoppedRecording) {
         prepend_audio,
         resolved_context_identity,
         mut ids,
+        closing,
     } = recording;
+    let _end = queue::EndOnDrop { state: state.clone(), generation };
+    let _in_use = ids.recovery.as_deref().map(failover::InUse::new);
     let app_session = lock_state(&state).ok().and_then(|st| st.current_app().cloned());
     let for_app = app_session.is_some();
     if ended_early || for_app {
@@ -774,7 +782,7 @@ async fn work_on_recording(recording: StoppedRecording) {
                     log::error!("pipeline: {err}");
                     telemetry.failed_at(Stage::Capture, FailureCategory::AudioTooLong);
                     reject_with_pill(&app, "Failed to prepare recording audio");
-                    abandon_live_recovery(&app, &telemetry);
+                    abandon_live_recovery(&telemetry);
                     state::leave_stopping_if_owned(&state, generation);
                     return;
                 }
@@ -789,7 +797,7 @@ async fn work_on_recording(recording: StoppedRecording) {
         let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
         if !capture_is_usable(captured_audio.duration_ms, gate_rms, silence_floor) {
             telemetry.failed_at(Stage::Capture, FailureCategory::CaptureFailed);
-            abandon_live_recovery(&app, &telemetry);
+            abandon_live_recovery(&telemetry);
             show_error_pill(&app, AUDIO_STREAM_ERROR_MESSAGE).await;
             state::leave_stopping_if_owned(&state, generation);
             return;
@@ -808,7 +816,7 @@ async fn work_on_recording(recording: StoppedRecording) {
     ) {
         telemetry.discarded(gate_rejection(captured_audio.duration_ms, rms));
         state::note_sensitivity_rejection(&state);
-        abandon_live_recovery(&app, &telemetry);
+        abandon_live_recovery(&telemetry);
         state::leave_stopping_if_owned(&state, generation);
         return;
     }
@@ -855,6 +863,7 @@ async fn work_on_recording(recording: StoppedRecording) {
             );
         }
     }
+    drop(closing);
     if !state::install_processing(&state, generation, active) {
         telemetry.cancelled();
         return;
@@ -997,6 +1006,7 @@ async fn work_on_recording(recording: StoppedRecording) {
         profile: profile.clone(),
         paste_in_chunks: cfg.paste_in_chunks,
         caps_lock_on,
+        before: Vec::new(),
     });
     if let (Some(retry), Ok(mut st)) = (&retry, lock_state(&state)) {
         if st.is_current(generation) {
@@ -1512,8 +1522,8 @@ fn emit_error(app: &AppHandle, message: &str) {
 }
 
 /// An app recording has no recovery file. The one on disk is an earlier recording of the user's.
-fn abandon_live_recovery(app: &AppHandle, telemetry: &PipelineTelemetry) {
-    if telemetry.app().is_none() && !pill::is_overtaken(app) {
+fn abandon_live_recovery(telemetry: &PipelineTelemetry) {
+    if telemetry.app().is_none() {
         failover::abandon_live();
     }
 }
@@ -1559,16 +1569,63 @@ async fn retry_failure(app: &AppHandle, message: &str) -> anyhow::Error {
 async fn run_retry(
     app: &AppHandle,
     state: &SharedState,
-    _reservation: state::RetryReservation,
+    reservation: state::RetryReservation,
     newest_only: bool,
 ) -> anyhow::Result<db::RecentEntry> {
-    let mut capture = match state::retry_source(state, newest_only) {
+    let Some(generation) = reservation.generation else {
+        return retry_all(app, state, None, newest_only).await;
+    };
+    let result = queue::RUN.scope(generation, retry_all(app, state, Some(generation), newest_only)).await;
+    drop(reservation);
+    settle_pill(app);
+    result
+}
+
+/// Several dictations can have failed. Each goes into its own window, in the order they were spoken.
+async fn retry_all(
+    app: &AppHandle,
+    state: &SharedState,
+    generation: Option<u64>,
+    newest_only: bool,
+) -> anyhow::Result<db::RecentEntry> {
+    let capture = match state::retry_source(state, newest_only) {
         Ok(capture) => capture,
         Err(reason) => {
             return Err(retry_failure(app, &reason).await);
         }
     };
     state::note_sensitivity_retry(state);
+    let mut failure = None;
+    let mut last = None;
+    for capture in capture.split() {
+        let result = retry_one(app, state, capture.clone(), generation).await;
+        if let (Err(_), Some(generation)) = (&result, generation) {
+            queue::keep_failed(state, generation, &capture);
+        }
+        match result {
+            Ok(entry) => last = Some(entry),
+            Err(error) => {
+                last = None;
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    match (failure, last) {
+        (None, Some(entry)) => Ok(entry),
+        // The text after it replaced the message.
+        (Some(error), Some(_)) => Err(retry_failure(app, &error.to_string()).await),
+        (error, None) => Err(error.unwrap_or_else(|| anyhow::anyhow!("There is no recording to retry"))),
+    }
+}
+
+async fn retry_one(
+    app: &AppHandle,
+    state: &SharedState,
+    mut capture: RetryCapture,
+    generation: Option<u64>,
+) -> anyhow::Result<db::RecentEntry> {
+    // The shared state describes the next dictation as soon as that starts.
+    let is_current = |st: &AppState| generation.is_none_or(|generation| st.is_current(generation));
     let analytics = app
         .try_state::<crate::analytics::Analytics>()
         .map(|a| a.inner().clone());
@@ -1578,13 +1635,13 @@ async fn run_retry(
         a.retry_attempted(&id, 2, "user_requested");
         id
     });
-    if let Ok(mut st) = lock_state(state) {
+    if let Some(mut st) = lock_state(state).ok().filter(|st| is_current(st)) {
         st.analytics_run_id = run_id.clone();
     }
     let telemetry = PipelineTelemetry::new(analytics, run_id)
         .with_archive(crate::data::archive::Draft::start(app));
     capture.target = capture.target.refreshed();
-    if let Ok(mut st) = lock_state(state) {
+    if let Some(mut st) = lock_state(state).ok().filter(|st| is_current(st)) {
         st.target = capture.target.clone();
         st.pill_placement_stale = true;
     }
@@ -1694,6 +1751,12 @@ async fn run_retry(
     }
     let api_used = append_cleanup_api_used(api_used, &cleanup_api_used);
 
+    if let Some(generation) = generation {
+        if !queue::retry_in_turn(state, generation).await {
+            telemetry.cancelled();
+            return Err(retry_failure(app, "The retry was cancelled").await);
+        }
+    }
     emit_pill_stage(app, "pasting");
     let result = finalize_pipeline_completion(
         app,
