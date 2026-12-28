@@ -36,6 +36,8 @@ export type PillElements = {
 export type PillRest = { rect: { x: number; y: number; width: number; height: number }; interactive: boolean; text: string };
 
 const SLIDE = 10;
+/** How far a sign reaches from its middle. */
+const MARK = 10;
 const HIDDEN = 0.04;
 /** Nothing new shows until what it replaces is this faint. */
 const CLEAR = 0.1;
@@ -447,7 +449,11 @@ export function createPillEngine(
     if (wordWaits) {
       const at = t[WORD + word * 3 + 1];
       const fits = at > left - 20 && at + layout.tw < left + p[W] + 20 && p[H] > layout.h - 14;
-      if (leaving || passing || !fits) waiting = true;
+      // The mark comes to rest just beside them, so its last few pixels count too.
+      const tall = layout.lines * LINE / 2;
+      const touching = Math.abs(p[CX] - at - layout.tw / 2) < layout.tw / 2 + MARK &&
+        Math.abs(p[CY] - t[WORD + word * 3 + 2] - tall) < tall + MARK;
+      if (leaving || passing || touching || !fits) waiting = true;
       else { wordWaits = false; aim(WORD + word * 3, 1, 'fadeIn'); }
     }
     for (let i = 0; i < BUTTONS.length; i++) {
