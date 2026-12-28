@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { invoke } from '../tauri';
+  import { invoke, listen } from '../tauri';
   import { isBrowserDevSession } from '../devSession';
   import { startPolling } from '../polling';
   import { isDictationOnly, type AccessRequest } from '../appAccess';
@@ -28,7 +28,11 @@
     if (busy) return;
     if (shown) {
       // Any difference closes the dialog. The next check opens a new one.
-      if (!next || !sameRequest(shown, next)) close();
+      if (!next || !sameRequest(shown, next)) {
+        close();
+        // A hidden window has no timer to make that next check.
+        if (next && document.hidden) polling?.request();
+      }
     } else if (next) {
       shown = { ...next, opened: ++opened };
       delayAllow();
@@ -71,13 +75,16 @@
   }
 
   onMount(() => {
-    // Verenu shows its window when a request arrives. Becoming visible checks
-    // at once, because browsers slow down timers in a hidden window.
-    polling = startPolling(refresh, 1000, { hiddenIntervalMs: 1000 });
+    // The backend announces each request, so a hidden window needs no timer.
+    // Becoming visible also checks, in case the announcement was missed.
+    const poll = polling = startPolling(refresh, 1000);
+    const unlisten = listen('verenu:agent-request', poll.request);
+    void unlisten.then(poll.request, () => {});
     window.addEventListener('focus', onWindowFocus);
     return () => {
       window.removeEventListener('focus', onWindowFocus);
-      polling?.stop();
+      poll.stop();
+      void unlisten.then((stop) => stop(), () => {});
       clearTimeout(allowTimer);
     };
   });

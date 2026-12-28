@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 #[path = "linux_conflicts.rs"]
 mod conflicts;
+#[path = "linux_desktop_watch.rs"]
+mod desktop_watch;
 #[path = "linux_portal.rs"]
 mod portal;
 #[path = "linux_shortcuts.rs"]
@@ -69,6 +71,7 @@ pub fn update_control_keys(cancel: &str, handsfree: &str) -> Result<(), String> 
     if requested.as_ref() != Some(&keys) {
         *requested = Some(keys);
         CONFIG_GENERATION.fetch_add(1, Ordering::SeqCst);
+        SESSION_WAKE.notify_one();
     }
     Ok(())
 }
@@ -78,6 +81,8 @@ fn requested_control_keys() -> [String; 2] {
         .unwrap_or_else(|| ["Escape".into(), "Space".into()])
 }
 static CONFIG_GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Wakes the portal session for work that cannot wait for the next desktop check.
+static SESSION_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// Automatic rebinds triggered by the periodic desktop check since the last
 /// settled check or user change. Bounded so a persistent failure cannot loop.
 static DESKTOP_REBINDS: AtomicU64 = AtomicU64::new(0);
@@ -488,6 +493,7 @@ pub fn update_keys(keys: &[u32]) -> Result<(), String> {
     shortcut_configuration_for(keys).ok_or("Unsupported Linux shortcut")?;
     *KEYS.lock().map_err(|_| "Shortcut state unavailable")? = keys.to_vec();
     CONFIG_GENERATION.fetch_add(1, Ordering::SeqCst);
+    SESSION_WAKE.notify_one();
     Ok(())
 }
 
@@ -563,6 +569,7 @@ pub fn notify_release() {
         }
         None if pending_release => {
             log::info!("linux hotkey: retaining first tap capture for handsfree");
+            SESSION_WAKE.notify_one();
         }
         _ => log::info!("linux hotkey: consumed application release handoff"),
     }
@@ -578,6 +585,13 @@ fn flush_pending_release(now: Instant) {
             cb();
         }
     }
+}
+
+fn release_pending() -> bool {
+    GESTURE
+        .get()
+        .and_then(|gesture| Some(gesture.lock().ok()?.pending_release.is_some()))
+        .unwrap_or(false)
 }
 
 fn should_cancel_hold(chord_active: bool, handsfree: bool) -> bool {
@@ -851,7 +865,13 @@ fn refresh_space_listening() {
     }
 }
 
-fn register_temporary_controls() {
+/// While idle, an armed control means an earlier disarm failed.
+fn controls_armed() -> bool {
+    ESCAPE_ARMED.load(Ordering::SeqCst) || SPACE_ARMED.load(Ordering::SeqCst)
+}
+
+fn register_temporary_controls() -> bool {
+    let mut registered = true;
     let cancel_key = CANCEL_KEY.lock().map(|key| key.clone()).unwrap_or_default();
     let handsfree_key = HANDSFREE_KEY
         .lock()
@@ -893,10 +913,14 @@ fn register_temporary_controls() {
                 armed.store(false, Ordering::SeqCst);
                 conflicts::status(control, requested.into(), active_id.map(|_| key.into()), vec![]);
             }
-            Err(error) => publish_shortcut_failure(control, requested,
-                portal::Failure::new("Installing secondary shortcut", error)),
+            Err(error) => {
+                registered = false;
+                publish_shortcut_failure(control, requested,
+                    portal::Failure::new("Installing secondary shortcut", error));
+            }
         }
     }
+    registered
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1191,8 +1215,7 @@ async fn run_portal_session(
     if let Ok(mut state) = gesture.lock() {
         *state = PortalGesture::default();
     }
-    let mut configuration_poll = tokio::time::interval(Duration::from_millis(100));
-    let mut desktop_check = Instant::now();
+    let mut desktop = desktop_watch::DesktopWatch::new(crate::core::hyprland::event_socket_path()).await;
     let session_started = Instant::now();
     loop {
         tokio::select! {
@@ -1201,19 +1224,21 @@ async fn run_portal_session(
                 registration_failure(portal::Failure::new("Watching the desktop portal", "The desktop portal restarted or disconnected"));
                 return true;
             },
-            _ = configuration_poll.tick() => {
+            _ = desktop.wait(&SESSION_WAKE, release_pending()) => {
                 flush_pending_release(Instant::now());
                 let mut desktop_changed = false;
-                if desktop_check.elapsed() >= Duration::from_secs(5)
+                if desktop.due()
                     && !CHORD_ACTIVE.load(Ordering::SeqCst)
                     && !HANDLESS.load(Ordering::SeqCst)
                     && PROCESSING.load(Ordering::SeqCst) == 0
+                    && (desktop.needs_full_check(|| conflicts::read_desktop().ok()).await
+                        || controls_armed())
                 {
-                    desktop_check = Instant::now();
                     desktop_changed = shortcuts_need_rebind();
                     if !desktop_changed {
                         DESKTOP_REBINDS.store(0, Ordering::SeqCst);
-                        register_temporary_controls();
+                        let registered = register_temporary_controls();
+                        desktop.settle(conflicts::read_desktop().ok().filter(|_| registered));
                     }
                 }
                 if desktop_changed {
