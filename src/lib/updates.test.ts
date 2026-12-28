@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ betaUpdatesEnabled: false, updateInstalling: false, updateInstalled: false, updateChannelChanging: false, updateChannelRevision: 0, updateInfo: null as unknown }));
+const state = vi.hoisted(() => ({ betaUpdatesEnabled: false, updateInstalling: false, updateInstalled: false, updateChannelChanging: false, updateChannelRevision: 0, updateInfo: null as unknown, settingsOpen: false, currentPage: 'home' }));
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('./stores', () => ({ appStore: state }));
 vi.mock('./tauri', () => ({ invoke }));
@@ -83,4 +83,13 @@ it('discards a check started before a channel change, even if the value changes 
   finish({ version: '0.21.0' });
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(state.updateInfo).toBe(null);
+});
+it('opens Home and checks again when the Android update notification is tapped', async () => {
+  Object.assign(state, { settingsOpen: true, currentPage: 'contexts' });
+  stop = startAutomaticUpdateChecks();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  invoke.mockClear();
+  browser.dispatchEvent(new Event('verenu-show-update'));
+  expect(state).toMatchObject({ settingsOpen: false, currentPage: 'home' });
+  expect(invoke).toHaveBeenCalledWith('check_for_update');
 });

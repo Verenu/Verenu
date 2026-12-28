@@ -30,7 +30,7 @@
   onDismiss={installing || appStore.updateInstalled ? undefined : onDismiss}
 >
   {#if appStore.updateInstalled}
-    {appStore.updateProgress || 'Update installed. Quit and reopen Verenu to finish.'}
+    {appStore.updateProgress}
   {:else}
     <p>{appStore.updateProgress || updateInfo.installHint || `You have ${currentVersion}.`}</p>
     {#if appStore.updateInstallError}<p>{appStore.updateInstallError}</p>{/if}

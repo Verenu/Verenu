@@ -4,6 +4,15 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Updating is one press. Verenu downloads the update, checks it, installs it, and restarts into the new version by itself. On Arch it still asks for your password. This works for the Arch package, the AppImage, and the Windows setup program, and on a Mac when the new app is signed by the same developer. Other installs still open a download. The first update to this version still runs in the old version, so you have to reopen Verenu yourself that one time.
+- An update never cuts off a dictation. It waits until your words are pasted. It also waits while something you typed in Verenu is not saved, and offers **Restart without saving**.
+- After an update, Verenu comes back the way you left it: in the tray, on the same workspace, and at the same place, without taking focus from the app you are using.
+- When a new version has to change how your data is stored, Verenu first makes a copy and shows a small page with the progress. If the change is quick, the page does not appear. A crash or power cut halfway is picked up on the next start. If the change fails, you can try again, restore the copy, or send a report.
+- An older Verenu no longer opens data that a newer version saved. It says so and leaves the data alone.
+- After an update, Verenu says once which version you are on and what is new. If an update fails or you cancel the password, it says what happened in plain words and keeps running.
+- Nightly releases now include an Android APK for ARM64 phones. Stable releases do not yet.
+- Verenu for Android checks for a new nightly about once a day, even when it is closed, and shows a notification. Tapping it opens Verenu, which downloads the update and hands it to Android to install.
+- Verenu for Android stays on beta updates until a stable Android build exists. The switch then unlocks by itself.
 - Setup no longer switches you from on-device speech to Groq when you pick a language that no speech model on your device understands. It stays on that step and says so, and you pick another language or a cloud service.
 - Setup asks before it downloads a speech model for another language. Before, changing the language could start one at once.
 - Leaving the speech test in setup no longer throws away a recording that another app is making through Verenu, and it no longer leaves the microphone on if you had just pressed the shortcut.
@@ -52,12 +61,15 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Fixed the Linux close button, which let the page show through it while scrolling. Verenu now draws its own window buttons.
 - On Linux, the sidebar no longer redraws the window several times a second while nothing happens. Checking saved provider keys no longer takes a quarter of a second, and opening Insights no longer blocks other database work.
 - The dictation pill is one shape that changes as you dictate, instead of two pills that swap. The voice bars turn into the busy mark, then the check. It is smaller, opens and closes faster, and keeps its frame rate when the computer is busy.
-- Choose where the pill sits under Settings > Appearance > Pill position: bottom, top, left, or right. On the sides it stands upright and opens toward the middle of the screen. Linux desktops that place windows themselves, such as GNOME and KDE on Wayland, do not let apps choose, and Verenu says so there.
+- Choose where the pill sits under Settings > Appearance > Pill position: bottom, top, left, or right. On the sides it stands upright and opens toward the middle of the screen. A new position moves the pill at once, even while you dictate. Linux desktops that place windows themselves, such as GNOME and KDE on Wayland, do not let apps choose, and Verenu says so there.
 - The pill shows when an on-device speech or cleanup model is loading, with a ring that closes when the model is ready. Longer loads say which model it is. Before, only speech models showed this, and the message stayed up through the first transcription.
-- In hands-free, point at the pill to see the context and cleanup level in use.
+- Point at the pill to see what is happening, such as "Sent to Groq, waiting for text", then "Cleaning up with Gemini", then "Pasting into" the app you are in, with the time each step took. The arrow shows more: waits, retries, and backups. In hands-free it also shows the context and cleanup level in use. It works on all four screen edges and never takes the keyboard from the app you type in.
+- The pill's bars now follow your voice at any volume. A whisper clearly moves them, a loud voice no longer sits at the top, and a fan or an empty room keeps them still. They are in your accent color, also when it is black or white.
+- Errors and warnings no longer turn the pill into a box. They are a small sign and a few words, such as "Didn't hear anything", with **Retry** and **Dismiss** where the pill's buttons always are. Point at the pill for the explanation.
+- When the microphone is muted, cannot hear you, or you are too quiet, the pill shows it as an icon in place of the check. You can still finish or cancel. The full text appears when you point at the pill.
+- The pill has no shadow. A thin line sets it apart on light and dark backgrounds.
 - The pill now takes clicks only on the pill itself. The empty space around it no longer blocks the window underneath.
-- The pill says when it cannot hear you, when you are too quiet, and when the microphone sends nothing.
-- On Hyprland, the desktop no longer plays its own window animation on top of the pill's, and the pill ignores window opacity settings.
+- On Hyprland, the desktop no longer plays its own window animation on top of the pill's, and the pill ignores window opacity settings. Switching windows just as the pill appears no longer sends the keyboard back to the old window.
 - With reduced motion on, the pill changes size only while it is faded out.
 - Android: the dictation pill has a new, slimmer look in plain black and white, and uses icons instead of text, so it stays a small pill.
 - Android: drag or throw the pill to any edge of the screen and it stays there, or let it sit right above or below the text field at the side of the screen. It no longer covers what you type or floats in the middle, so **Above keyboard, center** and **Middle of screen** are gone. All choices are under Settings > General > Pill position, which now includes the keyboard's mic button.

@@ -7,6 +7,7 @@ import { createPillSnapshotReceiver } from '../pillSnapshot';
 import { createAudioStatus, type AudioStatus } from './audioStatus';
 import { loadTimes, type ModelKind } from './loadTimes';
 import { normalizePillEdge, type PillEdge } from './edge';
+import { readSteps, type Step } from './steps';
 
 export type PillState =
   | 'idle' | 'recording' | 'handsfree'
@@ -33,11 +34,20 @@ export type PillView = {
   /** The local model being waited for, and how long that took last time. */
   loading: ModelKind;
   loadMs: number;
+  /** What this dictation has done so far, oldest first. */
+  steps: Step[];
+  listeningSince: number;
+  /** When the recording was handed over to be turned into text. */
+  workingSince: number;
+  /** Someone is pointing at the pill, so it shows its card. */
+  open: boolean;
+  /** The card lists every step. */
+  all: boolean;
 };
 
 export type PillCommand =
   | 'hide_dictation_pill' | 'stop_handless_mode' | 'stop_recording' | 'retry_transcription'
-  | 'resume_cancelled_capture' | 'dismiss_cancelled_capture' | 'copy_paste_failure_to_clipboard';
+  | 'resume_cancelled_capture' | 'dismiss_cancelled_capture' | 'copy_paste_failure_to_clipboard' | 'move_pill';
 
 const STAGE_MIN_MS = 400;
 /** A shortcut that begins like the dictation key should not flash the pill. */
@@ -49,6 +59,10 @@ const ACTIONABLE_MS = 10000;
 /** People pause before they speak, so silence is not a problem right away. */
 const TROUBLE_MS = 2500;
 const PREVIEW_VOICE_MS = 1300;
+/** Passing over the pill on the way to something else does not open it. */
+const OPEN_MS = 110;
+const CLOSE_MS = 220;
+const ALL_KEY = 'verenu:pill-all-steps';
 
 const STAGES = ['transcribing', 'cleaning', 'pasting'] as const;
 type Stage = (typeof STAGES)[number];
@@ -56,18 +70,24 @@ type Stage = (typeof STAGES)[number];
 export const isListening = (state: PillState) => state === 'recording' || state === 'handsfree';
 export const isWorking = (state: PillState) =>
   state === 'loading_model' || STAGES.includes(state as Stage);
+const savedAll = {
+  get() { try { return localStorage.getItem(ALL_KEY) === '1'; } catch { return false; } },
+  set(all: boolean) { try { localStorage.setItem(ALL_KEY, all ? '1' : '0'); } catch {} },
+};
 const isCancelled = (state: PillState) => state === 'cancelled' || state === 'interrupted';
 
-export function createPillController({ change, invoke, loads = loadTimes }: {
+export function createPillController({ change, invoke, listen, loads = loadTimes }: {
   change: (view: Readonly<PillView>) => void;
+  /** The microphone has just opened. The pill itself appears a little later. */
+  listen?: () => void;
   invoke: (command: PillCommand, args?: Record<string, unknown>) => Promise<unknown>;
   loads?: typeof loadTimes;
 }) {
-  const timers = createTimers<'appear' | 'stage' | 'leave' | 'preview' | 'trouble'>();
+  const timers = createTimers<'appear' | 'stage' | 'fail' | 'leave' | 'preview' | 'trouble' | 'point'>();
   const view: PillView = {
     state: 'idle', edge: 'bottom', context: null, app: false, cleanup: null, message: '',
     audio: 'starting', trouble: false, copied: false, demo: false, monitorScale: null,
-    loading: 'speech', loadMs: 0,
+    loading: 'speech', loadMs: 0, steps: [], listeningSince: 0, workingSince: 0, open: false, all: savedAll.get(),
   };
   /** The state the backend is in, which is what it checks replies against. */
   let backendState = 'idle';
@@ -78,7 +98,11 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
   /** What the backend is working on, which a model load only interrupts. */
   let backendStage: Stage = 'transcribing';
   let loadingSince = 0;
+  /** How much of this recording was made before it was cancelled and continued. */
+  let carriedMs = 0;
   let held = false;
+  /** Retry was pressed, and the backend has not said how it went. */
+  let retrying = false;
   let leaveMs = 0;
 
   const audio = createAudioStatus((status) => {
@@ -121,6 +145,10 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
     view.app = false;
     view.cleanup = null;
     view.demo = false;
+    view.steps = [];
+    view.open = false;
+    held = false;
+    retrying = false;
     if (view.state !== 'idle') show('idle');
   }
 
@@ -150,14 +178,19 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
     const listened = isListening(backendState as PillState);
     backendState = incoming;
     updates += 1;
-    if (!isListening(incoming as PillState)) audio.stop();
+    if (!isListening(incoming as PillState)) {
+      audio.stop();
+    }
     else if (!listened) {
       // The preview in Settings only pretends to hear a voice.
       view.audio = 'starting';
+      view.listeningSince = performance.now() - carriedMs;
       audio.start();
+      listen?.();
     }
-    timers.clear('appear', 'leave', 'preview');
+    timers.clear('appear', 'leave', 'preview', 'fail');
     if (incoming !== 'processing') {
+      if (incoming !== 'error' && incoming !== 'loading_local_model') retrying = false;
       timers.clear('stage');
       nextStage = null;
     }
@@ -168,6 +201,7 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
         else show('recording');
         return;
       case 'processing':
+        if (!wasWorking) view.workingSince = performance.now();
         // A stage follows in its own update; until then this is the first one.
         if (view.state === 'loading_model') {
           loads.remember(view.loading, performance.now() - loadingSince);
@@ -194,7 +228,17 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
         show('done');
         leaveAfter(DONE_MS);
         return;
-      case 'error': case 'cancelled': case 'interrupted': case 'paste_failed':
+      case 'error': {
+        // A retry can fail at once with the same words. Its work stays readable for
+        // a moment, or the button would seem to do nothing.
+        const wait = retrying && wasWorking ? STAGE_MIN_MS - (performance.now() - stageShownAt) : 0;
+        retrying = false;
+        const fail = () => { show('error'); leaveAfter(ACTIONABLE_MS); };
+        if (wait > 0) timers.set('fail', fail, wait);
+        else fail();
+        return;
+      }
+      case 'cancelled': case 'interrupted': case 'paste_failed':
         show(incoming);
         leaveAfter(ACTIONABLE_MS);
         return;
@@ -211,9 +255,15 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
   }
 
   const receive = createPillSnapshotReceiver({
-    placement: ({ edge, monitor_scale: scale, stage }) => {
+    placement: ({ edge: chosen, monitor_scale: scale, stage, carried_ms: carried }) => {
       backendStage = STAGES.includes(stage as Stage) ? stage as Stage : 'transcribing';
-      view.edge = normalizePillEdge(edge);
+      carriedMs = typeof carried === 'number' && carried > 0 ? carried : 0;
+      const edge = normalizePillEdge(chosen);
+      // The window is already out on the old edge, but there is no pill to fly there yet.
+      if (edge !== view.edge && view.state === 'idle' && backendState !== 'idle') {
+        void invoke('move_pill', { animate: false }).catch(() => {});
+      }
+      view.edge = edge;
       view.monitorScale = typeof scale === 'number' && scale >= 0.5 && scale <= 8 ? scale : null;
     },
     message: (message) => { view.message = message ?? ''; },
@@ -225,8 +275,9 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
       view.app = isApp;
     },
     stage: onStage,
-    details: ({ state, cleanup }) => {
+    details: ({ state, cleanup, steps }) => {
       if (state === 'idle') return;
+      view.steps = readSteps(steps, performance.now());
       view.cleanup = cleanup ?? null;
       change(view);
     },
@@ -238,10 +289,26 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
     get backendState() { return backendState; },
     audioLevel: (level: number) => audio.level(level),
     speechDetected: () => audio.speech(),
-    /** Someone is pointing at the pill or has focused it, so it waits for them. */
-    hold(value: boolean) {
-      if (held && !value && timers.has('leave')) leaveAfter(Math.min(leaveMs, 900));
-      held = value;
+    /** Someone is pointing at the pill, so it opens and waits for them. */
+    point(on: boolean) {
+      // Done has been read by then. Trouble that came up under the pointer may not have been.
+      if (held && !on && timers.has('leave')) leaveAfter(Math.min(leaveMs, view.state === 'done' ? 900 : NOTICE_MS));
+      held = on;
+      if (view.open === on) return timers.clear('point');
+      if (view.state === 'idle') return;
+      timers.set('point', () => { view.open = on; change(view); }, on ? OPEN_MS : CLOSE_MS);
+    },
+    /** The pill went somewhere else, away from whoever was pointing at it. */
+    leftPointer() {
+      if (held && timers.has('leave')) leaveAfter(Math.min(leaveMs, view.state === 'done' ? 900 : NOTICE_MS));
+      timers.clear('point');
+      held = false;
+      view.open = false;
+    },
+    toggleAll() {
+      view.all = !view.all;
+      savedAll.set(view.all);
+      change(view);
     },
     captureCleared() { if (isCancelled(view.state)) dismiss(); },
     confirm: () => invoke('stop_handless_mode').catch(() => {}),
@@ -256,6 +323,7 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
         case 'error': {
           timers.clear('leave');
           const before = updates;
+          retrying = true;
           // A retry that fails shows its own reason, which has to stay.
           await invoke('retry_transcription', { newestOnly: true })
             .catch(() => { if (view.state === 'error' && updates === before) dismiss(); });
@@ -263,7 +331,9 @@ export function createPillController({ change, invoke, loads = loadTimes }: {
         }
         case 'cancelled': case 'interrupted':
           timers.clear('leave');
-          await invoke('resume_cancelled_capture').catch(() => { if (isCancelled(view.state)) dismiss(); });
+          await invoke('resume_cancelled_capture').catch(() => {
+            if (isCancelled(view.state)) dismiss();
+          });
           return;
         case 'paste_failed':
           await invoke('copy_paste_failure_to_clipboard').then(() => {

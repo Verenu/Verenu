@@ -24,6 +24,7 @@ jobs:
       release_version: ${{ steps.changes.outputs.release_version }}
       app_version: ${{ steps.changes.outputs.app_version }}
       release_sha: ${{ steps.tag.outputs.release_sha || steps.changes.outputs.release_sha }}
+      android: ${{ steps.changes.outputs.android }}
     steps:
       - name: Check out master history
         uses: actions/checkout@v6
@@ -37,6 +38,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          HAS_ANDROID_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         run: |
           set -euo pipefail
 
@@ -173,6 +175,9 @@ jobs:
             echo "- Verenu_${release_version}_x64_en-US.msi"
             echo "- Verenu_${release_version}_Apple_Silicon.dmg"
             echo "- Verenu_${release_version}_Intel.dmg"
+            if [[ "${HAS_ANDROID_KEY:-false}" == true ]]; then
+              echo "- Verenu_${release_version}_android_arm64-v8a.apk"
+            fi
             echo
             echo 'Commit summary:'
             cat commit-summary.md
@@ -186,6 +191,7 @@ jobs:
 
           {
             echo "should_release=true"
+            echo "android=${HAS_ANDROID_KEY:-false}"
             echo "master_sha=$master_sha"
             echo "baseline_tag=$baseline_tag"
             echo "baseline_sha=$baseline_sha"
@@ -198,6 +204,10 @@ jobs:
               echo "release_sha=$release_sha"
             fi
           } >> "$GITHUB_OUTPUT"
+
+      - name: Warn when Android is left out
+        if: steps.changes.outputs.should_release == 'true' && steps.changes.outputs.android != 'true'
+        run: echo '::warning::This nightly has no Android APK because the ANDROID_KEYSTORE_BASE64 secret is not set. See docs/RELEASE.md.'
 
       - name: Set up Node for release analytics preflight
         if: steps.changes.outputs.should_release == 'true'
@@ -229,7 +239,7 @@ jobs:
             Local, and Virustotal Review. Keep evergreen sections concise.
             Describe only changes supported by the context. Do not invent
             VirusTotal URLs, tests, features, fixes, people, secrets, or
-            private information. The four expected installer filenames in the
+            private information. The expected installer filenames in the
             context will be attached by the workflow, so mention them without
             inventing checksums or scan URLs.
 
@@ -676,6 +686,66 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
 
+  android:
+    name: Build Android APK
+    needs: prepare
+    # Android cannot update an app that was signed with another key, so there is
+    # no unsigned or test-signed fallback.
+    if: needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out the versioned nightly snapshot
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build APK
+        env:
+          POSTHOG_PROJECT_TOKEN: ${{ secrets.POSTHOG_PROJECT_TOKEN }}
+          POSTHOG_HOST: ${{ vars.POSTHOG_HOST || 'https://us.i.posthog.com' }}
+          VERENU_REQUIRE_POSTHOG: '1'
+        run: node scripts/android-release.mjs build
+
+      - name: Sign, check and name APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: node scripts/android-release.mjs sign release-assets
+
+      - name: Upload nightly APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-assets-android
+          path: release-assets/*.apk
+          if-no-files-found: error
+
   verify:
     name: Verify exact nightly source
     needs: prepare
@@ -732,8 +802,12 @@ jobs:
 
   publish:
     name: Publish nightly release
-    needs: [prepare, build, verify, arch-package]
-    if: needs.prepare.outputs.should_release == 'true'
+    needs: [prepare, build, android, verify, arch-package]
+    # Android is skipped while it has no signing key. Every other job must pass.
+    if: >-
+      ${{ !cancelled() && needs.prepare.outputs.should_release == 'true'
+      && needs.build.result == 'success' && needs.verify.result == 'success' && needs.arch-package.result == 'success'
+      && (needs.android.result == 'success' || needs.prepare.outputs.android == 'false') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download generated release notes
@@ -753,6 +827,7 @@ jobs:
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
+          ANDROID: ${{ needs.prepare.outputs.android }}
         run: |
           set -euo pipefail
           expected=(
@@ -763,6 +838,9 @@ jobs:
             "Verenu_${RELEASE_VERSION}_amd64.AppImage"
             "verenu-${RELEASE_VERSION//-/_}-1-x86_64.pkg.tar.zst"
           )
+          if [[ "$ANDROID" == true ]]; then
+            expected+=("Verenu_${RELEASE_VERSION}_android_arm64-v8a.apk")
+          fi
           for asset in "${expected[@]}"; do
             test -f "release-assets/$asset"
           done

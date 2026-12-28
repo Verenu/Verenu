@@ -1,5 +1,6 @@
 use crate::analytics::{Analytics, FailureCategory, Stage, StageResult};
 use crate::app_dictation::{AppSession, CancelReason, Failure as AppFailure};
+use super::steps::StepFeed;
 use crate::system::dictation_records::{self, DictationRecord, Failure, ProviderProblem, StageTiming};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -22,6 +23,8 @@ pub(super) struct PipelineTelemetry {
     app: Option<AppSession>,
     transcription_error: AtomicBool,
     record: Mutex<DictationRecord>,
+    /// The pill's hover card, for dictations that show a pill.
+    steps: Option<StepFeed>,
 }
 
 impl PipelineTelemetry {
@@ -43,10 +46,35 @@ impl PipelineTelemetry {
                 started_at_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
                 ..Default::default()
             }),
+            steps: None,
         }
     }
 
+    pub(super) fn with_steps(mut self, app: &tauri::AppHandle) -> Self {
+        self.steps = Some(StepFeed::start(app));
+        self
+    }
+
+    pub(super) fn steps(&self, report: impl FnOnce(&StepFeed)) {
+        if let Some(steps) = &self.steps {
+            report(steps);
+        }
+    }
+
+    /// A provider is about to be asked.
+    pub(super) fn attempt(&self, stage: Stage, provider: &str) {
+        self.steps(|steps| steps.attempt(stage, provider));
+    }
+
+    /// A provider answered, which does not have to end the stage.
+    pub(super) fn answered(&self, stage: Stage, provider: &str) {
+        self.steps(|steps| steps.answered(stage, provider));
+    }
+
     pub(super) fn for_app(mut self, app: Option<AppSession>) -> Self {
+        if let Some(label) = app.as_ref().map(AppSession::label) {
+            self.steps(|steps| steps.hand_to(label));
+        }
         self.app = app;
         self
     }
@@ -127,6 +155,7 @@ impl PipelineTelemetry {
         if let Ok(mut current) = self.stage.lock() {
             *current = (stage, Instant::now());
         }
+        self.steps(|steps| steps.started(stage));
         self.with_run(|analytics, id| analytics.pipeline_stage_started(id, stage));
     }
 
@@ -137,6 +166,7 @@ impl PipelineTelemetry {
     pub(super) fn complete_stage_with_duration(&self, provider_model: Option<&str>, duration: Option<std::time::Duration>) {
         if let Ok(current) = self.stage.lock() {
             let elapsed = duration.unwrap_or_else(|| current.1.elapsed());
+            self.steps(|steps| steps.completed(current.0, provider_model, duration));
             if let Ok(mut stages) = self.log_stages.lock() {
                 let name = if matches!(current.0, Stage::Insertion) { "injection" } else { current.0.as_str() };
                 stages.push(serde_json::json!({"stage": name, "duration_ms": elapsed.as_millis().min(u64::MAX as u128) as u64, "status": "ok"}));
@@ -164,6 +194,7 @@ impl PipelineTelemetry {
 
     pub(super) fn recording_finished(&self, duration_ms: u64) {
         self.record(|record| record.audio_ms = Some(duration_ms));
+        self.steps(|steps| steps.recorded(duration_ms));
         self.with_run(|analytics, id| analytics.recording_finished(id, duration_ms));
     }
 
@@ -191,6 +222,7 @@ impl PipelineTelemetry {
 
     pub(super) fn cleanup_cached(&self) {
         self.set_cleanup_result(StageResult::Cached);
+        self.steps(|steps| steps.reused(Stage::Cleanup));
     }
 
     fn set_cleanup_result(&self, result: StageResult) {
@@ -210,6 +242,7 @@ impl PipelineTelemetry {
         self.note_transcription_error(stage);
         let category = FailureCategory::from_provider_error(provider, error);
         self.archive_error(stage.as_str(), Some((provider, model)), category, Some(crate::system::logger::redact_message(&crate::api::error_with_provider_body(error))));
+        self.steps(|steps| steps.failed(stage, provider, category));
         self.record_provider(stage, provider, model, category, true);
         self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, true));
     }
@@ -217,6 +250,7 @@ impl PipelineTelemetry {
     /// Records a called provider whose answer could not be used.
     pub(super) fn provider_unusable(&self, stage: Stage, provider: &str, model: &str, category: FailureCategory) {
         self.archive_error(stage.as_str(), Some((provider, model)), category, None);
+        self.steps(|steps| steps.failed(stage, provider, category));
         self.record_provider(stage, provider, model, category, true);
         self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, true));
     }
@@ -225,6 +259,7 @@ impl PipelineTelemetry {
     pub(super) fn provider_skipped(&self, stage: Stage, provider: &str, model: &str, category: FailureCategory) {
         self.note_transcription_error(stage);
         self.archive_error(stage.as_str(), Some((provider, model)), category, Some("Skipped without being called.".into()));
+        self.steps(|steps| steps.skipped(stage, provider, category));
         self.record_provider(stage, provider, model, category, false);
         self.with_run(|analytics, id| analytics.provider_failed(id, stage, provider, model, category, false));
     }
@@ -243,6 +278,9 @@ impl PipelineTelemetry {
     }
 
     pub(super) fn retry(&self, attempt: u8, reason: &'static str) {
+        if reason == "output_rejected" {
+            self.steps(|steps| steps.turned_down(Stage::Cleanup, reason));
+        }
         self.record(|record| record.retries.push(reason));
         self.with_run(|analytics, id| analytics.retry_attempted(id, attempt, reason));
     }

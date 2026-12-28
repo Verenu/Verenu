@@ -62,6 +62,16 @@ pub async fn install(
     Ok(crate::commands::InstallOutcome::InstallerOpened)
 }
 
+/// Posts the same notification as the daily check, so there is never a second
+/// one and an update clears it.
+pub async fn notify(app: &AppHandle, version: &str) -> Result<(), String> {
+    app.state::<AndroidUpdater<tauri::Wry>>()
+        .0
+        .run_mobile_plugin_async("notify", serde_json::json!({ "version": version }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 async fn download(
     app: &AppHandle,
     url: &str,
@@ -119,4 +129,42 @@ async fn download(
         return Err("The APK checksum did not match. Installation was blocked. Try again.".into());
     }
     Ok(())
+}
+
+/// Runs the shared update check for `VerenuUpdateJob`, with or without the app
+/// open. Returns the version to announce, or null.
+#[no_mangle]
+pub extern "system" fn Java_com_verenu_app_VerenuUpdateJob_updateToAnnounce<'local>(
+    mut env: jni::JNIEnv<'local>,
+    _job: jni::objects::JObject<'local>,
+    data_dir: jni::objects::JString<'local>,
+) -> jni::sys::jstring {
+    let version = env
+        .get_string(&data_dir)
+        .map(String::from)
+        .map_err(anyhow::Error::from)
+        .and_then(|data_dir| update_to_announce(std::path::Path::new(&data_dir)));
+    match version {
+        Ok(Some(version)) => env
+            .new_string(version)
+            .map(|version| version.into_raw())
+            .unwrap_or(std::ptr::null_mut()),
+        Ok(None) => std::ptr::null_mut(),
+        Err(error) => {
+            log::warn!("Daily update check failed: {error}");
+            std::ptr::null_mut()
+        }
+    }
+}
+
+fn update_to_announce(data_dir: &std::path::Path) -> anyhow::Result<Option<String>> {
+    // The next start wipes these files, so leave them alone.
+    if crate::legal_deletion::marker_path(data_dir).try_exists()? {
+        return Ok(None);
+    }
+    // The app sets the same value when it starts.
+    std::env::set_var("VERENU_APP_DATA_DIR_OVERRIDE", data_dir);
+    let settings = crate::data::store::SettingsHandle::shared().map_err(anyhow::Error::msg)?;
+    crate::legal_consent::install_network_settings(settings.clone());
+    tauri::async_runtime::block_on(crate::commands::update_to_announce(&settings))
 }

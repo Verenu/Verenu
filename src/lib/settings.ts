@@ -157,6 +157,7 @@ export type SettingsValueMap = {
   microphone_device: string | null;
   update_dismissed_version: string | null;
   update_notified_version: string | null;
+  last_seen_version: string | null;
   beta_updates_enabled: boolean;
   verenu_service_checks_enabled: boolean;
   model_details_online: boolean;

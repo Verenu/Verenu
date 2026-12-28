@@ -9,14 +9,20 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
 import java.io.File
 
+@InvokeArg
+internal class UpdateNoticeArgs {
+  lateinit var version: String
+}
+
 @TauriPlugin
 class VerenuUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
-  private fun directory() = File(activity.cacheDir, "verenu-updates")
+  private fun directory() = File(activity.cacheDir, VerenuUpdatePolicy.DOWNLOAD_DIRECTORY)
 
   @Command
   fun prepare(invoke: Invoke) {
@@ -39,6 +45,12 @@ class VerenuUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  @Command
+  fun notify(invoke: Invoke) {
+    VerenuUpdateNotice.show(activity, invoke.parseArgs(UpdateNoticeArgs::class.java).version)
+    invoke.resolve()
+  }
+
   @Suppress("DEPRECATION")
   private fun versionCode(info: PackageInfo): Long =
     if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
@@ -58,7 +70,13 @@ class VerenuUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
         if (!VerenuUpdatePolicy.accepts(activity.packageName, candidate.packageName,
             versionCode(installed), versionCode(candidate), installedSigners, candidateSigners)) {
           apk.delete()
-          invoke.reject("This APK is not a compatible Verenu update. Its package, signing key, or version code differs.")
+          invoke.reject(
+            if (candidate.packageName == activity.packageName && candidateSigners != installedSigners) {
+              "This copy of Verenu was signed with a different key, so Android cannot update it. Uninstall it, then install the latest APK from GitHub. Uninstalling deletes its settings and history."
+            } else {
+              "This APK is not a compatible Verenu update. Its package or version code differs."
+            },
+          )
           return@Thread
         }
         activity.runOnUiThread {

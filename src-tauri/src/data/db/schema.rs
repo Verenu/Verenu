@@ -289,6 +289,45 @@ CREATE TABLE IF NOT EXISTS openrouter_pricing (
 );
 ";
 
+/// The schema this build reads and writes. A newer one is never opened.
+pub const SCHEMA_VERSION: i64 = 42;
+
+/// Where a schema change has got to. Only stages that can be counted carry numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MigrationStage {
+    /// Schema version reached so far.
+    Version(i64),
+    Words { done: i64, total: i64 },
+    Search,
+}
+
+type MigrationObserver = Box<dyn Fn(MigrationStage)>;
+
+thread_local! {
+    static MIGRATION_OBSERVER: std::cell::RefCell<Option<MigrationObserver>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `work` and reports the schema steps this thread takes to `observer`.
+pub fn observe_migration<T>(observer: impl Fn(MigrationStage) + 'static, work: impl FnOnce() -> T) -> T {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            MIGRATION_OBSERVER.with_borrow_mut(Option::take);
+        }
+    }
+    MIGRATION_OBSERVER.with_borrow_mut(|slot| *slot = Some(Box::new(observer)));
+    let _clear = Clear;
+    work()
+}
+
+fn report_migration(stage: MigrationStage) {
+    MIGRATION_OBSERVER.with_borrow(|observer| {
+        if let Some(observer) = observer {
+            observer(stage);
+        }
+    });
+}
+
 /// Set when this launch replaced a corrupt database, so it can be reported once
 /// analytics is ready.
 pub(crate) static REPLACED_CORRUPT_DATABASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -320,7 +359,7 @@ pub fn open_with_recovery(path: impl AsRef<std::path::Path>) -> Result<Db> {
 /// malformed database image or schema. Everything else (busy/locked, cannot
 /// open, I/O) is left untouched so the user's data is never moved aside for a
 /// problem that is not corruption.
-fn open_error_is_corruption(err: &anyhow::Error) -> bool {
+pub(crate) fn open_error_is_corruption(err: &anyhow::Error) -> bool {
     matches!(
         err.downcast_ref::<rusqlite::Error>(),
         Some(rusqlite::Error::SqliteFailure(code, _))
@@ -371,7 +410,7 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
     #[cfg(test)]
     conn.execute_batch("PRAGMA synchronous = OFF;")?;
     let user_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    anyhow::ensure!(user_version <= 42, "This database was created by a newer version of Verenu");
+    anyhow::ensure!(user_version <= SCHEMA_VERSION, "This database was created by a newer version of Verenu");
     if user_version < 2 && db_existed_before_open {
         let _ = std::fs::copy(db_path, db_path.with_extension("db.bak"));
     }
@@ -2314,6 +2353,7 @@ fn run_migration(conn: &mut Connection, f: impl FnOnce(&Connection) -> Result<()
     let tx = conn.transaction()?;
     f(&tx)?;
     tx.commit()?;
+    report_migration(MigrationStage::Version(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?));
     Ok(())
 }
 
@@ -2754,6 +2794,7 @@ pub(super) fn ensure_history_fts(conn: &Connection) {
                  VALUES ('history', 0);",
             )?;
             if !super::transcriptions::history_fts_available(conn) {
+                report_migration(MigrationStage::Search);
                 conn.execute_batch(
                     "DROP TRIGGER IF EXISTS trg_transcriptions_fts_ins;
                      DROP TRIGGER IF EXISTS trg_transcriptions_fts_del;
@@ -2903,6 +2944,8 @@ fn backfill_spoken_words(conn: &Connection) -> Result<()> {
     let snippets = load_snippet_rows(conn)?;
     const BATCH_SIZE: i64 = 256;
     let mut last_id = 0i64;
+    let total: i64 = conn.query_row("SELECT COUNT(*) FROM transcriptions WHERE spoken_words IS NULL", [], |r| r.get(0))?;
+    let mut done = 0;
 
     loop {
         let rows = {
@@ -2932,6 +2975,7 @@ fn backfill_spoken_words(conn: &Connection) -> Result<()> {
                 )
             })
             .collect::<Vec<_>>();
+        let updated = updates.len() as i64;
         // One commit per batch, not per row: each commit waits for the disk. An
         // interrupted launch keeps the finished batches. Migrations already hold
         // a transaction, which this must not end.
@@ -2946,6 +2990,8 @@ fn backfill_spoken_words(conn: &Connection) -> Result<()> {
         if let Some(tx) = tx {
             tx.commit()?;
         }
+        done += updated;
+        report_migration(MigrationStage::Words { done: done.min(total), total });
     }
 
     Ok(())

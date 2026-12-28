@@ -21,6 +21,7 @@
   import { invoke, getVersion, listen, emit } from '../tauri';
   import { appStore } from '../stores';
   import { installAvailableUpdate } from '../updateActions';
+  import { updateCardOpen } from '../updateFlow.svelte';
   import { saveSetting } from '../settings';
   import { formatKeyLabel, defaultHotkey, isAndroid } from '../platform';
   import { HISTORY_PAGE_SIZE, type Entry, type Stats } from './home/helpers';
@@ -363,7 +364,8 @@
       await installAvailableUpdate();
     } catch (e) {
       console.error('Install failed:', e);
-      void emit('verenu:error', appStore.updateInstallError || formatIpcError(e, 'Could not install the update'));
+      // On a computer the update card says what went wrong.
+      if (isAndroid) void emit('verenu:error', appStore.updateInstallError || formatIpcError(e, 'Could not install the update'));
     }
   }
 
@@ -510,7 +512,7 @@
   {/if}
   {#if appStore.providerStatusAlerts.length > 0}
     <ProviderStatusBanner alerts={appStore.providerStatusAlerts} />
-  {:else if appStore.updateInfo}
+  {:else if appStore.updateInfo && (isAndroid || !updateCardOpen())}
     <UpdateBanner
       {currentVersion}
       updateInfo={appStore.updateInfo}

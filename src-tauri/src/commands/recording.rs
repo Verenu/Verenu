@@ -420,6 +420,13 @@ pub async fn resume_cancelled_capture(
                 st.failover_started_at_unix = 0;
             }
             pipeline::failover::abandon_live();
+            // The recording is kept. Without this, Undo on the pill would only make it vanish.
+            if err != pipeline::START_CANCELLED {
+                pipeline::show_clipboard_warning_pill(
+                    &app,
+                    &format!("Failed to start recording: {}", crate::api::user_facing_message(&err)),
+                );
+            }
             Err(err)
         }
     }
@@ -522,6 +529,13 @@ pub fn pill_placement_support() -> bool {
     {
         cfg!(desktop)
     }
+}
+
+/// The pill's page has seen its new edge and is on its way there.
+#[tauri::command]
+pub async fn move_pill(app: AppHandle, animate: bool) -> Result<(), String> {
+    crate::pipeline::move_pill(&app, animate);
+    Ok(())
 }
 
 #[tauri::command]

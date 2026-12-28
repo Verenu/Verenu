@@ -58,6 +58,7 @@ class VerenuApplication : Application() {
     audioMute.update(false)
     if (wantsMute) audioMute.update(true)
     removeOldAnalyticsData()
+    VerenuUpdateJob.schedule(this)
     return true
   }
 

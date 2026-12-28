@@ -15,7 +15,16 @@ struct GhRelease {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
+    #[serde(default)]
+    body: Option<String>,
     assets: Vec<GhAsset>,
+}
+
+/// What a release changed, short enough for a small card.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ReleaseHighlights {
+    items: Vec<String>,
+    url: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -23,7 +32,6 @@ struct GhAsset {
     name: String,
     browser_download_url: String,
     #[serde(default)]
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     digest: Option<String>,
 }
 
@@ -49,6 +57,7 @@ pub struct UpdateInfo {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UpdateTarget {
     Windows,
+    WindowsMsi,
     MacOsAppleSilicon,
     MacOsIntel,
     LinuxArch,
@@ -174,6 +183,34 @@ pub async fn latest_installable(channel: UpdateChannel) -> anyhow::Result<Option
     check_repo(RELEASE_REPO, channel, false).await
 }
 
+/// Whether the stable channel has a build for this device. Desktop always does.
+/// Android starts with nightly builds only, so it asks GitHub.
+pub async fn stable_available() -> anyhow::Result<bool> {
+    let target = tokio::task::spawn_blocking(current_update_target).await?;
+    if !is_android(target) {
+        return Ok(true);
+    }
+    let releases = fetch_releases(RELEASE_REPO, UpdateChannel::Stable).await?;
+    Ok(select_compatible_release(&releases, UpdateChannel::Stable, target).is_some())
+}
+
+fn is_android(target: UpdateTarget) -> bool {
+    matches!(target, UpdateTarget::AndroidArm64 | UpdateTarget::AndroidX86_64)
+}
+
+/// Keeps Android on beta until the first stable APK is published. From then on,
+/// installed builds follow the user's choice without needing an update first.
+fn effective_channel(
+    releases: &[GhRelease],
+    channel: UpdateChannel,
+    target: UpdateTarget,
+) -> UpdateChannel {
+    if is_android(target) && select_compatible_release(releases, channel, target).is_none() {
+        return UpdateChannel::Beta;
+    }
+    channel
+}
+
 async fn check_repo(
     repo: &str,
     channel: UpdateChannel,
@@ -181,21 +218,31 @@ async fn check_repo(
 ) -> anyhow::Result<Option<UpdateInfo>> {
     let releases = fetch_releases(repo, channel).await?;
     let target = tokio::task::spawn_blocking(current_update_target).await?;
+    let channel = effective_channel(&releases, channel, target);
     let Some((_, asset, install_mode)) = select_compatible_release(&releases, channel, target)
     else {
-        if matches!(target, UpdateTarget::AndroidArm64 | UpdateTarget::AndroidX86_64) {
+        if is_android(target) {
             return Ok(None);
         }
         return Err(anyhow::anyhow!("No compatible Verenu installer is published for this device on the selected update channel. Try again later or check the release page."));
     };
     let display_version = installer_version(&asset.name).expect("selected installer version");
+    #[cfg(target_os = "macos")]
+    let install_mode = if tokio::task::spawn_blocking(crate::system::mac_updater::can_replace_app).await? {
+        InstallMode::Install
+    } else {
+        install_mode
+    };
     if !should_offer_release(&display_version, &current_package_version(), require_newer) {
         return Ok(None);
     }
     let install_hint = match target {
-        UpdateTarget::LinuxArch => Some("Verenu will verify the download and ask for administrator authorization to update its pacman package. Restart Verenu afterward.".into()),
-        UpdateTarget::LinuxAppImage => Some("Verenu will verify and replace this AppImage, keeping the previous image beside it. Restart Verenu afterward.".into()),
-        UpdateTarget::LinuxDownload => Some("This installation is managed externally. Download the AppImage, or update Verenu with your package manager.".into()),
+        UpdateTarget::LinuxArch => Some("Verenu will check the download, ask for your password to install the package, then restart by itself.".into()),
+        UpdateTarget::LinuxAppImage => Some("Verenu will check the download, replace this AppImage, and restart by itself. The previous one stays beside it.".into()),
+        UpdateTarget::LinuxDownload => Some("Verenu cannot update this kind of install by itself. Download the AppImage, or update with your package manager.".into()),
+        UpdateTarget::Windows if install_mode == InstallMode::Install => Some("Verenu will check the download, install it, and restart by itself.".into()),
+        UpdateTarget::WindowsMsi => Some("This Verenu was installed from the MSI package. Download the new one and open it to update.".into()),
+        UpdateTarget::MacOsAppleSilicon | UpdateTarget::MacOsIntel if install_mode == InstallMode::Install => Some("Verenu will check the download, replace the app, and restart by itself.".into()),
         UpdateTarget::AndroidArm64 | UpdateTarget::AndroidX86_64 => Some("Verenu will download and verify the APK. Android will ask you to approve installation. If prompted, allow updates from Verenu, then tap Update Verenu again.".into()),
         _ => None,
     };
@@ -292,13 +339,13 @@ fn select_compatible_release(
 #[cfg(target_os = "linux")]
 pub use resolve_verified_download as resolve_linux_download;
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 pub async fn resolve_verified_download(
     url: &str,
     channel: UpdateChannel,
 ) -> anyhow::Result<(String, String)> {
     let releases = fetch_releases(RELEASE_REPO, channel).await?;
     let target = tokio::task::spawn_blocking(current_update_target).await?;
+    let channel = effective_channel(&releases, channel, target);
     let (release, asset, _) =
         select_compatible_release(&releases, channel, target).ok_or_else(|| {
             anyhow::anyhow!("No compatible release is available. Check for updates again.")
@@ -352,12 +399,10 @@ pub async fn resolve_verified_download(
     Ok((asset.name.clone(), hash))
 }
 
-#[cfg(any(target_os = "linux", target_os = "android", test))]
 fn valid_sha256(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-#[cfg(any(target_os = "linux", target_os = "android", test))]
 fn checksum_for_asset(sums: &str, name: &str) -> Option<String> {
     let matches: Vec<_> = sums
         .lines()
@@ -402,7 +447,8 @@ fn release_installer_version(release: &GhRelease) -> Option<String> {
         .find_map(|asset| installer_version(&asset.name))
 }
 
-fn installer_version(asset_name: &str) -> Option<String> {
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn installer_version(asset_name: &str) -> Option<String> {
     if let Some(version) = asset_name
         .strip_prefix("verenu-")
         .and_then(|name| name.strip_suffix("-x86_64.pkg.tar.zst"))
@@ -621,6 +667,64 @@ fn normalize_version(tag: &str) -> String {
     }
 }
 
+const HIGHLIGHTS: usize = 4;
+
+/// The first changes of the running version's own release.
+pub async fn current_highlights() -> anyhow::Result<Option<ReleaseHighlights>> {
+    let current = current_package_version();
+    let releases = fetch_releases(RELEASE_REPO, UpdateChannel::Beta).await?;
+    Ok(releases
+        .iter()
+        .find(|release| !release.draft && release.assets.iter().filter_map(|asset| installer_version(&asset.name)).any(|version| same_version(&version, &current)))
+        .map(|release| ReleaseHighlights {
+            items: highlights(release.body.as_deref().unwrap_or_default()),
+            url: format!("https://github.com/{RELEASE_REPO}/releases/tag/{}", release.tag_name),
+        }))
+}
+
+/// Reads both kinds of notes: headed lists such as "**Voice commands** - Added…"
+/// and nightly commit lists such as "f060bd85 Make setup shorter (#701)".
+fn highlights(body: &str) -> Vec<String> {
+    let start = body.to_lowercase().find("## what's new").unwrap_or(0);
+    body[start..]
+        .lines()
+        .filter_map(|line| line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")))
+        .map(|line| {
+            let line = line.trim();
+            if let Some((title, _)) = line.strip_prefix("**").and_then(|rest| rest.split_once("**")) {
+                return title.trim_end_matches(['.', ':']).to_owned();
+            }
+            let text = match line.split_once(' ') {
+                Some((sha, rest)) if (7..=40).contains(&sha.len()) && sha.bytes().all(|byte| byte.is_ascii_hexdigit()) => rest,
+                _ => line,
+            };
+            let text = match text.rsplit_once(" (#") {
+                Some((text, number)) if number.strip_suffix(')').is_some_and(|number| number.bytes().all(|byte| byte.is_ascii_digit())) => text,
+                _ => text,
+            };
+            text.replace(['`', '*'], "")
+        })
+        .filter(|item| !item.is_empty() && item.chars().count() <= 120)
+        .take(HIGHLIGHTS)
+        .collect()
+}
+
+/// An older release could not read what this version has saved.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn is_older_release(candidate: &str, current: &str) -> bool {
+    match (parse_version(&normalize_version(candidate)), parse_version(&normalize_version(current))) {
+        (Some(candidate), Some(current)) => candidate.core < current.core,
+        _ => false,
+    }
+}
+
+/// `true` for two spellings of one version, such as `v0.21.0` and `0.21.0`.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn same_version(left: &str, right: &str) -> bool {
+    let normal = |version: &str| release_version(version).unwrap_or_else(|| normalize_version(version));
+    normal(left) == normal(right)
+}
+
 fn is_newer(latest: &str, current: &str) -> bool {
     let latest = release_version(latest).unwrap_or_else(|| normalize_version(latest));
     let current = release_version(current).unwrap_or_else(|| normalize_version(current));
@@ -663,7 +767,9 @@ fn current_update_target() -> UpdateTarget {
     }
     #[cfg(windows)]
     {
-        return UpdateTarget::Windows;
+        // Only the setup file leaves its uninstaller next to the app.
+        let from_setup = std::env::current_exe().is_ok_and(|exe| exe.with_file_name("uninstall.exe").is_file());
+        return if from_setup { UpdateTarget::Windows } else { UpdateTarget::WindowsMsi };
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -721,6 +827,8 @@ fn select_release_asset_for_target(
                 )
             }),
         UpdateTarget::Windows => select_windows_asset(assets),
+        // A setup file would add a second copy next to the one from the MSI.
+        UpdateTarget::WindowsMsi => find_asset_with_suffix(assets, ".msi").map(|asset| (asset, InstallMode::Download)),
         UpdateTarget::MacOsAppleSilicon => {
             select_macos_asset(assets, &["apple_silicon", "aarch64", "arm64"], &[])
         }
@@ -790,9 +898,10 @@ fn find_asset_with_suffix_and_hints<'a>(
 
 #[cfg(test)]
 mod tests {
+    use super::{highlights, is_older_release, same_version};
     use super::{checksum_for_asset, select_compatible_release, update_status_error_message};
     use super::{
-        find_asset_with_suffix, installer_version,
+        effective_channel, find_asset_with_suffix, installer_version,
         is_authorized_release_asset_url, is_beta_version, is_newer, normalize_version,
         parse_prerelease_parts, release_version, select_release, select_release_asset_for_target,
         should_offer_release, GhAsset, GhRelease, InstallMode, UpdateChannel, UpdateTarget,
@@ -837,6 +946,34 @@ mod tests {
     }
 
     #[test]
+    fn highlights_read_release_and_nightly_notes() {
+        let release = "# Verenu 1.2.0\n\n- not this\n\n## What's new in 1.2.0\n\n### Speech\n\n- **Voice commands** - Added commands\n- **Paste in Chunks.** Added an option\n";
+        assert_eq!(highlights(release), ["Voice commands", "Paste in Chunks"]);
+        let nightly = "## What's New in 1.2.0-nightly\n- f060bd85 Make the `verenu` package start (#701)\n- decade of fixes\n";
+        assert_eq!(highlights(nightly), ["Make the verenu package start", "decade of fixes"]);
+        assert!(highlights("").is_empty());
+    }
+
+    #[test]
+    fn an_older_release_is_recognized_across_channels() {
+        assert!(is_older_release("0.20.0", "0.21.0-nightly.20261227.1"));
+        assert!(!is_older_release("0.21.0", "0.21.0-beta.1"));
+        assert!(!is_older_release("0.22.0", "0.21.0"));
+        assert!(same_version("v0.21.0", "0.21.0"));
+        assert!(!same_version("0.21.0-beta.1", "0.21.0"));
+    }
+
+    #[test]
+    fn an_msi_install_is_offered_the_msi() {
+        let asset = |name: &str| GhAsset { name: name.into(), browser_download_url: String::new(), digest: None };
+        let assets = [asset("Verenu_1.0.0_x64-setup.exe"), asset("Verenu_1.0.0_x64_en-US.msi")];
+        let (chosen, mode) = select_release_asset_for_target(&assets, UpdateTarget::WindowsMsi).unwrap();
+        assert!(chosen.name.ends_with(".msi") && mode == InstallMode::Download);
+        let (chosen, mode) = select_release_asset_for_target(&assets, UpdateTarget::Windows).unwrap();
+        assert!(chosen.name.ends_with("-setup.exe") && mode == InstallMode::Install);
+    }
+
+    #[test]
     fn android_assets_use_exact_names_and_prefer_device_abi() {
         let assets = [
             asset("Verenu_0.21.0_android_universal.apk"),
@@ -859,6 +996,7 @@ mod tests {
     #[test]
     fn android_ignores_desktop_only_releases_and_obeys_channels() {
         let make_release = |prerelease, name: &str| GhRelease {
+            body: None,
             tag_name: if prerelease { "v0.21.0-nightly.20261006" } else { "v0.21.0" }.into(),
             name: None, target_commitish: "master".into(), draft: false,
             prerelease, assets: vec![official_asset(name)],
@@ -871,6 +1009,33 @@ mod tests {
         ];
         assert_eq!(select_compatible_release(&releases, UpdateChannel::Beta, UpdateTarget::AndroidArm64).unwrap().1.name, releases[0].assets[0].name);
         assert_eq!(select_compatible_release(&releases, UpdateChannel::Stable, UpdateTarget::AndroidArm64).unwrap().1.name, releases[1].assets[0].name);
+    }
+
+    #[test]
+    fn android_stays_on_beta_until_a_stable_apk_exists() {
+        let release = |version: &str, prerelease, name: &str| GhRelease {
+            tag_name: format!("Verenu-{version}"),
+            name: Some(format!("Verenu {version}")), target_commitish: "a".repeat(40), draft: false,
+            prerelease, body: None,
+            assets: vec![official_asset(name)],
+        };
+        let nightly = "Verenu_0.21.0-nightly.20261228_android_arm64-v8a.apk";
+        let stable = "Verenu_0.21.0_android_arm64-v8a.apk";
+        let mut releases = vec![
+            release("0.21.0-nightly.20261228", true, nightly),
+            release("0.20.0", false, "Verenu_0.20.0_x64-setup.exe"),
+        ];
+        let picked = |releases: &[GhRelease], wanted, target| {
+            let channel = effective_channel(releases, wanted, target);
+            select_compatible_release(releases, channel, target).map(|(_, asset, _)| asset.name.clone())
+        };
+        assert_eq!(picked(&releases, UpdateChannel::Stable, UpdateTarget::AndroidArm64).as_deref(), Some(nightly));
+        assert_eq!(effective_channel(&releases, UpdateChannel::Stable, UpdateTarget::LinuxAppImage), UpdateChannel::Stable);
+
+        releases.insert(0, release("0.21.0", false, stable));
+        assert_eq!(picked(&releases, UpdateChannel::Stable, UpdateTarget::AndroidArm64).as_deref(), Some(stable));
+        assert_eq!(picked(&releases, UpdateChannel::Beta, UpdateTarget::AndroidArm64).as_deref(), Some(nightly));
+        assert!(is_newer("0.21.0", "0.21.0-nightly.20261228"), "a nightly is offered the stable build of its version");
     }
 
     #[test]
@@ -1027,6 +1192,7 @@ mod tests {
             .map(|version| vec![asset(&format!("Verenu_{version}_x64-setup.exe"))])
             .unwrap_or_default();
         GhRelease {
+            body: None,
             tag_name: tag_name.to_string(),
             name: Some(tag_name.to_string()),
             target_commitish: target_commitish.to_string(),

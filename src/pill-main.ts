@@ -7,6 +7,7 @@ import { disableBrowserContextMenu } from './lib/disable-context-menu';
 import { installFrontendLogForwardingIfTauri } from './lib/frontendLog';
 import { OMARCHY_THEME_EVENT, applyOmarchyPalette, effectiveAccent, isOmarchyTheme, resolvePalette, type OmarchyTheme } from './lib/omarchyTheme';
 import { CUSTOM_THEME_CHANGE_EVENT, normalizeCustomTheme, type CustomTheme } from './lib/customTheme';
+import { voiceTone } from './lib/pill/voiceTone';
 import './theme.css';
 
 disableBrowserContextMenu();
@@ -36,7 +37,12 @@ function activePalette() {
 }
 
 function applyAccent() {
-  applyAccentTheme(document.documentElement, effectiveAccent(accentSetting, activePalette()), { animate: false });
+  const root = document.documentElement;
+  const accent = effectiveAccent(accentSetting, activePalette());
+  applyAccentTheme(root, accent, { animate: false });
+  // `--voice` stays blue while there is no accent, but the pill is always in the accent.
+  if (accent) root.style.setProperty('--pill-voice', voiceTone(accent, getComputedStyle(root).getPropertyValue('--pill-bg')));
+  else root.style.removeProperty('--pill-voice');
 }
 
 function applyTheme(mode: AppearanceMode) {

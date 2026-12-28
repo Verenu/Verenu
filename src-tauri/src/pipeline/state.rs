@@ -44,6 +44,8 @@ pub struct AppState {
     pub(crate) app_session: Option<AppSession>,
     /// Counts start reservations, so a late cleanup cannot release a newer one.
     pub(crate) reservation: u64,
+    /// The app is about to restart into an update, so nothing new may start.
+    pub(crate) restarting: bool,
 }
 
 impl AppState {
@@ -340,6 +342,9 @@ fn reserve(state: &SharedState, app_session: Option<AppSession>) -> Result<u64, 
     if !st.lifecycle.is_idle() {
         return Err("Already recording".to_string());
     }
+    if st.restarting {
+        return Err("Verenu is restarting into its update. Dictate again in a moment.".to_string());
+    }
     log::debug!(
         "lifecycle: {} -> starting",
         describe_lifecycle(&st.lifecycle)
@@ -351,6 +356,28 @@ fn reserve(state: &SharedState, app_session: Option<AppSession>) -> Result<u64, 
     st.app_session = app_session;
     st.reservation += 1;
     Ok(st.reservation)
+}
+
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn is_dictating(app: &AppHandle) -> bool {
+    app.state::<SharedState>().lock().is_ok_and(|st| !st.lifecycle.is_idle())
+}
+
+/// Refuses new dictations from now on. False when one is running, which then goes on.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn hold_new_dictations(app: &AppHandle) -> bool {
+    hold(app.state::<SharedState>().inner())
+}
+
+fn hold(state: &SharedState) -> bool {
+    let mut st = state.lock().unwrap_or_else(|error| error.into_inner());
+    st.restarting = st.lifecycle.is_idle();
+    st.restarting
+}
+
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn allow_new_dictations(app: &AppHandle) {
+    app.state::<SharedState>().lock().unwrap_or_else(|error| error.into_inner()).restarting = false;
 }
 
 /// Clears the hands-free flag that a failed start left behind. Returns whether nothing runs.
@@ -1043,7 +1070,21 @@ mod tests {
             failover_started_at_unix: 0,
             app_session: None,
             reservation: 0,
+            restarting: false,
         }))
+    }
+
+    #[test]
+    fn a_restart_waits_for_the_dictation_and_then_blocks_new_ones() {
+        let state = fresh_state();
+        reserve_starting(&state).unwrap();
+        assert!(!hold(&state));
+        assert!(!lock_state(&state).unwrap().restarting);
+        release_starting_reservation(&state);
+        assert!(hold(&state));
+        assert!(reserve_starting(&state).unwrap_err().contains("restarting"));
+        lock_state(&state).unwrap().restarting = false;
+        reserve_starting(&state).unwrap();
     }
 
     fn recording() -> DictationLifecycle {

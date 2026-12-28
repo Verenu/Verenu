@@ -37,6 +37,8 @@ pub(crate) struct ActiveWindow {
     pub monitor: i32,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub floating: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -56,6 +58,8 @@ pub(crate) struct LogicalMonitor {
     pub work_width: f64,
     pub work_height: f64,
     pub scale: f64,
+    /// Frames per second.
+    pub refresh: f64,
 }
 
 #[cfg(target_os = "linux")]
@@ -66,6 +70,8 @@ struct HyprMonitor {
     width: i32,
     height: i32,
     scale: f64,
+    #[serde(default, rename = "refreshRate")]
+    refresh_rate: f64,
     #[serde(default)]
     reserved: [i32; 4],
     #[serde(default)]
@@ -87,6 +93,7 @@ impl HyprMonitor {
             work_width: (logical_width - f64::from(left + right)).max(1.0),
             work_height: (logical_height - f64::from(top + bottom)).max(1.0),
             scale,
+            refresh: if self.refresh_rate >= 20.0 { self.refresh_rate } else { 60.0 },
         }
     }
 
@@ -322,6 +329,15 @@ pub(crate) fn move_window(address: &str, x: i32, y: i32) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
+fn move_to_workspace(address: &str, workspace: i32) -> Result<(), String> {
+    dispatch(
+        &format!("hl.dsp.window.move({{ workspace = {workspace}, follow = false, window = 'address:{address}' }})"),
+        "Hyprland move IPC unavailable",
+        "Hyprland could not move the window to its workspace",
+    )
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) fn resize_window(address: &str, width: i32, height: i32) -> Result<(), String> {
     let selector = format!("address:{address}");
     let expression = format!(
@@ -334,45 +350,243 @@ pub(crate) fn resize_window(address: &str, width: i32, height: i32) -> Result<()
     )
 }
 
+/// Switches whether a window accepts the pointer, starting now.
+///
+/// Hyprland looks for the window under the pointer only when the pointer moves.
+/// `look_again` moves it to where it already is, or a click that follows without
+/// a movement goes to the window that had the pointer before. That can also pass
+/// the keyboard on, so it goes back to the window that had it.
 #[cfg(target_os = "linux")]
-pub(crate) fn set_pointer_input(address: &str, interactive: bool) -> Result<(), String> {
-    let selector = format!("address:{address}");
+pub(crate) fn set_pointer_input(address: &str, interactive: bool, look_again: bool) -> Result<(), String> {
     let no_focus = i32::from(!interactive);
-    let expression = format!(
-        "hl.dsp.window.set_prop({{ window = '{selector}', prop = 'no_focus', value = '{no_focus}' }})"
+    let switch = format!(
+        "hl.dsp.window.set_prop({{ window = 'address:{address}', prop = 'no_focus', value = '{no_focus}' }})"
     );
-    dispatch(
-        &expression,
-        "Hyprland property IPC unavailable",
-        "Hyprland could not enable pointer input for the dictation pill",
+    if !look_again {
+        return dispatch(
+            &switch,
+            "Hyprland property IPC unavailable",
+            "Hyprland could not enable pointer input for the dictation pill",
+        );
+    }
+    eval(&keeping_focus(&format!(
+        "hl.dispatch({switch}); \
+         local at = hl.get_cursor_pos(); if at then hl.dispatch(hl.dsp.cursor.move({{ x = at.x, y = at.y }})) end"
+    )))
+    .map_err(|_| "Hyprland could not switch pointer input for the dictation pill".into())
+}
+
+/// Lua that does something and leaves the keyboard with the window that has it.
+#[cfg(target_os = "linux")]
+fn keeping_focus(lua: &str) -> String {
+    format!(
+        "local typing = hl.get_active_window(); {lua}; \
+         local now = hl.get_active_window(); if typing and (not now or now.address ~= typing.address) then \
+         {} end",
+        focus_in_place("typing.address"),
+    )
+}
+
+/// Lua that focuses a window and leaves the pointer where it is. A normal focus
+/// moves the pointer to the middle of the window.
+#[cfg(target_os = "linux")]
+fn focus_in_place(address: &str) -> String {
+    format!(
+        "local warps = hl.get_config('cursor.no_warps'); hl.config({{ cursor = {{ no_warps = true }} }}); \
+         hl.dispatch(hl.dsp.focus({{ window = 'address:' .. {address} }})); hl.config({{ cursor = {{ no_warps = warps }} }})"
     )
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn raise_window(address: &str) -> Result<(), String> {
-    let selector = format!("address:{address}");
-    let expression =
-        format!("hl.dsp.window.alter_zorder({{ mode = 'top', window = '{selector}' }})");
+fn eval(lua: &str) -> Result<(), ()> {
+    match socket_request(&format!("/eval {lua}")) {
+        Some(Ok(reply)) if !reply.starts_with(b"error") => Ok(()),
+        _ => Err(()),
+    }
+}
+
+/// With focus that follows the mouse, moving over the pill would take the
+/// keyboard away from the window the user is typing in.
+#[cfg(target_os = "linux")]
+pub(crate) fn ignore_pointer_focus(address: &str) -> Result<(), String> {
+    let expression = format!(
+        "hl.dsp.window.set_prop({{ window = 'address:{address}', prop = 'no_follow_mouse', value = '1' }})"
+    );
     dispatch(
         &expression,
-        "Hyprland z-order IPC unavailable",
-        "Hyprland could not raise the dictation pill",
+        "Hyprland property IPC unavailable",
+        "Hyprland could not keep the keyboard away from the dictation pill",
     )
+}
+
+/// Gives a window the keyboard back without moving the pointer.
+#[cfg(target_os = "linux")]
+pub(crate) fn return_focus(address: &str) -> Result<(), String> {
+    eval(&focus_in_place(&format!("'{address}'")))
+        .map_err(|_| "Hyprland could not give the keyboard back after a click on the dictation pill".into())
+}
+
+/// Puts a window above the others. Hyprland then looks at the pointer again, which
+/// can pass the keyboard to a window the pointer only rests on, so it goes back to
+/// the window that had it, in the same step.
+#[cfg(target_os = "linux")]
+pub(crate) fn raise_window(address: &str) -> Result<(), String> {
+    eval(&keeping_focus(&format!(
+        "hl.dispatch(hl.dsp.window.alter_zorder({{ mode = 'top', window = 'address:{address}' }}))"
+    )))
+    .map_err(|_| "Hyprland could not raise the dictation pill".into())
 }
 
 #[cfg(target_os = "linux")]
 pub(crate) fn pill_window() -> Option<ActiveWindow> {
     let clients: serde_json::Value = hyprctl_json(&["-j", "clients"])?;
-    owned_pill_window(&clients, std::process::id())
+    owned_window(&clients, std::process::id(), "Verenu Dictation Pill")
 }
 
 #[cfg(target_os = "linux")]
-fn owned_pill_window(clients: &serde_json::Value, pid: u32) -> Option<ActiveWindow> {
+pub(crate) fn main_window() -> Option<ActiveWindow> {
+    let clients: serde_json::Value = hyprctl_json(&["-j", "clients"])?;
+    owned_window(&clients, std::process::id(), "Verenu")
+}
+
+/// Hyprland focuses every new window and opens it on the current workspace.
+/// This rule holds one window back from both until `release_quiet_window`.
+#[cfg(target_os = "linux")]
+pub(crate) fn hold_quiet_window(title: &str, workspace: Option<i32>) {
+    let place = workspace.filter(|id| *id > 0).map(|id| format!(r#", workspace = "{id} silent""#)).unwrap_or_default();
+    run_lua(&format!(
+        r#"verenu_quiet_window = hl.window_rule({{ match = {{ class = "^(com\\.verenu\\.app|[Vv]erenu)$", title = "^{title}$" }}, no_initial_focus = true{place} }})"#
+    ));
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn release_quiet_window() {
+    run_lua("if verenu_quiet_window then verenu_quiet_window:set_enabled(false) verenu_quiet_window = nil end");
+}
+
+#[cfg(target_os = "linux")]
+fn run_lua(code: &str) {
+    match socket_request(&format!("/eval {code}")) {
+        Some(Ok(reply)) if reply.starts_with(b"ok") => {}
+        Some(Ok(reply)) => log::warn!("Hyprland refused a window rule: {}", String::from_utf8_lossy(&reply)),
+        Some(Err(error)) => log::warn!("Hyprland did not answer: {error}"),
+        None => {}
+    }
+}
+
+/// Opens the main window on the workspace and at the place it had, and gives it
+/// focus only if it had that too and the user is still there.
+#[cfg(target_os = "linux")]
+pub(crate) fn show_where_it_was(window: &tauri::WebviewWindow, state: &crate::update_restart::WindowState) {
+    let events = event_socket_path().and_then(|path| std::os::unix::net::UnixStream::connect(path).ok());
+    let (window, state) = (window.clone(), state.clone());
+    std::thread::spawn(move || {
+        let user_stayed = state.focused && active_workspace() == state.workspace;
+        if let (false, Some(events)) = (user_stayed, events) {
+            wait_for_config_reload(events, RELOAD_EXPECTED, RELOAD_QUIET);
+        }
+        let used_before = active_window();
+        hold_quiet_window("Verenu", state.workspace);
+        window.show().ok();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let shown = loop {
+            if let Some(shown) = main_window() {
+                break Some(shown);
+            }
+            if std::time::Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        release_quiet_window();
+        let Some(shown) = shown else { return };
+        if let Some(workspace) = state.workspace.filter(|id| *id > 0 && *id != shown.workspace.id) {
+            let _ = move_to_workspace(&shown.address, workspace);
+        }
+        if let Some([x, y, width, height]) = state.area.filter(|_| shown.floating) {
+            let _ = resize_window(&shown.address, width, height);
+            let _ = move_window(&shown.address, x, y);
+        }
+        if user_stayed {
+            let _ = focus(&shown.address);
+        } else if let Some(used) = used_before.filter(|used| used.address != shown.address) {
+            if active_window().is_some_and(|active| active.address == shown.address) {
+                let _ = focus(&used.address);
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+const RELOAD_EXPECTED: std::time::Duration = std::time::Duration::from_millis(1500);
+#[cfg(target_os = "linux")]
+const RELOAD_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Installing the shortcut at launch makes Hyprland read its config again,
+/// which drops rules added while it runs. Returns once that is over, or after
+/// `expected` when it does not happen.
+#[cfg(target_os = "linux")]
+fn wait_for_config_reload(mut events: std::os::unix::net::UnixStream, expected: std::time::Duration, quiet: std::time::Duration) {
+    use std::io::Read;
+    let started = std::time::Instant::now();
+    let mut until = started + expected;
+    let mut line = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        // A desktop that keeps reloading must not keep the window away.
+        let left = until.min(started + expected * 2).saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || events.set_read_timeout(Some(left)).is_err() {
+            return;
+        }
+        let read = match events.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(read) => read,
+        };
+        for byte in &chunk[..read] {
+            if *byte != b'\n' {
+                line.push(*byte);
+                continue;
+            }
+            if line.starts_with(b"configreloaded>>") {
+                until = std::time::Instant::now() + quiet;
+            }
+            line.clear();
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod reload_wait_tests {
+    use super::wait_for_config_reload;
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_window_waits_for_the_reload_but_never_forever() {
+        let wait = |send: &'static [u8]| {
+            let (mut desktop, events) = std::os::unix::net::UnixStream::pair().unwrap();
+            desktop.write_all(send).unwrap();
+            let started = Instant::now();
+            wait_for_config_reload(events, Duration::from_millis(600), Duration::from_millis(50));
+            started.elapsed()
+        };
+        assert!(wait(b"activewindow>>a,configreloaded>>\nconfigreloaded>>\n") < Duration::from_millis(400));
+        assert!(wait(b"workspace>>2\nopenwindow>>1,1,configreloaded>>\n") >= Duration::from_millis(590));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn active_workspace() -> Option<i32> {
+    hyprctl_json::<Workspace>(&["-j", "activeworkspace"]).map(|workspace| workspace.id)
+}
+
+#[cfg(target_os = "linux")]
+fn owned_window(clients: &serde_json::Value, pid: u32, title: &str) -> Option<ActiveWindow> {
     clients
         .as_array()?
         .iter()
         .find(|w| {
-            w.get("title").and_then(|v| v.as_str()) == Some("Verenu Dictation Pill")
+            w.get("title").and_then(|v| v.as_str()) == Some(title)
                 && w.get("pid").and_then(|v| v.as_u64()) == Some(u64::from(pid))
         })
         .cloned()
@@ -1037,8 +1251,8 @@ mod tests {
                 { "class": class, "title": "Verenu", "pid": 42, "address": "main" },
                 { "class": class, "title": "Verenu Dictation Pill", "pid": 42, "address": "pill" }
             ]);
-            assert_eq!(super::owned_pill_window(&clients, 42).unwrap().address, "pill");
-            assert!(super::owned_pill_window(&clients, 43).is_none());
+            assert_eq!(super::owned_window(&clients, 42, "Verenu Dictation Pill").unwrap().address, "pill");
+            assert!(super::owned_window(&clients, 43, "Verenu Dictation Pill").is_none());
         }
     }
 
@@ -1113,6 +1327,7 @@ mod tests {
             width: 2560,
             height: 1440,
             scale: 1.25,
+            refresh_rate: 200.0,
             reserved: [0, 26, 0, 0],
             focused: true,
         };
@@ -1127,6 +1342,7 @@ mod tests {
                 work_width: 2048.0,
                 work_height: 1126.0,
                 scale: 1.25,
+                refresh: 200.0,
             }
         );
         assert!(monitor.contains(1024.0, 2000.0));

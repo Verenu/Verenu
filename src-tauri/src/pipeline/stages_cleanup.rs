@@ -242,6 +242,7 @@ pub(super) async fn guard_cleanup_refusal(
 
     if let Some(telemetry) = telemetry {
         telemetry.retry(2, "output_rejected");
+        telemetry.attempt(Stage::Cleanup, provider_id);
     }
     let retried = if provider_id == store::LOCAL {
         crate::api::cleanup_capture::attempt(provider_id, model, "retry_after_rejection", run_local_cleanup_request(
@@ -382,6 +383,9 @@ async fn run_cleanup_provider_chain(
                     telemetry.retry(attempt, "timeout");
                 }
             }
+            if let Some(telemetry) = telemetry {
+                telemetry.attempt(Stage::Cleanup, &provider_id);
+            }
             let custom_template = cfg.cleanup_override(profile);
             let started = std::time::Instant::now();
             let outcome = if is_local {
@@ -447,6 +451,9 @@ async fn run_cleanup_provider_chain(
             }
             match outcome {
                 Ok(cleaned) if !cleaned.is_empty() => {
+                    if let Some(telemetry) = telemetry {
+                        telemetry.answered(Stage::Cleanup, &provider_id);
+                    }
                     log::debug!(
                         "pipeline: cleanup provider success gen={} provider={} model={} attempt={} cleaned_chars={}",
                         gen,

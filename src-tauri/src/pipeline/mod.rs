@@ -25,7 +25,7 @@ mod gates;
 mod pill;
 #[cfg(target_os = "android")]
 mod pill {
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Emitter};
 
     pub(crate) fn queue_pill_context(_context: &str) {}
 
@@ -65,6 +65,7 @@ mod pill {
     pub(crate) fn emit_pill_cleanup(_app: &AppHandle, _cleanup: &str) {}
     pub(crate) fn dismiss_pill(_app: &AppHandle, _expected_state: Option<&str>) {}
     pub(crate) fn preview_pill_edge(_app: &AppHandle) {}
+    pub(crate) fn move_pill(_app: &AppHandle, _animate: bool) {}
     pub(crate) fn show_done_pill(_app: &AppHandle) {}
 
     pub(crate) async fn show_error_pill(app: &AppHandle, msg: &str) {
@@ -85,6 +86,10 @@ mod pill {
         super::emit_error(app, msg);
     }
 
+    pub(crate) fn show_start_failure(app: &AppHandle, msg: &str) {
+        app.emit("verenu:error", msg).ok();
+    }
+
     pub(crate) fn show_cancelled_pill(_app: &AppHandle) {}
 
     pub(crate) fn show_interrupted_pill(_app: &AppHandle) {}
@@ -92,6 +97,8 @@ mod pill {
     pub(crate) fn show_paste_failed_pill(_app: &AppHandle) {}
     pub(crate) fn show_partial_paste_pill(_app: &AppHandle) {}
 }
+#[cfg(not(target_os = "android"))]
+mod pill_flight;
 #[cfg(not(target_os = "android"))]
 mod pill_pointer;
 #[cfg(not(target_os = "android"))]
@@ -101,6 +108,33 @@ mod stages_cleanup;
 mod stages_style;
 mod stages_transcription;
 mod state;
+#[cfg(not(target_os = "android"))]
+mod steps;
+/// Android shows its own dictation sheet.
+#[cfg(target_os = "android")]
+mod steps {
+    use crate::analytics::{FailureCategory, Stage};
+
+    pub(super) struct StepFeed;
+
+    impl StepFeed {
+        pub(super) fn start(_app: &tauri::AppHandle) -> Self {
+            Self
+        }
+        pub(super) fn know_services(&self, _customs: &[crate::api::custom::CustomProvider]) {}
+        pub(super) fn aim_at(&self, _process: &str) {}
+        pub(super) fn hand_to(&self, _label: String) {}
+        pub(super) fn recorded(&self, _ms: u64) {}
+        pub(super) fn attempt(&self, _stage: Stage, _provider: &str) {}
+        pub(super) fn started(&self, _stage: Stage) {}
+        pub(super) fn answered(&self, _stage: Stage, _provider: &str) {}
+        pub(super) fn completed(&self, _stage: Stage, _used: Option<&str>, _took: Option<std::time::Duration>) {}
+        pub(super) fn failed(&self, _stage: Stage, _provider: &str, _category: FailureCategory) {}
+        pub(super) fn skipped(&self, _stage: Stage, _provider: &str, _category: FailureCategory) {}
+        pub(super) fn turned_down(&self, _stage: Stage, _reason: &'static str) {}
+        pub(super) fn reused(&self, _stage: Stage) {}
+    }
+}
 mod tap_hint;
 mod telemetry;
 use crate::analytics::{FailureCategory, Stage};
@@ -127,7 +161,7 @@ pub(crate) use pill::initialize_pill;
 pub(crate) use pill::native_test_pill;
 pub(crate) use pill::{
     current_pill_state, dismiss_pill, emit_pill_cleanup, emit_pill_context, emit_pill_stage,
-    hide_pill, keep_app_pill, pill_model_loading, pill_model_ready, preview_pill_edge, replay_pill_state,
+    hide_pill, keep_app_pill, move_pill, pill_model_loading, pill_model_ready, preview_pill_edge, replay_pill_state,
     set_pill_hit_rect, set_pill_interactive, show_clipboard_warning_pill, show_copied_pill,
     show_pill, update_pill_state,
 };
@@ -571,6 +605,7 @@ async fn run_pipeline_with_delivery(
         state::analytics_run_id(&state),
     )
     .with_archive(crate::data::archive::Draft::start(&app))
+    .with_steps(&app)
     .for_app(app_session);
     telemetry.context(
         resolved_context_identity.id != db::EVERYWHERE_CONTEXT_ID,
@@ -1252,6 +1287,10 @@ fn record_config(
     process_name: &str,
     context: &crate::core::context::ResolvedContextIdentity,
 ) {
+    telemetry.steps(|steps| {
+        steps.know_services(&cfg.custom_providers);
+        steps.aim_at(process_name);
+    });
     telemetry.record(|record| {
         use crate::system::dictation_records::{app, id, AppliedSettings};
         record.app = app(process_name);
@@ -1450,7 +1489,9 @@ async fn run_retry(
 ) -> anyhow::Result<db::RecentEntry> {
     let mut capture = match state::retry_source(state, newest_only) {
         Ok(capture) => capture,
-        Err(reason) => return Err(retry_failure(app, &reason).await),
+        Err(reason) => {
+            return Err(retry_failure(app, &reason).await);
+        }
     };
     state::note_sensitivity_retry(state);
     let analytics = app
@@ -1467,15 +1508,17 @@ async fn run_retry(
     }
     let telemetry = PipelineTelemetry::new(analytics, run_id)
         .with_archive(crate::data::archive::Draft::start(app));
-    telemetry.recording_finished(capture.audio.duration_ms);
-    archive_audio(&telemetry, &capture.audio);
-    telemetry.context(capture.context.id != db::EVERYWHERE_CONTEXT_ID, false);
     capture.target = capture.target.refreshed();
     if let Ok(mut st) = lock_state(state) {
         st.target = capture.target.clone();
         st.pill_placement_stale = true;
     }
     show_pill(app, "processing");
+    // After the error has left, or its words would change on the way out.
+    let telemetry = telemetry.with_steps(app);
+    telemetry.recording_finished(capture.audio.duration_ms);
+    archive_audio(&telemetry, &capture.audio);
+    telemetry.context(capture.context.id != db::EVERYWHERE_CONTEXT_ID, false);
 
     let settings_store = match store::settings_snapshot(app) {
         Ok(settings) => settings,

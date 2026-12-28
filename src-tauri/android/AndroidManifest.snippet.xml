@@ -6,6 +6,11 @@
     generated manifest by hand — re-run the script after `tauri android init`.
 
     Rationale per entry:
+    - REQUEST_INSTALL_PACKAGES: open Android's installer with a downloaded
+      update. The user also allows this once in Android settings. Google Play
+      restricts this permission, so a Play build must leave it out.
+    - RECEIVE_BOOT_COMPLETED: keep the daily update check after a restart.
+      Normal install-time permission.
     - RECORD_AUDIO: dictation capture (cpal/AAudio in Rust). Runtime prompt.
     - INTERNET: cloud transcription/cleanup providers + loopback bridge
       sockets (any socket, including 127.0.0.1, needs this; install-time).
@@ -26,6 +31,7 @@
 
   <!-- verenu:permissions:start -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -58,6 +64,17 @@
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
         android:resource="@xml/verenu_update_paths" />
     </provider>
+    <service
+      android:name=".VerenuUpdateJob"
+      android:exported="false"
+      android:permission="android.permission.BIND_JOB_SERVICE" />
+    <receiver
+      android:name=".VerenuUpdatedReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
     <service
       android:name=".VerenuAccessibilityService"
       android:exported="true"

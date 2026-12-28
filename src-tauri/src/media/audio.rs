@@ -1,11 +1,14 @@
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_queue::ArrayQueue;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 
 const DISPLAY_GAIN: f32 = 15.0;
+/// The Android pill draws the loudness of the processed audio. The desktop pill
+/// measures the microphone itself with `VoiceLevel`.
+const SHOWS_PROCESSED_AUDIO: bool = cfg!(target_os = "android");
 
 /// The microphone's rate is known only after opening it, and restarting the
 /// speaker capture at another rate would leave the first moments uncovered.
@@ -437,6 +440,72 @@ pub struct EnvelopeTap {
     peak: AtomicU32,
     count: AtomicU32,
     window_samples: AtomicU32,
+    /// What the live speech detector last said, or `VOICE_UNKNOWN` without one.
+    voice: AtomicU8,
+}
+
+const VOICE_UNKNOWN: u8 = 0;
+const VOICE_ABSENT: u8 = 1;
+const VOICE_PRESENT: u8 = 2;
+
+/// Measures how loud the voice is for the desktop pill: unclipped and before any
+/// automatic gain, so the pill can tell a whisper from a shout. Keeping the band
+/// where voices carry leaves out rumble and most of a key click.
+/// `envelope` in `scripts/pill-motion/score.ts` mirrors this.
+struct VoiceLevel {
+    b0: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
+    soften: f64,
+    low: f64,
+    sum: f64,
+    count: u32,
+    window: u32,
+}
+
+impl VoiceLevel {
+    const RUMBLE_HZ: f64 = 120.0;
+    const HISS_HZ: f64 = 2_000.0;
+
+    fn new(sample_rate: u32) -> Self {
+        let rate = f64::from(sample_rate.max(1));
+        let w = std::f64::consts::TAU * Self::RUMBLE_HZ / rate;
+        let alpha = w.sin() / std::f64::consts::SQRT_2;
+        let a0 = 1.0 + alpha;
+        Self {
+            b0: (1.0 + w.cos()) / 2.0 / a0,
+            a1: -2.0 * w.cos() / a0,
+            a2: (1.0 - alpha) / a0,
+            z1: 0.0,
+            z2: 0.0,
+            soften: 1.0 - (-std::f64::consts::TAU * Self::HISS_HZ / rate).exp(),
+            low: 0.0,
+            sum: 0.0,
+            count: 0,
+            window: ((sample_rate * ENVELOPE_WINDOW_MS) / 1000).max(1),
+        }
+    }
+
+    fn push(&mut self, samples: &[f32], tap: &EnvelopeTap) {
+        for &sample in samples {
+            let x = f64::from(finite_sample_or_zero(sample));
+            let y = self.b0 * x + self.z1;
+            self.z1 = -2.0 * self.b0 * x - self.a1 * y + self.z2;
+            self.z2 = self.b0 * x - self.a2 * y;
+            self.low += (y - self.low) * self.soften;
+            self.sum += self.low * self.low;
+            self.count += 1;
+            if self.count == self.window {
+                let level = (self.sum / f64::from(self.window)).sqrt() as f32;
+                // The filters ring on after a microphone goes silent.
+                tap.push_level(if level < 1e-6 { 0.0 } else { level });
+                self.sum = 0.0;
+                self.count = 0;
+            }
+        }
+    }
 }
 
 impl EnvelopeTap {
@@ -446,6 +515,25 @@ impl EnvelopeTap {
             peak: AtomicU32::new(0f32.to_bits()),
             count: AtomicU32::new(0),
             window_samples: AtomicU32::new(0),
+            voice: AtomicU8::new(VOICE_UNKNOWN),
+        }
+    }
+
+    fn set_voice(&self, voice: Option<bool>) {
+        let voice = match voice {
+            None => VOICE_UNKNOWN,
+            Some(false) => VOICE_ABSENT,
+            Some(true) => VOICE_PRESENT,
+        };
+        self.voice.store(voice, Ordering::Relaxed);
+    }
+
+    /// Whether the live speech detector hears a voice now. None when it is unavailable.
+    pub fn voice(&self) -> Option<bool> {
+        match self.voice.load(Ordering::Relaxed) {
+            VOICE_ABSENT => Some(false),
+            VOICE_PRESENT => Some(true),
+            _ => None,
         }
     }
 
@@ -468,10 +556,14 @@ impl EnvelopeTap {
             let peak = f32::from_bits(self.peak.load(Ordering::Relaxed));
             self.peak.store(0f32.to_bits(), Ordering::Relaxed);
             self.count.store(0, Ordering::Relaxed);
-            if self.queue.push(peak).is_err() {
-                let _ = self.queue.pop();
-                let _ = self.queue.push(peak);
-            }
+            self.push_level(peak);
+        }
+    }
+
+    fn push_level(&self, level: f32) {
+        if self.queue.push(level).is_err() {
+            let _ = self.queue.pop();
+            let _ = self.queue.push(level);
         }
     }
 
@@ -847,6 +939,7 @@ impl RecordingSession {
                 let mut termination = RecordingTermination::Complete;
                 let mut recovery_write_failed = false;
                 let mut resampler = StreamingResampler::new(sample_rate);
+                let mut voice_level = VoiceLevel::new(sample_rate);
                 let mut denoiser = if noise_reduction {
                     Some(FrameDenoiser::new())
                 } else {
@@ -893,8 +986,12 @@ impl RecordingSession {
                         raw_samples.clear();
                         raw_samples.extend(std::iter::from_fn(|| worker_queue.pop()));
                         // The level display follows the voice, not the held audio.
-                        for &sample in &raw_samples {
-                            worker_envelope.push_sample(sample, display_gain);
+                        if SHOWS_PROCESSED_AUDIO {
+                            for &sample in &raw_samples {
+                                worker_envelope.push_sample(sample, display_gain);
+                            }
+                        } else {
+                            voice_level.push(&raw_samples, &worker_envelope);
                         }
                         raw_16k.clear();
                         raw_resampler.push(&raw_samples, &mut raw_16k, usize::MAX);
@@ -915,6 +1012,9 @@ impl RecordingSession {
                             break;
                         };
                         batch.push(sample);
+                    }
+                    if !removes_echo && !SHOWS_PROCESSED_AUDIO {
+                        voice_level.push(&batch, &worker_envelope);
                     }
 
                     let previous_frames = live_vad.processed_frames();
@@ -939,6 +1039,9 @@ impl RecordingSession {
                         *sample = soft_limit(*sample * gain);
                     }
                     live_vad.push(&vad_input);
+                    worker_envelope.set_voice(
+                        live_vad.has_model().then(|| live_vad.speech_active() && !only_echo_traces),
+                    );
                     if (stopping || live_vad.processed_frames() > previous_frames)
                         && termination == RecordingTermination::Complete
                     {
@@ -962,7 +1065,7 @@ impl RecordingSession {
                             } else {
                                 &held_audio
                             };
-                            if !removes_echo {
+                            if !removes_echo && SHOWS_PROCESSED_AUDIO {
                                 for &sample in processed {
                                     worker_envelope.push_sample(sample, processed_display_gain);
                                 }
@@ -1028,7 +1131,7 @@ impl RecordingSession {
                     if let Some(d) = denoiser.as_mut() {
                         d.flush(&mut processed_batch);
                     }
-                    if !removes_echo {
+                    if !removes_echo && SHOWS_PROCESSED_AUDIO {
                         for &sample in &processed_batch {
                             worker_envelope.push_sample(sample, processed_display_gain);
                         }
@@ -1635,6 +1738,103 @@ mod tests {
             if data.is_empty() {
                 assert_eq!(level.load(Ordering::Relaxed), 0f32.to_bits());
                 assert_eq!(raw_level.load(Ordering::Relaxed), 0f32.to_bits());
+            }
+        }
+    }
+
+    /// Loudness values of a steady tone, skipping the filters' first moments.
+    fn heard(hz: f32, amplitude: f32) -> f32 {
+        let tap = super::EnvelopeTap::new();
+        let samples: Vec<f32> = (0..24_000)
+            .map(|i| amplitude * (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin())
+            .collect();
+        let mut level = super::VoiceLevel::new(48_000);
+        // Uneven batches, as a sound card delivers them.
+        for batch in samples.chunks(701) {
+            level.push(batch, &tap);
+        }
+        let levels = tap.drain();
+        assert_eq!(levels.len(), 50);
+        *levels.last().unwrap()
+    }
+
+    #[test]
+    fn voice_level_keeps_the_difference_between_a_whisper_and_a_shout() {
+        let whisper = heard(500.0, 0.002);
+        let shout = heard(500.0, 0.9);
+        assert!((shout / whisper - 450.0).abs() < 1.0, "{whisper} {shout}");
+    }
+
+    #[test]
+    fn voice_level_leaves_out_rumble() {
+        assert!(heard(30.0, 0.5) < heard(500.0, 0.5) * 0.1);
+        assert!(heard(9_000.0, 0.5) < heard(500.0, 0.5) * 0.3);
+    }
+
+    #[test]
+    fn a_silent_microphone_reads_as_exact_silence() {
+        let tap = super::EnvelopeTap::new();
+        let mut level = super::VoiceLevel::new(48_000);
+        level.push(&[0.3; 4_800], &tap);
+        level.push(&[0.0; 48_000], &tap);
+        assert_eq!(tap.drain().last(), Some(&0.0));
+    }
+
+    #[test]
+    fn the_pill_learns_when_there_is_no_speech_detector() {
+        let tap = super::EnvelopeTap::new();
+        assert_eq!(tap.voice(), None);
+        tap.set_voice(Some(true));
+        assert_eq!(tap.voice(), Some(true));
+        tap.set_voice(Some(false));
+        assert_eq!(tap.voice(), Some(false));
+        tap.set_voice(None);
+        assert_eq!(tap.voice(), None);
+    }
+
+    /// Runs the clips of `scripts/pill-motion` through the app's own detector:
+    /// `PILL_CLIPS=<folder> cargo test save_voice_answers -- --ignored`.
+    #[test]
+    #[ignore = "needs the clips from scripts/pill-motion/make_clips.py"]
+    fn save_voice_answers() {
+        let Some(root) = std::env::var_os("PILL_CLIPS").map(std::path::PathBuf::from) else { return };
+        for dir in ["tune", "held"].map(|set| root.join(set)) {
+            std::fs::create_dir_all(dir.join("vad")).unwrap();
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_none_or(|kind| kind != "wav") {
+                    continue;
+                }
+                let mut wav = hound::WavReader::open(&path).unwrap();
+                let rate = wav.spec().sample_rate;
+                let audio: Vec<f32> =
+                    wav.samples::<i16>().map(|s| f32::from(s.unwrap()) / 32_768.0).collect();
+                let gain = crate::data::store::default_mic_gain();
+                let mut vad = crate::media::vad::LiveSpeechDetector::new(gain);
+                assert!(vad.has_model());
+                let mut resampler = super::StreamingResampler::new(rate);
+                let mut answers = Vec::new();
+                let mut heard = 0;
+                for callback in audio.chunks(1024) {
+                    heard += callback.len();
+                    for batch in callback.chunks(480) {
+                        let mut input = Vec::new();
+                        resampler.push(batch, &mut input, usize::MAX);
+                        input.iter_mut().for_each(|s| *s = super::soft_limit(*s * gain));
+                        let frames = vad.processed_frames();
+                        vad.push(&input);
+                        if vad.processed_frames() > frames {
+                            let at = heard as f64 * 1000.0 / f64::from(rate);
+                            answers.push((at, u8::from(vad.speech_active())));
+                        }
+                    }
+                }
+                let name = path.with_extension("json");
+                std::fs::write(
+                    dir.join("vad").join(name.file_name().unwrap()),
+                    serde_json::to_string(&answers).unwrap(),
+                )
+                .unwrap();
             }
         }
     }
