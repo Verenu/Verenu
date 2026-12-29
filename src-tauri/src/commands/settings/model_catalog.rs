@@ -92,6 +92,17 @@ fn exceptions(
     Ok(result)
 }
 
+/// The online catalog can add AssemblyAI models, but an older copy of it must not hide one this build knows.
+fn assemblyai_models(online: BTreeMap<String, ModelCapability>) -> Result<BTreeMap<String, ModelCapability>, String> {
+    let mut models = bundled_exceptions(store::ASSEMBLYAI)?;
+    models.extend(online);
+    Ok(models)
+}
+
+fn bundled_exceptions(provider: &str) -> Result<BTreeMap<String, ModelCapability>, String> {
+    exceptions(&serde_json::from_str(BUNDLED_EXCEPTIONS).expect("bundled catalog JSON"), provider)
+}
+
 fn has(modalities: Option<&serde_json::Value>, kind: &str) -> bool {
     modalities
         .and_then(serde_json::Value::as_array)
@@ -225,6 +236,7 @@ pub async fn get_provider_model_catalog(
         .ok()
         .and_then(|v| exceptions(v, &provider).ok());
     let overrides = match overrides {
+        Some(overrides) if provider == store::ASSEMBLYAI => assemblyai_models(overrides)?,
         Some(overrides) => overrides,
         None => {
             if matches!(provider.as_str(), store::ASSEMBLYAI | store::GOOGLE) {
@@ -233,10 +245,7 @@ pub async fn get_provider_model_catalog(
                         .into(),
                 );
             }
-            exceptions(
-                &serde_json::from_str(BUNDLED_EXCEPTIONS).expect("bundled catalog JSON"),
-                &provider,
-            )?
+            bundled_exceptions(&provider)?
         }
     };
     if provider == store::ASSEMBLYAI && !overrides.is_empty() {
@@ -352,6 +361,17 @@ mod tests {
                 .tasks,
             vec!["cleanup"]
         );
+    }
+    #[test]
+    fn an_older_online_catalog_does_not_hide_a_bundled_assemblyai_model() {
+        let older = json!({"version":1,"providers":{"assemblyai":{
+            "universal-3-5-pro":{"label":"Universal 3.5 Pro","tasks":["transcription"]},
+            "next":{"label":"Next","tasks":["transcription"]},
+        }}});
+        let models = assemblyai_models(exceptions(&older, "assemblyai").unwrap()).unwrap();
+        for id in ["assemblyai-stt-3-7", "universal-2", "next"] {
+            assert!(models.contains_key(id), "{id}");
+        }
     }
     #[test]
     fn metadata_only_classifies_listed_ids_and_preserves_qualified_ids() {

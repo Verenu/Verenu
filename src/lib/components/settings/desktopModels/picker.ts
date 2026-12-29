@@ -3,7 +3,7 @@ import type { ProviderId, ProviderModelMap } from '../../../settings';
 import type { PricingSnapshot } from '../../../views/insights/pricing';
 import { isLoopback } from '../dictationRoute';
 import { isCloudModel } from '../modelChoice';
-import { CATALOG, modelId, splitModelId, type TaskType } from '../models';
+import { CATALOG, migrateSpeechModelId, modelId, splitModelId, type TaskType } from '../models';
 
 /** The automatic picker of the desktop Models & providers page: which models do speech and cleanup, and who steps in. */
 
@@ -63,7 +63,7 @@ const FACTS: Record<TaskType, Record<string, Facts>> = {
     'openai/gpt-transcribe': { price: 0.27, rank: 5, good: true },
     'xai/grok-voice-transcribe-2.0': { price: 0.1, rank: 1, good: true },
     'assemblyai/universal-2': { price: 0.15, rank: 8 },
-    'assemblyai/universal-3-5-pro': { price: 0.21, rank: 3, good: true },
+    'assemblyai/assemblyai-stt-3-7': { price: 0.21, rank: 3, good: true },
     'openrouter/openai/whisper-large-v3': { price: 0.115, rank: 4, good: true },
   },
   cleanup: {
@@ -197,9 +197,15 @@ function adopt(step: TaskType, chain: string[], list: Candidate[], settings: Pic
 type Chains = Record<TaskType, string[]>;
 type Lists = Record<TaskType, Candidate[]>;
 
+/** Renamed speech models keep their place, so the order does not look like one chosen somewhere else. */
+function withCurrentNames(settings: PickerSettings): PickerSettings {
+  const rename = (ids: PerStep): PerStep => ({ ...ids, transcription: [...new Set(ids.transcription.map(migrateSpeechModelId))] });
+  return { ...settings, saved: rename(settings.saved), on: rename(settings.on), off: rename(settings.off) };
+}
+
 /** What the picker knows when the page opens. */
 export function readPicker(saved: PickerSettings | null | undefined, chains: Chains, lists: Lists, compare = false): PickerSettings {
-  const known = saved ?? automatic('balanced');
+  const known = saved ? withCurrentNames(saved) : automatic('balanced');
   const isNew = (step: TaskType) => !known.saved[step].length;
   // Someone who used Verenu before the picker keeps every model they had. A step only counts as automatic where the picker
   // would have chosen the same first model, without a provider that was not already part of the order.

@@ -154,7 +154,7 @@ describe('automatic selection and prepared recovery', () => {
   it('does not prepare unsupported speech or cleanup without its runtime', () => {
     const presets = buildPresets({ ...noKeys, assemblyai: true }, phone, true, { language: 'ja', installedLocal, localCleanupReady: false });
     const target = presets.find(p => p.id === 'cloud-balanced')!.target!;
-    expect(target.transcriptionDefaultModel).toBe('assemblyai/universal-2');
+    expect(target.transcriptionDefaultModel).toBe('assemblyai/assemblyai-stt-3-7');
     expect(target.transcriptionFallbacks).toEqual([]);
     expect(target.cleanupEnabled).toBe(false);
     expect(presets.some(p => p.offline)).toBe(false);

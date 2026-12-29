@@ -51,7 +51,7 @@ describe('dictation configuration readiness', () => {
       ['transcription', 'groq', 'groq/whisper-large-v3-turbo'],
       ['transcription', 'openai', 'openai/gpt-transcribe'],
       ['transcription', 'google', 'google/gemini-3.5-transcribe'],
-      ['transcription', 'assemblyai', 'assemblyai/universal-3-5-pro'],
+      ['transcription', 'assemblyai', 'assemblyai/assemblyai-stt-3-7'],
       ['transcription', 'openrouter', 'openrouter/openai/whisper-large-v3'],
       ['transcription', 'xai', 'xai/grok-voice-transcribe-2.0'],
       ['transcription', 'local', 'local/parakeet-v3'],

@@ -2,7 +2,7 @@
   "version": 1,
   "providers": {
     "assemblyai": {
-      "universal-3-5-pro": { "label": "Universal 3.5 Pro", "tasks": ["transcription"] },
+      "assemblyai-stt-3-7": { "label": "AssemblyAI-STT-3.7", "tasks": ["transcription"] },
       "universal-2": { "label": "Universal 2", "tasks": ["transcription"] }
     },
     "google": {

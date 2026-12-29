@@ -10,7 +10,7 @@ Verenu does not require an account or subscription. Cloud providers use API keys
 | **Groq** (recommended) | `whisper-large-v3-turbo` | `qwen/qwen3.8-27b` | Free tier with generous limits and fast inference |
 | **OpenAI** | `gpt-transcribe` | `gpt-6-luna` | Cloud transcription and cleanup |
 | **Gemini (Google)** | `gemini-3.5-transcribe` | `gemini-3.5-flash-lite` | Dedicated transcription plus cloud cleanup |
-| **AssemblyAI** | `universal-3-5-pro` | Not available | Transcription only. Added in Settings. |
+| **AssemblyAI** | `assemblyai-stt-3-7` | Not available | Transcription only. Added in Settings. |
 | **OpenRouter** | `openai/whisper-large-v3` | `openai/gpt-6-luna` | Added in Settings. |
 | **xAI** | `grok-voice-transcribe-2.0` | `grok-4.3` | Added in Settings. |
 
@@ -56,6 +56,8 @@ The optional **Compare two speech models** setting uses the existing transcripti
 2. Sign in or create an account.
 3. Create or copy an API key from the API keys page.
 4. Paste the key into Verenu. AssemblyAI can be selected for transcription, not cleanup.
+
+`assemblyai-stt-3-7` knows 32 languages. In the others, AssemblyAI uses `universal-2` for the same request. Both cost $0.05 more per hour of speech when Verenu sends vocabulary with the recording.
 
 ## Where to enter it
 

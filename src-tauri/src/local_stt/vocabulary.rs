@@ -1,6 +1,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+/// What most speech models take.
+const COMMON_LIMIT: usize = 100;
+/// The most any speech model takes.
+const MAX_TERMS: usize = 1000;
+
 #[derive(Clone, Default)]
 pub struct Vocabulary(Arc<[String]>);
 
@@ -30,7 +35,7 @@ impl Vocabulary {
                     Some(term)
                 }
             })
-            .take(100)
+            .take(MAX_TERMS)
             .collect::<Vec<_>>();
         Self(terms.into())
     }
@@ -43,6 +48,11 @@ impl Vocabulary {
     }
 
     pub fn terms(&self) -> &[String] {
+        &self.0[..self.0.len().min(COMMON_LIMIT)]
+    }
+
+    /// Every term, for a service that takes more than the usual number.
+    pub fn all_terms(&self) -> &[String] {
         &self.0
     }
 
@@ -116,6 +126,7 @@ mod tests {
         let snapshot = Vocabulary::from_terms(input.iter().map(String::as_str));
         input.clear();
         assert_eq!(snapshot.terms().len(), 100);
+        assert_eq!(snapshot.all_terms().len(), 202);
         assert_eq!(snapshot.terms()[0], "Verenu");
         assert_eq!(snapshot.terms()[1].chars().count(), 100);
         assert!(snapshot.whisper_prompt().unwrap().len() <= 160);

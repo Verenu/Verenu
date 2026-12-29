@@ -60,7 +60,7 @@ export const CATALOG: CatalogEntry[] = [
   { provider: 'google', id: 'gemini-3.5-transcribe', label: 'Gemini 3.5 Transcribe', tasks: ['transcription'], tags: ['accurate'], tier: 'premium' },
   { provider: 'google', id: 'gemini-helium', label: 'Gemini Helium', tasks: ['cleanup'], tags: ['accurate'], tier: 'premium' },
   { provider: 'google', id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', tasks: ['transcription', 'cleanup'], tags: ['fast', 'cheap'], tier: 'standard' },
-  { provider: 'assemblyai', id: 'universal-3-5-pro', label: 'Universal 3.5 Pro', tasks: ['transcription'], tags: ['accurate'], tier: 'premium' },
+  { provider: 'assemblyai', id: 'assemblyai-stt-3-7', label: 'AssemblyAI-STT-3.7', tasks: ['transcription'], tags: ['accurate'], tier: 'premium' },
   { provider: 'assemblyai', id: 'universal-2', label: 'Universal-2', tasks: ['transcription'], tags: ['fast', 'cheap'], tier: 'standard' },
   { provider: 'openrouter', id: 'openai/whisper-large-v3', label: 'Whisper Large v3', tasks: ['transcription'], tags: ['accurate'] },
   { provider: 'openrouter', id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', tasks: ['cleanup'], tags: ['fast', 'cheap'], tier: 'standard' },
@@ -176,16 +176,23 @@ export function migrateDeprecatedCleanupModel(provider: ProviderId, model: strin
   return model;
 }
 
-/** OpenAI shuts these off on February 26, 2027. Dated versions end in -YYYY-MM-DD. */
-export function isRetiredOpenAiSpeechModel(provider: ProviderId, model: string): boolean {
-  return provider === 'openai' && /^(?:gpt-4o(?:-mini)?-transcribe|whisper-1)(?:-\d{4}-\d{2}-\d{2})?$/.test(model.trim());
+/** What a speech model that is being shut off is replaced with, or the model itself. */
+export function currentSpeechModel(provider: ProviderId, model: string): string {
+  const id = model.trim();
+  // OpenAI shuts these off on February 26, 2027. Dated versions end in -YYYY-MM-DD.
+  if (provider === 'openai' && /^(?:gpt-4o(?:-mini)?-transcribe|whisper-1)(?:-\d{4}-\d{2}-\d{2})?$/.test(id)) return 'gpt-transcribe';
+  // AssemblyAI retires these in February and March 2027.
+  if (provider === 'assemblyai' && ['universal-3-5-pro', 'universal-3-pro'].includes(id)) return 'assemblyai-stt-3-7';
+  return provider === 'google' ? migrateDeprecatedGoogleModel(id) : id;
+}
+
+export function isRetiredSpeechModel(provider: ProviderId, model: string): boolean {
+  return ['openai', 'assemblyai'].includes(provider) && currentSpeechModel(provider, model) !== model.trim();
 }
 
 export function migrateSpeechModelId(id: string): string {
   const parsed = splitModelId(id);
-  if (!parsed) return id;
-  if (isRetiredOpenAiSpeechModel(parsed.provider, parsed.model)) return modelId('openai', 'gpt-transcribe');
-  return parsed.provider === 'google' ? modelId('google', migrateDeprecatedGoogleModel(parsed.model)) : id;
+  return parsed ? modelId(parsed.provider, currentSpeechModel(parsed.provider, parsed.model)) : id;
 }
 
 /** Comparing needs two different models, so it turns off when every saved backup became the main model. */
@@ -236,8 +243,7 @@ export function mergeProviderModelMap(raw: unknown): ProviderModelMap {
       base[provider] = values
         .map((value) => String(value).trim())
         .filter(Boolean)
-        .map((value) => provider === 'google' ? migrateDeprecatedGoogleModel(value)
-          : isRetiredOpenAiSpeechModel(provider, value) ? 'gpt-transcribe' : value)
+        .map((value) => currentSpeechModel(provider as ProviderId, value))
         .filter((value, index, models) => models.indexOf(value) === index);
     }
   }

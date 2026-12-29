@@ -53,6 +53,7 @@ pub const GROQ_GPT_OSS_20B_MODEL: &str = "openai/gpt-oss-20b";
 pub const GROQ_QWEN_3_6_27B_MODEL: &str = "qwen/qwen3.6-27b";
 pub const GROQ_QWEN_3_8_27B_MODEL: &str = "qwen/qwen3.8-27b";
 pub const GPT_TRANSCRIBE_MODEL: &str = "gpt-transcribe";
+pub const ASSEMBLYAI_STT_MODEL: &str = "assemblyai-stt-3-7";
 pub const DEPRECATED_GROQ_LLAMA_8B_MODEL: &str = "llama-3.1-8b-instant";
 pub const DEPRECATED_GROQ_LLAMA_70B_MODEL: &str = "llama-3.3-70b-versatile";
 pub const PROVIDERS: [&str; 8] = [
@@ -71,7 +72,7 @@ pub fn default_transcription_model_for(provider: &str) -> &'static str {
         LOCAL => "parakeet-v3",
         OPENAI => GPT_TRANSCRIBE_MODEL,
         GOOGLE => "gemini-3.5-transcribe",
-        ASSEMBLYAI => "universal-3-5-pro",
+        ASSEMBLYAI => ASSEMBLYAI_STT_MODEL,
         OPENROUTER => "openai/whisper-large-v3",
         XAI => "grok-voice-transcribe-2.0",
         _ => "whisper-large-v3-turbo",
@@ -137,6 +138,13 @@ pub fn migrate_deprecated_transcription_model_id(id: &str) -> String {
             if provider == OPENAI && is_retired_openai_transcription_model(&model) =>
         {
             format!("{OPENAI}/{GPT_TRANSCRIBE_MODEL}")
+        }
+        // AssemblyAI retires these in February and March 2027.
+        Some((provider, model))
+            if provider == ASSEMBLYAI
+                && matches!(model.as_str(), "universal-3-5-pro" | "universal-3-pro") =>
+        {
+            format!("{ASSEMBLYAI}/{ASSEMBLYAI_STT_MODEL}")
         }
         _ => migrate_deprecated_model_id(id),
     }

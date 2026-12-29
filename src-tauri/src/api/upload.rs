@@ -280,7 +280,7 @@ mod tests {
         let recording = wav(&voice(1));
         for (provider, model, expected) in [
             ("groq", "whisper-large-v3-turbo", Format::Flac), ("openai", "gpt-4o-transcribe", Format::Flac), ("google", "gemini-3.5-transcribe", Format::Flac),
-            ("assemblyai", "universal-2", Format::Flac), ("xai", "grok-stt", Format::Flac), ("openrouter", "openai/whisper-1", Format::Flac),
+            ("assemblyai", "assemblyai-stt-3-7", Format::Flac), ("xai", "grok-stt", Format::Flac), ("openrouter", "openai/whisper-1", Format::Flac),
             ("openrouter", "assemblyai/universal-3-5-pro", Format::Wav),
         ] {
             let target = Target::Builtin(ProviderId::from_str(provider));
