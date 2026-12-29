@@ -258,10 +258,14 @@ distinct error is sent once per launch, so counts measure affected launches.
 
 ## Delivery
 
-Events are sent in order. Each one keeps its own timestamp and UUID, so a late
-event lands at the right time and a repeated one is dropped by PostHog. Unsent
-events wait in `analytics_queue.jsonl` in the app-data folder, up to 1,000, and
-are retried after 5 seconds to 5 minutes and at the next launch. On a normal quit
+Events of about a minute travel together in one gzipped request to PostHog's
+[batch address](https://posthog.com/docs/api/capture-v1), so a dictation costs
+about 7 KB on the network, not 25 KB, and most of that opens the connection. It
+also does not hold up its own upload on a weak signal. Each event
+keeps its own timestamp and UUID, so a late event lands at the right time and a
+repeated one is dropped by PostHog. Unsent events wait in
+`analytics_queue.jsonl` in the app-data folder, up to 1,000, and are retried
+after 5 seconds to 5 minutes and at the next launch. On a normal quit
 the app waits up to two seconds for them. The project token is not written to
 that file. Consent is checked again for every request.
 

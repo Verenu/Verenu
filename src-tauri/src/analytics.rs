@@ -18,7 +18,7 @@ pub(crate) use onboarding::{during_setup, recording_refused, setup_closed, Start
 
 #[cfg(test)]
 pub(crate) use transport::deliver_analytics;
-use transport::{DeliveryKind, Transport};
+use transport::{event_body, Transport};
 
 pub use crash_location::{BundlePosition, CrashLocation};
 
@@ -658,7 +658,7 @@ impl Analytics {
             ])
         );
         if self.first_in_session(&key) {
-            self.dispatch_to(DeliveryKind::Exception, "$exception", properties);
+            self.dispatch("$exception", properties);
         }
     }
 
@@ -1446,7 +1446,7 @@ impl Analytics {
 
     fn capture(&self, event: &'static str, properties: Value) {
         let safe = safe_properties(event, properties);
-        self.dispatch_to(DeliveryKind::Event, event, safe);
+        self.dispatch(event, safe);
     }
 
     #[cfg(test)]
@@ -1454,7 +1454,7 @@ impl Analytics {
         self.captured_events.lock().unwrap().clone()
     }
 
-    fn dispatch_to(&self, kind: DeliveryKind, event: &'static str, properties: Value) {
+    fn dispatch(&self, event: &'static str, properties: Value) {
         #[cfg(test)]
         self.captured_events
             .lock()
@@ -1483,13 +1483,13 @@ impl Analytics {
         if let Ok(mut session) = self.event_session.lock() {
             safe.insert("$session_id".into(), json!(session.id_at(SystemTime::now())));
         }
-        let body = kind.body(
+        let body = event_body(
             event,
             &distinct_id,
             add_common_properties(safe, &session_id, first_seen_version.as_deref()),
         );
         log::debug!("analytics: event queued name={event} schema={SCHEMA_VERSION}");
-        self.transport.enqueue(kind, body);
+        self.transport.enqueue(body);
     }
 }
 
@@ -2446,22 +2446,6 @@ mod tests {
     }
 
     #[test]
-    fn delivery_routes_keep_distinct_wire_contracts() {
-        let properties = json!({ "schema_version": SCHEMA_VERSION });
-        let event =
-            DeliveryKind::Event.body("event", "installation", properties.clone());
-        let exception =
-            DeliveryKind::Exception.body("$exception", "installation", properties);
-        assert_eq!(DeliveryKind::Event.endpoint(), "capture/");
-        assert_eq!(DeliveryKind::Exception.endpoint(), "i/v0/e/");
-        assert_eq!(event["distinct_id"], "installation");
-        assert!(event["properties"].get("distinct_id").is_none());
-        assert!(exception.get("distinct_id").is_none());
-        assert_eq!(exception["properties"]["distinct_id"], "installation");
-        assert_eq!(exception["properties"]["schema_version"], SCHEMA_VERSION);
-    }
-
-    #[test]
     fn buckets_are_bounded() {
         assert_eq!(duration_bucket(4_000), "1-5s");
         assert_eq!(duration_bucket(99_999), "60s+");
@@ -2765,7 +2749,7 @@ mod tests {
             callsite: r"C:\\Users\\Private\\secret.wav",
             location: Some(CrashLocation::Source { file: r"C:\\Users\\Private\\secret.wav".to_owned(), line: 7 }),
         });
-        let payload = DeliveryKind::Exception.body(
+        let payload = event_body(
             "$exception",
             "install-id",
             add_common_properties(
@@ -3060,7 +3044,7 @@ mod tests {
 
     #[test]
     fn outbound_payload_carries_ip_and_person_profile_processing_controls() {
-        let final_payload = DeliveryKind::Event.body(
+        let final_payload = event_body(
             "app_launched",
             "install",
             add_common_properties(serde_json::Map::new(), "session", None),
@@ -3089,7 +3073,7 @@ mod tests {
                 "$geoip_time_zone": "America/Vancouver",
             }),
         );
-        let payload = DeliveryKind::Event.body(
+        let payload = event_body(
             "app_launched",
             "install",
             add_common_properties(safe.as_object().unwrap().clone(), "session", None),

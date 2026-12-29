@@ -1046,7 +1046,7 @@ mod tests {
         let cleanup_request = || crate::api::cleanup::cleanup_with_alternate_and_evidence(
             "synthetic", crate::api::Target::Custom(Box::new(cleanup_provider.clone())), "", "fixture", "formal", "medium", "", "", None, None, None, 0,
         );
-        assert!(crate::analytics::deliver_analytics(&analytics_url, &json!({"event": "synthetic"}), &analytics_enabled).await.is_none());
+        assert!(crate::analytics::deliver_analytics(&analytics_url, "token", &[&json!({"event": "synthetic"})], &analytics_enabled).await.is_none());
         assert_eq!(analytics_listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
         assert!(!sync_acceptance_to(&settings, "synthetic-id", "synthetic-secret", 1, &acceptance_url).await);
         assert_eq!(acceptance_listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
@@ -1125,7 +1125,7 @@ mod tests {
             let _ = socket.read(&mut buffer);
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         });
-        assert!(crate::analytics::deliver_analytics(&analytics_url, &json!({"event": "synthetic"}), &analytics_enabled).await.unwrap().is_ok());
+        assert!(crate::analytics::deliver_analytics(&analytics_url, "token", &[&json!({"event": "synthetic"})], &analytics_enabled).await.unwrap().is_ok());
         analytics_server.join().unwrap();
         let server = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
