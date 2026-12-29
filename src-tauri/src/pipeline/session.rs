@@ -229,6 +229,20 @@ mod local_preload_tests {
     }
 }
 
+/// Whether any dictation can end with Enter. The group is not known for certain yet, so one
+/// group that has it on is enough.
+#[cfg(desktop)]
+fn send_phrase_may_be_used(app: &AppHandle) -> bool {
+    store::settings_handle(app)
+        .ok()
+        .and_then(|settings| settings.get(store::SEND_PHRASE_ENABLED))
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+        || app
+            .try_state::<crate::DbHandle>()
+            .is_some_and(|db| crate::data::db::any_context_sends(db.inner()).unwrap_or(false))
+}
+
 #[cfg(target_os = "linux")]
 fn output_volume_policy(legacy_mute: bool, enabled: bool, target: u8) -> (bool, bool) {
     let mute = legacy_mute || (enabled && target == 0);
@@ -453,6 +467,10 @@ fn open_recording(
     }
     #[cfg(target_os = "macos")]
     crate::core::context_probe::prewarm((target.id & 0xFFFF_FFFF) as i32);
+    #[cfg(desktop)]
+    if send_phrase_may_be_used(app) {
+        crate::core::injection::remember_field(&target);
+    }
     let captured_context = captured_context.or_else(|| {
         lock_state(state)
             .ok()

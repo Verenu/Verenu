@@ -28,6 +28,8 @@ pub const SYNCABLE_SETTINGS: &[&str] = &[
     store::TRANSCRIPTION_LANGUAGE,
     store::CLEANUP_ENABLED,
     store::VOICE_COMMANDS_ENABLED,
+    store::SEND_PHRASE_ENABLED,
+    store::SEND_PHRASE,
     store::DEFAULT_TONE,
     store::CLEANUP_INTENSITY,
     store::AUTO_LEARN_ENABLED,
@@ -419,6 +421,9 @@ pub struct ContextAggregate {
     #[serde(default)]
     pub t3_skill_mentions_disabled: Option<bool>,
     pub contextual_formatting_override: Option<bool>,
+    /// The outer `None` is a device that does not know this setting yet. Its edits leave it alone.
+    #[serde(default, deserialize_with = "db::present_nullable", skip_serializing_if = "Option::is_none")]
+    pub send_phrase_override: Option<Option<bool>>,
     #[serde(default)]
     pub pinned_at: Option<String>,
     pub created_at: String,
@@ -767,7 +772,7 @@ fn context_aggregate(conn: &Connection, uuid: &str) -> Result<Option<serde_json:
     let row = conn
         .prepare_cached(
             "SELECT id, name, is_everywhere, icon, tone, cleanup_intensity, color, custom_instructions,
-                    contextual_formatting_disabled, pinned_at, created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override
+                    contextual_formatting_disabled, pinned_at, created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override, send_phrase_override
              FROM contexts WHERE uuid = ?1",
         )?
         .query_row(
@@ -790,6 +795,7 @@ fn context_aggregate(conn: &Connection, uuid: &str) -> Result<Option<serde_json:
                         paste_in_chunks: r.get::<_, i64>(12)? != 0,
                         t3_skill_mentions_disabled: Some(r.get::<_, bool>(13)?),
                         contextual_formatting_override: r.get(14)?,
+                        send_phrase_override: Some(r.get(15)?),
                         targets: Vec::new(),
                         websites: Vec::new(),
                         dictionary_uuids: Vec::new(),
@@ -812,7 +818,8 @@ fn context_aggregate(conn: &Connection, uuid: &str) -> Result<Option<serde_json:
         && aggregate.color.is_none() && aggregate.custom_instructions.is_none()
         && !aggregate.contextual_formatting_disabled && aggregate.contextual_formatting_override.is_none()
         && aggregate.pinned_at.is_none() && !aggregate.paste_in_chunks
-        && !aggregate.t3_skill_mentions_disabled.unwrap_or(false);
+        && !aggregate.t3_skill_mentions_disabled.unwrap_or(false)
+        && aggregate.send_phrase_override.flatten().is_none();
     if aggregate.is_everywhere { aggregate.metadata_stamp = Some(match sync_store::get_setting_stamp(conn, &key)? {
         Some(stamp) => ContextMetadataStamp { ts_ms: stamp.ts_ms, origin: stamp.origin },
         None if default_everywhere => ContextMetadataStamp { ts_ms: 0, origin: String::new() },
@@ -1204,6 +1211,7 @@ pub fn collect_ops(
                            AND c.cleanup_intensity IS NULL AND c.color IS NULL AND c.custom_instructions IS NULL
                            AND c.contextual_formatting_disabled=0 AND c.contextual_formatting_override IS NULL
                            AND c.pinned_at IS NULL AND c.paste_in_chunks=0 AND c.t3_skill_mentions_disabled=0
+                           AND c.send_phrase_override IS NULL
                            AND NOT EXISTS(SELECT 1 FROM dictionary_contexts WHERE context_id=c.id)
                            AND NOT EXISTS(SELECT 1 FROM snippet_contexts WHERE context_id=c.id)
                            AND NOT EXISTS(SELECT 1 FROM context_targets WHERE context_id=c.id)
@@ -2977,8 +2985,8 @@ fn apply_context_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
         conn.execute(
             "INSERT INTO contexts (uuid, name, is_everywhere, icon, tone, cleanup_intensity, color,
                                    custom_instructions, contextual_formatting_disabled, contextual_formatting_override, pinned_at,
-                                   created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled)
-             VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, COALESCE(?14, 0))
+                                   created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled, send_phrase_override)
+             VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, COALESCE(?14, 0), ?16)
              ON CONFLICT(uuid) DO UPDATE SET
                name = excluded.name, icon = excluded.icon, tone = excluded.tone,
                cleanup_intensity = excluded.cleanup_intensity, color = excluded.color,
@@ -2987,7 +2995,8 @@ fn apply_context_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
                contextual_formatting_override = excluded.contextual_formatting_override,
                pinned_at = excluded.pinned_at, updated_at = excluded.updated_at,
                paste_in_chunks = excluded.paste_in_chunks,
-               t3_skill_mentions_disabled = COALESCE(?14, contexts.t3_skill_mentions_disabled)",
+               t3_skill_mentions_disabled = COALESCE(?14, contexts.t3_skill_mentions_disabled),
+               send_phrase_override = CASE WHEN ?15 THEN ?16 ELSE contexts.send_phrase_override END",
             params![
                 op.row_uuid,
                 aggregate.name,
@@ -3002,7 +3011,9 @@ fn apply_context_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
                 aggregate.created_at,
                 aggregate.updated_at,
                 aggregate.paste_in_chunks,
-                aggregate.t3_skill_mentions_disabled
+                aggregate.t3_skill_mentions_disabled,
+                aggregate.send_phrase_override.is_some(),
+                aggregate.send_phrase_override.flatten()
             ],
         )
     };
@@ -3073,7 +3084,8 @@ fn apply_everywhere_aggregate(conn: &Connection, aggregate: &ContextAggregate, p
     }
     conn.execute(
         "UPDATE contexts SET icon = ?1, tone = ?2, cleanup_intensity = ?3, color = ?4,
-                custom_instructions = ?5, contextual_formatting_disabled = ?6, contextual_formatting_override = ?7, pinned_at = ?8, paste_in_chunks = ?10, t3_skill_mentions_disabled = COALESCE(?11, t3_skill_mentions_disabled)
+                custom_instructions = ?5, contextual_formatting_disabled = ?6, contextual_formatting_override = ?7, pinned_at = ?8, paste_in_chunks = ?10, t3_skill_mentions_disabled = COALESCE(?11, t3_skill_mentions_disabled),
+                send_phrase_override = CASE WHEN ?12 THEN ?13 ELSE send_phrase_override END
          WHERE id = ?9",
         params![
             aggregate.icon,
@@ -3086,7 +3098,9 @@ fn apply_everywhere_aggregate(conn: &Connection, aggregate: &ContextAggregate, p
             aggregate.pinned_at,
             everywhere_id,
             aggregate.paste_in_chunks,
-            aggregate.t3_skill_mentions_disabled
+            aggregate.t3_skill_mentions_disabled,
+            aggregate.send_phrase_override.is_some(),
+            aggregate.send_phrase_override.flatten()
         ],
     )?;
     }
@@ -5056,7 +5070,7 @@ mod payload_tests {
                 json!({
                     "name": "Work", "is_everywhere": false, "icon": "W", "tone": "casual",
                     "cleanup_intensity": "light", "color": "#123456", "custom_instructions": "Keep café",
-                    "contextual_formatting_disabled": true, "contextual_formatting_override": null, "paste_in_chunks": true,
+                    "contextual_formatting_disabled": true, "contextual_formatting_override": null, "send_phrase_override": null, "paste_in_chunks": true,
                     "t3_skill_mentions_disabled": false,
                     "pinned_at": "2026-01-02", "created_at": "2026-01-01", "updated_at": "2026-01-02",
                     "targets": [{"executable": "editor", "platform": "linux", "app_name": "Editor", "developer": "Example"}],

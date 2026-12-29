@@ -50,6 +50,10 @@ use crate::core::context_probe::{ContextProbeSource, InjectionContextProbe};
 use crate::core::insertion::{self, Options, Place, Plan};
 #[cfg(any(desktop, test))]
 mod chunks;
+mod enter;
+#[cfg(desktop)]
+pub use enter::remember_field;
+pub use enter::Enter;
 #[cfg(any(desktop, test))]
 pub(crate) use chunks::ChunkedPasteError;
 
@@ -195,6 +199,7 @@ pub struct InjectionOutcome {
     pub case_decision: &'static str,
     pub probe_source: &'static str,
     pub selection_state: &'static str,
+    pub enter: Enter,
 }
 
 impl InjectionOutcome {
@@ -206,7 +211,16 @@ impl InjectionOutcome {
             case_decision: plan.case_decision,
             probe_source: probe.source.as_str(),
             selection_state: probe.selection_state.as_str(),
+            enter: Enter::NotAsked,
         }
+    }
+}
+
+/// After Enter the caret is no longer behind the pasted text.
+#[cfg(desktop)]
+fn forget_sent(enter: Enter, place: &Place) {
+    if enter == Enter::Pressed {
+        insertion::paste_uncertain(place);
     }
 }
 
@@ -260,6 +274,7 @@ pub async fn inject_text(
     language: &str,
     protected_initial_case: bool,
     paste_in_chunks: bool,
+    press_enter: bool,
     is_talking: &(dyn Fn() -> bool + Send + Sync),
 ) -> anyhow::Result<InjectionOutcome> {
     #[cfg(any(test, debug_assertions))]
@@ -271,6 +286,7 @@ pub async fn inject_text(
             auto_spacing,
             profile: profile.to_string(),
             paste_in_chunks: cfg!(desktop) && paste_in_chunks,
+            press_enter,
         });
         return Ok(InjectionOutcome {
             text: text.to_string(),
@@ -278,6 +294,7 @@ pub async fn inject_text(
             case_decision: "test_mode_passthrough",
             probe_source: "test_harness",
             selection_state: "unknown",
+            enter: Enter::NotAsked,
         });
     }
 
@@ -292,11 +309,11 @@ pub async fn inject_text(
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let quiet = Quiet(is_talking);
     #[cfg(target_os = "windows")]
-    return quiet.insert(|| windows::inject_text(text, target, &options, paste_in_chunks, &quiet)).await;
+    return quiet.insert(|| windows::inject_text(text, target, &options, paste_in_chunks, press_enter, &quiet)).await;
     #[cfg(target_os = "macos")]
-    return quiet.insert(|| macos::inject_text(text, target, &options, paste_in_chunks, &quiet)).await;
+    return quiet.insert(|| macos::inject_text(text, target, &options, paste_in_chunks, press_enter, &quiet)).await;
     #[cfg(target_os = "linux")]
-    return quiet.insert(|| linux::inject_text(text, target, &options, paste_in_chunks, &quiet)).await;
+    return quiet.insert(|| linux::inject_text(text, target, &options, paste_in_chunks, press_enter, &quiet)).await;
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
@@ -322,6 +339,7 @@ pub async fn inject_text(
                 case_decision: "android_accessibility_handoff",
                 probe_source: "android_accessibility",
                 selection_state: "unknown",
+                enter: Enter::NotAsked,
             });
         }
         #[cfg(not(target_os = "android"))]
@@ -334,6 +352,7 @@ pub async fn inject_text(
                 case_decision: "contextual_caps_disabled",
                 probe_source: "unavailable",
                 selection_state: "unknown",
+                enter: Enter::NotAsked,
             })
         }
     }

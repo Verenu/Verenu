@@ -36,6 +36,8 @@ struct MacosContextProbeResult {
     title: [c_char; 160],
     tail: [c_char; 512],
     head: [c_char; 512],
+    /// The same for every reference to one element, and different for two elements that look alike.
+    element_hash: u64,
 }
 
 #[link(name = "verenu_macos_ax_text_marker", kind = "static")]
@@ -105,6 +107,7 @@ pub fn read_injection_context_probe_sync() -> InjectionContextProbe {
         title: [0; 160],
         tail: [0; 512],
         head: [0; 512],
+        element_hash: 0,
     };
 
     let ok = unsafe { verenu_macos_read_context_probe(LOOKBEHIND_CHARS, &mut raw) };
@@ -130,7 +133,7 @@ pub fn read_injection_context_probe_sync() -> InjectionContextProbe {
     let role = c_buf_to_string(&raw.role, false);
     let subrole = c_buf_to_string(&raw.subrole, false);
     let identifier = c_buf_to_string(&raw.identifier, false);
-    let title = c_buf_to_string(&raw.title, false);
+    let element = raw.element_hash.to_string();
     let tail = c_buf_to_string(&raw.tail, true);
     let head = c_buf_to_string(&raw.head, true);
     let pid = raw.pid.to_string();
@@ -139,7 +142,7 @@ pub fn read_injection_context_probe_sync() -> InjectionContextProbe {
         role.as_str(),
         subrole.as_str(),
         identifier.as_str(),
-        title.as_str(),
+        element.as_str(),
     ]);
 
     InjectionContextProbe {
