@@ -98,6 +98,34 @@ every 30 seconds. Failed sessions retry with backoff and different initial
 delays on each side to recover from simultaneous edits. Manual Sync now
 waits for the transfer result and reports offline devices or transfer errors.
 
+### Different Verenu versions
+
+Two devices sync when each can read the data the other writes. Their Verenu
+versions do not have to match. Every build states two numbers when it pairs and
+at the start of a session: the data version it writes (`DATA_VERSION`) and the
+oldest one it can still merge (`OLDEST_DATA_VERSION`), both in
+`src-tauri/src/sync/compat.rs`. If they do not fit, the session stops before any
+data moves, the pairing stays, and both devices say which one needs the update.
+
+Adding a table or a field does not break older devices:
+
+- A field that a build does not know is kept next to the row and sent back when
+  that row changes, so an older device never erases it.
+- A change to a table that a build does not know is kept, relayed to other
+  devices, and included in snapshots.
+- A change that a build cannot read is kept, and the rest of the batch still
+  applies. A setting with a value that a build does not accept is skipped.
+- On every start, Verenu applies what an earlier build could only keep.
+
+This covers whole rows and their top-level fields. A field inside a nested list,
+such as one vocabulary entry of a Context, is not kept. Raise
+`OLDEST_DATA_VERSION` when a change removes a field, changes its meaning, or
+changes a nested list.
+
+Builds from before this check send no data version and refuse every other app
+version. They sync only with exactly the same version, so each device needs one
+update to a build that has the check.
+
 ## Persistent Tailscale connections
 
 An already paired device can have a saved Tailscale IPv4 address and Verenu

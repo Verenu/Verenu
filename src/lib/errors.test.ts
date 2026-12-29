@@ -98,15 +98,17 @@ describe('actionable errors', () => {
     expect(formatSyncError('TLS handshake failed: certificate rejected')).toContain('pair the device again');
   });
 
-  it('explains a version mismatch even when wrapped in a pairing error', () => {
+  it('says which device to update, even when wrapped in a pairing error', () => {
+    expect(formatSyncError('pairing rejected: Verenu on this device is too old to sync with the other one. Update Verenu here and try again.'))
+      .toBe('Verenu on this device is too old to sync with the other one. Update Verenu here and try again.');
+    expect(formatSyncError('peer error: Verenu on the other device is too old to sync with this one. Update Verenu there and try again.'))
+      .toContain('Update Verenu there');
+    // Older versions refuse every other version with this message.
     expect(formatSyncError('pairing handshake failed: Both devices must run the same Verenu version. Update the older device and try again.'))
-      .toContain('Both devices must run the same Verenu version');
-    expect(formatSyncError('pairing rejected: protocol version 4 not supported'))
-      .toContain('Both devices must run the same Verenu version');
-    expect(formatSyncError('peer error: peer speaks sync protocol v4, this device speaks v3'))
-      .toContain('Both devices must run the same Verenu version');
-    expect(formatSyncError('peer runs sync protocol v3 but this device speaks v4'))
-      .toContain('Both devices must run the same Verenu version');
+      .toContain('Update Verenu there');
+    for (const raw of ['pairing rejected: protocol version 4 not supported', 'peer error: peer speaks sync protocol v4, this device speaks v3', 'peer runs sync protocol v3 but this device speaks v4']) {
+      expect(formatSyncError(raw)).toContain('Update Verenu on both');
+    }
   });
 
   it('keeps the sync port and firewall recovery guidance instead of a generic timeout', () => {

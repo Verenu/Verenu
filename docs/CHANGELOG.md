@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Devices on different Verenu versions can sync and pair. Verenu now checks whether the two versions can read each other's data, and only stops when they cannot. It then says which device to update. Both devices need this version or newer first, because older versions still refuse.
 - Cloud dictation sends about half as much and waits about half as long on a weak signal. Recordings go to Groq, OpenAI, Google, AssemblyAI, and xAI as FLAC, which holds exactly the same sound as before. Verenu also connects to the service while you are still talking.
 - A slow upload is no longer cut off while it is still moving. Before, a 5-second dictation on a very weak signal always failed after 30 seconds. It now takes about 45 seconds and arrives.
 - Long dictations are split into paragraphs where you change topic, at every cleanup level. Before, Light told the model not to, so some models returned one block. Short ones stay whole, and you get a list only when you dictate one, also at Strong. Cleanup also drops more filler such as "like" and "you know", and keeps "like" where it means something. If you wrote your own cleanup prompt with the `{{ formatting_rules }}` tag, it gets the new rules too.

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 
+use super::compat;
 use super::protocol::{read_message, send_message, Message};
 
 const PAIRING_INFO: &[u8] = b"verenu-lan-pairing-v1";
@@ -24,6 +25,16 @@ pub struct IdentityExchange {
     pub sync_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pairing_id: Option<String>,
+    #[serde(default)]
+    pub data_version: u32,
+    #[serde(default)]
+    pub oldest_data_version: u32,
+}
+
+impl IdentityExchange {
+    fn build(&self) -> compat::Build<'_> {
+        compat::Build::new(self.app_version.as_deref().unwrap_or(""), self.data_version, self.oldest_data_version)
+    }
 }
 
 pub fn generate_pairing_code() -> String {
@@ -77,28 +88,6 @@ fn decrypt_identity(
 }
 
 pub type PairingOutcome = IdentityExchange;
-
-pub(super) fn require_matching_version(local: &str, remote: Option<&str>) -> Result<()> {
-    if local.is_empty() || remote.is_none_or(|version| version.is_empty() || version != local) {
-        anyhow::bail!("Both devices must run the same Verenu version. Update the older device and try again.");
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod version_tests {
-    use super::require_matching_version;
-
-    #[test]
-    fn version_check_rejects_missing_empty_and_different_versions() {
-        assert!(require_matching_version("1.2.3", Some("1.2.3")).is_ok());
-        assert!(require_matching_version("1.2.3", None).is_err());
-        assert!(require_matching_version("1.2.3", Some("")).is_err());
-        assert!(require_matching_version("", Some("")).is_err());
-        assert!(require_matching_version("1.2.3", Some("1.2.4")).is_err());
-        assert!(require_matching_version("1.2.3", Some("1.2.3-beta.1")).is_err());
-    }
-}
 
 pub fn initiator_start(code: &str) -> (Spake2<Ed25519Group>, Vec<u8>) {
     Spake2::<Ed25519Group>::start_a(
@@ -156,7 +145,7 @@ where
     if outcome.pairing_id.is_some() && outcome.pairing_id != self_identity.pairing_id {
         return Err(anyhow!("pairing identifier did not match"));
     }
-    require_matching_version(self_identity.app_version.as_deref().unwrap_or(""), outcome.app_version.as_deref())?;
+    compat::check(self_identity.build(), outcome.build())?;
     match read_message(stream).await? {
         Message::PairComplete => {}
         Message::Error { message } => return Err(anyhow!("pairing failed: {message}")),
@@ -193,9 +182,9 @@ where
         return Err(anyhow!("pairing peer identity changed mid-handshake"));
     }
 
-    if let Err(error) = require_matching_version(self_identity.app_version.as_deref().unwrap_or(""), peer.app_version.as_deref()) {
-        let _ = send_message(stream, Message::PairReject { reason: error.to_string() }).await;
-        return Err(error);
+    if let Err(error) = compat::check(self_identity.build(), peer.build()) {
+        let _ = send_message(stream, Message::PairReject { reason: error.seen_from_there().to_string() }).await;
+        return Err(error.into());
     }
 
     if peer.pairing_id.as_deref().is_some_and(|id| uuid::Uuid::parse_str(id).is_err()) {

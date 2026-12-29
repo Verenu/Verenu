@@ -1,4 +1,4 @@
-import { classifyIpcError, extractIpcErrorMessage, formatSyncError } from '../../../errors';
+import { classifyIpcError, extractIpcErrorMessage, formatSyncError, outdatedDevice } from '../../../errors';
 import type { icons } from '../../../icons';
 import { isAndroid } from '../../../platform';
 import type { PairedDevice, SyncStatus } from '../../../syncStore.svelte';
@@ -73,10 +73,17 @@ export function describeDevice(device: PairedDevice, now: number): DeviceView {
 
   if (device.state === 'error' && device.error) {
     const { kind } = classifyIpcError(device.error);
-    if (/same verenu version|protocol version|sync protocol/i.test(raw)) {
+    const outdated = outdatedDevice(raw);
+    if (outdated === 'there') {
       return view('bad', 'Needs an update', {
-        cause: `${device.name} and this device run different versions of Verenu.`,
-        next: 'Update Verenu on the older one.', step: 'update', stepLabel: 'Check for updates',
+        cause: `${device.name} has an older version of Verenu that cannot sync with this one.`,
+        next: `Update Verenu on ${device.name}, then try again.`, ...RETRY,
+      });
+    }
+    if (outdated) {
+      return view('bad', 'Needs an update', {
+        cause: outdated === 'here' ? `${device.name} has a newer version of Verenu that cannot sync with this one.` : `${device.name} or this device has a much older version of Verenu.`,
+        next: outdated === 'here' ? 'Update Verenu on this device.' : 'Update Verenu on both devices.', step: 'update', stepLabel: 'Check for updates',
       });
     }
     if (/not paired|no paired devices|peer identity|certificate/i.test(raw)) {

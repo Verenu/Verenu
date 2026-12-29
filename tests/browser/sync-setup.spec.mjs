@@ -123,8 +123,12 @@ test('A failing device names the cause and offers one next step', async ({ page 
   await device.getByRole('button', { name: 'Technical detail' }).click();
   await expect(device.locator('code')).toContainText('Could not connect');
 
-  await setStatus(page, failing('Both devices must run the same Verenu version to sync.', 60));
+  await setStatus(page, failing('Verenu on this device is too old to sync with the other one. Update Verenu here and try again.', 60));
   await expect(device.getByRole('button', { name: 'Check for updates' })).toBeVisible();
+  // Versions before the data check refuse every other version. Only the other device can fix that.
+  await setStatus(page, failing('Both devices must run the same Verenu version. Update the older device and try again.', 60));
+  await expect(device.getByText('Update Verenu on Old laptop, then try again.')).toBeVisible();
+  await expect(device.getByRole('button', { name: 'Try again' })).toBeVisible();
   await setStatus(page, failing('Could not connect to this device.', 40 * 1440));
   await device.getByRole('button', { name: 'Remove device' }).click();
   const dialog = page.getByRole('dialog', { name: 'Remove Old laptop?' });

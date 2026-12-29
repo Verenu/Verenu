@@ -74,6 +74,11 @@ pub struct Hello {
     pub vocabulary_usage: bool,
     #[serde(default, rename = "z", skip_serializing_if = "is_false")]
     pub compressed_frames: bool,
+    /// See `compat`. Zero means a build from before versions could differ.
+    #[serde(default)]
+    pub data_version: u32,
+    #[serde(default)]
+    pub oldest_data_version: u32,
 }
 
 fn is_false(value: &bool) -> bool {
