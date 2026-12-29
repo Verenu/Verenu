@@ -48,6 +48,9 @@
     footer?: Snippet;
   } = $props();
 
+  /** Svelte takes the card and the backdrop out of the page together, once the slower one is done. */
+  const EXIT_MS = 110;
+
   const uid = $props.id();
   const id = $derived(givenId ?? uid);
   let card = $state<HTMLDivElement | null>(null);
@@ -65,7 +68,7 @@
 
 <svelte:window {onkeydown} />
 
-<button type="button" class="ui-modal-backdrop dialog-backdrop" aria-label="Close dialog" tabindex="-1" use:portal style:z-index={layer} onclick={close} transition:modalBackdrop={{ duration: 160 }}></button>
+<button type="button" class="ui-modal-backdrop dialog-backdrop" aria-label="Close dialog" tabindex="-1" use:portal style:z-index={layer} onclick={close} in:modalBackdrop={{ duration: 160 }} out:modalBackdrop={{ duration: EXIT_MS }}></button>
 <div
   bind:this={card}
   class="ui-modal-card ui-modal-card--portalled dialog {className}"
@@ -79,7 +82,7 @@
   aria-describedby={description ? `${id}-desc` : undefined}
   tabindex="-1"
   in:modalCard={{ duration: 200, distance: motionPx(MOTION_PX.nudge), scaleFrom: 0.98 }}
-  out:modalCard={{ duration: 130, distance: motionPx(MOTION_PX.nudge) / 2, scaleFrom: 0.99 }}
+  out:modalCard={{ duration: EXIT_MS, distance: motionPx(MOTION_PX.nudge) / 2, scaleFrom: 0.99 }}
 >
   <div class="ui-modal-head dialog-head">
     {#if onback}<button type="button" class="icon-btn dialog-back" aria-label={backLabel} disabled={busy} onclick={onback}><Icon name="chevronLeft" size={16} /></button>{/if}

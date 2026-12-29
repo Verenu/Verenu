@@ -7,13 +7,37 @@ This document is the practical release checklist for Verenu. For release note wo
 1. Merge reviewed pull requests directly into `master`.
 2. Keep `master` green with the required CI checks.
 3. The scheduled morning nightly release inspects `master` and publishes the
-   next prerelease when enough changes have accumulated.
-   GitHub cancels a job that waits about 15 minutes for a runner, which happens
-   to macOS jobs. When that is the only failure, `nightly-runner-retry.yml`
-   reruns those jobs and the skipped publishing jobs, up to 12 times. Any other
-   failure needs a fix. A nightly tag alone does not mean a release was published.
+   next prerelease when enough changes have accumulated. See
+   [Nightly releases](#nightly-releases) for how it recovers from failures. A
+   nightly tag alone does not mean a release was published.
 4. Run the manual installer workflow from `master` when an on-demand
    production build is needed; it builds the ref selected at dispatch.
+
+## Nightly Releases
+
+`morning-release.yml` builds and publishes the nightly.
+`nightly-follow-up.yml` runs after every attempt and decides what happens next.
+
+- **Start.** GitHub starts scheduled workflows hours late, so there are four
+  starts each morning. The first one builds. A later one does nothing if a nightly
+  was published in the last 12 hours, if one is still running, or if one failed on
+  the same commit. It tries again if `master` changed since the failure.
+- **Checks.** Lints, dependency audits, and the Mac tests are not run again if they
+  passed in PR Checks for exactly the same `master` commit. All other tests always
+  run on the nightly version, because some failures only happen there.
+- **Dependency advisories.** A new advisory is a warning if the last published
+  nightly has the same problem, and stops the release if this nightly would add it.
+  PR Checks fails on both.
+- **Retries.** Only failed jobs run again. A job that got no runner, which happens
+  to Macs, can wait again up to 15 times. Any other job gets one second chance.
+  Nothing is published while a required check fails.
+- **Failure issue.** When the retries are used up, one GitHub issue names the job
+  and the test. Later failures update it, and the next published nightly closes it.
+
+PR Checks and the nightly use one pinned Rust version, because a new Rust release
+can add lints that fail unchanged code. To move to a newer one, replace the version
+after `dtolnay/rust-toolchain@` in `.github` in a pull request. The Windows pin and
+the stable installer workflow are separate.
 
 ## Release Analytics Configuration
 
@@ -120,8 +144,9 @@ gh secret set ANDROID_KEY_ALIAS --body verenu
 ```
 
 Without `ANDROID_KEYSTORE_BASE64`, the nightly skips Android with a warning and
-publishes the desktop files as before. With it, a failed Android build stops the
-whole nightly, like any other platform.
+publishes the desktop files as before. With it, a failed Android build is tried
+again only if something else failed too. The desktop files are published without the
+APK, and the run shows a warning.
 
 ### Build one locally
 

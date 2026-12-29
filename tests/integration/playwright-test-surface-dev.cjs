@@ -35,7 +35,9 @@ const { TARGET_URL, TIMEOUT, seedDevState, openSettings, closeSettings } = requi
     const newSnippetButton = page.locator('.toolbar .btn-primary:has-text("New snippet")');
     await newSnippetButton.click();
     const snippetModal = page.locator('.snippet-modal-card');
-    await page.waitForTimeout(260);
+    await snippetModal.waitFor({ state: 'visible', timeout: TIMEOUT });
+    // A slow runner needs longer than the animation's own duration.
+    await snippetModal.evaluate((el) => Promise.allSettled(el.getAnimations().map((animation) => animation.finished)));
     const modalRect = await snippetModal.boundingBox();
     const viewport = page.viewportSize();
     if (!modalRect || !viewport || Math.abs((modalRect.x + modalRect.width / 2) - viewport.width / 2) > 1 || Math.abs((modalRect.y + modalRect.height / 2) - viewport.height / 2) > 1) {

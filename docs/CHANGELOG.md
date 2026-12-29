@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Fixed settings under **Settings → Text** sometimes not being saved when you change one again right away, such as correcting the send phrase just after pressing Enter. Verenu showed an error and kept the older value.
 - Device sync is much smaller and faster, above all on a weak signal. A new dictation or edit reaches your other device in a single packet of about 100 to 250 bytes, and while nothing changes, nothing is sent at all. After a dead spot, sync continues where it stopped as soon as the signal is back. After pairing, your Contexts, vocabulary, and newest dictations arrive first and older history follows. Both devices need this version. With an older one, sync works as before. If a firewall only lets Verenu's TCP port through, allow the same UDP port too. Without it, sync still works and uses a little more data.
 - Home, search, and the shortcut that copies your last dictation now go by when you spoke. Before, a dictation that synced late appeared above newer ones.
 - Devices on different Verenu versions can sync and pair. Verenu now checks whether the two versions can read each other's data, and only stops when they cannot. It then says which device to update. Both devices need this version or newer first, because older versions still refuse.

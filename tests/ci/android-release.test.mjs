@@ -46,7 +46,7 @@ test('only the signing step can read the Android key', () => {
   assert.deepEqual(readers.map(step => step.name), ['Sign, check and name APK']);
 });
 
-test('a missing key skips Android without blocking the desktop nightly, and a failed build blocks it', () => {
+test('neither a missing key nor a failed Android build blocks the desktop nightly', () => {
   const condition = nightly.jobs.publish.if.replace(/^\$\{\{|\}\}$/g, '').replaceAll('arch-package', 'arch');
   const publishes = (android, key, build = 'success') => new Function('needs', 'cancelled', `return ${condition}`)({
     prepare: { outputs: { should_release: 'true', android: key } },
@@ -54,8 +54,8 @@ test('a missing key skips Android without blocking the desktop nightly, and a fa
   }, () => false);
   assert.equal(publishes('skipped', 'false'), true);
   assert.equal(publishes('success', 'true'), true);
-  assert.equal(publishes('failure', 'true'), false);
-  assert.equal(publishes('cancelled', 'true'), false);
+  assert.equal(publishes('failure', 'true'), true);
+  assert.equal(publishes('cancelled', 'true'), true);
   assert.equal(publishes('success', 'true', 'cancelled'), false);
 });
 

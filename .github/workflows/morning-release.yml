@@ -1,12 +1,22 @@
 name: Morning Nightly Release
 
 on:
+  # GitHub starts scheduled runs hours late, worst at the full hour. The first start
+  # that arrives builds the nightly. The others end at once if it was published, or
+  # try again if master changed since it failed. See scripts/ci/nightly-gate.mjs.
   schedule:
-    - cron: '0 8 * * *'
+    - cron: '23 5 * * *'
+      timezone: America/Vancouver
+    - cron: '41 7 * * *'
+      timezone: America/Vancouver
+    - cron: '17 10 * * *'
+      timezone: America/Vancouver
+    - cron: '29 13 * * *'
       timezone: America/Vancouver
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: write
   models: read
 
@@ -25,6 +35,8 @@ jobs:
       app_version: ${{ steps.changes.outputs.app_version }}
       release_sha: ${{ steps.tag.outputs.release_sha || steps.changes.outputs.release_sha }}
       android: ${{ steps.changes.outputs.android }}
+      shipped_ref: ${{ steps.changes.outputs.shipped_ref }}
+      checks: ${{ steps.checks.outputs.plan }}
     steps:
       - name: Check out master history
         uses: actions/checkout@v6
@@ -33,8 +45,15 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Skip a scheduled start that has nothing to do
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: MASTER_SHA="$(git rev-parse HEAD)" node scripts/ci/nightly-gate.mjs
+
       - name: Find changes since the previous nightly release
         id: changes
+        if: steps.gate.outputs.due == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,6 +120,7 @@ jobs:
             baseline_sha="$(git hash-object -t tree /dev/null)"
             no_baseline=true
           else
+            echo "shipped_ref=$baseline_tag" >> "$GITHUB_OUTPUT"
             no_baseline=false
           fi
 
@@ -205,6 +225,14 @@ jobs:
             fi
           } >> "$GITHUB_OUTPUT"
 
+      - name: Reuse checks that passed for this exact master commit
+        id: checks
+        if: steps.changes.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MASTER_SHA: ${{ steps.changes.outputs.master_sha }}
+        run: node scripts/ci/nightly-plan.mjs
+
       - name: Warn when Android is left out
         if: steps.changes.outputs.should_release == 'true' && steps.changes.outputs.android != 'true'
         run: echo '::warning::This nightly has no Android APK because the ANDROID_KEYSTORE_BASE64 secret is not set. See docs/RELEASE.md.'
@@ -304,6 +332,7 @@ jobs:
           name: nightly-release-notes
           path: release-notes.md
           if-no-files-found: error
+          overwrite: true
 
       - name: Create the versioned nightly tag
         id: tag
@@ -420,7 +449,7 @@ jobs:
 
       - name: Set up Rust
         if: matrix.os-name != 'windows'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.101.0
 
       # ort-sys rc.12 assumes Cargo's pre-1.100 build layout when copying DLLs.
       # transcribe-rs pins rc.12; remove this pin when it supports a fixed ort.
@@ -685,6 +714,7 @@ jobs:
           name: nightly-assets-${{ matrix.os-name }}
           path: release-assets/*
           if-no-files-found: error
+          overwrite: true
 
   android:
     name: Build Android APK
@@ -718,7 +748,7 @@ jobs:
           packages: platform-tools
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: aarch64-linux-android
 
@@ -745,6 +775,7 @@ jobs:
           name: nightly-assets-android
           path: release-assets/*.apk
           if-no-files-found: error
+          overwrite: true
 
   verify:
     name: Verify exact nightly source
@@ -755,6 +786,8 @@ jobs:
       contents: read
     with:
       source-ref: ${{ needs.prepare.outputs.release_sha }}
+      shipped-ref: ${{ needs.prepare.outputs.shipped_ref }}
+      checks: ${{ needs.prepare.outputs.checks }}
 
   arch-package:
     name: Build nightly Arch package
@@ -799,17 +832,22 @@ jobs:
           name: nightly-assets-arch
           path: packaging/arch/*.pkg.tar.zst
           if-no-files-found: error
+          overwrite: true
 
   publish:
     name: Publish nightly release
     needs: [prepare, build, android, verify, arch-package]
-    # Android is skipped while it has no signing key. Every other job must pass.
+    # Every job must pass except Android. It is skipped while it has no signing key,
+    # and a failed APK does not hold back the desktop builds.
     if: >-
       ${{ !cancelled() && needs.prepare.outputs.should_release == 'true'
-      && needs.build.result == 'success' && needs.verify.result == 'success' && needs.arch-package.result == 'success'
-      && (needs.android.result == 'success' || needs.prepare.outputs.android == 'false') }}
+      && needs.build.result == 'success' && needs.verify.result == 'success' && needs.arch-package.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
+      - name: Warn when the Android build failed
+        if: needs.prepare.outputs.android == 'true' && needs.android.result != 'success'
+        run: echo '::warning::This nightly has no Android APK because its build failed.'
+
       - name: Download generated release notes
         uses: actions/download-artifact@v4
         with:
@@ -827,7 +865,7 @@ jobs:
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
-          ANDROID: ${{ needs.prepare.outputs.android }}
+          ANDROID: ${{ needs.android.result == 'success' }}
         run: |
           set -euo pipefail
           expected=(

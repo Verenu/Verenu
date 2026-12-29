@@ -1,0 +1,34 @@
+name: Follow up on the nightly
+
+# Fires after every attempt of the nightly, including the ones this workflow reruns.
+on:
+  workflow_run:
+    workflows: [Morning Nightly Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: nightly-follow-up-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  follow-up:
+    name: Rerun failed jobs or report the nightly
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Rerun, report, or close the report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: node scripts/ci/nightly-follow-up.mjs

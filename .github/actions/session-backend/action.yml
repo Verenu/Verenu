@@ -10,7 +10,7 @@ runs:
     - uses: actions/setup-node@v6
       with:
         node-version: 24
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@1.101.0
     - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
       with:
         workspaces: src-tauri
@@ -35,4 +35,5 @@ runs:
         name: ${{ inputs.artifact }}
         path: ${{ runner.temp }}/session-backend/verenu
         if-no-files-found: error
+        overwrite: true
         compression-level: 1
