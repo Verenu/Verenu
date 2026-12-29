@@ -1,4 +1,4 @@
-use super::super::{engine, identity, pairing, protocol, store, transport};
+use super::super::{compat, engine, identity, pairing, protocol, store, transport};
 use super::{count, TestHost};
 use crate::{data::db, DbHandle};
 use anyhow::{anyhow, Result};
@@ -496,6 +496,8 @@ impl Device {
             app_version: Some(self.host.version.clone()),
             sync_port: None,
             pairing_id: None,
+            data_version: self.host.data_versions.0,
+            oldest_data_version: self.host.data_versions.1,
         }
     }
 
@@ -679,31 +681,206 @@ async fn session(a: &Device, b: &Device) -> Result<()> {
     Ok(())
 }
 
+fn terms(device: &Device) -> Vec<String> {
+    db::query_effective_dictionary_for_context(&device.db, db::EVERYWHERE_CONTEXT_ID).unwrap().into_iter().map(|entry| entry.term).collect()
+}
+
+fn add_term(device: &Device, term: &str) -> String {
+    let id = db::insert_dictionary_entry_returning(&device.db, term, None, None).unwrap().id;
+    device.db.lock().unwrap().query_row("SELECT uuid FROM dictionary WHERE id=?1", [id], |r| r.get(0)).unwrap()
+}
+
+fn unknown_fields(device: &Device, uuid: &str) -> Option<String> {
+    use rusqlite::OptionalExtension;
+    device.db.lock().unwrap().query_row("SELECT fields FROM sync_unknown_fields WHERE row_uuid=?1", [uuid], |r| r.get(0)).optional().unwrap()
+}
+
 #[tokio::test]
-async fn pairing_and_sync_require_matching_app_versions() {
-    let a = Device::new();
-    let mut b = Device::new();
-    b.host.version = "other".into();
-    let error = pair(&a, &b, true).await.unwrap_err();
-    assert!(error.to_string().contains("same Verenu version"));
+async fn different_app_versions_pair_and_sync_when_their_data_fits() {
+    let (mut a, mut b) = (Device::new(), Device::new());
+    a.host.version = "1.4.0".into();
+    b.host.version = "2.0.0-nightly.7".into();
+    b.host.data_versions = (compat::DATA_VERSION + 3, compat::DATA_VERSION);
+    pair(&a, &b, true).await.unwrap();
+    add_term(&a, "FromOlder");
+    add_term(&b, "FromNewer");
+    session(&a, &b).await.unwrap();
+    session(&b, &a).await.unwrap();
+    for device in [&a, &b] {
+        let mut terms = terms(device);
+        terms.sort();
+        assert_eq!(terms, ["FromNewer", "FromOlder"]);
+    }
+}
+
+#[tokio::test]
+async fn builds_whose_data_does_not_fit_refuse_and_name_the_outdated_device() {
+    let (a, mut b) = (Device::new(), Device::new());
+    let newest = (compat::DATA_VERSION + 3, compat::DATA_VERSION + 1);
+    b.host.data_versions = newest;
+    let outdated_here = "on this device is too old";
+    let outdated_there = "on the other device is too old";
+    // `pair` and `session` return the first device's error, so both directions cover both ends.
+    assert!(pair(&a, &b, true).await.unwrap_err().to_string().contains(outdated_here));
+    assert!(pair(&b, &a, true).await.unwrap_err().to_string().contains(outdated_there));
     assert!(store::get_peer(&a.db.lock().unwrap(), &b.host.uuid).unwrap().is_none());
     assert!(store::get_peer(&b.db.lock().unwrap(), &a.host.uuid).unwrap().is_none());
 
-    b.host.version = "test".into();
+    // A device that is already paired stays paired and picks up after the update.
+    b.host.data_versions = a.host.data_versions;
     pair(&a, &b, true).await.unwrap();
-    db::insert_dictionary_entry_returning(&a.db, "VersionFixture", None, None).unwrap();
-    b.host.version = "other".into();
-    let error = session(&a, &b).await.unwrap_err();
-    assert!(error.to_string().contains("same Verenu version"));
-    let error = session(&b, &a).await.unwrap_err();
-    assert!(error.to_string().contains("same Verenu version"));
-    assert!(store::get_peer(&a.db.lock().unwrap(), &b.host.uuid).unwrap().is_some());
-    assert!(store::get_peer(&b.db.lock().unwrap(), &a.host.uuid).unwrap().is_some());
-    assert!(db::query_effective_dictionary_for_context(&b.db, db::EVERYWHERE_CONTEXT_ID).unwrap().is_empty());
-
-    b.host.version = "test".into();
+    add_term(&a, "VersionFixture");
+    b.host.data_versions = newest;
+    assert!(session(&a, &b).await.unwrap_err().to_string().contains(outdated_here));
+    assert!(session(&b, &a).await.unwrap_err().to_string().contains(outdated_there));
+    assert!(terms(&b).is_empty());
+    b.host.data_versions = a.host.data_versions;
     session(&a, &b).await.unwrap();
-    assert_eq!(db::query_effective_dictionary_for_context(&b.db, db::EVERYWHERE_CONTEXT_ID).unwrap().len(), 1);
+    assert_eq!(terms(&b), ["VersionFixture"]);
+}
+
+#[tokio::test]
+async fn builds_without_a_data_version_still_need_the_same_app_version() {
+    let (a, mut b) = (Device::new(), Device::new());
+    b.host.data_versions = (0, 0);
+    pair(&a, &b, true).await.unwrap();
+    add_term(&a, "VersionFixture");
+    session(&a, &b).await.unwrap();
+    assert_eq!(terms(&b), ["VersionFixture"]);
+    b.host.version = "other".into();
+    assert!(session(&a, &b).await.unwrap_err().to_string().contains("on the other device is too old"));
+    assert!(session(&b, &a).await.unwrap_err().to_string().contains("on this device is too old"));
+}
+
+/// Three devices in a row, where the outer two know a field that the middle one does not.
+#[tokio::test]
+async fn an_older_device_in_the_middle_keeps_and_relays_what_it_does_not_know() {
+    let (newer, older, last) = (Device::new(), Device::new(), Device::new());
+    pair(&newer, &older, true).await.unwrap();
+    pair(&older, &last, true).await.unwrap();
+    let uuid = add_term(&newer, "Kept");
+    let set = |device: &Device, value: &str| {
+        device.db.lock().unwrap().execute("INSERT OR REPLACE INTO sync_unknown_fields(table_name,row_uuid,fields) VALUES ('dictionary',?1,?2)", [&uuid, value]).unwrap();
+    };
+    set(&newer, r#"{"pronunciation":"kept"}"#);
+    session(&newer, &older).await.unwrap();
+    session(&older, &last).await.unwrap();
+    assert_eq!(unknown_fields(&older, &uuid).as_deref(), Some(r#"{"pronunciation":"kept"}"#));
+    assert_eq!(unknown_fields(&last, &uuid).as_deref(), Some(r#"{"pronunciation":"kept"}"#));
+
+    // Changing the row on the older device sends the field back instead of erasing it.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    older.db.lock().unwrap().execute("UPDATE dictionary SET term='Renamed' WHERE uuid=?1", [&uuid]).unwrap();
+    set(&newer, r#"{"pronunciation":"stale"}"#);
+    session(&newer, &older).await.unwrap();
+    session(&newer, &older).await.unwrap();
+    assert_eq!(terms(&newer), ["Renamed"]);
+    assert_eq!(unknown_fields(&newer, &uuid).as_deref(), Some(r#"{"pronunciation":"kept"}"#));
+
+    // Deleting the row leaves nothing of it behind.
+    let id: i64 = older.db.lock().unwrap().query_row("SELECT id FROM dictionary WHERE uuid=?1", [&uuid], |r| r.get(0)).unwrap();
+    db::delete_dictionary_entry(&older.db, id).unwrap();
+    session(&older, &newer).await.unwrap();
+    session(&older, &last).await.unwrap();
+    for device in [&newer, &older, &last] {
+        assert!(terms(device).is_empty());
+        assert_eq!(unknown_fields(device, &uuid), None);
+    }
+}
+
+#[tokio::test]
+async fn changes_to_unknown_tables_travel_through_and_apply_after_an_update() {
+    let (newer, older, last) = (Device::new(), Device::new(), Device::new());
+    pair(&newer, &older, true).await.unwrap();
+    let op = |table: &str, uuid: &str, seq: i64, payload: Option<serde_json::Value>| protocol::SyncOp {
+        table: table.into(), row_uuid: uuid.into(), op: if payload.is_some() { "upsert" } else { "delete" }.into(),
+        ts_ms: 1_700_000_000_000 + seq, origin: newer.host.uuid.clone(), origin_seq: 1_000 + seq, payload,
+    };
+    let kept = |device: &Device| -> Vec<(String, String)> {
+        let conn = device.db.lock().unwrap();
+        let mut statement = conn.prepare("SELECT row_uuid, op FROM sync_unknown_ops ORDER BY row_uuid").unwrap();
+        let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        rows
+    };
+    let first = op("routines", "11111111-1111-4111-8111-111111111111", 1, Some(json!({"name": "Morning"})));
+    let second = op("routines", "22222222-2222-4222-8222-222222222222", 2, Some(json!({"name": "Evening"})));
+    engine::apply_ops(&newer.db.lock().unwrap(), &[first.clone(), second.clone()]).unwrap();
+    session(&newer, &older).await.unwrap();
+    assert_eq!(kept(&older).len(), 2);
+
+    // A device paired later gets them from the snapshot, and a delete wins over the value.
+    pair(&older, &last, true).await.unwrap();
+    session(&older, &last).await.unwrap();
+    assert_eq!(kept(&last), kept(&older));
+    engine::apply_ops(&newer.db.lock().unwrap(), &[op("routines", &first.row_uuid, 3, None)]).unwrap();
+    session(&newer, &older).await.unwrap();
+    session(&older, &last).await.unwrap();
+    let left = kept(&last);
+    assert!(left[0].1.contains("delete") && !left[0].1.contains("Morning"));
+    assert!(left[1].1.contains("Evening"));
+
+    // An update that knows the table applies the kept change once, with its own time stamp.
+    let snippet = op("snippets", "33333333-3333-4333-8333-333333333333", 4, Some(json!({
+        "trigger": "sig", "expansion": "Fixture", "instructions": "", "use_count": 0, "created_at": "2026-01-01 00:00:00"})));
+    {
+        let conn = last.db.lock().unwrap();
+        conn.execute("INSERT INTO sync_unknown_ops(table_name,row_uuid,op) VALUES ('snippets',?1,?2)", [&snippet.row_uuid, &serde_json::to_string(&snippet).unwrap()]).unwrap();
+        store::append_op(&conn, &snippet, snippet.ts_ms, &snippet.origin, snippet.origin_seq).unwrap();
+        assert_eq!(compat::apply_kept(&conn).unwrap(), 1);
+        assert_eq!(compat::apply_kept(&conn).unwrap(), 0);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM snippets WHERE trigger='sig' AND expansion='Fixture'"), 1);
+        assert_eq!(store::latest_op_stamp(&conn, "snippets", &snippet.row_uuid).unwrap().unwrap().0, snippet.ts_ms);
+    }
+    session(&last, &older).await.unwrap();
+    assert_eq!(count(&older.db.lock().unwrap(), "SELECT COUNT(*) FROM snippets WHERE trigger='sig'"), 1);
+}
+
+#[tokio::test]
+async fn fields_an_older_build_kept_are_applied_after_an_update() {
+    let device = Device::new();
+    let uuid = add_term(&device, "Kept");
+    let conn = device.db.lock().unwrap();
+    let before = store::latest_op_stamp(&conn, "dictionary", &uuid).unwrap();
+    conn.execute("INSERT INTO sync_unknown_fields(table_name,row_uuid,fields) VALUES ('dictionary',?1,'{\"correction_count\":7,\"later\":1}')", [&uuid]).unwrap();
+    assert_eq!(compat::apply_kept(&conn).unwrap(), 1);
+    assert_eq!(conn.query_row("SELECT correction_count FROM dictionary WHERE uuid=?1", [&uuid], |r| r.get::<_, i64>(0)).unwrap(), 7);
+    assert_eq!(store::latest_op_stamp(&conn, "dictionary", &uuid).unwrap(), before);
+    drop(conn);
+    assert_eq!(unknown_fields(&device, &uuid).as_deref(), Some(r#"{"later":1}"#));
+}
+
+#[tokio::test]
+async fn one_unreadable_change_or_setting_does_not_block_the_rest() {
+    let device = Device::new();
+    let row = |uuid: &str, seq: i64, term: serde_json::Value| protocol::SyncOp {
+        table: "dictionary".into(), row_uuid: uuid.into(), op: "upsert".into(), ts_ms: 1_700_000_000_000 + seq,
+        origin: "44444444-4444-4444-8444-444444444444".into(), origin_seq: seq,
+        payload: Some(json!({"term": term, "replacement_confidence": "high", "mistake": null, "auto_learned": false, "correction_count": 0,
+            "confidence_tier": "high", "last_seen_at": null, "created_at": "2026-01-01 00:00:00"})),
+    };
+    let unreadable = row("55555555-5555-4555-8555-555555555555", 1, json!({"text": "Future"}));
+    let readable = row("66666666-6666-4666-8666-666666666666", 2, json!("Readable"));
+    {
+        let conn = device.db.lock().unwrap();
+        let summary = engine::apply_received(&conn, &[unreadable.clone(), readable], None).unwrap();
+        assert_eq!(summary.applied, 1);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM dictionary WHERE term='Readable'"), 1);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM sync_unknown_ops"), 1);
+        // It is not announced with a value this device does not have.
+        assert!(store::latest_op_stamp(&conn, "dictionary", &unreadable.row_uuid).unwrap().is_none());
+    }
+
+    let (mut a, b) = (Device::new(), Device::new());
+    pair(&a, &b, true).await.unwrap();
+    let (readable, unreadable) = (crate::data::store::DEFAULT_TONE, crate::data::store::CLEANUP_INTENSITY);
+    for key in [readable, unreadable] {
+        b.host.settings.lock().unwrap().insert(key.into(), json!("fixture"));
+        b.host.stamps.lock().unwrap().insert(key.into(), (1_700_000_000_000, b.host.uuid.clone()));
+    }
+    a.host.refused_setting = Some(unreadable.into());
+    session(&a, &b).await.unwrap();
+    let settings = a.host.settings.lock().unwrap();
+    assert!(settings.contains_key(readable) && !settings.contains_key(unreadable));
 }
 
 #[tokio::test]
@@ -1597,6 +1774,8 @@ async fn two_devices_resume_an_interrupted_snapshot_without_duplicates() {
                         cleanup_cache: false,
                         vocabulary_usage: false,
                         compressed_frames: false,
+                        data_version: 0,
+                        oldest_data_version: 0,
                     }),
                 )
                 .await

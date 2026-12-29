@@ -280,6 +280,15 @@ export function formatIpcError(err: unknown, action?: string): string {
     ? `${action.replace(/[.!?]+$/, '')}. ${message}` : message;
 }
 
+/** Which device needs a newer Verenu before the two can sync, or null when that is not the problem. */
+export function outdatedDevice(raw: string): 'here' | 'there' | 'either' | null {
+  if (/verenu on this device is too old/i.test(raw)) return 'here';
+  // Only versions that refuse every other version still send the second message.
+  if (/verenu on the other device is too old|must run the same verenu version/i.test(raw)) return 'there';
+  if (/protocol version \d+ not supported|peer (?:speaks|runs) sync protocol/i.test(raw)) return 'either';
+  return null;
+}
+
 export function formatSyncError(err: unknown, action?: string): string {
   const raw = stripInternalMarkers(extractIpcErrorMessage(err));
   const classified = classifyIpcError(err);
@@ -291,9 +300,13 @@ export function formatSyncError(err: unknown, action?: string): string {
     message = KIND_MESSAGES['sync-protocol']!;
   }
   const lower = raw.toLowerCase();
-  if (lower.includes('both devices must run the same verenu version')
-    || /protocol version \d+ not supported|peer (?:speaks|runs) sync protocol/i.test(raw)) {
-    message = 'Both devices must run the same Verenu version. Update the older device and try again.';
+  const outdated = outdatedDevice(raw);
+  if (outdated) {
+    message = {
+      here: 'Verenu on this device is too old to sync with the other one. Update Verenu here and try again.',
+      there: 'Verenu on the other device is too old to sync with this one. Update Verenu there and try again.',
+      either: 'One of these devices has a much older Verenu. Update Verenu on both and try again.',
+    }[outdated];
   } else if (lower.includes('a firewall or network rule may be blocking tcp port')) {
     message = raw;
   } else if (lower.includes('already running') || lower.includes('pairing is already in progress')) {

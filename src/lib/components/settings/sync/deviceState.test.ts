@@ -35,7 +35,10 @@ describe('describeDevice', () => {
   });
   it('separates version, pairing, and unknown failures', () => {
     const step = (error: string) => describeDevice(peer({ state: 'error', error }), NOW).problem?.step;
-    expect(step('Both devices must run the same Verenu version')).toBe('update');
+    expect(step('Verenu on this device is too old to sync with the other one.')).toBe('update');
+    expect(step('peer runs sync protocol v3 but this device speaks v4')).toBe('update');
+    // This device cannot update the other one, so it offers another try.
+    expect(step('Verenu on the other device is too old to sync with this one.')).toBe('retry');
     expect(step('peer identity does not match the paired certificate')).toBe('remove');
     expect(step('Something unusual')).toBe('retry');
   });

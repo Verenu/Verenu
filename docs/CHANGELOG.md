@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Devices on different Verenu versions can sync and pair. Verenu now checks whether the two versions can read each other's data, and only stops when they cannot. It then says which device to update. Both devices need this version or newer first, because older versions still refuse.
 - You can start a new dictation while the last one is still being worked on. Before, the last one was cancelled and its recording was added to the new one, a quick tap of the shortcut threw it away, and a press during the paste or a retry was ignored. Now each dictation is transcribed on its own, and the texts arrive in the order you spoke them, each in the window you were in. Nothing is pasted while you are still talking. If several fail, one Retry repeats them all. After a crash, Verenu offers all unfinished recordings as one.
 - Updating is one press. Verenu downloads the update, checks it, installs it, and restarts into the new version by itself. On Arch it still asks for your password. This works for the Arch package, the AppImage, and the Windows setup program, and on a Mac when the new app is signed by the same developer. Other installs still open a download. The first update to this version still runs in the old version, so you have to reopen Verenu yourself that one time.
 - An update never cuts off a dictation. It waits until your words are pasted. It also waits while something you typed in Verenu is not saved, and offers **Restart without saving**.

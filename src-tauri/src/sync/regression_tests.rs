@@ -63,6 +63,8 @@ async fn session_rejects_a_different_peer_uuid() {
                     cleanup_cache: false,
                     vocabulary_usage: false,
                     compressed_frames: false,
+                    data_version: 0,
+                    oldest_data_version: 0,
                 }),
             )
             .await
@@ -97,6 +99,8 @@ async fn session_rejects_completion_before_final_batch() {
                     cleanup_cache: false,
                     vocabulary_usage: false,
                     compressed_frames: false,
+                    data_version: 0,
+                    oldest_data_version: 0,
                 }),
             )
             .await
