@@ -154,7 +154,7 @@ async fn transcribe_whisper(
     let fields = if provider_id == OPENAI && model == GPT_TRANSCRIBE_MODEL {
         gpt_transcribe_form_fields(language, prompt, vocabulary)
     } else {
-        whisper_form_fields(model, language, prompt)
+        whisper_form_fields(provider_id, model, language, prompt)
     };
     log::debug!(
         "transcription: whisper request gen={} provider={} model={} url={} language={} wav_bytes={} prompt_chars={}",
@@ -166,7 +166,9 @@ async fn transcribe_whisper(
         wav.len(),
         prompt_chars
     );
-    let form = build_whisper_form(wav, fields)?;
+    let mut sent: Vec<&'static str> = fields.iter().map(|(name, _)| *name).collect();
+    sent.push("file");
+    let form = build_whisper_form(wav, fields, provider_id == "custom")?;
 
     let request_started = std::time::Instant::now();
     crate::legal_consent::require_network()?;
@@ -175,6 +177,11 @@ async fn transcribe_whisper(
         .multipart(form)
         .send()
         .await?;
+    if wire.hardened && matches!(resp.status().as_u16(), 400 | 422) {
+        let status = resp.status().as_u16();
+        let named = wire.names_in_error(resp, &sent).await;
+        anyhow::bail!("Custom provider request failed status={status} {named}");
+    }
     let resp = wire.check_status(resp, provider_label, model)?;
     let status = resp.status();
     let request_id = super::response_request_id(&resp);
@@ -720,13 +727,23 @@ async fn transcribe_xai(
 
 type FormFields = Vec<(&'static str, String)>;
 
-fn whisper_form_fields(model: &str, language: &str, prompt: String) -> FormFields {
-    vec![
+fn whisper_form_fields(
+    provider_id: &str,
+    model: &str,
+    language: &str,
+    prompt: String,
+) -> FormFields {
+    let mut fields = vec![
         ("model", model.to_owned()),
         ("response_format", "json".to_owned()),
         ("language", language.to_owned()),
-        ("prompt", prompt),
-    ]
+    ];
+    // Some custom services, such as Cohere, do not document a prompt field and
+    // could reject it. Built-in providers keep the request they always had.
+    if provider_id != "custom" || !prompt.is_empty() {
+        fields.push(("prompt", prompt));
+    }
+    fields
 }
 
 /// gpt-transcribe takes a `languages` list instead of `language`. OpenAI rejects
@@ -758,16 +775,21 @@ fn gpt_transcribe_form_fields(
     fields
 }
 
-fn build_whisper_form(wav: Bytes, fields: FormFields) -> Result<multipart::Form> {
+/// Some custom services, such as Cohere, read the parts in order and need the
+/// fields before the audio. Built-in providers keep the order they always had.
+fn build_whisper_form(wav: Bytes, fields: FormFields, file_last: bool) -> Result<multipart::Form> {
     let wav_len = wav.len() as u64;
     let part = multipart::Part::stream_with_length(reqwest::Body::from(wav), wav_len)
         .file_name("audio.wav")
         .mime_str("audio/wav")?;
-    Ok(fields
-        .into_iter()
-        .fold(multipart::Form::new().part("file", part), |form, (name, value)| {
-            form.text(name, value)
-        }))
+    let add_fields = |form: multipart::Form| {
+        fields.into_iter().fold(form, |form, (name, value)| form.text(name, value))
+    };
+    Ok(if file_last {
+        add_fields(multipart::Form::new()).part("file", part)
+    } else {
+        add_fields(multipart::Form::new().part("file", part))
+    })
 }
 
 fn build_gemini_transcription_request(
@@ -844,8 +866,8 @@ mod tests {
         Vocabulary, Wire,
     };
 
-    /// Sends one request to a local server and returns its text fields in order.
-    async fn sent_fields(provider: &str, model: &str, language: &str) -> Vec<(String, String)> {
+    /// Sends one request to a local server and returns it.
+    async fn sent_request(provider: &str, model: &str, language: &str) -> String {
         let (url, request) = crate::api::custom::tests::server("200 OK", r#"{"text":" Hello. ","languages":[]}"#);
         let vocabulary = Vocabulary::from_terms(["Verenu", "Vec<T>", "a > b", "AC-42", "two\nlines"]);
         let text = transcribe_whisper(
@@ -855,8 +877,13 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(text, "Hello.");
-        let request = request.join().unwrap();
-        request
+        request.join().unwrap()
+    }
+
+    /// The text fields of that request in order.
+    async fn sent_fields(provider: &str, model: &str, language: &str) -> Vec<(String, String)> {
+        sent_request(provider, model, language)
+            .await
             .split("Content-Disposition: form-data; name=\"")
             .skip(1)
             .filter(|part| !part.starts_with("file\""))
@@ -890,14 +917,36 @@ mod tests {
 
     #[tokio::test]
     async fn other_multipart_requests_keep_their_fields() {
-        for (provider, model) in [
-            ("groq", "whisper-large-v3-turbo"),
-            ("custom", "whisper-1"),
-            ("custom", "gpt-transcribe"),
-        ] {
+        for (provider, model) in [("groq", "whisper-large-v3-turbo"), ("openai", "whisper-1")] {
             assert_eq!(sent_fields(provider, model, "en").await, owned(&[
                 ("model", model), ("response_format", "json"), ("language", "en"), ("prompt", ""),
             ]), "{provider}/{model}");
+        }
+    }
+
+    #[tokio::test]
+    async fn custom_multipart_requests_leave_out_the_empty_prompt() {
+        for model in ["cohere-transcribe-2.0", "whisper-1", "gpt-transcribe"] {
+            assert_eq!(sent_fields("custom", model, "en").await, owned(&[
+                ("model", model), ("response_format", "json"), ("language", "en"),
+            ]), "{model}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_custom_requests_send_the_audio_after_the_fields() {
+        for (provider, order) in [
+            ("groq", vec!["file", "model", "response_format", "language", "prompt"]),
+            ("openai", vec!["file", "model", "response_format", "language", "prompt"]),
+            ("custom", vec!["model", "response_format", "language", "file"]),
+        ] {
+            let request = sent_request(provider, "speech-model", "en").await;
+            let names: Vec<&str> = request
+                .split("Content-Disposition: form-data; name=\"")
+                .skip(1)
+                .map(|part| part.split_once('"').unwrap().0)
+                .collect();
+            assert_eq!(names, order, "{provider}");
         }
     }
 

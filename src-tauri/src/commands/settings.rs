@@ -1256,8 +1256,12 @@ async fn save_setting_inner(
                     false.into()
                 } else { value.clone() })).collect();
             if github_changed { values.push((store::GITHUB_COMMIT_CACHE.into(), serde_json::Value::Null)); }
+            let snapshot = settings.snapshot()?;
+            let repairs = providers.as_ref().map(|providers| repairs_for_edited_providers(&snapshot, providers)).unwrap_or_default();
+            values.extend(repairs.iter().cloned());
             settings.save_values_with_commit(values, |current| {
                 check_expected_settings(current, &expected)?;
+                check_repairs_current(&snapshot, current, &repairs)?;
                 if let Some(providers) = &providers {
                     let before = crate::api::custom::parse_stored(current.get(store::CUSTOM_PROVIDERS));
                     if before.iter().any(|old| !providers.iter().any(|new| new.id == old.id)) {
@@ -1271,10 +1275,15 @@ async fn save_setting_inner(
             Ok(())
         } else if key_clone == store::CUSTOM_PROVIDERS {
             let providers = crate::api::custom::normalize_list(&value)?;
+            let snapshot = settings.snapshot()?;
+            let repairs = repairs_for_edited_providers(&snapshot, &providers);
+            let mut values = vec![(key_clone, value)];
+            values.extend(repairs.iter().cloned());
             settings
                 .save_values_with_commit(
-                    [(key_clone, value)],
+                    values,
                     |previous| {
+                        check_repairs_current(&snapshot, previous, &repairs)?;
                         clear_changed_custom_provider_keys(&credential_app, previous, &providers)
                     },
                     || Ok(()),

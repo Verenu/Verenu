@@ -454,6 +454,19 @@ export class ModelSettings {
     if (changed || isNew) void this.#save();
   }
 
+  /** After a provider was added or edited. An edit can take away a model that was in use, and the backend then put the next one in its place. */
+  async providerChanged() {
+    const before = { transcription: this.chain('transcription'), cleanup: this.chain('cleanup') };
+    await this.load({ own: true });
+    const moved = STEPS.filter(step => this.chain(step).join('\n') !== before[step].join('\n'));
+    if (!moved.length) return;
+    // Nobody picked the provider that took over.
+    const provider = (chain: string[]) => splitModelId(chain[0])?.provider;
+    this.picker = { ...this.picker, picked: this.picker.picked.filter(step => provider(this.chain(step)) === provider(before[step])) };
+    // The page would otherwise take the new order for one that was chosen somewhere else.
+    await this.#save();
+  }
+
   async removeProvider(id: ProviderId) {
     const name = providerDisplayLabel(id);
     const own = !!customProvider(id);

@@ -275,6 +275,10 @@ impl CustomProvider {
     }
 
     pub fn models_url(&self) -> String {
+        // Cohere lists models only under v1, while its transcription is under v2.
+        if self.base_url == "https://api.cohere.com/v2" {
+            return "https://api.cohere.com/v1/models".into();
+        }
         self.url("models")
     }
 
@@ -527,6 +531,25 @@ pub(super) mod tests {
             p.transcription_url().as_deref(),
             Some("https://api.together.xyz/v1/audio/transcriptions")
         );
+    }
+
+    #[test]
+    fn cohere_checks_keys_where_it_lists_models() {
+        for (base_url, models_url) in [
+            ("https://api.cohere.com/v2/", "https://api.cohere.com/v1/models"),
+            ("https://api.cohere.com/v1", "https://api.cohere.com/v1/models"),
+            ("https://api.cohere.com.example.org/v2", "https://api.cohere.com.example.org/v2/models"),
+            ("https://api.example.com/v2", "https://api.example.com/v2/models"),
+        ] {
+            let mut p = sample();
+            p.base_url = base_url.into();
+            p.normalize().unwrap();
+            assert_eq!(p.models_url(), models_url);
+        }
+        let mut p = sample();
+        p.base_url = "https://api.cohere.com/v2".into();
+        p.normalize().unwrap();
+        assert_eq!(p.transcription_url().as_deref(), Some("https://api.cohere.com/v2/audio/transcriptions"));
     }
 
     #[test]
@@ -856,6 +879,34 @@ pub(super) mod tests {
             assert!(!request.contains("synthetic-saved-key"));
             assert!(request.contains("synthetic audio"));
             assert!(request.contains("speech/model"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rejected_transcription_names_our_fields_and_nothing_else() {
+        for (body, named) in [
+            (r#"{"message":"unknown field: language, echoed-private-content"}"#, "fields_named=language reasons_named=unknown"),
+            (r#"{"message":"echoed-private-content languages"}"#, "fields_named=none reasons_named=none"),
+        ] {
+            let (url, request) = server("400 Bad Request", body);
+            let mut p = sample();
+            p.base_url = url;
+            p.normalize().unwrap();
+            let error = super::super::transcription::transcribe(
+                bytes::Bytes::from_static(b"synthetic audio"),
+                super::super::Target::Custom(Box::new(p)),
+                "test-key",
+                "en",
+                "cohere-transcribe-2.0",
+                0,
+                &Default::default(),
+            )
+            .await
+            .unwrap_err();
+            request.join().unwrap();
+            assert!(error.to_string().ends_with(named), "{error}");
+            assert!(!format!("{error:?}").contains("echoed-private-content"));
+            assert!(super::super::user_facing_error(&error).contains("HTTP 400"));
         }
     }
 
