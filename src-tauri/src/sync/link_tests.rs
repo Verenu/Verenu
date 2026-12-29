@@ -216,6 +216,36 @@ async fn a_transfer_cut_anywhere_continues_without_loss_or_repeats() {
 }
 
 #[tokio::test]
+async fn after_a_dead_spot_the_newest_dictation_comes_first() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    let removed = a.dictate("a dictation that is deleted later", CLEAN);
+    let link = join(&a, &b);
+    link.flush().await;
+    // Nothing is awaited here, so the link sees all of this at once, as after a dead spot.
+    for index in 0..300 { a.dictate(&format!("entry {index} {RAW} {}", index * 7919), CLEAN); }
+    a.delete_dictation(removed);
+    b.word("Gdynia");
+    link.flush().await;
+    assert_eq!(a.contents(), b.contents());
+    assert_eq!(b.count("SELECT COUNT(*) FROM transcriptions"), 300);
+    let place = |entry: &str| b.count(&format!("SELECT id FROM transcriptions WHERE raw_text LIKE '{entry} %'"));
+    assert!(place("entry 299") < place("entry 0"), "the oldest came first");
+
+    // The link is back to sending changes one by one, and a new one needs no greeting.
+    let before = link.total();
+    a.dictate(RAW, CLEAN);
+    link.flush().await;
+    assert!(link.total() - before < 60, "a dictation took {} bytes", link.total() - before);
+    link.close().await;
+
+    let link = join(&a, &b);
+    link.flush().await;
+    assert_eq!(*link.applied.lock().unwrap(), [0, 0], "nothing is sent twice");
+    link.close().await;
+}
+
+#[tokio::test]
 async fn deletes_stay_deleted_and_travel_through_a_third_device() {
     let (a, b, c) = (Device::new(A), Device::new(B), Device::new(C));
     a.pair(&b);

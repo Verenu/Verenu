@@ -374,9 +374,10 @@ impl<'a> Session<'a> {
             tx.commit()?;
             (position, early.then_some(acked))
         };
+        let (out, inn) = Wire::pair(&own, peer);
         Ok(Self {
             db, host, peer: peer.to_string(),
-            out: Wire::new(&own, peer), inn: Wire::new(peer, &own),
+            out, inn,
             out_steps: Steps::default(), in_steps: Steps::default(),
             connection: i64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into().expect("eight bytes")), wants: true, wanted: Vec::new(),
             greeted: false, their: None,
@@ -436,6 +437,7 @@ impl<'a> Session<'a> {
         let conn = lock(self.db)?;
         let items = ledger::new_items(&conn, &self.peer, engine::shared_items(&conn, settings)?)?;
         frame.items = items.into_iter().filter(|item| !self.unanswered.iter().any(|sent| sent.items.contains(item))).collect();
+        if self.their.is_some() && self.backfill.is_none() && self.fell_behind(&conn)? { self.start_backfill(ledger::log_head(&conn)?); }
         let (mut ops, to) = ledger::changes(&conn, &self.peer, self.live, limit)?;
         if self.their.is_some() && !self.wanted.is_empty() {
             let rows = std::mem::take(&mut self.wanted);
@@ -448,6 +450,17 @@ impl<'a> Session<'a> {
         if !ops.is_empty() { frame.live = Some(Batch { from: self.live_from.take(), to, ops }); self.told = to; }
         self.live = to;
         Ok(())
+    }
+
+    /// After a long dead spot, the newest dictation should not wait for all the others.
+    fn fell_behind(&self, conn: &rusqlite::Connection) -> Result<bool> {
+        Ok(ledger::waiting_for(conn, &self.peer, self.live, BURST + 1)? > BURST)
+    }
+
+    fn start_backfill(&mut self, head: i64) {
+        self.backfill = Some(Backfill::new(self.live, head));
+        self.live = head;
+        self.live_from = Some(head);
     }
 
     /// Rows for one message: a quarter of the window, so that messages keep flowing.
@@ -618,12 +631,9 @@ impl<'a> Session<'a> {
             ledger::unsend_shapes(&tx, &self.peer, self.connection)?;
         }
         self.backfill = hello.position.backfill;
-        if self.backfill.is_none() && (from == 0 || ledger::waiting_for(&tx, &self.peer, self.live, BURST + 1)? > BURST) {
+        if self.backfill.is_none() && (from == 0 || self.fell_behind(&tx)?) {
             if from == 0 { engine::log_unlogged_rows(&tx)?; }
-            let head = ledger::log_head(&tx)?;
-            self.backfill = Some(Backfill::new(self.live, head));
-            self.live = head;
-            self.live_from = Some(head);
+            self.start_backfill(ledger::log_head(&tx)?);
         }
         self.cache = hello.cache;
         self.cache_from = hello.cache;

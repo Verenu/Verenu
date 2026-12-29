@@ -10,7 +10,6 @@
 //! names. Only the rest, mostly dictated words, is really sent.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use serde_json::{Map, Value};
@@ -162,16 +161,22 @@ impl Made {
 }
 
 impl Wire {
-    /// `local` and `peer` are the two devices, writer first.
-    pub fn new(writer: &str, reader: &str) -> Self {
-        static PRIMED: OnceLock<Wire> = OnceLock::new();
-        let mut wire = PRIMED.get_or_init(primed).clone();
-        wire.memory = Memory { names: std::mem::take(&mut wire.memory.names), ..Memory::default() };
+    /// The two directions of a connection: what this device writes and what it reads. Each
+    /// takes some megabytes, so nothing is kept around for the next connection.
+    pub fn pair(own: &str, peer: &str) -> (Self, Self) {
+        let primed = primed();
+        (primed.clone().between(own, peer), primed.between(peer, own))
+    }
+
+    #[cfg(test)] pub fn new(writer: &str, reader: &str) -> Self { primed().between(writer, reader) }
+
+    fn between(mut self, writer: &str, reader: &str) -> Self {
+        self.memory = Memory { names: std::mem::take(&mut self.memory.names), ..Memory::default() };
         for device in [writer, reader] {
-            wire.memory.origins.push((device.to_string(), 0));
-            wire.memory.learn_id(device);
+            self.memory.origins.push((device.to_string(), 0));
+            self.memory.learn_id(device);
         }
-        wire
+        self
     }
 
     pub fn start_writing(&mut self) { self.coder.start_writing(); }

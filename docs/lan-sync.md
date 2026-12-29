@@ -71,32 +71,66 @@ that saved level when media volume is still zero. Keep Verenu and its
 accessibility service running; Android can suspend background apps. Bridge
 polling adds a short delay to applying and releasing mute.
 
-The SQLite change log tracks stable row UUIDs and last-writer-wins stamps.
-Both directions have separate persistent cursors. New or stale peers receive
-paginated snapshots, followed by incremental changes on later sessions.
-Snapshots acknowledge their starting log position so edits made during
-enumeration remain eligible for subsequent deltas.
+The SQLite change log tracks stable row identifiers and last-writer-wins stamps.
+Every change is a row in it, deletes included. The log keeps the newest entry of
+each row, so any earlier position can be continued and a deleted row stays
+deleted.
 
-A batch commits atomically before acknowledgement. Failed batches roll back.
-The receiver only advances its cursor after the final batch. Interrupted
-transfers replay safely. A Context whose vocabulary or snippets have not
-arrived yet stays eligible for replay, preserving its assignments across
-batch boundaries. Retained deletion records prevent an old snapshot from
-restoring deleted content. History retention remains device-local.
+### The link
 
-The database stays locked while a batch is applied, and a dictation needs the
-same lock, so per-row work must stay small. Activity totals are checked once
-per batch, before it commits. After each session, change log compaction
-removes superseded entries that every up-to-date peer has received. The first
-compaction after launch reads the whole log; later ones read only the entries
-added since the previous one.
+Two paired devices keep one encrypted connection open (`link.rs`). An idle
+connection sends nothing except a TCP keepalive every 15 minutes. A change
+leaves about 20 ms after it is saved, usually in one packet, and nobody waits
+for a turn or an answer:
 
-Committed database edits and local counters are checked every 750 ms while
-paired. Either device can initiate a session after an edit, including changes
-made during a running session. Quiet pairs use one deterministic initiator
-every 30 seconds. Failed sessions retry with backoff and different initial
-delays on each side to recover from simultaneous edits. Manual Sync now
-waits for the transfer result and reports offline devices or transfer errors.
+- **What is sent.** Only changes the other device does not have. Rows that a
+  device sent, or that it made itself, are never sent back to it. Settings and
+  word counts travel when their value changed. An edit to a Context or a snippet
+  travels as the difference from the last version both devices had. If the other
+  device no longer has that version, it asks for the whole row.
+- **Order.** New changes go first. After a first pairing or a long time apart,
+  Contexts, vocabulary, and snippets follow, then history from the newest
+  dictation back.
+- **Position.** The receiver saves how far it got in the same transaction as the
+  data (`ledger.rs`). A connection that breaks at any point continues from there.
+  Nothing is lost and nothing arrives twice. A change that refers to a row that
+  has not arrived is kept and applied once it does.
+- **Slow connections.** Old history only uses part of the connection, so a new
+  change never queues behind it. The cleanup cache stays home when an answer
+  takes longer than 30 ms.
+- **Lost signal.** While changes wait and nothing answers, Verenu dials again in
+  parallel on every known address, and starts a new attempt every 1.5 seconds.
+  The first connection that gets through wins. A reconnect resumes the TLS
+  session, and the certificate pin is checked every time.
+- **Two connections at once.** If both devices dial at the same moment, both
+  keep the one opened by the device with the smaller identifier. Otherwise the
+  newer connection replaces the older one.
+
+`wire.rs` writes every change with each field guessed from the ones before it,
+and `sync-codec` compresses the result. Both devices train the same model on what
+they exchange, starting from the short text in `sync-codec/src/prime.txt`. New
+rows are named by time, change number, and device, which the other device already
+knows, so an identifier costs nothing. The format has a name, `transport::LINK`,
+that the devices compare during the TLS handshake. A test fails when the bytes
+change without a new name.
+
+A batch commits atomically, at most 200 rows at a time. The database stays locked
+while a batch is applied, and a dictation needs the same lock, so per-row work
+must stay small. Change log compaction runs in the background and removes
+entries that a newer one replaces.
+
+A commit hook notices local changes. A check every 750 ms remains as a safety
+net. History retention remains device-local. Manual **Sync now** waits until both
+devices have everything and reports offline devices or errors.
+
+### Devices without the link
+
+A device on an older build, or on one with another version of the link format,
+uses the previous protocol instead: a session of JSON messages after each edit
+and every 30 seconds, with a cursor for each direction, batches of 400 changes
+that wait for an answer, and snapshots for new or stale peers. The TLS handshake
+chooses, so no extra round trip is needed. Both protocols keep the same change
+log and positions, and a pair can move between them at any time.
 
 ### Different Verenu versions
 
@@ -193,8 +227,8 @@ feature does not promise continuous background sync or wake a sleeping app.
 Connection errors identify the attempted address and TCP port and explain
 that a firewall or network rule may be blocking it. A timeout cannot prove
 which rule blocked traffic, so Verenu does not claim a confirmed firewall cause.
-Alternate addresses are tried only when the TCP connection fails. Once a peer
-responds, a busy session, identity mismatch, or transfer failure ends that
+Every known address is tried, 250 ms apart, starting with the one that worked
+last. Once a peer responds, an identity mismatch or transfer failure ends that
 attempt; trying its other addresses would delay recovery or hide the failure.
 
 ## Automated regression tests
