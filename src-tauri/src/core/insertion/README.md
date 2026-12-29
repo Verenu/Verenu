@@ -16,6 +16,25 @@ This module decides three things when Verenu pastes a dictation: whether a space
 | Moved | Verenu pasted it, and there was input since | decided | unchanged |
 | Unknown | Nothing usable | unchanged | unchanged |
 
+## When the app says the field is empty
+
+An empty answer decides the most, because it means no space and a new sentence. It is also the answer that a wrong field gives. So it counts only when nothing speaks against it:
+
+| Situation | Treated as |
+| --- | --- |
+| The field with the focus in the active window is empty | Empty |
+| Several windows or tabs each report a focused field, and none is marked active | Not known (`unclear_focus`) |
+| The field reports nothing, but there is editable text inside it | Not known (`not_empty`) |
+| Verenu pasted here, and there was no input since | Not known. Text does not leave a field by itself, however long ago the paste was. The space follows the memory, the first letter stays |
+| Verenu pasted here, and there was input since | Empty. The message was probably sent or deleted |
+| This system cannot report input | Empty |
+
+A view that shows *other text* than the last paste is different. For 10 seconds it may be late, so the memory wins. After that the text counts, because it is more likely that the paste failed or changed than that the app is still late.
+
+If a paste into an empty field fails and nobody touches anything, the next dictation there starts with a space. That is the cheaper mistake.
+
+## Why weak evidence may not change a letter
+
 A wrong space is easy to overlook. A wrong letter looks like damage. That is why weak evidence may add a space but may not change a letter.
 
 ## Files
@@ -41,7 +60,8 @@ The memory holds at most 200 bytes of Verenu's own output for each of at most ei
 npm run cargo -- test --manifest-path src-tauri/Cargo.toml --lib insertion:: -- --nocapture
 ```
 
-`corpus/*.jsonl` has one scenario per line. Steps run in order:
+`corpus/*.jsonl` has one scenario per line. Steps run in order. A `say` step can have `"shown":["left","right"]`, which is what the app reports there instead of the truth.
+
 
 | Step | Meaning |
 | --- | --- |

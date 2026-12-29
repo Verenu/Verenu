@@ -192,7 +192,11 @@ fn play(line: &str, mode: Mode, out: &mut Vec<Outcome>) {
                 .get(&window)
                 .filter(|_| mode == Mode::Lagging)
                 .unwrap_or(field);
-            let (mut left, mut right) = (shown.left.as_str(), shown.right.as_str());
+            let misread = texts(&step["shown"]);
+            let (mut left, mut right) = match &misread {
+                Some(sides) => (sides[0].as_str(), sides[1].as_str()),
+                None => (shown.left.as_str(), shown.right.as_str()),
+            };
             if mode == Mode::Paragraph {
                 left = &left[left.rfind('\n').map_or(0, |i| i + 1)..];
                 right = &right[..right.find('\n').unwrap_or(right.len())];

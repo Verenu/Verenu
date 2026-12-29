@@ -7,6 +7,8 @@ use zbus::{OwnedObjectPath, OwnedVariant};
 
 pub mod caret;
 mod blocking;
+#[cfg(test)]
+mod fake;
 
 use blocking::Connection;
 
@@ -229,6 +231,17 @@ fn app_roots_for_pid(conn: &Connection, pid: u32) -> Vec<ObjRef> {
         .collect()
 }
 
+/// Where the keyboard goes in an app, as far as the app tells.
+enum Focus {
+    /// Not necessarily something that can be edited.
+    On(ObjRef),
+    /// Several fields claim it, and nothing says which one is right. A guess could read the text of another window.
+    Unclear,
+    Nowhere,
+}
+
+/// The first field in `scope` that says it has the focus. Asking for a second one to be sure would make Chromium
+/// search the whole page: 700 ms instead of 5 on a long one.
 fn focused_via_collection(conn: &Connection, scope: &ObjRef) -> Option<ObjRef> {
     let focused_bits = [(1i32 << STATE_FOCUSED) | (1i32 << STATE_EDITABLE), 0i32];
     let rule = (
@@ -242,31 +255,21 @@ fn focused_via_collection(conn: &Connection, scope: &ObjRef) -> Option<ObjRef> {
         1i32,
         false,
     );
-    let matches: Vec<(String, OwnedObjectPath)> =
-        call(conn, scope, COLLECTION, "GetMatches", &(rule, 1u32, 1i32, true))?;
-    matches
+    call::<_, Vec<(String, OwnedObjectPath)>>(conn, scope, COLLECTION, "GetMatches", &(rule, 1u32, 1i32, true))?
         .into_iter()
-        .next()
         .map(|(bus, path)| ObjRef { bus, path })
+        .find(|obj| states(conn, obj).is_some_and(|s| has(s, STATE_FOCUSED) && has(s, STATE_EDITABLE)))
 }
 
-fn focused_via_walk(conn: &Connection, app: &ObjRef) -> Option<ObjRef> {
-    let mut frames = children(conn, app);
-    if let Some(active) = frames
-        .iter()
-        .find(|frame| states(conn, frame).is_some_and(|s| has(s, STATE_ACTIVE)))
-        .cloned()
-    {
-        frames = vec![active];
-    }
-    let mut stack: Vec<(ObjRef, bool)> = frames.into_iter().rev().map(|frame| (frame, false)).collect();
-    let mut visited = 0;
+/// Searches one window. `visited` counts towards a budget for all windows of the app.
+fn focused_via_walk(conn: &Connection, frame: &ObjRef, visited: &mut usize) -> Option<ObjRef> {
+    let mut stack: Vec<(ObjRef, bool)> = vec![(frame.clone(), false)];
     // Chromium also marks the focused web document as FOCUSED; keep looking
     // below it for the editable control and only fall back to it.
     let mut focused_container = None;
     while let Some((obj, embedded_root)) = stack.pop() {
-        visited += 1;
-        if visited > WALK_BUDGET {
+        *visited += 1;
+        if *visited > WALK_BUDGET {
             break;
         }
         let Some(s) = states(conn, &obj) else { continue };
@@ -293,32 +296,53 @@ fn focused_via_walk(conn: &Connection, app: &ObjRef) -> Option<ObjRef> {
     focused_container
 }
 
-fn focused_object(conn: &Connection, pid: u32) -> Option<ObjRef> {
+/// Finds the control that has the focus in the window that has the focus.
+///
+/// Every window of a Chromium app keeps a focused field of its own, and so does every background tab in browsers that
+/// put each page into its own frame. All of them stay FOCUSED and SHOWING. Only the frame's ACTIVE state tells which
+/// one the user is in. One process can also be several apps on the bus: a native shell, and the web engine inside it.
+fn focused_object(conn: &Connection, pid: u32) -> Focus {
+    let mut frames = Vec::new();
     for app in app_roots_for_pid(conn, pid) {
         // Chromium/Electron can expose a native placeholder until an assistive
         // client requests extended properties. GetAttributes activates the
         // renderer accessibility tree; GetState/GetChildren alone do not.
         // Discard attributes: they are not cursor text and may contain metadata.
         let _: Option<HashMap<String, String>> = call(conn, &app, ACCESSIBLE, "GetAttributes", &());
-        let frames = children(conn, &app);
-        for frame in &frames {
-            let _: Option<HashMap<String, String>> = call(conn, frame, ACCESSIBLE, "GetAttributes", &());
-        }
-        let scopes = std::iter::once(app.clone()).chain(frames);
-        for scope in scopes {
-            if let Some(obj) = focused_via_collection(conn, &scope) {
-                if states(conn, &obj)
-                    .is_some_and(|s| has(s, STATE_FOCUSED) && has(s, STATE_EDITABLE))
-                {
-                    return Some(obj);
-                }
-            }
-        }
-        if let Some(obj) = focused_via_walk(conn, &app) {
-            return Some(obj);
+        frames.extend(children(conn, &app).into_iter().map(|frame| {
+            let active = states(conn, &frame).is_some_and(|s| has(s, STATE_ACTIVE));
+            (frame, active)
+        }));
+    }
+    if frames.iter().any(|(_, active)| *active) {
+        frames.retain(|(_, active)| *active);
+    }
+    let mut fields: Vec<ObjRef> = Vec::new();
+    for (frame, _) in &frames {
+        let _: Option<HashMap<String, String>> = call(conn, frame, ACCESSIBLE, "GetAttributes", &());
+        fields.extend(focused_via_collection(conn, frame));
+        if fields.len() > 1 {
+            return Focus::Unclear;
         }
     }
-    None
+    if let Some(field) = fields.pop() {
+        return Focus::On(field);
+    }
+    let mut container = None;
+    let mut visited = 0;
+    for (frame, _) in &frames {
+        let Some(obj) = focused_via_walk(conn, frame, &mut visited) else { continue };
+        if states(conn, &obj).is_some_and(|s| has(s, STATE_EDITABLE)) {
+            fields.push(obj);
+        } else {
+            container.get_or_insert(obj);
+        }
+    }
+    match (fields.pop(), fields.is_empty()) {
+        (Some(field), true) => Focus::On(field),
+        (Some(_), false) => Focus::Unclear,
+        (None, _) => container.map_or(Focus::Nowhere, Focus::On),
+    }
 }
 
 fn read_text(conn: &Connection, obj: &ObjRef, pid: u32, radius: i32) -> FocusProbe {
@@ -418,9 +442,10 @@ pub fn read_focused(pid: u32, radius: i32) -> FocusProbe {
         return FocusProbe::Unavailable;
     }
     with_connection(|conn| {
-        let read = || focused_object(conn, pid)
-            .map(|obj| read_text(conn, &obj, pid, radius))
-            .unwrap_or(FocusProbe::Unavailable);
+        let read = || match focused_object(conn, pid) {
+            Focus::On(obj) => read_text(conn, &obj, pid, radius),
+            Focus::Unclear | Focus::Nowhere => FocusProbe::Unavailable,
+        };
         let probe = read();
         if matches!(probe, FocusProbe::Text(_)) {
             return Some(probe);

@@ -101,8 +101,9 @@ pub fn plan(text: &str, options: &Options, place: &Place, probe: &InjectionConte
     let written = memory
         .engine
         .decide(text, &view, &context(options, place, probe, sight));
+    let saw = memory.engine.saw;
     drop(memory);
-    allowed(text, written, options, view.left.is_some())
+    allowed(text, written, options, saw)
 }
 
 /// Like `plan`, for a platform that reads the field at the moment of the paste and keeps no memory.

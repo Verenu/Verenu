@@ -5,6 +5,8 @@ use super::{place, shadow};
 #[derive(Default)]
 pub struct Engine {
     memory: shadow::Shadow,
+    /// Whether the last decision used the app's own text.
+    pub saw: bool,
 }
 
 impl Engine {
@@ -14,10 +16,12 @@ impl Engine {
 
     /// The exact text to paste: the payload with only its edge whitespace and the case of its first word adjusted.
     pub fn decide(&mut self, payload: &str, view: &View, ctx: &Ctx) -> String {
+        self.saw = false;
         if ctx.surface == Surface::Password {
             return payload.to_string();
         }
         let around = self.memory.resolve(view, ctx, payload);
+        self.saw = !around.hidden;
         let setting = place::Setting {
             lang: ctx.lang,
             surface: ctx.surface,
