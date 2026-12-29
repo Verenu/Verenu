@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Result};
+use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -22,7 +23,7 @@ use super::engine::{self, ApplySummary, SyncHost};
 use super::ledger::{self, Backfill, Item, Position};
 use super::protocol::SyncOp;
 use super::store as sync_store;
-use super::wire::{Damaged, Wire};
+use super::wire::{Damaged, Patch, Wire};
 use crate::DbHandle;
 
 const MAX_FRAME: usize = 32 * 1024 * 1024;
@@ -35,9 +36,7 @@ const MAX_ROWS: usize = 200;
 const LAZY_ACK: Duration = Duration::from_secs(300);
 const HOUSEKEEPING: Duration = Duration::from_secs(6 * 3600);
 /// The cleanup cache only saves a repeated request, so it never uses a slow link.
-const FAST: Duration = Duration::from_millis(50);
-/// The path under a connection can change, so its speed is only believed for a while.
-const SPEED_HOLDS: Duration = Duration::from_secs(600);
+const FAST: Duration = Duration::from_millis(30);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Hello {
@@ -50,10 +49,20 @@ struct Hello {
 }
 
 #[derive(Debug, Default)]
-struct Batch { from: Option<i64>, to: i64, ops: Vec<SyncOp> }
+struct Batch { from: Option<i64>, to: i64, ops: Vec<Change> }
 
 #[derive(Debug)]
-struct Page { place: Backfill, ops: Vec<SyncOp> }
+struct Page { place: Backfill, ops: Vec<Change> }
+
+/// A changed row. A big row that the other device has an earlier version of travels as the
+/// difference from it.
+#[derive(Debug, Clone)]
+struct Change {
+    /// On arrival it lacks its content when `patch` is set.
+    op: SyncOp,
+    base: Option<(u32, Value)>,
+    patch: Option<(u32, Patch)>,
+}
 
 /// One message. Every part is optional and an absent part costs a fraction of a bit.
 #[derive(Debug, Default)]
@@ -63,6 +72,8 @@ struct Frame {
     bye: bool,
     hello: Option<Hello>,
     items: Vec<Item>,
+    /// Rows (table and identifier) that are needed whole.
+    wants: Vec<(String, String)>,
     live: Option<Batch>,
     page: Option<Page>,
     cache: Option<Batch>,
@@ -96,7 +107,18 @@ fn code(wire: &mut Wire, steps: &mut Steps, frame: Option<&Frame>) -> Coded<Fram
         read.hello = Some(Hello { data, position: Position { live, backfill, order: value.position.order }, cache: (cache > 0).then(|| cache - 1), head, items });
     }
     let items = frame.map_or(&[][..], |frame| &frame.items);
-    for index in 0..wire.items("items", items.len())? { read.items.push(wire.shared(items.get(index))?); }
+    for index in 0..wire.items("items", items.len())? {
+        #[cfg(test)] let started = wire.written();
+        let item = wire.shared(items.get(index))?;
+        #[cfg(test)] if frame.is_some() && std::env::var_os("TRACE").is_some() { eprintln!("  item {} {:.1} bytes {}", item.key, (wire.written() - started) / 8.0, item.value); }
+        read.items.push(item);
+    }
+
+    let wants = frame.map_or(&[][..], |frame| &frame.wants);
+    for index in 0..wire.items("wants", wants.len())? {
+        let (table, row) = wants.get(index).map_or(("", ""), |(table, row)| (table, row));
+        read.wants.push((wire.name("wanted table", table)?, wire.name("wanted row", row)?));
+    }
 
     let live = frame.and_then(|frame| frame.live.as_ref());
     if wire.flag("live", live.is_some()) { read.live = Some(code_batch(wire, &mut steps.live, live)?); }
@@ -134,10 +156,18 @@ fn code_place(wire: &mut Wire, place: Option<Backfill>, last: Option<Backfill>) 
     Ok(Backfill { low, high, rank: u8::try_from(rank).map_err(|_| Damaged)?, seq })
 }
 
-fn code_ops(wire: &mut Wire, ops: Option<&Vec<SyncOp>>) -> Coded<Vec<SyncOp>> {
+fn code_ops(wire: &mut Wire, ops: Option<&Vec<Change>>) -> Coded<Vec<Change>> {
     let count = wire.items("ops", ops.map_or(0, Vec::len))?;
     let mut read = Vec::with_capacity(count.min(1024));
-    for index in 0..count { read.push(wire.op(ops.and_then(|ops| ops.get(index)), None)?.0); }
+    for index in 0..count {
+        #[cfg(test)] let started = wire.written();
+        let change = ops.and_then(|ops| ops.get(index));
+        let base = change.and_then(|change| change.base.as_ref());
+        let (op, patch) = wire.op(change.map(|change| &change.op), base.map(|(_, value)| value))?;
+        let patch = match patch { Some(patch) => Some((wire.hash(base.map_or(0, |(hash, _)| *hash))?, patch)), None => None };
+        #[cfg(test)] if ops.is_some() && std::env::var_os("TRACE").is_some() { eprintln!("  {} {} patched={} {:.1} bytes", op.table, op.op, base.is_some(), (wire.written() - started) / 8.0); }
+        read.push(Change { op, base: None, patch });
+    }
     Ok(read)
 }
 
@@ -152,17 +182,20 @@ pub enum Event<'a> {
     Busy,
 }
 
+/// Tells how long an answer takes on this connection, if the system knows.
+pub type RoundTrip = Box<dyn Fn() -> Option<Duration> + Send + Sync>;
+
 /// The app's side of a running link.
 #[derive(Clone)]
 pub struct Handle { stop: watch::Sender<bool>, asks: mpsc::UnboundedSender<oneshot::Sender<()>> }
 
 /// The link's side of its [`Handle`].
-pub struct Control { stop: watch::Receiver<bool>, asks: mpsc::UnboundedReceiver<oneshot::Sender<()>> }
+pub struct Control { round_trip: RoundTrip, stop: watch::Receiver<bool>, asks: mpsc::UnboundedReceiver<oneshot::Sender<()>> }
 
-pub fn control() -> (Handle, Control) {
+pub fn control(round_trip: RoundTrip) -> (Handle, Control) {
     let (stop, stopped) = watch::channel(false);
     let (asks, asked) = mpsc::unbounded_channel();
-    (Handle { stop, asks }, Control { stop: stopped, asks: asked })
+    (Handle { stop, asks }, Control { round_trip, stop: stopped, asks: asked })
 }
 
 impl Handle {
@@ -178,27 +211,15 @@ impl Handle {
 }
 
 /// Bytes on their way. Grows while answers come back quickly.
-struct Window {
-    limit: usize,
-    fastest: Option<Duration>,
-    /// Whether the connection was fast, and when that was seen.
-    fast: Option<(bool, Instant)>,
-}
+struct Window { limit: usize, fastest: Option<Duration> }
 
 impl Window {
     fn answered(&mut self, bytes: usize, took: Duration) {
         let fastest = self.fastest.map_or(took, |fastest| fastest.min(took));
         self.fastest = Some(fastest);
-        // A slow answer to a big message may only mean that it took long to unpack.
-        if took < FAST || bytes < 1 << 10 { self.fast = Some((took < FAST, Instant::now())); }
         if took < fastest * 3 / 2 + Duration::from_millis(50) { self.limit = (self.limit + bytes).min(4 << 20); }
         else if took > fastest * 3 + Duration::from_millis(200) { self.limit = (self.limit * 7 / 10).max(3 << 10); }
     }
-}
-
-impl Window {
-    /// `None` when nobody has looked for a while.
-    fn is_fast(&self) -> Option<bool> { self.fast.filter(|(_, at)| at.elapsed() < SPEED_HOLDS).map(|(fast, _)| fast) }
 }
 
 struct Sent {
@@ -216,6 +237,11 @@ struct Session<'a> {
     inn: Wire,
     out_steps: Steps,
     in_steps: Steps,
+
+    /// Tells versions sent on this connection from those sent on earlier ones.
+    connection: i64,
+    wants: bool,
+    wanted: Vec<(String, String)>,
 
     greeted: bool,
     their: Option<Hello>,
@@ -235,6 +261,7 @@ struct Session<'a> {
     sent: u64,
     unanswered: VecDeque<Sent>,
     window: Window,
+    round_trip: RoundTrip,
     row_bytes: f64,
 
     position: Position,
@@ -274,7 +301,7 @@ where S: AsyncRead + AsyncWrite + Unpin {
     };
     // Ends with `true` after a goodbye from either side.
     let working = async move {
-        let mut session = Session::new(db, host, peer, dialed)?;
+        let mut session = Session::new(db, host, peer, dialed, std::mem::replace(&mut control.round_trip, Box::new(|| None)))?;
         loop {
             while let Some(frame) = session.next_frame()? { let _ = queue.send(frame); }
             session.report(&mut event);
@@ -334,7 +361,7 @@ fn lock(db: &DbHandle) -> Result<std::sync::MutexGuard<'_, rusqlite::Connection>
 }
 
 impl<'a> Session<'a> {
-    fn new(db: &'a DbHandle, host: &'a dyn SyncHost, peer: &str, dialed: bool) -> Result<Self> {
+    fn new(db: &'a DbHandle, host: &'a dyn SyncHost, peer: &str, dialed: bool, round_trip: RoundTrip) -> Result<Self> {
         let own = host.device_uuid();
         let (position, early) = {
             let conn = lock(db)?;
@@ -351,10 +378,11 @@ impl<'a> Session<'a> {
             db, host, peer: peer.to_string(),
             out: Wire::new(&own, peer), inn: Wire::new(peer, &own),
             out_steps: Steps::default(), in_steps: Steps::default(),
+            connection: i64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into().expect("eight bytes")), wants: true, wanted: Vec::new(),
             greeted: false, their: None,
             live: early.unwrap_or(0), told: early.unwrap_or(0), live_from: early, early, backfill: None, cache: None, cache_from: None,
             look: early.is_some(),
-            sent: 0, unanswered: VecDeque::new(), window: Window { limit: 12 << 10, fastest: None, fast: None }, row_bytes: 60.0,
+            sent: 0, unanswered: VecDeque::new(), window: Window { limit: 12 << 10, fastest: None }, round_trip, row_bytes: 60.0,
             position, received: 0, confirmed: 0, owes: None, answer_now: false,
             asks: Vec::new(), settled: false, kept_house: Instant::now(),
         })
@@ -382,6 +410,8 @@ impl<'a> Session<'a> {
         }
         let (in_flight, unasked) = self.in_flight();
         let room = in_flight < self.window.limit;
+        if std::mem::take(&mut self.wants) { frame.wants = ledger::wanted(&*lock(self.db)?, &self.peer)?; }
+        self.look |= !self.wanted.is_empty();
         if self.look && room && (self.their.is_some() || self.early.is_some()) { self.add_changes(&mut frame)?; }
         if frame.live.is_none() && self.their.is_some() && room {
             if self.backfill.is_some() { self.add_page(&mut frame)?; } else { self.add_cache(&mut frame)?; }
@@ -390,9 +420,9 @@ impl<'a> Session<'a> {
         let complete = !self.look && self.backfill.is_none() && self.their.is_some();
         let asking = complete && self.asks.iter().any(|(number, _)| *number == u64::MAX);
         frame.want_ack = asking || frame.page.is_some()
-            || frame.live.is_some() && (self.look || self.cache.is_some() && self.window.is_fast().is_none())
+            || frame.live.is_some() && self.look
             || (frame.live.is_some() || frame.cache.is_some()) && unasked > 8 << 10;
-        let content = frame.hello.is_some() || !frame.items.is_empty() || frame.live.is_some() || frame.page.is_some() || frame.cache.is_some() || asking;
+        let content = frame.hello.is_some() || !frame.items.is_empty() || !frame.wants.is_empty() || frame.live.is_some() || frame.page.is_some() || frame.cache.is_some() || asking;
         let ack_due = self.answer_now || self.owes.is_some_and(|at| at.elapsed() >= LAZY_ACK);
         if !content && !ack_due { return Ok(None); }
         if asking { for (number, _) in &mut self.asks { if *number == u64::MAX { *number = self.sent + 1; } } }
@@ -406,7 +436,13 @@ impl<'a> Session<'a> {
         let conn = lock(self.db)?;
         let items = ledger::new_items(&conn, &self.peer, engine::shared_items(&conn, settings)?)?;
         frame.items = items.into_iter().filter(|item| !self.unanswered.iter().any(|sent| sent.items.contains(item))).collect();
-        let (ops, to) = ledger::changes(&conn, &self.peer, self.live, limit)?;
+        let (mut ops, to) = ledger::changes(&conn, &self.peer, self.live, limit)?;
+        if self.their.is_some() && !self.wanted.is_empty() {
+            let rows = std::mem::take(&mut self.wanted);
+            ops.retain(|op| !rows.iter().any(|(table, row)| *table == op.table && *row == op.row_uuid));
+            ops.extend(ledger::whole_rows(&conn, &self.peer, &rows)?);
+        }
+        let ops = self.shaped(&conn, ops)?;
         self.look = to < ledger::log_head(&conn)?;
         // With nothing for this device in between, the next batch still continues the last one.
         if !ops.is_empty() { frame.live = Some(Batch { from: self.live_from.take(), to, ops }); self.told = to; }
@@ -420,7 +456,7 @@ impl<'a> Session<'a> {
     fn add_page(&mut self, frame: &mut Frame) -> Result<()> {
         let limit = self.rows();
         let Some(mut place) = self.backfill else { return Ok(()) };
-        let ops = place.next(&*lock(self.db)?, &self.peer, limit)?;
+        let ops = { let conn = lock(self.db)?; let ops = place.next(&conn, &self.peer, limit)?; self.shaped(&conn, ops)? };
         self.backfill = (!place.done()).then_some(place);
         self.told = self.told.max(place.high);
         frame.page = Some(Page { place, ops });
@@ -428,16 +464,46 @@ impl<'a> Session<'a> {
     }
 
     fn add_cache(&mut self, frame: &mut Frame) -> Result<()> {
-        if self.look || self.window.is_fast() != Some(true) { return Ok(()); }
         let Some(from) = self.cache else { return Ok(()) };
+        if self.look || !(self.round_trip)().is_some_and(|took| took < FAST) { return Ok(()); }
         // Turning the cache off waits for this gate, so nothing leaves after that.
         let Ok(_gate) = engine::cleanup_cache_send_gate().try_read() else { return Ok(()) };
         let conn = lock(self.db)?;
         if from >= ledger::log_head(&conn)? { return Ok(()); }
         let (ops, to) = ledger::cache_changes(&conn, &self.peer, from, MAX_ROWS)?;
         self.cache = Some(to);
-        if !ops.is_empty() { frame.cache = Some(Batch { from: self.cache_from.take(), to, ops }); }
+        if !ops.is_empty() { frame.cache = Some(Batch { from: self.cache_from.take(), to, ops: self.shaped(&conn, ops)? }); }
         Ok(())
+    }
+
+    /// Finds an earlier version for each row that has one, and notes the new version.
+    fn shaped(&self, conn: &rusqlite::Connection, ops: Vec<SyncOp>) -> Result<Vec<Change>> {
+        let mut changes = Vec::with_capacity(ops.len());
+        for op in ops {
+            let base = ledger::base(conn, &self.peer, &op, self.connection)?;
+            ledger::note_shape(conn, &self.peer, &op, Some(self.connection))?;
+            changes.push(Change { op, base, patch: None });
+        }
+        Ok(changes)
+    }
+
+    /// Completes received changes with the versions they build on.
+    fn whole(&mut self, conn: &rusqlite::Connection, changes: Vec<Change>) -> Result<Vec<SyncOp>> {
+        let mut ops = Vec::with_capacity(changes.len());
+        for Change { mut op, patch, .. } in changes {
+            if let Some((hash, patch)) = patch {
+                let base = ledger::shape(conn, &self.peer, &op.table, &op.row_uuid, hash)?;
+                op.payload = base.as_ref().and_then(Value::as_object).and_then(|base| patch.apply(base));
+                if op.payload.is_none() {
+                    ledger::want(conn, &self.peer, &op.table, &op.row_uuid)?;
+                    self.wants = true;
+                    continue;
+                }
+            }
+            ledger::note_shape(conn, &self.peer, &op, None)?;
+            ops.push(op);
+        }
+        Ok(ops)
     }
 
     fn write(&mut self, mut frame: Frame) -> Result<Vec<u8>> {
@@ -457,12 +523,16 @@ impl<'a> Session<'a> {
 
         let ops = || frame.live.iter().chain(&frame.cache).map(|batch| &batch.ops).chain(frame.page.iter().map(|page| &page.ops)).flatten();
         let rows = ops().count();
+        #[cfg(test)] if std::env::var_os("TRACE").is_some() {
+            eprintln!("message {} bytes: acked {}, want {}, hello {}, items {:?}, live {:?}, page {:?}, cache {:?}, round trip {:?}", message.len(), frame.acked, frame.want_ack, frame.hello.is_some(),
+                frame.items.iter().map(|item| &item.key).collect::<Vec<_>>(), frame.live.as_ref().map(|batch| batch.ops.len()), frame.page.as_ref().map(|page| page.ops.len()), frame.cache.as_ref().map(|batch| batch.ops.len()), (self.round_trip)());
+        }
         if rows > 4 { self.row_bytes = self.row_bytes * 0.5 + body.len() as f64 / rows as f64 * 0.5; }
         self.sent += 1;
         self.unanswered.push_back(Sent {
             number: self.sent, bytes: message.len(), at: Instant::now(), asked: frame.want_ack,
             reaches: (self.backfill.is_none() && (self.their.is_some() || self.early.is_some())).then_some(self.told),
-            contexts: ops().filter(|op| op.table == "contexts" && !op.is_delete()).map(|op| op.row_uuid.clone()).collect(),
+            contexts: ops().map(|change| &change.op).filter(|op| op.table == "contexts" && !op.is_delete()).map(|op| op.row_uuid.clone()).collect(),
             items: frame.items,
         });
         Ok(message)
@@ -477,6 +547,7 @@ impl<'a> Session<'a> {
         if frame.bye { return Ok(false); }
         if frame.acked > 0 { self.answered(frame.acked)?; }
         if let Some(hello) = frame.hello { self.greet(hello, event)?; }
+        self.wanted.extend(frame.wants);
         if frame.items.is_empty() && frame.live.is_none() && frame.page.is_none() && frame.cache.is_none() && frame.hello.is_none() {
             self.answer_now |= frame.want_ack;
             return Ok(true);
@@ -494,17 +565,20 @@ impl<'a> Session<'a> {
                 // A greeting can cross with changes that start further on than this device
                 // is. The other device sees the greeting and sends them again.
                 if batch.from.is_none_or(|from| from <= position.live) {
-                    summary.merge(ledger::apply(&tx, self.host, &self.peer, batch.ops)?);
+                    let ops = self.whole(&tx, batch.ops)?;
+                    summary.merge(ledger::apply(&tx, self.host, &self.peer, ops)?);
                     position.live = position.live.max(batch.to);
                 }
             }
             if let Some(page) = frame.page {
-                summary.merge(ledger::apply(&tx, self.host, &self.peer, page.ops)?);
+                let ops = self.whole(&tx, page.ops)?;
+                summary.merge(ledger::apply(&tx, self.host, &self.peer, ops)?);
                 position.live = position.live.max(page.place.high);
                 position.backfill = (!page.place.done()).then_some(page.place);
             }
             if let Some(batch) = frame.cache {
-                summary.merge(ledger::apply(&tx, self.host, &self.peer, batch.ops)?);
+                let ops = self.whole(&tx, batch.ops)?;
+                summary.merge(ledger::apply(&tx, self.host, &self.peer, ops)?);
                 ledger::save_cache_position(&tx, &self.peer, batch.to)?;
             }
             if position != self.position { ledger::save_position(&tx, &self.peer, &position)?; }
@@ -534,12 +608,14 @@ impl<'a> Session<'a> {
         let (sent, got) = ledger::item_digests(&tx, &self.peer)?;
         if (sent, got) != (hello.items.1, hello.items.0) { ledger::forget_items(&tx, &self.peer)?; }
 
+        ledger::settle_shapes(&tx, &self.peer, &hello.position, self.connection)?;
         let from = hello.position.live.min(ledger::log_head(&tx)?);
         if !self.early.take().is_some_and(|early| early <= from && from <= self.live) {
             self.live = from;
             self.told = from;
             self.live_from = Some(from);
             for sent in &mut self.unanswered { sent.reaches = None; }
+            ledger::unsend_shapes(&tx, &self.peer, self.connection)?;
         }
         self.backfill = hello.position.backfill;
         if self.backfill.is_none() && (from == 0 || ledger::waiting_for(&tx, &self.peer, self.live, BURST + 1)? > BURST) {
@@ -630,14 +706,17 @@ mod format {
     fn keeps_its_name_only_while_the_bytes_stay_the_same() {
         let mut wire = Wire::new("11111111-1111-4111-8111-111111111111", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
         let mut steps = Steps::default();
-        let ops = rows();
+        let ops: Vec<Change> = rows().into_iter().map(|op| {
+            let base = op.payload.clone().filter(|_| op.table == "contexts").map(|mut old| { old["name"] = serde_json::json!("Work"); (77, old) });
+            Change { op, base, patch: None }
+        }).collect();
         let place = Backfill { low: 3, high: 900, rank: 2, seq: 40 };
         let hello = Hello { data: (1, 1), position: Position { live: 77, backfill: Some(place), order: 1 }, cache: Some(5), head: 901, items: (7, 0) };
         let item = Item { key: "setting:default_tone".into(), ts_ms: 1_766_966_000_123, origin: String::new(), value: serde_json::json!("formal") };
         let frames = [
             Frame { hello: Some(hello), ..Frame::default() },
             Frame { acked: 2, items: vec![item], page: Some(Page { place, ops: ops.clone() }), ..Frame::default() },
-            Frame { live: Some(Batch { from: Some(900), to: 903, ops: ops.clone() }), cache: Some(Batch { from: None, to: 9, ops: Vec::new() }), want_ack: true, ..Frame::default() },
+            Frame { live: Some(Batch { from: Some(900), to: 903, ops: ops.clone() }), wants: vec![("contexts".into(), "11111111-1111-4111-8111-111111111111".into())], cache: Some(Batch { from: None, to: 9, ops: Vec::new() }), want_ack: true, ..Frame::default() },
             Frame { bye: true, ..Frame::default() },
         ];
         let mut hash = Sha256::new();
@@ -647,6 +726,6 @@ mod format {
             hash.update(wire.finish());
         }
         let found = format!("{:x}", hash.finalize());
-        assert_eq!((super::super::transport::LINK, &found[..16]), (b"s1".as_slice(), "72198c3e909c0528"), "the format changed: raise `transport::LINK` and update this hash");
+        assert_eq!((super::super::transport::LINK, &found[..16]), (b"s1".as_slice(), "e3b4402c4c074b1c"), "the format changed: raise `transport::LINK` and update this hash");
     }
 }

@@ -8,6 +8,7 @@
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::engine::{self, ApplySummary, SyncHost};
@@ -52,7 +53,15 @@ pub(crate) fn ensure_schema(conn: &Connection) -> Result<()> {
           PRIMARY KEY(device_uuid, item)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS sync_waiting (
           table_name TEXT NOT NULL, row_uuid TEXT NOT NULL, op TEXT NOT NULL,
-          PRIMARY KEY(table_name, row_uuid)) WITHOUT ROWID;")?;
+          PRIMARY KEY(table_name, row_uuid)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS sync_shapes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          device_uuid TEXT NOT NULL, table_name TEXT NOT NULL, row_uuid TEXT NOT NULL,
+          hash INTEGER NOT NULL, payload TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0, sent_in INTEGER);
+        CREATE UNIQUE INDEX IF NOT EXISTS sync_shapes_row ON sync_shapes(device_uuid, table_name, row_uuid, hash);
+        CREATE TABLE IF NOT EXISTS sync_wanted (
+          device_uuid TEXT NOT NULL, table_name TEXT NOT NULL, row_uuid TEXT NOT NULL,
+          PRIMARY KEY(device_uuid, table_name, row_uuid)) WITHOUT ROWID;")?;
     Ok(())
 }
 
@@ -60,6 +69,7 @@ pub(crate) fn ensure_schema(conn: &Connection) -> Result<()> {
 pub fn forget(conn: &Connection, peer: &str) -> Result<()> {
     conn.execute("UPDATE sync_peers SET position=NULL, cache_position=0 WHERE device_uuid=?1", [peer])?;
     conn.execute("DELETE FROM sync_known_items WHERE device_uuid=?1", [peer])?;
+    forget_shapes(conn, peer)?;
     conn.execute("UPDATE sync_log SET known_by=NULL WHERE instr(known_by, ?1) > 0", [tag(peer)])?;
     Ok(())
 }
@@ -90,6 +100,7 @@ pub fn save_position(conn: &Connection, peer: &str, position: &Position) -> Resu
 pub fn start_over(conn: &Connection, peer: &str, still_has: i64) -> Result<()> {
     conn.execute("UPDATE sync_peers SET position=NULL, recv_cursor=0, cache_position=0 WHERE device_uuid=?1", [peer])?;
     conn.execute("DELETE FROM sync_known_items WHERE device_uuid=?1", [peer])?;
+    forget_shapes(conn, peer)?;
     conn.execute("UPDATE sync_log SET known_by=NULL WHERE seq > ?2 AND instr(known_by, ?1) > 0", params![tag(peer), still_has])?;
     Ok(())
 }
@@ -109,6 +120,10 @@ const HISTORY_DELETES: u8 = REST + 1;
 const HISTORY_ROWS: u8 = REST + 2;
 const DONE: u8 = REST + 3;
 
+fn entry_from(r: &rusqlite::Row) -> rusqlite::Result<LogEntry> {
+    Ok(LogEntry { seq: r.get(0)?, table_name: r.get(1)?, row_uuid: r.get(2)?, op: r.get(3)?, ts_ms: r.get(4)?, origin: r.get(5)?, origin_seq: r.get(6)? })
+}
+
 /// Log entries for one device that it does not have yet and that nothing newer replaces.
 fn entries(conn: &Connection, peer: &str, filter: &str, order: &str, from: i64, to: i64, limit: usize) -> Result<Vec<LogEntry>> {
     let mut statement = conn.prepare_cached(&format!(
@@ -117,9 +132,7 @@ fn entries(conn: &Connection, peer: &str, filter: &str, order: &str, from: i64, 
            AND NOT EXISTS (SELECT 1 FROM sync_log AS newer WHERE newer.table_name = entry.table_name
                              AND newer.row_uuid = entry.row_uuid AND newer.seq > entry.seq)
          ORDER BY {order} LIMIT ?4"))?;
-    let rows = statement.query_map(params![from, to, tag(peer), limit as i64], |r| Ok(LogEntry {
-        seq: r.get(0)?, table_name: r.get(1)?, row_uuid: r.get(2)?, op: r.get(3)?, ts_ms: r.get(4)?, origin: r.get(5)?, origin_seq: r.get(6)?,
-    }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = statement.query_map(params![from, to, tag(peer), limit as i64], entry_from)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
@@ -332,4 +345,112 @@ pub fn item_digests(conn: &Connection, peer: &str) -> Result<(u32, u32)> {
 pub fn forget_items(conn: &Connection, peer: &str) -> Result<()> {
     conn.execute("DELETE FROM sync_known_items WHERE device_uuid=?1 AND item<>?2", [peer, EVERYWHERE])?;
     Ok(())
+}
+
+/// Rows that can be large while an edit is small. For these, both devices keep the last
+/// versions they exchanged, and an edit travels as the difference from one of them.
+const SHAPED: [&str; 2] = ["contexts", "snippets"];
+/// Versions kept of each row. Edits can cross, so the newest is not always the shared one.
+const SHAPES: i64 = 3;
+
+fn forget_shapes(conn: &Connection, peer: &str) -> Result<()> {
+    conn.execute("DELETE FROM sync_shapes WHERE device_uuid=?1", [peer])?;
+    conn.execute("DELETE FROM sync_wanted WHERE device_uuid=?1", [peer])?;
+    Ok(())
+}
+
+fn sorted(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => { let mut keys: Vec<_> = map.keys().collect(); keys.sort(); Value::Object(keys.into_iter().map(|key| (key.clone(), sorted(&map[key]))).collect()) }
+        Value::Array(items) => items.iter().map(sorted).collect(),
+        other => other.clone(),
+    }
+}
+
+/// Tells the few versions of one row apart.
+fn shape_hash(payload: &Value) -> u32 {
+    let digest = Sha256::digest(sorted(payload).to_string());
+    u32::from_le_bytes([digest[0], digest[1], digest[2], 0])
+}
+
+/// The version of a row that the other device certainly has: one it sent, one it confirmed,
+/// or one sent earlier on this connection.
+pub fn base(conn: &Connection, peer: &str, op: &SyncOp, connection: i64) -> Result<Option<(u32, Value)>> {
+    if op.payload.is_none() || !SHAPED.contains(&op.table.as_str()) { return Ok(None); }
+    let found: Option<(u32, String)> = conn.query_row_cached(
+        "SELECT hash, payload FROM sync_shapes WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3 AND (sent_in IS NULL OR sent_in=?4) ORDER BY id DESC LIMIT 1",
+        params![peer, op.table, op.row_uuid, connection], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    Ok(found.map(|(hash, payload)| anyhow::Ok((hash, serde_json::from_str(&payload)?))).transpose()?)
+}
+
+pub fn shape(conn: &Connection, peer: &str, table: &str, row: &str, hash: u32) -> Result<Option<Value>> {
+    let found: Option<String> = conn.query_row_cached("SELECT payload FROM sync_shapes WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3 AND hash=?4",
+        params![peer, table, row, hash], |r| r.get(0)).optional()?;
+    Ok(found.map(|payload| serde_json::from_str(&payload)).transpose()?)
+}
+
+/// Remembers a version that was sent on `connection`, or received if there is none.
+pub fn note_shape(conn: &Connection, peer: &str, op: &SyncOp, connection: Option<i64>) -> Result<()> {
+    if !SHAPED.contains(&op.table.as_str()) { return Ok(()); }
+    if connection.is_none() { conn.execute_cached("DELETE FROM sync_wanted WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3", params![peer, op.table, op.row_uuid])?; }
+    let Some(payload) = &op.payload else {
+        conn.execute_cached("DELETE FROM sync_shapes WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3", params![peer, op.table, op.row_uuid])?;
+        return Ok(());
+    };
+    let hash = shape_hash(payload);
+    // A version the other device is known to have stays known, even when it is sent again.
+    let sure: bool = conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM sync_shapes WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3 AND hash=?4 AND sent_in IS NULL)",
+        params![peer, op.table, op.row_uuid, hash], |r| r.get(0))?;
+    conn.execute_cached("DELETE FROM sync_shapes WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3 AND hash=?4", params![peer, op.table, op.row_uuid, hash])?;
+    conn.execute_cached("INSERT INTO sync_shapes(device_uuid,table_name,row_uuid,hash,payload,seq,sent_in)
+        VALUES (?1,?2,?3,?4,?5,COALESCE((SELECT MAX(seq) FROM sync_log WHERE table_name=?2 AND row_uuid=?3),0),?6)",
+        params![peer, op.table, op.row_uuid, hash, payload.to_string(), connection.filter(|_| !sure)])?;
+    // Versions that may not have arrived do not push out one that did.
+    conn.execute_cached("DELETE FROM sync_shapes WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3 AND id NOT IN (
+        SELECT id FROM (SELECT id FROM sync_shapes WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3 AND sent_in IS NULL ORDER BY id DESC LIMIT ?4)
+        UNION SELECT id FROM (SELECT id FROM sync_shapes WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3 ORDER BY id DESC LIMIT ?4))",
+        params![peer, op.table, op.row_uuid, SHAPES])?;
+    Ok(())
+}
+
+/// Sorts out which versions sent on earlier connections arrived, now that the other device
+/// has said how far it got. With `connection`, those sent on it did not arrive either.
+pub fn settle_shapes(conn: &Connection, peer: &str, position: &Position, connection: i64) -> Result<()> {
+    let uncertain = conn.prepare_cached("SELECT id, table_name, seq FROM sync_shapes WHERE device_uuid=?1 AND sent_in IS NOT NULL AND sent_in<>?2")?
+        .query_map(params![peer, connection], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, table, seq) in uncertain {
+        let rank = LIBRARY.iter().position(|name| *name == table).map_or(REST, |rank| rank as u8);
+        let arrived = seq <= position.live && position.backfill.is_none_or(|backfill|
+            seq <= backfill.low || seq > backfill.high || rank < backfill.rank || (rank == backfill.rank && seq <= backfill.seq));
+        conn.execute_cached(if arrived { "UPDATE sync_shapes SET sent_in=NULL WHERE id=?1" } else { "DELETE FROM sync_shapes WHERE id=?1" }, [id])?;
+    }
+    Ok(())
+}
+
+/// Forgets versions sent on a connection whose changes the other device skipped.
+pub fn unsend_shapes(conn: &Connection, peer: &str, connection: i64) -> Result<()> {
+    conn.execute_cached("DELETE FROM sync_shapes WHERE device_uuid=?1 AND sent_in=?2", params![peer, connection])?;
+    Ok(())
+}
+
+/// Asks for a whole row, because its last change builds on a version that is not here.
+pub fn want(conn: &Connection, peer: &str, table: &str, row: &str) -> Result<()> {
+    conn.execute_cached("INSERT OR IGNORE INTO sync_wanted(device_uuid,table_name,row_uuid) VALUES (?1,?2,?3)", [peer, table, row])?;
+    Ok(())
+}
+
+pub fn wanted(conn: &Connection, peer: &str) -> Result<Vec<(String, String)>> {
+    Ok(conn.prepare_cached("SELECT table_name, row_uuid FROM sync_wanted WHERE device_uuid=?1")?.query_map([peer], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The current version of rows that the other device asked for, to be sent whole.
+pub fn whole_rows(conn: &Connection, peer: &str, rows: &[(String, String)]) -> Result<Vec<SyncOp>> {
+    let mut ops = Vec::new();
+    for (table, row) in rows {
+        conn.execute_cached("DELETE FROM sync_shapes WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3", [peer, table, row])?;
+        let entry = conn.prepare_cached("SELECT seq, table_name, row_uuid, op, ts_ms, origin, origin_seq FROM sync_log WHERE table_name=?1 AND row_uuid=?2 ORDER BY seq DESC LIMIT 1")?
+            .query_map([table, row], entry_from)?.next().transpose()?;
+        if let Some(entry) = entry { ops.extend(engine::resolve_entry(conn, entry)?); }
+    }
+    Ok(ops)
 }

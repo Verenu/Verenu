@@ -1531,6 +1531,7 @@ fn ensure_current_schema(conn: &Connection, user_version: i64) -> Result<()> {
         })?;
     }
 
+    name_new_rows(conn)?;
     ensure_stats_summary_triggers(conn)
 }
 
@@ -1983,6 +1984,29 @@ fn backfill_canonical_uuids(conn: &Connection, table: &str) -> Result<()> {
             &format!("UPDATE {table} SET uuid = ?1 WHERE rowid = ?2"),
             params![uuid, rowid],
         )?;
+    }
+    Ok(())
+}
+
+/// How triggers written by earlier versions name a new row.
+const RANDOM_ID: &str = "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(6)))";
+const RANDOM_ID_PLAIN: &str = "lower(hex(randomblob(16)))";
+/// A new row's identifier: the time, the number of its entry in the change log and the
+/// device that made it, as a version 8 UUID. No two rows share all three. Device sync sends
+/// these with every change anyway, so a new row's identifier costs it nothing. Rows that
+/// are not logged get a random one.
+const MADE_ID: &str = "COALESCE((SELECT printf('%08x-%04x-8%03x-%04x-%02x', ts >> 16, ts & 65535, (seq >> 22) & 4095, 32768 | ((seq >> 8) & 16383), seq & 255) || substr(device, 1, 8) || substr(device, 10, 2)
+    FROM (SELECT uuid AS device, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS ts,
+                 COALESCE((SELECT MAX(origin_seq) FROM sync_log WHERE origin = sync_identity.uuid), 0) + 1 AS seq
+            FROM sync_identity WHERE length(uuid) = 36 AND (SELECT COALESCE(applying, 0) FROM sync_state) = 0))";
+
+/// Rewrites the triggers that name new rows to use [`MADE_ID`].
+fn name_new_rows(conn: &Connection) -> Result<()> {
+    let triggers = conn.prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND sql LIKE '%randomblob%' AND sql NOT LIKE '%printf(%'")?
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (name, sql) in triggers {
+        let sql = sql.replace(RANDOM_ID, &format!("{MADE_ID}, {RANDOM_ID})")).replace(RANDOM_ID_PLAIN, &format!("{}, {RANDOM_ID_PLAIN})", MADE_ID.replacen("(SELECT printf(", "(SELECT replace(printf(", 1).replacen("substr(device, 10, 2)", "substr(device, 10, 2), '-', '')", 1)));
+        conn.execute_batch(&format!("DROP TRIGGER \"{name}\"; {sql};"))?;
     }
     Ok(())
 }

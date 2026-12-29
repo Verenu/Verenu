@@ -120,6 +120,8 @@ windows = { version = "0.61", features = [
   "Win32_Storage_EnhancedStorage",
   "Win32_Security_Credentials",
   "Win32_Networking_NetworkListManager",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_System_LibraryLoader",

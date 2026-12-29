@@ -53,6 +53,12 @@ impl Coder {
     /// True once a reader has used far more than it was given, which only damage can cause.
     pub fn overrun(&self) -> bool { matches!(&self.tape, Tape::Read { bytes, at, .. } if *at > bytes.len() + 8) }
 
+    /// Bits written so far in this message, for measurements.
+    pub fn written(&self) -> f64 {
+        let Tape::Write(bytes) = &self.tape else { return 0.0 };
+        bytes.len() as f64 * 8.0 + 32.0 - (f64::from(self.high - self.low) + 1.0).log2()
+    }
+
     /// Ends a message with the fewest bytes that still decode. Readers see zeros past the end.
     pub fn finish(&mut self) -> Vec<u8> {
         let Tape::Write(bytes) = &mut self.tape else { return Vec::new() };

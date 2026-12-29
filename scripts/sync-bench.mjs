@@ -88,7 +88,7 @@ class Device {
         PATH: process.env.PATH, HOME: directory, XDG_CONFIG_HOME: directory, XDG_RUNTIME_DIR: directory, TMPDIR: directory,
         LANG: 'C.UTF-8', GDK_BACKEND: 'x11', DISPLAY: process.env.DISPLAY, NO_AT_BRIDGE: '1', RUST_LOG: args.log ?? 'warn',
         VERENU_APP_DATA_DIR_OVERRIDE: path.join(directory, 'data'), VERENU_SYNC_BENCH_UUID: UUIDS[this.index], VERENU_SYNC_BENCH_SEED: String(seed * 10 + this.index + 1),
-        VERENU_SYNC_BENCH_CORPUS: text, VERENU_SYNC_BENCH_OUT: pipe,
+        VERENU_SYNC_BENCH_CORPUS: text, VERENU_SYNC_BENCH_OUT: pipe, ...(args.trace ? { TRACE: '1' } : {}),
       },
     });
     this.process.on('exit', (code) => { this.exited = true; for (const { reject } of this.waiting.values()) reject(new Error(`device ${this.index} exited with ${code}; see ${directory}/log`)); });
@@ -257,6 +257,13 @@ class Lab {
     }
   }
 
+  /** Lets both ends learn how slow the link has become, as they would have on a real one. */
+  async warm(link) {
+    for (let turn = 0; turn < 12; turn++) { await Promise.all(this.pair.map((device) => device.send('dictate'))); await sleep(LINKS[link].rttMs * 1.3); }
+    await this.converge(120_000);
+    await this.quiet(3000, 45_000);
+  }
+
   async idle(seconds) {
     await this.quiet(5000, 45_000);
     const before = this.counters();
@@ -336,6 +343,7 @@ class Lab {
       await this.settledPair(Number(args.seed ?? 1), {});
       this.shape(LINKS[link].netem);
       await sleep(2000);
+      if (LINKS[link].rttMs > 1) await this.warm(link);
       if (steady.includes('edits')) await this.changes(['rename', 'word'], reps);
       if (steady.includes('dictation')) await this.changes(['dictation'], reps);
       if (steady.includes('idle')) await this.idle(Number(args.idle ?? 300));

@@ -107,7 +107,7 @@ fn join_until(a: &Device, b: &Device, limit: u64) -> Joined {
     let mut handles = Vec::new();
     let mut tasks = Vec::new();
     for (index, (device, peer, stream)) in [(a, b, near), (b, a, far)].into_iter().enumerate() {
-        let (handle, control) = link::control();
+        let (handle, control) = link::control(Box::new(|| Some(Duration::from_millis(1))));
         handles.push(handle);
         let (db, host, peer, changed) = (device.db.clone(), device.host.clone(), peer.uuid, device.changed.subscribe());
         let (settled_tx, applied) = (settled_tx.clone(), applied.clone());
@@ -150,7 +150,7 @@ async fn first_link_exchanges_everything_and_later_changes_stay_tiny() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     let (bytes, messages) = (link.total() - before, link.messages.load(Ordering::SeqCst) - messages);
     eprintln!("one dictation: {bytes} bytes in {messages} messages");
-    assert!(bytes < 120, "a dictation took {bytes} bytes");
+    assert!(bytes < 40, "a dictation took {bytes} bytes");
     assert_eq!(messages, 1, "nothing should come back");
 
     let before = link.total();
@@ -173,7 +173,7 @@ async fn first_link_exchanges_everything_and_later_changes_stay_tiny() {
     let link = join(&a, &b);
     link.flush().await;
     eprintln!("reconnect: {} bytes", link.total());
-    assert!(link.total() < 160, "a reconnect took {} bytes", link.total());
+    assert!(link.total() < 80, "a reconnect took {} bytes", link.total());
     assert_eq!(*link.applied.lock().unwrap(), [0, 0]);
     link.close().await;
 }
@@ -186,7 +186,7 @@ async fn a_transfer_cut_anywhere_continues_without_loss_or_repeats() {
     for index in 0..40 { b.dictate(&format!("other {index} {RAW}"), &format!("Other {index}. {CLEAN}")); a.word(&format!("Word{index}")); }
     let mut moved = 0;
     let mut cuts = 0;
-    let mut limit = 700;
+    let mut limit = 300;
     loop {
         let link = join_until(&a, &b, limit);
         let finished = tokio::time::timeout(Duration::from_secs(20), async { for handle in &link.handles { handle.flush().await?; } anyhow::Ok(()) }).await.unwrap().is_ok();
@@ -195,7 +195,7 @@ async fn a_transfer_cut_anywhere_continues_without_loss_or_repeats() {
         for task in link.tasks { let _ = task.await.unwrap(); }
         if finished { break; }
         cuts += 1;
-        limit = limit * 5 / 4 + 37;
+        limit = limit * 6 / 5 + 37;
         // Work goes on between attempts.
         if cuts % 3 == 0 { a.dictate(&format!("late {cuts} {RAW}"), CLEAN); }
         if cuts == 5 { let id = a.count("SELECT id FROM transcriptions ORDER BY id DESC LIMIT 1"); a.delete_dictation(id); }
@@ -310,4 +310,120 @@ async fn first_pairing_speed() {
     link.handles[0].flush().await.unwrap();
     eprintln!("{rows} dictations: {:?}, {} bytes, {} messages", started.elapsed(), link.total(), link.messages.load(Ordering::SeqCst));
     link.close().await;
+}
+
+/// Bytes of one encrypted connection that carries the greeting and `extra`, each way.
+async fn encrypted(connector: &tokio_rustls::TlsConnector, acceptor: &tokio_rustls::TlsAcceptor, a: &Device, b: &Device) -> [u64; 2] {
+    let (near, near_wire) = tokio::io::duplex(1 << 20);
+    let (far, far_wire) = tokio::io::duplex(1 << 20);
+    let bytes: Arc<[AtomicU64; 2]> = Arc::default();
+    tokio::spawn(carry(near_wire, far_wire, u64::MAX, bytes.clone(), Arc::default()));
+    let (dialed, accepted) = tokio::join!(connector.connect(super::transport::server_name_for(b.uuid), near), acceptor.accept(far));
+    let (dialed, accepted) = (dialed.unwrap(), accepted.unwrap());
+    assert_eq!(dialed.get_ref().1.alpn_protocol(), Some(super::transport::LINK));
+    assert!(dialed.get_ref().1.peer_certificates().is_some() && accepted.get_ref().1.peer_certificates().is_some(), "both sides must know who they talk to");
+    let kind = dialed.get_ref().1.handshake_kind();
+    let hands: Vec<u64> = bytes.iter().map(|bytes| bytes.load(Ordering::SeqCst)).collect();
+    let (left, control) = link::control(Box::new(|| None));
+    let (_right, other) = link::control(Box::new(|| None));
+    let ((), _, _) = tokio::join!(
+        async { left.flush().await.unwrap(); left.close(); },
+        link::run(&a.db, a.host.as_ref(), dialed, b.uuid, true, a.changed.subscribe(), control, |_| {}),
+        link::run(&b.db, b.host.as_ref(), accepted, a.uuid, false, b.changed.subscribe(), other, |_| {}),
+    );
+    let total = [bytes[0].load(Ordering::SeqCst), bytes[1].load(Ordering::SeqCst)];
+    eprintln!("{kind:?}: handshake {hands:?}, with greeting and goodbye {total:?}");
+    total
+}
+
+#[tokio::test]
+async fn a_reconnect_resumes_the_encrypted_session() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    let (own, other) = (super::identity::generate_for_tests(), super::identity::generate_for_tests());
+    let connector = super::transport::tls_connector(super::transport::link_client_config(own.cert_der().clone(), own.tls_key()).unwrap());
+    let acceptor = tokio_rustls::TlsAcceptor::from(super::transport::server_config(other.cert_der().clone(), other.tls_key()).unwrap());
+    for _ in 0..3 { encrypted(&connector, &acceptor, &a, &b).await; }
+}
+
+/// Bytes from a change on `from` until `sql` holds on `to`, over a connection of its own.
+async fn cost(from: &Device, to: &Device, change: impl FnOnce(), sql: &str) -> u64 {
+    let link = join(from, to);
+    link.flush().await;
+    let before = link.total();
+    change();
+    from.poke();
+    let started = std::time::Instant::now();
+    while to.count(sql) == 0 { assert!(started.elapsed() < Duration::from_secs(5), "{sql} did not come true"); tokio::time::sleep(Duration::from_millis(2)).await; }
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let bytes = link.total() - before;
+    link.close().await;
+    bytes
+}
+
+#[tokio::test]
+async fn an_edit_to_a_big_context_sends_only_the_edit() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    let instructions = "Keep the greeting and the closing. Never use bullet points. Write numbers as digits and keep product names exactly as they are written in the vocabulary.";
+    let context = db::insert_context_returning(&a.db, "Customer mail", None, Some("formal"), None, Some(instructions), false).unwrap().id;
+    for index in 0..300 { db::insert_dictionary_entry_returning(&a.db, &format!("Term {index} {}", index * 7919 % 1000), None, Some(context)).unwrap(); }
+    let link = join(&a, &b);
+    link.flush().await;
+    link.close().await;
+    assert_eq!(a.contents(), b.contents());
+
+    let renamed = cost(&a, &b, || { db::update_context(&a.db, context, "Client mail").unwrap(); }, "SELECT COUNT(*) FROM contexts WHERE name='Client mail'").await;
+    let word = cost(&a, &b, || { db::insert_dictionary_entry_returning(&a.db, "Szczecin", None, Some(context)).unwrap(); },
+        "SELECT COUNT(*) FROM dictionary d JOIN dictionary_contexts x ON x.dictionary_id=d.id WHERE d.term='Szczecin'").await;
+    let theirs = b.count("SELECT id FROM contexts WHERE name='Client mail'");
+    let back = cost(&b, &a, || { db::update_context(&b.db, theirs, "Mail to clients").unwrap(); }, "SELECT COUNT(*) FROM contexts WHERE name='Mail to clients'").await;
+    eprintln!("on fresh connections: rename {renamed} bytes, word {word} bytes, rename from the other side {back} bytes");
+    assert!(renamed < 45 && word < 60 && back < 45, "{renamed} {word} {back}");
+    assert_eq!(a.contents(), b.contents());
+
+    // Without the shared version, the other device asks for the row and gets it whole.
+    b.db.lock().unwrap().execute("DELETE FROM sync_shapes", []).unwrap();
+    let whole = cost(&a, &b, || { db::update_context(&a.db, context, "Work mail").unwrap(); }, "SELECT COUNT(*) FROM contexts WHERE name='Work mail'").await;
+    eprintln!("asked for the whole row: {whole} bytes");
+    assert_eq!(b.count("SELECT COUNT(*) FROM sync_wanted"), 0);
+    assert_eq!(a.contents(), b.contents());
+}
+
+#[tokio::test]
+async fn edits_that_cross_end_the_same_on_both_devices() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    let context = db::insert_context_returning(&a.db, "Shared", None, None, None, Some("Use short sentences and plain words whenever that is possible."), false).unwrap().id;
+    let link = join(&a, &b);
+    link.flush().await;
+    let theirs = b.count("SELECT id FROM contexts WHERE name='Shared'");
+    for round in 0..12 {
+        db::update_context(&a.db, context, &format!("From a {round}")).unwrap();
+        db::insert_dictionary_entry_returning(&a.db, &format!("Aword{round}"), None, Some(context)).unwrap();
+        db::update_context(&b.db, theirs, &format!("From b {round}")).unwrap();
+        a.poke();
+        b.poke();
+        if round % 4 == 3 { link.flush().await; }
+    }
+    link.flush().await;
+    assert_eq!(a.contents(), b.contents());
+    link.close().await;
+}
+
+#[test]
+fn new_rows_are_named_by_time_and_place_and_never_twice() {
+    let a = Device::new(A);
+    for index in 0..300 { a.dictate(&format!("{index} {RAW}"), CLEAN); a.word(&format!("Word{index}")); }
+    let conn = a.db.lock().unwrap();
+    for table in ["transcriptions", "api_calls", "dictionary"] {
+        let ids: Vec<String> = conn.prepare(&format!("SELECT uuid FROM {table}")).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert!(ids.iter().all(|id| uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.get_version_num() == 8 && parsed.to_string() == *id) && id.ends_with("1111111111")), "{table}: {:?}", ids.first());
+        assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len());
+    }
+    // Rows that are not logged would not move the log number on, so they are named at random.
+    conn.execute("UPDATE sync_state SET applying=1", []).unwrap();
+    for index in 0..50 { conn.execute("INSERT INTO dictionary(term) VALUES (?1)", [format!("quiet {index}")]).unwrap(); }
+    let quiet = "SELECT COUNT(DISTINCT uuid) FROM dictionary WHERE term LIKE 'quiet %' AND uuid NOT LIKE '%1111111111'";
+    assert_eq!(count(&conn, quiet), 50);
 }

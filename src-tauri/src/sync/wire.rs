@@ -41,7 +41,7 @@ fn place(parent: u32, name: &str) -> u32 {
 
 /// What the current change is about, for predicting its times and identifiers.
 #[derive(Clone, Copy)]
-struct Now { ts_ms: i64, origin: usize }
+struct Now { ts_ms: i64, origin: usize, seq: i64 }
 
 /// The last dictation, which its provider calls repeat.
 #[derive(Clone, Default)]
@@ -137,15 +137,29 @@ fn format_hex(value: u128, dashed: bool) -> String {
     if dashed { format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]) } else { hex }
 }
 
-/// The part of a new row's identifier that follows from when and where it was made. Rows
-/// created by `db::new_row_id_sql` leave only 32 random bits to send.
-pub fn timed_id_frame(ts_ms: i64, origin: &str) -> Option<u128> {
-    let (origin, _) = parse_hex(origin)?;
-    let ts = u128::try_from(ts_ms).ok().filter(|ts| *ts < 1 << 48)?;
-    Some(ts << 80 | (origin >> 80))
-}
+/// Where and when a row was made, written into its identifier by `db::MADE_ID`: the time,
+/// the number of its first entry in the change log, and the start of the device's name.
+#[derive(Clone, Copy, PartialEq)]
+struct Made { ts_ms: i64, seq: i64, device: u64 }
 
-const TIMED_RANDOM: u128 = 0xffff_ffff << 48;
+const MADE_FORM: u128 = 0x8 << 76 | 0b10 << 62;
+const MADE_FORM_BITS: u128 = 0xf << 76 | 0b11 << 62;
+
+impl Made {
+    fn parse(id: u128) -> Option<Self> {
+        if id & MADE_FORM_BITS != MADE_FORM { return None; }
+        let seq = (id >> 64 & 0xfff) << 22 | (id >> 48 & 0x3fff) << 8 | (id >> 40 & 0xff);
+        Some(Self { ts_ms: (id >> 80) as i64, seq: seq as i64, device: (id & 0xff_ffff_ffff) as u64 })
+    }
+
+    fn id(self) -> Option<u128> {
+        let ts = u128::try_from(self.ts_ms).ok().filter(|ts| *ts < 1 << 48)?;
+        let seq = u128::try_from(self.seq).ok().filter(|seq| *seq < 1 << 34)?;
+        Some(ts << 80 | MADE_FORM | (seq >> 22) << 64 | (seq >> 8 & 0x3fff) << 48 | (seq & 0xff) << 40 | u128::from(self.device))
+    }
+
+    fn device(uuid: &str) -> Option<u64> { Some((parse_hex(uuid)?.0 >> 88) as u64) }
+}
 
 impl Wire {
     /// `local` and `peer` are the two devices, writer first.
@@ -168,6 +182,18 @@ impl Wire {
     pub fn signed(&mut self, name: &str, value: i64) -> i64 { self.coder.signed(place(1, name), value) }
     pub fn flag(&mut self, name: &str, value: bool) -> bool { self.coder.flag(place(2, name), value) }
 
+    #[cfg(test)] fn trace(&self, depth: u32, what: &str, started: f64) {
+        let bytes = (self.written() - started) / 8.0;
+        if bytes > 0.3 && std::env::var_os("TRACE").is_some() { eprintln!("    {:indent$}{what} {bytes:.1}", "", indent = depth as usize * 2); }
+    }
+    #[cfg(test)] pub fn written(&self) -> f64 { self.coder.written() }
+    pub fn name(&mut self, name: &str, value: &str) -> Coded<String> { self.string(place(8, name), value, None, None) }
+    /// A number without a pattern, below 2^24.
+    pub fn hash(&mut self, value: u32) -> Coded<u32> {
+        let value = self.coder.plain(value.into(), 24) as u32;
+        if self.coder.overrun() { Err(Damaged) } else { Ok(value) }
+    }
+
     /// A shared value. Pass `None` to read one.
     pub fn shared(&mut self, item: Option<&Item>) -> Coded<Item> {
         let key = self.string(place(8, "key"), item.map_or("", |item| item.key.as_str()), None, None)?;
@@ -178,7 +204,7 @@ impl Wire {
             ts_ms = last.wrapping_add(self.coder.signed(place(8, "ts"), item.map_or(0, |item| item.ts_ms.wrapping_sub(last))));
             origin = self.string(place(8, "origin"), item.map_or("", |item| item.origin.as_str()), None, None)?;
         }
-        let now = Now { ts_ms: self.memory.last_ts, origin: 0 };
+        let now = Now { ts_ms: self.memory.last_ts, origin: 0, seq: 0 };
         let value = self.value(at, &key, item.map(|item| &item.value), None, now, 0)?;
         Ok(Item { key, ts_ms, origin, value })
     }
@@ -216,7 +242,7 @@ impl Wire {
         let expected = self.memory.origins[origin_index].1.wrapping_add(1);
         let origin_seq = expected.wrapping_add(self.coder.signed(place(at, "seq"), op.map_or(0, |op| op.origin_seq.wrapping_sub(expected))));
         self.memory.origins[origin_index].1 = origin_seq;
-        let now = Now { ts_ms, origin: origin_index };
+        let now = Now { ts_ms, origin: origin_index, seq: origin_seq };
 
         let row_uuid = self.string(place(at, "row"), op.map(|op| op.row_uuid.as_str()).unwrap_or(""), None, Some(now))?;
         let delete = self.coder.flag(place(at, "delete"), op.is_some_and(SyncOp::is_delete));
@@ -278,7 +304,9 @@ impl Wire {
             let current = value.and_then(|value| value.get(*field));
             if !self.coder.flag(place(here, "present"), current.is_some()) { continue; }
             let guess = self.guess(field, &result, row, depth);
+            #[cfg(test)] let started = self.written();
             let read = self.value(here, field, current, guess, now, depth)?;
+            #[cfg(test)] self.trace(depth, field, started);
             result.insert(field.to_string(), read);
         }
         let extra: Vec<(&String, &Value)> = value.map(|value| value.iter().filter(|(key, _)| !fields.contains(&key.as_str())).collect()).unwrap_or_default();
@@ -449,10 +477,19 @@ impl Wire {
         } else {
             let (bits, dashed) = parse_hex(value).unwrap_or((0, true));
             let dashed = self.coder.flag(place(at, "dashed"), dashed);
-            let frame = now.and_then(|now| timed_id_frame(now.ts_ms, &self.memory.origins[now.origin].0));
-            let timed = frame.is_some_and(|frame| bits & !TIMED_RANDOM == frame & !TIMED_RANDOM);
-            let bits = if frame.is_some() && self.coder.flag(place(at, "timed"), timed) {
-                frame.unwrap_or(0) & !TIMED_RANDOM | u128::from(self.coder.plain((bits >> 48) as u64 & 0xffff_ffff, 32)) << 48
+            let now = now.unwrap_or(Now { ts_ms: self.memory.last_ts, origin: 0, seq: 0 });
+            let made = Made::parse(bits).and_then(|made| {
+                let is_maker = |(name, _): &(String, i64)| Made::device(name) == Some(made.device);
+                let maker = if self.memory.origins.get(now.origin).is_some_and(is_maker) { now.origin } else { self.memory.origins.iter().position(is_maker)? };
+                Some((made, maker))
+            });
+            let bits = if self.coder.flag(place(at, "made"), made.is_some()) {
+                let (made, maker) = made.unwrap_or((Made { ts_ms: 0, seq: 0, device: 0 }, 0));
+                let maker = if self.coder.flag(place(at, "own"), maker == now.origin) { now.origin } else { self.coder.number(place(at, "maker"), maker as u64) as usize };
+                let ts_ms = now.ts_ms.wrapping_add(self.coder.signed(place(at, "made at"), made.ts_ms.wrapping_sub(now.ts_ms)));
+                let seq = now.seq.wrapping_add(self.coder.signed(place(at, "made seq"), made.seq.wrapping_sub(now.seq)));
+                let device = self.memory.origins.get(maker).and_then(|(name, _)| Made::device(name)).ok_or(Damaged)?;
+                Made { ts_ms, seq, device }.id().ok_or(Damaged)?
             } else {
                 self.plain128(bits)
             };
@@ -614,11 +651,13 @@ fn prime_ops(origin: &str) -> Vec<SyncOp> {
     let mut ts_ms = 1_750_000_000_123i64;
     let mut seed = 0x1234_5678_9abc_def0u64;
     let mut random = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); seed >> 32 };
-    let id = |ts_ms: i64, random: u64| format_hex(timed_id_frame(ts_ms, origin).unwrap_or(0) & !TIMED_RANDOM | u128::from(random as u32) << 48, true);
+    let device = Made::device(origin).unwrap_or(0);
+    let next = std::cell::Cell::new(1i64);
+    let id = |ts_ms: i64| format_hex(Made { ts_ms, seq: next.get(), device }.id().unwrap_or(0), true);
     let lines: Vec<&str> = PRIME.lines().collect();
-    let context = id(ts_ms, random());
+    let context = id(ts_ms - 86_400_000);
     let mut push = |table: &str, row: String, ts_ms: i64, payload: Value| {
-        let origin_seq = ops.len() as i64 + 1;
+        let origin_seq = next.replace(next.get() + 1);
         ops.push(SyncOp { table: table.into(), row_uuid: row, op: "upsert".into(), ts_ms, origin: origin.into(), origin_seq, payload: Some(payload) });
     };
     let mut words: Vec<(String, &str)> = Vec::new();
@@ -627,10 +666,10 @@ fn prime_ops(origin: &str) -> Vec<SyncOp> {
         let time = format_time(ts_ms / 1000).unwrap_or_default();
         if round % 3 == 0 {
             let term = ["Kubernetes", "Johansson", "PostgreSQL", "Verenu", "Montreal"][round as usize / 3];
-            let word = id(ts_ms, random());
+            let word = id(ts_ms);
             words.push((word.clone(), term));
             push("dictionary", word.clone(), ts_ms, serde_json::json!({"term":term,"replacement_confidence":"low","mistake":null,"auto_learned":false,"correction_count":0,"confidence_tier":"low","last_seen_at":null,"created_at":time}));
-            push("vocabulary_membership_dots", id(ts_ms, random()).replace('-', ""), ts_ms, serde_json::json!({"context_uuid":context,"dictionary_uuid":word,"dictionary_term":term,"removed":false,"legacy":false}));
+            push("vocabulary_membership_dots", id(ts_ms).replace('-', ""), ts_ms, serde_json::json!({"context_uuid":context,"dictionary_uuid":word,"dictionary_term":term,"removed":false,"legacy":false}));
             let uuids: Vec<&str> = words.iter().map(|(id, _)| id.as_str()).collect();
             let entries: Vec<Value> = words.iter().map(|(id, term)| serde_json::json!({"uuid":id,"term":term})).collect();
             push("contexts", context.clone(), ts_ms, serde_json::json!({"name":"Work chat","is_everywhere":false,"icon":"chat","tone":"formal","cleanup_intensity":null,"color":null,"custom_instructions":"Keep it short.","contextual_formatting_disabled":false,"paste_in_chunks":false,"t3_skill_mentions_disabled":false,"contextual_formatting_override":null,"pinned_at":null,"created_at":time,"updated_at":time,"targets":[{"executable":"slack","platform":"linux","app_name":"Slack","developer":null}],"websites":["example.com"],"dictionary_uuids":uuids,"dictionary_entries":entries,"snippet_uuids":[],"vocabulary_membership_dots":true}));
@@ -639,12 +678,12 @@ fn prime_ops(origin: &str) -> Vec<SyncOp> {
         let raw = if round % 2 == 0 { clean.replacen(", ", ", um, ", 1) } else { clean.replacen(',', "", 1) };
         let count = raw.split_whitespace().count() as i64;
         let duration = count * 371 + (random() % 1000) as i64;
-        let dictation = id(ts_ms, random());
+        let dictation = id(ts_ms);
         let day = time[..10].to_string();
         push("transcriptions", dictation.clone(), ts_ms, serde_json::json!({"raw_text":raw,"clean_text":clean,"words":count,"spoken_words":count,"duration_ms":duration,"api_used":"groq/whisper-large-v3-turbo;cleanup=groq/openai/gpt-oss-120b","app_name":(["slack","firefox"][round as usize % 2]),"context_uuid":context,"created_at":time,"activity_day":day,"activity_hour":(time[11..13].parse::<i64>().unwrap_or(0))}));
         for (task, model) in [("transcription", "whisper-large-v3-turbo"), ("cleanup", "openai/gpt-oss-120b")] {
             let cleanup = task == "cleanup";
-            push("api_calls", id(ts_ms + 4, random()), ts_ms + 4, serde_json::json!({"transcription_uuid":dictation,"model":model,"provider":"groq","task":task,"audio_ms":(if cleanup { 0 } else { duration }),"input_chars":(if cleanup { raw.chars().count() } else { 0 }),"output_chars":(if cleanup { clean.chars().count() } else { 0 }),"created_at":time,"activity_day":day}));
+            push("api_calls", id(ts_ms + 4), ts_ms + 4, serde_json::json!({"transcription_uuid":dictation,"model":model,"provider":"groq","task":task,"audio_ms":(if cleanup { 0 } else { duration }),"input_chars":(if cleanup { raw.chars().count() } else { 0 }),"output_chars":(if cleanup { clean.chars().count() } else { 0 }),"created_at":time,"activity_day":day}));
         }
         push("stats", origin.to_string(), ts_ms, serde_json::json!({"total_words":(1000 + round * 40),"dictionary_fixes":3}));
     }

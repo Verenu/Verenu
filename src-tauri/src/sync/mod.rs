@@ -5,6 +5,7 @@ pub(crate) mod ledger;
 pub(crate) mod link;
 pub(crate) mod manager;
 pub(crate) mod pairing;
+pub(crate) mod path;
 pub(crate) mod protocol;
 pub(crate) mod secrets;
 pub(crate) mod store;

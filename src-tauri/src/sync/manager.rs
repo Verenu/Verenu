@@ -1675,6 +1675,7 @@ impl SyncManager {
             return;
         }
         self.check_for_changes();
+        self.watch_links();
         let now = Instant::now();
         let device_uuid = self.device_uuid();
         let targets: Vec<String> = {
@@ -1739,7 +1740,8 @@ impl SyncManager {
         if peer_uuid == self.device_uuid() {
             return Err(anyhow!("Cannot sync this device with itself"));
         }
-        if self.inner.links.has(peer_uuid) { return self.await_link(peer_uuid, None, trigger == "manual").await; }
+        let replacing = trigger == linking::REPLACE;
+        if !replacing && self.inner.links.has(peer_uuid) { return self.await_link(peer_uuid, None, trigger == "manual").await; }
         {
             let mut sessions = self
                 .inner
@@ -1763,24 +1765,20 @@ impl SyncManager {
             sync_store::get_peer(&conn, peer_uuid)?.ok_or_else(|| anyhow!("not paired"))
         }?;
 
+        if replacing {
+            // Whichever gets through first wins: the old connection or a new one.
+            return tokio::select! {
+                () = self.unstuck(peer_uuid) => Ok(()),
+                result = self.run_client_session(&peer, &addrs, false, linking::PATIENTLY) => result.map(|_| ()),
+            };
+        }
         self.set_status(peer_uuid, PeerState::Connecting, None);
         crate::analytics::with(&self.inner.app, |analytics| {
             analytics.sync_event("sync_started", "started", trigger);
         });
-        let mut result = Err(anyhow!("no connection candidates"));
-        for addr in addrs.iter().copied() {
-            match self.run_client_session(&peer, addr, trigger == "manual").await {
-                Ok(summary) => {
-                    result = Ok(summary);
-                    break;
-                }
-                Err(err) => {
-                    let try_next = should_try_next_address(&err);
-                    result = Err(err);
-                    if !try_next { break; }
-                }
-            }
-        }
+        let manual = trigger == "manual";
+        let patience = if !manual && self.has_changes_for(peer_uuid) { linking::PATIENTLY } else { linking::BRIEFLY };
+        let result = self.run_client_session(&peer, &addrs, manual, patience).await;
         crate::analytics::with(&self.inner.app, |analytics| match &result {
             Ok(_) => analytics.sync_event("sync_completed", "completed", trigger),
             Err(_) => {
@@ -1848,40 +1846,14 @@ impl SyncManager {
     async fn run_client_session(
         &self,
         peer: &SyncPeer,
-        addr: SocketAddr,
+        addresses: &[SocketAddr],
         finish: bool,
+        patience: Duration,
     ) -> Result<Option<engine::SessionSummary>> {
-        let connector = self.link_connector()?;
-        let consent = crate::legal_consent::network_permit().await?;
-        let tcp = crate::legal_consent::while_network_allowed(tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)))
-            .await?
-            .map_err(|_| connection_error(&peer.name, addr, "connection timed out"))?
-            .map_err(|e| connection_error(&peer.name, addr, &e.to_string()))?;
-        transport::keep_open(&tcp);
-        let mut tls = crate::legal_consent::while_network_allowed(tokio::time::timeout(
-            TLS_HANDSHAKE_TIMEOUT,
-            connector.connect(transport::server_name_for(&peer.device_uuid), tcp),
-        ))
-        .await?
-        .map_err(|_| connection_error(&peer.name, addr, "TLS handshake timed out"))?
-        .map_err(|e| connection_error(&peer.name, addr, &format!("TLS handshake failed: {e}")))?;
-        drop(consent);
-
-        let presented = transport::peer_fingerprint(
-            tls.get_ref()
-                .1
-                .peer_certificates()
-                .ok_or_else(|| anyhow!("peer presented no certificate"))?,
-        )?;
-        if presented != peer.cert_fp {
-            return Err(anyhow!(
-                "{}'s identity changed since pairing - remove and re-pair the device",
-                peer.name
-            ));
-        }
-
+        let mut tls = self.dial(peer, addresses, patience).await?;
         if tls.get_ref().1.alpn_protocol() == Some(transport::LINK) {
-            let told = self.start_link(peer.clone(), tls, true);
+            let socket = socket2::SockRef::from(tls.get_ref().0).try_clone()?;
+            let told = self.start_link(peer.clone(), tls, socket, true);
             self.await_link(&peer.device_uuid, told, finish).await?;
             return Ok(None);
         }
@@ -1893,7 +1865,7 @@ impl SyncManager {
             engine::run_session(&self.inner.db, &host, &mut tls, true, peer),
         )
         .await
-        .map_err(|_| connection_error(&peer.name, addr, "sync session timed out"))??;
+        .map_err(|_| anyhow!("The sync with {} timed out", peer.name))??;
         Ok(Some(summary))
     }
 
@@ -1933,6 +1905,7 @@ impl SyncManager {
     }
 
     fn bump_backoff(&self, peer_uuid: &str) {
+        let waiting = self.has_changes_for(peer_uuid);
         let mut backoff = match self.inner.backoff.lock() {
             Ok(b) => b,
             Err(_) => return,
@@ -1950,7 +1923,9 @@ impl SyncManager {
         let secs = base
             .saturating_mul(1u64 << entry.failures.saturating_sub(1).min(5))
             .min(MAX_BACKOFF.as_secs());
-        entry.next_attempt = Instant::now() + Duration::from_secs(secs);
+        // Changes that wait are worth a few small packets every now and then.
+        let urgent = entry.failures < 60 && waiting;
+        entry.next_attempt = Instant::now() + if urgent { Duration::from_secs(secs).min(linking::URGENT_RETRY) } else { Duration::from_secs(secs) };
     }
 }
 
@@ -2253,6 +2228,7 @@ async fn handle_connection(
     };
     if tls.get_ref().1.alpn_protocol() == Some(transport::LINK) {
         transport::keep_open(tls.get_ref().0);
+        super::path::retry_within(&socket2::SockRef::from(tls.get_ref().0), linking::RETRY);
         return linking::accept(inner, tls, peer_fp).await;
     }
     let first = match tokio::time::timeout(CONNECT_TIMEOUT, read_message(&mut tls)).await {
