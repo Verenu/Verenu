@@ -226,9 +226,9 @@ fn longer(patience: Duration, times: u32) -> Duration { patience * 8u32.pow(time
 /// so that a long absence costs little and a short one is noticed soon.
 pub fn pause(patience: Duration, failed: u32, away: Duration) -> Duration {
     let usual = longer(patience, failed);
-    // After ten minutes the other device is more likely off than in a dead spot. It calls when
-    // it starts, and a new change or another network also starts an attempt.
-    let part = if away < Duration::from_secs(600) { away / 15 } else { away / 8 };
+    // Most dead spots end within a minute. After ten, the other device is more likely off. It
+    // calls when it starts, and a new change or another network also starts an attempt.
+    let part = match away.as_secs() { 0..60 => Duration::ZERO, 60..600 => away / 20, _ => away / 8 };
     if failed < 3 { usual } else { part.clamp(usual.min(Duration::from_secs(2)), LONGEST_PAUSE) }
 }
 

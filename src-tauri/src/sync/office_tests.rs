@@ -272,7 +272,7 @@ async fn a_restarted_device_calls_and_gets_what_it_missed() {
     assert_eq!(left.log(), ["ready", "silent true"]);
     let (packets, bytes) = net.total();
     eprintln!("eight hours of trying: {packets} packets, {bytes} bytes");
-    assert!(bytes < 5500, "{bytes}");
+    assert!(bytes < 6500, "{bytes}");
 
     // Back at another address.
     let before = net.total().1;

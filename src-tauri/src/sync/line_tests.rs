@@ -173,7 +173,7 @@ fn everything_arrives_once_and_in_order_on_a_terrible_network() {
 
 #[test]
 fn a_dead_spot_costs_little_and_ends_soon() {
-    for (away, most) in [(45, 1_600), (600, 3_000), (8 * 3600, 5_000)] {
+    for (away, most) in [(45, 1_600), (600, 3_500), (8 * 3600, 5_500)] {
         let (mut near, mut far) = open();
         let mut net = Net::new(1, 0.0, 150);
         near.send(&[7; 60]);

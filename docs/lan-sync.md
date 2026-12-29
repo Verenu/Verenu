@@ -104,9 +104,10 @@ send:
 - **Lost packets.** A packet without an answer is sent again after a little more
   than the usual round trip. Packets can arrive twice or in any order; each one
   is used once.
-- **Lost signal.** After three attempts, only an 11-byte question goes out, less
-  and less often: a fifteenth of the time the other device has been away, and an
-  eighth after ten minutes, at most every 15 minutes. A new change, another
+- **Lost signal.** After three attempts, only an 11-byte question goes out: every
+  two seconds in the first minute, then less and less often. The pause is a
+  twentieth of the time the other device has been away, and an eighth after ten
+  minutes, up to 15 minutes. A new change, another
   network, or any sign of life starts an attempt at once, and everything that
   waits follows.
 - **Moving.** A device that changes networks keeps going from its new address.
