@@ -5,6 +5,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 ## Unreleased
 
 - Device sync is much smaller and faster, above all on a weak signal. A new dictation or edit reaches your other device in one tiny message, and when nothing changes, nothing is sent. After a dead spot, sync continues where it stopped as soon as the signal is back. After pairing, your Contexts, vocabulary, and newest dictations arrive first and older history follows. Both devices need this version. With an older one, sync works as before.
+- Home, search, and the shortcut that copies your last dictation now go by when you spoke. Before, a dictation that synced late appeared above newer ones.
 - Devices on different Verenu versions can sync and pair. Verenu now checks whether the two versions can read each other's data, and only stops when they cannot. It then says which device to update. Both devices need this version or newer first, because older versions still refuse.
 - Insights shows app names instead of IDs such as `com.discordapp.Discord` on desktop. An app that is no longer installed gets a name read from its ID.
 - Insights counts one app saved under two IDs, such as a Flatpak and a native install of Discord, as one row. This applies to your existing history too.

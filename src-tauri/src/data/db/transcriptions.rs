@@ -143,7 +143,7 @@ pub fn query_recent(db: &Db) -> Result<Vec<RecentEntry>> {
     let conn = lock_conn(db)?;
     let mut stmt = conn.prepare_cached(
         "SELECT id, clean_text, words, duration_ms, app_name, created_at, website_domain \
-         FROM transcriptions ORDER BY id DESC",
+         FROM transcriptions ORDER BY created_at DESC, id DESC",
     )?;
     let rows = stmt
         .query_map([], recent_entry_from_row)?
@@ -189,11 +189,24 @@ fn fts_match_query(search: &str) -> String {
         .join(" AND ")
 }
 
+/// History is ordered by when a dictation was spoken. Sync delivers old dictations after new
+/// ones, so the order in which they were saved here means nothing.
+///
+/// Returns the place below which the next page starts. Once the dictation that ended the last
+/// page is deleted, that is the one saved before it.
+fn page_start(conn: &rusqlite::Connection, before_id: i64) -> Result<Option<(String, i64)>> {
+    let found = conn
+        .prepare_cached("SELECT created_at, id FROM transcriptions WHERE id <= ?1 ORDER BY id DESC LIMIT 1")?
+        .query_row([before_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+        .optional()?;
+    Ok(found.map(|(created_at, id)| (created_at, id + i64::from(id != before_id))))
+}
+
 fn query_recent_page_fts(
     conn: &rusqlite::Connection,
     limit: i64,
     offset: i64,
-    before_id: Option<i64>,
+    before: Option<&(String, i64)>,
     search: &str,
     app_name: Option<&str>,
 ) -> Result<Vec<RecentEntry>> {
@@ -211,11 +224,12 @@ fn query_recent_page_fts(
         sql.push_str(" AND t.app_name = ?");
         values.push(rusqlite::types::Value::from(app_name.to_string()));
     }
-    if let Some(before_id) = before_id {
-        sql.push_str(" AND t.id < ?");
-        values.push(rusqlite::types::Value::from(before_id));
+    if let Some((created_at, id)) = before {
+        sql.push_str(" AND (t.created_at, t.id) < (?, ?)");
+        values.push(rusqlite::types::Value::from(created_at.clone()));
+        values.push(rusqlite::types::Value::from(*id));
     }
-    sql.push_str(" ORDER BY t.id DESC LIMIT ? OFFSET ?");
+    sql.push_str(" ORDER BY t.created_at DESC, t.id DESC LIMIT ? OFFSET ?");
     values.push(rusqlite::types::Value::from(limit));
     values.push(rusqlite::types::Value::from(offset));
     let mut stmt = conn.prepare_cached(&sql)?;
@@ -269,6 +283,13 @@ fn query_recent_page_conn(
     let limit = limit.clamp(1, 500) as i64;
     let search = search.map(str::trim).filter(|s| !s.is_empty());
     let app_name = app_name.map(str::trim).filter(|s| !s.is_empty());
+    let before = match before_id {
+        Some(before_id) => match page_start(conn, before_id)? {
+            Some(place) => Some(place),
+            None => return Ok(Vec::new()),
+        },
+        None => None,
+    };
     let terms: Vec<String> = search
         .map(|s| s.split_whitespace().map(escape_like).collect())
         .unwrap_or_default();
@@ -278,7 +299,7 @@ fn query_recent_page_conn(
                 conn,
                 limit,
                 offset.unwrap_or(0),
-                before_id,
+                before.as_ref(),
                 search,
                 app_name,
             ) {
@@ -302,9 +323,10 @@ fn query_recent_page_conn(
     if let Some(app_name) = app_name {
         values.push(rusqlite::types::Value::from(app_name.to_string()));
     }
-    if let Some(before_id) = before_id {
-        sql.push_str(" AND id < ?");
-        values.push(rusqlite::types::Value::from(before_id));
+    if let Some((created_at, id)) = before {
+        sql.push_str(" AND (created_at, id) < (?, ?)");
+        values.push(rusqlite::types::Value::from(created_at));
+        values.push(rusqlite::types::Value::from(id));
     }
     for term in &terms {
         sql.push_str(
@@ -317,7 +339,7 @@ fn query_recent_page_conn(
             values.push(rusqlite::types::Value::from(term.clone()));
         }
     }
-    sql.push_str(" ORDER BY id DESC LIMIT ?");
+    sql.push_str(" ORDER BY created_at DESC, id DESC LIMIT ?");
     values.push(rusqlite::types::Value::from(limit));
     if let Some(offset) = offset {
         sql.push_str(" OFFSET ?");
@@ -802,6 +824,37 @@ mod tests {
     }
 
     #[test]
+    fn history_is_ordered_by_when_it_was_spoken() {
+        let db = crate::data::db::open(":memory:").expect("db");
+        // As sync delivers it: the newest first, and two spoken in the same second.
+        for (hour, app) in [(9, "a"), (8, "b"), (8, "a"), (7, "b"), (6, "a"), (10, "a")] {
+            super::super::lock_conn(&db).unwrap().execute(
+                "INSERT INTO transcriptions(raw_text, clean_text, words, app_name, created_at) VALUES ('spoken text', ?1, 1, ?2, ?3)",
+                rusqlite::params![format!("at {hour}"), app, format!("2026-01-01 {hour:02}:00:00")],
+            ).unwrap();
+        }
+        let pages = |search: Option<&str>, app: Option<&str>| {
+            let mut seen = Vec::new();
+            let mut before = None;
+            loop {
+                let page = query_recent_page_before(&db, 2, before, search, app).unwrap();
+                let Some(last) = page.last() else { break seen };
+                before = Some(last.id);
+                seen.extend(page.into_iter().map(|entry| entry.id));
+            }
+        };
+        assert_eq!(pages(None, None), [6, 1, 3, 2, 4, 5]);
+        assert_eq!(pages(Some("spoken"), None), [6, 1, 3, 2, 4, 5]);
+        assert_eq!(pages(Some("at"), Some("a")), [6, 1, 3, 5]);
+        assert_eq!(query_recent_page(&db, 1, 0, None, None).unwrap()[0].clean_text, "at 10");
+
+        // The page after a dictation that was deleted in the meantime starts next to it.
+        crate::data::db::delete_history_entry(&db, 4).unwrap();
+        let rest: Vec<i64> = query_recent_page_before(&db, 9, Some(4), None, None).unwrap().iter().map(|entry| entry.id).collect();
+        assert_eq!(rest, [3, 2, 5]);
+    }
+
+    #[test]
     fn history_cursor_plans_seek_and_app_filter_uses_app_index() {
         let db = crate::data::db::open(":memory:").expect("db");
         let conn = super::super::lock_conn(&db).expect("lock");
@@ -809,35 +862,37 @@ mod tests {
         let unfiltered: Vec<String> = conn
             .prepare(
                 "EXPLAIN QUERY PLAN SELECT id FROM transcriptions
-                 WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
+                 WHERE (created_at, id) < (?1, ?2) ORDER BY created_at DESC, id DESC LIMIT ?3",
             )
             .expect("unfiltered explain")
-            .query_map([10_i64, 10_i64], |row| row.get(3))
+            .query_map(["2026-01-01 10:00:00", "10", "10"], |row| row.get(3))
             .expect("unfiltered plan rows")
             .collect::<rusqlite::Result<_>>()
             .expect("unfiltered plan");
         assert!(
             unfiltered
                 .iter()
-                .any(|detail| detail.contains("INTEGER PRIMARY KEY")),
-            "expected rowid seek plan, got {unfiltered:?}"
+                .any(|detail| detail.contains("SEARCH") && detail.contains("idx_transcriptions_created_at"))
+                && !unfiltered.iter().any(|detail| detail.contains("TEMP B-TREE")),
+            "expected a seek by time, got {unfiltered:?}"
         );
 
         let filtered: Vec<String> = conn
             .prepare(
                 "EXPLAIN QUERY PLAN SELECT id FROM transcriptions
-                 WHERE app_name = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3",
+                 WHERE app_name = ?1 AND (created_at, id) < (?2, ?3) ORDER BY created_at DESC, id DESC LIMIT ?4",
             )
             .expect("filtered explain")
-            .query_map(["code.exe", "10", "10"], |row| row.get(3))
+            .query_map(["code.exe", "2026-01-01 10:00:00", "10", "10"], |row| row.get(3))
             .expect("filtered plan rows")
             .collect::<rusqlite::Result<_>>()
             .expect("filtered plan");
         assert!(
             filtered
                 .iter()
-                .any(|detail| detail.contains("idx_transcriptions_app_name")),
-            "expected app-name index plan, got {filtered:?}"
+                .any(|detail| detail.contains("idx_transcriptions_app_created_at"))
+                && !filtered.iter().any(|detail| detail.contains("TEMP B-TREE")),
+            "expected app index plan, got {filtered:?}"
         );
     }
 

@@ -1262,6 +1262,9 @@ fn ensure_current_schema(conn: &Connection, user_version: i64) -> Result<()> {
             GROUP BY device_id;
          CREATE INDEX IF NOT EXISTS idx_transcriptions_context_created_at
            ON transcriptions(context_id, created_at);
+         CREATE INDEX IF NOT EXISTS idx_transcriptions_app_created_at
+           ON transcriptions(app_name, created_at);
+         DROP INDEX IF EXISTS idx_transcriptions_app_name;
          CREATE INDEX IF NOT EXISTS idx_transcriptions_activity_day
            ON transcriptions(activity_day);
          CREATE INDEX IF NOT EXISTS idx_transcription_context_daily_stats_context_day
