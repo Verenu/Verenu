@@ -35,6 +35,7 @@ const baseSnapshot = {
 describe('agent accessibility dump', () => {
   it('redacts secrets and clipboard/prompt bodies, keeps ordinary settings', () => {
     expect(shouldRedactSettingKey('clipboard_phrase')).toBe(true);
+    expect(shouldRedactSettingKey('send_phrase')).toBe(true);
     expect(shouldRedactSettingKey('cleanup_prompt_override')).toBe(true);
     expect(shouldRedactSettingKey('api_key_groq')).toBe(true);
     expect(shouldRedactSettingKey('transcription_provider')).toBe(false);

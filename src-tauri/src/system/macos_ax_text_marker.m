@@ -46,6 +46,7 @@ typedef struct VerenuMacosContextProbeResult {
     char title[160];
     char tail[512];
     char head[512];
+    uint64_t element_hash;
 } VerenuMacosContextProbeResult;
 
 static void of_zero_result(VerenuMacosContextProbeResult *out_result) {
@@ -615,6 +616,7 @@ int verenu_macos_read_context_probe(
     pid_t pid = 0;
     AXUIElementGetPid(target_element, &pid);
     out_result->pid = (int)pid;
+    out_result->element_hash = (uint64_t)CFHash(target_element);
 
     bool has_role = of_copy_string_attribute(target_element, kAXRoleAttribute, out_result->role, sizeof(out_result->role));
     of_copy_string_attribute(target_element, kAXSubroleAttribute, out_result->subrole, sizeof(out_result->subrole));

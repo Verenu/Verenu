@@ -123,6 +123,9 @@ pub struct ExportContext {
     #[serde(default)]
     pub t3_skill_mentions_disabled: Option<bool>,
     pub contextual_formatting_override: Option<bool>,
+    /// The outer `None` is a backup from before this setting. Restoring it leaves the setting alone.
+    #[serde(default, deserialize_with = "db::present_nullable", skip_serializing_if = "Option::is_none")]
+    pub send_phrase_override: Option<Option<bool>>,
     #[serde(default)]
     pub pinned_at: Option<String>,
     #[serde(default)]
@@ -667,7 +670,7 @@ fn export_contextual_library_conn(conn: &Connection) -> AnyhowResult<(Vec<Export
     let mut contexts = Vec::new();
     let mut context_stmt = conn.prepare(
         "SELECT id, uuid, name, is_everywhere, icon, tone, cleanup_intensity, color,
-                custom_instructions, contextual_formatting_disabled, pinned_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override
+                custom_instructions, contextual_formatting_disabled, pinned_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override, send_phrase_override
            FROM contexts
           ORDER BY is_everywhere DESC, id",
     )?;
@@ -688,6 +691,7 @@ fn export_contextual_library_conn(conn: &Connection) -> AnyhowResult<(Vec<Export
                 paste_in_chunks: row.get::<_, i64>(11)? != 0,
                 t3_skill_mentions_disabled: Some(row.get::<_, bool>(12)?),
                 contextual_formatting_override: row.get(13)?,
+                send_phrase_override: Some(row.get(14)?),
                 dictionary: Vec::new(),
                 snippets: Vec::new(),
                 targets: Vec::new(),
@@ -1260,6 +1264,7 @@ fn import_context_conn(
             "UPDATE contexts SET icon = ?1, tone = ?2, cleanup_intensity = ?3,
                     color = ?4, custom_instructions = ?5,
                     contextual_formatting_disabled = ?6, contextual_formatting_override = ?7, pinned_at = ?8, paste_in_chunks = ?10, t3_skill_mentions_disabled = COALESCE(?11, t3_skill_mentions_disabled),
+                    send_phrase_override = CASE WHEN ?12 THEN ?13 ELSE send_phrase_override END,
                     updated_at = datetime('now')
               WHERE id = ?9",
             params![
@@ -1274,6 +1279,8 @@ fn import_context_conn(
                 id,
                 source.paste_in_chunks,
                 source.t3_skill_mentions_disabled,
+                source.send_phrase_override.is_some(),
+                source.send_phrase_override.flatten(),
             ],
         )?;
         stats.contexts_already_existed += 1;
@@ -1340,6 +1347,7 @@ fn import_context_conn(
                 "UPDATE contexts SET name = ?1, icon = ?2, tone = ?3,
                         cleanup_intensity = ?4, color = ?5, custom_instructions = ?6,
                         contextual_formatting_disabled = ?7, contextual_formatting_override = ?8, pinned_at = ?9, paste_in_chunks = ?11, t3_skill_mentions_disabled = COALESCE(?12, t3_skill_mentions_disabled),
+                        send_phrase_override = CASE WHEN ?13 THEN ?14 ELSE send_phrase_override END,
                         updated_at = datetime('now')
                   WHERE id = ?10",
                 params![
@@ -1355,6 +1363,8 @@ fn import_context_conn(
                     id,
                     source.paste_in_chunks,
                     source.t3_skill_mentions_disabled,
+                    source.send_phrase_override.is_some(),
+                    source.send_phrase_override.flatten(),
                 ],
             )?;
         } else {
@@ -1362,6 +1372,7 @@ fn import_context_conn(
                 "UPDATE contexts SET icon = ?1, tone = ?2,
                         cleanup_intensity = ?3, color = ?4, custom_instructions = ?5,
                         contextual_formatting_disabled = ?6, contextual_formatting_override = ?7, pinned_at = ?8, paste_in_chunks = ?10, t3_skill_mentions_disabled = COALESCE(?11, t3_skill_mentions_disabled),
+                    send_phrase_override = CASE WHEN ?12 THEN ?13 ELSE send_phrase_override END,
                         updated_at = datetime('now')
                   WHERE id = ?9",
                 params![
@@ -1376,6 +1387,8 @@ fn import_context_conn(
                     id,
                     source.paste_in_chunks,
                     source.t3_skill_mentions_disabled,
+                    source.send_phrase_override.is_some(),
+                    source.send_phrase_override.flatten(),
                 ],
             )?;
         }
@@ -1406,8 +1419,8 @@ fn import_context_conn(
     let inserted = conn.execute(
         "INSERT INTO contexts
            (uuid, name, is_everywhere, icon, tone, cleanup_intensity, color,
-            custom_instructions, contextual_formatting_disabled, contextual_formatting_override, pinned_at, paste_in_chunks, t3_skill_mentions_disabled)
-         VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, COALESCE(?12, 0))",
+            custom_instructions, contextual_formatting_disabled, contextual_formatting_override, pinned_at, paste_in_chunks, t3_skill_mentions_disabled, send_phrase_override)
+         VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, COALESCE(?12, 0), ?13)",
         params![
             uuid,
             name,
@@ -1421,6 +1434,7 @@ fn import_context_conn(
             source.pinned_at,
             source.paste_in_chunks,
             source.t3_skill_mentions_disabled,
+            source.send_phrase_override.flatten(),
         ],
     );
     match inserted {
@@ -1774,6 +1788,7 @@ mod tests {
             Some(false),
         )
         .unwrap();
+        db::patch_context_settings(&source, development.id, serde_json::from_value(serde_json::json!({"sendPhraseOverride": true})).unwrap()).unwrap();
         db::assign_context_target(&source, development.id, "code.exe").expect("app target");
         db::assign_context_website(&source, writing.id, "mail.example.com")
             .expect("website target");
@@ -1857,6 +1872,8 @@ mod tests {
             Some(false)
         );
         assert_eq!(target_writing.contextual_formatting_override, None);
+        assert_eq!(target_development.send_phrase_override, Some(true));
+        assert_eq!(target_writing.send_phrase_override, None);
         let development_entry = db::query_dictionary_for_context(&target, target_development.id)
             .expect("development dictionary")
             .into_iter()

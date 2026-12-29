@@ -271,7 +271,7 @@
         invoke<{ id: number; assigned_to_context?: boolean }[]>('get_context_dictionary', { contextId: context.id }),
         invoke<{ id: number; assigned_to_context?: boolean }[]>('get_context_snippets', { contextId: context.id }),
       ]);
-      const duplicate = await invoke<Context>('create_context', {
+      let duplicate = await invoke<Context>('create_context', {
         name: duplicateContextName(context.name),
         icon: context.icon,
         tone: context.tone,
@@ -280,6 +280,9 @@
         contextualFormattingOverride: context.contextual_formatting_override,
       });
       try {
+        if (typeof context.send_phrase_override === 'boolean') {
+          duplicate = await invoke<Context>('save_context_if_unchanged', { original: { ...duplicate }, updated: { ...duplicate, send_phrase_override: context.send_phrase_override } });
+        }
         if (context.color) {
           await invoke('update_context_color', { contextId: duplicate.id, color: context.color });
           duplicate.color = context.color;

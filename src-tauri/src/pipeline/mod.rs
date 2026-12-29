@@ -15,6 +15,7 @@ use chrono::{DateTime, Duration, NaiveDateTime, SecondsFormat, Utc};
 pub(crate) mod cache;
 mod chains;
 mod clipboard_phrase;
+mod send_phrase;
 mod text_rules;
 pub(crate) mod failover;
 mod finalize;
@@ -963,6 +964,8 @@ async fn work_on_recording(recording: StoppedRecording) {
     if for_app {
         // The phrase would hand the clipboard to the app.
         cfg.clipboard_phrase_enabled = false;
+        // Its text goes to the app, which presses its own keys.
+        cfg.send_phrase_enabled = false;
         cfg.auto_learn_enabled = false;
     }
     // Noise removal may have replaced the samples, and this is what gets transcribed.
@@ -1142,6 +1145,7 @@ async fn work_on_recording(recording: StoppedRecording) {
         api_used,
         raw.chars().count()
     );
+    let (raw, alternate, press_enter) = send_phrase::strip_transcripts(raw, alternate, &cfg);
     let raw_words = raw.split_whitespace().count();
     telemetry.words(raw_words);
     archive_transcript(&telemetry, &raw, &api_used, alternate.as_ref());
@@ -1172,6 +1176,14 @@ async fn work_on_recording(recording: StoppedRecording) {
         stage_transcribe.elapsed().as_millis()
     );
 
+    if press_enter && !has_spoken_content(&raw) {
+        telemetry.discarded(FailureCategory::EmptyResponse);
+        log::info!("pipeline: only the send phrase was spoken");
+        if state::leave_processing_if_owned(&state, generation) {
+            pill::show_hint_pill(&app, NOTHING_TO_SEND);
+        }
+        return;
+    }
     if !has_spoken_content(&raw) || is_transcription_hallucination(&raw) {
         telemetry.discarded(FailureCategory::EmptyResponse);
         log::warn!(
@@ -1295,6 +1307,7 @@ async fn work_on_recording(recording: StoppedRecording) {
             target_hwnd: target.id,
             target: target.clone(),
             cfg: &cfg,
+            press_enter,
             profile: &profile,
             process_name: process_name.clone(),
             cleanup_cache_key,
@@ -1336,6 +1349,9 @@ async fn work_on_recording(recording: StoppedRecording) {
     );
     trace_guard.success();
 }
+
+/// The dictation was only the send phrase. Nothing landed, so nothing is sent.
+const NOTHING_TO_SEND: &str = "There was no text to send";
 
 fn archive_audio(telemetry: &PipelineTelemetry, audio: &CapturedAudio) {
     telemetry.archive(|draft| {
@@ -1395,6 +1411,7 @@ fn record_config(
             caps_lock_uppercase: cfg.caps_lock_uppercase_enabled,
             voice_commands: cfg.voice_commands_enabled,
             clipboard_phrase: cfg.clipboard_phrase_enabled,
+            send_phrase: cfg.send_phrase_enabled,
             paste_in_chunks: cfg.paste_in_chunks,
             auto_learn: cfg.auto_learn_enabled,
             t3_skills: cfg.t3_skill_catalog.is_some(),
@@ -1426,6 +1443,7 @@ fn record_config(
             "voice_commands_enabled": cfg.voice_commands_enabled,
             "cleanup_cache_enabled": cfg.cleanup_cache_enabled,
             "clipboard_phrase_enabled": cfg.clipboard_phrase_enabled,
+            "send_phrase_enabled": cfg.send_phrase_enabled,
             "caps_lock_uppercase_enabled": cfg.caps_lock_uppercase_enabled,
             "contextual_formatting_enabled": cfg.contextual_formatting_enabled,
             "advanced_model_ui": cfg.advanced_model_ui,
@@ -1700,8 +1718,13 @@ async fn retry_one(
         strip_trailing_hallucination(&strip_hallucinated_suffix(&raw))
     };
     let raw = crate::system::text::collapse_degenerate_word_runs(&raw);
+    let (raw, alternate, press_enter) = send_phrase::strip_transcripts(raw, alternate, &cfg);
     telemetry.words(raw.split_whitespace().count());
     archive_transcript(&telemetry, &raw, &api_used, alternate.as_ref());
+    if press_enter && !has_spoken_content(&raw) {
+        telemetry.discarded(FailureCategory::EmptyResponse);
+        return Err(retry_failure(app, NOTHING_TO_SEND).await);
+    }
     if !has_spoken_content(&raw) || is_transcription_hallucination(&raw) {
         telemetry.discarded(FailureCategory::EmptyResponse);
         log::warn!(
@@ -1774,6 +1797,7 @@ async fn retry_one(
             target_hwnd: capture.target.id,
             target: capture.target.clone(),
             cfg: &cfg,
+            press_enter,
             profile: &capture.profile,
             process_name: capture.process_name,
             cleanup_cache_key,
