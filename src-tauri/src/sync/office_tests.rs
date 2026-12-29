@@ -341,6 +341,34 @@ async fn different_histories_only_cost_a_second_call() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_removed_device_gets_and_changes_nothing() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    meet(&a, &b);
+    let net = Net::new(1, 0.0, Duration::from_millis(50));
+    let (left, right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
+    left.call(&b, &[address(2)]);
+    a.word("Before");
+    settle(&[&left, &right]).await;
+
+    // What the manager does when somebody removes a device. The other one has not heard of it.
+    assert!(sync_store::remove_peer(&a.db.lock().unwrap(), B).unwrap());
+    let handle = left.lines.lock().unwrap()[B].1.clone();
+    handle.close();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let sent = || net.seen.lock().unwrap().iter().filter(|(_, from, _)| *from == address(1)).count();
+    let before = sent();
+    a.word("Private");
+    a.poke();
+    b.word("Late");
+    right.call(&a, &[address(1)]);
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    assert_eq!(b.count("SELECT COUNT(*) FROM dictionary WHERE term='Private'"), 0);
+    assert_eq!(a.count("SELECT COUNT(*) FROM dictionary WHERE term='Late'"), 0);
+    assert!(net.seen.lock().unwrap().iter().any(|(packet, from, _)| *from == address(2) && packet[0] == super::line::CALL), "nobody called");
+    assert_eq!(sent(), before, "a removed device got an answer");
+}
+
+#[tokio::test(start_paused = true)]
 async fn packets_from_the_past_change_nothing() {
     let (a, b) = (Device::new(A), Device::new(B));
     meet(&a, &b);
