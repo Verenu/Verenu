@@ -860,6 +860,7 @@ pub(crate) const WRITABLE_SETTINGS: &[&str] = &[
     store::CUSTOM_THEME,
     store::CUSTOM_THEMES,
     store::INTERFACE_FONT,
+    store::NIGHTLY_ART_ENABLED,
     store::PILL_EDGE,
     store::ANDROID_PILL_POSITION,
     store::ANDROID_PILL_DOCK_POSITION,

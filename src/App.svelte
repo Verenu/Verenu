@@ -394,12 +394,19 @@
         .then(value => { if (mounted && version === appStore.interfaceFontChangeVersion) appStore.interfaceFont = normalizeInterfaceFont(value); })
         .catch(error => console.error('read interface font failed', error));
     }
+    function refreshNightlyArt() {
+      const version = ++appStore.nightlyArtChangeVersion;
+      void invoke<boolean | null>('get_setting', { key: 'nightly_art_enabled' })
+        .then(value => { if (mounted && version === appStore.nightlyArtChangeVersion) appStore.nightlyArtEnabled = value ?? true; })
+        .catch(error => console.error('read nightly art setting failed', error));
+    }
     void listen('verenu:agent-contexts-changed', () => { void loadContexts(true); })
       .then(unlisten => { if (!mounted) unlisten(); else stopAgentContextsListener = unlisten; });
     void listen<string[] | null>('verenu:agent-settings-changed', (event) => {
       if (!event.payload || event.payload.includes('cleanup_enabled')) appStore.cleanupChangeVersion++;
       if (!event.payload || event.payload.some(key => ['appearance_mode', 'accent_color', 'custom_theme', 'custom_themes'].includes(key))) refreshAgentAppearance();
       if (!event.payload || event.payload.includes('interface_font')) refreshInterfaceFont();
+      if (!event.payload || event.payload.includes('nightly_art_enabled')) refreshNightlyArt();
       if (!event.payload || event.payload.includes('legacy_features_enabled')) {
         const version = ++appStore.legacyFeaturesChangeVersion;
         void invoke<boolean | null>('get_setting', { key: 'legacy_features_enabled' }).then(value => {
@@ -486,6 +493,7 @@
         ]));
         appStore.setupComplete = forceSetupOnLaunch ? false : done === true;
         refreshInterfaceFont();
+        refreshNightlyArt();
         const savedThemes = await savedThemesRead;
         if (appearanceVersion === appStore.appearanceChangeVersion && !themeEditor.open) {
           appStore.savedThemes = normalizeSavedThemes(savedThemes);

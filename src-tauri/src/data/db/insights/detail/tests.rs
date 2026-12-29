@@ -481,3 +481,137 @@ fn forty_thousand_dictations_stay_quick() {
     );
     assert!(elapsed.as_secs() < 20, "{elapsed:?}");
 }
+
+fn places_with(db: &Db, aliases: &[(&str, &str)]) -> InsightsPlaces {
+    let today = Local::now().date_naive();
+    let range = DateRange {
+        start_day: today - Duration::days(6),
+        end_day: today,
+    };
+    let previous = DateRange {
+        start_day: today - Duration::days(13),
+        end_day: today - Duration::days(7),
+    };
+    let aliases = aliases
+        .iter()
+        .map(|(id, app)| (id.to_string(), app.to_string()))
+        .collect();
+    let conn = lock_conn(db).unwrap();
+    query_places(&conn, &range, Some(&previous), None, &aliases).unwrap()
+}
+
+fn say_in(db: &Db, days_ago: i64, app: &str, words: usize) {
+    let text = vec!["word"; words].join(" ");
+    say(
+        db,
+        Said {
+            days_ago,
+            raw: &text,
+            clean: &text,
+            app: Some(app),
+            ..Said::default()
+        },
+    );
+}
+
+#[test]
+fn two_ids_of_one_app_are_one_row_in_both_periods() {
+    let db = test_db();
+    say_in(&db, 0, "com.example.Chat", 6);
+    say_in(&db, 1, "chat", 4);
+    say_in(&db, 8, "chat", 3);
+    say_in(&db, 9, "com.example.Chat", 2);
+    say_in(&db, 0, "other", 8);
+
+    let places = places_with(&db, &[("com.example.chat", "chat")]);
+
+    assert_eq!(places.count, 2);
+    let chat = &places.top[0];
+    assert_eq!(
+        (
+            chat.name.as_str(),
+            chat.words,
+            chat.transcriptions,
+            chat.speaking_ms,
+            chat.prev_words
+        ),
+        ("chat", 10, 2, 4_000, 5)
+    );
+    assert_eq!(places.top[1].name, "other");
+}
+
+#[test]
+fn a_small_second_row_is_counted_before_the_list_is_cut() {
+    let db = test_db();
+    for index in 0..PLACES_LIMIT {
+        say_in(&db, 0, &format!("app-{index}"), 10);
+    }
+    say_in(&db, 0, "chat", 9);
+    say_in(&db, 0, "com.example.chat", 2);
+
+    let places = places_with(&db, &[("com.example.chat", "chat")]);
+
+    assert_eq!(places.count, PLACES_LIMIT as i64 + 1);
+    assert_eq!(places.top.len(), PLACES_LIMIT);
+    assert_eq!(
+        (places.top[0].name.as_str(), places.top[0].words),
+        ("chat", 11)
+    );
+}
+
+#[test]
+fn an_alias_with_no_second_row_keeps_the_id_it_was_saved_with() {
+    let db = test_db();
+    say_in(&db, 0, "com.example.Chat", 3);
+    let places = places_with(&db, &[("com.example.chat", "chat")]);
+    assert_eq!(places.top[0].name, "com.example.Chat");
+}
+
+#[test]
+fn unrelated_ids_and_sites_stay_apart() {
+    let db = test_db();
+    say_in(&db, 0, "com.example.editor", 5);
+    say_in(&db, 0, "editor", 4);
+    say(
+        &db,
+        Said {
+            app: Some("browser"),
+            site: Some("chat"),
+            ..Said::default()
+        },
+    );
+    say(
+        &db,
+        Said {
+            app: Some("browser"),
+            site: Some("com.example.chat"),
+            ..Said::default()
+        },
+    );
+    say_in(&db, 0, "chat", 2);
+
+    let places = places_with(&db, &[("com.example.chat", "chat")]);
+
+    assert_eq!(places.count, 5);
+    assert_eq!(
+        places
+            .top
+            .iter()
+            .filter(|place| place.kind == "site")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn flatpak_discord_counts_as_discord_after_it_is_removed() {
+    let db = test_db();
+    say_in(&db, 0, "com.discordapp.Discord", 4);
+    say_in(&db, 0, "discord", 6);
+    let places = query_insights(&db, 7, None).unwrap().detail.places;
+    assert_eq!(places.count, 1);
+    assert_eq!(
+        (places.top[0].name.as_str(), places.top[0].words),
+        ("discord", 10)
+    );
+}

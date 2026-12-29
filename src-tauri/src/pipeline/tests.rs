@@ -998,11 +998,12 @@ async fn live_t3_skill_audio_with_imported_catalog() {
         "live check must use the imported catalog, not a two-skill substitute");
     config.cleanup_cache_enabled = false;
     let audio_dir = std::env::var("VERENU_LIVE_AUDIO_DIR").expect("explicit public synthetic WAV directory required");
+    let spoken_skill = std::env::var("VERENU_LIVE_SKILL").expect("name of the imported skill spoken in the WAVs required");
     let cases = [
-        ("exact", Some("babysit-pr")),
-        ("natural", Some("babysit-pr")),
-        ("shortened", Some("babysit-pr")),
-        ("fuzzy", Some("babysit-pr")),
+        ("exact", Some(spoken_skill.as_str())),
+        ("natural", Some(spoken_skill.as_str())),
+        ("shortened", Some(spoken_skill.as_str())),
+        ("fuzzy", Some(spoken_skill.as_str())),
         ("ordinary", None),
         ("discussion", None),
         ("quoted", None),
@@ -1531,7 +1532,7 @@ async fn pipeline_fixture_skips_cleanup_for_pure_snippet_fast_path() {
         workspace_id: "synthetic".into(),
         revision: "1".into(),
         skills: vec![crate::system::t3_skills::Skill {
-            name: "babysit-pr".into(),
+            name: "inspect-pr".into(),
             display_name: None,
             description: None,
         }],
@@ -2126,7 +2127,7 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
     let _guard = harness_test_lock().lock().expect("harness lock");
     reset();
     set_enabled(true);
-    let raw = "please use my babysit skill to monitor this pull request";
+    let raw = "please use my inspect skill to monitor this pull request";
     fixture(
         "transcription",
         "groq",
@@ -2139,7 +2140,7 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
         "cleanup",
         "groq",
         "llama-3.3-70b-versatile",
-        Some("Please use $babysit-pr to monitor this pull request"),
+        Some("Please use $inspect-pr to monitor this pull request"),
         None,
         None,
     );
@@ -2152,7 +2153,7 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
         workspace_id: "synthetic".into(),
         revision: "1".into(),
         skills: vec![crate::system::t3_skills::Skill {
-            name: "babysit-pr".into(),
+            name: "inspect-pr".into(),
             display_name: None,
             description: Some("Monitor pull requests".into()),
         }],
@@ -2163,7 +2164,7 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
     request.config.caps_lock_uppercase_enabled = true;
     let first = run_pipeline_fixture(request.clone()).await.unwrap();
     assert!(
-        first.injected_text.contains("$babysit-pr "),
+        first.injected_text.contains("$inspect-pr "),
         "Skill name must survive caps lock"
     );
     assert_eq!(first.history_entry.clean_text, first.injected_text);
@@ -2184,7 +2185,7 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
         "transcription",
         "groq",
         "whisper-large-v3-turbo",
-        Some("use my babysit skill"),
+        Some("use my inspect skill"),
         None,
         None,
     );
@@ -2192,13 +2193,13 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
         "cleanup",
         "groq",
         "llama-3.3-70b-versatile",
-        Some("Use $babysit-pr"),
+        Some("Use $inspect-pr"),
         None,
         None,
     );
     request.caps_lock_on = false;
     let short = run_pipeline_fixture(request.clone()).await.unwrap();
-    assert!(short.injected_text.contains("$babysit-pr "));
+    assert!(short.injected_text.contains("$inspect-pr "));
     request.config.cleanup_cache_enabled = false;
     fixture(
         "cleanup",
@@ -2220,12 +2221,12 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
         "cleanup",
         "groq",
         "llama-3.3-70b-versatile",
-        Some("Use $babysit-pr?"),
+        Some("Use $inspect-pr?"),
         None,
         None,
     );
     let punctuated = run_pipeline_fixture(request.clone()).await.unwrap();
-    assert_eq!(punctuated.injected_text, "Use $babysit-pr ? ");
+    assert_eq!(punctuated.injected_text, "Use $inspect-pr ? ");
     assert_eq!(
         punctuated.history_entry.clean_text,
         punctuated.injected_text
@@ -2236,12 +2237,12 @@ async fn pipeline_fixture_t3_mentions_survive_punctuation_caps_and_cache() {
         "cleanup",
         "groq",
         "llama-3.3-70b-versatile",
-        Some("$babysit-pr"),
+        Some("$inspect-pr"),
         None,
         None,
     );
     let bare = run_pipeline_fixture(request).await.unwrap();
-    assert_eq!(bare.injected_text, "$babysit-pr ");
+    assert_eq!(bare.injected_text, "$inspect-pr ");
     assert_eq!(bare.history_entry.clean_text, bare.injected_text);
     reset();
 }

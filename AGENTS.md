@@ -48,6 +48,9 @@ features on them without an explicit request.
   local secrets out of code, logs, fixtures, commits, and test output.
 - Every commit needs an agent co-author trailer. Do not add a co-author note
   at the bottom of a pull request description.
+- Embed pull request screenshots and videos with `gh ... --attach`. Do not put
+  them on a public file host or paste a bare link. To show the user an image,
+  embed the local file in your reply instead of uploading it.
 
 ## Commands and verification
 

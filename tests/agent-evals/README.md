@@ -24,7 +24,7 @@ profile can stop the sandboxed shell; the runner checks for that before any tria
 | Project rules, design rules, project skills, and scripts | `AGENTS.md`, `DESIGN.md`, `Agent-Skills/`, and `scripts/` in this checkout |
 | The harness system prompt | `environment/system-prompt.md` |
 | The user's global instructions | `environment/CLAUDE.md` |
-| Global skills | `environment/skills/` |
+| Global skills | `environment/skills/` in your own `--environment DIR`; this repository has none |
 | Tools the agent can call | `environment/bin/`, which comes first on its `PATH` |
 | What the sandbox allows | `environment/settings.json` |
 

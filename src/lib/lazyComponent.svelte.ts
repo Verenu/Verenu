@@ -1,6 +1,6 @@
 import type { Component } from 'svelte';
 
-export function lazyComponent<C extends Component>(importComponent: () => Promise<{ default: C }>) {
+export function lazyComponent<C extends Component<any>>(importComponent: () => Promise<{ default: C }>) {
   let component = $state.raw<C | null>(null);
   let error = $state(false);
   let pending: Promise<void> | undefined;

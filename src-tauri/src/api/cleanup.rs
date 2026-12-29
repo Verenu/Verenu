@@ -984,11 +984,11 @@ mod tests {
         );
         let catalog: crate::system::t3_skills::Catalog = serde_json::from_value(serde_json::json!({
             "environmentId":"synthetic", "id":"synthetic", "label":"Synthetic", "providerInstanceId":"synthetic", "workspaceId":"synthetic", "revision":"1",
-            "skills":[{"name":"babysit-pr"},{"name":"pr-babysit"}]
+            "skills":[{"name":"inspect-pr"},{"name":"pr-inspect"}]
         })).unwrap();
         let (rules, evidence) = catalog.prompt_parts().unwrap();
         let output = super::cleanup_with_alternate_and_evidence(
-            "Use my babysit PR skill please.",
+            "Use my inspect PR skill please.",
             super::super::Target::Custom(Box::new(custom)),
             &key,
             model,
@@ -1004,14 +1004,14 @@ mod tests {
         .await
         .expect("configured cleanup must return final text");
         assert!(
-            output.contains("$babysit-pr"),
+            output.contains("$inspect-pr"),
             "exact-order skill was not resolved"
         );
         assert!(
-            !output.contains("$pr-babysit"),
+            !output.contains("$pr-inspect"),
             "reordered skill was selected"
         );
-        assert!(catalog.validates_output("Use my babysit PR skill please.", &output));
+        assert!(catalog.validates_output("Use my inspect PR skill please.", &output));
     }
 
     use super::{
@@ -1023,10 +1023,10 @@ mod tests {
     #[test]
     fn chat_cleanup_accepts_final_text_without_requiring_usage_metadata() {
         let data = serde_json::from_value(
-            serde_json::json!({"choices":[{"message":{"content":" Use $babysit-pr. "}}]}),
+            serde_json::json!({"choices":[{"message":{"content":" Use $inspect-pr. "}}]}),
         )
         .unwrap();
-        assert_eq!(super::parse_chat_cleanup(data).unwrap(), "Use $babysit-pr.");
+        assert_eq!(super::parse_chat_cleanup(data).unwrap(), "Use $inspect-pr.");
     }
 
     #[test]

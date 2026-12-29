@@ -21,6 +21,7 @@
   import { effectiveAccent, resolvePalette } from '../../omarchyTheme';
   import { guardThemeEditor, openThemeEditor, themeEditor } from '../../themeEditor.svelte';
   import { DEFAULT_INTERFACE_FONT, INTERFACE_FONT_OPTIONS, applyInterfaceFont, normalizeInterfaceFont } from '../../interfaceFont';
+  import { nightlyArtBlock, nightlyArtOffered } from '../../nightlyArt/availability';
   import { radioKeydown } from '../../radioKeys';
   import type { ScopedLook } from '../../themeScope';
   import { invoke } from '../../tauri';
@@ -28,6 +29,7 @@
   import Icon from '../Icon.svelte';
   import Notice from '../Notice.svelte';
   import Row from '../Row.svelte';
+  import Toggle from '../Toggle.svelte';
   import AccentSwatches from './AccentSwatches.svelte';
   import PillEdgePicker from './PillEdgePicker.svelte';
   import ThemePreview from './ThemePreview.svelte';
@@ -273,6 +275,28 @@
     return true;
   }
 
+  /** The saved choice stays while a look rules the picture out, so it comes back with a look that has it. */
+  const artBlock = $derived(nightlyArtBlock());
+  const ART_BLOCKED = {
+    theme: 'Not available with a theme. Turn off the theme to use it.',
+    omarchy: 'Not available with Omarchy colors. Choose Light or Dark to use it.',
+    accent: 'Not available with a custom accent. Choose Default or one of the colors above.',
+  };
+  let artError = $state(false);
+
+  async function toggleNightlyArt(on: boolean) {
+    const previous = appStore.nightlyArtEnabled;
+    const version = ++appStore.nightlyArtChangeVersion;
+    appStore.nightlyArtEnabled = on;
+    try {
+      await saveSetting('nightly_art_enabled', on);
+    } catch (err) {
+      console.error('save nightly_art_enabled failed:', err);
+      artError = true;
+      if (version === appStore.nightlyArtChangeVersion) appStore.nightlyArtEnabled = previous;
+    }
+  }
+
   function reset() {
     if (busy || fontSaving || isDefaultLook) return;
     void guardThemeEditor(async () => {
@@ -405,6 +429,17 @@
     </div>
   </Row>
 </Group>
+{#if nightlyArtOffered()}
+  <Group title="Nightly version">
+    <Row
+      label="Nightly art"
+      target="appearance-nightly-art"
+      description={artBlock ? ART_BLOCKED[artBlock] : 'A lake at night behind the logo in the sidebar.'}
+    >
+      <Toggle label="Nightly art" checked={!artBlock && appStore.nightlyArtEnabled === true} disabled={artBlock !== null} onchange={toggleNightlyArt} bind:error={artError} />
+    </Row>
+  </Group>
+{/if}
 {#if isAndroid}<div class="phone-reset">{@render resetButton()}</div>{/if}
 
 {#if !isAndroid}

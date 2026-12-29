@@ -4,7 +4,12 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Insights shows app names instead of IDs such as `com.discordapp.Discord` on desktop. An app that is no longer installed gets a name read from its ID.
+- Insights counts one app saved under two IDs, such as a Flatpak and a native install of Discord, as one row. This applies to your existing history too.
 - You can start a new dictation while the last one is still being worked on. Before, the last one was cancelled and its recording was added to the new one, a quick tap of the shortcut threw it away, and a press during the paste or a retry was ignored. Now each dictation is transcribed on its own, and the texts arrive in the order you spoke them, each in the window you were in. Nothing is pasted while you are still talking. If several fail, one Retry repeats them all. After a crash, Verenu offers all unfinished recordings as one.
+- Added Cohere to **More providers**, for speech with Cohere Transcribe 2. You only paste a key.
+- Verenu no longer sends an empty `prompt` field to providers you add yourself. It also sends the audio after the other fields, as Cohere's own software does. Requests to Groq and OpenAI are unchanged.
+- **My own server** (**Use your own address** on a phone) needs one model, for speech or for cleanup. Before, it asked for both unless you changed **Use it for**. If an edit removes a model you use, Verenu moves to another model of that provider, or to your backup when it has none left for that task.
 - Updating is one press. Verenu downloads the update, checks it, installs it, and restarts into the new version by itself. On Arch it still asks for your password. This works for the Arch package, the AppImage, and the Windows setup program, and on a Mac when the new app is signed by the same developer. Other installs still open a download. The first update to this version still runs in the old version, so you have to reopen Verenu yourself that one time.
 - An update never cuts off a dictation. It waits until your words are pasted. It also waits while something you typed in Verenu is not saved, and offers **Restart without saving**.
 - After an update, Verenu comes back the way you left it: in the tray, on the same workspace, and at the same place, without taking focus from the app you are using.
@@ -37,6 +42,8 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Every menu, expander, tab, switch, and page change on desktop now moves the same way. Menus unroll from their button, the highlight slides to what you pick, sections unfold, and a new page arrives from the direction you went. A menu opens toward the side with room instead of running out of the window. Reduced motion keeps only short fades.
 - Copying a dictation now shows it. A highlight sweeps over the text and the Verenu bars turn into a check. Before, a small green "Copied" appeared.
 - **Style** moved from the sidebar into Settings on desktop. Android keeps its own Style page.
+- Nightly versions on a computer show a moonlit lake behind the logo instead of the BETA tag. It takes your accent color, moves for a few seconds when you open Verenu, and stays still with reduced motion. **Nightly art** in Settings > Appearance turns it off. It is not available with a custom accent, a theme, or Omarchy colors.
+- The line above **Settings** in the sidebar is gone. A long list of context groups now fades out there.
 - The sidebar no longer shows memory use, which Settings > Developer > Resources already has. Emoji icons line up with the other groups, and pinned groups no longer sit apart from the rest.
 - **Turn off theme** in Settings > Appearance goes back to the look you had before the theme, however many changes you made since. A **No theme** tile does the same.
 - In Settings > Appearance, modes and themes are now pictures of the same app, with the dictation pill. **Show all themes** unfolds, and the Undo message slides in from the bottom edge of the window. System, Light, and Dark are only here now, not also in General.

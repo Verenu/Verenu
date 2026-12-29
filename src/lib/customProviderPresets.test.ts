@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { presetLogoHtml } from './customProviderLogos';
 import { CUSTOM_PROVIDER_PRESETS, POPULAR_PRESET_IDS, displayHost, monogram, presetForUrl } from './customProviderPresets';
 
 describe('custom provider presets', () => {
@@ -33,6 +34,14 @@ describe('custom provider presets', () => {
     for (const id of POPULAR_PRESET_IDS) expect(CUSTOM_PROVIDER_PRESETS.some(p => p.id === id)).toBe(true);
     expect(CUSTOM_PROVIDER_PRESETS.filter(p => /deepseek|moonshot|z\.ai/i.test(p.name))).toHaveLength(3);
     expect(presetForUrl('https://api.deepseek.com/anthropic', 'anthropic')?.id).toBe('deepseek');
+  });
+
+  it('offers Cohere for speech only, at its v2 address', () => {
+    const cohere = CUSTOM_PROVIDER_PRESETS.find(p => p.id === 'cohere');
+    expect(cohere).toMatchObject({ protocol: 'openai', base_url: 'https://api.cohere.com/v2', requires_key: true, supports_transcription: true, supports_cleanup: false });
+    expect(cohere?.transcription_models[0]).toBe('cohere-transcribe-2.0');
+    expect(presetForUrl('https://api.cohere.com/v2', 'openai')?.id).toBe('cohere');
+    expect(presetLogoHtml('cohere')).toContain('<svg');
   });
 
   it('builds readable marks and hosts', () => {
