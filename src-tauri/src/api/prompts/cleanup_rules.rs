@@ -2,13 +2,10 @@ use super::count_words;
 use crate::api::cleanup::escape_transcript_xml as escape_markup;
 use crate::data::store;
 
-pub(super) fn formatting_rules(intensity: &str) -> &'static str {
-    match intensity {
-        "medium" => "Use paragraphs or lists when the dictated structure clearly calls for them; never invent headings.",
-        "high" => "Use compact paragraphs or lists when they clarify the dictated structure; never invent headings.",
-        _ => "Keep dictated layout; do not create paragraphs, lists, or headings from content alone.",
-    }
-}
+/// The same at every level. The first line only says what counts as a filler, so
+/// saved or spoken instructions to keep them still decide.
+pub(super) const FORMATTING_RULES: &str = r#"Meaningless "like", "you know", "I mean" are fillers; "looks like", "apps like X", "like ten minutes", "was like, no" are not.
+Split dictations over 100 words into paragraphs at topic changes, blank line between. Make lists only from dictated ones ("first, second")."#;
 
 pub(super) fn intensity_rules(intensity: &str) -> &'static str {
     match intensity {

@@ -56,7 +56,7 @@ def main():
             return 1
     source = (ROOT / 'src-tauri/src/api/prompts/cleanup_templates.rs').read_text()
     template = source.split('const DEFAULT_CLEANUP_TEMPLATE: &str = r#"', 1)[1].split('"#;', 1)[0]
-    prompt = template.replace('{{ cleanup_preset }}', 'Cleanup: Light. Remove fillers only when non-semantic, accidental repeats, and abandoned starts. Preserve meaningful uses. Fix punctuation and capitalization. Otherwise preserve words and order; do not paraphrase.\nTone: Casual. Preserve conversational voice and natural contractions. Use normal casing and punctuation.').replace('{{ formatting_rules }}', 'Keep dictated layout; do not create paragraphs, lists, or headings from content alone.').replace('{{ snippet_overrides }}', '').replace('{{ evidence }}', '')
+    prompt = template.replace('{{ cleanup_preset }}', 'Cleanup: Light. Remove fillers only when non-semantic, accidental repeats, and abandoned starts. Preserve meaningful uses. Fix punctuation and capitalization. Otherwise preserve words and order; do not paraphrase.\nTone: Casual. Preserve conversational voice and natural contractions. Use normal casing and punctuation.').replace('{{ formatting_rules }}', '''Meaningless "like", "you know", "I mean" are fillers; "looks like", "apps like X", "like ten minutes", "was like, no" are not.\nSplit dictations over 100 words into paragraphs at topic changes, blank line between. Make lists only from dictated ones ("first, second").''').replace('{{ snippet_overrides }}', '').replace('{{ evidence }}', '')
     failures = 0
     for variant, instruction in VARIANTS.items():
         if args.variant and args.variant != variant:

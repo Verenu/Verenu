@@ -85,7 +85,6 @@ fn cleanup_levels_define_edit_permissions_without_forcing_content_loss() {
         "abandoned starts",
         "preserve words and order",
         "do not paraphrase",
-        "do not create paragraphs, lists, or headings from content alone",
     ] {
         assert!(light.contains(rule), "Missing Light rule {rule}");
     }
@@ -101,7 +100,6 @@ fn cleanup_levels_define_edit_permissions_without_forcing_content_loss() {
         "local reordering",
         "every distinct point",
         "meaningful qualification",
-        "dictated structure clearly calls for them",
     ] {
         assert!(medium.contains(rule), "Missing Medium rule {rule}");
     }
@@ -117,6 +115,23 @@ fn cleanup_levels_define_edit_permissions_without_forcing_content_loss() {
         assert!(strong.contains(rule), "Missing Strong rule {rule}");
     }
     assert!(!strong.contains("unnecessary hedging"));
+}
+
+#[test]
+fn long_dictations_get_paragraphs_and_meaningful_likes_stay_at_every_level() {
+    for level in ["light", "medium", "high"] {
+        let rendered = prompt("casual", level, "um so like the first thing");
+        for rule in [
+            "Split dictations over 100 words into paragraphs at topic changes",
+            "Make lists only from dictated ones",
+            "invent headings",
+            "Meaningless \"like\"",
+            "\"like ten minutes\"",
+            "Honor preservation instructions before deleting anything",
+        ] {
+            assert!(rendered.contains(rule), "Missing {rule} at {level}");
+        }
+    }
 }
 
 #[test]
