@@ -514,4 +514,96 @@ for _, chord in ipairs(chords) do
   assert(count("app:dictate-tap-cancel") == taps, "double-tap cancelled the capture")
 end
 
+-- Some mice can only send Control-Super with F13. All three go down together
+-- and lift together. A held F13 can be repeated by a virtual keyboard, either
+-- as more presses or as a release before each press.
+local function mouse_down()
+  keyboard(37, nil, 1)
+  keyboard(133, nil, 1)
+  bindings["CTRL + Super_L"]()
+  keyboard(191, nil, 1)
+end
+local function mouse_up()
+  keyboard(37, nil, 0)
+  keyboard(133, nil, 0)
+  bindings["CTRL + Super_L"]()
+  keyboard(191, nil, 0)
+end
+local function repeat_f13(release_first)
+  advance(time + 250)
+  for _ = 1, 20 do
+    if release_first then keyboard(191, nil, 0) end
+    keyboard(191, nil, 1)
+    advance(time + 40)
+  end
+end
+
+for _, release_first in ipairs({ false, true }) do
+  local kind = release_first and "release/press" or "press"
+  advance(time + 1000)
+  reload_bindings()
+  local rejected, ends = count("app:cancel-chord"), count("release")
+  mouse_down()
+  repeat_f13(release_first)
+  assert(count("app:cancel-chord") == rejected, "repeated F13 " .. kind .. " cancelled a mouse hold")
+  assert(count("release") == ends, "repeated F13 " .. kind .. " ended a mouse hold")
+  mouse_up()
+  advance(time + 100)
+  assert(count("release") == ends + 1, "mouse hold with repeated F13 did not release exactly once")
+
+  -- Any other key during that hold still cancels.
+  advance(time + 1000)
+  rejected = count("app:cancel-chord")
+  mouse_down()
+  repeat_f13(release_first)
+  keyboard(38, nil, 1)
+  assert(count("app:cancel-chord") == rejected + 1, "a letter during a mouse hold was not rejected")
+  mouse_up()
+
+  -- The next press starts without F13, so a later F13 is another shortcut.
+  advance(time + 1000)
+  rejected = count("app:cancel-chord")
+  keyboard(37, nil, 1)
+  keyboard(133, nil, 1)
+  bindings["CTRL + Super_L"]()
+  advance(time + 250)
+  if release_first then keyboard(191, nil, 0) end
+  keyboard(191, nil, 1)
+  assert(count("app:cancel-chord") == rejected + 1, "F13 acceptance carried over to the next press")
+  keyboard(191, nil, 0)
+  keyboard(37, nil, 0)
+  keyboard(133, nil, 0)
+
+  -- A quick tap still cancels once.
+  advance(time + 1000)
+  local starts, taps = count("app:dictate"), count("app:dictate-tap-cancel")
+  rejected, ends = count("app:cancel-chord"), count("release")
+  mouse_down()
+  advance(time + 80)
+  mouse_up()
+  advance(time + 500)
+  assert(count("app:dictate") == starts + 1, "mouse quick tap did not start")
+  assert(count("app:dictate-tap-cancel") == taps + 1, "mouse quick tap did not cancel once")
+  assert(count("release") == ends, "mouse quick tap became a hold")
+  assert(count("app:cancel-chord") == rejected, "mouse quick tap was rejected")
+
+  -- A double tap enters hands-free, even if the second press is then held.
+  advance(time + 1000)
+  local toggles = count("handsfree")
+  starts, taps = count("app:dictate"), count("app:dictate-tap-cancel")
+  mouse_down()
+  advance(time + 80)
+  mouse_up()
+  advance(time + 100)
+  mouse_down()
+  repeat_f13(release_first)
+  mouse_up()
+  advance(time + 1000)
+  assert(count("app:dictate") == starts + 1, "mouse double tap started two captures")
+  assert(count("handsfree") == toggles + 1, "mouse double tap did not enter hands-free once")
+  assert(count("app:dictate-tap-cancel") == taps, "mouse double tap cancelled the capture")
+  assert(count("release") == ends, "mouse double tap released the hands-free capture")
+  assert(count("app:cancel-chord") == rejected, "repeated F13 rejected a mouse double tap")
+end
+
 print("Generated Hyprland gesture regressions passed")
