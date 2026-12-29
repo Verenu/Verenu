@@ -7,11 +7,8 @@ use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 
 pub use crate::api::model_download::ModelEvent as LocalLlmModelEventPayload;
-use crate::api::model_download::{self, ensure_not_cancelled};
-
-pub(super) fn download_client() -> &'static reqwest::Client {
-    crate::api::client::download()
-}
+use crate::api::fetch::{self, Download};
+use crate::api::model_download::{self, ensure_not_cancelled, while_wanted};
 
 fn emit_progress(app: &AppHandle, model_id: &str, downloaded_bytes: u64, total_bytes: Option<u64>) {
     model_download::emit_download_progress(
@@ -126,44 +123,13 @@ pub fn cleanup_failed_download_artifacts(
 
 async fn negotiate_total_bytes(
     manifest: &LocalLlmModelManifest,
-    root: &Path,
 ) -> anyhow::Result<Option<u64>> {
     let _consent = crate::legal_consent::network_permit().await?;
     let mut total = 0u64;
     for artifact in manifest.artifacts {
-        crate::legal_consent::require_network()?;
         let url = manifest.artifact_url(artifact);
-        let partial = tokio::fs::metadata(partial_file_path(root, manifest, artifact))
-            .await
-            .map(|meta| meta.len())
-            .unwrap_or(0);
-        let request = download_client()
-            .get(&url)
-            .header(reqwest::header::RANGE, format!("bytes={partial}-"))
-            .send();
-        let response = crate::legal_consent::while_network_allowed(request).await??;
-        match response.status() {
-            reqwest::StatusCode::PARTIAL_CONTENT => {
-                if let Some(len) = response.content_length() {
-                    total = total.saturating_add(len + partial);
-                } else {
-                    return Ok(None);
-                }
-            }
-            reqwest::StatusCode::OK => {
-                if let Some(len) = response.content_length() {
-                    total = total.saturating_add(len);
-                } else {
-                    return Ok(None);
-                }
-            }
-            reqwest::StatusCode::RANGE_NOT_SATISFIABLE => {
-                total = total.saturating_add(partial);
-            }
-            _ => {
-                let _ = response.error_for_status()?;
-            }
-        }
+        let Some(size) = crate::legal_consent::while_network_allowed(fetch::size(&url)).await?? else { return Ok(None) };
+        total = total.saturating_add(size);
     }
     Ok(Some(total))
 }
@@ -190,53 +156,25 @@ async fn download_one_artifact(
         .unwrap_or(0);
     let url = manifest.artifact_url(artifact);
 
-    let request = if partial_size > 0 {
-        download_client()
-            .get(&url)
-            .header(reqwest::header::RANGE, format!("bytes={partial_size}-"))
-            .send()
-    } else {
-        download_client().get(&url).send()
-    };
-    let probe = crate::legal_consent::while_network_allowed(request).await??;
-
-    let resumed = probe.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-    let already_complete = probe.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE;
-    let mut response = match probe.status() {
-        reqwest::StatusCode::PARTIAL_CONTENT | reqwest::StatusCode::OK => {
-            Some(probe.error_for_status()?)
-        }
-        reqwest::StatusCode::RANGE_NOT_SATISFIABLE => None,
-        _ => Some(probe.error_for_status()?),
-    };
-
-    if already_complete {
-        emit_progress(app, manifest.id, *aggregate_downloaded, aggregate_total);
-        return Ok(());
-    }
-
+    let mut download = while_wanted(cancel, Download::start(&url, partial_size)).await?;
+    // A server that cannot send the rest sends the whole file again.
+    let resumed = download.at() > 0;
     let mut file = tokio::fs::OpenOptions::new()
         .create(true)
         .write(true)
-        .append(partial_size > 0 && resumed)
-        .truncate(partial_size == 0 || !resumed)
+        .append(resumed)
+        .truncate(!resumed)
         .open(&partial_path)
         .await?;
 
-    if !resumed && partial_size > 0 {
+    if !resumed {
         *aggregate_downloaded = aggregate_downloaded.saturating_sub(partial_size);
     }
 
     let mut last_emit = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .unwrap_or_else(Instant::now);
-    let mut response = response
-        .take()
-        .expect("response exists when artifact is not already complete");
-
-    while let Some(chunk) = crate::legal_consent::while_local_download(response.chunk()).await?? {
-        crate::legal_consent::require_network()?;
-        ensure_not_cancelled(cancel)?;
+    while let Some(chunk) = while_wanted(cancel, download.chunk()).await? {
         file.write_all(&chunk).await?;
         *aggregate_downloaded = aggregate_downloaded.saturating_add(chunk.len() as u64);
         if last_emit.elapsed() >= Duration::from_millis(150) {
@@ -256,7 +194,7 @@ pub async fn download_model(
     cancel: Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
     tokio::fs::create_dir_all(root).await?;
-    let total_bytes = negotiate_total_bytes(manifest, root).await?;
+    let total_bytes = negotiate_total_bytes(manifest).await?;
     let mut downloaded_bytes = manifest.partial_size(root);
 
     model_download::ensure_disk_space(root, downloaded_bytes, total_bytes)?;
