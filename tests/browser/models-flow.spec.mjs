@@ -68,6 +68,8 @@ flow('Priority picks from every provider, and is still there after a reload', { 
   await expect(role(page, 'groq')).toHaveCount(0);
   // Backups go from the cheapest to the most expensive, whatever the priority is.
   await expect.poll(speech(saved)).toEqual(['xai/grok-voice-transcribe-2.0', 'groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'openai/gpt-transcribe']);
+  // Balanced picks the same speech models, so they do not show that this choice was saved.
+  await expect.poll(async () => (await saved('model_picker'))?.priority).toBe('accuracy');
   await openModels();
   await expect(priority(page, 'Accuracy')).toBeChecked();
   await priority(page, 'Balanced').click();
@@ -257,6 +259,8 @@ flow('a key can be replaced with one of the same provider, and a provider can be
 });
 
 flow('any model of OpenRouter can be added, used and taken out again', { settings: ME, keyed: ['groq', 'openrouter'] }, async ({ page, session, state, saved, openModels, testInfo }) => {
+  // The open page saves its own failed lists first, or that save would replace the made-up one.
+  await expect.poll(async () => { const lists = await saved('provider_model_cache'); return ['groq', 'openrouter'].every(id => lists?.[id]?.lastError); }).toBe(true);
   const now = Date.now();
   const ids = Array.from({ length: 650 }, (_, index) => `made-up/model-${index}`);
   await session.invoke('save_setting', { key: 'provider_model_cache', value: { openrouter: {
