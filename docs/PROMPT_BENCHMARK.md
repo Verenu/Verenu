@@ -98,8 +98,8 @@ steps. For a dictation marked good, the reply it came from is accepted as well a
 text. For a bad one, write what the model should reply.
 
 Known limits: the score compares words, so it does not see a changed word order,
-and it can mark down a good rephrasing at the Strong level. Read `answers.md`
-before trusting a small difference.
+and it can mark down a good rephrasing at the Strong level. A leftover "like" or
+"you know" barely lowers it. Read `answers.md` before trusting a small difference.
 
-The fixture has 26 cases. With so few, only large differences mean much. The
+The fixture has 36 cases. With so few, only large differences mean much. The
 report gives a 95% range for each change.

@@ -76,7 +76,7 @@
       "input": "update the parser then add a regression test",
       "profile": "casual",
       "intensity": "medium",
-      "must_contain": ["Use paragraphs or lists when the dictated structure clearly calls for them", "never invent headings"],
+      "must_contain": ["Split dictations over 100 words into paragraphs at topic changes", "Make lists only from dictated ones", "invent headings"],
       "must_not_contain": ["coding-agent target", "always use markdown", "<target_context>"]
     },
     {
