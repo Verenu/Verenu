@@ -297,7 +297,7 @@ class Lab {
     const equal = everything.at ? await this.converge(60_000) : false;
     await this.quiet(4000, 60_000);
     const moved = this.traffic(before);
-    this.record({ scenario: name, dictations, words, newest_ms: seen.at ? (seen.at - restored) / 1000 : null, ms: everything.at ? (everything.at - restored) / 1000 : null, out: moved.up, back: moved.down, total: moved.up + moved.down, packets: moved.packets, equal,
+    this.record({ scenario: name, dictations, words, missed: seen.at ? 0 : 1, newest_ms: seen.at ? (seen.at - restored) / 1000 : null, ms: everything.at ? (everything.at - restored) / 1000 : null, out: moved.up, back: moved.down, total: moved.up + moved.down, packets: moved.packets, equal,
       arrived: await b.query('SELECT COUNT(*) FROM transcriptions'), expected: total });
   }
 

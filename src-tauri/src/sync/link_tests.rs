@@ -297,6 +297,22 @@ async fn a_device_that_was_removed_meanwhile_gets_no_link() {
     assert_eq!((a.count("SELECT COUNT(*) FROM transcriptions"), b.count("SELECT COUNT(*) FROM transcriptions")), (1, 1));
 }
 
+#[tokio::test]
+async fn nothing_passes_an_open_link_after_a_device_was_removed() {
+    for removed_one_speaks in [true, false] {
+        let (a, b) = (Device::new(A), Device::new(B));
+        a.pair(&b);
+        let link = join(&a, &b);
+        link.flush().await;
+        // As if the order to close the link came a moment later.
+        sync_store::remove_peer(&a.db.lock().unwrap(), B).unwrap();
+        if removed_one_speaks { b.dictate(RAW, CLEAN); } else { a.dictate(RAW, CLEAN); }
+        let ended = tokio::time::timeout(Duration::from_secs(20), link.tasks.into_iter().next().unwrap()).await.expect("the link went on").unwrap();
+        assert_eq!(ended.unwrap_err().to_string(), "not paired with this device");
+        assert_eq!(a.count("SELECT COUNT(*) FROM transcriptions") + b.count("SELECT COUNT(*) FROM transcriptions"), 1);
+    }
+}
+
 /// Two devices rename a Context and add a snippet to it. A third hears about both names
 /// before it has either snippet, so both changes have to wait there.
 #[tokio::test]

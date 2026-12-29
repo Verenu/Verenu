@@ -213,7 +213,7 @@ pub(crate) struct Backoff {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChangeStamp {
-    local: (i64, i64, i64),
+    local: (i64, i64, i64, i64),
     settings: Vec<(String, i64, String)>,
     remote_counters: Vec<(String, i64, i64)>,
 }
@@ -223,9 +223,10 @@ impl ChangeStamp {
         let local = conn.query_row(
             "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='sync_log'),0),
                     COALESCE((SELECT total_words FROM lifetime_stats WHERE id=1),0),
-                    COALESCE((SELECT dictionary_fixes FROM lifetime_stats WHERE id=1),0)",
+                    COALESCE((SELECT dictionary_fixes FROM lifetime_stats WHERE id=1),0),
+                    (SELECT COALESCE(SUM(version),0) FROM vocabulary_policy_topology)",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
         let mut settings = sync_store::list_setting_stamps(conn)?.into_iter()
             .map(|(key, stamp)| (key, stamp.ts_ms, stamp.origin)).collect::<Vec<_>>();
