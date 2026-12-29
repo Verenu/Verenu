@@ -11,6 +11,9 @@ pub struct DesktopPoint {
 pub struct WindowTarget {
     pub id: usize,
     pub display_point: Option<DesktopPoint>,
+    /// The field that had the focus when the dictation started. Filled in only when Enter may be
+    /// pressed afterwards, and shared by all copies because it is read in the background.
+    pub field: std::sync::Arc<std::sync::OnceLock<String>>,
     #[cfg(target_os = "linux")]
     pub linux: Option<LinuxWindowTarget>,
 }
@@ -56,6 +59,7 @@ impl WindowTarget {
     fn from_hyprland(window: crate::core::hyprland::ActiveWindow) -> Self {
         Self {
             id: window.pid as usize,
+            field: Default::default(),
             display_point: (window.size[0] > 0 && window.size[1] > 0).then_some(DesktopPoint {
                 x: f64::from(window.at[0]) + f64::from(window.size[0]) / 2.0,
                 y: f64::from(window.at[1]) + f64::from(window.size[1]) / 2.0,
@@ -81,6 +85,7 @@ impl WindowTarget {
         Self {
             id,
             display_point,
+            field: Default::default(),
             #[cfg(target_os = "linux")]
             linux: None,
         }
@@ -90,6 +95,7 @@ impl WindowTarget {
         Self {
             id,
             display_point: window_center(id),
+            field: Default::default(),
             #[cfg(target_os = "linux")]
             linux: None,
         }
@@ -99,13 +105,14 @@ impl WindowTarget {
         #[cfg(target_os = "linux")]
         if let Some(linux) = &self.linux {
             if let Some(window) = crate::core::hyprland::window_by_address(&linux.address) {
-                return Self::from_hyprland(window);
+                return Self { field: self.field, ..Self::from_hyprland(window) };
             }
         }
         let refreshed = Self::from_id(self.id);
         Self {
             id: self.id,
             display_point: refreshed.display_point.or(self.display_point),
+            field: self.field,
             #[cfg(target_os = "linux")]
             linux: self.linux,
         }
@@ -298,6 +305,7 @@ mod context_snapshot_tests {
         let target = WindowTarget {
             id: 0,
             display_point: None,
+            field: Default::default(),
             linux: Some(LinuxWindowTarget {
                 address: "0x1".into(), pid: 0, class_name: "com.t3tools.T3Code".into(),
                 title: "Public project - T3 Code".into(), workspace_id: 1, monitor: 0, tags: vec![],

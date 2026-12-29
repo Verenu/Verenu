@@ -67,6 +67,8 @@ export interface Context {
   paste_in_chunks: boolean;
   t3_skill_mentions_disabled?: boolean;
   contextual_formatting_override: boolean | null;
+  /** Whether the send phrase works in this group. Null follows Everywhere. */
+  send_phrase_override?: boolean | null;
   /** ISO timestamp of when the user pinned this context, or null if unpinned. */
   pinned_at: string | null;
   created_at: string;
