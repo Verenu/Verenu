@@ -244,7 +244,7 @@ If transcription is local, audio stays on the device after the model download.
 
 Groq, OpenAI, Google, AssemblyAI, xAI, and the OpenAI, Google, and xAI models on OpenRouter get the recording as FLAC. It holds exactly the same sound as WAV in about half the bytes. Every other service gets WAV.
 
-While you record, Verenu already opens the connection to your first transcription service and your first cleanup service, so a weak signal costs less waiting afterwards. That request is empty. It carries no audio, no text, and no API key, but the service can see that your device connected, even if you cancel the recording. It is not sent for local models, custom endpoints, or a recording shorter than 0.4 seconds.
+While you record, Verenu already opens the connection to your first transcription service and your first cleanup service, so a weak signal costs less waiting afterwards. That request is empty. It carries no audio, no text, and no API key, but the service can see that your device connected, even if you cancel the recording. It is not sent for local models, custom endpoints, or a recording shorter than 0.4 seconds, and not to a cleanup service when the current context group does not use one.
 
 With OpenAI's `gpt-transcribe`, Verenu also sends up to 100 vocabulary words from the current context group and Everywhere, so the model can recognize them. Other cloud transcription requests do not include vocabulary.
 

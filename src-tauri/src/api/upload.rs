@@ -132,9 +132,19 @@ fn flac(wav: &[u8]) -> Option<Vec<u8>> {
     Some(sink.into_inner())
 }
 
+/// The error of a service that took the upload and could not read the file afterwards.
+#[derive(Debug)]
+pub(super) struct UnreadableFile(pub String);
+
+impl std::error::Error for UnreadableFile {}
+
+impl std::fmt::Display for UnreadableFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) }
+}
+
 /// Whether the service may have refused the file itself, not the key, model or amount.
 fn refused_file(error: &anyhow::Error) -> bool {
-    error.chain().filter_map(|cause| cause.downcast_ref::<reqwest::Error>()).filter_map(reqwest::Error::status)
+    error.is::<UnreadableFile>() || error.chain().filter_map(|cause| cause.downcast_ref::<reqwest::Error>()).filter_map(reqwest::Error::status)
         .any(|status| matches!(status.as_u16(), 400 | 415 | 422))
 }
 
@@ -299,6 +309,13 @@ mod tests {
             assert_eq!(deliver(recording.clone(), &target, "picky-model", picky).await.unwrap(), "heard");
             assert_eq!(tries.load(Ordering::SeqCst), expected);
         }
+
+        // AssemblyAI refuses a file only after it has taken it.
+        let heard = deliver(recording.clone(), &Target::Builtin(ProviderId::AssemblyAi), "picky-model", |audio| async move {
+            if audio.format == Format::Flac { return Err(UnreadableFile("Transcoding failed.".into()).into()); }
+            Ok("heard".to_string())
+        }).await;
+        assert_eq!(heard.unwrap(), "heard");
 
         // A wrong key or a busy service is no reason to send the recording again.
         for status in ["401 Unauthorized", "429 Too Many Requests", "503 Service Unavailable"] {

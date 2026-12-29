@@ -436,6 +436,15 @@ fn build_assemblyai_submit_request(
     }
 }
 
+/// AssemblyAI takes any upload and only says later that it could not read the file.
+fn assemblyai_job_error(reason: &str) -> anyhow::Error {
+    let message = format!("AssemblyAI transcription error: {reason}");
+    if ["Transcoding failed", "No audio stream found"].iter().any(|start| reason.starts_with(start)) {
+        return upload::UnreadableFile(message).into();
+    }
+    anyhow::Error::msg(message)
+}
+
 async fn transcribe_assemblyai(
     audio: Audio,
     api_key: &str,
@@ -582,10 +591,7 @@ async fn transcribe_assemblyai(
                 return Ok(text);
             }
             "error" => {
-                anyhow::bail!(
-                    "AssemblyAI transcription error: {}",
-                    poll.error.unwrap_or_else(|| "unknown error".to_string())
-                );
+                return Err(assemblyai_job_error(poll.error.as_deref().unwrap_or("unknown error")));
             }
             _ => {}
         }
@@ -957,6 +963,20 @@ mod tests {
                 .map(|part| part.split_once('"').unwrap().0)
                 .collect();
             assert_eq!(names, order, "{provider}");
+        }
+    }
+
+    #[test]
+    fn only_a_file_assemblyai_could_not_read_is_worth_sending_again() {
+        for (reason, unreadable) in [
+            ("Transcoding failed. File type application/octet-stream (data) may be unsupported or an unexpected error occurred.", true),
+            ("No audio stream found in the file. File type is audio/flac (FLAC audio).", true),
+            ("language_detection cannot be performed on files with no spoken audio.", false),
+            ("Audio duration is too short.", false),
+        ] {
+            let error = super::assemblyai_job_error(reason);
+            assert_eq!(error.is::<super::upload::UnreadableFile>(), unreadable, "{reason}");
+            assert_eq!(error.to_string(), format!("AssemblyAI transcription error: {reason}"));
         }
     }
 
