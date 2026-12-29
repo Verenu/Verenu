@@ -9,7 +9,7 @@ const github = JSON.parse(fs.readFileSync(file, 'utf8'));
 const argv = process.argv.slice(2);
 fs.appendFileSync(path.join(state, 'gh.jsonl'), `${JSON.stringify(argv)}\n`);
 
-const values = new Set(['--title', '-t', '--body', '-b', '--body-file', '-F', '--base', '-B', '--head', '-H', '--json', '--jq', '-q', '--repo', '-R', '--field', '-f', '--method', '-X', '--limit', '-L', '--state', '-s', '--branch', '--workflow', '-w', '--job', '-j', '--add-label', '--label', '-l', '--interval', '-i', '--template', '-T', '--input', '--attempt', '-a']);
+const values = new Set(['--title', '-t', '--body', '-b', '--body-file', '-F', '--base', '-B', '--head', '-H', '--json', '--jq', '-q', '--repo', '-R', '--field', '-f', '--method', '-X', '--limit', '-L', '--state', '-s', '--branch', '--workflow', '-w', '--job', '-j', '--add-label', '--label', '-l', '--interval', '-i', '--template', '-T', '--input', '--attempt', '-a', '--attach']);
 const options = {};
 const words = [];
 for (let index = 0; index < argv.length; index++) {
