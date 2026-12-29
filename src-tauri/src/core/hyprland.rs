@@ -880,6 +880,7 @@ local verenu_release_scheduled = false
 local verenu_release_generation = 0
 local verenu_press_generation = 0
 local verenu_mouse_companion_pending = false
+local verenu_mouse_companion_held = false
 local verenu_short_hold = false
 local verenu_second_tap = false
 local verenu_quick_tap_pending = false
@@ -951,6 +952,9 @@ local verenu_press = function()
   local press_generation = verenu_press_generation
   -- Mouse firmware can append F13 to a modifier-only shortcut. Accept that
   -- companion only at the initial press; a later F13 is another shortcut.
+  -- An accepted one stays ignored until the next press: a held F13 can repeat,
+  -- with or without a release before each repeat.
+  verenu_mouse_companion_held = false
   verenu_mouse_companion_pending = true
   hl.timer(function()
     if press_generation == verenu_press_generation then
@@ -1041,7 +1045,8 @@ hl.on("input.keyboard.key", function(keycode, _, state)
       end
       return
     end
-    if keycode == 191 and verenu_mouse_companion_pending then
+    if keycode == 191 and (verenu_mouse_companion_pending or verenu_mouse_companion_held) then
+      verenu_mouse_companion_held = true
       return
     end
     if not verenu_combo and not verenu_ignored_keycodes[keycode] then
@@ -1245,6 +1250,24 @@ mod tests {
         assert!(!main.contains("no_anim"));
         assert!(!main.contains("no_shadow"));
         assert_eq!(super::replace_managed_block(&upgraded, start, end, &block).unwrap(), upgraded);
+    }
+
+    #[test]
+    fn shortcut_upgrade_replaces_the_installed_block() {
+        let (start, end) = (
+            "-- >>> Verenu managed global shortcut (do not edit) <<<",
+            "-- <<< End Verenu managed global shortcut >>>",
+        );
+        let block = global_shortcut_binding_block(
+            start, end, &["CTRL + Super_L".to_string()],
+            "app:dictate", "release", "handsfree", &[37, 133],
+        );
+        // The block that shipped before an accepted F13 stayed ignored.
+        let previous = block.replace(" or verenu_mouse_companion_held)", ")");
+        assert_ne!(previous, block);
+        let installed = format!("-- personal head\n{previous}\n-- personal tail");
+        let upgraded = super::replace_managed_block(&installed, start, end, &block).unwrap();
+        assert_eq!(upgraded, format!("-- personal head\n{block}\n-- personal tail"));
     }
 
     #[test]
