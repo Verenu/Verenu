@@ -31,7 +31,7 @@
   const solo = $derived(context.is_everywhere);
   const everywhere = $derived(contextsStore.contexts.find((item) => item.is_everywhere) ?? null);
   const base = $derived(everywhereStyle(everywhere, contextsStore.defaults));
-  const here = $derived(solo ? { ...base, own: { cleanup: null, tone: null, formatting: null } } : groupStyle(context, base));
+  const here = $derived(solo ? { ...base, own: { cleanup: null, tone: null, formatting: null, send: null } } : groupStyle(context, base));
   const ownInstructions = $derived(context.custom_instructions?.trim() ?? '');
   const reads = $derived(readsInstructions(here.cleanup));
   const unusedNote = $derived(reads ? '' : here.cleanup === 'none' ? 'Not used while cleanup is off' : 'Not used by Basic cleanup');
@@ -93,6 +93,10 @@
   const formattingValue = $derived(here.own.formatting === null ? '' : here.own.formatting ? 'on' : 'off');
   const formattingOptions = $derived(withDefault(base.formatting ? 'On' : 'Off', [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]));
 
+  const sendValue = $derived(here.own.send === null ? '' : here.own.send ? 'on' : 'off');
+  const sendOptions = $derived(withDefault(base.send ? 'On' : 'Off', [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]));
+  const sendLabel = $derived(`Press Enter when I say “${contextsStore.sendPhrase}”`);
+
   const targets = $derived(contextsStore.targets.filter((target) => target.context_id === context.id));
   const hasT3 = $derived(!isAndroid && (solo || [...targets, ...contextsStore.subApps.filter((subApp) => subApp.context_id === context.id)].some((target) => isT3App(target.executable))));
 
@@ -124,6 +128,11 @@
     {:else}<CompactSelect value={formattingValue} options={formattingOptions} display={formattingValue ? undefined : `${base.formatting ? 'On' : 'Off'} (default)`} label="Smart spacing and capitalization" onchange={(value) => void save({ contextual_formatting_override: value === '' ? null : value === 'off' })} />{/if}
   </div>
   {#if !isMobile}
+    <div class="line" data-part="send">
+      <span class="name">{sendLabel}</span>
+      {#if solo}<Toggle checked={here.send} label={sendLabel} onchange={(on) => void run(saveEverywhereStyle({ send: on }))} />
+      {:else}<CompactSelect value={sendValue} options={sendOptions} display={sendValue ? undefined : `${base.send ? 'On' : 'Off'} (default)`} label={sendLabel} onchange={(value) => void save({ send_phrase_override: value === '' ? null : value === 'on' })} />{/if}
+    </div>
     <div class="line" data-part="chunks">
       <span class="name">Paste long text in chunks</span>
       <Toggle checked={context.paste_in_chunks} label="Paste in chunks" onchange={(value) => void save({ paste_in_chunks: value })} />

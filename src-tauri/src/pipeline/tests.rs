@@ -613,6 +613,7 @@ fn context_can_disable_contextual_formatting_without_changing_global_setting() {
         paste_in_chunks: true,
         t3_skill_mentions_disabled: false,
         contextual_formatting_override: Some(true),
+        send_phrase_override: None,
         pinned_at: None,
         created_at: String::new(),
         updated_at: String::new(),
@@ -646,6 +647,7 @@ fn style_context(
         custom_instructions: None,
         contextual_formatting_disabled: contextual_formatting_override == Some(true),
         contextual_formatting_override,
+        send_phrase_override: None,
         paste_in_chunks: false,
         t3_skill_mentions_disabled: false,
         pinned_at: None,
@@ -695,6 +697,8 @@ fn base_config() -> store::PipelineConfig {
         cleanup_intensity: "medium".into(),
         clipboard_phrase_enabled: false,
         clipboard_phrase: "paste clipboard here".into(),
+        send_phrase_enabled: false,
+        send_phrase: store::DEFAULT_SEND_PHRASE.into(),
         auto_learn_enabled: false,
         contextual_formatting_enabled: true,
         paste_in_chunks: false,
@@ -958,7 +962,7 @@ async fn injection_capture_keeps_provider_requests_live() {
     assert!(crate::testing::resolve_provider_fixture("cleanup", "groq", "model").is_none());
     let result = crate::core::injection::inject_text(
         "Public synthetic delivery", &WindowTarget::default(), false, false,
-        "casual", "en", false, false, &|| false,
+        "casual", "en", false, false, false, &|| false,
     ).await.unwrap();
     assert_eq!(result.text, "Public synthetic delivery");
     let deliveries = take_injections();
@@ -1415,6 +1419,83 @@ async fn pipeline_fixture_uses_cleanup_fallback_and_persists_history() {
         1
     );
     assert_eq!(fixture_hit_count("cleanup", "openai", "gpt-4o-mini"), 1);
+    reset();
+}
+
+#[test]
+fn send_phrase_follows_group_then_everywhere_then_setting() {
+    let resolve = |setting: bool, group: Option<Option<bool>>, everywhere: Option<bool>| {
+        let mut cfg = base_config();
+        cfg.send_phrase_enabled = setting;
+        let mut global = style_context(1, true, None, None, None);
+        global.send_phrase_override = everywhere;
+        let group = group.map(|value| {
+            let mut group = style_context(2, false, None, None, None);
+            group.send_phrase_override = value;
+            group
+        });
+        apply_app_style_overrides(&mut cfg, None, group.as_ref(), Some(&global));
+        cfg.send_phrase_enabled
+    };
+    assert!(!resolve(false, None, None));
+    assert!(resolve(true, None, None));
+    assert!(resolve(true, Some(None), None), "a group without a choice follows the setting");
+    assert!(!resolve(true, Some(Some(false)), None), "off for docs");
+    assert!(resolve(false, Some(Some(true)), None), "on for chat apps only");
+    assert!(resolve(false, Some(None), Some(true)));
+    assert!(!resolve(true, Some(Some(false)), Some(true)));
+    assert!(resolve(false, Some(Some(true)), Some(false)));
+}
+
+async fn send_phrase_dictation(config: store::PipelineConfig, spoken: &str, cleaned: &str) -> anyhow::Result<super::PipelineTestResult> {
+    reset();
+    set_enabled(true);
+    fixture("transcription", "groq", "whisper-large-v3-turbo", Some(spoken), None, None);
+    fixture("cleanup", "groq", "llama-3.3-70b-versatile", Some(cleaned), None, None);
+    run_pipeline_fixture(base_request(config)).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn send_phrase_leaves_history_and_asks_for_enter_with_cleanup_on_and_off() {
+    let _guard = harness_test_lock().lock().expect("harness lock");
+    for cleanup in [true, false] {
+        let mut config = base_config();
+        config.cleanup_enabled = cleanup;
+        config.send_phrase_enabled = true;
+        let result = send_phrase_dictation(config, "The build is green now, OK, send it.", "The build is green now.").await.expect("dictation");
+        assert_eq!(result.raw_text, "The build is green now");
+        assert!(!result.history_entry.clean_text.to_lowercase().contains("send"), "cleanup {cleanup}");
+        let injected = crate::testing::take_injections();
+        assert_eq!(injected.len(), 1);
+        assert!(injected[0].press_enter, "cleanup {cleanup}");
+        assert!(injected[0].text.starts_with("The build is green now"));
+    }
+    reset();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn send_phrase_is_ordinary_text_when_off_or_not_at_the_end() {
+    let _guard = harness_test_lock().lock().expect("harness lock");
+    for (enabled, spoken) in [(false, "The build is green now, okay, send it."), (true, "Okay, send it to Luke tomorrow.")] {
+        let mut config = base_config();
+        config.cleanup_enabled = false;
+        config.send_phrase_enabled = enabled;
+        let result = send_phrase_dictation(config, spoken, spoken).await.expect("dictation");
+        assert_eq!(result.raw_text, spoken);
+        assert!(!crate::testing::take_injections()[0].press_enter);
+    }
+    reset();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn only_the_send_phrase_pastes_nothing() {
+    let _guard = harness_test_lock().lock().expect("harness lock");
+    let mut config = base_config();
+    config.send_phrase_enabled = true;
+    let error = send_phrase_dictation(config, "Okay, send it.", "").await.err().expect("nothing to send");
+    assert_eq!(error.to_string(), super::NOTHING_TO_SEND);
+    assert!(crate::testing::take_injections().is_empty());
+    assert_eq!(fixture_hit_count("cleanup", "groq", "llama-3.3-70b-versatile"), 0);
     reset();
 }
 

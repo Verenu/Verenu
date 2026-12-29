@@ -311,6 +311,7 @@ mod tests {
             paste_in_chunks: false,
             t3_skill_mentions_disabled: false,
             contextual_formatting_override: None,
+            send_phrase_override: None,
             pinned_at: None,
             created_at: String::new(),
             updated_at: String::new(),
