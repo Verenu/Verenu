@@ -177,7 +177,8 @@ async fn list_in(folder: PathBuf, url: &str, fresh_for: Duration, patience: Dura
         let mut failed = turn.lock().await;
         let known = saved(&target);
         if known.as_ref().is_some_and(|(_, age)| *age < fresh_for) || failed.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) { return; }
-        let _consent = crate::legal_consent::network_permit().await;
+        // Held until the list is saved, so that deleting all data waits for it or comes first.
+        let Ok(_consent) = crate::legal_consent::network_permit().await else { return };
         let known = known.map(|(copy, _)| copy).filter(|copy| copy.json::<serde::de::IgnoredAny>().is_ok());
         *failed = match newest(&asked, known).await {
             Ok(copy) if copy.json::<serde::de::IgnoredAny>().is_ok() => {
@@ -352,6 +353,24 @@ pub(crate) mod tests {
         assert_eq!(ask(0).await.unwrap()["models"][0], 2);
         assert_eq!(asked(), before, "no new try right after a failed one");
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The permission is process-wide, so this runs in its own process, which has none.
+    #[tokio::test]
+    async fn a_list_is_neither_asked_for_nor_saved_while_all_data_is_being_deleted() {
+        const CHILD: &str = "VERENU_REFUSED_LIST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "api::fetch::tests::a_list_is_neither_asked_for_nor_saved_while_all_data_is_being_deleted"])
+                .env(CHILD, "1")
+                .status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        let folder = std::env::temp_dir().join(format!("verenu-lists-{}", uuid::Uuid::new_v4()));
+        let (url, heads) = server(|_| answer("200 OK", "", 3, b"[1]")).await;
+        assert!(list_in(folder.clone(), &url, Duration::ZERO, Duration::from_secs(5)).await.is_err());
+        assert!(heads.lock().unwrap().is_empty() && !folder.exists());
     }
 
     #[tokio::test]
