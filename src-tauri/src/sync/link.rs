@@ -254,6 +254,9 @@ struct Session<'a> {
     /// Where changes sent along with the greeting started.
     early: Option<i64>,
     backfill: Option<Backfill>,
+    /// The first page tells the other device where changes continue. Until it is sent, the
+    /// other device would drop them.
+    unopened: bool,
     cache: Option<i64>,
     cache_from: Option<i64>,
     look: bool,
@@ -305,6 +308,7 @@ where S: AsyncRead + AsyncWrite + Unpin {
         let mut session = Session::new(db, host, peer, dialed, std::mem::replace(&mut control.round_trip, Box::new(|| None)))?;
         loop {
             while let Some(frame) = session.next_frame()? { let _ = queue.send(frame); }
+            session.answer_asks();
             session.report(&mut event);
             let owed = session.owes.map(|at| at + LAZY_ACK);
             let deadline = owed.unwrap_or(session.kept_house + HOUSEKEEPING).min(session.kept_house + HOUSEKEEPING);
@@ -367,6 +371,8 @@ impl<'a> Session<'a> {
         let (position, early) = {
             let conn = lock(db)?;
             let tx = conn.unchecked_transaction()?;
+            // Unpairing may have come after the certificate was checked.
+            ensure!(sync_store::get_peer(&tx, peer)?.is_some(), "not paired with this device");
             engine::note_capabilities(&tx, peer)?;
             let (acked, snapshot) = sync_store::peer_send_position(&tx, peer)?;
             // Most reconnects carry a change or two. Send them with the greeting.
@@ -382,7 +388,7 @@ impl<'a> Session<'a> {
             out_steps: Steps::default(), in_steps: Steps::default(),
             connection: i64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into().expect("eight bytes")), wants: true, wanted: Vec::new(),
             greeted: false, their: None,
-            live: early.unwrap_or(0), told: early.unwrap_or(0), live_from: early, early, backfill: None, cache: None, cache_from: None,
+            live: early.unwrap_or(0), told: early.unwrap_or(0), live_from: early, early, backfill: None, unopened: false, cache: None, cache_from: None,
             look: early.is_some(),
             sent: 0, unanswered: VecDeque::new(), window: Window { limit: 12 << 10, fastest: None }, round_trip, row_bytes: 60.0,
             position, received: 0, confirmed: 0, owes: None, answer_now: false,
@@ -439,6 +445,7 @@ impl<'a> Session<'a> {
         let items = ledger::new_items(&conn, &self.peer, engine::shared_items(&conn, settings)?)?;
         frame.items = items.into_iter().filter(|item| !self.unanswered.iter().any(|sent| sent.items.contains(item))).collect();
         if self.their.is_some() && self.backfill.is_none() && self.fell_behind(&conn)? { self.start_backfill(ledger::log_head(&conn)?); }
+        if self.unopened { return Ok(()); }
         let (mut ops, to) = ledger::changes(&conn, &self.peer, self.live, limit)?;
         if self.their.is_some() && !self.wanted.is_empty() {
             let rows = std::mem::take(&mut self.wanted);
@@ -462,6 +469,7 @@ impl<'a> Session<'a> {
         self.backfill = Some(Backfill::new(self.live, head));
         self.live = head;
         self.live_from = Some(head);
+        self.unopened = true;
     }
 
     /// Rows for one message: a quarter of the window, so that messages keep flowing.
@@ -473,6 +481,7 @@ impl<'a> Session<'a> {
         let ops = { let conn = lock(self.db)?; let ops = place.next(&conn, &self.peer, limit)?; self.shaped(&conn, ops)? };
         self.backfill = (!place.done()).then_some(place);
         self.told = self.told.max(place.high);
+        self.unopened = false;
         frame.page = Some(Page { place, ops });
         Ok(())
     }
@@ -632,6 +641,7 @@ impl<'a> Session<'a> {
             ledger::unsend_shapes(&tx, &self.peer, self.connection)?;
         }
         self.backfill = hello.position.backfill;
+        self.unopened = false;
         if self.backfill.is_none() && (from == 0 || self.fell_behind(&tx)?) {
             if from == 0 { engine::log_unlogged_rows(&tx)?; }
             self.start_backfill(ledger::log_head(&tx)?);
@@ -663,11 +673,16 @@ impl<'a> Session<'a> {
             if let Some(reached) = reached { sync_store::set_peer_send_position(&tx, &self.peer, reached, false)?; }
             tx.commit()?;
         }
-        let done = |number: u64| number <= up_to;
-        let (ready, waiting) = std::mem::take(&mut self.asks).into_iter().partition(|(number, _)| done(*number));
+        self.wake()
+    }
+
+    /// Lets those go who wait for both devices to have everything.
+    fn answer_asks(&mut self) {
+        if self.position.backfill.is_some() { return; }
+        let answered = self.unanswered.front().map_or(self.sent, |sent| sent.number - 1);
+        let (ready, waiting) = std::mem::take(&mut self.asks).into_iter().partition(|(number, _)| *number <= answered);
         self.asks = waiting;
         for (_, ask) in ready { let _: std::result::Result<(), ()> = ask.send(()); }
-        self.wake()
     }
 
     /// Small jobs that are not worth doing for every message.

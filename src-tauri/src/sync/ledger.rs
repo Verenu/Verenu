@@ -234,6 +234,9 @@ pub fn apply(conn: &Connection, host: &dyn SyncHost, peer: &str, ops: Vec<SyncOp
         summary.deferred = false;
         for op in &ops {
             if engine::apply_received(conn, std::slice::from_ref(op), days)?.deferred {
+                // Another device may have sent a newer version of the row that waits as well.
+                let waits: Option<String> = conn.query_row_cached("SELECT op FROM sync_waiting WHERE table_name=?1 AND row_uuid=?2", [&op.table, &op.row_uuid], |r| r.get(0)).optional()?;
+                if waits.and_then(|waits| serde_json::from_str::<SyncOp>(&waits).ok()).is_some_and(|waits| waits.stamp() > op.stamp()) { continue; }
                 conn.execute_cached("INSERT OR REPLACE INTO sync_waiting(table_name,row_uuid,op) VALUES (?1,?2,?3)", params![op.table, op.row_uuid, serde_json::to_string(op)?])?;
             }
         }

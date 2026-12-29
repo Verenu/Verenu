@@ -224,6 +224,8 @@ class Lab {
   record(row) {
     const full = { label: args.label ?? '', link: this.link, ...row };
     this.rows.push(full);
+    // The rest is still measured, but a run that lost or missed something must not look fine.
+    if (full.failed || full.equal === false || full.missed) process.exitCode = 1;
     log(JSON.stringify(full));
     if (args.out) fs.writeFileSync(args.out, JSON.stringify(this.rows, null, 1));
   }
