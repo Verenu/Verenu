@@ -36,8 +36,8 @@ pub(super) fn capture_is_usable(duration_ms: u64, gate_rms: f32, min_rms: f32) -
     duration_ms >= MIN_RECORDING_MS && gate_rms >= min_rms
 }
 
+/// The writer deletes its own files, because a slow disk must not hold up the dictation.
 fn disable_recovery_after_write_failure(app: &AppHandle) {
-    super::failover::abandon_live();
     if let Some(state) = app.try_state::<SharedState>() {
         // The next recording may have its own already.
         if let Some(mut st) = lock_state(state.inner()).ok().filter(|st| !st.is_capturing()) {

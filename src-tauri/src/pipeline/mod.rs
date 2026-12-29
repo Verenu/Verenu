@@ -1029,6 +1029,7 @@ async fn work_on_recording(recording: StoppedRecording) {
     };
 
     let vad_span = diagnostics::start_span(trace_guard.trace_id(), "vad_gate", Some("vad"), None);
+    telemetry.capture_closed();
     telemetry.start_stage(Stage::Vad);
     let (vad_result, vad_duration) = tokio::select! {
         result = vad_handle => match result {

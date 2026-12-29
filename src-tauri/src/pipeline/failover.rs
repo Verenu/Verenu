@@ -419,7 +419,11 @@ fn discard_unused(root: &Path) {
 
 /// Deletes the unfinished files of one recording, and leaves those of another alone.
 pub fn abandon_live_of(id: &str) {
-    let live = slot_dir(&failover_dir(), true);
+    abandon_live_in(&failover_dir(), id);
+}
+
+fn abandon_live_in(root: &Path, id: &str) {
+    let live = slot_dir(root, true);
     if dir_id(&live).as_deref() == Some(id) {
         delete_dir(&live);
     }
@@ -1055,7 +1059,12 @@ enum WriterMessage {
     Finish,
 }
 
+/// How long a dictation waits for a slow disk before it goes on without its recovery copy.
+const FINISH_TIMEOUT: Duration = Duration::from_millis(500);
+
 struct AsyncLiveWriter {
+    root: PathBuf,
+    id: String,
     tx: Option<std::sync::mpsc::SyncSender<WriterMessage>>,
     handle: Option<std::thread::JoinHandle<()>>,
     failed: Arc<AtomicBool>,
@@ -1098,7 +1107,26 @@ impl DurableSink for AsyncLiveWriter {
             let _ = tx.try_send(WriterMessage::Finish);
         }
         if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
+            let started = Instant::now();
+            // After a failure there is no copy left to wait for.
+            while !handle.is_finished() && !self.failed.load(Ordering::Acquire) && started.elapsed() < FINISH_TIMEOUT {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+            } else {
+                log::warn!("failover: the disk is too slow, so the dictation goes on without a recovery copy");
+                self.failed.store(true, Ordering::Release);
+                // The next recording keeps its files back until these are gone.
+                let closing = Closing::begin();
+                let (root, id) = (self.root.clone(), self.id.clone());
+                std::thread::spawn(move || {
+                    let _ = handle.join();
+                    // The writer may have finished just before it was given up.
+                    abandon_live_in(&root, &id);
+                    drop(closing);
+                });
+            }
         }
         if self.failed.load(Ordering::Acquire) {
             Err(DurableSinkError::Disk)
@@ -1211,6 +1239,7 @@ pub fn open_live_writer(
     let failed = Arc::new(AtomicBool::new(false));
     let failed_thread = Arc::clone(&failed);
     let (app, state) = (app.clone(), state.clone());
+    let writer_id = id.clone();
     let open = move |prepend: Option<&[f32]>| {
         LiveWriter::open_with_context(failover_dir(), id.clone(), prepend, context_id, Some(app.clone()), Some(state.clone()))
             .inspect_err(|error| report_open_failure(&app, &state, &id, error))
@@ -1232,6 +1261,8 @@ pub fn open_live_writer(
         std::thread::spawn(move || write_recording(writer, Early::default(), &rx, &failed_thread))
     };
     Some(Box::new(AsyncLiveWriter {
+        root: failover_dir(),
+        id: writer_id,
         tx: Some(tx),
         handle: Some(handle),
         failed,
@@ -1435,6 +1466,8 @@ mod tests {
         tx.send(WriterMessage::Samples(vec![0.1])).unwrap();
         let failed = Arc::new(AtomicBool::new(false));
         let mut writer = AsyncLiveWriter {
+            root: test_root(),
+            id: "full".into(),
             tx: Some(tx),
             handle: None,
             failed,
@@ -1444,6 +1477,41 @@ mod tests {
         assert_eq!(result, Err(DurableSinkError::Backpressure));
         assert!(started.elapsed() < Duration::from_millis(100));
         assert_eq!(writer.finish(), Err(DurableSinkError::Disk));
+    }
+
+    #[test]
+    fn a_stuck_disk_does_not_hold_up_the_dictation() {
+        for already_failed in [true, false] {
+            let root = test_root();
+            let id = format!("stuck-{already_failed}");
+            write_slot(&root, true, &id, FailoverKind::Recording, now_unix(), &loud_ms(1000)).unwrap();
+            let (disk, stuck) = std::sync::mpsc::channel::<()>();
+            let mut writer = AsyncLiveWriter {
+                root: root.clone(),
+                id,
+                tx: None,
+                handle: Some(std::thread::spawn(move || {
+                    let _ = stuck.recv_timeout(Duration::from_secs(20));
+                })),
+                failed: Arc::new(AtomicBool::new(already_failed)),
+            };
+            let before = closing_now();
+            let started = Instant::now();
+            assert_eq!(writer.finish(), Err(DurableSinkError::Disk));
+            let limit = if already_failed { Duration::from_millis(250) } else { Duration::from_secs(5) };
+            assert!(started.elapsed() < limit, "{:?}", started.elapsed());
+            let held: Vec<u64> = closing_now().into_iter().filter(|number| !before.contains(number)).collect();
+            assert!(!held.is_empty(), "the next recording has to wait with its files");
+            assert!(load_slot(&root, true).is_some());
+            // Once the disk answers, the copy that nobody needs goes away.
+            drop(disk);
+            let started = Instant::now();
+            while slot_dir(&root, true).exists() && started.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(load_slot(&root, true).is_none(), "it would come back as an unfinished recording");
+            delete_all(&root);
+        }
     }
 
     #[test]

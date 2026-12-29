@@ -45,7 +45,7 @@ export interface LogSummary {
 
 const STAGE_LABELS: Record<string, string> = {
   permission: 'Permission check',
-  capture: 'Recording',
+  capture: 'Finish recording',
   vad: 'Speech detection',
   preprocessing: 'Audio preparation',
   transcription: 'Transcription',

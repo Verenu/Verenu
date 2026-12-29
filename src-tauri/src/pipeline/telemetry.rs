@@ -192,6 +192,16 @@ impl PipelineTelemetry {
         }
     }
 
+    /// Everything between the end of the recording and the first step, such as closing the microphone.
+    pub(super) fn capture_closed(&self) {
+        let duration_ms = self.started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let stage = Stage::Capture.as_str();
+        if let Ok(mut stages) = self.log_stages.lock() {
+            stages.push(serde_json::json!({"stage": stage, "duration_ms": duration_ms, "status": "ok"}));
+        }
+        self.record(|record| record.stages.push(StageTiming { stage, duration_ms, model: None }));
+    }
+
     pub(super) fn recording_finished(&self, duration_ms: u64) {
         self.record(|record| record.audio_ms = Some(duration_ms));
         self.steps(|steps| steps.recorded(duration_ms));
@@ -526,6 +536,19 @@ mod tests {
         assert_eq!(log_at_delivery["stages"][0]["duration_ms"], 250);
         assert!(telemetry.history_log(1, 1000, &[])["total_ms"].as_u64().unwrap() >= log_at_delivery["total_ms"].as_u64().unwrap() + 35);
         assert_eq!(telemetry.history_log(1, 1000, &[])["stages"][1]["duration_ms"], log_at_delivery["stages"][1]["duration_ms"]);
+    }
+
+    #[test]
+    fn history_log_counts_the_time_it_took_to_close_the_recording() {
+        let (_, telemetry) = run();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        telemetry.capture_closed();
+        telemetry.start_stage(Stage::Vad);
+        telemetry.complete_stage(None);
+        let log = telemetry.history_log(1, 1000, &[]);
+        assert_eq!(log["stages"][0]["stage"], "capture");
+        let counted: u64 = log["stages"].as_array().unwrap().iter().filter_map(|stage| stage["duration_ms"].as_u64()).sum();
+        assert!(counted >= 40 && log["total_ms"].as_u64().unwrap() - counted < 20, "{log}");
     }
 
     #[test]
