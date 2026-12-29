@@ -102,6 +102,7 @@ enum SettingKind {
     AppMappings,
     Hotkey,
     ClipboardPhrase,
+    SendPhrase,
     SubAppChord,
     ControlKey,
 }
@@ -207,6 +208,8 @@ setting_specs! {
     CAPS_LOCK_UPPERCASE: Bool = true,
     CLIPBOARD_PHRASE_ENABLED: Bool = true,
     CLIPBOARD_PHRASE: ClipboardPhrase = true,
+    SEND_PHRASE_ENABLED: Bool = true,
+    SEND_PHRASE: SendPhrase = true,
     LEGACY_FEATURES_ENABLED: Bool = true,
     SYNC_ENABLED: Bool = false,
     SYNC_MUTING_ENABLED: Bool = false,
@@ -229,6 +232,7 @@ pub(crate) fn agent_setting_schema(key: &str) -> Option<serde_json::Value> {
         SettingKind::TranscriptionLanguage => json!({"type": "string", "enum": store::TRANSCRIPTION_LANGUAGE_OPTIONS.iter().map(|(code, _)| *code).collect::<Vec<_>>() }),
         SettingKind::CleanupPromptOverride => json!({"type": "string", "maxLength": CLEANUP_PROMPT_OVERRIDE_CHAR_LIMIT}),
         SettingKind::Provider => json!({"type": "string", "description": "A built-in provider or custom:<canonical UUID>", "built_in_values": store::PROVIDERS}),
+        SettingKind::SendPhrase => json!({"type": "string", "minLength": 1, "maxLength": 80, "description": "Spoken at the end of a dictation, it is removed and Enter is pressed after the text has landed."}),
         SettingKind::DuckTarget => json!({"type":"integer", "minimum":0, "maximum":100}),
         SettingKind::DuckFadeMs => json!({"type":"integer", "minimum":0, "maximum":5000}),
         SettingKind::DuckCurve => json!({"enum":["linear", "smooth"]}),
@@ -412,6 +416,10 @@ pub fn validate_setting(key: &str, value: &serde_json::Value) -> Result<(), Stri
             .as_str()
             .map(store::normalize_clipboard_phrase)
             .is_some_and(|v| store::is_valid_clipboard_phrase(&v)),
+        SettingKind::SendPhrase => value
+            .as_str()
+            .map(store::normalize_clipboard_phrase)
+            .is_some_and(|v| store::is_valid_send_phrase(&v)),
         SettingKind::StringArray => is_non_empty_string_array(value),
         SettingKind::CleanupPromptOverride => is_cleanup_prompt_override(value),
         SettingKind::StylePromptInstructions => value.as_object().is_some_and(|map| {
@@ -556,6 +564,17 @@ mod setting_key_tests {
         ] {
             assert!(validate_setting(store::HOTKEY, &codes).is_err());
         }
+    }
+
+    #[test]
+    fn send_phrase_needs_words() {
+        for phrase in ["okay, send it", "abschicken", "送信して", " ship  it "] {
+            assert!(validate_setting(store::SEND_PHRASE, &serde_json::json!(phrase)).is_ok(), "{phrase}");
+        }
+        for phrase in ["", "   ", ",.!", &"x".repeat(81)] {
+            assert!(validate_setting(store::SEND_PHRASE, &serde_json::json!(phrase)).is_err(), "{phrase}");
+        }
+        assert!(validate_setting(store::SEND_PHRASE, &serde_json::Value::Null).is_err());
     }
 
     #[test]
@@ -1474,6 +1493,8 @@ pub struct AllSettings {
     pub cleanup_intensity: Option<String>,
     pub clipboard_phrase: Option<String>,
     pub clipboard_phrase_enabled: Option<bool>,
+    pub send_phrase: Option<String>,
+    pub send_phrase_enabled: Option<bool>,
     pub legacy_features_enabled: Option<bool>,
     pub sync_enabled: Option<bool>,
     pub sync_muting_enabled: Option<bool>,
@@ -1586,6 +1607,8 @@ all_settings! {
     cleanup_intensity = str_val(store::CLEANUP_INTENSITY),
     clipboard_phrase = str_val(store::CLIPBOARD_PHRASE),
     clipboard_phrase_enabled = bool_val(store::CLIPBOARD_PHRASE_ENABLED),
+    send_phrase = str_val(store::SEND_PHRASE),
+    send_phrase_enabled = bool_val(store::SEND_PHRASE_ENABLED),
     legacy_features_enabled = bool_val(store::LEGACY_FEATURES_ENABLED),
     sync_enabled = bool_val(store::SYNC_ENABLED),
     sync_muting_enabled = bool_val(store::SYNC_MUTING_ENABLED),

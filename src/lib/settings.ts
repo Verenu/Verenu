@@ -152,6 +152,8 @@ export type SettingsValueMap = {
   caps_lock_uppercase_enabled: boolean;
   clipboard_phrase_enabled: boolean;
   clipboard_phrase: string;
+  send_phrase_enabled: boolean;
+  send_phrase: string;
   history_retention: HistoryRetention;
   github_username: string;
   local_model_memory_policy: LocalModelMemoryPolicy;

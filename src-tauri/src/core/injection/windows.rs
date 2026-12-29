@@ -323,6 +323,7 @@ pub(super) async fn inject_text(
     target: &crate::core::window_geometry::WindowTarget,
     options: &Options<'_>,
     paste_in_chunks: bool,
+    press_enter: bool,
     quiet: &super::Quiet<'_>,
 ) -> anyhow::Result<InjectionOutcome> {
     use ::windows::Win32::Foundation::HWND;
@@ -378,6 +379,7 @@ pub(super) async fn inject_text(
     let mut restore_guard = ClipboardRestoreGuard::new(saved);
     if paste_in_chunks { restore_guard.expected_sequence = Some(clipboard_before_snapshot); }
 
+    let was_focused = crate::core::window_context::get_foreground_hwnd() == target_hwnd;
     if target_hwnd != 0 {
         let _ = unsafe { SetForegroundWindow(HWND(target_hwnd as *mut core::ffi::c_void)) };
         tokio::time::sleep(tokio::time::Duration::from_millis(REFOCUS_SETTLE_MS)).await;
@@ -396,13 +398,13 @@ pub(super) async fn inject_text(
         },
     };
 
-    let mut injection_probe = if options.contextual_caps || options.auto_spacing {
+    let mut injection_probe = if options.contextual_caps || options.auto_spacing || press_enter {
         crate::core::context_probe::read_injection_context_probe().await
     } else {
         unavailable_injection_probe()
     };
 
-    if (options.contextual_caps || options.auto_spacing)
+    if (options.contextual_caps || options.auto_spacing || press_enter)
         && crate::core::window_context::get_foreground_hwnd() != target_hwnd
     {
         log::debug!(
@@ -435,7 +437,12 @@ pub(super) async fn inject_text(
             return Err(error);
         }
         insertion::pasted(&adjusted, options, &place, &injection_probe);
-        return Ok(InjectionOutcome::new(plan, &injection_probe));
+        let mut outcome = InjectionOutcome::new(plan, &injection_probe);
+        if press_enter {
+            outcome.enter = enter::press_when_landed(target, target, was_focused, &injection_probe, &adjusted, quiet).await;
+            forget_sent(outcome.enter, &place);
+        }
+        return Ok(outcome);
     }
     let text_to_inject = adjusted.as_str();
     let wide: Vec<u16> = text_to_inject
@@ -533,7 +540,20 @@ pub(super) async fn inject_text(
         ki(VK_CONTROL, KEYEVENTF_KEYUP.0),
     ];
     unsafe { SendInput(&paste, std::mem::size_of::<INPUT>() as i32) };
-    tokio::time::sleep(tokio::time::Duration::from_millis(PASTE_SETTLE_MS)).await;
+    let settled = tokio::time::Instant::now() + tokio::time::Duration::from_millis(PASTE_SETTLE_MS);
+    let enter = if press_enter {
+        enter::press_when_landed(target, target, was_focused, &injection_probe, &adjusted, quiet).await
+    } else {
+        Enter::NotAsked
+    };
+    if enter == Enter::Pressed {
+        // The text was seen in the field, so there is nothing left to verify.
+        insertion::pasted(&adjusted, options, &place, &injection_probe);
+        forget_sent(enter, &place);
+        restore_guard.restore_now();
+        return Ok(InjectionOutcome { enter, ..InjectionOutcome::new(plan, &injection_probe) });
+    }
+    tokio::time::sleep_until(settled).await;
     // Before the check below, which can take long enough for the user to type.
     insertion::pasted(&adjusted, options, &place, &injection_probe);
 
@@ -609,5 +629,29 @@ pub(super) async fn inject_text(
         }
     }
 
-    Ok(InjectionOutcome::new(plan, &injection_probe))
+    Ok(InjectionOutcome { enter, ..InjectionOutcome::new(plan, &injection_probe) })
+}
+
+pub(super) fn press_enter() -> Result<(), enter::Withheld> {
+    use ::windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+        KEYEVENTF_KEYUP, VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
+    };
+    // Shift+Enter or Ctrl+Enter would do something else.
+    let held = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+        .iter()
+        // SAFETY: a plain query with constant arguments.
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0);
+    if held {
+        return Err(enter::Withheld::KeysInUse);
+    }
+    let key = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_RETURN, dwFlags: flags, ..Default::default() } },
+    };
+    let events = [key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)];
+    crate::core::hotkey::begin_synthetic_paste_suppression(100);
+    // SAFETY: `events` is a valid array of correctly sized structures.
+    let sent = unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) };
+    if sent == events.len() as u32 { Ok(()) } else { Err(enter::Withheld::KeyFailed) }
 }

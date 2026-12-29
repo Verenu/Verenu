@@ -77,6 +77,7 @@ pub struct AppliedSettings {
     pub caps_lock_uppercase: bool,
     pub voice_commands: bool,
     pub clipboard_phrase: bool,
+    pub send_phrase: bool,
     pub paste_in_chunks: bool,
     pub auto_learn: bool,
     pub t3_skills: bool,

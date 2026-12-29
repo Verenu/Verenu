@@ -14,6 +14,8 @@ pub(super) struct PipelineCompletionContext<'a> {
     pub(super) target_hwnd: usize,
     pub(super) target: crate::core::window_geometry::WindowTarget,
     pub(super) cfg: &'a store::PipelineConfig,
+    /// The dictation ended with the send phrase.
+    pub(super) press_enter: bool,
     pub(super) profile: &'a str,
     pub(super) process_name: String,
     pub(super) cleanup_cache_key: String,
@@ -316,6 +318,7 @@ pub(super) async fn finalize_pipeline_completion(
             case_decision: "setup_try_event",
             probe_source: "unavailable",
             selection_state: "unknown",
+            enter: injection::Enter::NotAsked,
         }
     } else if delivery == Delivery::Clipboard {
         log::info!("pipeline: self-inject detected — clipboard fallback");
@@ -332,6 +335,7 @@ pub(super) async fn finalize_pipeline_completion(
             case_decision: "clipboard_fallback",
             probe_source: "unavailable",
             selection_state: "unknown",
+            enter: injection::Enter::NotAsked,
         }
     } else {
         match injection::inject_text(
@@ -345,6 +349,7 @@ pub(super) async fn finalize_pipeline_completion(
             &ctx.cfg.transcription_language,
             protected_initial_case,
             ctx.cfg.paste_in_chunks,
+            ctx.press_enter,
             &|| lock_state(state).is_ok_and(|st| st.is_capturing()),
         )
         .await
@@ -377,6 +382,7 @@ pub(super) async fn finalize_pipeline_completion(
                     case_decision: "inject_failed",
                     probe_source: "unavailable",
                     selection_state: "unknown",
+                    enter: injection::Enter::NotAsked,
                 }
             }
         }
@@ -385,9 +391,10 @@ pub(super) async fn finalize_pipeline_completion(
     // One line per dictation, with the outcome and timings but no text, so triage can
     // see how each dictation ended without opening the database.
     log::info!(
-        "pipeline: dictation outcome id={} result={} event_only={} words={} duration_ms={} inject_ms={}",
+        "pipeline: dictation outcome id={} result={} enter={} event_only={} words={} duration_ms={} inject_ms={}",
         entry.id,
         injected.case_decision,
+        injected.enter.as_str(),
         event_only,
         entry.words,
         ctx.duration_ms,
@@ -464,13 +471,17 @@ pub(super) async fn finalize_pipeline_completion(
             "pipeline: preserving terminal pill state case_decision={}",
             injected.case_decision
         );
+    } else if let injection::Enter::Withheld(_) = injected.enter {
+        super::pill::show_hint_pill(app, "Pasted, but Enter was not pressed");
     } else if let Some(message) = clipboard_warning {
         super::show_clipboard_warning_pill(app, message);
     } else {
         super::show_done_pill(app);
     }
 
+    // Enter empties the field, which would look like the user had deleted the text.
     if ctx.clipboard_plan.is_none()
+        && injected.enter != injection::Enter::Pressed
         && !matches!(
             injected.case_decision,
             "inject_failed" | "clipboard_fallback" | "android_accessibility_handoff"
@@ -582,6 +593,7 @@ mod tests {
                 case_decision,
                 probe_source: "unavailable",
                 selection_state: "unknown",
+                enter: injection::Enter::NotAsked,
             };
             counts.record_after_delivery(&db, &delivered).await;
             // Awaited, so a reload triggered straight afterwards sees all three.
