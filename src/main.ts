@@ -19,6 +19,7 @@ async function start() {
   try {
     await initializeDevSession();
     App = (await import('./App.svelte')).default;
+    await (await import('./lib/pageMemory.svelte')).restorePage();
   } catch (error) {
     const root = document.getElementById('app') as HTMLElement;
     const page = document.createElement('main');

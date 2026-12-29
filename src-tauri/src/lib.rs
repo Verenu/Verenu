@@ -64,6 +64,10 @@ mod instance_handoff;
 mod sync;
 mod system;
 #[cfg(desktop)]
+mod background_checks;
+#[cfg(desktop)]
+mod main_window;
+#[cfg(desktop)]
 mod update_restart;
 #[cfg(desktop)]
 mod update_status;
@@ -94,8 +98,6 @@ pub(crate) fn is_dev_session() -> bool {
     false
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) use app_setup::hide_main_window;
 pub(crate) use app_setup::{
     app_data_dir, app_db_path, fatal_startup_error, show_main_window, start_frontend_watchdog,
     FrontendReadiness,
@@ -479,8 +481,14 @@ pub fn run() {
                 crate::data::credentials::migrate_from_store(app.handle(), &settings);
             }
             #[cfg(target_os = "linux")]
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window("main").filter(|_| is_dev_session()) {
                 crate::system::linux_webview::configure_window(&window);
+            }
+            #[cfg(desktop)]
+            main_window::watch(app.handle());
+            #[cfg(desktop)]
+            if !is_dev_session() {
+                background_checks::start(app.handle());
             }
             if let Err(error) = app_access::manage(app.handle()) {
                 log::warn!("App access is unavailable: {error}");
@@ -639,22 +647,12 @@ pub fn run() {
 
             #[cfg(desktop)]
             app_tray::setup_tray(app)?;
-            #[cfg(target_os = "linux")]
+            #[cfg(desktop)]
             if let Some(window) = app.get_webview_window("main") {
-                crate::system::linux_titlebar::enable(&window).map_err(|error| {
+                main_window::configure(&window).map_err(|error| {
                     let source: Box<dyn std::error::Error> = Box::new(std::io::Error::other(error));
                     tauri::Error::Setup(source.into())
                 })?;
-            }
-            #[cfg(target_os = "windows")]
-            if let Some(window) = app.get_webview_window("main") {
-                let theme = window.theme().ok();
-                crate::system::windows_titlebar::enable(&window, theme)
-                    .map_err(|error| {
-                        let source: Box<dyn std::error::Error> = Box::new(std::io::Error::other(error));
-                        tauri::Error::Setup(source.into())
-                    })?;
-                app_tray::apply_runtime_icons(app.handle(), theme);
             }
             app_hotkey::setup_hotkey(app, shared.clone());
             media::mic_mute_trigger::setup(app, shared.clone());
@@ -788,9 +786,7 @@ pub fn run() {
                     }
                     #[cfg(all(target_os = "linux", target_env = "gnu"))]
                     {
-                        let main_hidden = app_handle.get_webview_window("main")
-                            .and_then(|window| window.is_visible().ok())
-                            .is_some_and(|visible| !visible);
+                        let main_hidden = main_window::is_hidden(&app_handle);
                         memory_reclaimer.reclaim(&capture_state, main_hidden).await;
                     }
                 }
@@ -799,6 +795,14 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // The tray icon follows the system theme while the main window is closed too.
+            #[cfg(desktop)]
+            if let (tauri::WindowEvent::ThemeChanged(theme), "pill") = (event, window.label()) {
+                let app = window.app_handle();
+                if main_window::page_is_gone(app) && app_tray::appearance_mode(app).as_deref().unwrap_or("system") == "system" {
+                    apply_runtime_icons(app, Some(*theme));
+                }
+            }
             if window.label() == "main" {
                 match event {
                     tauri::WindowEvent::CloseRequested { api, .. } => {
@@ -807,14 +811,10 @@ pub fn run() {
                         }
                         api.prevent_close();
                         crate::analytics::setup_closed(window.app_handle(), "window_closed");
-                        #[cfg(target_os = "macos")]
-                        {
-                            hide_main_window(window.app_handle());
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        {
-                            window.hide().ok();
-                        }
+                        #[cfg(desktop)]
+                        main_window::close(window);
+                        #[cfg(not(desktop))]
+                        window.hide().ok();
                     }
                     #[cfg(target_os = "macos")]
                     tauri::WindowEvent::Resized(_) if window.is_minimized().unwrap_or(false) => {
@@ -941,6 +941,10 @@ pub fn run() {
             commands::open_microphone_settings,
             commands::restart_app,
             commands::frontend_ready,
+            #[cfg(desktop)] main_window::page_memory,
+            #[cfg(desktop)] main_window::keep_page_memory,
+            #[cfg(desktop)] main_window::set_page_busy,
+            #[cfg(desktop)] main_window::page_listening,
             commands::reset_macos_core_permissions,
             commands::get_recent,
             commands::get_dictation_log,
@@ -1136,7 +1140,15 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { .. } = _event {
                 show_main_window(_app);
             }
-            if let tauri::RunEvent::ExitRequested { .. } = _event {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = &_event {
+                // The tray keeps Verenu running after its last window is gone.
+                #[cfg(desktop)]
+                if code.is_none() && !crate::system::session::system_is_shutting_down() {
+                    api.prevent_exit();
+                    return;
+                }
+                #[cfg(not(desktop))]
+                let _ = (code, api);
                 log::info!("app exit requested");
             }
             if let tauri::RunEvent::Exit = _event {

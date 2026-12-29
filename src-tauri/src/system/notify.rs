@@ -273,14 +273,29 @@ pub fn notify_provider_and_global_message(
         (false, false) => format!("{provider_summary}\n\n{global_message}"),
         (false, true) => provider_summary.to_owned(),
         (true, false) => global_message.to_owned(),
-        (true, true) => return Err("Notification message is empty.".to_owned()),
+        // Everything works again, so the next notice is news even if it says the same.
+        (true, true) => {
+            *last_service_notice() = None;
+            return Ok(());
+        }
     };
+    // The page may be a new one that does not know what was already said.
+    if last_service_notice().as_ref() == Some(&body) {
+        return Ok(());
+    }
     show(
         app,
         "Verenu service notice",
-        body,
+        body.clone(),
         NotificationDestination::Home,
-    )
+    )?;
+    *last_service_notice() = Some(body);
+    Ok(())
+}
+
+fn last_service_notice() -> std::sync::MutexGuard<'static, Option<String>> {
+    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    LAST.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 pub fn notify_test_notification(app: &AppHandle, notification_type: &str) -> Result<(), String> {
@@ -292,11 +307,14 @@ pub fn notify_test_notification(app: &AppHandle, notification_type: &str) -> Res
             "Parakeet finished downloading and is ready to use.",
             NotificationDestination::Models,
         ),
-        "service" => notify_provider_and_global_message(
+        "service" => {
+            *last_service_notice() = None;
+            notify_provider_and_global_message(
             app,
             "Groq: Some requests may be delayed or unavailable.",
             "Verenu has an important service update.",
-        ),
+        )
+        }
         other => Err(format!("Unknown notification test type: {other}")),
     }
 }
@@ -322,9 +340,7 @@ fn show_windows(
             handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
                 if response.is_default_action() {
                     crate::show_main_window(&app);
-                    if let Err(err) = app.emit("verenu:notification-clicked", destination) {
-                        log::debug!("notify: could not emit notification click event: {err}");
-                    }
+                    crate::main_window::tell(&app, "verenu:notification-clicked", destination);
                 }
             })
         {

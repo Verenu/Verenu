@@ -6,6 +6,8 @@ import { ensureNotificationPermission } from './notifications';
 
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 let automaticCheckInFlight = false;
+/** Kept with the page memory, so reopening the window does not ask again. */
+export const updateChecks = { at: 0, restored: false, noted: () => {} };
 
 async function checkForAutomaticUpdates(active: () => boolean): Promise<void> {
   if (automaticCheckInFlight || appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging) return;
@@ -17,6 +19,8 @@ async function checkForAutomaticUpdates(active: () => boolean): Promise<void> {
 
   try {
     update = await invoke<UpdateInfo | null>('check_for_update');
+    updateChecks.at = Date.now();
+    updateChecks.noted();
   } catch (error) {
     console.warn('Automatic update check failed:', error);
     return;
@@ -76,11 +80,15 @@ async function checkForAutomaticUpdates(active: () => boolean): Promise<void> {
 export function startAutomaticUpdateChecks(): () => void {
   let active = true;
   const check = () => { void checkForAutomaticUpdates(() => active); };
-  check();
-
-  const timer = window.setInterval(() => {
+  let timer: number | undefined;
+  const age = updateChecks.restored ? Date.now() - updateChecks.at : -1;
+  updateChecks.restored = false;
+  if (age >= 0 && age < UPDATE_CHECK_INTERVAL_MS) {
+    timer = window.setTimeout(() => { check(); timer = window.setInterval(check, UPDATE_CHECK_INTERVAL_MS); }, UPDATE_CHECK_INTERVAL_MS - age);
+  } else {
     check();
-  }, UPDATE_CHECK_INTERVAL_MS);
+    timer = window.setInterval(check, UPDATE_CHECK_INTERVAL_MS);
+  }
   window.addEventListener('online', check);
   // Sent by MainActivity.kt when the user taps the update notification of the daily background check.
   const show = () => {

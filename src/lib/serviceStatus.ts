@@ -1,5 +1,6 @@
 import type { GlobalMessage, ProviderStatusAlert } from './stores';
 import { appStore } from './stores';
+import { isAndroid } from './platform';
 import { invoke, isTauriRuntime, listen } from './tauri';
 import { ensureNotificationPermission, isNotificationPermissionGranted } from './notifications';
 
@@ -7,6 +8,9 @@ const CHECK_INTERVAL_MS = 30 * 60 * 1000;
 // Spreads installs out so they do not all call the server at the same moment.
 const CHECK_JITTER_MS = 5 * 60 * 1000;
 const SERVICE_CHECKS_SETTING = 'verenu_service_checks_enabled';
+
+/** Kept with the page memory, so reopening the window does not ask again. */
+export const serviceChecks = { at: 0, restored: false, noted: () => {} };
 
 let serviceChecksEnabled = true;
 let serviceChecksPreference: Promise<boolean> | null = null;
@@ -88,6 +92,7 @@ export async function checkStatus(): Promise<void> {
     console.warn('Global message check failed:', messageResult.reason);
   }
 
+  serviceChecks.noted();
   if (alertsResult.status !== 'fulfilled' || messageResult.status !== 'fulfilled') {
     return;
   }
@@ -95,6 +100,8 @@ export async function checkStatus(): Promise<void> {
   const globalMessage = appStore.globalMessage;
   const providerAlerts = appStore.providerStatusAlerts;
   if (providerAlerts.length === 0 && !globalMessage) {
+    // Verenu remembers the last notice for the next page, so it hears that this one is over.
+    if (!isAndroid) void invoke('notify_provider_and_global_message', { providerSummary: '', globalMessage: '' }).catch(() => {});
     lastStatusNotificationKey = null;
     lastStatusPermissionDeniedKey = null;
     inFlightStatusNotificationKey = null;
@@ -166,12 +173,11 @@ async function isMainWindowVisible(): Promise<boolean> {
 export function startProviderStatusChecks(): () => void {
   let disposed = false;
   let timer: number | undefined;
-  let lastCheck = 0;
   let dictatedSinceCheck = false;
   const unlisteners: Array<() => void> = [];
 
   const check = () => {
-    lastCheck = Date.now();
+    serviceChecks.at = Date.now();
     dictatedSinceCheck = false;
     void checkStatus();
   };
@@ -186,7 +192,7 @@ export function startProviderStatusChecks(): () => void {
   };
   // Catch up when someone opens the window after skipped checks.
   const checkIfStale = () => {
-    if (Date.now() - lastCheck >= CHECK_INTERVAL_MS) check();
+    if (Date.now() - serviceChecks.at >= CHECK_INTERVAL_MS) check();
   };
   const on = (event: string, handler: () => void) => {
     listen(event, handler)
@@ -197,7 +203,9 @@ export function startProviderStatusChecks(): () => void {
       .catch(() => {});
   };
 
-  check();
+  if (serviceChecks.restored) checkIfStale();
+  else check();
+  serviceChecks.restored = false;
   schedule();
   window.addEventListener('focus', checkIfStale);
   on('verenu:recheck-provider-status', check);

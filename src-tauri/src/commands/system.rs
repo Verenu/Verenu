@@ -7,9 +7,11 @@ pub fn frontend_ready(
     readiness: tauri::State<'_, crate::FrontendReadiness>,
 ) -> Result<(), String> {
     match window.label() {
-        "main" => readiness
-            .main
-            .store(true, std::sync::atomic::Ordering::Release),
+        "main" => {
+            readiness.main.store(true, std::sync::atomic::Ordering::Release);
+            #[cfg(desktop)]
+            crate::main_window::drawn();
+        }
         "pill" => readiness
             .pill
             .store(true, std::sync::atomic::Ordering::Release),

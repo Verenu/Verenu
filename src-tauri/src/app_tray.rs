@@ -4,8 +4,6 @@ use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
-#[cfg(not(target_os = "linux"))]
-use tauri::Emitter;
 use tauri::{AppHandle, Manager, Theme};
 
 #[cfg(not(target_os = "linux"))]
@@ -145,11 +143,11 @@ pub(crate) fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
             "open" => crate::show_main_window(app),
             "permissions" => {
                 crate::show_main_window(app);
-                let _ = app.emit("open-flow:open-settings-section", "permissions");
+                crate::main_window::tell(app, "open-flow:open-settings-section", "permissions");
             }
             "settings" => {
                 crate::show_main_window(app);
-                let _ = app.emit("open-flow:open-settings-section", "general");
+                crate::main_window::tell(app, "open-flow:open-settings-section", "general");
             }
             "relaunch" => relaunch_app(app),
             "quit" => app.exit(0),
@@ -168,7 +166,8 @@ fn relaunch_app(app: &AppHandle) {
         if let Err(err) = spawn_relaunch_and_exit(app) {
             log::error!("Failed to relaunch Verenu: {err}");
             crate::show_main_window(app);
-            let _ = app.emit(
+            crate::main_window::tell(
+                app,
                 "verenu:error",
                 "Could not relaunch Verenu. Please quit and reopen the app.",
             );
@@ -1141,7 +1140,8 @@ fn resolve_icon_theme(app: &AppHandle, theme_hint: Option<Theme>) -> IconTheme {
                 Some(cached_system_theme(None))
             }
             #[cfg(not(target_os = "linux"))]
-            app.get_webview_window("main").and_then(|window| window.theme().ok())
+            // The pill is there when the main window is closed.
+            ["main", "pill"].iter().find_map(|label| app.get_webview_window(label)).and_then(|window| window.theme().ok())
         }) {
             Some(Theme::Dark) => IconTheme::Dark,
             _ => IconTheme::Light,

@@ -72,10 +72,25 @@ export function invoke<T = unknown>(command: string, args?: CommandArgs): Promis
   );
 }
 
+const startingListeners = new Set<Promise<unknown>>();
+
+/** Resolves when every listener asked for so far receives events. */
+export async function listenersReady(): Promise<void> {
+  while (startingListeners.size) await Promise.allSettled(startingListeners);
+}
+
 export function listen<T>(
   event: string,
   handler: EventHandler<T>,
 ): Promise<UnlistenFn> {
+  const starting = startListening(event, handler);
+  startingListeners.add(starting);
+  const settled = () => { startingListeners.delete(starting); };
+  starting.then(settled, settled);
+  return starting;
+}
+
+function startListening<T>(event: string, handler: EventHandler<T>): Promise<UnlistenFn> {
   if (isBrowserDevSession()) return sessionListen<T>(event, handler);
   if (hasTauriInternals()) {
     return tauriListen<T>(event, handler as Parameters<typeof tauriListen<T>>[1]);

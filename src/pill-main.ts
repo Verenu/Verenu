@@ -56,6 +56,20 @@ function applyTheme(mode: AppearanceMode) {
 
 applyTheme('system');
 
+async function readAppearance() {
+  const versions = { appearance: appearanceVersion, accent: accentVersion, custom: customVersion, omarchy: omarchyVersion };
+  const [mode, accentColor, theme, custom] = await Promise.all([
+    invoke<AppearanceMode | null>('get_setting', { key: 'appearance_mode' }),
+    invoke<string | null>('get_setting', { key: 'accent_color' }),
+    invoke<OmarchyTheme | null>('get_omarchy_theme').catch(() => null),
+    invoke<unknown>('get_setting', { key: 'custom_theme' }).catch(() => null),
+  ]);
+  if (versions.custom === customVersion) customTheme = normalizeCustomTheme(custom);
+  if (versions.omarchy === omarchyVersion) omarchyTheme = isOmarchyTheme(theme) ? theme : null;
+  if (versions.accent === accentVersion) accentSetting = normalizeAccentColor(accentColor);
+  applyTheme(versions.appearance === appearanceVersion && isAppearanceMode(mode) ? mode : currentMode);
+}
+
 (async () => {
   try {
     if (isBrowserDevSession()) await initializeDevSession();
@@ -79,18 +93,12 @@ applyTheme('system');
         customTheme = normalizeCustomTheme(event.payload);
         applyTheme(currentMode);
       }),
+      // The main page passes a change by an agent or the CLI on, but it may be closed.
+      listen<string[] | null>('verenu:agent-settings-changed', ({ payload }) => {
+        if (!payload || payload.some((key) => ['appearance_mode', 'accent_color', 'custom_theme'].includes(key))) void readAppearance().catch(() => {});
+      }),
     ]);
-    const versions = { appearance: appearanceVersion, accent: accentVersion, custom: customVersion, omarchy: omarchyVersion };
-    const [mode, accentColor, theme, custom] = await Promise.all([
-      invoke<AppearanceMode | null>('get_setting', { key: 'appearance_mode' }),
-      invoke<string | null>('get_setting', { key: 'accent_color' }),
-      invoke<OmarchyTheme | null>('get_omarchy_theme').catch(() => null),
-      invoke<unknown>('get_setting', { key: 'custom_theme' }).catch(() => null),
-    ]);
-    if (versions.custom === customVersion) customTheme = normalizeCustomTheme(custom);
-    if (versions.omarchy === omarchyVersion) omarchyTheme = isOmarchyTheme(theme) ? theme : null;
-    if (versions.accent === accentVersion) accentSetting = normalizeAccentColor(accentColor);
-    applyTheme(versions.appearance === appearanceVersion && isAppearanceMode(mode) ? mode : currentMode);
+    await readAppearance();
   } catch {}
 })();
 

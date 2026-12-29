@@ -115,7 +115,7 @@ pub(crate) fn schedule(app: &AppHandle, version: String) {
                 if phase != Phase::Dictation || crate::pipeline::is_dictating(&app) {
                     set_phase(&app, phase);
                 }
-                if phase == Phase::Unsaved && !asked && main_window_is_hidden(&app) {
+                if phase == Phase::Unsaved && !asked && crate::main_window::is_hidden(&app) {
                     asked = true;
                     crate::system::notify::notify_update_waiting(&app);
                 }
@@ -176,8 +176,8 @@ pub(crate) fn get_failed_update() -> Option<String> {
     failed
 }
 
-fn main_window_is_hidden(app: &AppHandle) -> bool {
-    app.get_webview_window("main").and_then(|window| window.is_visible().ok()).is_some_and(|visible| !visible)
+pub(crate) fn has_unsaved_text() -> bool {
+    UNSAVED.load(Ordering::Acquire)
 }
 
 fn window_state(app: &AppHandle) -> WindowState {
@@ -299,6 +299,7 @@ pub(crate) fn show_after_start(app: &AppHandle) {
     };
     if state.hidden || crate::is_dev_session() {
         log::info!("update restart: staying in the tray");
+        crate::main_window::retire(app);
         return;
     }
     let Some(window) = app.get_webview_window("main") else { return };

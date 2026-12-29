@@ -29,6 +29,25 @@ export async function refreshDictationHealth(): Promise<void> {
   if (current === sequence) dictationHealth.checked = true;
 }
 
+function failed(failure: DictationFailure | null) {
+  dictationHealth.failure = failure;
+  const provider = failure?.kind === 'auth-401' ? failure.provider : null;
+  if (provider && !dictationHealth.refused.includes(provider)) dictationHealth.refused.push(provider);
+}
+
+function worked() {
+  dictationHealth.failure = null;
+  // Only one provider could have done it, so its key works again.
+  const able = new Set(dictationHealth.input ? modelChain('transcription', dictationHealth.input).filter(model => model.ready).map(model => splitModelId(model.id)?.provider) : []);
+  if (able.size === 1) dictationHealth.refused = dictationHealth.refused.filter(id => !able.has(id));
+}
+
+/** Applies what happened while the main window was closed. The last result counts. */
+export function catchUpWithDictations({ failure, transcribed }: { failure: string | null; transcribed: boolean }): void {
+  if (transcribed) worked();
+  if (failure !== null) failed(failureFromError(failure));
+}
+
 /** Remembers why dictation failed, so Settings can still explain it after the message has gone. */
 export function startDictationFailureTracking(): () => void {
   let stopped = false;
@@ -40,19 +59,10 @@ export function startDictationFailureTracking(): () => void {
     last = { failure: failureFromError(event.payload ?? ''), at: Date.now() };
   }));
   track(listen('verenu:pipeline-failed', () => {
-    if (last && Date.now() - last.at < 5000) {
-      dictationHealth.failure = last.failure;
-      const provider = last.failure?.kind === 'auth-401' ? last.failure.provider : null;
-      if (provider && !dictationHealth.refused.includes(provider)) dictationHealth.refused.push(provider);
-    }
+    if (last && Date.now() - last.at < 5000) failed(last.failure);
     last = null;
   }));
-  track(listen('verenu:transcribed', () => {
-    dictationHealth.failure = null;
-    // Only one provider could have done it, so its key works again.
-    const able = new Set(dictationHealth.input ? modelChain('transcription', dictationHealth.input).filter(model => model.ready).map(model => splitModelId(model.id)?.provider) : []);
-    if (able.size === 1) dictationHealth.refused = dictationHealth.refused.filter(id => !able.has(id));
-  }));
+  track(listen('verenu:transcribed', worked));
   const clear = () => { dictationHealth.failure = null; };
   // A key that was turned down is still no good after other models were chosen, only after it was replaced.
   const onKey = (event: Event) => {

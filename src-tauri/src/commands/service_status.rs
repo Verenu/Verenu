@@ -11,6 +11,8 @@ fn service_checks_enabled(app: &AppHandle) -> bool {
 
 #[tauri::command]
 pub async fn check_provider_status(app: AppHandle) -> Result<Vec<ProviderStatusAlert>, String> {
+    #[cfg(desktop)]
+    crate::background_checks::looked_at_services();
     if !service_checks_enabled(&app) {
         return Ok(Vec::new());
     }
