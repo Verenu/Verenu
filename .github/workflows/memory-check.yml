@@ -1,0 +1,133 @@
+# Release memory numbers for Windows and macOS. Runs only on this one branch,
+# uses no secrets and publishes nothing but measurements.
+name: Memory check
+
+on:
+  push:
+    branches: [perf/tiny-ram-ci]
+    paths: [.github/workflows/memory-check.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memory-check
+  cancel-in-progress: true
+
+env:
+  # Builds are cached by commit, so a baseline is compiled only once.
+  REFS: 206acd5a
+  ARGS: --runs 5
+
+jobs:
+  measure:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: The measuring helper starts
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then swiftc -typecheck scripts/memory/macos.swift
+          else [ "$(echo hello | powershell -NoProfile -ExecutionPolicy Bypass -File scripts/memory/windows.ps1 | tr -d '\r')" = true ]; fi
+      - uses: actions/cache/restore@v4
+        id: apps
+        with:
+          path: apps
+          key: memory-apps2-${{ matrix.os }}-${{ env.REFS }}
+          restore-keys: memory-apps2-${{ matrix.os }}-
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            build/src-tauri/target
+          key: memory-target-${{ matrix.os }}-${{ env.REFS }}
+          restore-keys: memory-target-${{ matrix.os }}-
+
+      - name: Build each commit once
+        env:
+          # Ad-hoc. Nothing built here leaves the runner.
+          APPLE_SIGNING_IDENTITY: '-'
+        run: |
+          set -euo pipefail
+          mkdir -p apps
+          for ref in $REFS; do
+            [ -e "apps/$ref" ] && continue
+            [ -e build/.git ] && git -C build checkout --force "$ref" || git worktree add --force build "$ref"
+            (cd build && npm ci && if [ "$RUNNER_OS" = macOS ]; then npm run tauri -- build --bundles app; else npm run tauri -- build --no-bundle; fi)
+            mkdir "apps/$ref"
+            if [ "$RUNNER_OS" = macOS ]; then cp -R build/src-tauri/target/release/bundle/macos/Verenu.app "apps/$ref/"
+            else cp build/src-tauri/target/release/*.exe build/src-tauri/native/windows/runtime/x64/* "apps/$ref/"; fi
+            ls -la "apps/$ref"
+          done
+
+      # Saved before measuring, so a failed measurement does not cost another build.
+      - uses: actions/cache/save@v4
+        if: steps.apps.outputs.cache-hit != 'true'
+        with:
+          path: apps
+          key: memory-apps2-${{ matrix.os }}-${{ env.REFS }}
+
+      # The title bar needs it, and the runner image does not have it.
+      - name: Windows App Runtime
+        if: runner.os == 'Windows'
+        run: |
+          curl -sSfL -o runtime.exe https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe
+          powershell -NoProfile -Command "(Get-AuthenticodeSignature runtime.exe) | Format-List Status, SignerCertificate"
+          ./runtime.exe --quiet; echo "exit $?"
+          powershell -NoProfile -Command "Get-AppxPackage *WindowsAppRuntime* | Format-Table Name, Version"
+
+      - name: Virtual microphone
+        id: sound
+        continue-on-error: true
+        uses: LABSN/sound-ci-helpers@v1
+
+      - name: Measure
+        run: |
+          set +e -uo pipefail
+          apps=()
+          for ref in $REFS; do
+            if [ "$RUNNER_OS" = macOS ]; then apps+=(--app "apps/$ref/Verenu.app/Contents/MacOS/Verenu")
+            else apps+=(--app "$(ls apps/$ref/*erenu.exe | head -1)"); fi
+          done
+          words='This is a made up sentence for a memory check. It says nothing about anyone and is never sent anywhere.'
+          if [ "$RUNNER_OS" = macOS ]; then
+            say -o speech.wav --data-format=LEI16@22050 "$words"
+            play='while true; do afplay speech.wav; done'
+            system_profiler SPAudioDataType || true
+          else
+            powershell -NoProfile -Command "Add-Type -AssemblyName System.Speech; \$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \$s.SetOutputToWaveFile((Join-Path (Get-Location) 'speech.wav')); \$s.Speak('$words'); \$s.Dispose()"
+            play='powershell -NoProfile -Command "$p = New-Object System.Media.SoundPlayer speech.wav; while ($true) { $p.PlaySync() }"'
+            powershell -NoProfile -Command "Get-CimInstance Win32_SoundDevice | Format-Table Name, Status" || true
+          fi
+          mkdir -p out
+          node scripts/measure-memory.mjs "${apps[@]}" $ARGS --play "$play" --keep out/work --out out/memory.json | tee out/table.md
+          status=${PIPESTATUS[0]}
+          if [ "$status" != 0 ] && ! node -e 'process.exit(require("./out/memory.json").runs.length ? 0 : 1)'; then
+            echo 'No run finished with a dictation. Measuring the first two states only.'
+            node scripts/measure-memory.mjs "${apps[@]}" $ARGS --skip-dictation --keep out/work2 --out out/memory.json | tee out/table.md
+          fi
+          cat out/table.md >> "$GITHUB_STEP_SUMMARY"
+          node -e 'process.exit(require("./out/memory.json").runs.length ? 0 : 1)'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: memory-${{ matrix.os }}
+          path: |
+            out/*.json
+            out/*.md
+            out/work*/*.log
