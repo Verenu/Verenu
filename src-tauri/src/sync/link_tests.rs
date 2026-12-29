@@ -338,11 +338,41 @@ async fn first_pairing_speed() {
     let (a, b) = (Device::new(A), Device::new(B));
     a.pair(&b);
     for index in 0..rows { a.dictate(&format!("entry {index} {RAW} {}", index * 7919), &format!("Entry {index}. {CLEAN} {}", index * 7919)); }
+    let waits = [LockWaits::watch(&a.db), LockWaits::watch(&b.db)];
     let started = std::time::Instant::now();
-    let link = join(&a, &b);
-    link.handles[0].flush().await.unwrap();
-    eprintln!("{rows} dictations: {:?}, {} bytes, {} messages", started.elapsed(), link.total(), link.messages.load(Ordering::SeqCst));
-    link.close().await;
+    if std::env::var("OLDER").is_ok() {
+        older_session(&a, &b, u64::MAX).await;
+        eprintln!("{rows} dictations, older protocol: {:?}", started.elapsed());
+    } else {
+        let link = join(&a, &b);
+        link.handles[0].flush().await.unwrap();
+        eprintln!("{rows} dictations: {:?}, {} bytes, {} messages", started.elapsed(), link.total(), link.messages.load(Ordering::SeqCst));
+        link.close().await;
+    }
+    for (wait, side) in waits.into_iter().zip(["sending", "receiving"]) { eprintln!("{side}: the database made others wait at most {:?}", wait.longest()); }
+}
+
+/// Asks for the database again and again, as a dictation would, and keeps the longest wait.
+struct LockWaits { done: Arc<std::sync::atomic::AtomicBool>, thread: std::thread::JoinHandle<Duration> }
+
+impl LockWaits {
+    fn watch(db: &DbHandle) -> Self {
+        let (db, done) = (db.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let stop = done.clone();
+        let thread = std::thread::spawn(move || {
+            let mut longest = Duration::ZERO;
+            while !stop.load(Ordering::SeqCst) {
+                let started = std::time::Instant::now();
+                drop(db.lock().unwrap());
+                longest = longest.max(started.elapsed());
+                std::thread::sleep(Duration::from_micros(300));
+            }
+            longest
+        });
+        Self { done, thread }
+    }
+
+    fn longest(self) -> Duration { self.done.store(true, Ordering::SeqCst); self.thread.join().unwrap() }
 }
 
 /// Bytes of one encrypted connection that carries the greeting and `extra`, each way.
