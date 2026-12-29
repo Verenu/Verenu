@@ -92,3 +92,29 @@ test('the keyboard reaches content in a few stops and moves through groups with 
   await page.keyboard.press('Enter');
   await expect(page.locator('.content')).toBeFocused();
 });
+
+test('arrow keys keep the focused group clear of the fade above Settings', async ({ page, session }, testInfo) => {
+  if (testInfo.project.name !== 'desktop') return;
+  const made = [];
+  try {
+    for (let i = 1; i <= 30; i += 1) made.push(await session.invoke('create_context', { name: `Synthetic group ${i}`, contextualFormattingDisabled: false }));
+    await page.reload();
+    const rows = page.locator('.ctx-row');
+    await expect(rows).toHaveCount(made.length + 1);
+    await rows.first().focus();
+    for (let i = 0; i < made.length; i += 1) {
+      await page.keyboard.press('ArrowDown');
+      const { room, fade } = await page.evaluate(() => {
+        const list = document.querySelector('.ctx-list');
+        return {
+          room: list.getBoundingClientRect().bottom - document.activeElement.getBoundingClientRect().bottom,
+          fade: parseFloat(getComputedStyle(list).paddingBottom),
+        };
+      });
+      expect(room).toBeGreaterThanOrEqual(fade - 1);
+    }
+    await expect(rows.last()).toBeFocused();
+  } finally {
+    for (const context of made) await session.invoke('delete_context', { contextId: context.id });
+  }
+});

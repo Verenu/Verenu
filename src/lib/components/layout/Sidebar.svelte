@@ -725,7 +725,11 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 0 var(--side-pad) 8px;
+    /* Rows fade out above Settings. The padding is as tall as the fade, so the last row and a focused row stay clear of it. */
+    padding: 0 var(--side-pad) 16px;
+    scroll-padding-bottom: 16px;
+    -webkit-mask: linear-gradient(to top, transparent, #000 16px);
+    mask: linear-gradient(to top, transparent, #000 16px);
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
   }
@@ -823,7 +827,6 @@
   .sidebar-foot {
     flex-shrink: 0;
     padding: 8px var(--side-pad) 10px;
-    border-top: 1px solid var(--line);
   }
 
   .side-status {
