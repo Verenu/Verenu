@@ -333,11 +333,11 @@ async fn different_histories_only_cost_a_second_call() {
     left.call(&b, &[address(2)]);
     settle(&[&left, &right]).await;
     assert_eq!(b.count("SELECT COUNT(*) FROM transcriptions WHERE raw_text='the first one after that'"), 1);
-    assert_eq!(right.log(), ["failed: the devices have different histories", "ready"]);
+    assert_eq!(right.log(), ["ready", "failed: the devices have different histories", "ready"]);
     a.dictate("and one more", "And one more.");
     settle(&[&left, &right]).await;
     assert_eq!(b.count("SELECT COUNT(*) FROM transcriptions WHERE raw_text='and one more'"), 1);
-    assert_eq!(right.log().len(), 2);
+    assert_eq!(right.log().len(), 3);
 }
 
 #[tokio::test(start_paused = true)]

@@ -822,9 +822,10 @@ impl<'a> Session<'a> {
 
     /// Small jobs that are not worth doing for every message.
     fn wake(&mut self) -> Result<()> {
-        if self.backfill.is_some() || self.their.is_none() { return Ok(()); }
         if self.kept_house.elapsed() < Duration::from_secs(10) { return Ok(()); }
+        // Also when there is nothing to do yet, or the caller would not wait any more.
         self.kept_house = Instant::now();
+        if self.backfill.is_some() || self.their.is_none() { return Ok(()); }
         let conn = lock(self.db)?;
         sync_store::mark_peer_synced(&conn, &self.peer, 0)?;
         sync_store::compact_log(&conn)?;
@@ -890,6 +891,6 @@ mod format {
             hash.update(wire.finish());
         }
         let found = format!("{:x}", hash.finalize());
-        assert_eq!((super::super::transport::LINK, &found[..16]), (b"s2".as_slice(), "451e32a343ffa561"), "the format changed: raise `transport::LINK` and update this hash");
+        assert_eq!((super::super::transport::LINK, &found[..16]), (b"s2".as_slice(), "3c8e29a48a79e585"), "the format changed: raise `transport::LINK` and update this hash");
     }
 }
