@@ -280,7 +280,7 @@
       forgetInsights();
       recents = recents.filter((item) => item.id !== entry.id);
       // The next page starts after the last row that is still there.
-      if (historyCursor === entry.id) historyCursor = recents.at(-1)?.id ?? null;
+      if (historyCursor === entry.id) historyCursor = recents[recents.length - 1]?.id ?? null;
       historyOffset = Math.max(0, historyOffset - 1);
       // A get_recent issued before the delete may still be in flight and would restore the row.
       const interrupted = sequencer.interrupt();
