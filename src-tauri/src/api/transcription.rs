@@ -4,6 +4,7 @@ use reqwest::multipart;
 
 use super::gemini_types::GeminiResp;
 use super::prompts::{gemini_generation_config, get_transcription_prompt};
+use super::upload::{self, Audio};
 use super::{Target, TranscriptionAdapter, Wire};
 use crate::data::store::{GPT_TRANSCRIBE_MODEL, OPENAI};
 use crate::local_stt::vocabulary::Vocabulary;
@@ -26,25 +27,37 @@ pub async fn transcribe(
     }
 
     let _consent = crate::legal_consent::network_permit().await?;
+    upload::deliver(wav, &target, model, |audio| send(audio, &target, api_key, language, model, gen, vocabulary)).await
+}
 
+async fn send(
+    audio: Audio,
+    target: &Target,
+    api_key: &str,
+    language: &str,
+    model: &str,
+    gen: u64,
+    vocabulary: &Vocabulary,
+) -> Result<String> {
     log::debug!(
-        "transcription: start gen={} provider={} language={} wav_bytes={}",
+        "transcription: start gen={} provider={} language={} format={} audio_bytes={}",
         gen,
         target.id_str(),
         language,
-        wav.len()
+        audio.format.name(),
+        audio.len()
     );
-    let provider = match &target {
+    let provider = match target {
         Target::Builtin(provider) => *provider,
         Target::Custom(custom) => {
-            return transcribe_custom(wav, custom, api_key, language, model, gen).await;
+            return transcribe_custom(audio, custom, api_key, language, model, gen).await;
         }
     };
     let wire = Wire::default();
     match provider.transcription_adapter() {
-        TranscriptionAdapter::Gemini => transcribe_gemini(wav, api_key, language, model, gen).await,
+        TranscriptionAdapter::Gemini => transcribe_gemini(audio, api_key, language, model, gen).await,
         TranscriptionAdapter::AssemblyAi => {
-            transcribe_assemblyai(wav, api_key, language, model, gen).await
+            transcribe_assemblyai(audio, api_key, language, model, gen).await
         }
         TranscriptionAdapter::Unsupported => {
             anyhow::bail!(
@@ -54,7 +67,7 @@ pub async fn transcribe(
         }
         TranscriptionAdapter::OpenAiMultipart { url } => {
             transcribe_whisper(
-                wav,
+                audio,
                 api_key,
                 url,
                 &wire,
@@ -68,11 +81,11 @@ pub async fn transcribe(
             .await
         }
         TranscriptionAdapter::OpenRouterJson { url } => {
-            transcribe_openrouter(wav, api_key, url, provider.label(), model, language, gen).await
+            transcribe_openrouter(audio, api_key, url, provider.label(), model, language, gen).await
         }
         TranscriptionAdapter::XaiStt { url } => {
             transcribe_xai(
-                wav,
+                audio,
                 api_key,
                 url,
                 &wire,
@@ -87,7 +100,7 @@ pub async fn transcribe(
 }
 
 async fn transcribe_custom(
-    wav: Bytes,
+    audio: Audio,
     custom: &super::custom::CustomProvider,
     api_key: &str,
     language: &str,
@@ -105,7 +118,7 @@ async fn transcribe_custom(
     match custom.protocol {
         CustomProtocol::Openai => {
             transcribe_whisper(
-                wav,
+                audio,
                 api_key,
                 &url,
                 &wire,
@@ -120,7 +133,7 @@ async fn transcribe_custom(
         }
         CustomProtocol::Xai => {
             transcribe_xai(
-                wav,
+                audio,
                 api_key,
                 &url,
                 &wire,
@@ -137,7 +150,7 @@ async fn transcribe_custom(
 
 #[allow(clippy::too_many_arguments)]
 async fn transcribe_whisper(
-    wav: Bytes,
+    audio: Audio,
     api_key: &str,
     url: &str,
     wire: &Wire,
@@ -157,23 +170,24 @@ async fn transcribe_whisper(
         whisper_form_fields(provider_id, model, language, prompt)
     };
     log::debug!(
-        "transcription: whisper request gen={} provider={} model={} url={} language={} wav_bytes={} prompt_chars={}",
+        "transcription: whisper request gen={} provider={} model={} url={} language={} audio_bytes={} prompt_chars={}",
         gen,
         provider_label,
         model,
         url,
         language,
-        wav.len(),
+        audio.len(),
         prompt_chars
     );
     let mut sent: Vec<&'static str> = fields.iter().map(|(name, _)| *name).collect();
     sent.push("file");
-    let form = build_whisper_form(wav, fields, provider_id == "custom")?;
+    let form = build_whisper_form(audio, fields, provider_id == "custom")?;
 
     let request_started = std::time::Instant::now();
     crate::legal_consent::require_network()?;
     let resp = wire
         .apply(wire.client().post(url), api_key)
+        .timeout(upload::REQUEST_LIMIT)
         .multipart(form)
         .send()
         .await?;
@@ -208,7 +222,7 @@ async fn transcribe_whisper(
 }
 
 async fn transcribe_gemini(
-    wav: Bytes,
+    audio: Audio,
     api_key: &str,
     language: &str,
     model: &str,
@@ -217,13 +231,13 @@ async fn transcribe_gemini(
     let language_label = crate::data::store::transcription_language_label(language);
     let prompt = get_transcription_prompt("google", model, language_label);
     if model == "gemini-3.5-transcribe" {
-        return transcribe_gemini_dedicated(wav, api_key, &prompt, model, gen).await;
+        return transcribe_gemini_dedicated(audio, api_key, &prompt, model, gen).await;
     }
-    transcribe_gemini_with_prompt(wav, api_key, &prompt, model, gen).await
+    transcribe_gemini_with_prompt(audio, api_key, &prompt, model, gen).await
 }
 
 async fn transcribe_gemini_dedicated(
-    wav: Bytes,
+    audio: Audio,
     api_key: &str,
     prompt: &str,
     model: &str,
@@ -233,8 +247,8 @@ async fn transcribe_gemini_dedicated(
         model: model.to_owned(),
         input: vec![
             super::gemini_types::GeminiInteractionInput::Audio {
-                data: super::base64_audio::Base64Audio(wav.clone()),
-                mime_type: "audio/wav".to_owned(),
+                data: super::base64_audio::Base64Audio(audio.bytes.clone()),
+                mime_type: audio.format.mime().to_owned(),
             },
             super::gemini_types::GeminiInteractionInput::Text {
                 text: prompt.to_owned(),
@@ -242,10 +256,10 @@ async fn transcribe_gemini_dedicated(
         ],
     };
     log::debug!(
-        "transcription: gemini dedicated request gen={} model={} wav_bytes={} prompt_chars={}",
+        "transcription: gemini dedicated request gen={} model={} audio_bytes={} prompt_chars={}",
         gen,
         model,
-        wav.len(),
+        audio.len(),
         prompt.chars().count()
     );
 
@@ -254,7 +268,7 @@ async fn transcribe_gemini_dedicated(
         .post("https://generativelanguage.googleapis.com/v1beta/interactions")
         .header("x-goog-api-key", api_key);
     let request =
-        super::base64_audio::json_request(request, &body, wav.len(), prompt.len() + model.len())?;
+        upload::json_request(request, &body, audio.len(), prompt.len() + model.len())?;
     drop(body);
     crate::legal_consent::require_network()?;
     let resp = request.send().await?;
@@ -302,7 +316,7 @@ fn parse_gemini_interaction_text(body: &serde_json::Value) -> Option<String> {
 }
 
 async fn transcribe_gemini_with_prompt(
-    wav: Bytes,
+    audio: Audio,
     api_key: &str,
     prompt: &str,
     model: &str,
@@ -310,13 +324,13 @@ async fn transcribe_gemini_with_prompt(
 ) -> Result<String> {
     super::prompts::ensure_gemini_generation_model(model)?;
     log::debug!(
-        "transcription: gemini request gen={} wav_bytes={} prompt_chars={}",
+        "transcription: gemini request gen={} audio_bytes={} prompt_chars={}",
         gen,
-        wav.len(),
+        audio.len(),
         prompt.chars().count()
     );
-    let wav_len = wav.len();
-    let body = build_gemini_transcription_request(wav, prompt, model);
+    let audio_len = audio.len();
+    let body = build_gemini_transcription_request(audio, prompt, model);
 
     super::validate_model_for_url(model)?;
     let url =
@@ -326,7 +340,7 @@ async fn transcribe_gemini_with_prompt(
     let request = super::client::get()
         .post(&url)
         .header("x-goog-api-key", api_key);
-    let request = super::base64_audio::json_request(request, &body, wav_len, prompt.len())?;
+    let request = upload::json_request(request, &body, audio_len, prompt.len())?;
     drop(body);
     crate::legal_consent::require_network()?;
     let resp = request.send().await?;
@@ -396,6 +410,7 @@ fn is_openrouter_provider_restriction(provider: &str, error: &super::ProviderHtt
     )
 }
 
+const ASSEMBLYAI_FIRST_POLL_MS: u64 = 300;
 const ASSEMBLYAI_POLL_INTERVAL_MS: u64 = 1000;
 const ASSEMBLYAI_POLL_TIMEOUT_SECS: u64 = 120;
 
@@ -421,8 +436,17 @@ fn build_assemblyai_submit_request(
     }
 }
 
+/// AssemblyAI takes any upload and only says later that it could not read the file.
+fn assemblyai_job_error(reason: &str) -> anyhow::Error {
+    let message = format!("AssemblyAI transcription error: {reason}");
+    if ["Transcoding failed", "No audio stream found"].iter().any(|start| reason.starts_with(start)) {
+        return upload::UnreadableFile(message).into();
+    }
+    anyhow::Error::msg(message)
+}
+
 async fn transcribe_assemblyai(
-    wav: Bytes,
+    audio: Audio,
     api_key: &str,
     language: &str,
     model: &str,
@@ -463,9 +487,9 @@ async fn transcribe_assemblyai(
     let language_label = crate::data::store::transcription_language_label(language);
     let prompt = get_transcription_prompt("assemblyai", model, language_label);
     log::debug!(
-        "transcription: assemblyai upload gen={} wav_bytes={}",
+        "transcription: assemblyai upload gen={} audio_bytes={}",
         gen,
-        wav.len()
+        audio.len()
     );
 
     let request_started = std::time::Instant::now();
@@ -474,7 +498,8 @@ async fn transcribe_assemblyai(
         .post("https://api.assemblyai.com/v2/upload")
         .header("authorization", api_key)
         .header("content-type", "application/octet-stream")
-        .body(wav)
+        .timeout(upload::REQUEST_LIMIT)
+        .body(upload::body(audio.bytes))
         .send()
         .await?;
     log::debug!(
@@ -520,7 +545,7 @@ async fn transcribe_assemblyai(
     );
 
     let poll_url = format!("https://api.assemblyai.com/v2/transcript/{}", submitted.id);
-    let deadline = request_started + std::time::Duration::from_secs(ASSEMBLYAI_POLL_TIMEOUT_SECS);
+    let deadline = submit_started + std::time::Duration::from_secs(ASSEMBLYAI_POLL_TIMEOUT_SECS);
     let mut poll_count: u32 = 0;
     loop {
         crate::legal_consent::require_network()?;
@@ -566,18 +591,14 @@ async fn transcribe_assemblyai(
                 return Ok(text);
             }
             "error" => {
-                anyhow::bail!(
-                    "AssemblyAI transcription error: {}",
-                    poll.error.unwrap_or_else(|| "unknown error".to_string())
-                );
+                return Err(assemblyai_job_error(poll.error.as_deref().unwrap_or("unknown error")));
             }
             _ => {}
         }
 
-        tokio::time::sleep(std::time::Duration::from_millis(
-            ASSEMBLYAI_POLL_INTERVAL_MS,
-        ))
-        .await;
+        // Most dictations are short and ready soon, so the first questions come quicker.
+        let wait = (u64::from(poll_count) * ASSEMBLYAI_FIRST_POLL_MS).min(ASSEMBLYAI_POLL_INTERVAL_MS);
+        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
     }
 }
 
@@ -639,7 +660,7 @@ struct OpenRouterInputAudio {
 }
 
 fn build_openrouter_transcription_request<'a>(
-    wav: Bytes,
+    audio: Audio,
     model: &'a str,
     language: &'a str,
 ) -> OpenRouterTranscriptionRequest<'a> {
@@ -647,14 +668,14 @@ fn build_openrouter_transcription_request<'a>(
         model,
         language,
         input_audio: OpenRouterInputAudio {
-            data: super::base64_audio::Base64Audio(wav),
-            format: "wav",
+            format: audio.format.name(),
+            data: super::base64_audio::Base64Audio(audio.bytes),
         },
     }
 }
 
 async fn transcribe_openrouter(
-    wav: Bytes,
+    audio: Audio,
     api_key: &str,
     url: &str,
     provider_label: &str,
@@ -663,17 +684,17 @@ async fn transcribe_openrouter(
     gen: u64,
 ) -> Result<String> {
     log::debug!(
-        "transcription: openrouter request gen={} model={} language={} wav_bytes={}",
+        "transcription: openrouter request gen={} model={} language={} audio_bytes={}",
         gen,
         model,
         language,
-        wav.len()
+        audio.len()
     );
-    let wav_len = wav.len();
-    let body = build_openrouter_transcription_request(wav, model, language);
+    let audio_len = audio.len();
+    let body = build_openrouter_transcription_request(audio, model, language);
     let request = super::client::get().post(url).bearer_auth(api_key);
     let request =
-        super::base64_audio::json_request(request, &body, wav_len, model.len() + language.len())?;
+        upload::json_request(request, &body, audio_len, model.len() + language.len())?;
     drop(body);
     crate::legal_consent::require_network()?;
     let resp = request.send().await?;
@@ -682,11 +703,8 @@ async fn transcribe_openrouter(
     Ok(body.text.trim().to_owned())
 }
 
-fn build_xai_form(wav: Bytes, model: &str, language: &str) -> Result<multipart::Form> {
-    let wav_len = wav.len() as u64;
-    let part = multipart::Part::stream_with_length(reqwest::Body::from(wav), wav_len)
-        .file_name("audio.wav")
-        .mime_str("audio/wav")?;
+fn build_xai_form(audio: Audio, model: &str, language: &str) -> Result<multipart::Form> {
+    let part = audio.part()?;
     Ok(multipart::Form::new()
         .text("model", model.to_owned())
         .text("language", language.to_owned())
@@ -696,7 +714,7 @@ fn build_xai_form(wav: Bytes, model: &str, language: &str) -> Result<multipart::
 
 #[allow(clippy::too_many_arguments)]
 async fn transcribe_xai(
-    wav: Bytes,
+    audio: Audio,
     api_key: &str,
     url: &str,
     wire: &Wire,
@@ -706,16 +724,17 @@ async fn transcribe_xai(
     gen: u64,
 ) -> Result<String> {
     log::debug!(
-        "transcription: xai request gen={} model={} language={} wav_bytes={}",
+        "transcription: xai request gen={} model={} language={} audio_bytes={}",
         gen,
         model,
         language,
-        wav.len()
+        audio.len()
     );
-    let form = build_xai_form(wav, model, language)?;
+    let form = build_xai_form(audio, model, language)?;
     crate::legal_consent::require_network()?;
     let resp = wire
         .apply(wire.client().post(url), api_key)
+        .timeout(upload::REQUEST_LIMIT)
         .multipart(form)
         .send()
         .await?;
@@ -777,11 +796,8 @@ fn gpt_transcribe_form_fields(
 
 /// Some custom services, such as Cohere, read the parts in order and need the
 /// fields before the audio. Built-in providers keep the order they always had.
-fn build_whisper_form(wav: Bytes, fields: FormFields, file_last: bool) -> Result<multipart::Form> {
-    let wav_len = wav.len() as u64;
-    let part = multipart::Part::stream_with_length(reqwest::Body::from(wav), wav_len)
-        .file_name("audio.wav")
-        .mime_str("audio/wav")?;
+fn build_whisper_form(audio: Audio, fields: FormFields, file_last: bool) -> Result<multipart::Form> {
+    let part = audio.part()?;
     let add_fields = |form: multipart::Form| {
         fields.into_iter().fold(form, |form, (name, value)| form.text(name, value))
     };
@@ -793,7 +809,7 @@ fn build_whisper_form(wav: Bytes, fields: FormFields, file_last: bool) -> Result
 }
 
 fn build_gemini_transcription_request(
-    wav: Bytes,
+    audio: Audio,
     prompt: &str,
     model: &str,
 ) -> super::gemini_types::GeminiTranscribeReq {
@@ -802,8 +818,8 @@ fn build_gemini_transcription_request(
             parts: vec![
                 super::gemini_types::GeminiReqPart {
                     inline_data: Some(super::gemini_types::GeminiInlineData {
-                        mime_type: "audio/wav".to_string(),
-                        data: super::base64_audio::Base64Audio(wav),
+                        mime_type: audio.format.mime().to_string(),
+                        data: super::base64_audio::Base64Audio(audio.bytes),
                     }),
                     text: None,
                 },
@@ -863,7 +879,7 @@ mod tests {
     }
     use super::{
         build_assemblyai_submit_request, build_gemini_transcription_request, transcribe_whisper,
-        Vocabulary, Wire,
+        Audio, Vocabulary, Wire,
     };
 
     /// Sends one request to a local server and returns it.
@@ -871,7 +887,7 @@ mod tests {
         let (url, request) = crate::api::custom::tests::server("200 OK", r#"{"text":" Hello. ","languages":[]}"#);
         let vocabulary = Vocabulary::from_terms(["Verenu", "Vec<T>", "a > b", "AC-42", "two\nlines"]);
         let text = transcribe_whisper(
-            bytes::Bytes::from_static(b"RIFF"), "test-key", &url, &Wire::default(), "Test", provider,
+            Audio::wav(bytes::Bytes::from_static(b"RIFF")), "test-key", &url, &Wire::default(), "Test", provider,
             model, language, 0, &vocabulary,
         )
         .await
@@ -951,6 +967,20 @@ mod tests {
     }
 
     #[test]
+    fn only_a_file_assemblyai_could_not_read_is_worth_sending_again() {
+        for (reason, unreadable) in [
+            ("Transcoding failed. File type application/octet-stream (data) may be unsupported or an unexpected error occurred.", true),
+            ("No audio stream found in the file. File type is audio/flac (FLAC audio).", true),
+            ("language_detection cannot be performed on files with no spoken audio.", false),
+            ("Audio duration is too short.", false),
+        ] {
+            let error = super::assemblyai_job_error(reason);
+            assert_eq!(error.is::<super::upload::UnreadableFile>(), unreadable, "{reason}");
+            assert_eq!(error.to_string(), format!("AssemblyAI transcription error: {reason}"));
+        }
+    }
+
+    #[test]
     fn assemblyai_submit_request_includes_model_and_prompt() {
         let body = build_assemblyai_submit_request(
             "https://cdn.assemblyai.com/upload/fake".to_string(),
@@ -968,7 +998,7 @@ mod tests {
     #[test]
     fn openrouter_transcription_request_embeds_base64_wav() {
         let body = super::build_openrouter_transcription_request(
-            bytes::Bytes::from_static(b"RIFF"),
+            Audio::wav(bytes::Bytes::from_static(b"RIFF")),
             "openai/whisper-large-v3",
             "en",
         );
@@ -983,7 +1013,7 @@ mod tests {
     #[test]
     fn xai_form_builds_with_file_present() {
         let form = super::build_xai_form(
-            bytes::Bytes::from_static(b"RIFF"),
+            Audio::wav(bytes::Bytes::from_static(b"RIFF")),
             "grok-voice-transcribe-2.0",
             "en",
         );
@@ -993,7 +1023,7 @@ mod tests {
     #[test]
     fn gemini_transcription_request_includes_generation_config() {
         let body = build_gemini_transcription_request(
-            bytes::Bytes::from_static(b"fake"),
+            Audio::wav(bytes::Bytes::from_static(b"fake")),
             "prompt text",
             "gemini-2.5-flash-lite",
         );
@@ -1009,7 +1039,7 @@ mod tests {
     #[test]
     fn gemini_3_transcription_request_uses_minimal_thinking_level() {
         let body = build_gemini_transcription_request(
-            bytes::Bytes::from_static(b"fake"),
+            Audio::wav(bytes::Bytes::from_static(b"fake")),
             "prompt text",
             "gemini-3.5-flash-lite",
         );
