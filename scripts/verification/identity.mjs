@@ -69,7 +69,7 @@ export function baseRef(base, cwd = root) {
 }
 // Tracked paths the Rust crate compiles from. Everything else (frontend, docs,
 // tests) reaches the worker at runtime and must not force a recompile.
-const rustInputs = ['src-tauri/', '.cargo/', 'resources/', 'tests/fixtures/', 'Agent-Skills/verenu-install/', 'Agent-Skills/verenu-control/'];
+const rustInputs = ['src-tauri/', '.cargo/', 'resources/', 'tests/fixtures/', 'Agent-Skills/verenu-install/', 'Agent-Skills/verenu-control/', 'src/lib/icons.ts'];
 export function isRustInput(name) {
   return rustInputs.some(prefix => name.startsWith(prefix));
 }

@@ -7,7 +7,7 @@ use crate::api::custom::CustomProvider;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -75,6 +75,26 @@ pub(super) struct Steps {
 impl serde::Serialize for Steps {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.list.serialize(serializer)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Steps {
+    pub(super) fn for_native(&self) -> Vec<super::native_pill::Step> {
+        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+        self.list
+            .iter()
+            .map(|step| super::native_pill::Step {
+                id: step.id,
+                kind: step.kind,
+                service: step.service.as_deref().map(str::trim).filter(|service| !service.is_empty()).map(str::to_string),
+                local: step.provider == crate::data::store::LOCAL,
+                state: step.state,
+                reason: step.reason.map(str::to_string),
+                started_at: super::native_pill::now() - ms(step.started.elapsed()),
+                took: step.took.map(ms),
+            })
+            .collect()
     }
 }
 
@@ -260,7 +280,7 @@ impl StepFeed {
             Stage::Vad => self.attempt(stage, crate::data::store::LOCAL),
             Stage::Insertion => {
                 // Also for an older dictation, which must not paste into the pill either.
-                super::pill_pointer::close_for_paste(self.app.get_webview_window("pill"));
+                super::pill_pointer::close_for_paste(super::pill_window::PillWindow::find(&self.app));
                 let target = self.target.lock().ok().and_then(|target| target.clone());
                 self.change(|steps| {
                     steps.push(StepKind::Paste, "", target);

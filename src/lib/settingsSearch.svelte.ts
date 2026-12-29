@@ -147,6 +147,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
 
   { id: 'sync-devices', section: 'sync', label: 'LAN device sync', description: 'Pair nearby devices and configure device sync', target: 'sync-paired', keywords: ['network', 'pairing'] },
   { id: 'developer-setup', section: 'developer', label: 'Force setup on launch', description: 'Show onboarding every time Verenu starts', target: 'developer-setup', keywords: ['onboarding', 'startup'] },
+  ...(isLinux && !isAndroid ? [{ id: 'developer-web-pill', section: 'developer' as const, label: 'Web pill', description: 'Show the dictation pill as a web page, like before', target: 'developer-web-pill', keywords: ['pill', 'native', 'memory', 'ram', 'fallback'] }] : []),
   { id: 'developer-ruin-accessibility', section: 'developer', label: 'Ruin accessibility', description: 'Dump diagnostics into the accessibility tree for agent SnapShots', target: 'developer-ruin-accessibility', keywords: ['a11y', 'snapshot', 'debug', 'agent', 't3'] },
   { id: 'developer-logs', section: 'developer', label: 'Real-time logs', description: 'View the current diagnostic log stream', target: 'developer-log-stream', keywords: ['debug', 'log stream'] },
   { id: 'developer-verbose', section: 'developer', label: 'Verbose logging', description: 'Write more detail to the logs. It can include dictated text', target: 'developer-logs', keywords: ['debug', 'logging', 'logs'] },

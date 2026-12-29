@@ -294,7 +294,7 @@ mod tests {
     }
 }
 
-/// Restricts which part of `window` receives pointer input, in the window's
+/// Restricts which part of a window receives pointer input, in the window's
 /// logical (CSS px) coordinates. `None` makes the whole window click-through.
 ///
 /// Tao's `set_ignore_cursor_events` can only toggle "all or nothing", and
@@ -304,13 +304,10 @@ mod tests {
 /// yet; the caller re-applies after the window is shown.
 ///
 /// Must run on the GTK main thread.
-pub fn set_input_region(window: &tauri::WebviewWindow, rect: Option<[i32; 4]>) -> bool {
+pub fn set_input_region(gtk_window: &impl gtk::glib::prelude::IsA<gtk::Widget>, rect: Option<[i32; 4]>) -> bool {
     use gtk::cairo::{RectangleInt, Region};
     use gtk::prelude::WidgetExt;
 
-    let Ok(gtk_window) = window.gtk_window() else {
-        return false;
-    };
     let Some(surface) = gtk_window.window() else {
         return false;
     };
@@ -327,11 +324,10 @@ pub fn set_input_region(window: &tauri::WebviewWindow, rect: Option<[i32; 4]>) -
 
 /// Prepares the pill's window: reports when the pointer leaves it, and tells an
 /// X11 window manager that it is a notification that never takes the keyboard.
-/// Wayland compositors get the latter from their window rules.
 ///
 /// Must run on the GTK main thread, before the window is first shown.
 pub fn configure_overlay(window: &tauri::WebviewWindow) {
-    use gtk::prelude::{GtkWindowExt, WidgetExt};
+    use gtk::prelude::WidgetExt;
 
     // WebKitGTK repeats the last pointer position when the pointer leaves
     // instead of telling the page, so the page would believe it is still there.
@@ -344,10 +340,16 @@ pub fn configure_overlay(window: &tauri::WebviewWindow) {
     }) {
         log::warn!("Could not follow the pointer over the pill: {error}");
     }
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        return;
-    }
     if let Ok(gtk_window) = window.gtk_window() {
+        never_take_the_keyboard(&gtk_window);
+    }
+}
+
+/// Wayland compositors get this from their window rules.
+pub fn never_take_the_keyboard(gtk_window: &impl gtk::glib::prelude::IsA<gtk::Window>) {
+    use gtk::prelude::GtkWindowExt;
+
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
         gtk_window.set_accept_focus(false);
         gtk_window.set_focus_on_map(false);
         gtk_window.set_type_hint(gtk::gdk::WindowTypeHint::Notification);

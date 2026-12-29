@@ -3,7 +3,7 @@
 //! window manager. The canvas sits flush against the chosen edge of the work
 //! area and the frontend draws the gap.
 use crate::core::window_geometry::DesktopPoint;
-use tauri::{Runtime, WebviewWindow};
+use super::pill_window::PillWindow;
 
 /// Holds the largest state (a seven line error) with room for motion.
 pub(crate) const PILL_CANVAS_WIDTH: f64 = 400.0;
@@ -114,20 +114,21 @@ fn work_area_from_tauri(monitor: &tauri::Monitor) -> WorkArea {
     }
 }
 
-fn tauri_work_area<R: Runtime>(
-    pill: &WebviewWindow<R>,
+fn tauri_work_area(
+    pill: &PillWindow,
     target_point: Option<DesktopPoint>,
 ) -> Option<WorkArea> {
+    let app = pill.app();
     target_point
-        .and_then(|point| pill.monitor_from_point(point.x, point.y).ok().flatten())
-        .or_else(|| pill.primary_monitor().ok().flatten())
-        .or_else(|| pill.available_monitors().ok()?.into_iter().next())
+        .and_then(|point| app.monitor_from_point(point.x, point.y).ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())
+        .or_else(|| app.available_monitors().ok()?.into_iter().next())
         .map(|monitor| work_area_from_tauri(&monitor))
 }
 
 /// `None` when the display server gives an app no way to place its own window.
-pub(super) fn resolve_pill_placement<R: Runtime>(
-    pill: &WebviewWindow<R>,
+pub(super) fn resolve_pill_placement(
+    pill: &PillWindow,
     target_point: Option<DesktopPoint>,
     edge: PillEdge,
 ) -> Option<PillPlacement> {
@@ -200,7 +201,7 @@ fn differs(current: i32, desired: i32) -> bool {
 }
 
 /// Puts the window at `placement` if it is not already there.
-pub(crate) fn apply_pill_placement<R: Runtime>(pill: &WebviewWindow<R>, placement: PillPlacement) {
+pub(crate) fn apply_pill_placement(pill: &PillWindow, placement: PillPlacement) {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
@@ -216,7 +217,8 @@ pub(crate) fn apply_pill_placement<R: Runtime>(pill: &WebviewWindow<R>, placemen
             if settled {
                 return;
             }
-            let Ok(hwnd) = pill.hwnd() else { return };
+            let PillWindow::Page(page) = pill;
+            let Ok(hwnd) = page.hwnd() else { return };
             unsafe {
                 let _ = SetWindowPos(
                     hwnd,
@@ -245,9 +247,9 @@ pub(crate) fn apply_pill_placement<R: Runtime>(pill: &WebviewWindow<R>, placemen
             !differs(size.width.round() as i32, placement.width)
                 && !differs(size.height.round() as i32, placement.height)
         }) {
-            pill.set_size(tauri::LogicalSize::new(placement.width, placement.height)).ok();
+            pill.set_size(tauri::LogicalSize::new(placement.width, placement.height));
         }
-        pill.set_position(tauri::LogicalPosition::new(placement.x, placement.y)).ok();
+        pill.set_position(tauri::LogicalPosition::new(placement.x, placement.y));
     }
 }
 

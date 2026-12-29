@@ -165,6 +165,8 @@ zbus = "6.9"
 # gtk::Settings used to theme it are the same type, not a version mismatch.
 gtk = "0.18"
 webkit2gtk = "2.0.2"
+# Shapes the words of the native pill.
+rustybuzz = "0.20"
 verenu-echo-canceller = { path = "echo-canceller" }
 
 [dev-dependencies]

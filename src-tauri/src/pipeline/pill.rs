@@ -1,6 +1,7 @@
 //! The native side of the dictation pill: one transparent window that stays the
 //! same size and shows whatever state the pipeline publishes.
 use super::pill_position::{self, PillEdge, PillPlacement, PILL_CANVAS_HEIGHT, PILL_CANVAS_WIDTH};
+use super::pill_window::PillWindow;
 use super::steps::Steps;
 use super::SharedState;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -67,6 +68,27 @@ impl PillSnapshot {
             context_revision: 0,
             message_revision: 0,
             stage_revision: 0,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn for_native(&self) -> super::native_pill::Update {
+        super::native_pill::Update {
+            state: self.state.clone(),
+            context: self.context.clone(),
+            context_is_app: self.context_is_app,
+            cleanup: self.cleanup.clone(),
+            monitor_scale: self.monitor_scale,
+            edge: PillEdge::from_setting(self.edge),
+            message: self.message.clone(),
+            stage: self.stage.map(str::to_string),
+            carried_ms: self.carried_ms as f64,
+            steps: self.steps.for_native(),
+            revision: self.revision,
+            state_revision: self.state_revision,
+            context_revision: self.context_revision,
+            message_revision: self.message_revision,
+            stage_revision: self.stage_revision,
         }
     }
 
@@ -171,9 +193,18 @@ fn publish(
     emit(&snapshot);
 }
 
+fn send_snapshot(app: &AppHandle, snapshot: &PillSnapshot) {
+    match PillWindow::find(app) {
+        #[cfg(target_os = "linux")]
+        Some(PillWindow::Native(pill)) => pill.update(snapshot.for_native()),
+        Some(page) => page.tell_page("pill-snapshot", snapshot),
+        None => {}
+    }
+}
+
 fn publish_to_pill(app: &AppHandle, change: impl FnOnce(&mut PillSnapshot)) {
     publish(&CURRENT_PILL_SNAPSHOT, change, |snapshot| {
-        app.emit_to("pill", "pill-snapshot", snapshot).ok();
+        send_snapshot(app, snapshot);
     });
 }
 
@@ -188,7 +219,7 @@ pub(super) fn change_steps(app: &AppHandle, change: impl FnOnce(&mut Steps) -> b
     };
     if change(&mut snapshot.steps) {
         snapshot.revision += 1;
-        app.emit_to("pill", "pill-snapshot", &*snapshot).ok();
+        send_snapshot(app, &snapshot);
     }
 }
 
@@ -292,8 +323,14 @@ fn configured_edge(app: &AppHandle) -> PillEdge {
 }
 
 fn create_pill_if_needed(app: &AppHandle) -> bool {
-    if app.get_webview_window("pill").is_some() {
+    if PillWindow::find(app).is_some() {
         return false;
+    }
+    #[cfg(target_os = "linux")]
+    if !super::native_pill::is_replaced_by_page(app) {
+        LINUX_PILL_MAPPED.store(false, Ordering::SeqCst);
+        super::native_pill::Window::open(app);
+        return true;
     }
     // Its own renderer, so it survives the main window.
     let result = build_pill(app);
@@ -344,6 +381,53 @@ fn build_pill(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 #[cfg(target_os = "linux")]
 pub(crate) fn initialize_pill(app: &AppHandle) {
     create_pill_if_needed(app);
+}
+
+/// Follows a choice between the native pill and the page. One on screen stays until it has left.
+#[cfg(target_os = "linux")]
+pub(crate) fn replace_pill(app: &AppHandle) {
+    let wants_page = super::native_pill::is_replaced_by_page(app);
+    let Some(pill) = PillWindow::find(app) else {
+        create_pill_if_needed(app);
+        return;
+    };
+    if matches!(pill, PillWindow::Page(_)) == wants_page {
+        return;
+    }
+    if is_on_screen() || LINUX_PILL_MAPPED.load(Ordering::SeqCst) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            replace_pill(&app);
+        });
+        return;
+    }
+    match pill {
+        PillWindow::Native(native) => native.close(),
+        PillWindow::Page(page) => {
+            if let Some(readiness) = app.try_state::<crate::FrontendReadiness>() {
+                readiness.pill.store(false, Ordering::Release);
+            }
+            app.run_on_main_thread(move || {
+                crate::system::linux_webview::end_page(&page);
+                page.destroy().ok();
+            })
+            .ok();
+        }
+    }
+    // The old window has to be gone first: both have the same name.
+    for _ in 0..50 {
+        if PillWindow::find(app).is_none() {
+            create_pill_if_needed(app);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    log::warn!("The old pill did not close");
+}
+
+pub(crate) fn has_pill(app: &AppHandle) -> bool {
+    PillWindow::find(app).is_some()
 }
 
 #[cfg(target_os = "windows")]
@@ -441,7 +525,7 @@ fn harden_pill_window<R: Runtime>(_pill: &WebviewWindow<R>) {}
 
 /// Opens or closes the pill to the pointer. Only the capsule ever takes clicks;
 /// the transparent canvas around it always belongs to the window underneath.
-fn apply_pill_hit_testing(pill: &WebviewWindow, interactive: bool) {
+fn apply_pill_hit_testing(pill: &PillWindow, interactive: bool) {
     if let Ok(mut input) = PILL_INPUT.lock() {
         input.interactive = interactive;
     }
@@ -481,7 +565,8 @@ pub(super) fn clickable_rect() -> Option<[i32; 4]> {
 /// Windows and macOS can only ignore the pointer for a whole window, so
 /// `pill_pointer` flips this as the pointer crosses the capsule.
 #[cfg(not(target_os = "linux"))]
-pub(super) fn set_native_click_through(pill: &WebviewWindow, click_through: bool) {
+pub(super) fn set_native_click_through(pill: &PillWindow, click_through: bool) {
+    let PillWindow::Page(pill) = pill;
     pill.set_ignore_cursor_events(click_through).ok();
     harden_pill_window(pill);
     pill.set_background_color(Some(tauri::utils::config::Color(0, 0, 0, 0)))
@@ -489,16 +574,13 @@ pub(super) fn set_native_click_through(pill: &WebviewWindow, click_through: bool
 }
 
 #[cfg(target_os = "linux")]
-fn apply_linux_input_region(pill: &WebviewWindow) {
-    let target = pill.clone();
-    pill.run_on_main_thread(move || {
-        // Where the compositor hides the pointer, the page can only notice it
+fn apply_linux_input_region(pill: &PillWindow) {
+    pill.set_input_region(|| {
+        // Where the compositor hides the pointer, the pill can only notice it
         // over the capsule, so the capsule is solid there even without buttons.
         let hides_pointer = pill_position::placement_backend() == pill_position::PlacementBackend::CompositorDecides;
-        let rect = if hides_pointer && is_on_screen() { capsule_rect() } else { clickable_rect() };
-        crate::system::linux_webview::set_input_region(&target, rect);
-    })
-    .ok();
+        if hides_pointer && is_on_screen() { capsule_rect() } else { clickable_rect() }
+    });
 }
 
 pub(crate) fn set_pill_hit_rect(app: &AppHandle, x: f64, y: f64, width: f64, height: f64) {
@@ -521,7 +603,7 @@ pub(crate) fn set_pill_hit_rect(app: &AppHandle, x: f64, y: f64, width: f64, hei
         input.rect = Some(rect);
     }
     #[cfg(target_os = "linux")]
-    if let Some(pill) = app.get_webview_window("pill") {
+    if let Some(pill) = PillWindow::find(app) {
         apply_linux_input_region(&pill);
     }
     #[cfg(not(target_os = "linux"))]
@@ -533,7 +615,7 @@ pub(crate) fn set_pill_interactive(
     interactive: bool,
     expected_state: Option<&str>,
 ) {
-    let Some(pill) = app.get_webview_window("pill") else {
+    let Some(pill) = PillWindow::find(app) else {
         return;
     };
     let Ok(snapshot) = CURRENT_PILL_SNAPSHOT.lock() else {
@@ -555,7 +637,7 @@ pub(crate) fn update_pill_state(app: &AppHandle, state: &str) {
     if app_keeps_pill(app, state) {
         return;
     }
-    let Some(pill) = app.get_webview_window("pill") else {
+    let Some(pill) = PillWindow::find(app) else {
         show_pill(app, state);
         return;
     };
@@ -586,11 +668,11 @@ fn show_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
 
 fn show_native_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
     let created = create_pill_if_needed(app);
-    let Some(pill) = app.get_webview_window("pill") else {
+    let Some(pill) = PillWindow::find(app) else {
         return;
     };
     if created {
-        wait_for_pill_frontend(app);
+        wait_for_pill_frontend(app, &pill);
     }
     let on_screen = is_on_screen();
     let shown = shown_edge();
@@ -614,8 +696,12 @@ fn shown_edge() -> &'static str {
     CURRENT_PILL_SNAPSHOT.lock().map_or("", |snapshot| snapshot.edge)
 }
 
-fn wait_for_pill_frontend(app: &AppHandle) {
+fn wait_for_pill_frontend(app: &AppHandle, pill: &PillWindow) {
     use std::time::{Duration, Instant};
+
+    // Only a page has to load first.
+    #[allow(irrefutable_let_patterns)]
+    let PillWindow::Page(_) = pill else { return };
 
     let Some(readiness) = app.try_state::<crate::FrontendReadiness>() else {
         return;
@@ -636,7 +722,7 @@ struct PillMove {
     scale: Option<f64>,
 }
 
-fn next_pill_placement(app: &AppHandle, pill: &WebviewWindow, edge: Option<PillEdge>) -> Option<PillMove> {
+fn next_pill_placement(app: &AppHandle, pill: &PillWindow, edge: Option<PillEdge>) -> Option<PillMove> {
     let (target_point, cached, stale) = {
         let state = app.try_state::<SharedState>()?;
         let guard = state.lock().ok()?;
@@ -682,7 +768,7 @@ fn next_pill_placement(app: &AppHandle, pill: &WebviewWindow, edge: Option<PillE
 }
 
 /// Ends a flight exactly where the pill belongs.
-pub(super) fn put_pill_at(app: &AppHandle, pill: &WebviewWindow, placement: PillPlacement) {
+pub(super) fn put_pill_at(app: &AppHandle, pill: &PillWindow, placement: PillPlacement) {
     pill_position::apply_pill_placement(pill, placement);
     #[cfg(target_os = "linux")]
     place_linux_pill(app, false);
@@ -692,7 +778,7 @@ pub(super) fn put_pill_at(app: &AppHandle, pill: &WebviewWindow, placement: Pill
 
 /// The page has noticed its new edge and starts moving, so the window does too.
 pub(crate) fn move_pill(app: &AppHandle, animate: bool) {
-    let Some(pill) = app.get_webview_window("pill").filter(|_| is_on_screen()) else {
+    let Some(pill) = PillWindow::find(app).filter(|_| is_on_screen()) else {
         return;
     };
     if let Some(state) = app.try_state::<SharedState>() {
@@ -767,7 +853,7 @@ fn carried_ms(app: &AppHandle) -> u64 {
 
 fn reveal_pill(
     app: &AppHandle,
-    pill: &WebviewWindow,
+    pill: &PillWindow,
     state: &str,
     message: Option<&str>,
     moved: Option<PillMove>,
@@ -823,7 +909,7 @@ fn reveal_pill(
                 pill_position::apply_pill_placement(pill, moved.placement);
             }
             super::pill_pointer::forget_window();
-            pill.show().ok();
+            pill.show();
             // GTK only has an input surface after show().
             apply_pill_hit_testing(pill, false);
             place_linux_pill(app, true);
@@ -848,7 +934,8 @@ fn reveal_pill(
             };
             // The window can be logically visible while its compositor surface
             // is behind another one, so it is presented again every time.
-            if let Ok(hwnd) = pill.hwnd() {
+            let PillWindow::Page(page) = pill;
+            if let Ok(hwnd) = page.hwnd() {
                 unsafe {
                     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                     let _ = SetWindowPos(
@@ -865,12 +952,12 @@ fn reveal_pill(
         }
         #[cfg(target_os = "macos")]
         {
-            pill.show().ok();
+            pill.show();
             // `show()` is ignored for a background app, so the pill would only
             // appear while Verenu is frontmost. Force it above the active app's
             // windows without stealing focus. AppKit calls must run on the main
             // thread; a raw msg_send off-thread aborts the process.
-            let pill_for_main = pill.clone();
+            let PillWindow::Page(pill_for_main) = pill.clone();
             let _ = app.run_on_main_thread(move || {
                 if let Ok(ns_window) = pill_for_main.ns_window() {
                     crate::system::mac_app::float_pill_window(ns_window);
@@ -921,7 +1008,7 @@ fn schedule_linux_raise(app: &AppHandle) {
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
             if !PILL_VISUALLY_ACTIVE.load(Ordering::SeqCst)
                 || REVEAL_GEN.load(Ordering::SeqCst) != generation
-                || app.get_webview_window("pill").is_none()
+                || PillWindow::find(&app).is_none()
             {
                 return;
             }
@@ -980,11 +1067,11 @@ pub(crate) fn hide_pill(app: &AppHandle) {
     if crate::is_dev_session() {
         app.emit("verenu:pill-state", serde_json::json!({"state": "idle"}))
             .ok();
-        if app.get_webview_window("pill").is_none() {
+        if PillWindow::find(app).is_none() {
             return;
         }
     }
-    let Some(pill) = app.get_webview_window("pill") else {
+    let Some(pill) = PillWindow::find(app) else {
         return;
     };
     PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
@@ -1002,15 +1089,15 @@ pub(crate) fn hide_pill(app: &AppHandle) {
     #[cfg(target_os = "linux")]
     if was_idle {
         LINUX_PILL_MAPPED.store(false, Ordering::SeqCst);
-        pill.hide().ok();
+        pill.hide();
     } else {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(LINUX_EXIT_ANIMATION_MS)).await;
             if REVEAL_GEN.load(Ordering::SeqCst) == generation {
-                if let Some(pill) = app.get_webview_window("pill") {
+                if let Some(pill) = PillWindow::find(&app) {
                     LINUX_PILL_MAPPED.store(false, Ordering::SeqCst);
-                    pill.hide().ok();
+                    pill.hide();
                 }
             }
         });
@@ -1048,7 +1135,7 @@ pub(super) fn show_done_pill(app: &AppHandle) {
             .ok();
         return;
     }
-    if app.get_webview_window("pill").is_none() {
+    if PillWindow::find(app).is_none() {
         return;
     }
     update_pill_state(app, "done");
@@ -1082,11 +1169,11 @@ pub(crate) fn preview_pill_edge(app: &AppHandle) {
         return;
     }
     let created = create_pill_if_needed(app);
-    let Some(pill) = app.get_webview_window("pill") else {
+    let Some(pill) = PillWindow::find(app) else {
         return;
     };
     if created {
-        wait_for_pill_frontend(app);
+        wait_for_pill_frontend(app, &pill);
     }
     let chosen = configured_edge(app);
     if state == "preview" && is_on_screen() {

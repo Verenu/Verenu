@@ -7,10 +7,10 @@
 //! the pointer arrives and leaves, and opens the window only while the pointer
 //! is over a capsule that has buttons.
 use super::pill::{capsule_rect, clickable_rect, departures, is_on_screen};
+use super::pill_window::PillWindow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{Emitter, WebviewWindow};
 
 const POLL: Duration = Duration::from_millis(16);
 /// Often enough while the pointer is nowhere near.
@@ -75,7 +75,7 @@ impl Hover {
 }
 
 /// Follows the pointer until the pill leaves the screen.
-pub(super) fn watch(pill: WebviewWindow) {
+pub(super) fn watch(pill: PillWindow) {
     if !platform::can_follow() || WATCHING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -83,7 +83,7 @@ pub(super) fn watch(pill: WebviewWindow) {
         let mut hover = Hover::default();
         let mut told = false;
         let mut seen = departures();
-        pill.emit_to("pill", "pill-hover", false).ok();
+        pill.hover(false);
         while is_on_screen() {
             let pointer = platform::pointer_on_canvas(&pill);
             let rect = capsule_rect();
@@ -95,7 +95,7 @@ pub(super) fn watch(pill: WebviewWindow) {
             }
             if hover.update(rect, pointer) != told {
                 told = hover.on;
-                pill.emit_to("pill", "pill-hover", told).ok();
+                pill.hover(told);
             }
             let away = rect.zip(pointer).map_or(f64::MAX, |(rect, (x, y))| distance(rect, x, y));
             if switch(&pill, away < REACH) {
@@ -113,7 +113,7 @@ pub(super) fn watch(pill: WebviewWindow) {
 }
 
 /// Returns whether the window is open now.
-fn switch(pill: &WebviewWindow, over: bool) -> bool {
+fn switch(pill: &PillWindow, over: bool) -> bool {
     let Ok(mut open) = OPEN.lock() else { return false };
     // Read under the lock, so a state that just closed the pill stays closed.
     let wanted = over && clickable_rect().is_some() && !PASTING.load(Ordering::SeqCst);
@@ -126,7 +126,7 @@ fn switch(pill: &WebviewWindow, over: bool) -> bool {
 }
 
 /// Gives every click back to the window underneath.
-pub(super) fn close(pill: &WebviewWindow) {
+pub(super) fn close(pill: &PillWindow) {
     let Ok(mut open) = OPEN.lock() else { return };
     if std::mem::take(&mut *open) {
         platform::set_open(pill, false, false);
@@ -134,7 +134,7 @@ pub(super) fn close(pill: &WebviewWindow) {
 }
 
 /// Keeps a click on the pill from taking the keyboard while keys are being sent.
-pub(super) fn close_for_paste(pill: Option<WebviewWindow>) {
+pub(super) fn close_for_paste(pill: Option<PillWindow>) {
     PASTING.store(true, Ordering::SeqCst);
     if let Some(pill) = pill {
         close(&pill);
@@ -153,7 +153,7 @@ mod platform {
     use crate::core::hyprland;
     use crate::pipeline::{placement_backend, PlacementBackend};
     use std::sync::Mutex;
-    use tauri::WebviewWindow;
+    use super::PillWindow;
 
     static WINDOW: Mutex<Option<(String, [i32; 2])>> = Mutex::new(None);
     /// The window that had the keyboard before the pill appeared or could be clicked.
@@ -241,7 +241,7 @@ mod platform {
         placement_backend() != PlacementBackend::CompositorDecides
     }
 
-    pub(super) fn pointer_on_canvas(pill: &WebviewWindow) -> Option<(f64, f64)> {
+    pub(super) fn pointer_on_canvas(pill: &PillWindow) -> Option<(f64, f64)> {
         if !on_hyprland() {
             return super::native_pointer(pill);
         }
@@ -251,7 +251,7 @@ mod platform {
     }
 
     /// Elsewhere the GTK input region already limits clicks to the capsule.
-    pub(super) fn set_open(_pill: &WebviewWindow, open: bool, look_again: bool) {
+    pub(super) fn set_open(_pill: &PillWindow, open: bool, look_again: bool) {
         let Some((address, _)) = window().filter(|_| on_hyprland()) else { return };
         if open {
             remember_typing(Some(&address));
@@ -273,24 +273,24 @@ mod platform {
 }
 
 /// The pointer on the pill's canvas, from the window system's own coordinates.
-fn native_pointer(pill: &WebviewWindow) -> Option<(f64, f64)> {
+fn native_pointer(pill: &PillWindow) -> Option<(f64, f64)> {
     let scale = pill.scale_factor().ok()?.max(0.1);
     let origin = pill.outer_position().ok()?.to_logical::<f64>(scale);
     // Windows and X11 report both in physical pixels of one desktop. macOS converts
     // the pointer with the primary monitor's scale and the window with its own.
     let pointer_scale = if cfg!(target_os = "macos") {
-        pill.primary_monitor().ok().flatten()?.scale_factor().max(0.1)
+        pill.app().primary_monitor().ok().flatten()?.scale_factor().max(0.1)
     } else {
         scale
     };
-    let pointer = pill.cursor_position().ok()?.to_logical::<f64>(pointer_scale);
+    let pointer = pill.app().cursor_position().ok()?.to_logical::<f64>(pointer_scale);
     Some((pointer.x - origin.x, pointer.y - origin.y))
 }
 
 #[cfg(not(target_os = "linux"))]
 mod platform {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use tauri::WebviewWindow;
+    use super::PillWindow;
 
     static WANTED: AtomicBool = AtomicBool::new(false);
 
@@ -298,17 +298,17 @@ mod platform {
         true
     }
 
-    pub(super) fn pointer_on_canvas(pill: &WebviewWindow) -> Option<(f64, f64)> {
+    pub(super) fn pointer_on_canvas(pill: &PillWindow) -> Option<(f64, f64)> {
         super::native_pointer(pill)
     }
 
-    pub(super) fn set_open(pill: &WebviewWindow, open: bool, _look_again: bool) {
+    pub(super) fn set_open(pill: &PillWindow, open: bool, _look_again: bool) {
         // The caller holds `OPEN`, which the main thread may be waiting for, and
         // window calls from here can wait for the main thread. So only that thread
         // makes them. It uses the newest wish, because its own calls skip the queue.
         WANTED.store(open, Ordering::SeqCst);
         let target = pill.clone();
-        pill.run_on_main_thread(move || {
+        pill.app().run_on_main_thread(move || {
             crate::pipeline::pill::set_native_click_through(&target, !WANTED.load(Ordering::SeqCst));
         })
         .ok();

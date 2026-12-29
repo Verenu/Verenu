@@ -156,6 +156,7 @@ const defaultSettings: Record<string, unknown> = {
   force_setup_on_launch: false,
   ruin_accessibility: false,
   dev_mode_on_startup: false,
+  web_pill: false,
   dictation_archive_enabled: false,
   dictation_archive_audio_enabled: false,
   appearance_mode: 'system',

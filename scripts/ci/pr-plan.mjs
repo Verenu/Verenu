@@ -84,6 +84,8 @@ const rules = [
   [/^(docs\/|licenses\/|installers\/|\.github\/(ISSUE_TEMPLATE\/|pull_request_template\.md$)|Agent-Skills\/([^/]+\.md$|verify-work\/)|(README|CHANGELOG|DESIGN|AGENTS|CLAUDE)\.md$|LICENSE$|[^/]+\.png$)/, ['docs']],
   [/^Agent-Skills\/verenu-(install|control)\//, ['agent skills']],
   [/^packages\/verenu-cli\//, ['triage CLI']],
+  // The Rust tests compare the native pill's icons with these.
+  [/^src\/lib\/icons\.ts$/, ['rust', 'frontend']],
   [/^(src\/|index\.html$|pill\.html$|(vite|svelte)\.config\.|tsconfig(\.node)?\.json$)/, ['frontend']],
   [/^src-tauri\/icons\//, ['rust', 'frontend']],
   [/^src-tauri\/android\//, ['android']],

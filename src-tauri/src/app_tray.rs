@@ -1155,6 +1155,11 @@ fn cached_system_theme(hint: Option<Theme>) -> Theme {
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) fn system_is_dark() -> bool {
+    matches!(cached_system_theme(None), Theme::Dark)
+}
+
+#[cfg(target_os = "linux")]
 fn linux_system_theme(theme: &LinuxSystemTheme, hint: Option<Theme>) -> Theme {
     // Window events can arrive after a newer portal observation.
     let _ = hint;
@@ -1234,6 +1239,7 @@ fn set_portal_system_theme(app: &AppHandle, dark: Option<bool>) {
 
 #[cfg(target_os = "linux")]
 fn refresh_system_icons(app: &AppHandle) {
+    crate::pipeline::native_pill::theme_changed();
     if matches!(appearance_mode(app).as_deref(), None | Some("system" | "omarchy")) {
         apply_runtime_icons(app, None);
     }
