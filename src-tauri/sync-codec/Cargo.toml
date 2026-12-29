@@ -1,0 +1,7 @@
+# The compressor for device sync. A separate crate so that development builds can
+# optimize it: unoptimized, it is too slow for a big first sync.
+[package]
+name = "verenu-sync-codec"
+version = "0.0.0"
+edition = "2021"
+publish = false

@@ -1,0 +1,147 @@
+//! Bits in, bits out. [`Coder`] writes and reads through the same calls, so one function
+//! describes both directions of a format and the two cannot drift apart.
+
+mod model;
+
+pub use model::Model;
+use model::Chance;
+
+const SMALL: usize = 1 << 14;
+
+/// Turns predictions into bytes. Well-predicted bits cost almost nothing.
+enum Tape { Write(Vec<u8>), Read { bytes: Vec<u8>, at: usize, code: u32 } }
+
+/// One direction of one connection. The model remembers across messages.
+pub struct Coder {
+    model: Model,
+    small: Vec<Chance>,
+    tape: Tape,
+    low: u32,
+    high: u32,
+}
+
+impl Clone for Coder {
+    fn clone(&self) -> Self {
+        Self { model: self.model.clone(), small: self.small.clone(), tape: Tape::Write(Vec::new()), low: 0, high: u32::MAX }
+    }
+}
+
+impl Default for Coder {
+    fn default() -> Self { Self::new() }
+}
+
+impl Coder {
+    pub fn new() -> Self {
+        Self { model: Model::new(), small: vec![Chance::EVEN; SMALL], tape: Tape::Write(Vec::new()), low: 0, high: u32::MAX }
+    }
+
+    pub fn start_writing(&mut self) {
+        self.tape = Tape::Write(Vec::new());
+        self.low = 0;
+        self.high = u32::MAX;
+    }
+
+    pub fn start_reading(&mut self, bytes: Vec<u8>) {
+        let code = (0..4).fold(0, |code, index| code << 8 | u32::from(bytes.get(index).copied().unwrap_or(0)));
+        self.tape = Tape::Read { bytes, at: 4, code };
+        self.low = 0;
+        self.high = u32::MAX;
+    }
+
+    pub fn reading(&self) -> bool { matches!(self.tape, Tape::Read { .. }) }
+
+    /// True once a reader has used far more than it was given, which only damage can cause.
+    pub fn overrun(&self) -> bool { matches!(&self.tape, Tape::Read { bytes, at, .. } if *at > bytes.len() + 8) }
+
+    /// Ends a message with the fewest bytes that still decode. Readers see zeros past the end.
+    pub fn finish(&mut self) -> Vec<u8> {
+        let Tape::Write(bytes) = &mut self.tape else { return Vec::new() };
+        for keep in 0..=4u32 {
+            let value = if keep == 0 { 0 } else { self.high >> (32 - 8 * keep) << (32 - 8 * keep) };
+            if value >= self.low {
+                bytes.extend_from_slice(&value.to_be_bytes()[..keep as usize]);
+                break;
+            }
+        }
+        while bytes.last() == Some(&0) { bytes.pop(); }
+        std::mem::take(bytes)
+    }
+
+    fn step(&mut self, p12: i32, bit: bool) -> bool {
+        let range = self.high - self.low;
+        let middle = self.low + (range >> 12) * p12 as u32 + (((range & 0xfff) * p12 as u32) >> 12);
+        let bit = match &self.tape { Tape::Write(_) => bit, Tape::Read { code, .. } => *code <= middle };
+        if bit { self.high = middle } else { self.low = middle + 1 }
+        while (self.low ^ self.high) & 0xff00_0000 == 0 {
+            match &mut self.tape {
+                Tape::Write(bytes) => bytes.push((self.high >> 24) as u8),
+                Tape::Read { bytes, at, code } => { *code = *code << 8 | u32::from(bytes.get(*at).copied().unwrap_or(0)); *at += 1; }
+            }
+            self.low <<= 8;
+            self.high = self.high << 8 | 255;
+        }
+        bit
+    }
+
+    /// A yes or no that is usually the same in the same `place`.
+    pub fn flag(&mut self, place: u32, value: bool) -> bool {
+        let index = (place.wrapping_mul(0x9e37_79b1) >> 18) as usize & (SMALL - 1);
+        let bit = self.step(self.small[index].p12(), value);
+        self.small[index].update(bit, 40);
+        bit
+    }
+
+    /// Bits with no pattern to find, such as the random part of an identifier.
+    pub fn plain(&mut self, value: u64, bits: u32) -> u64 {
+        (0..bits).rev().fold(0, |sofar, shift| sofar << 1 | u64::from(self.step(2048, value >> shift & 1 == 1)))
+    }
+
+    /// A number. Its size is learned per `place`, then its leading bits.
+    pub fn number(&mut self, place: u32, value: u64) -> u64 {
+        let size = 64 - value.leading_zeros();
+        let mut node = 1u32;
+        for shift in (0..7).rev() {
+            let bit = self.flag(place.wrapping_mul(131).wrapping_add(node), size >> shift & 1 == 1);
+            node = node << 1 | u32::from(bit);
+        }
+        let size = (node & 127).min(64);
+        if size <= 1 { return u64::from(size); }
+        let mut result = 1u64;
+        for shift in (0..size - 1).rev() {
+            let bit = value >> shift & 1 == 1;
+            let read = if size - 1 - shift <= 3 {
+                let lead = (result as u32) | size << 8;
+                self.flag(place.wrapping_mul(131).wrapping_add(0x5_0000 + lead), bit)
+            } else {
+                self.step(2048, bit)
+            };
+            result = result << 1 | u64::from(read);
+        }
+        result
+    }
+
+    pub fn signed(&mut self, place: u32, value: i64) -> i64 {
+        let folded = self.number(place, (value << 1 ^ value >> 63) as u64);
+        (folded >> 1) as i64 ^ -((folded & 1) as i64)
+    }
+
+    /// Text without zero bytes. A zero marks its end, which the model learns to expect.
+    /// Returns `None` if damaged input decodes to more than `limit` bytes.
+    pub fn text(&mut self, kind: u8, value: &[u8], limit: usize) -> Option<Vec<u8>> {
+        self.model.begin(kind);
+        let mut result = Vec::with_capacity(value.len());
+        let mut source = value.iter().copied();
+        loop {
+            let byte = source.next().unwrap_or(0);
+            let mut read = 0u8;
+            for shift in (0..8).rev() {
+                let bit = self.step(self.model.p(), byte >> shift & 1 == 1);
+                self.model.update(bit);
+                read = read << 1 | u8::from(bit);
+            }
+            if read == 0 { return Some(result); }
+            result.push(read);
+            if result.len() > limit || self.overrun() { return None; }
+        }
+    }
+}

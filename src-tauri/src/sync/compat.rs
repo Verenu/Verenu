@@ -23,7 +23,8 @@ pub const DATA_VERSION: u32 = 1;
 /// data: a field was removed or changed its meaning. They then stop syncing until updated.
 pub const OLDEST_DATA_VERSION: u32 = 1;
 
-/// Every synced table with the fields this build understands.
+/// Every synced table with the fields this build understands. The compact link writes the
+/// fields in this order and guesses each one from the ones before it.
 pub const SYNCED: &[(&str, &[&str])] = &[
     ("transcriptions", &["raw_text", "clean_text", "words", "spoken_words", "duration_ms", "api_used", "app_name", "website_domain", "context_uuid", "created_at", "activity_day", "activity_hour", "context_sources"]),
     ("api_calls", &["transcription_uuid", "task", "model", "provider", "audio_ms", "input_chars", "output_chars", "created_at", "activity_day"]),

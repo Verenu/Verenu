@@ -6787,6 +6787,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "spake2",
  "tar",
  "tauri",
@@ -6804,6 +6805,7 @@ dependencies = [
  "uuid",
  "verenu-echo-canceller",
  "verenu-log-templates",
+ "verenu-sync-codec",
  "wayland-client",
  "wayland-protocols",
  "webkit2gtk",
@@ -6825,6 +6827,10 @@ dependencies = [
 
 [[package]]
 name = "verenu-log-templates"
+version = "0.0.0"
+
+[[package]]
+name = "verenu-sync-codec"
 version = "0.0.0"
 
 [[package]]

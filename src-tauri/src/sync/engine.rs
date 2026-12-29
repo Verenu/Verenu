@@ -8,6 +8,7 @@ use crate::data::store;
 use crate::DbHandle;
 
 use super::compat::{self, Build};
+use super::ledger::Item;
 use super::protocol::{
     read_message, send_message, DeviceStatsDto, DictionaryCorrectionRow, Hello, Message, OpsBatch,
     PullRequest, SettingRecord, StatsExchange, SyncOp, OPS_PER_BATCH, PROTOCOL_VERSION,
@@ -93,8 +94,10 @@ fn vocabulary_topology(conn: &Connection) -> Result<SettingRecord> {
     let peers = conn.prepare("SELECT device_uuid FROM sync_peers ORDER BY device_uuid")?
         .query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let previous: Option<i64> = conn.query_row("SELECT version FROM vocabulary_policy_topology WHERE device_uuid=?1", [&device], |r| r.get(0)).optional()?;
-    let version = sync_store::now_ms().max(previous.unwrap_or(0) + 1);
-    conn.execute("INSERT INTO vocabulary_policy_topology(device_uuid,version,policy_ts,policy_origin,peers) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(device_uuid) DO UPDATE SET version=excluded.version,policy_ts=excluded.policy_ts,policy_origin=excluded.policy_origin,peers=excluded.peers", params![device,version,policy.ts_ms,policy.origin,serde_json::to_string(&peers)?])?;
+    let peers = serde_json::to_string(&peers)?;
+    let unchanged: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM vocabulary_policy_topology WHERE device_uuid=?1 AND policy_ts=?2 AND policy_origin=?3 AND peers=?4)", params![device,policy.ts_ms,policy.origin,peers], |r| r.get(0))?;
+    let version = if unchanged { previous.unwrap_or(0) } else { sync_store::now_ms().max(previous.unwrap_or(0) + 1) };
+    if !unchanged { conn.execute("INSERT INTO vocabulary_policy_topology(device_uuid,version,policy_ts,policy_origin,peers) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(device_uuid) DO UPDATE SET version=excluded.version,policy_ts=excluded.policy_ts,policy_origin=excluded.policy_origin,peers=excluded.peers", params![device,version,policy.ts_ms,policy.origin,peers])?; }
     let rows = conn.prepare("SELECT device_uuid,version,policy_ts,policy_origin,peers FROM vocabulary_policy_topology")?
         .query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -234,7 +237,7 @@ pub fn unresolved_app_target(source: &str) -> String {
     )
 }
 
-fn resolve_context_targets_in_ops(host: &dyn SyncHost, ops: Vec<SyncOp>) -> Vec<SyncOp> {
+pub(super) fn resolve_context_targets_in_ops(host: &dyn SyncHost, ops: Vec<SyncOp>) -> Vec<SyncOp> {
     ops.into_iter()
         .map(|mut op| {
             if op.table == "context_sub_apps" && op.op != "delete" {
@@ -947,7 +950,7 @@ fn sync_history_table<'a>(conn: &Connection, table: &'a str, uuid: &str) -> Resu
     }
 }
 
-fn resolve_entry(conn: &Connection, entry: sync_store::LogEntry) -> Result<Option<SyncOp>> {
+pub(super) fn resolve_entry(conn: &Connection, entry: sync_store::LogEntry) -> Result<Option<SyncOp>> {
     if entry.table_name == "transcriptions" && entry.op == "delete" {
         return Ok(None);
     }
@@ -3844,6 +3847,102 @@ pub fn apply_settings_exchange(
     Ok(values.len())
 }
 
+/// Settings, vocabulary policy and word counts as separate values, so that only the ones
+/// that changed are sent.
+pub(super) fn shared_items(conn: &Connection, settings: Vec<SettingRecord>) -> Result<Vec<Item>> {
+    let mut items: Vec<Item> = settings.into_iter().chain([vocabulary_policy(conn)?])
+        .map(|record| Item { key: format!("setting:{}", record.key), ts_ms: record.ts_ms, origin: record.origin, value: record.value }).collect();
+    let plain = |key: String, value: serde_json::Value| Item { key, ts_ms: 0, origin: String::new(), value };
+    for entry in serde_json::from_value::<Vec<VocabularyTopology>>(vocabulary_topology(conn)?.value)? {
+        items.push(plain(format!("topology:{}", entry.device), serde_json::to_value(entry)?));
+    }
+    let stats = build_stats_exchange(conn, &sync_store::self_uuid(conn)?.unwrap_or_default())?;
+    for entry in stats.remote_stats.into_iter().chain([stats.self_stats]) {
+        items.push(plain(format!("stats:{}", entry.device_id), serde_json::json!([entry.total_words, entry.dictionary_fixes])));
+    }
+    Ok(items)
+}
+
+pub(super) fn apply_shared_items(conn: &Connection, host: &dyn SyncHost, peer: &str, items: &[Item]) -> Result<ApplySummary> {
+    let mut summary = ApplySummary::default();
+    let own = sync_store::self_uuid(conn)?.unwrap_or_default();
+    let mut settings = Vec::new();
+    let mut topology = Vec::new();
+    for item in items {
+        if let Some(key) = item.key.strip_prefix("setting:") {
+            settings.push(SettingRecord { key: key.into(), value: item.value.clone(), ts_ms: item.ts_ms, origin: item.origin.clone() });
+        } else if item.key.starts_with("topology:") {
+            topology.push(item.value.clone());
+        } else if let Some(device) = item.key.strip_prefix("stats:").filter(|device| *device != own && !device.is_empty()) {
+            let (total_words, dictionary_fixes) = serde_json::from_value(item.value.clone())?;
+            sync_store::upsert_remote_stats(conn, &super::store::DeviceStats { device_id: device.into(), total_words, dictionary_fixes })?;
+            summary.stats = true;
+        }
+    }
+    let changed = apply_settings_exchange(conn, host, &settings)? + usize::from(apply_vocabulary_policy(conn, peer, &settings)?);
+    if !topology.is_empty() {
+        apply_vocabulary_topology(conn, &[SettingRecord { key: VOCABULARY_TOPOLOGY.into(), value: topology.into(), ts_ms: 0, origin: String::new() }])?;
+    }
+    summary.settings = changed > 0;
+    summary.applied = changed;
+    Ok(summary)
+}
+
+pub(super) fn note_capabilities(conn: &Connection, peer: &str) -> Result<()> {
+    note_receipt_capability(conn, peer, true)?;
+    note_cleanup_cache_capability(conn, peer, true)?;
+    note_vocabulary_usage_capability(conn, peer, true)
+}
+
+/// An Everywhere Context nobody has edited has no log entry. Sending it once teaches the
+/// other device this one's identifier for it. The stamp of zero changes nothing else.
+pub(super) fn unedited_everywhere(conn: &Connection) -> Result<Option<SyncOp>> {
+    let uuid: Option<String> = conn.query_row(
+        "SELECT uuid FROM contexts WHERE is_everywhere=1 AND NOT EXISTS(SELECT 1 FROM sync_log WHERE table_name='contexts' AND row_uuid=contexts.uuid)", [], |r| r.get(0)).optional()?;
+    let Some(row_uuid) = uuid else { return Ok(None) };
+    let payload = row_payload(conn, "contexts", &row_uuid)?;
+    Ok(Some(SyncOp { table: "contexts".into(), row_uuid, op: "upsert".into(), ts_ms: 0, origin: String::new(), origin_seq: 0, payload }))
+}
+
+/// Rows from before change tracking have no log entry. Everything else about sending
+/// relies on one, so they get it here.
+pub(super) fn log_unlogged_rows(conn: &Connection) -> Result<usize> {
+    let mut count = 0;
+    let now = sync_store::now_ms();
+    let tables = ["dictionary", "snippets", "contexts", "context_sub_apps", "vocabulary_identity_links", "vocabulary_membership_dots",
+        "vocabulary_expiration_events", "vocabulary_correction_versions", "vocabulary_correction_decisions", "dictionary_corrections",
+        "vocabulary_expiration_usage", "vocabulary_expiration_marks", "vocabulary_review_payloads", "transcriptions", "api_calls", "transcription_receipts", "call_receipts"];
+    for table in tables {
+        let key = match table {
+            "vocabulary_identity_links" => "link_id",
+            "vocabulary_membership_dots" => "dot",
+            "vocabulary_expiration_events" => "request_id",
+            "vocabulary_correction_versions" => "version_id",
+            "vocabulary_correction_decisions" => "decision_id",
+            "vocabulary_expiration_usage" | "vocabulary_expiration_marks" => "item_uuid",
+            "vocabulary_review_payloads" => "json_array(kind,row_uuid,origin,origin_seq)",
+            _ => "uuid",
+        };
+        let filter = match table {
+            "transcription_receipts" | "call_receipts" => "counted=1",
+            "contexts" => "NOT (is_everywhere=1 AND name='Everywhere' AND icon IS NULL AND tone IS NULL
+                AND cleanup_intensity IS NULL AND color IS NULL AND custom_instructions IS NULL
+                AND contextual_formatting_disabled=0 AND contextual_formatting_override IS NULL
+                AND pinned_at IS NULL AND paste_in_chunks=0 AND t3_skill_mentions_disabled=0
+                AND NOT EXISTS(SELECT 1 FROM dictionary_contexts WHERE context_id=contexts.id)
+                AND NOT EXISTS(SELECT 1 FROM snippet_contexts WHERE context_id=contexts.id)
+                AND NOT EXISTS(SELECT 1 FROM context_targets WHERE context_id=contexts.id)
+                AND NOT EXISTS(SELECT 1 FROM context_website_targets WHERE context_id=contexts.id))",
+            _ => "1",
+        };
+        let rows = conn.prepare(&format!("SELECT key FROM (SELECT {key} AS key FROM {table} WHERE {filter})
+                WHERE key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sync_log WHERE table_name='{table}' AND row_uuid=key)"))?
+            .query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for row in rows { append_self_log_at(conn, table, &row, "upsert", now)?; count += 1; }
+    }
+    Ok(count)
+}
+
 pub fn record_local_setting_change(conn: &Connection, key: &str) -> Result<()> {
     if !SYNCABLE_SETTINGS.contains(&key) {
         return Ok(());
@@ -4217,7 +4316,7 @@ where
 }
 
 impl ApplySummary {
-    fn merge(&mut self, other: ApplySummary) {
+    pub(super) fn merge(&mut self, other: ApplySummary) {
         self.dictionary |= other.dictionary;
         self.dictionary_corrections |= other.dictionary_corrections;
         self.snippets |= other.snippets;

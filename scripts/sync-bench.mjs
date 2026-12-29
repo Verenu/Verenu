@@ -190,7 +190,8 @@ class Lab {
   async converge(limit) {
     const started = Date.now();
     for (;;) {
-      const digests = await Promise.all(this.pair.map(async (device) => JSON.stringify((await device.send('digest')).digest)));
+      // Slow links leave the cleanup cache out on purpose.
+      const digests = await Promise.all(this.pair.map(async (device) => { const { cache, ...rest } = (await device.send('digest')).digest; return JSON.stringify(rest); }));
       if (digests[0] === digests[1]) return true;
       if (Date.now() - started > limit) { log(`not equal: ${digests.join(' ')}`); return false; }
       await sleep(500);
@@ -281,7 +282,7 @@ class Lab {
     const restored = Date.now() * 1000;
     const newest = b.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: limit });
     const seen = await newest;
-    const everything = await b.send('wait', { sql: `SELECT COUNT(*)>=${total} FROM transcriptions WHERE ?1=?1`, value: '', timeout_ms: Math.max(1000, limit - (Date.now() - restored / 1000)) });
+    const everything = await b.send('wait', { sql: `SELECT COUNT(*)>=${total} FROM transcriptions WHERE ?1=?1`, value: '', timeout_ms: Math.max(1000, Math.round(limit - (Date.now() - restored / 1000))) });
     const equal = everything.at ? await this.converge(60_000) : false;
     await this.quiet(4000, 60_000);
     const moved = this.traffic(before);
@@ -305,7 +306,7 @@ class Lab {
     const [a, b] = this.pair;
     const want = await a.query('SELECT COUNT(*) FROM transcriptions');
     const count = (rows, ms) => b.send('wait', { sql: `SELECT COUNT(*)>=${rows} FROM transcriptions WHERE ?1=?1`, value: '', timeout_ms: ms });
-    const remaining = () => Math.max(1000, limit - (Date.now() - started / 1000));
+    const remaining = () => Math.max(1000, Math.round(limit - (Date.now() - started / 1000)));
     const newest = b.send('wait', { sql: 'SELECT ?1 IN (SELECT uuid FROM transcriptions)', value: await a.query('SELECT uuid FROM transcriptions ORDER BY created_at DESC LIMIT 1'), timeout_ms: limit });
     let lost = 0;
     if (cut) {

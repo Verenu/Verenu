@@ -114,7 +114,7 @@ pub fn upsert_peer(conn: &Connection, device_uuid: &str, name: &str, cert_fp: &s
            last_error = NULL",
         params![device_uuid, name, cert_fp],
     )?;
-    Ok(())
+    super::ledger::forget(conn, device_uuid)
 }
 
 pub fn remove_peer(conn: &Connection, device_uuid: &str) -> Result<bool> {

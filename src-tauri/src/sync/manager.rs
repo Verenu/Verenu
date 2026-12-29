@@ -16,6 +16,8 @@ use crate::commands::validate_setting;
 use crate::data::store::{self, SettingsHandle};
 use crate::DbHandle;
 
+#[path = "linking.rs"]
+mod linking;
 #[path = "muting.rs"]
 mod muting;
 
@@ -29,7 +31,7 @@ use super::transport;
 
 const SERVICE_TYPE: &str = "_verenu._tcp.local.";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
-const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(8);
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const MAX_INCOMING_CONNECTIONS: usize = 8;
 pub(crate) const MAX_ACTIVE_MUTE_LEASES: usize = 64;
 pub(crate) fn pairing_busy(has_pending: bool, in_progress: &AtomicBool) -> bool {
@@ -149,6 +151,7 @@ pub(crate) struct Inner {
     pub listener_failed: AtomicBool,
     pub incoming_slots: Arc<Semaphore>,
     pub mute_lease_slots: Arc<Semaphore>,
+    pub(super) links: linking::Links,
 }
 
 pub(crate) enum PendingPairing {
@@ -369,6 +372,7 @@ impl SyncManager {
             listener_failed: AtomicBool::new(false),
             incoming_slots: Arc::new(Semaphore::new(MAX_INCOMING_CONNECTIONS)),
             mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
+            links: linking::Links::default(),
         }) }
     }
 
@@ -378,6 +382,7 @@ impl SyncManager {
             let _ = task.await;
         }
         self.inner.available.store(false, Ordering::Release);
+        self.inner.links.close_all();
         if let Some(daemon) = self.inner.mdns.lock().await.take() {
             let receiver = daemon.shutdown().map_err(|error| anyhow!("discovery shutdown failed: {error}"))?;
             tokio::time::timeout(Duration::from_secs(5), receiver.recv_async())
@@ -392,7 +397,7 @@ impl SyncManager {
             loop {
                 let sessions_empty = self.inner.sessions.lock().map(|sessions| sessions.is_empty()).unwrap_or(false);
                 let muting_empty = self.inner.mute_sessions.lock().map(|sessions| sessions.is_empty()).unwrap_or(false);
-                if sessions_empty && muting_empty { return; }
+                if sessions_empty && muting_empty && self.inner.links.is_empty() { return; }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }).await.map_err(|_| anyhow!("sync sessions did not stop"))?;
@@ -438,6 +443,7 @@ impl SyncManager {
             listener_failed: AtomicBool::new(false),
             incoming_slots: Arc::new(Semaphore::new(MAX_INCOMING_CONNECTIONS)),
             mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
+            links: linking::Links::default(),
         });
         let manager = SyncManager { inner };
 
@@ -580,6 +586,7 @@ impl SyncManager {
         };
         *self.inner.last_change.lock().expect("change stamp lock") = Some(initial_change);
         if !self.inner.monitor_started.swap(true, Ordering::AcqRel) {
+            if let Err(error) = self.watch_commits() { log::warn!("sync: changes are only noticed by polling: {error:#}"); }
             let monitor = self.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -896,7 +903,7 @@ impl SyncManager {
         let peers = peers
             .into_iter()
             .map(|peer| {
-                let online = discovered.iter().any(|d| d.uuid == peer.device_uuid);
+                let online = self.inner.links.has(&peer.device_uuid) || discovered.iter().any(|d| d.uuid == peer.device_uuid);
                 let state = status
                     .as_ref()
                     .and_then(|s| s.get(&peer.device_uuid))
@@ -1344,6 +1351,8 @@ impl SyncManager {
             sync_store::seed_setting_stamps(&tx, &self.device_uuid(), &keys)?;
             tx.commit()?;
         }
+        // A link from an earlier pairing remembers positions that no longer hold.
+        self.inner.links.close(&outcome.device_uuid);
         drop(_pairing_generation_guard);
         if let Ok(routes) = self.addr_candidates_for_peer(&outcome.device_uuid) {
             self.remember_routes(&outcome.device_uuid, &routes);
@@ -1431,6 +1440,7 @@ impl SyncManager {
             }
             sync_store::remove_peer(&conn, &peer_uuid)?;
             let _ = sync_store::remove_remote_stats(&conn, &peer_uuid);
+            self.inner.links.close(&peer_uuid);
             forget_routes(&self.inner.app, &peer_uuid);
         }
         drop(pending);
@@ -1636,6 +1646,25 @@ impl SyncManager {
 
     pub fn mark_dirty(&self) {
         self.inner.dirty.store(true, Ordering::Relaxed);
+        self.inner.links.check_soon();
+    }
+
+    /// Notes local changes for every paired device and wakes the running links.
+    fn check_for_changes(&self) {
+        let stamp = self.lock_db().and_then(|conn| ChangeStamp::read(&conn));
+        let mut dirty = self.inner.dirty.swap(false, Ordering::Relaxed);
+        if let Ok(stamp) = stamp {
+            let mut previous = self.inner.last_change.lock().expect("change stamp lock");
+            dirty |= previous.as_ref().is_some_and(|previous| previous != &stamp);
+            *previous = Some(stamp);
+        }
+        if !dirty { return; }
+        self.inner.links.look();
+        self.inner
+            .pending_changes
+            .lock()
+            .expect("pending changes lock")
+            .extend(conn_peers(&self.inner.db).into_iter().map(|peer| peer.device_uuid).filter(|uuid| !self.inner.links.has(uuid)));
     }
 
     async fn monitor_tick(&self) {
@@ -1645,20 +1674,7 @@ impl SyncManager {
         if paired.is_empty() {
             return;
         }
-        let stamp = self.lock_db().and_then(|conn| ChangeStamp::read(&conn));
-        let mut dirty = self.inner.dirty.swap(false, Ordering::Relaxed);
-        if let Ok(stamp) = stamp {
-            let mut previous = self.inner.last_change.lock().expect("change stamp lock");
-            dirty |= previous.as_ref().is_some_and(|previous| previous != &stamp);
-            *previous = Some(stamp);
-        }
-        if dirty {
-            self.inner
-                .pending_changes
-                .lock()
-                .expect("pending changes lock")
-                .extend(paired.iter().map(|peer| peer.device_uuid.clone()));
-        }
+        self.check_for_changes();
         let now = Instant::now();
         let device_uuid = self.device_uuid();
         let targets: Vec<String> = {
@@ -1687,7 +1703,7 @@ impl SyncManager {
                         &device_uuid,
                         &peer.device_uuid,
                         pending.contains(&peer.device_uuid),
-                        active.contains(&peer.device_uuid),
+                        active.contains(&peer.device_uuid) || self.inner.links.has(&peer.device_uuid),
                         backoff
                             .get(&peer.device_uuid)
                             .map(|entry| (entry.failures, entry.next_attempt)),
@@ -1723,6 +1739,7 @@ impl SyncManager {
         if peer_uuid == self.device_uuid() {
             return Err(anyhow!("Cannot sync this device with itself"));
         }
+        if self.inner.links.has(peer_uuid) { return self.await_link(peer_uuid, None, trigger == "manual").await; }
         {
             let mut sessions = self
                 .inner
@@ -1752,7 +1769,7 @@ impl SyncManager {
         });
         let mut result = Err(anyhow!("no connection candidates"));
         for addr in addrs.iter().copied() {
-            match self.run_client_session(&peer, addr).await {
+            match self.run_client_session(&peer, addr, trigger == "manual").await {
                 Ok(summary) => {
                     result = Ok(summary);
                     break;
@@ -1777,7 +1794,11 @@ impl SyncManager {
             }
         });
         match result {
-            Ok(summary) => {
+            Ok(None) => {
+                self.remember_routes(peer_uuid, &addrs);
+                Ok(())
+            }
+            Ok(Some(summary)) => {
                 self.remember_routes(peer_uuid, &addrs);
                 {
                     let conn = self.lock_db()?;
@@ -1797,6 +1818,8 @@ impl SyncManager {
                 }
                 Ok(())
             }
+            // The other device got through first.
+            Err(_) if self.inner.links.has(peer_uuid) => Ok(()),
             Err(err) => {
                 let message = format!("{err:#}");
                 log::warn!("sync: session with {peer_uuid} failed: {message}");
@@ -1826,20 +1849,17 @@ impl SyncManager {
         &self,
         peer: &SyncPeer,
         addr: SocketAddr,
-    ) -> Result<engine::SessionSummary> {
-        let (cert, key) = {
-            let guard = self.inner.identity.read().expect("identity lock");
-            let identity = guard.as_ref().ok_or_else(|| anyhow!("sync unavailable"))?;
-            (identity.cert_der().clone(), identity.tls_key())
-        };
-        let connector = transport::tls_connector(transport::client_config(cert, key)?);
+        finish: bool,
+    ) -> Result<Option<engine::SessionSummary>> {
+        let connector = self.link_connector()?;
         let consent = crate::legal_consent::network_permit().await?;
         let tcp = crate::legal_consent::while_network_allowed(tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)))
             .await?
             .map_err(|_| connection_error(&peer.name, addr, "connection timed out"))?
             .map_err(|e| connection_error(&peer.name, addr, &e.to_string()))?;
+        transport::keep_open(&tcp);
         let mut tls = crate::legal_consent::while_network_allowed(tokio::time::timeout(
-            CONNECT_TIMEOUT,
+            TLS_HANDSHAKE_TIMEOUT,
             connector.connect(transport::server_name_for(&peer.device_uuid), tcp),
         ))
         .await?
@@ -1860,6 +1880,12 @@ impl SyncManager {
             ));
         }
 
+        if tls.get_ref().1.alpn_protocol() == Some(transport::LINK) {
+            let told = self.start_link(peer.clone(), tls, true);
+            self.await_link(&peer.device_uuid, told, finish).await?;
+            return Ok(None);
+        }
+
         let host = ManagerHost::new(&self.inner);
         self.set_status(&peer.device_uuid, PeerState::Syncing, None);
         let summary = tokio::time::timeout(
@@ -1868,7 +1894,7 @@ impl SyncManager {
         )
         .await
         .map_err(|_| connection_error(&peer.name, addr, "sync session timed out"))??;
-        Ok(summary)
+        Ok(Some(summary))
     }
 
     fn set_status(&self, peer_uuid: &str, state: PeerState, error: Option<&str>) {
@@ -2225,6 +2251,10 @@ async fn handle_connection(
             return;
         }
     };
+    if tls.get_ref().1.alpn_protocol() == Some(transport::LINK) {
+        transport::keep_open(tls.get_ref().0);
+        return linking::accept(inner, tls, peer_fp).await;
+    }
     let first = match tokio::time::timeout(CONNECT_TIMEOUT, read_message(&mut tls)).await {
         Ok(Ok(message)) => message,
         _ => return,
@@ -2262,7 +2292,7 @@ async fn handle_connection(
                 if sync_store::get_peer(&conn, &device_uuid).ok().flatten().is_some_and(|peer| peer.cert_fp == peer_fp)
                     && sync_store::pairing_id(&conn, &device_uuid).is_ok_and(|value| unpair_id_matches(value, pairing_id.as_deref())) {
                     let removed = sync_store::remove_peer(&conn, &device_uuid).unwrap_or(false);
-                    if removed { forget_routes(&inner.app, &device_uuid); }
+                    if removed { inner.links.close(&device_uuid); forget_routes(&inner.app, &device_uuid); }
                     removed
                 } else { false }
             } else { false };
