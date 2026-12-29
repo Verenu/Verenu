@@ -5,9 +5,11 @@ import {
   formatDuration,
   frontendIpcActivity,
   p95,
+  processRows,
   pushBounded,
   runtimeModelLabel,
   spanWidth,
+  type ResourceSnapshot,
 } from './diagnostics';
 
 const log = (level: string, message: string, subsystem = 'pipeline') => ({
@@ -84,5 +86,30 @@ describe('diagnostics helpers', () => {
       frontendIpcActivity.finish('percentile-test', 800, true);
       expect(snapshot().p95_duration_ms).toBe(68);
     } finally { now.mockRestore(); }
+  });
+});
+
+describe('process rows', () => {
+  const MiB = 1024 * 1024;
+  const snapshot = (over: Partial<ResourceSnapshot>): ResourceSnapshot => ({ observed_at_ms: 0, child_processes: [], ...over });
+
+  it('lists Verenu itself, so the rows add up to the total', () => {
+    const rows = processRows(snapshot({
+      resident_bytes: 448 * MiB,
+      main_process: { label: 'verenu', pid: 1, resident_bytes: 165 * MiB },
+      child_processes: [{ label: 'network', pid: 3, resident_bytes: 9 * MiB }, { label: 'web', pid: 2, resident_bytes: 274 * MiB }],
+    }));
+    expect(rows.map(({ label }) => label)).toEqual(['web', 'Verenu (main process)', 'network']);
+    expect(rows.reduce((sum, { bytes }) => sum + (bytes ?? 0), 0)).toBe(448 * MiB);
+  });
+
+  it('names what a cut-off list leaves out', () => {
+    const rows = processRows(snapshot({ resident_bytes: 100 * MiB, main_process: { label: 'verenu', resident_bytes: 60 * MiB } }));
+    expect(rows[rows.length - 1]).toMatchObject({ label: 'Other processes', bytes: 40 * MiB });
+  });
+
+  it('copes with a snapshot from before the main process was listed', () => {
+    expect(processRows(null)).toEqual([]);
+    expect(processRows(snapshot({ resident_bytes: 100 * MiB }))).toEqual([]);
   });
 });

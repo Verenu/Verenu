@@ -485,9 +485,18 @@ pub fn measure() -> u64 {
             / (1024 * 1024)
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    return 0;
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        process_sizes().iter().map(|(_, bytes)| bytes).sum::<u64>() / (1024 * 1024)
+    }
 
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    0
+}
+
+/// What `measure` adds up: this process first, then its descendants, in bytes.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub fn process_sizes() -> Vec<(u32, u64)> {
     #[cfg(target_os = "macos")]
     {
         use libproc::libproc::proc_pid::pidinfo;
@@ -548,18 +557,18 @@ pub fn measure() -> u64 {
                 .unwrap_or(0)
         };
 
-        let mut total = resident(our_pid);
+        let mut sizes = vec![(our_pid as u32, resident(our_pid))];
         let mut seen: HashSet<i32> = HashSet::new();
         seen.insert(our_pid);
         let mut queue: VecDeque<i32> = VecDeque::new();
         queue.extend(direct_children(our_pid));
         while let Some(pid) = queue.pop_front() {
             if seen.insert(pid) {
-                total += resident(pid);
+                sizes.push((pid as u32, resident(pid)));
                 queue.extend(direct_children(pid));
             }
         }
-        total / (1024 * 1024)
+        sizes
     }
 
     #[cfg(target_os = "windows")]
@@ -597,7 +606,7 @@ pub fn measure() -> u64 {
         };
 
         let our_pid = GetCurrentProcessId();
-        let mut total = private_bytes(GetCurrentProcess());
+        let mut sizes = vec![(our_pid, private_bytes(GetCurrentProcess()) as u64)];
         let mut counted_pids = HashSet::new();
         counted_pids.insert(our_pid);
 
@@ -628,7 +637,7 @@ pub fn measure() -> u64 {
             if counted_pids.insert(pid) {
                 if let Ok(h) = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid)
                 {
-                    total += private_bytes(h);
+                    sizes.push((pid, private_bytes(h) as u64));
                     CloseHandle(h).ok();
                 }
             }
@@ -637,7 +646,7 @@ pub fn measure() -> u64 {
             }
         }
 
-        (total / (1024 * 1024)) as u64
+        sizes
     }
 }
 

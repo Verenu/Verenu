@@ -197,10 +197,12 @@ fn collect_resource_sample_if_enabled() {
         uptime_ms: Some(diagnostics_uptime_ms()),
         ..Default::default()
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let sizes = crate::system::memory::process_sizes();
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
-        let memory_mb = crate::system::memory::measure();
-        sample.resident_bytes = (memory_mb > 0).then_some(memory_mb.saturating_mul(1024 * 1024));
+        let total = sizes.iter().map(|(_, bytes)| bytes).sum::<u64>();
+        sample.resident_bytes = (total > 0).then_some(total);
     }
 
     if let Some(gpu) = crate::system::memory::gpu_vram_statuses()
@@ -212,7 +214,19 @@ fn collect_resource_sample_if_enabled() {
     }
 
     #[cfg(target_os = "windows")]
-    collect_windows_process_metrics(&mut sample);
+    collect_windows_process_metrics(&mut sample, &sizes);
+    #[cfg(target_os = "macos")]
+    {
+        let mut processes = sizes.iter().map(|&(pid, bytes)| crate::system::diagnostics::ChildProcessSnapshot {
+            label: libproc::libproc::proc_pid::name(pid as i32).unwrap_or_else(|_| "Helper".into()),
+            pid: Some(pid),
+            resident_bytes: Some(bytes),
+            ..Default::default()
+        });
+        sample.main_process = processes.next();
+        sample.child_processes = processes.take(16).collect();
+        sample.process_count = Some(sizes.len() as u32);
+    }
     #[cfg(target_os = "linux")]
     crate::system::linux_proc::fill_resource_snapshot(&mut sample, std::process::id());
 
@@ -231,7 +245,10 @@ fn diagnostics_uptime_ms() -> u64 {
 }
 
 #[cfg(target_os = "windows")]
-fn collect_windows_process_metrics(sample: &mut crate::system::diagnostics::ResourceSnapshot) {
+fn collect_windows_process_metrics(
+    sample: &mut crate::system::diagnostics::ResourceSnapshot,
+    sizes: &[(u32, u64)],
+) {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use windows::Win32::Foundation::CloseHandle;
@@ -336,15 +353,20 @@ fn collect_windows_process_metrics(sample: &mut crate::system::diagnostics::Reso
                 .map(|(_, _, _, threads)| *threads)
                 .sum::<u32>(),
         );
+        let describe = |pid: u32, label: String, threads: u32| crate::system::diagnostics::ChildProcessSnapshot {
+            label,
+            pid: Some(pid),
+            resident_bytes: sizes.iter().find(|(measured, _)| *measured == pid).map(|(_, bytes)| *bytes),
+            thread_count: Some(threads),
+            ..Default::default()
+        };
+        sample.main_process = processes
+            .iter()
+            .find(|(pid, ..)| *pid == root)
+            .map(|(pid, _, name, threads)| describe(*pid, name.clone(), *threads));
         sample.child_processes = descendants
             .into_iter()
-            .map(
-                |(pid, name, _)| crate::system::diagnostics::ChildProcessSnapshot {
-                    label: name,
-                    pid: Some(pid),
-                    ..Default::default()
-                },
-            )
+            .map(|(pid, name, threads)| describe(pid, name, threads))
             .collect();
 
         let mut current_cpu = HashMap::with_capacity(sample.child_processes.len() + 1);

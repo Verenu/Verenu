@@ -2,7 +2,7 @@
   import Group from '../Group.svelte';
   import Row from '../Row.svelte';
   import Toggle from '../Toggle.svelte';
-  import { formatBytes, formatDuration, formatRate, runtimeModelLabel, type DiagnosticsSnapshot, type FrontendIpcMetric } from '../../diagnostics';
+  import { formatBytes, formatDuration, formatRate, processRows, runtimeModelLabel, type DiagnosticsSnapshot, type FrontendIpcMetric } from '../../diagnostics';
   import { operationRows } from '../../diagnosticsInsights';
   import TrendChart from './TrendChart.svelte';
 
@@ -20,8 +20,8 @@
   const samples = $derived(snapshot.resource_samples.slice(-60));
   const memory = $derived(samples.filter((s) => s.snapshot.resident_bytes != null).map((s) => ({ at: s.observed_at_ms, value: s.snapshot.resident_bytes as number })));
   const cpu = $derived(samples.filter((s) => s.snapshot.cpu_percent != null).map((s) => ({ at: s.observed_at_ms, value: s.snapshot.cpu_percent as number })));
-  const children = $derived([...(resource?.child_processes ?? [])].sort((a, b) => (b.resident_bytes ?? 0) - (a.resident_bytes ?? 0)));
-  const maxChild = $derived(Math.max(1, ...children.map((c) => c.resident_bytes ?? 0)));
+  const processes = $derived(processRows(resource));
+  const largest = $derived(Math.max(1, ...processes.map((one) => one.bytes ?? 0)));
   const operations = $derived(operationRows(snapshot, frontend));
   const shown = $derived(allOperations ? operations.slice(0, 60) : operations.slice(0, 8));
 
@@ -58,14 +58,14 @@
     </Row>
   </Group>
 
-  {#if children.length}
-    <Group title="Helper processes">
-      {#each children as child, i (`${child.label}-${child.pid ?? i}`)}
+  {#if processes.length}
+    <Group title="Processes">
+      {#each processes as one (one.key)}
         <div class="process">
-          <span class="name">{child.label}</span>
-          <span class="track" aria-hidden="true"><i style:transform="scaleX({(child.resident_bytes ?? 0) / maxChild})"></i></span>
-          <span class="number strong">{formatBytes(child.resident_bytes)}</span>
-          <span class="number">{child.cpu_percent == null ? '' : `${child.cpu_percent.toFixed(1)}%`}</span>
+          <span class="name">{one.label}</span>
+          <span class="track" aria-hidden="true"><i style:transform="scaleX({(one.bytes ?? 0) / largest})"></i></span>
+          <span class="number strong">{formatBytes(one.bytes)}</span>
+          <span class="number">{one.cpu == null ? '' : `${one.cpu.toFixed(1)}%`}</span>
         </div>
       {/each}
     </Group>

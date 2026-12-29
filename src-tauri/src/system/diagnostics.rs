@@ -291,6 +291,9 @@ pub struct ResourceSnapshot {
     pub private_bytes: Option<u64>,
     pub peak_resident_bytes: Option<u64>,
     pub process_count: Option<u32>,
+    /// Verenu itself. With `child_processes` it accounts for `resident_bytes`.
+    #[serde(default)]
+    pub main_process: Option<ChildProcessSnapshot>,
     pub child_processes: Vec<ChildProcessSnapshot>,
     pub read_bytes_total: Option<u64>,
     pub write_bytes_total: Option<u64>,
