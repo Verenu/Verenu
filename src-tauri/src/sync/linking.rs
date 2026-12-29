@@ -153,7 +153,7 @@ impl Links {
 
     pub fn last_address(&self, peer: &str) -> Option<SocketAddr> { self.reached.lock().expect("reached lock").get(peer).copied() }
 
-    pub fn replace(&self, peer: &str, link: Running) {
+    pub(super) fn replace(&self, peer: &str, link: Running) {
         if let Some(other) = self.lock().insert(peer.to_string(), link) { other.cut(); }
     }
 

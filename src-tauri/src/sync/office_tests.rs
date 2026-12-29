@@ -216,7 +216,7 @@ async fn a_change_is_two_packets_and_silence_costs_nothing() {
     tokio::time::sleep(Duration::from_secs(3600)).await;
     assert_eq!(net.total(), before, "an idle hour costs nothing");
 
-    let mut cost = async |what: &str, sql: &str, most: u64, change: &dyn Fn()| {
+    let cost = async |what: &str, sql: &str, most: u64, change: &dyn Fn()| {
         let before = net.total();
         change();
         a.poke();
@@ -388,7 +388,10 @@ async fn random_life(seed: u64) {
     // On odd seeds, the first and the last device only hear of each other through the middle one.
     let pairs: &[(usize, usize)] = if seed % 2 == 1 { &[(0, 1), (1, 2)] } else { &[(0, 1), (1, 2), (0, 2)] };
     let greet = |app: &App, index: usize, places: &[u8; 3]| {
-        for (one, other) in pairs { if *one == index { app.call(&devices[*other], &[address(places[*other])]); } if *other == index { app.call(&devices[*one], &[address(places[*one])]); } }
+        for (one, other) in pairs {
+            if *one == index { app.call(&devices[*other], &[address(places[*other])]); }
+            if *other == index { app.call(&devices[*one], &[address(places[*one])]); }
+        }
     };
     let mut apps: Vec<App> = (0..3).map(|index| App::start(&net, &devices[index], address(places[index]))).collect();
     for (index, app) in apps.iter().enumerate() { greet(app, index, &places); }
