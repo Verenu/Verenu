@@ -60,6 +60,25 @@ pub fn ensure_not_cancelled(cancel: &AtomicBool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Waits for the network, but not longer than the user wants the model.
+pub async fn while_wanted<T>(
+    cancel: &AtomicBool,
+    operation: impl std::future::Future<Output = reqwest::Result<T>>,
+) -> anyhow::Result<T> {
+    let wanted = || ensure_not_cancelled(cancel).and_then(|()| crate::legal_consent::require_local_download());
+    wanted()?;
+    let refused = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if let Err(error) = wanted() { break error; }
+        }
+    };
+    tokio::select! {
+        result = operation => Ok(result?),
+        error = refused => Err(error),
+    }
+}
+
 pub fn ensure_disk_space(root: &Path, downloaded: u64, total: Option<u64>) -> anyhow::Result<()> {
     if let Some(required) = total
         .map(|total| total.saturating_sub(downloaded))
@@ -129,6 +148,21 @@ pub fn verify_sha256(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancellation_interrupts_pending_network_io() {
+        crate::legal_consent::enable_test_consent();
+        let cancel = AtomicBool::new(false);
+        let pending = async {
+            cancel.store(true, Ordering::Release);
+            std::future::pending::<reqwest::Result<()>>().await
+        };
+        let error = tokio::time::timeout(Duration::from_secs(1), while_wanted(&cancel, pending))
+            .await
+            .expect("cancelled network I/O must not remain active")
+            .unwrap_err();
+        assert!(error.to_string().contains("cancelled"));
+    }
 
     #[test]
     fn hash_vectors_completion_and_cancellation() {

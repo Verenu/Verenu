@@ -130,7 +130,7 @@ pub fn get_cleanup_prompt_with_alternate_and_evidence(
         template,
         &active_app,
         &preset,
-        cleanup_rules::formatting_rules(intensity),
+        cleanup_rules::FORMATTING_RULES,
         &overrides_block,
         "",
     );

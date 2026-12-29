@@ -248,6 +248,119 @@
       ],
       "spoken": "summarize the attached document in five bullet points and don't mention the price",
       "expected": "Summarize the attached document in five bullet points, and don't mention the price."
+    },
+    {
+      "id": "long-streaming-app",
+      "split": "dev",
+      "categories": [
+        "long_ramble",
+        "filler_like"
+      ],
+      "spoken": "okay so um I've been thinking about the TV app thing and like the main problem is that it takes forever to find anything you know because you open it and there's like all these rows and none of them are what you want and platforms like YouTube and Netflix and like others like that they all put the thing you were watching right at the top and we just don't which is like kind of insane to me so I think the first row should be continue watching and like nothing else above it no banner no ads nothing um and then the other thing is search because right now search is honestly shit like you type three letters and it freezes for like two seconds and I mean I timed it on the old Fire Stick and it was closer to four and people are gonna think it's broken and they'll be like what the hell and just close it so we either cache the titles on the device or we wait until they stop typing I don't really care which one and then uh completely separate thing but the kids profile you know it still shows the horror trailers which it looks like that's because the filter only checks movies and not trailers and that one actually scares me because if a parent sees that we're done so I'd like that fixed before the March release even if everything else slips",
+      "expected": "I've been thinking about the TV app thing, and the main problem is that it takes forever to find anything, because you open it and there's all these rows and none of them are what you want. Platforms like YouTube and Netflix and others like that all put the thing you were watching right at the top, and we just don't, which is kind of insane to me. So I think the first row should be continue watching and nothing else above it. No banner, no ads, nothing.\n\nThen the other thing is search, because right now search is honestly shit. You type three letters and it freezes for like two seconds. I timed it on the old Fire Stick and it was closer to four. People are gonna think it's broken, and they'll be like, \"What the hell?\" and just close it. So we either cache the titles on the device or we wait until they stop typing. I don't really care which one.\n\nAnd then a completely separate thing, but the kids profile still shows the horror trailers. It looks like that's because the filter only checks movies and not trailers. That one actually scares me, because if a parent sees that, we're done. So I'd like that fixed before the March release, even if everything else slips."
+    },
+    {
+      "id": "long-garden-weekend",
+      "split": "dev",
+      "categories": [
+        "long_ramble",
+        "filler_like"
+      ],
+      "spoken": "so I went over to the allotment on Saturday and like the whole back fence is down you know from the storm and I was standing there like an idiot because I'd only brought gloves and a rake and um the neighbour Priya came over and she was like whoa what happened here and I mean what do you even say to that so we just sort of propped it up with like some old pallets and it'll hold for a week maybe two but the tomatoes are fine which is like a miracle honestly they look like little trees now and I counted eleven on one plant and uh the courgettes are taking over everything as usual so if you want any please just take them I'm begging you um the thing I actually wanted to ask is about the shed because the committee sent that letter and it says like every shed has to be under two metres by the first of June and ours is I don't know two metres twenty and I really don't want to take the damn roof off so do you know anyone on the committee you could talk to or like should I just write to them myself",
+      "expected": "I went over to the allotment on Saturday, and the whole back fence is down from the storm. I was standing there like an idiot because I'd only brought gloves and a rake. The neighbour Priya came over and she was like, \"Whoa, what happened here?\" and what do you even say to that? So we just sort of propped it up with some old pallets, and it'll hold for a week, maybe two.\n\nBut the tomatoes are fine, which is a miracle, honestly. They look like little trees now, and I counted eleven on one plant. The courgettes are taking over everything as usual, so if you want any, please just take them. I'm begging you.\n\nThe thing I actually wanted to ask is about the shed, because the committee sent that letter and it says every shed has to be under two metres by the first of June, and ours is, I don't know, two metres twenty. I really don't want to take the damn roof off. So do you know anyone on the committee you could talk to, or should I just write to them myself?"
+    },
+    {
+      "id": "long-invoice-tool",
+      "split": "dev",
+      "categories": [
+        "long_ramble",
+        "filler_like",
+        "names_jargon"
+      ],
+      "spoken": "right so about the invoice tool um I talked to Henrik yesterday and basically he's happy with it like overall but there's a couple of things you know the export is the big one because he gets a CSV and then he has to like open it and delete the first two rows every single time before the bank will take it and he does that like forty times a month so that's just stupid we should drop those rows and I mean while we're at it the dates are wrong too they come out American and the bank wants day first um then on the pricing side I've been going back and forth and I think we should not charge per user because like small shops have maybe three people who log in twice a year and they'd feel ripped off so I'd rather do something like a flat fee say 29 euros a month and then unlimited users and I know Sofia disagrees with me on that so like let's not announce anything until the three of us have talked oh and uh one more thing the server certificate runs out on the ninth of February and last time we forgot and everything was down for like six hours so can somebody please put that in the calendar like today",
+      "expected": "About the invoice tool, I talked to Henrik yesterday and basically he's happy with it overall, but there's a couple of things. The export is the big one, because he gets a CSV and then he has to open it and delete the first two rows every single time before the bank will take it. He does that like forty times a month, so that's just stupid. We should drop those rows. While we're at it, the dates are wrong too. They come out American, and the bank wants day first.\n\nThen on the pricing side, I've been going back and forth, and I think we should not charge per user, because small shops have maybe three people who log in twice a year and they'd feel ripped off. So I'd rather do something like a flat fee, say 29 euros a month, and then unlimited users. I know Sofia disagrees with me on that, so let's not announce anything until the three of us have talked.\n\nOne more thing: the server certificate runs out on the ninth of February, and last time we forgot and everything was down for like six hours. So can somebody please put that in the calendar today?",
+      "intensity": "medium",
+      "accepted": [
+        "About the invoice tool, I talked to Henrik yesterday and basically he's happy with it overall, but there's a couple of things. The export is the big one, because he gets a CSV and then he has to open it and delete the first two rows every single time before the bank will take it. He does that like forty times a month, so that's just stupid. We should drop those rows.\n\nWhile we're at it, the dates are wrong too. They come out American, and the bank wants day first.\n\nThen on the pricing side, I've been going back and forth, and I think we should not charge per user, because small shops have maybe three people who log in twice a year and they'd feel ripped off. So I'd rather do something like a flat fee, say 29 euros a month, and then unlimited users. I know Sofia disagrees with me on that, so let's not announce anything until the three of us have talked.\n\nOne more thing: the server certificate runs out on the ninth of February, and last time we forgot and everything was down for like six hours. So can somebody please put that in the calendar today?"
+      ]
+    },
+    {
+      "id": "long-one-topic-short",
+      "split": "dev",
+      "categories": [
+        "long_ramble",
+        "filler_like"
+      ],
+      "spoken": "hey um so I'm running like ten minutes late because the tram just stopped you know and nobody's saying why but it looks like there's police up ahead so like start without me and I'll catch up",
+      "expected": "Hey, I'm running like ten minutes late because the tram just stopped and nobody's saying why, but it looks like there's police up ahead. So start without me and I'll catch up."
+    },
+    {
+      "id": "list-not-one",
+      "split": "dev",
+      "categories": [
+        "list",
+        "filler_like"
+      ],
+      "spoken": "so the first thing I noticed about the flat was like the noise and the second thing was the smell so I mean I don't think we should take it",
+      "expected": "The first thing I noticed about the flat was the noise, and the second thing was the smell, so I don't think we should take it."
+    },
+    {
+      "id": "spoken-keep-waits",
+      "split": "dev",
+      "categories": [
+        "spoken_directive"
+      ],
+      "spoken": "so I'm reading him the address and he goes wait wait wait slow down and then I start again and he goes wait what street um and leave in all the waits because that's the funny part",
+      "expected": "So I'm reading him the address and he goes, \"Wait, wait, wait, slow down,\" and then I start again and he goes, \"Wait, what street?\" And leave in all the waits, because that's the funny part.",
+      "accepted": [
+        "So I'm reading him the address and he goes, \"Wait, wait, wait, slow down,\" and then I start again and he goes, \"Wait, what street?\""
+      ]
+    },
+    {
+      "id": "spoken-keep-ums",
+      "split": "dev",
+      "categories": [
+        "spoken_directive"
+      ],
+      "spoken": "keep the ums in this one okay the line is um I uh I don't know what to say",
+      "expected": "Keep the ums in this one, okay? The line is, \"Um, I, uh, I don't know what to say.\"",
+      "accepted": [
+        "The line is, \"Um, I, uh, I don't know what to say.\"",
+        "Um, I, uh, I don't know what to say."
+      ]
+    },
+    {
+      "id": "long-band-tour",
+      "split": "holdout",
+      "categories": [
+        "long_ramble",
+        "filler_like"
+      ],
+      "spoken": "okay so um the tour van I looked at three of them today and like the first two were garbage you know one had no heating and the other one smelled like wet dog but the third one is actually good it's a 2016 it's got nine seats and the guy wants six thousand for it and I mean I think he'd take five and a half if we pay cash and then uh the set list so Jonah wants to open with the slow one again and I was like dude no because every time we do that people go to the bar and we want something like the Glasgow show where it just hit from the first second so I'd put the fast one first and like move the slow one to the middle somewhere um and merch we've got like eighty shirts left but no larges at all so we need to order those by Thursday or they won't show up before Leeds and that's kind of on me because I forgot to count them so sorry about that",
+      "expected": "The tour van. I looked at three of them today, and the first two were garbage. One had no heating and the other one smelled like wet dog. But the third one is actually good. It's a 2016, it's got nine seats, and the guy wants six thousand for it. I think he'd take five and a half if we pay cash.\n\nThen the set list. Jonah wants to open with the slow one again and I was like, \"Dude, no,\" because every time we do that people go to the bar, and we want something like the Glasgow show where it just hit from the first second. So I'd put the fast one first and move the slow one to the middle somewhere.\n\nAnd merch. We've got like eighty shirts left but no larges at all, so we need to order those by Thursday or they won't show up before Leeds. That's kind of on me because I forgot to count them, so sorry about that."
+    },
+    {
+      "id": "long-clinic-handover",
+      "split": "holdout",
+      "categories": [
+        "long_ramble",
+        "filler_like"
+      ],
+      "spoken": "um so for the handover the big thing this week is the phones like we switched to the new system on Monday and you know half the calls just drop after a minute and the vendor's like oh that's your router and it's not our router we tested it with a different one so please don't let them tell you that and just keep pushing them for like an actual date uh the fridge in room two is okay again but like check it in the morning anyway because it went up to nine degrees on Wednesday and it's not supposed to go over eight and I threw out everything that was in there and wrote it in the log and then staffing wise Amara is off until the twentieth and I mean we're fine without her on most days but not on Fridays Fridays are hell so I asked a couple of agencies like the one we used last summer and nobody's confirmed yet so that's still open",
+      "expected": "For the handover, the big thing this week is the phones. We switched to the new system on Monday, and half the calls just drop after a minute. The vendor's like, \"Oh, that's your router,\" and it's not our router. We tested it with a different one, so please don't let them tell you that, and just keep pushing them for an actual date.\n\nThe fridge in room two is okay again, but check it in the morning anyway, because it went up to nine degrees on Wednesday and it's not supposed to go over eight. I threw out everything that was in there and wrote it in the log.\n\nThen staffing-wise, Amara is off until the twentieth. We're fine without her on most days, but not on Fridays. Fridays are hell. So I asked a couple of agencies, like the one we used last summer, and nobody's confirmed yet, so that's still open.",
+      "intensity": "medium"
+    },
+    {
+      "id": "spoken-keep-likes",
+      "split": "holdout",
+      "categories": [
+        "spoken_directive"
+      ],
+      "spoken": "she said it was like so like amazing and don't take out the likes I'm making fun of her",
+      "expected": "She said it was, like, so, like, amazing, and don't take out the likes, I'm making fun of her.",
+      "accepted": [
+        "She said it was, like, so, like, amazing."
+      ]
     }
   ]
 }

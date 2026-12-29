@@ -400,7 +400,7 @@ pub fn parse_stored(value: Option<&Value>) -> Vec<CustomProvider> {
 pub(super) mod tests {
     use super::*;
 
-    fn sample() -> CustomProvider {
+    pub(in crate::api) fn sample() -> CustomProvider {
         CustomProvider {
             id: new_custom_id(),
             name: "  Together  ".into(),

@@ -17,7 +17,6 @@ pub mod linux_proc;
 pub mod linux_titlebar;
 #[cfg(target_os = "linux")]
 pub mod linux_webview;
-#[cfg(desktop)]
 pub(crate) mod update_download;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_updater;

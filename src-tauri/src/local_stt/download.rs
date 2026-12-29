@@ -8,7 +8,8 @@ use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 
 pub use crate::api::model_download::ModelEvent as LocalSttModelEventPayload;
-use crate::api::model_download::{self, ensure_not_cancelled};
+use crate::api::fetch::Download;
+use crate::api::model_download::{self, ensure_not_cancelled, while_wanted};
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct LocalSttExtractionProgressPayload {
@@ -283,10 +284,6 @@ pub fn cleanup_incomplete_artifacts(root: &Path) {
     }
 }
 
-fn download_client() -> &'static reqwest::Client {
-    crate::api::client::download()
-}
-
 pub async fn download_model(
     app: &AppHandle,
     manifest: &LocalSttModelManifest,
@@ -311,7 +308,7 @@ pub async fn download_model(
     tokio::task::spawn_blocking(move || cleanup_incomplete_artifacts(&cleanup_root)).await?;
 
     let partial_path = manifest.partial_download_path(root);
-    let mut partial_size = tokio::fs::metadata(&partial_path)
+    let partial_size = tokio::fs::metadata(&partial_path)
         .await
         .map(|meta| meta.len())
         .unwrap_or(0);
@@ -323,68 +320,18 @@ pub async fn download_model(
         );
     }
 
-    let mut already_complete = false;
-    let mut resumed = false;
-    let mut response: Option<reqwest::Response> = None;
-
-    if partial_size > 0 {
-        let request = download_client()
-            .get(url)
-            .header(reqwest::header::RANGE, format!("bytes={partial_size}-"))
-            .send();
-        let probe = crate::legal_consent::while_network_allowed(request).await??;
-        match probe.status() {
-            reqwest::StatusCode::PARTIAL_CONTENT => {
-                resumed = true;
-                response = Some(probe);
-            }
-            reqwest::StatusCode::RANGE_NOT_SATISFIABLE => {
-                // RFC 7233: 416 means bytes={partial_size}- starts past the end of the resource.
-                log::info!(
-                    "local-stt: partial download id={} already covers the full resource (416), skipping byte download",
-                    manifest.id
-                );
-                already_complete = true;
-            }
-            status if status.is_success() => {
-                log::warn!(
-                    "local-stt: server did not honor range resume id={}, restarting from 0 status={}",
-                    manifest.id,
-                    status
-                );
-                let _ = tokio::fs::remove_file(&partial_path).await;
-                partial_size = 0;
-                response = Some(probe);
-            }
-            _ => {
-                response = Some(probe.error_for_status()?);
-            }
-        }
-    } else {
-        let request = download_client().get(url).send();
-        response = Some(crate::legal_consent::while_network_allowed(request).await??.error_for_status()?);
-    }
-
-    let total_bytes = if already_complete {
-        Some(partial_size)
-    } else {
-        response
-            .as_ref()
-            .and_then(|r| r.content_length())
-            .map(|value| value + partial_size)
-    };
+    // A server that cannot send the rest sends the whole file again.
+    let mut download = while_wanted(&cancel, Download::start(url, partial_size)).await?;
+    let start_bytes = download.at();
+    let total_bytes = download.total();
     log::info!(
-        "local-stt: download negotiated id={} resumed={} already_complete={} start_bytes={} total_bytes={:?}",
+        "local-stt: download negotiated id={} start_bytes={} total_bytes={:?}",
         manifest.id,
-        resumed,
-        already_complete,
-        partial_size,
+        start_bytes,
         total_bytes
     );
 
-    let mut downloaded_bytes = partial_size;
-
-    model_download::ensure_disk_space(root, downloaded_bytes, total_bytes)?;
+    let mut downloaded_bytes = start_bytes;
 
     let mut last_emit = Instant::now()
         .checked_sub(Duration::from_secs(1))
@@ -392,46 +339,41 @@ pub async fn download_model(
     let mut last_log = Instant::now() - Duration::from_secs(2);
     emit_progress(app, manifest.id, downloaded_bytes, total_bytes);
 
-    if !already_complete {
-        let mut response = response.expect("response is set whenever already_complete is false");
-        let mut file = tokio::fs::OpenOptions::new()
-            .create(true)
-            .append(partial_size > 0)
-            .write(true)
-            .truncate(partial_size == 0)
-            .open(&partial_path)
-            .await?;
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .append(start_bytes > 0)
+        .write(true)
+        .truncate(start_bytes == 0)
+        .open(&partial_path)
+        .await?;
+    // Only now has a download that starts over given back the space of the old one.
+    model_download::ensure_disk_space(root, downloaded_bytes, total_bytes)?;
 
-        loop {
-            crate::legal_consent::require_local_download()?;
-            ensure_not_cancelled(&cancel)?;
-            let Some(chunk) = crate::legal_consent::while_local_download(response.chunk()).await?? else {
-                break;
-            };
-            file.write_all(&chunk).await?;
-            downloaded_bytes += chunk.len() as u64;
-            if last_emit.elapsed() >= Duration::from_millis(150) {
-                emit_progress(app, manifest.id, downloaded_bytes, total_bytes);
-                last_emit = Instant::now();
-                if last_log.elapsed() >= Duration::from_secs(2) {
-                    let pct = total_bytes
-                        .map(|total| (downloaded_bytes as f64 / total as f64) * 100.0)
-                        .unwrap_or(0.0);
-                    log::info!(
-                        "local-stt: downloading id={} progress={:.1}% downloaded_bytes={} total_bytes={:?} elapsed_ms={}",
-                        manifest.id,
-                        pct,
-                        downloaded_bytes,
-                        total_bytes,
-                        overall_started_at.elapsed().as_millis()
-                    );
-                    last_log = Instant::now();
-                }
+    while let Some(chunk) = while_wanted(&cancel, download.chunk()).await? {
+        file.write_all(&chunk).await?;
+        downloaded_bytes += chunk.len() as u64;
+        if last_emit.elapsed() >= Duration::from_millis(150) {
+            emit_progress(app, manifest.id, downloaded_bytes, total_bytes);
+            last_emit = Instant::now();
+            if last_log.elapsed() >= Duration::from_secs(2) {
+                let pct = total_bytes
+                    .map(|total| (downloaded_bytes as f64 / total as f64) * 100.0)
+                    .unwrap_or(0.0);
+                log::info!(
+                    "local-stt: downloading id={} progress={:.1}% downloaded_bytes={} total_bytes={:?} elapsed_ms={}",
+                    manifest.id,
+                    pct,
+                    downloaded_bytes,
+                    total_bytes,
+                    overall_started_at.elapsed().as_millis()
+                );
+                last_log = Instant::now();
             }
         }
-        file.flush().await?;
-        ensure_not_cancelled(&cancel)?;
     }
+    file.flush().await?;
+    drop(file);
+    ensure_not_cancelled(&cancel)?;
     emit_progress(app, manifest.id, downloaded_bytes, total_bytes);
     log::info!(
         "local-stt: download bytes complete id={} downloaded_bytes={} elapsed_ms={}",
