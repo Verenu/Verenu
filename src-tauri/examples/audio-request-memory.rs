@@ -102,6 +102,7 @@ fn main() {
                 &body,
                 audio.len(),
                 "test-model".len() + "en".len(),
+                reqwest::Body::from,
             )
             .unwrap()
             .build()

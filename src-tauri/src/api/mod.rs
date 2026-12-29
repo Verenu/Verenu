@@ -14,10 +14,13 @@ pub mod prompts;
 pub mod service_status;
 pub mod transcription;
 pub mod updater;
+pub(crate) mod upload;
 pub(crate) mod verenu;
 
 #[cfg(test)]
 mod live_regression_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod net_bench;
 #[cfg(test)]
 mod prompt_benchmark;
 
@@ -240,6 +243,19 @@ impl ProviderId {
             Self::Xai => "xAI",
             Self::Local => "Local",
             Self::AppleIntelligence => "Apple Intelligence",
+        }
+    }
+
+    /// The server that both transcription and cleanup requests go to.
+    pub fn origin(self) -> Option<&'static str> {
+        match self {
+            Self::Groq => Some("https://api.groq.com/"),
+            Self::OpenAI => Some("https://api.openai.com/"),
+            Self::Google => Some("https://generativelanguage.googleapis.com/"),
+            Self::AssemblyAi => Some("https://api.assemblyai.com/"),
+            Self::OpenRouter => Some("https://openrouter.ai/"),
+            Self::Xai => Some("https://api.x.ai/"),
+            Self::Local | Self::AppleIntelligence => None,
         }
     }
 

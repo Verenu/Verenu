@@ -227,6 +227,14 @@ python3 tests/OnePyFone.py --list
 
 Use `--sequential` when investigating a timing or interaction failure. `--test` matches a stable test ID, display name, or category. Each registered process has a timeout, and the runner terminates its child process tree if that timeout expires.
 
+## Cloud dictation on a weak signal
+
+```bash
+node scripts/cloud-bench.mjs --link perfect,onebar,quarter --seconds 5,15 --reps 3
+```
+
+This sends real speech through the app's own transcription and cleanup requests to a fake service, and prints the bytes sent and the time from the end of speech to clean text. It runs in a private network namespace on Linux, so it needs no key and does not slow down your connection. The first run downloads 126 MB of public LibriSpeech recordings to `~/.cache/verenu/speech`.
+
 ## Results and performance baselines
 
 The terminal summary names the failed contract, expected behavior, observed behavior, likely regression area, and whether the failure came from product behavior or test infrastructure. The JSON report uses schema version 2 and records the same fields for agents, plus status, measurements, checked baselines, duration, attempts, required or optional state, and Git metadata. Pass `--junit-report <path>` when a CI system also needs JUnit XML.

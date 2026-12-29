@@ -54,6 +54,33 @@ fn recording_is_current(
         if Arc::ptr_eq(&session.active, active) && active.load(Ordering::Acquire))
 }
 
+/// Where this dictation will be sent first, once per service.
+fn cloud_origins(cfg: &store::PipelineConfig) -> Vec<&'static str> {
+    let cleanup = cfg.cleanup_enabled.then_some(cfg.cleanup_default_model.as_str());
+    let mut origins = Vec::new();
+    for id in [Some(cfg.transcription_default_model.as_str()), cleanup].into_iter().flatten() {
+        let Some((provider, _)) = store::parse_model_id(id) else { continue };
+        let Some(crate::api::Target::Builtin(service)) = crate::api::Target::resolve(&provider, &[]) else { continue };
+        let Some(origin) = service.origin() else { continue };
+        if !origins.contains(&origin) { origins.push(origin); }
+    }
+    origins
+}
+
+/// Connects to the cloud services while the user is still talking.
+fn spawn_early_connections(app: AppHandle, state: SharedState, active: Arc<std::sync::atomic::AtomicBool>) {
+    let recording = move || lock_state(&state).is_ok_and(|st| recording_is_current(&st.lifecycle, &active));
+    tauri::async_runtime::spawn(async move {
+        // A quick tap by mistake contacts nobody.
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        if !recording() { return; }
+        let Ok(settings) = store::settings_snapshot(&app) else { return };
+        for origin in cloud_origins(&store::load_pipeline_config(&settings)) {
+            tauri::async_runtime::spawn(crate::api::client::keep_open(origin, recording.clone()));
+        }
+    });
+}
+
 fn spawn_local_preload(
     app: AppHandle,
     state: SharedState,
@@ -133,6 +160,22 @@ fn spawn_local_preload(
             }
         }
     });
+}
+
+#[cfg(test)]
+#[test]
+fn each_cloud_service_is_contacted_once_and_local_models_never() {
+    let origins = |transcription: &str, cleanup: Option<&str>| {
+        let mut cfg = store::load_pipeline_config(&store::SettingsSnapshot::from_pairs([]));
+        cfg.transcription_default_model = transcription.into();
+        cfg.cleanup_enabled = cleanup.is_some();
+        cfg.cleanup_default_model = cleanup.unwrap_or("groq/unused").into();
+        cloud_origins(&cfg)
+    };
+    assert_eq!(origins("groq/whisper-large-v3-turbo", Some("groq/qwen/qwen3.8-27b")), ["https://api.groq.com/"]);
+    assert_eq!(origins("assemblyai/universal-2", Some("google/gemini-3.5-flash-lite")), ["https://api.assemblyai.com/", "https://generativelanguage.googleapis.com/"]);
+    assert_eq!(origins("local/whisper-small", None), [""; 0]);
+    assert_eq!(origins("custom:12345678-1234-1234-1234-123456789012/whisper-1", Some("local/qwen")), [""; 0]);
 }
 
 #[cfg(test)]
@@ -682,6 +725,7 @@ fn open_recording(
             if let Some(manager) = app.try_state::<crate::local_stt::LocalTranscriptionManager>() {
                 manager.set_recording_active(true);
             }
+            spawn_early_connections(app.clone(), state.clone(), active_arc.clone());
             spawn_local_preload(app.clone(), state.clone(), active_arc.clone());
             if let Some(manager) = app.try_state::<crate::sync::SyncManager>() {
                 manager.monitor_muting();

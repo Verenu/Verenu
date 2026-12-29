@@ -336,6 +336,7 @@ async fn run_cleanup_provider_chain(
     let mut offline = crate::system::connectivity::recently_confirmed_offline();
     let (cloud_timeout_secs, cloud_attempts) =
         cloud_attempt_budget(&cfg.cleanup_intensity, expanded, alternate_transcript);
+    let cloud_timeout_secs = cloud_timeout_secs + crate::api::client::extra_seconds_for_slow_link();
     for (provider_index, (provider_id, model)) in runtime_model_chain(app, cfg, "cleanup")
         .into_iter()
         .enumerate()

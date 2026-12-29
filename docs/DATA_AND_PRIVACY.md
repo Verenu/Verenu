@@ -242,6 +242,10 @@ That can be:
 
 If transcription is local, audio stays on the device after the model download.
 
+Groq, OpenAI, Google, AssemblyAI, xAI, and the OpenAI, Google, and xAI models on OpenRouter get the recording as FLAC. It holds exactly the same sound as WAV in about half the bytes. Every other service gets WAV.
+
+While you record, Verenu already opens the connection to your first transcription service and your first cleanup service, so a weak signal costs less waiting afterwards. That request is empty. It carries no audio, no text, and no API key, but the service can see that your device connected, even if you cancel the recording. It is not sent for local models, custom endpoints, or a recording shorter than 0.4 seconds.
+
 With OpenAI's `gpt-transcribe`, Verenu also sends up to 100 vocabulary words from the current context group and Everywhere, so the model can recognize them. Other cloud transcription requests do not include vocabulary.
 
 ### Text sent to cleanup models
@@ -471,7 +475,7 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Hold-to-record audio capture | audio before release, plus a local crash-recovery spool until the take is saved, dismissed, or 24 hours old | nothing until transcription starts |
 | Local transcription + Cleanup Off | audio, transcript, settings, and history | nothing after the model download |
 | Local transcription + cloud cleanup | audio, local model, local capture state | transcript text and cleanup context to selected cleanup provider |
-| Cloud transcription | local capture state | audio to selected transcription provider, plus vocabulary words with OpenAI `gpt-transcribe` |
+| Cloud transcription | local capture state | an empty request to the provider while you record, then audio to selected transcription provider, plus vocabulary words with OpenAI `gpt-transcribe` |
 | Cleanup | local settings and local cache | raw transcription text and cleanup context to selected cleanup provider |
 | Context vocabulary and snippets | SQLite | vocabulary words to OpenAI when it transcribes with `gpt-transcribe`, and cleanup context to the selected cleanup provider |
 | Context website check | current app state stays local | the typed domain, via a plain DNS lookup, when you attach a website to a context group |
