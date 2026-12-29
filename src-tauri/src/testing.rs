@@ -22,6 +22,7 @@ pub struct InjectionRecord {
     pub auto_spacing: bool,
     pub profile: String,
     pub paste_in_chunks: bool,
+    pub press_enter: bool,
 }
 
 #[derive(Default)]

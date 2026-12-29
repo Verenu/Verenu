@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS contexts (
   paste_in_chunks INTEGER NOT NULL DEFAULT 0 CHECK (paste_in_chunks IN (0, 1)),
   t3_skill_mentions_disabled INTEGER NOT NULL DEFAULT 0 CHECK (t3_skill_mentions_disabled IN (0, 1)),
   contextual_formatting_override INTEGER CHECK (contextual_formatting_override IN (0, 1)),
+  send_phrase_override INTEGER CHECK (send_phrase_override IN (0, 1)),
   pinned_at         DATETIME,
   created_at        DATETIME NOT NULL DEFAULT (datetime('now')),
   updated_at        DATETIME NOT NULL DEFAULT (datetime('now'))
@@ -290,7 +291,7 @@ CREATE TABLE IF NOT EXISTS openrouter_pricing (
 ";
 
 /// The schema this build reads and writes. A newer one is never opened.
-pub const SCHEMA_VERSION: i64 = 42;
+pub const SCHEMA_VERSION: i64 = 43;
 
 /// Where a schema change has got to. Only stages that can be counted carry numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1234,6 +1235,14 @@ pub fn open(path: impl AsRef<std::path::Path>) -> Result<Db> {
             Ok(())
         })?;
     }
+    if user_version < 43 {
+        run_migration(&mut conn, |conn| {
+            ensure_table_column(conn, "contexts", "send_phrase_override",
+                "ALTER TABLE contexts ADD COLUMN send_phrase_override INTEGER CHECK (send_phrase_override IN (0, 1));")?;
+            conn.execute_batch("PRAGMA user_version = 43;")?;
+            Ok(())
+        })?;
+    }
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     ensure_current_schema(&tx, user_version)?;
     tx.commit()?;
@@ -1417,10 +1426,11 @@ fn ensure_current_schema(conn: &Connection, user_version: i64) -> Result<()> {
           COALESCE((SELECT MAX(origin_seq) FROM sync_log WHERE origin=sync_identity.uuid),0)+1
         FROM sync_identity;
       END;")?;
-    conn.execute_batch("CREATE TRIGGER IF NOT EXISTS sync_context_metadata_update
+    conn.execute_batch("DROP TRIGGER IF EXISTS sync_context_metadata_update;
+      CREATE TRIGGER sync_context_metadata_update
       AFTER UPDATE OF name, icon, tone, cleanup_intensity, color, custom_instructions,
         contextual_formatting_disabled, contextual_formatting_override, pinned_at,
-        paste_in_chunks, t3_skill_mentions_disabled ON contexts
+        paste_in_chunks, t3_skill_mentions_disabled, send_phrase_override ON contexts
       WHEN (SELECT COALESCE(applying, 0) FROM sync_state) = 0 AND (
         NEW.name IS NOT OLD.name OR NEW.icon IS NOT OLD.icon OR NEW.tone IS NOT OLD.tone OR
         NEW.cleanup_intensity IS NOT OLD.cleanup_intensity OR NEW.color IS NOT OLD.color OR
@@ -1428,7 +1438,8 @@ fn ensure_current_schema(conn: &Connection, user_version: i64) -> Result<()> {
         NEW.contextual_formatting_disabled IS NOT OLD.contextual_formatting_disabled OR
         NEW.contextual_formatting_override IS NOT OLD.contextual_formatting_override OR
         NEW.pinned_at IS NOT OLD.pinned_at OR NEW.paste_in_chunks IS NOT OLD.paste_in_chunks OR
-        NEW.t3_skill_mentions_disabled IS NOT OLD.t3_skill_mentions_disabled)
+        NEW.t3_skill_mentions_disabled IS NOT OLD.t3_skill_mentions_disabled OR
+        NEW.send_phrase_override IS NOT OLD.send_phrase_override)
       BEGIN
         INSERT INTO sync_setting_meta(key, ts_ms, origin)
         VALUES ('context_metadata:' || NEW.uuid,

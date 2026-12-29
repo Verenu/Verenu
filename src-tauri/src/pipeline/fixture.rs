@@ -144,6 +144,10 @@ pub async fn run_pipeline_fixture(
         })
     })?;
 
+    let (raw_text, _, press_enter) = send_phrase::strip_transcripts(raw_text, None, &request.config);
+    if press_enter && !has_spoken_content(&raw_text) {
+        anyhow::bail!(NOTHING_TO_SEND);
+    }
     let (final_text_before_dictionary, dict_entries, cleanup_cache_key, _cleanup_cache_result_hash, cleanup_api_used, snippet_expansions) =
         run_cleanup_and_snippets_for_db(
             &db_handle,
@@ -197,6 +201,7 @@ pub async fn run_pipeline_fixture(
         &request.config.transcription_language,
         false,
         request.config.paste_in_chunks,
+        press_enter,
         &|| false,
     )
     .await?;

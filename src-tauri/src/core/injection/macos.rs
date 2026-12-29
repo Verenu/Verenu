@@ -82,6 +82,7 @@ pub(super) async fn inject_text(
     target: &crate::core::window_geometry::WindowTarget,
     options: &Options<'_>,
     paste_in_chunks: bool,
+    press_enter: bool,
     quiet: &super::Quiet<'_>,
 ) -> anyhow::Result<InjectionOutcome> {
     use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGKeyCode};
@@ -92,6 +93,7 @@ pub(super) async fn inject_text(
 
     let _injection_guard = super::injection_lock().lock().await;
 
+    let was_focused = crate::system::mac_app::frontmost_pid() == Some((target_hwnd & 0xFFFF_FFFF) as i32);
     if target_hwnd != 0 {
         let pid = (target_hwnd & 0xFFFFFFFF) as i32;
         crate::system::mac_app::activate_pid(pid);
@@ -101,7 +103,7 @@ pub(super) async fn inject_text(
     let saved = crate::system::mac_app::pasteboard_snapshot();
     let mut restore_guard = ClipboardRestoreGuard::new(saved);
 
-    let mut injection_probe = if options.contextual_caps || options.auto_spacing {
+    let mut injection_probe = if options.contextual_caps || options.auto_spacing || press_enter {
         crate::core::context_probe::read_injection_context_probe().await
     } else {
         unavailable_injection_probe()
@@ -130,7 +132,12 @@ pub(super) async fn inject_text(
             return Err(error);
         }
         insertion::pasted(&adjusted, options, &place, &injection_probe);
-        return Ok(InjectionOutcome::new(plan, &injection_probe));
+        let mut outcome = InjectionOutcome::new(plan, &injection_probe);
+        if press_enter {
+            outcome.enter = enter::press_when_landed(target, target, was_focused, &injection_probe, &adjusted, quiet).await;
+            forget_sent(outcome.enter, &place);
+        }
+        return Ok(outcome);
     }
     quiet.check()?;
     let change_count = match crate::system::mac_app::pasteboard_write_string(&adjusted) {
@@ -193,7 +200,15 @@ pub(super) async fn inject_text(
         posted.is_some(),
     );
 
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    let settled = tokio::time::Instant::now() + Duration::from_millis(120);
+    let enter = if press_enter && posted.is_some() {
+        enter::press_when_landed(target, target, was_focused, &injection_probe, &adjusted, quiet).await
+    } else {
+        Enter::NotAsked
+    };
+    if enter != Enter::Pressed {
+        tokio::time::sleep_until(settled).await;
+    }
 
     restore_guard.restore_now();
 
@@ -208,5 +223,27 @@ pub(super) async fn inject_text(
     } else {
         insertion::paste_uncertain(&place);
     }
-    Ok(InjectionOutcome::new(plan, &injection_probe))
+    forget_sent(enter, &place);
+    Ok(InjectionOutcome { enter, ..InjectionOutcome::new(plan, &injection_probe) })
+}
+
+pub(super) async fn press_enter() -> Result<(), enter::Withheld> {
+    let posted = tokio::task::spawn_blocking(|| -> Option<()> {
+        use core_graphics::{event::{CGEvent, CGEventFlags, CGEventTapLocation}, event_source::{CGEventSource, CGEventSourceStateID}};
+        const VK_RETURN: u16 = 36;
+        let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
+        let down = CGEvent::new_keyboard_event(source.clone(), VK_RETURN, true).ok()?;
+        let up = CGEvent::new_keyboard_event(source, VK_RETURN, false).ok()?;
+        // Without this a held Shift or Command would turn it into another key.
+        down.set_flags(CGEventFlags::empty());
+        up.set_flags(CGEventFlags::empty());
+        down.post(CGEventTapLocation::HID);
+        std::thread::sleep(Duration::from_millis(8));
+        up.post(CGEventTapLocation::HID);
+        Some(())
+    })
+    .await
+    .ok()
+    .flatten();
+    posted.ok_or(enter::Withheld::KeyFailed)
 }

@@ -32,6 +32,9 @@ pub struct PipelineConfig {
     pub caps_lock_uppercase_enabled: bool,
     pub clipboard_phrase_enabled: bool,
     pub clipboard_phrase: String,
+    /// Set per group by `apply_app_style_overrides`. Always off where Enter cannot be pressed safely.
+    pub send_phrase_enabled: bool,
+    pub send_phrase: String,
     pub advanced_model_ui: bool,
     pub local_model_memory_policy: String,
     pub cleanup_prompt_override: String,
@@ -533,6 +536,17 @@ pub fn load_pipeline_config(store: &SettingsSnapshot) -> PipelineConfig {
             .map(normalize_clipboard_phrase)
             .filter(|v| is_valid_clipboard_phrase(v))
             .unwrap_or_else(|| DEFAULT_CLIPBOARD_PHRASE.to_string()),
+        send_phrase_enabled: SEND_PHRASE_SUPPORTED
+            && store
+                .get(SEND_PHRASE_ENABLED)
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        send_phrase: store
+            .get(SEND_PHRASE)
+            .and_then(|v| v.as_str())
+            .map(normalize_clipboard_phrase)
+            .filter(|v| is_valid_send_phrase(v))
+            .unwrap_or_else(|| DEFAULT_SEND_PHRASE.to_string()),
         advanced_model_ui: store
             .get(ADVANCED_MODEL_UI)
             .and_then(|v| v.as_bool())
@@ -601,6 +615,13 @@ pub fn normalize_clipboard_phrase(value: &str) -> String {
 pub fn is_valid_clipboard_phrase(value: &str) -> bool {
     let count = value.chars().count();
     (5..=80).contains(&count) && value.chars().any(char::is_alphanumeric)
+}
+
+/// Android has no Enter that every app reads as Enter, so the phrase is ordinary text there.
+pub const SEND_PHRASE_SUPPORTED: bool = cfg!(desktop);
+
+pub fn is_valid_send_phrase(value: &str) -> bool {
+    value.chars().count() <= 80 && value.chars().any(char::is_alphanumeric)
 }
 
 pub const DEFAULT_MIC_GAIN: f32 = 3.5;

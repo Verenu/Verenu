@@ -79,6 +79,8 @@ const KNOWN: Known[] = [
   [/failed to prepare recording/i, 'Couldn’t read the recording', 'The recording could not be prepared for transcription. Try again, or start a new dictation.'],
   [/hold to talk/i, 'Hold to talk, or double-tap', 'Hold the shortcut while you speak, or double-tap it to go hands-free.', { sign: 'flat', tone: 'ink' }],
   [/inserted without cleanup/i, 'Pasted without cleanup', 'Your words and the clipboard text went in without being cleaned up.'],
+  [/enter was not pressed/i, 'Pasted, not sent', 'Verenu could not see your text arrive in the same field, so it did not press Enter.', { tone: 'ink', sign: 'flat' }],
+  [/no text to send/i, 'Nothing to send', 'You only said the send phrase.', { tone: 'ink', sign: 'flat' }],
   [/no text in clipboard/i, 'No text to paste', 'The clipboard had no text, so only your words went in.'],
   [/failed to copy/i, 'Couldn’t copy', 'Open Verenu and copy the text from your history.', { sign: 'bang', tone: 'warning' }],
   [/nothing to copy/i, 'Nothing to copy yet', '', { sign: 'flat' }],

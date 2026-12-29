@@ -19,6 +19,7 @@
   } from '../../settings';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import InfoTip from '../InfoTip.svelte';
+  import { cleanSendPhrase, DEFAULT_SEND_PHRASE, isCommonWord, isSendPhrase, SEND_PHRASE_LIMIT } from '../../sendPhrase';
 
   let settingsBaseline: SettingsSnapshot | null = null;
   type ReviewCandidate = { kind: 'dictionary' | 'correction'; row_uuid: string; origin: string; origin_seq: number; value: { term?: string; mistake?: string; replacement_confidence?: string; correction_count?: number; confidence_tier?: string } };
@@ -163,6 +164,14 @@
   let capsLockUppercase = $state(false);
   let voiceCommands = $state(false);
   let autoLearn = $state(false);
+  let sendOn = $state(false);
+  let sendPhrase = $state(DEFAULT_SEND_PHRASE);
+  /** Null while nobody is editing, so a phrase synced from another device shows here. */
+  let sendDraft = $state<string | null>(null);
+  let sendError = $state(false);
+  let sendMessage = $state('');
+  const sendEmpty = $derived(sendDraft !== null && !isSendPhrase(sendDraft));
+  const sendCommon = $derived(isCommonWord(sendDraft ?? sendPhrase));
   let learned = $state({ promotions: 0, low_confidence_rejections: 0, anchor_misses: 0 });
   const skipped = $derived(learned.low_confidence_rejections + learned.anchor_misses);
 
@@ -186,6 +195,8 @@
       capsLockUppercase = settings.caps_lock_uppercase_enabled ?? false;
       voiceCommands = settings.voice_commands_enabled ?? false;
       autoLearn = settings.auto_learn_enabled ?? false;
+      sendOn = settings.send_phrase_enabled ?? false;
+      sendPhrase = settings.send_phrase ?? DEFAULT_SEND_PHRASE;
     } catch (err) {
       console.error('TextSection load failed:', err);
     }
@@ -265,6 +276,32 @@
     }
   }
 
+  async function handleSendOn(value: boolean) {
+    sendOn = value;
+    sendMessage = '';
+    try {
+      await saveTextSetting('send_phrase_enabled', value);
+    } catch (err) {
+      sendOn = !value;
+      sendError = true;
+      sendMessage = formatIpcError(err, 'Could not save this setting');
+    }
+  }
+
+  async function saveSendPhrase() {
+    const typed = sendDraft;
+    if (typed === null || !isSendPhrase(typed)) return;
+    const next = cleanSendPhrase(typed);
+    sendMessage = '';
+    try {
+      if (next !== sendPhrase) await saveTextSetting('send_phrase', next);
+      sendPhrase = next;
+      if (sendDraft === typed) sendDraft = null;
+    } catch (err) {
+      sendMessage = formatIpcError(err, 'Could not save the phrase');
+    }
+  }
+
   async function handleAutoLearn(value: boolean) {
     autoLearn = value;
     try {
@@ -287,11 +324,14 @@
       }
       const cleanupVersion = appStore.cleanupChangeVersion;
       void loadSettingsSnapshot().then(({ contextual_formatting_enabled: formatting,
-        cleanup_enabled: cleanup, voice_commands_enabled: commands }) => {
+        cleanup_enabled: cleanup, voice_commands_enabled: commands, send_phrase_enabled: send, send_phrase: phrase }) => {
         if (!active) return;
         contextualFormatting = formatting ?? true;
         if (cleanupVersion === appStore.cleanupChangeVersion) appStore.cleanupEnabled = cleanup ?? true;
         voiceCommands = commands ?? false;
+        sendOn = send ?? false;
+        sendPhrase = phrase ?? DEFAULT_SEND_PHRASE;
+        if (settingsBaseline) Object.assign(settingsBaseline, { send_phrase_enabled: send, send_phrase: phrase });
       }).catch(() => {});
     }).then(cleanup => { if (active) unlisten = cleanup; else cleanup(); }).catch(() => {});
     return () => {
@@ -347,6 +387,25 @@
 </div>
 {#if voiceCommandsMessage}
   <p class="settings-error" role="alert">{voiceCommandsMessage}</p>
+{/if}
+
+{#if !isAndroid}
+  <div class="setting-row" data-setting-target="text-send-phrase">
+    <div>
+      <div class="label">Press Enter when I say <InfoTip text="End a dictation with this phrase. Verenu removes it, pastes the rest, and presses Enter once the text shows up in the field you started in. Most terminals do not show Verenu their text, so Enter is not pressed there. Each context group can turn this on or off." label="About the send phrase" /></div>
+    </div>
+    <div class="send-phrase">
+      <input class="ui-input" aria-label="Send phrase" aria-invalid={sendEmpty} aria-describedby={sendEmpty || sendCommon ? 'send-phrase-note' : undefined} value={sendDraft ?? sendPhrase} maxlength={SEND_PHRASE_LIMIT} spellcheck="false" autocomplete="off" dir="auto"
+        oninput={(event) => { sendDraft = event.currentTarget.value; }} onblur={saveSendPhrase} onkeydown={(event) => { if (event.key === 'Enter' && !event.isComposing) void saveSendPhrase(); }} />
+      <Toggle checked={sendOn} onchange={handleSendOn} label="Press Enter when I say the send phrase" bind:error={sendError} />
+    </div>
+    {#if sendEmpty}
+      <p id="send-phrase-note" class="send-note bad" role="alert">Enter a phrase. “{sendPhrase}” stays until you do.</p>
+    {:else if sendCommon}
+      <p id="send-phrase-note" class="send-note" role="status">This is a common word. A dictation that happens to end with it would be sent.</p>
+    {/if}
+  </div>
+  {#if sendMessage}<p class="settings-error" role="alert">{sendMessage}</p>{/if}
 {/if}
 
 <h3 class="settings-subhead">Vocabulary</h3>
@@ -415,6 +474,10 @@
   .expiration-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 8px; }
   .expiration-list { max-height: 240px; margin-top: 4px; padding-right: 4px; overflow-y: auto; }
   .setting-row.voice-commands-row { row-gap: 0; }
+  .send-phrase { display: flex; align-items: center; gap: var(--s-3); }
+  .send-phrase input { width: 180px; min-width: 0; }
+  .send-note { grid-column: 1 / -1; margin: 0; color: var(--ink-mute); font-size: var(--fs-small); }
+  .send-note.bad { color: var(--danger); }
   .deleted-words { grid-column: 1 / -1; }
   .voice-commands-disclosure { grid-column: 1 / -1; margin-top: 6px; }
   .voice-commands-details {

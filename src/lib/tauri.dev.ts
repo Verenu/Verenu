@@ -76,6 +76,7 @@ type DevContext = {
   paste_in_chunks: boolean;
   t3_skill_mentions_disabled?: boolean;
   contextual_formatting_override: boolean | null;
+  send_phrase_override?: boolean | null;
   pinned_at: string | null;
   created_at: string;
   updated_at: string;
@@ -175,6 +176,8 @@ const defaultSettings: Record<string, unknown> = {
   cleanup_fallback_models: [],
   cleanup_enabled: true,
   voice_commands_enabled: false,
+  send_phrase_enabled: false,
+  send_phrase: null,
   default_tone: 'casual',
   cleanup_intensity: 'medium',
   app_mappings: [],

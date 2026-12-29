@@ -11,7 +11,7 @@ pub struct Path {
     pub round_trip: Duration,
     /// Bytes the other device has not confirmed.
     pub waiting: u64,
-    /// Moves whenever anything arrives from the other device.
+    /// Changes whenever anything arrives from the other device.
     pub heard: u64,
 }
 
@@ -80,9 +80,13 @@ mod system {
         let done = unsafe { libc::getsockopt(socket.as_raw_fd(), libc::IPPROTO_TCP, libc::TCP_CONNECTION_INFO, (&raw mut info).cast(), &mut length) };
         if done != 0 { return None; }
         let waiting = u64::from(info.tcpi_snd_sbbytes);
+        // macOS counts traffic only while `net.statistics` is on. Without it, the bytes still
+        // waiting say whether something was confirmed. Sending more changes them as well, which
+        // only starts the wait for an answer again.
+        let counted = info.tcpi_rxbytes.wrapping_add(info.tcpi_txbytes) > 0;
         Some(Path {
             round_trip: Duration::from_millis(info.tcpi_srtt.into()), waiting,
-            heard: info.tcpi_rxbytes.wrapping_add(info.tcpi_txbytes.saturating_sub(waiting)),
+            heard: if counted { info.tcpi_rxbytes.wrapping_add(info.tcpi_txbytes.saturating_sub(waiting)) } else { waiting },
         })
     }
 
@@ -135,13 +139,20 @@ mod tests {
         let socket = Socket::from(near.try_clone().unwrap());
         retry_within(&socket, Duration::from_secs(2));
         let before = look(&socket).expect("the system describes connections");
-        near.write_all(&[7; 5000]).unwrap();
-        far.read_exact(&mut [0; 5000]).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while look(&socket).unwrap().waiting > 0 { assert!(std::time::Instant::now() < deadline); std::thread::sleep(Duration::from_millis(5)); }
-        let after = look(&socket).unwrap();
-        assert!(after.heard > before.heard, "{before:?} {after:?}");
+        // More than the other side takes in without reading.
+        near.set_nonblocking(true).unwrap();
+        let mut sent = 0;
+        let settle = || { let mut last = look(&socket).unwrap(); loop { std::thread::sleep(Duration::from_millis(100)); let now = look(&socket).unwrap(); if now == last { return now; } last = now; } };
+        while let Ok(more) = near.write(&[7; 65536]) { sent += more; }
+        let stuck = settle();
+        // Windows does not count bytes that a full receiver keeps it from sending.
+        assert!(stuck.waiting > 0 || cfg!(windows), "{before:?} {stuck:?}");
+        assert_ne!(stuck.heard, before.heard, "a part was confirmed");
+        far.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        far.read_exact(&mut vec![0; sent]).unwrap();
+        let after = settle();
+        assert_eq!(after.waiting, 0);
+        assert_ne!(after.heard, stuck.heard, "the rest was confirmed: {stuck:?} {after:?}");
         assert!(after.round_trip < Duration::from_secs(1));
-        assert_eq!(look(&socket).unwrap().heard, after.heard, "nothing arrived in between");
     }
 }

@@ -28,7 +28,7 @@ pub const OLDEST_DATA_VERSION: u32 = 1;
 pub const SYNCED: &[(&str, &[&str])] = &[
     ("transcriptions", &["raw_text", "clean_text", "words", "spoken_words", "duration_ms", "api_used", "app_name", "website_domain", "context_uuid", "created_at", "activity_day", "activity_hour", "context_sources"]),
     ("api_calls", &["transcription_uuid", "task", "model", "provider", "audio_ms", "input_chars", "output_chars", "created_at", "activity_day"]),
-    ("contexts", &["name", "is_everywhere", "icon", "tone", "cleanup_intensity", "color", "custom_instructions", "contextual_formatting_disabled", "paste_in_chunks", "t3_skill_mentions_disabled", "contextual_formatting_override", "pinned_at", "created_at", "updated_at", "targets", "websites", "dictionary_uuids", "dictionary_entries", "snippet_uuids", "vocabulary_membership_dots", "metadata_stamp"]),
+    ("contexts", &["name", "is_everywhere", "icon", "tone", "cleanup_intensity", "color", "custom_instructions", "contextual_formatting_disabled", "paste_in_chunks", "t3_skill_mentions_disabled", "contextual_formatting_override", "send_phrase_override", "pinned_at", "created_at", "updated_at", "targets", "websites", "dictionary_uuids", "dictionary_entries", "snippet_uuids", "vocabulary_membership_dots", "metadata_stamp"]),
     ("dictionary", &["term", "replacement_confidence", "mistake", "auto_learned", "correction_count", "confidence_tier", "last_seen_at", "created_at", "restore_basis"]),
     ("vocabulary_membership_dots", &["context_uuid", "dictionary_uuid", "dictionary_term", "removed", "legacy"]),
     ("dictionary_corrections", &["context_uuid", "dictionary_uuid", "dictionary_term", "mistake", "auto_learned", "correction_count", "confidence_tier", "last_seen_at", "created_at"]),
@@ -228,7 +228,7 @@ pub(super) mod tests {
     fn changing_the_synced_fields_changes_the_data_version() {
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(format!("{DATA_VERSION} {SYNCED:?}"));
-        assert_eq!(digest[..4], [116, 71, 237, 204], "raise DATA_VERSION, then update this digest");
+        assert_eq!(digest[..4], [154, 162, 151, 12], "raise DATA_VERSION, then update this digest");
     }
 
     fn build(app: &str, data: Option<(u32, u32)>) -> Build<'_> { Build { app_version: app, data } }

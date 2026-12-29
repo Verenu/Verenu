@@ -737,6 +737,6 @@ mod format {
             hash.update(wire.finish());
         }
         let found = format!("{:x}", hash.finalize());
-        assert_eq!((super::super::transport::LINK, &found[..16]), (b"s1".as_slice(), "e3b4402c4c074b1c"), "the format changed: raise `transport::LINK` and update this hash");
+        assert_eq!((super::super::transport::LINK, &found[..16]), (b"s1".as_slice(), "06cb3a36c15a5da3"), "the format changed: raise `transport::LINK` and update this hash");
     }
 }
