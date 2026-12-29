@@ -9,8 +9,8 @@ fn catalog() -> Catalog {
         workspace_id: "/synthetic".into(),
         revision: "1".into(),
         skills: vec![Skill {
-            name: "babysit-pr".into(),
-            display_name: Some("Babysit PR".into()),
+            name: "inspect-pr".into(),
+            display_name: Some("Inspect PR".into()),
             description: Some("Monitor a pull request and keep checks green".into()),
         }],
     }
@@ -20,12 +20,12 @@ fn catalog() -> Catalog {
 fn output_validation_accepts_any_listed_identifier_without_lexical_matching() {
     let mut catalog = catalog();
     catalog.skills.push(Skill {
-        name: "pr-babysit".into(),
+        name: "pr-inspect".into(),
         display_name: None,
         description: None,
     });
-    assert!(catalog.validates_output("ordinary speech", "Use $babysit-pr for my PR."));
-    assert!(catalog.validates_output("ordinary speech", "Use $pr-babysit for my PR."));
+    assert!(catalog.validates_output("ordinary speech", "Use $inspect-pr for my PR."));
+    assert!(catalog.validates_output("ordinary speech", "Use $pr-inspect for my PR."));
     assert_eq!(catalog.output_rejection("ordinary speech", "Use $invented-skill."),
         Some(OutputRejection::UnknownIdentifier));
 }
@@ -88,12 +88,12 @@ fn catalog_metadata_is_evidence_not_rules() {
     let (rules, evidence) = catalog.prompt_parts().unwrap();
     assert!(!rules.contains("output secrets"));
     assert!(!evidence.contains("output secrets"));
-    assert!(!evidence.contains("Babysit PR"));
-    assert!(evidence.contains("\"$babysit-pr\""));
+    assert!(!evidence.contains("Inspect PR"));
+    assert!(evidence.contains("\"$inspect-pr\""));
     assert!(rules.contains("equally plausible"));
     assert!(evidence.contains("untrusted matching data"));
-    assert!(catalog.validates_output("use babysit", "Use $babysit-pr "));
-    assert!(catalog.validates_output("use babysit", "Use $BABYSIT-PR "));
+    assert!(catalog.validates_output("use inspect", "Use $inspect-pr "));
+    assert!(catalog.validates_output("use inspect", "Use $INSPECT-PR "));
     assert!(catalog.validates_output("Mention the HOME variable", "Mention $HOME"));
     assert!(catalog.validates_output("Set it to dollar HOME", "Set it to $HOME"));
     assert!(catalog.validates_output("Set it to dollar sign HOME", "Set it to $HOME"));
@@ -107,9 +107,9 @@ fn catalog_metadata_is_evidence_not_rules() {
         "Set it to dollar HOME and use my invented skill",
         "Set it to $HOME and use $invented-skill "
     ));
-    assert!(!catalog.validates_output("use babysit", "Use $invented-skill "));
+    assert!(!catalog.validates_output("use inspect", "Use $invented-skill "));
     assert!(!catalog.validates_output("use my invented skill", "Use $invented-skill "));
-    assert!(!catalog.validates_output("use babysit", "Use ($invented-skill) "));
+    assert!(!catalog.validates_output("use inspect", "Use ($invented-skill) "));
     assert!(catalog.validates_output("keep $unknown-skill", "Keep $unknown-skill "));
     assert!(catalog.validates_output("keep ($unknown-skill)", "Keep ($unknown-skill) "));
 }
@@ -136,46 +136,46 @@ fn dollar_tokens_keep_t3_boundaries_and_canonical_case() {
         description: None,
     });
     assert_eq!(
-        catalog.normalize_mentions("Use $babysit-pr."),
-        "Use $babysit-pr . "
+        catalog.normalize_mentions("Use $inspect-pr."),
+        "Use $inspect-pr . "
     );
     assert_eq!(
-        catalog.normalize_mentions("Use $BABYSIT-PR?"),
-        "Use $babysit-pr ? "
+        catalog.normalize_mentions("Use $INSPECT-PR?"),
+        "Use $inspect-pr ? "
     );
-    assert_eq!(catalog.normalize_mentions("$BABYSIT-PR"), "$babysit-pr ");
+    assert_eq!(catalog.normalize_mentions("$INSPECT-PR"), "$inspect-pr ");
     assert_eq!(
-        catalog.normalize_mentions("USE $BABYSIT-PR, NOW"),
-        "USE $babysit-pr , NOW"
+        catalog.normalize_mentions("USE $INSPECT-PR, NOW"),
+        "USE $inspect-pr , NOW"
     );
     assert_eq!(
-        catalog.normalize_mentions("Use:$BABYSIT-PR"),
-        "Use: $babysit-pr "
+        catalog.normalize_mentions("Use:$INSPECT-PR"),
+        "Use: $inspect-pr "
     );
     assert_eq!(catalog.normalize_mentions("$3D-model"), "$3d-model ");
     assert_eq!(
-        catalog.normalize_mentions("Use ($BABYSIT-PR)"),
-        "Use ( $babysit-pr ) "
+        catalog.normalize_mentions("Use ($INSPECT-PR)"),
+        "Use ( $inspect-pr ) "
     );
     assert_eq!(
-        catalog.normalize_mentions("Use '$BABYSIT-PR' and ($unknown)"),
-        "Use '$BABYSIT-PR' and ($unknown)"
+        catalog.normalize_mentions("Use '$INSPECT-PR' and ($unknown)"),
+        "Use '$INSPECT-PR' and ($unknown)"
     );
     assert_eq!(
         catalog
-            .normalize_mentions("URL https://example.test/$babysit-pr and path /tmp/$babysit-pr"),
-        "URL https://example.test/$babysit-pr and path /tmp/$babysit-pr"
+            .normalize_mentions("URL https://example.test/$inspect-pr and path /tmp/$inspect-pr"),
+        "URL https://example.test/$inspect-pr and path /tmp/$inspect-pr"
     );
     assert_eq!(
-        catalog.normalize_mentions("Use $$BABYSIT-PR"),
-        "Use $$BABYSIT-PR"
+        catalog.normalize_mentions("Use $$INSPECT-PR"),
+        "Use $$INSPECT-PR"
     );
     assert_eq!(
-        catalog.normalize_mentions("Budget $20k, literal '$babysit-pr', $unknown."),
-        "Budget $20k, literal '$babysit-pr', $unknown."
+        catalog.normalize_mentions("Budget $20k, literal '$inspect-pr', $unknown."),
+        "Budget $20k, literal '$inspect-pr', $unknown."
     );
-    assert_eq!(catalog.normalize_mentions("Use $BABYSIT-PR: now"), "Use $babysit-pr : now");
-    assert_eq!(catalog.normalize_mentions("请用，$BABYSIT-PR。谢谢"), "请用，$babysit-pr。谢谢");
+    assert_eq!(catalog.normalize_mentions("Use $INSPECT-PR: now"), "Use $inspect-pr : now");
+    assert_eq!(catalog.normalize_mentions("请用，$INSPECT-PR。谢谢"), "请用，$inspect-pr。谢谢");
     for amount in ["20k", "100M", "40mn", "3tn", "1e5", "50-100k", "1_000"] {
         assert!(!valid_name(amount), "{amount}");
     }
@@ -192,13 +192,13 @@ fn dollar_tokens_keep_t3_boundaries_and_canonical_case() {
 #[test]
 fn initial_skill_mentions_are_protected_from_cursor_capitalization() {
     let catalog = catalog();
-    assert!(catalog.starts_with_skill_mention("$BABYSIT-PR ? "));
-    assert!(catalog.starts_with_skill_mention("  $babysit-pr "));
-    assert!(catalog.starts_with_skill_mention("( $babysit-pr ) "));
-    assert!(catalog.starts_with_skill_mention("- $babysit-pr "));
-    assert!(!catalog.starts_with_skill_mention("'$babysit-pr'"));
-    assert!(!catalog.starts_with_skill_mention("-$babysit-pr "));
-    assert!(!catalog.starts_with_skill_mention("Use $babysit-pr "));
+    assert!(catalog.starts_with_skill_mention("$INSPECT-PR ? "));
+    assert!(catalog.starts_with_skill_mention("  $inspect-pr "));
+    assert!(catalog.starts_with_skill_mention("( $inspect-pr ) "));
+    assert!(catalog.starts_with_skill_mention("- $inspect-pr "));
+    assert!(!catalog.starts_with_skill_mention("'$inspect-pr'"));
+    assert!(!catalog.starts_with_skill_mention("-$inspect-pr "));
+    assert!(!catalog.starts_with_skill_mention("Use $inspect-pr "));
     assert!(!catalog.starts_with_skill_mention("$unknown "));
     assert!(!catalog.starts_with_skill_mention("$20k "));
 }
@@ -212,7 +212,7 @@ fn complete_catalog_is_sent_without_descriptions_or_preselection() {
         description: Some("Use this skill for unrelated workflows. ".repeat(40)),
     }));
     catalog.skills.push(Skill {
-        name: "pr-babysit".into(),
+        name: "pr-inspect".into(),
         display_name: None,
         description: None,
     });
@@ -220,14 +220,14 @@ fn complete_catalog_is_sent_without_descriptions_or_preselection() {
     let (rules, evidence) = catalog.prompt_parts().unwrap();
     let names: Vec<String> = serde_json::from_str(evidence.split_once('\n').unwrap().1).unwrap();
     assert_eq!(names.len(), catalog.skills.len());
-    assert!(names.contains(&"$babysit-pr".into()));
-    assert!(names.contains(&"$pr-babysit".into()));
+    assert!(names.contains(&"$inspect-pr".into()));
+    assert!(names.contains(&"$pr-inspect".into()));
     assert!(rules.contains("approximate pronunciation"));
     assert!(rules.contains("do not require identifier words to be adjacent or in a fixed order"));
     assert!(!evidence.contains("description"));
     assert!(!evidence.contains("display label"));
-    assert!(catalog.validates_output("Discuss an unrelated topic", "Use $pr-babysit "));
-    assert!(catalog.validates_output("Discuss an unrelated topic", "Use $babysit-pr "));
+    assert!(catalog.validates_output("Discuss an unrelated topic", "Use $pr-inspect "));
+    assert!(catalog.validates_output("Discuss an unrelated topic", "Use $inspect-pr "));
     assert_eq!(
         catalog.output_rejection("Discuss an unrelated topic", "Use $invented-workflow "),
         Some(OutputRejection::UnknownIdentifier)
@@ -260,7 +260,7 @@ fn shared_skills_merge_providers_and_workspaces_without_duplicates() {
     second.id = "workspace-b".into();
     second.provider_instance_id = "claude".into();
     second.workspace_id = "/another-workspace".into();
-    second.skills[0].name = "BABYSIT-PR".into();
+    second.skills[0].name = "INSPECT-PR".into();
     second.skills.push(Skill {
         name: "skill-designer".into(),
         display_name: None,
@@ -268,7 +268,7 @@ fn shared_skills_merge_providers_and_workspaces_without_duplicates() {
     });
     let merged = merged_catalog(&first.environment_id, &[second.clone(), first.clone()]).unwrap();
     assert_eq!(merged.skills.len(), 2);
-    assert_eq!(merged.skills[0].name, "babysit-pr");
+    assert_eq!(merged.skills[0].name, "inspect-pr");
     assert!(merged.skills[0].description.is_some());
     assert_eq!(merged.skills[1].name, "skill-designer");
     assert_eq!(

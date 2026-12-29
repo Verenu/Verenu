@@ -20,11 +20,9 @@ These are defaults. Project instructions and the current request take priority.
 * Treat a change as mergeable only when all CI checks pass and every AI review bot that has reviewed it says it is good to go.
 * Before handoff, review the change and report unresolved issues, skipped verification, and externally verifiable state honestly.
 
-## Skills and shorthand
+## Skills
 
 * Load and follow a named or clearly matching skill before acting.
-* Use `file-pr` for filing PRs. `file a PR`, `ship a PR`, or `ready a PR` loads `file-pr`.
-* `file bby`, `pr bby`, or `PR baby` means: load `file-pr`, then `babysit-pr`. This shorthand authorizes self-review of the final diff if the AI review service cannot run; fix actual findings and disclose the failed service.
 
 ## Git
 
