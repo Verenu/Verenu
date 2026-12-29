@@ -36,6 +36,8 @@ pub(super) const BRIEFLY: Duration = Duration::from_secs(5);
 /// For a device that a call is already looking for.
 pub(super) const ONCE: Duration = Duration::from_millis(1);
 pub(super) const PATIENTLY: Duration = Duration::from_secs(60);
+/// How long **Sync now** waits without any sign of life on a connection.
+const SILENCE: Duration = Duration::from_secs(15);
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A second connection that also got through waits this long for the first one.
 const TURN: Duration = Duration::from_secs(5);
@@ -149,6 +151,8 @@ impl Links {
     pub fn listen(&self) -> watch::Receiver<u64> { self.changed.subscribe() }
     pub fn remember(&self, peer: &str, address: SocketAddr) { self.reached.lock().expect("reached lock").insert(peer.to_string(), address); }
 
+    pub fn last_address(&self, peer: &str) -> Option<SocketAddr> { self.reached.lock().expect("reached lock").get(peer).copied() }
+
     pub fn replace(&self, peer: &str, link: Running) {
         if let Some(other) = self.lock().insert(peer.to_string(), link) { other.cut(); }
     }
@@ -172,8 +176,14 @@ impl Links {
         }
     }
 
-    /// Whether packets to this device get no answer. False for a connection.
-    pub fn is_silent(&self, peer: &str) -> bool { matches!(self.lock().get(peer), Some(Running { carrier: Carrier::Packets { silent: Some(_), .. }, .. })) }
+    /// Whether something was sent to this device and nothing at all has come back for a while.
+    pub fn is_silent(&self, peer: &str) -> bool {
+        match self.lock().get(peer).map(|link| &link.carrier) {
+            Some(Carrier::Packets { silent, .. }) => silent.is_some(),
+            Some(Carrier::Connection(connection)) => connection.heard.1.elapsed() > SILENCE && path::look(&connection.socket).is_some_and(|path| path.waiting > 0 && path.heard == connection.heard.0),
+            None => false,
+        }
+    }
     pub fn uses_packets(&self, peer: &str) -> bool { matches!(self.lock().get(peer), Some(Running { carrier: Carrier::Packets { .. }, .. })) }
 
     /// Devices that this one has opened a connection to, with nothing left to send.
@@ -243,7 +253,7 @@ impl SyncManager {
 
     /// Returns once a stuck link has come back to life or ended.
     pub(super) async fn unstuck(&self, peer: &str) {
-        while self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(250)).await; }
+        while self.inner.links.uses_packets(peer) && self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(250)).await; }
         let heard = || self.inner.links.lock().get(peer).and_then(|link| match &link.carrier {
             Carrier::Connection(connection) => path::look(&connection.socket).map(|path| path.heard),
             Carrier::Packets { .. } => None,
@@ -415,7 +425,11 @@ impl SyncManager {
         }
         if finish {
             if let Some(handle) = self.inner.links.handle(peer) {
-                if self.inner.links.uses_packets(peer) { self.flush_line(peer, &handle).await?; } else { handle.flush().await?; }
+                let silence = async { while !self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(100)).await; } };
+                tokio::select! {
+                    result = handle.flush() => result?,
+                    () = silence => return Err(anyhow!("The other device does not answer. Changes will sync once it does")),
+                }
             }
         }
         Ok(())

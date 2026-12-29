@@ -404,36 +404,17 @@ where S: AsyncRead + AsyncWrite + Unpin {
 
 /// Runs a session over a line until either side ends it. `first` is the message that came
 /// with the other device's call, or `None` if this device calls. The first message this
-/// session writes then goes out with the call or the answer. With `early`, a call brings the
-/// newest changes along.
+/// session writes then goes out with the call or the answer.
 #[allow(clippy::too_many_arguments)]
 pub async fn converse(
-    db: &DbHandle, host: &dyn SyncHost, peer: &str, first: Option<Vec<u8>>, early: bool,
+    db: &DbHandle, host: &dyn SyncHost, peer: &str, first: Option<Vec<u8>>,
     arrivals: mpsc::UnboundedReceiver<Arrival>, depart: impl Fn(Departure),
     changed: watch::Receiver<u64>, mut control: Control, mut event: impl FnMut(Event),
 ) -> Result<()> {
-    let mut setup = std::mem::take(&mut control.setup);
     let line = Some(Line { trouble: false, window: 12 << 10, round_trip: None });
-    let mut session;
-    match first {
-        Some(first) => {
-            session = Session::new(db, host, peer, None, line, Box::new(|| None), setup)?;
-            if !session.handle(first, &mut event)? { return Ok(()); }
-        }
-        None => {
-            // A call has to fit into one packet.
-            let mut early = if early { EARLY } else { 0 };
-            loop {
-                let teach = setup.teach.clone();
-                session = Session::new(db, host, peer, Some(early), line, Box::new(|| None), setup)?;
-                let message = session.next_frame()?.ok_or_else(|| anyhow!("nothing to say"))?;
-                if message.len() <= super::line::FIRST || early == 0 { depart(Departure::Message(message)); break; }
-                if session.taught.is_some() { teach.store(true, Ordering::Relaxed); }
-                setup = Setup { card: None, teach };
-                early /= 3;
-            }
-        }
-    }
+    // A call has no fresh keys yet. It only greets, and everything personal waits for the answer.
+    let mut session = Session::new(db, host, peer, None, line, Box::new(|| None), std::mem::take(&mut control.setup))?;
+    if let Some(first) = first { if !session.handle(first, &mut event)? { return Ok(()); } }
     let mut arrivals = arrivals;
     work(session, futures_util::stream::poll_fn(move |context| arrivals.poll_recv(context)), depart, changed, control, event).await.map(|_| ())
 }
@@ -560,11 +541,9 @@ impl<'a> Session<'a> {
         }
         let (in_flight, unasked) = self.in_flight();
         let room = self.line.map_or(in_flight < self.window.limit, |line| !line.trouble && in_flight + unasked < line.window);
-        if std::mem::take(&mut self.wants) { frame.wants = ledger::wanted(&*lock(self.db)?, &self.peer)?; }
+        if (self.line.is_none() || self.their.is_some()) && std::mem::take(&mut self.wants) { frame.wants = ledger::wanted(&*lock(self.db)?, &self.peer)?; }
         self.look |= !self.wanted.is_empty();
-        // A call is a single packet, so what changes while it goes out waits for the answer.
-        let early = self.early.is_some() && (self.line.is_none() || frame.hello.is_some());
-        if self.look && room && (self.their.is_some() || early) { self.add_changes(&mut frame)?; }
+        if self.look && room && (self.their.is_some() || self.early.is_some()) { self.add_changes(&mut frame)?; }
         if self.their.is_some() && room {
             if self.backfill.is_none() { self.add_cache(&mut frame)?; } else if frame.live.is_none() { self.add_page(&mut frame)?; }
         }

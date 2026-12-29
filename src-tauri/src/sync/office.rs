@@ -26,9 +26,6 @@ use crate::DbHandle;
 const CROSSING: Duration = Duration::from_secs(3);
 /// A call that only checks whether packets get through ends after this many attempts.
 const BRIEF: u32 = 3;
-/// After this many attempts a call stops carrying changes, to keep the repeats small.
-const LONG_CALLS: u32 = 4;
-const SHORT_CALL: usize = 300;
 /// Reading a call takes a tenth of a millisecond for each paired device.
 const CALLS_A_SECOND: f64 = 5.0;
 const MOST_CALLS: f64 = 20.0;
@@ -41,7 +38,7 @@ const RECALL_PAUSE: Duration = Duration::from_secs(60);
 #[derive(Debug)]
 pub enum News {
     /// Run a session. `first` is what the other device said, if it called.
-    Start { peer: String, id: u64, first: Option<Vec<u8>>, early: bool, arrivals: mpsc::UnboundedReceiver<Arrival> },
+    Start { peer: String, id: u64, first: Option<Vec<u8>>, arrivals: mpsc::UnboundedReceiver<Arrival> },
     /// The other device is at another address now.
     Moved { peer: String, address: SocketAddr },
     /// Nothing comes back, or something does again.
@@ -130,7 +127,7 @@ impl Office {
     }
 
     /// Calls a device. If a call is already under way, it only learns the new addresses.
-    fn call(&mut self, target: Target, now: Instant) {
+    fn call(&mut self, mut target: Target, now: Instant) {
         let peer = target.key.device_uuid.clone();
         if let Some(contact) = self.contacts.get_mut(&peer) {
             if let Phase::Calling { recall, brief, next, .. } = &mut contact.phase {
@@ -141,18 +138,19 @@ impl Office {
                     return;
                 }
             } else if !target.recall && contact.ending.is_none() { return; }
+            for address in &contact.addresses { if !target.addresses.contains(address) { target.addresses.push(*address); } }
         }
         if target.addresses.is_empty() { return; }
         let phase = Phase::Calling { call: None, recall: target.recall, brief: target.brief, tries: 0, sent: None, next: None };
-        self.open(&peer, target.key.key, target.addresses, phase, None, true, now);
+        self.open(&peer, target.key.key, target.addresses, phase, None, now);
     }
 
-    fn open(&mut self, peer: &str, key: [u8; 32], addresses: Vec<SocketAddr>, phase: Phase, first: Option<Vec<u8>>, early: bool, now: Instant) {
+    fn open(&mut self, peer: &str, key: [u8; 32], addresses: Vec<SocketAddr>, phase: Phase, first: Option<Vec<u8>>, now: Instant) {
         self.drop_contact(peer);
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         let (arrivals, arriving) = mpsc::unbounded_channel();
         self.contacts.insert(peer.to_string(), Contact { id, key, addresses, arrivals, phase, since: now, trouble: false, silent: false, knocks: None, unreadable: 0, ending: None });
-        self.news.push(News::Start { peer: peer.to_string(), id, first, early, arrivals: arriving });
+        self.news.push(News::Start { peer: peer.to_string(), id, first, arrivals: arriving });
     }
 
     /// Ends a line without a word. Its session ends because nothing can arrive any more.
@@ -323,7 +321,7 @@ impl Office {
         if !new { return; }
         let mut caller = caller;
         let first = std::mem::take(&mut caller.message);
-        self.open(&peer, key.key, addresses, Phase::Answering { caller: Some(caller), start }, Some(first), true, now);
+        self.open(&peer, key.key, addresses, Phase::Answering { caller: Some(caller), start }, Some(first), now);
         self.news.push(News::Moved { peer, address: from });
     }
 
@@ -410,13 +408,11 @@ impl Office {
         let mut out = std::mem::take(&mut self.out);
         let mut lost = Vec::new();
         let mut over = Vec::new();
-        let mut shorter = Vec::new();
         for (peer, contact) in &mut self.contacts {
             let addresses = &contact.addresses;
             match &mut contact.phase {
-                Phase::Calling { call: Some(call), recall, brief, tries, sent, next: Some(next) } if *next <= now => {
+                Phase::Calling { call: Some(call), brief, tries, sent, next: Some(next), .. } if *next <= now => {
                     if *brief && *tries >= BRIEF { self.news.push(News::Unanswered { peer: peer.clone() }); over.push(peer.clone()); continue; }
-                    if *tries == LONG_CALLS && call.packet.len() > SHORT_CALL { shorter.push((peer.clone(), *recall)); continue; }
                     let turn = *tries as usize % addresses.len();
                     out.push((call.packet.clone(), addresses[0], false));
                     if turn > 0 { out.push((call.packet.clone(), addresses[turn], false)); }
@@ -456,13 +452,6 @@ impl Office {
         }
         for peer in over { self.drop_contact(&peer); }
         for peer in lost { self.lost(&peer, now); }
-        for (peer, recall) in shorter {
-            let Some(contact) = self.contacts.get(&peer) else { continue };
-            let phase = Phase::Calling { call: None, recall, brief: false, tries: LONG_CALLS + 1, sent: None, next: None };
-            let (key, addresses, since) = (contact.key, contact.addresses.clone(), contact.since);
-            self.open(&peer, key, addresses, phase, None, false, now);
-            if let Some(contact) = self.contacts.get_mut(&peer) { contact.since = since; }
-        }
         out
     }
 

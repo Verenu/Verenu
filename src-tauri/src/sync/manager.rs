@@ -1507,6 +1507,7 @@ impl SyncManager {
         if let Some(address) = self.saved_peer_address(peer_uuid) {
             addresses.insert(0, address);
         }
+        addresses.extend(self.inner.links.last_address(peer_uuid));
         if let Ok(settings) = store::settings_handle(&self.inner.app) {
             if let Some(saved) = settings.get(store::SYNC_DISCOVERED_ROUTES)
                 .and_then(|value| value.get(peer_uuid).and_then(|routes| routes.as_array()).cloned())

@@ -14,8 +14,6 @@ use crate::sync::office::{News, Office, Order, Post, Target};
 
 /// How long a connection waits for a call to be answered.
 const CALL_PATIENCE: Duration = Duration::from_secs(3);
-/// How long **Sync now** waits for packets before it opens a connection.
-const FLUSH_PATIENCE: Duration = Duration::from_secs(8);
 /// How long to stay on a connection where packets do not get through. Doubles each time, until
 /// the device is on another network.
 const DETOUR: Duration = Duration::from_secs(600);
@@ -120,6 +118,9 @@ impl SyncManager {
         let last = self.inner.links.lines.desk.lock().expect("desk lock").take();
         if let Some(last) = last { let _ = last.task.await; }
         let socket = UdpSocket::bind(("0.0.0.0", port)).await?;
+        for key in { let conn = self.lock_db()?; sync_store::line_keys(&conn)? } {
+            if let Some(address) = key.address.and_then(|address| address.parse().ok()) { self.inner.links.remember(&key.device_uuid, address); }
+        }
         let (orders, taken) = mpsc::unbounded_channel();
         let public = keys.public;
         let office = Office::new(self.inner.db.clone(), self.device_uuid(), keys, self.inner.links.next_id.clone(), tokio::time::Instant::now());
@@ -151,8 +152,7 @@ impl SyncManager {
         let links = &self.inner.links;
         if !links.lines.is_open() || links.lines.on_detour(peer) { return None; }
         let key = self.line_key(peer)?;
-        let last: Option<SocketAddr> = key.address.as_ref().and_then(|address| address.parse().ok());
-        let addresses: Vec<SocketAddr> = unique_routes(last.into_iter().chain(addresses.iter().copied()).filter(SocketAddr::is_ipv4).collect());
+        let addresses: Vec<SocketAddr> = unique_routes(links.last_address(peer).into_iter().chain(addresses.iter().copied()).filter(SocketAddr::is_ipv4).collect());
         if addresses.is_empty() { return None; }
         let recall = links.lines.recalls.lock().expect("recalls lock").remove(peer);
         let (tell, told) = oneshot::channel();
@@ -183,15 +183,6 @@ impl SyncManager {
         self.await_link(uuid, None, finish).await.map(|()| None)
     }
 
-    /// Waits until both devices match. Fails soon if packets do not get through.
-    pub(super) async fn flush_line(&self, peer: &str, handle: &link::Handle) -> Result<()> {
-        let silent = async { while !self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(100)).await; } };
-        tokio::select! {
-            result = tokio::time::timeout(FLUSH_PATIENCE, handle.flush()) => result.map_err(|_| anyhow!("the other device did not answer"))?,
-            () = silent => Err(anyhow!("the other device did not answer")),
-        }
-    }
-
     /// Moves settled connections over to lines, which cost nothing while idle.
     pub(super) fn leave_connections(&self) {
         for peer in self.inner.links.settled_connections() {
@@ -208,7 +199,7 @@ impl SyncManager {
     fn hear_news(&self, news: News) {
         let links = &self.inner.links;
         match news {
-            News::Start { peer, id, first, early, arrivals } => self.talk(peer, id, first, early, arrivals),
+            News::Start { peer, id, first, arrivals } => self.talk(peer, id, first, arrivals),
             News::Moved { peer, address } => {
                 links.remember(&peer, address);
                 if let Ok(conn) = self.lock_db() { let _ = sync_store::note_line_address(&conn, &peer, &address.to_string()); }
@@ -240,7 +231,7 @@ impl SyncManager {
         let _ = self.call(peer, &addresses, false);
     }
 
-    fn talk(&self, peer: String, id: u64, first: Option<Vec<u8>>, early: bool, arrivals: mpsc::UnboundedReceiver<Arrival>) {
+    fn talk(&self, peer: String, id: u64, first: Option<Vec<u8>>, arrivals: mpsc::UnboundedReceiver<Arrival>) {
         let manager = self.clone();
         tauri::async_runtime::spawn(async move {
             let links = &manager.inner.links;
@@ -248,7 +239,7 @@ impl SyncManager {
             let host = ManagerHost::new(&manager.inner);
             let depart = |departure| links.lines.order(Order::Depart(peer.clone(), id, departure));
             let (mut greeted, mut settled) = (false, false);
-            let result = link::converse(&manager.inner.db, &host, &peer, first, early, arrivals, depart, links.listen(), control, |event| {
+            let result = link::converse(&manager.inner.db, &host, &peer, first, arrivals, depart, links.listen(), control, |event| {
                 if matches!(event, Event::Ready) && !greeted {
                     greeted = true;
                     links.replace(&peer, Running::new(id, handle.clone(), Carrier::Packets { silent: None, redial: Instant::now() }));
