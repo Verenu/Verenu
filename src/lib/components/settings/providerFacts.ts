@@ -38,7 +38,7 @@ export const PROVIDER_FACTS: Record<BuiltinProviderId, ProviderFacts> = {
   assemblyai: {
     cost: '$50 free credit',
     billing: 'credit',
-    costDetail: 'New accounts get $50 of free credit. After that, about $0.15 to $0.21 per hour of speech, plus $0.05 when a dictation sends vocabulary.',
+    costDetail: 'New accounts get $50 of free credit. After that, about $0.30 per hour of speech with Universal-3.6 Pro (Sync). The slower models cost $0.15 to $0.21, plus $0.05 when a dictation sends vocabulary.',
     privacy: 'Your recordings and vocabulary go to AssemblyAI. It only turns speech into text.',
     site: 'assemblyai.com',
     steps: ['Sign in or make an account', 'Open "API Keys"', 'Copy your key'],

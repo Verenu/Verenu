@@ -29,8 +29,9 @@ const LOCAL_MODEL_LANGUAGES: Record<string, LanguageSupportScope> = {
 };
 
 /**
- * AssemblyAI-STT-3.7 knows 32 languages. Verenu lists Universal-2 with it in every request, which does the others, so
- * both AssemblyAI models work for every language Verenu offers.
+ * AssemblyAI-STT-3.7 knows 32 languages. Verenu lists Universal-2 with it in every request, which does the others.
+ * Universal-3.6 Pro (Sync) knows the same 32, and the backend sends the others to 3.7. So every AssemblyAI model works for
+ * every language Verenu offers.
  */
 const CLOUD_PROVIDER_LANGUAGES: Record<
   'groq' | 'openai' | 'google' | 'assemblyai' | 'openrouter' | 'xai',

@@ -10,7 +10,7 @@ Verenu does not require an account or subscription. Cloud providers use API keys
 | **Groq** (recommended) | `whisper-large-v3-turbo` | `qwen/qwen3.8-27b` | Free tier with generous limits and fast inference |
 | **OpenAI** | `gpt-transcribe` | `gpt-6-luna` | Cloud transcription and cleanup |
 | **Gemini (Google)** | `gemini-3.5-transcribe` | `gemini-3.5-flash-lite` | Dedicated transcription plus cloud cleanup |
-| **AssemblyAI** | `assemblyai-stt-3-7` | Not available | Transcription only. Added in Settings. |
+| **AssemblyAI** | `universal-3-6-pro` | Not available | Transcription only. Added in Settings. |
 | **OpenRouter** | `openai/whisper-large-v3` | `openai/gpt-6-luna` | Added in Settings. |
 | **xAI** | `grok-voice-transcribe-2.0` | `grok-4.3` | Added in Settings. |
 
@@ -57,7 +57,15 @@ The optional **Compare two speech models** setting uses the existing transcripti
 3. Create or copy an API key from the API keys page.
 4. Paste the key into Verenu. AssemblyAI can be selected for transcription, not cleanup.
 
-`assemblyai-stt-3-7` knows 32 languages. In the others, AssemblyAI uses `universal-2` for the same request. Both cost $0.05 more per hour of speech when Verenu sends vocabulary with the recording.
+| Model | Price per hour of speech | How it works |
+| --- | --- | --- |
+| Universal-3.6 Pro (Sync), `universal-3-6-pro` | $0.30, with up to 100 vocabulary words | One request that answers with the text. The fastest. |
+| AssemblyAI-STT-3.7, `assemblyai-stt-3-7` | $0.21, or $0.26 when Verenu sends vocabulary | Verenu uploads the recording and asks until the text is ready. Up to 1,000 vocabulary words. |
+| Universal-2, `universal-2` | $0.15, or $0.20 when Verenu sends vocabulary | The same as 3.7, with up to 200 vocabulary words. |
+
+The first two know 32 languages. In the others, AssemblyAI uses `universal-2` for the same request.
+
+With Universal-3.6 Pro (Sync), Verenu switches to `assemblyai-stt-3-7` by itself for a recording over 20 minutes, for a language outside the 32, and when a request fails. That uses the same key and costs what that model costs, and History names the model that did the work. Your backups come after it. If AssemblyAI refuses the key, Verenu does not try it again, uses your backups from other providers, and shows the key error when there are none.
 
 ## Where to enter it
 

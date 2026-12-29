@@ -23,7 +23,7 @@ const LINKS = {
   quarter: 'delay 400ms rate 20kbit loss 10% limit 24',
 };
 const MODELS = { groq: 'whisper-large-v3-turbo,qwen/qwen3.8-27b', openai: 'gpt-4o-mini-transcribe,gpt-5.1' };
-const HOSTS = ['api.groq.com', 'api.openai.com', 'openrouter.ai', 'api.x.ai', 'api.assemblyai.com', 'generativelanguage.googleapis.com'];
+const HOSTS = ['api.groq.com', 'api.openai.com', 'openrouter.ai', 'api.x.ai', 'api.assemblyai.com', 'sync.assemblyai.com', 'generativelanguage.googleapis.com'];
 
 const args = Object.fromEntries(process.argv.slice(2).join('\0').split(/(?:^|\0)--/).filter(Boolean)
   .map((part) => { const [key, ...value] = part.split('\0'); return [key, value.join(' ') || 'true']; }));

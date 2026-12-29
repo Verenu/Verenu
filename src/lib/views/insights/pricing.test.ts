@@ -32,6 +32,13 @@ describe('Google provider cost estimates', () => {
   });
 });
 
+it('prices each AssemblyAI model at its own rate', () => {
+  const hour = (model: string) => ({ ...usage(model, 'transcription'), provider: 'assemblyai' as const, audio_ms: 3_600_000 });
+  const summary = estimateCost([hour('universal-3-6-pro'), hour('assemblyai-stt-3-7'), hour('universal-2')]);
+  expect(summary.rows.map(row => row.cost)).toEqual([0.3, 0.21, 0.15]);
+  expect(summary.hasUnpriced).toBe(false);
+});
+
 const snapshot: PricingSnapshot = {
   fetched_at: 1,
   rates: [

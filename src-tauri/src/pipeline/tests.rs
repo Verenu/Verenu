@@ -760,6 +760,41 @@ async fn pipeline_basic_language_off_and_payload_contracts() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_dictation_names_the_assemblyai_model_that_did_the_work() {
+    let _guard = harness_test_lock().lock().expect("harness lock");
+    const SYNC: &str = "universal-3-6-pro";
+    const RECORDED: &str = "assemblyai-stt-3-7";
+    const GROQ: &str = "whisper-large-v3-turbo";
+    // What Sync answers, the language, and then what is used and how often each model was asked.
+    for (answer, language, used, asked) in [
+        (Ok("hello world"), "en", Some("assemblyai/universal-3-6-pro"), [1, 0, 0]),
+        (Err("status_503"), "en", Some("assemblyai/assemblyai-stt-3-7"), [1, 1, 0]),
+        (Err("timeout"), "en", Some("assemblyai/assemblyai-stt-3-7"), [1, 1, 0]),
+        (Ok("unused"), "pl", Some("assemblyai/assemblyai-stt-3-7"), [0, 1, 0]),
+        (Err("auth_invalid"), "en", Some("groq/whisper-large-v3-turbo"), [1, 0, 1]),
+        // Without a backup from another service, the user hears about the key.
+        (Err("auth_invalid"), "en", None, [1, 0, 0]),
+    ] {
+        reset(); set_enabled(true);
+        let mut config = base_config();
+        config.cleanup_intensity = "none".into();
+        config.transcription_default_model = format!("assemblyai/{SYNC}");
+        config.transcription_language = language.into();
+        config.transcription_fallback_models = if used.is_some() { vec!["groq/whisper-large-v3-turbo".into()] } else { vec![] };
+        fixture("transcription", "assemblyai", SYNC, answer.ok(), answer.err(), None);
+        fixture("transcription", "assemblyai", RECORDED, Some("hello world"), None, None);
+        fixture("transcription", "groq", GROQ, Some("hello world"), None, None);
+        let result = run_pipeline_fixture(base_request(config)).await;
+        match used {
+            Some(used) => assert_eq!(result.unwrap().api_used, format!("{used}/transcription"), "{answer:?} {language}"),
+            None => assert!(crate::api::user_facing_error(&result.err().unwrap()).contains("AssemblyAI API key")),
+        }
+        assert_eq!([("assemblyai", SYNC), ("assemblyai", RECORDED), ("groq", GROQ)].map(|(provider, model)| fixture_hit_count("transcription", provider, model)), asked, "{answer:?} {language}");
+    }
+    reset();
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn pipeline_records_each_vocabulary_and_snippet_match() {
     let _guard = harness_test_lock().lock().expect("harness lock");
     reset();

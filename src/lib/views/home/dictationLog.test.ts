@@ -88,6 +88,11 @@ describe('summarizeLog', () => {
 });
 
 describe('formatting', () => {
+  it('names the time it took to close the recording', () => {
+    const copy = formatLogForCopy(summarizeLog({}, parseDictationLog({ entry_id: 5, stages: [{ stage: 'capture', duration_ms: 24, status: 'ok' }] })));
+    expect(copy).toContain('Finish recording | 24 ms');
+  });
+
   it('formats tiny and zero costs', () => {
     expect(fmtCost(0)).toBe('$0.00');
     expect(fmtCost(0.00001)).toBe('< $0.0001');

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use reqwest::multipart;
@@ -6,7 +8,7 @@ use super::gemini_types::GeminiResp;
 use super::prompts::{gemini_generation_config, get_transcription_prompt};
 use super::upload::{self, Audio};
 use super::{Target, TranscriptionAdapter, Wire};
-use crate::data::store::{ASSEMBLYAI_STT_MODEL, GPT_TRANSCRIBE_MODEL, OPENAI};
+use crate::data::store::{ASSEMBLYAI, ASSEMBLYAI_STT_MODEL, ASSEMBLYAI_SYNC_MODEL, GPT_TRANSCRIBE_MODEL, OPENAI};
 use crate::local_stt::vocabulary::Vocabulary;
 
 pub async fn transcribe(
@@ -56,6 +58,9 @@ async fn send(
     let wire = Wire::default();
     match provider.transcription_adapter() {
         TranscriptionAdapter::Gemini => transcribe_gemini(audio, api_key, language, model, gen).await,
+        TranscriptionAdapter::AssemblyAi if model == ASSEMBLYAI_SYNC_MODEL => {
+            transcribe_assemblyai_sync(audio, api_key, ASSEMBLYAI_SYNC_ORIGIN, language, gen, vocabulary).await
+        }
         TranscriptionAdapter::AssemblyAi => {
             transcribe_assemblyai(audio, api_key, language, model, gen, vocabulary).await
         }
@@ -410,8 +415,6 @@ fn is_openrouter_provider_restriction(provider: &str, error: &super::ProviderHtt
     )
 }
 
-const ASSEMBLYAI_FIRST_POLL_MS: u64 = 300;
-const ASSEMBLYAI_POLL_INTERVAL_MS: u64 = 1000;
 const ASSEMBLYAI_POLL_TIMEOUT_SECS: u64 = 120;
 
 #[derive(serde::Serialize, Clone, Debug, PartialEq)]
@@ -426,12 +429,112 @@ struct AssemblyAiSubmitRequest {
 
 const ASSEMBLYAI_UNIVERSAL_2: &str = "universal-2";
 
-/// Languages of `assemblyai-stt-3-7`. Universal-2 does the rest.
+/// Languages of `assemblyai-stt-3-7` and of the Sync API. Universal-2 does the rest.
 const ASSEMBLYAI_STT_LANGUAGES: &[&str] = &[
     "af", "ar", "ca", "da", "de", "en", "es", "et", "fa", "fi", "fr", "gl", "he", "hi", "it",
     "ja", "ko", "mr", "nl", "nn", "no", "pt", "ro", "ru", "sv", "tr", "ur", "vi", "xh", "yue",
     "zh", "zu",
 ];
+
+/// How long to wait before asking again. Most dictations are ready within three seconds, and a
+/// finished one should not lie there unread. A long recording is asked about less often.
+fn assemblyai_poll_wait(since_submit: Duration) -> Duration {
+    Duration::from_millis(if since_submit < Duration::from_secs(10) { 250 } else { 1000 })
+}
+
+pub(crate) const ASSEMBLYAI_SYNC_ORIGIN: &str = "https://sync.assemblyai.com/";
+/// The Sync API takes recordings of up to 20 minutes. A little room covers rounding.
+const ASSEMBLYAI_SYNC_MAX_MS: i64 = 20 * 60 * 1000 - 1000;
+
+pub(crate) fn uses_sync(provider: &str, model: &str) -> bool {
+    provider == ASSEMBLYAI && model == ASSEMBLYAI_SYNC_MODEL
+}
+
+pub(crate) fn sync_knows(language: &str) -> bool { ASSEMBLYAI_STT_LANGUAGES.contains(&language) }
+
+/// Whether the Sync API takes this recording. The recorded flow does the others.
+pub(crate) fn sync_takes(language: &str, duration_ms: i64) -> bool {
+    sync_knows(language) && duration_ms <= ASSEMBLYAI_SYNC_MAX_MS
+}
+
+/// The Sync API takes 100 terms with 8,000 characters in all. The words of the current Context
+/// come first, so when there are too many, those of Everywhere are left out.
+fn sync_keyterms(vocabulary: &Vocabulary) -> Vec<&str> {
+    let mut left = 8000;
+    vocabulary
+        .terms()
+        .iter()
+        .map(String::as_str)
+        .take_while(|term| {
+            let length = term.chars().count();
+            let fits = length <= left;
+            left = left.saturating_sub(length);
+            fits
+        })
+        .collect()
+}
+
+fn build_assemblyai_sync_form(audio: Audio, language: &str, vocabulary: &Vocabulary) -> Result<multipart::Form> {
+    let mut config = serde_json::json!({ "language_codes": [language] });
+    let keyterms = sync_keyterms(vocabulary);
+    if !keyterms.is_empty() { config["keyterms_prompt"] = keyterms.into(); }
+    let config = multipart::Part::text(config.to_string()).mime_str("application/json")?;
+    // With the options first, the server can start while a long recording is still arriving.
+    Ok(multipart::Form::new().part("config", config).part("audio", audio.part()?))
+}
+
+/// How long to wait before the one retry, or `None` when it would not help. After a 504 the
+/// server already worked for 30 seconds, so the recorded flow gets its turn right away.
+fn sync_retry_wait(status: u16, retry_after: Option<&str>) -> Option<Duration> {
+    if !matches!(status, 429 | 500 | 502 | 503) { return None; }
+    let asked = retry_after.map_or(Some(0.25), |seconds| seconds.trim().parse::<f32>().ok())?;
+    // Whoever is told to wait longer is faster with the recorded flow.
+    (0.0..=2.0).contains(&asked).then(|| Duration::from_secs_f32(asked))
+}
+
+/// One request that answers with the transcript.
+async fn transcribe_assemblyai_sync(
+    audio: Audio,
+    api_key: &str,
+    origin: &str,
+    language: &str,
+    gen: u64,
+    vocabulary: &Vocabulary,
+) -> Result<String> {
+    let model = ASSEMBLYAI_SYNC_MODEL;
+    let mut retried = false;
+    let resp = loop {
+        let started = std::time::Instant::now();
+        let form = build_assemblyai_sync_form(audio.clone(), language, vocabulary)?;
+        crate::legal_consent::require_network()?;
+        let resp = super::client::get()
+            .post(format!("{origin}v1/transcribe"))
+            .header("authorization", api_key)
+            .header("x-aai-model", model)
+            .timeout(upload::REQUEST_LIMIT)
+            .multipart(form)
+            .send()
+            .await?;
+        log::debug!(
+            "transcription: assemblyai sync response gen={} status={} retried={} latency_ms={}",
+            gen,
+            resp.status(),
+            retried,
+            started.elapsed().as_millis()
+        );
+        let retry_after = resp.headers().get("retry-after").and_then(|value| value.to_str().ok());
+        match sync_retry_wait(resp.status().as_u16(), retry_after) {
+            Some(wait) if !retried => {
+                retried = true;
+                tokio::time::sleep(wait).await;
+            }
+            _ => break resp,
+        }
+    };
+    let resp = checked_transcription_response(resp, "AssemblyAI", model, gen).await?;
+    let body: TextResponse = resp.json().await?;
+    Ok(body.text.trim().to_owned())
+}
 
 /// AssemblyAI takes phrases of up to six words, and every word counts towards the limit.
 fn assemblyai_keyterms(vocabulary: &Vocabulary, mut words_left: usize) -> Vec<String> {
@@ -582,7 +685,7 @@ async fn transcribe_assemblyai(
     );
 
     let poll_url = format!("https://api.assemblyai.com/v2/transcript/{}", submitted.id);
-    let deadline = submit_started + std::time::Duration::from_secs(ASSEMBLYAI_POLL_TIMEOUT_SECS);
+    let deadline = submit_started + Duration::from_secs(ASSEMBLYAI_POLL_TIMEOUT_SECS);
     let mut poll_count: u32 = 0;
     loop {
         crate::legal_consent::require_network()?;
@@ -633,9 +736,7 @@ async fn transcribe_assemblyai(
             _ => {}
         }
 
-        // Most dictations are short and ready soon, so the first questions come quicker.
-        let wait = (u64::from(poll_count) * ASSEMBLYAI_FIRST_POLL_MS).min(ASSEMBLYAI_POLL_INTERVAL_MS);
-        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+        tokio::time::sleep(assemblyai_poll_wait(submit_started.elapsed())).await;
     }
 }
 
@@ -1001,6 +1102,108 @@ mod tests {
                 .collect();
             assert_eq!(names, order, "{provider}");
         }
+    }
+
+    /// Answers each request with the next of `answers` and returns the requests.
+    async fn sync_request(answers: &'static [(&str, &str)], vocabulary: Vocabulary) -> (anyhow::Result<String>, Vec<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        crate::legal_consent::enable_test_consent();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}/", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        let server = tokio::spawn(async move {
+            for (head, body) in answers {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                // The last boundary of a form ends with two dashes.
+                while !request.ends_with(b"--\r\n") {
+                    let mut buffer = [0; 4096];
+                    let size = stream.read(&mut buffer).await.unwrap();
+                    assert!(size > 0);
+                    request.extend_from_slice(&buffer[..size]);
+                }
+                requests.lock().unwrap().push(String::from_utf8_lossy(&request).into_owned());
+                let answer = format!("HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let audio = Audio { bytes: bytes::Bytes::from_static(b"fLaC-fixture"), format: super::upload::Format::Flac };
+        let result = super::transcribe_assemblyai_sync(audio, "test-key", &origin, "en", 0, &vocabulary).await;
+        server.abort();
+        let requests = seen.lock().unwrap().clone();
+        (result, requests)
+    }
+
+    #[tokio::test]
+    async fn sync_sends_one_request_with_the_options_first() {
+        let (text, requests) = sync_request(&[("200 OK", r#"{"text":" Hello. ","words":[],"request_time_ms":243.7}"#)], Vocabulary::from_terms(["Verenu", "Kelly \"KB\" Byrne"])).await;
+        assert_eq!(text.unwrap(), "Hello.");
+        let [request] = &requests[..] else { panic!("{} requests", requests.len()) };
+        assert!(request.starts_with("POST /v1/transcribe HTTP/1.1\r\n"));
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        let head = head.to_ascii_lowercase();
+        assert!(head.contains("authorization: test-key") && head.contains("x-aai-model: universal-3-6-pro"));
+        assert!(body.find("name=\"config\"").unwrap() < body.find("name=\"audio\"").unwrap());
+        assert!(body.contains("Content-Type: audio/flac") && body.contains("fLaC-fixture"));
+        let config = body.split_once("application/json\r\n\r\n").unwrap().1.split_once("\r\n--").unwrap().0;
+        assert_eq!(serde_json::from_str::<serde_json::Value>(config).unwrap(), serde_json::json!({
+            "language_codes": ["en"], "keyterms_prompt": ["Verenu", "Kelly \"KB\" Byrne"],
+        }));
+        let (_, requests) = sync_request(&[("200 OK", r#"{"text":""}"#)], Vocabulary::default()).await;
+        assert!(!requests[0].contains("keyterms_prompt"));
+    }
+
+    #[tokio::test]
+    async fn sync_retries_a_busy_server_once_and_a_wrong_key_never() {
+        const OK: (&str, &str) = ("200 OK", r#"{"text":"Hello."}"#);
+        let (text, requests) = sync_request(&[("503 Service Unavailable\r\nRetry-After: 0", "{}"), OK], Vocabulary::default()).await;
+        assert_eq!((text.unwrap().as_str(), requests.len()), ("Hello.", 2));
+        assert_eq!(requests[0].matches("fLaC-fixture").count() + requests[1].matches("fLaC-fixture").count(), 2);
+
+        let (error, requests) = sync_request(&[("500 Error", "{}"), ("500 Error", "{}"), OK], Vocabulary::default()).await;
+        assert!(crate::api::is_retryable_provider_error(&error.unwrap_err()));
+        assert_eq!(requests.len(), 2);
+
+        let (error, requests) = sync_request(&[("401 Unauthorized", r#"{"title":"Unauthorized"}"#), OK], Vocabulary::default()).await;
+        let error = error.unwrap_err();
+        assert!(crate::api::is_wrong_key_error(&error), "{error}");
+        assert!(crate::api::user_facing_error(&error).contains("AssemblyAI API key"));
+        assert_eq!(requests.len(), 1);
+    }
+
+    #[test]
+    fn sync_waits_only_when_a_retry_can_be_quick() {
+        let wait = |status, after| super::sync_retry_wait(status, after).map(|wait| wait.as_millis());
+        assert_eq!([wait(503, Some("1")), wait(429, None), wait(502, None)], [Some(1000), Some(250), Some(250)]);
+        assert_eq!([wait(429, Some("30")), wait(503, Some("soon")), wait(503, Some("-1")), wait(504, None), wait(400, None), wait(401, None), wait(200, None)], [None; 7]);
+    }
+
+    #[test]
+    fn sync_gets_the_first_hundred_words_that_fit() {
+        let sent = |terms: Vec<String>| {
+            let vocabulary = Vocabulary::from_terms(terms.iter().map(String::as_str));
+            super::sync_keyterms(&vocabulary).into_iter().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let many: Vec<String> = (0..300).map(|i| format!("Term{i}")).collect();
+        assert_eq!(sent(many.clone()), many[..100]);
+        // A hundred of the longest would be 10,000 characters.
+        let long = sent((0..100).map(|i| format!("{i:é>100}")).collect());
+        assert_eq!((long.len(), long.iter().map(|term| term.chars().count()).sum::<usize>()), (80, 8000));
+    }
+
+    #[test]
+    fn sync_takes_the_recordings_and_languages_it_documents() {
+        assert!(super::sync_takes("en", 3000) && super::sync_takes("yue", 19 * 60_000));
+        for (language, duration) in [("en", 20 * 60_000), ("pl", 3000), ("auto", 3000)] {
+            assert!(!super::sync_takes(language, duration), "{language} {duration}");
+        }
+    }
+
+    #[test]
+    fn a_finished_transcript_is_picked_up_quickly() {
+        let wait = |ms| super::assemblyai_poll_wait(std::time::Duration::from_millis(ms)).as_millis();
+        assert_eq!([0, 3000, 9999, 10_000, 60_000].map(wait), [250, 250, 250, 1000, 1000]);
     }
 
     #[test]

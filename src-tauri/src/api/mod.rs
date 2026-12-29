@@ -247,7 +247,15 @@ impl ProviderId {
         }
     }
 
-    /// The server that both transcription and cleanup requests go to.
+    /// The server that transcription requests for `model` go to.
+    pub fn speech_origin(self, model: &str, language: &str) -> Option<&'static str> {
+        if transcription::uses_sync(self.as_str(), model) && transcription::sync_knows(language) {
+            return Some(transcription::ASSEMBLYAI_SYNC_ORIGIN);
+        }
+        self.origin()
+    }
+
+    /// The server that cleanup requests go to, and nearly every transcription request.
     pub fn origin(self) -> Option<&'static str> {
         match self {
             Self::Groq => Some("https://api.groq.com/"),
@@ -600,7 +608,7 @@ pub fn auth_401_error(
     auth_status_error(provider, model, request_id, 401, category)
 }
 
-fn auth_status_error(
+pub(crate) fn auth_status_error(
     provider: &str,
     model: &str,
     request_id: &str,
@@ -612,6 +620,12 @@ fn auth_status_error(
         "{AUTH_401_PREFIX}|provider={provider}|category={}|model={model}|request_id={request_id}|status={status}: {user_msg}",
         category.as_wire_value()
     )
+}
+
+/// The service does not know this key. A key without access to one model is something else.
+pub(crate) fn is_wrong_key_error(error: &anyhow::Error) -> bool {
+    let message = error.to_string();
+    message.starts_with(AUTH_401_PREFIX) && message.contains("|status=401:")
 }
 
 pub fn parse_auth_401_error(message: &str) -> Option<ParsedAuth401Error> {

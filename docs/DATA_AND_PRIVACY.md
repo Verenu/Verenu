@@ -247,7 +247,9 @@ Groq, OpenAI, Google, AssemblyAI, xAI, and the OpenAI, Google, and xAI models on
 
 While you record, Verenu already opens the connection to your first transcription service and your first cleanup service, so a weak signal costs less waiting afterwards. That request is empty. It carries no audio, no text, and no API key, but the service can see that your device connected, even if you cancel the recording. It is not sent for local models, custom endpoints, or a recording shorter than 0.4 seconds, and not to a cleanup service when the current context group does not use one.
 
-With OpenAI's `gpt-transcribe`, Verenu also sends up to 100 vocabulary words from the current context group and Everywhere, so the model can recognize them. AssemblyAI gets the same kind of list, with up to 1,000 words for `assemblyai-stt-3-7` and up to 200 for `universal-2`. Other cloud transcription requests do not include vocabulary.
+With OpenAI's `gpt-transcribe`, Verenu also sends up to 100 vocabulary words from the current context group and Everywhere, so the model can recognize them. AssemblyAI gets the same kind of list, with up to 100 words for `universal-3-6-pro`, up to 1,000 for `assemblyai-stt-3-7`, and up to 200 for `universal-2`. Other cloud transcription requests do not include vocabulary.
+
+`universal-3-6-pro` uses AssemblyAI's Sync API at `sync.assemblyai.com`. AssemblyAI says it keeps no audio or transcripts from it when your account has opted out of model training. The other two models use the recorded API at `api.assemblyai.com`, which stores transcripts for a time that you can set in your AssemblyAI account. Verenu sends a recording there too when Sync does not take it or fails: over 20 minutes, in a language it does not know, or after an error other than a wrong key. See [AssemblyAI's retention rules](https://www.assemblyai.com/docs/data-retention-and-model-training).
 
 ### Text sent to cleanup models
 

@@ -7,6 +7,8 @@ import { automatic, candidates, hasChoice, isTouched, plan, readPicker, released
 const list = (step: 'transcription' | 'cleanup', providers: ProviderId[], extra: { known?: Record<string, string[]>; custom?: CustomProvider[]; prices?: Parameters<typeof candidates>[1]['prices'] } = {}) =>
   candidates(step, { providers, custom: extra.custom ?? [], known: { ...emptyProviderModelMap(), ...extra.known } as ProviderModelMap, prices: extra.prices });
 const speech = (priority: Priority, providers: ProviderId[], options = {}) => plan('transcription', list('transcription', providers), automatic(priority), options);
+const SYNC = 'assemblyai/universal-3-6-pro';
+const RECORDED = 'assemblyai/assemblyai-stt-3-7';
 const SERVER = 'custom:12345678-1234-4234-8234-123456789012' as const;
 const server = (base_url: string): CustomProvider => ({
   id: SERVER, name: 'My server', protocol: 'openai', base_url, requires_key: false, supports_transcription: true, supports_cleanup: true,
@@ -32,6 +34,14 @@ describe('the first speech model', () => {
     expect(speech('accuracy', ['google'], { main: 'google/gemini-3.5-transcribe' })).toEqual(['google/gemini-3.5-transcribe', 'google/gemini-3.5-flash-lite']);
   });
 
+  it('is Sync for someone who starts with AssemblyAI, unless price matters most', () => {
+    expect(speech('balanced', ['assemblyai'])).toEqual([SYNC, 'assemblyai/universal-2', RECORDED]);
+    expect(speech('accuracy', ['assemblyai'])[0]).toBe(SYNC);
+    expect(speech('price', ['assemblyai'])[0]).toBe('assemblyai/universal-2');
+    const off = withBackup('transcription', SYNC, false, automatic('accuracy'));
+    expect(plan('transcription', list('transcription', ['assemblyai']), off)).toEqual([RECORDED, 'assemblyai/universal-2']);
+  });
+
   it('says when the priority cannot change anything', () => {
     expect(hasChoice(list('transcription', ['groq']))).toBe(true);
     expect(hasChoice(list('transcription', ['google']))).toBe(false);
@@ -42,7 +52,7 @@ describe('the first speech model', () => {
 describe('backups', () => {
   it('go from the cheapest to the most expensive, with this computer last', () => {
     expect(speech('accuracy', ['openai', 'assemblyai', 'groq'], { local: 'local/parakeet-v3' })).toEqual([
-      'assemblyai/assemblyai-stt-3-7', 'groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'assemblyai/universal-2', 'openai/gpt-transcribe', 'local/parakeet-v3',
+      'assemblyai/universal-3-6-pro', 'groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'assemblyai/universal-2', 'assemblyai/assemblyai-stt-3-7', 'openai/gpt-transcribe', 'local/parakeet-v3',
     ]);
   });
 
@@ -58,7 +68,7 @@ describe('backups', () => {
   });
 
   it('puts the strongest other model second when two are compared', () => {
-    expect(speech('accuracy', ['groq', 'assemblyai', 'xai'], { compare: true }).slice(0, 2)).toEqual(['xai/grok-voice-transcribe-2.0', 'assemblyai/assemblyai-stt-3-7']);
+    expect(speech('accuracy', ['groq', 'assemblyai', 'xai'], { compare: true }).slice(0, 2)).toEqual(['xai/grok-voice-transcribe-2.0', 'assemblyai/universal-3-6-pro']);
   });
 
   it('stay off the internet when a model on this computer was picked', () => {
@@ -126,9 +136,28 @@ describe('settings from before the picker', () => {
     const order = (main: string) => [main, 'groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'assemblyai/universal-2'];
     const cleanup = ['groq/qwen/qwen3.8-27b'];
     const saved = { ...automatic('accuracy'), saved: { transcription: order(old), cleanup } };
-    expect(read(['groq', 'assemblyai'], order(now), cleanup, saved)).toEqual({ ...automatic('accuracy'), saved: { transcription: order(now), cleanup } });
+    expect(read(['groq', 'assemblyai'], order(now), cleanup, saved)).toEqual({ ...automatic('accuracy'), off: { transcription: [SYNC], cleanup: [] }, saved: { transcription: order(now), cleanup } });
     const backup = { ...automatic('price'), on: { transcription: [old], cleanup: [] }, off: { transcription: ['groq/whisper-large-v3'], cleanup: [] }, saved: { transcription: ['groq/whisper-large-v3-turbo', old], cleanup } };
-    expect(read(['groq', 'assemblyai'], ['groq/whisper-large-v3-turbo', now], cleanup, backup)).toEqual({ ...backup, on: { transcription: [now], cleanup: [] }, saved: { transcription: ['groq/whisper-large-v3-turbo', now], cleanup } });
+    expect(read(['groq', 'assemblyai'], ['groq/whisper-large-v3-turbo', now], cleanup, backup)).toEqual({ ...backup, on: { transcription: [now], cleanup: [] }, off: { transcription: ['groq/whisper-large-v3', SYNC], cleanup: [] }, saved: { transcription: ['groq/whisper-large-v3-turbo', now], cleanup } });
+  });
+
+  it('never moves anyone from AssemblyAI-STT-3.7 to Sync, which costs more', () => {
+    const cleanup = ['groq/qwen/qwen3.8-27b'];
+    const providers: ProviderId[] = ['groq', 'assemblyai'];
+    const chain = [RECORDED, 'groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'assemblyai/universal-2'];
+    const compared = ['groq/whisper-large-v3-turbo', RECORDED, 'groq/whisper-large-v3', 'assemblyai/universal-2'];
+    for (const [order, priority, compare] of [[chain, 'accuracy', false], [compared, 'price', true]] as const) {
+      for (const saved of [null, { ...automatic(priority), saved: { transcription: [...order], cleanup } }]) {
+        const picker = readPicker(saved, { transcription: [...order], cleanup }, lists(providers), compare);
+        expect(picker.picked).toEqual([]);
+        expect(picker.priority).toBe(priority);
+        expect(plan('transcription', lists(providers).transcription, picker, { compare })).toEqual(order);
+        // Going back to automatic is asking for it.
+        expect(plan('transcription', lists(providers).transcription, released('transcription', picker), { compare })).toContain(SYNC);
+      }
+    }
+    const byHand = { ...automatic('accuracy'), picked: ['transcription' as const], saved: { transcription: [RECORDED], cleanup } };
+    expect(plan('transcription', lists(['assemblyai']).transcription, read(['assemblyai'], [RECORDED], cleanup, byHand), { main: RECORDED })).not.toContain(SYNC);
   });
 
   it('keeps any other order exactly as it was', () => {

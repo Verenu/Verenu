@@ -369,7 +369,7 @@ mod tests {
             "next":{"label":"Next","tasks":["transcription"]},
         }}});
         let models = assemblyai_models(exceptions(&older, "assemblyai").unwrap()).unwrap();
-        for id in ["assemblyai-stt-3-7", "universal-2", "next"] {
+        for id in ["universal-3-6-pro", "assemblyai-stt-3-7", "universal-2", "next"] {
             assert!(models.contains_key(id), "{id}");
         }
     }
@@ -400,7 +400,7 @@ mod tests {
             )
             .unwrap()
             .len(),
-            2
+            3
         );
         assert!(exceptions(&json!({"version":1,"providers":{"assemblyai":{"wrong-endpoint":{"label":"Wrong","tasks":["cleanup"]}}}}), "assemblyai").is_err());
     }

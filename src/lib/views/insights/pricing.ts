@@ -20,6 +20,10 @@ export const PRICING: Record<string, Rate> = {
   'whisper-large-v3': { kind: 'audio', usd_per_hour: 0.111 },
   'distil-whisper-large-v3-en': { kind: 'audio', usd_per_hour: 0.02 },
   'gpt-transcribe': { kind: 'audio', usd_per_hour: 0.27 },
+  'universal-3-6-pro': { kind: 'audio', usd_per_hour: 0.3 },
+  // These two cost $0.05 more for a dictation that sends vocabulary, which history does not say.
+  'assemblyai-stt-3-7': { kind: 'audio', usd_per_hour: 0.21 },
+  'universal-2': { kind: 'audio', usd_per_hour: 0.15 },
   'whisper-1': { kind: 'audio', usd_per_hour: 0.36 },
   'gpt-4o-transcribe': { kind: 'audio', usd_per_hour: 0.36 },
   'gpt-4o-mini-transcribe': { kind: 'audio', usd_per_hour: 0.18 },
