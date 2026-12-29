@@ -109,7 +109,7 @@ jobs:
         run: npm audit --omit=dev --audit-level=moderate
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.101.0
 
       - name: Install cargo-audit
         uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0
@@ -186,7 +186,7 @@ jobs:
       # Matching the nightly's toolchain setup lets it reuse this cache.
       - name: Set up macOS Rust
         if: runner.os != 'Windows'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: clippy
 
@@ -418,7 +418,7 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
@@ -447,7 +447,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           workspaces: src-tauri
@@ -490,7 +490,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         if: runner.os != 'Windows'
       # ort-sys rc.12 assumes Cargo's pre-1.100 build layout when copying DLLs.
       # transcribe-rs pins rc.12; remove this pin when it supports a fixed ort.

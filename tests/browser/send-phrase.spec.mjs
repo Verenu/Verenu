@@ -48,6 +48,35 @@ test('The send phrase is off by default, refuses an empty phrase, and warns abou
   }
 });
 
+test('A phrase changed while the last one is still being saved is saved too', async ({ page, session }) => {
+  const previous = await session.invoke('get_all_settings');
+  const saved = () => session.invoke('get_setting', { key: 'send_phrase' });
+  try {
+    await openText(page);
+    const field = page.getByRole('textbox', { name: 'Send phrase', exact: true });
+    await expect(field).toHaveValue('okay, send it');
+    // Verenu has stored the phrase, but the page does not know yet.
+    let answer;
+    const held = new Promise((resolve) => { answer = resolve; });
+    await page.route('**/__verenu_dev/invoke', async (route) => {
+      const { command, args } = route.request().postDataJSON() ?? {};
+      if (command !== 'save_setting_if_unchanged' || args.value !== 'Send') return route.fallback();
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    });
+    await field.fill('Send');
+    await field.press('Enter');
+    await expect.poll(saved).toBe('Send');
+    await field.fill('ship it');
+    await field.blur();
+    answer();
+    await expect.poll(saved).toBe('ship it');
+    await expect(field).toHaveValue('ship it');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  } finally { await session.invoke('save_setting', { key: 'send_phrase', value: previous.send_phrase ?? 'okay, send it' }); }
+});
+
 test('A group can turn the send phrase on or off for itself', async ({ page, session }, testInfo) => {
   const group = await session.invoke('create_context', { name: `Chat apps ${Date.now()}`, contextualFormattingOverride: null });
   const saved = async () => (await session.invoke('get_contexts')).find((context) => context.id === group.id).send_phrase_override ?? null;

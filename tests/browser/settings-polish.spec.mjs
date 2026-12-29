@@ -89,6 +89,19 @@ test('Switching Settings pages never shows the old and new page together', async
   expect(overlap).toBe(false);
 });
 
+test('Settings opened again while it is still closing shows its page', async ({ page }) => {
+  await openSettings(page, 'general');
+  await page.waitForTimeout(400);
+  await page.evaluate(async () => {
+    const { appStore } = await import('/src/lib/stores.svelte.ts');
+    appStore.settingsOpen = false;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    appStore.settingsOpen = true;
+  });
+  await expect(page.locator('.settings-page')).toHaveCSS('visibility', 'visible');
+  await expect(page.locator('.settings-page')).toHaveCSS('opacity', '1');
+});
+
 test('each integration is one row of a card, with one action until it is set up', async ({ page }) => {
   await openSettings(page, 'integrations');
   const github = page.getByRole('region', { name: 'GitHub integration', exact: true });

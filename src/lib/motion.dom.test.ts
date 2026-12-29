@@ -38,8 +38,12 @@ it('shows a page from its first frame, and hides the one it replaces', () => {
   expect(shown({})).toBeGreaterThanOrEqual(0.5);
   expect(shown({ delay: 60 })).toBeLessThan(0.01);
   const old = item(box(0, 0));
-  expect(pageGone(old).css()).toContain('opacity:0; visibility:hidden');
+  const gone = pageGone(old);
+  expect(gone.css()).toContain('opacity:0; visibility:hidden');
   expect(old.inert).toBe(true);
+  expect([old.style.opacity, old.style.visibility]).toEqual(['0', 'hidden']);
+  gone.tick(1);
+  expect([old.style.opacity, old.style.visibility]).toEqual(['', '']);
 });
 
 it('only fades under reduced motion', () => {

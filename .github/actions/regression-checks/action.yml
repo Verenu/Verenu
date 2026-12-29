@@ -37,8 +37,10 @@ runs:
     - uses: actions/setup-node@v6
       with:
         node-version: 24
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@1.101.0
       if: inputs.session-backend == ''
+      with:
+        components: clippy
     - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
       if: inputs.rust-cache != ''
       with:
@@ -175,3 +177,4 @@ runs:
         name: ${{ inputs.report-prefix }}-reports
         path: tests/reports/
         if-no-files-found: error
+        overwrite: true

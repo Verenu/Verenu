@@ -139,7 +139,17 @@ export function pageSwap(node: HTMLElement, params: MotionTransitionParams = {},
 export function pageGone(node: HTMLElement) {
   node.inert = true;
   node.setAttribute('aria-hidden', 'true');
-  return { duration: MOTION_MS.base, css: () => 'opacity:0; visibility:hidden; pointer-events:none;' };
+  // Svelte applies `css` only from the next frame, and an entrance that is still running
+  // outranks these styles. Without both steps the old page would count as shown until then.
+  for (const animation of node.getAnimations?.() ?? []) animation.cancel();
+  const hidden = { opacity: '0', visibility: 'hidden' };
+  Object.assign(node.style, hidden);
+  return {
+    duration: MOTION_MS.base,
+    css: () => 'opacity:0; visibility:hidden; pointer-events:none;',
+    // Svelte also calls this when the page is wanted back before it was taken apart.
+    tick: (t: number) => { if (t === 1) for (const name of Object.keys(hidden)) node.style.removeProperty(name); },
+  };
 }
 
 /** Scale and fade a popover from its top-right corner, like it grows out of its trigger. */

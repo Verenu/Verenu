@@ -2,7 +2,7 @@ import { test, expect } from './fixtures.mjs';
 
 const KEYS = ['appearance_mode', 'accent_color', 'custom_theme', 'nightly_art_enabled'];
 
-/** The session runs this worktree's version, which is not a nightly. */
+/** Sessions run the version of their source, which is a nightly one while a nightly is being released. */
 async function runVersion(page, version) {
   await expect.poll(() => page.evaluate(async () => (await import('/src/lib/stores.svelte.ts')).appStore.appVersion)).not.toBe('');
   await page.evaluate(async (value) => { (await import('/src/lib/stores.svelte.ts')).appStore.appVersion = value; }, version);
@@ -24,6 +24,7 @@ test('nightly art follows its switch, the accent, and the theme', async ({ page,
     await session.invoke('save_setting', { key: 'appearance_mode', value: 'dark' });
     await session.invoke('save_setting', { key: 'accent_color', value: null });
     await page.reload();
+    await runVersion(page, '0.22.0');
     await openAppearance(page);
     await expect(toggle).toHaveCount(0);
     await expect(art).toHaveCount(0);

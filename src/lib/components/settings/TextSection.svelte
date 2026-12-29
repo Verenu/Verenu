@@ -143,9 +143,18 @@
     }
   }
 
-  async function saveTextSetting<K extends WritableSettingKey>(key: K, value: SettingsValueMap[K]) {
+  let lastSave: Promise<unknown> = Promise.resolve();
+  /** One save at a time. Each one says which value it replaces, and only a finished save knows that. */
+  function saveTextSetting<K extends WritableSettingKey>(key: K, value: SettingsValueMap[K]): Promise<void> {
+    const save = lastSave.then(() => replaceTextSetting(key, value));
+    lastSave = save.catch(() => {});
+    return save;
+  }
+
+  async function replaceTextSetting<K extends WritableSettingKey>(key: K, value: SettingsValueMap[K]) {
     const baseline = settingsBaseline;
     if (!baseline) throw new Error('Settings are still loading.');
+    if (key === 'send_phrase' && value === (baseline.send_phrase ?? DEFAULT_SEND_PHRASE)) return;
     const keys: WritableSettingKey[] = key === 'contextual_formatting_enabled'
       ? ['contextual_formatting_enabled', 'contextual_caps_enabled', 'auto_spacing_enabled'] : [key];
     const expected = Object.fromEntries(keys.map(name => [name, baseline[name as keyof SettingsSnapshot] ?? null]));
@@ -294,7 +303,7 @@
     const next = cleanSendPhrase(typed);
     sendMessage = '';
     try {
-      if (next !== sendPhrase) await saveTextSetting('send_phrase', next);
+      await saveTextSetting('send_phrase', next);
       sendPhrase = next;
       if (sendDraft === typed) sendDraft = null;
     } catch (err) {

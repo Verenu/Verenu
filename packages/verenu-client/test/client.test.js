@@ -78,7 +78,10 @@ test('connects once, asks only for dictation, and keeps the token private', asyn
 test('returns the text after stop', async () => {
   await verenu.connect();
   const states = [];
-  const dictation = await verenu.start({ onState: (state) => states.push(state) });
+  let dictation;
+  // Each status call reports only the latest state, so stop once the first one has arrived.
+  await new Promise((resolve) => { dictation = verenu.start({ onState: (state) => { states.push(state); resolve(); } }); });
+  dictation = await dictation;
   assert.equal(await dictation.stop(), 'Hello, world.');
   assert.deepEqual(states, ['recording', 'done']);
 });

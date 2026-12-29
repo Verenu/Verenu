@@ -8,6 +8,7 @@ import YAML from 'yaml';
 import { root } from '../../scripts/verification/identity.mjs';
 import { requiredCiContextDiff, requiredCiRulesetPayload } from '../../scripts/ci/ruleset-payload.mjs';
 import { matrices } from '../../scripts/ci/pr-plan.mjs';
+import { checks as nightlyChecks } from '../../scripts/ci/nightly-plan.mjs';
 import { sessionPartition, partitionFiles } from '../../scripts/verification/session-partition.mjs';
 
 const workflow = name => YAML.parse(fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8'));
@@ -153,7 +154,7 @@ test('Rust partitions retain every platform check and required status fails clos
   }).sort();
   for (const os of ['windows-latest', 'macos-latest']) {
     assert.deepEqual(coverage(jobs['rust-partitions'], os, matrices['rust-partitions']), ['clippy', 'dev-session', 'test']);
-    assert.deepEqual(coverage(workflow('release-quality.yml').jobs.rust, os), ['clippy', 'test']);
+    assert.deepEqual(coverage(workflow('release-quality.yml').jobs.rust, os, nightlyChecks.rust.map(({ row }) => row)), ['clippy', 'test']);
   }
   assert.equal(jobs.rust.if, 'always()');
   assert.deepEqual(jobs.rust.needs, ['changes', 'rust-partitions']);
@@ -188,9 +189,9 @@ test('nightly publication requires exact-source regression verification', () => 
   const release = workflow('release-quality.yml');
   const prAudit = workflow('pr-checks.yml').jobs['dependency-audits'];
   const releaseAudit = release.jobs['dependency-audits'];
-  for (const name of ['Audit npm dependencies', 'Audit Rust dependencies', 'Install cargo-audit']) {
-    assert.deepEqual(releaseAudit.steps.find(step => step.name === name), prAudit.steps.find(step => step.name === name));
-  }
+  const install = job => job.steps.find(step => step.name === 'Install cargo-audit');
+  assert.deepEqual(install(releaseAudit), install(prAudit));
+  assert.ok(releaseAudit.steps.some(step => step.run === 'node scripts/ci/nightly-audit.mjs'));
   assert.equal(release.jobs.owned.needs, 'session-backend');
   assert.equal(release.jobs.owned.steps[1].with['session-backend'], release.jobs['session-backend'].steps[1].with.artifact);
   for (const job of Object.values(release.jobs)) {
@@ -364,7 +365,7 @@ test('every Windows Rust build pins the toolchain that ort-sys rc.12 supports', 
   assert.equal(partitions.steps.find(step => step.uses === 'dtolnay/rust-toolchain@1.99.1').with.components, 'clippy');
   const release = workflow('release-quality.yml').jobs.rust;
   assert.ok(pinned(release.steps, "runner.os == 'Windows'"));
-  assert.ok(release.steps.some(step => step.uses === 'dtolnay/rust-toolchain@stable' && step.if === "runner.os != 'Windows'"));
+  assert.ok(release.steps.some(step => step.uses === 'dtolnay/rust-toolchain@1.101.0' && step.if === "runner.os != 'Windows'"));
   for (const name of ['morning-release.yml', 'build-installers.yml']) {
     const steps = Object.values(workflow(name).jobs).filter(job => !job['runs-on']?.startsWith('ubuntu')).flatMap(job => job.steps ?? []);
     assert.ok(pinned(steps, "matrix.os-name == 'windows'"), name);
@@ -387,7 +388,7 @@ test('PR checks compile and run Android native regressions and native WebViews',
   assert.equal(macNative.if, "${{ !cancelled() && matrix.check == 'all' }}");
   assert.equal(macNative['continue-on-error'], undefined);
   assert.ok(jobs.native.steps.some(step => step.uses === 'dtolnay/rust-toolchain@1.99.1' && step.if === "runner.os == 'Windows'"));
-  assert.ok(jobs.native.steps.some(step => step.uses === 'dtolnay/rust-toolchain@stable' && step.if === "runner.os != 'Windows'"));
+  assert.ok(jobs.native.steps.some(step => step.uses === 'dtolnay/rust-toolchain@1.101.0' && step.if === "runner.os != 'Windows'"));
   const windowsBuild = jobs.native.steps.find(step => step.name === 'Build Windows native test dependencies');
   assert.equal(windowsBuild.if, "runner.os == 'Windows'");
   assert.equal(windowsBuild.run, 'cargo build --manifest-path src-tauri/Cargo.toml --no-default-features --features native-testing');
