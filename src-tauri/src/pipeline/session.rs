@@ -61,6 +61,8 @@ fn cloud_origins(cfg: &store::PipelineConfig) -> Vec<&'static str> {
     let mut origins = Vec::new();
     for id in [Some(cfg.transcription_default_model.as_str()), cleanup].into_iter().flatten() {
         let Some((provider, _)) = store::parse_model_id(id) else { continue };
+        // Cleanup is chosen by default. Without a key, nothing will be sent there.
+        if !cfg.provider_has_auth(&provider) { continue; }
         let Some(crate::api::Target::Builtin(service)) = crate::api::Target::resolve(&provider, &[]) else { continue };
         let Some(origin) = service.origin() else { continue };
         if !origins.contains(&origin) { origins.push(origin); }
@@ -171,19 +173,22 @@ fn spawn_local_preload(
 #[cfg(test)]
 #[test]
 fn each_cloud_service_is_contacted_once_and_local_models_never() {
-    let with = |transcription: &str, cleanup: Option<&str>, intensity: &str| {
+    let with = |transcription: &str, cleanup: Option<&str>, intensity: &str, google_key: &str| {
         let mut cfg = store::load_pipeline_config(&store::SettingsSnapshot::from_pairs([]));
+        cfg.allow_native_credential_lookup = false;
+        for key in [&mut cfg.key_groq, &mut cfg.key_assemblyai] { *key = "key".into(); }
+        cfg.key_google = google_key.into();
         cfg.cleanup_intensity = intensity.into();
         cfg.transcription_default_model = transcription.into();
         cfg.cleanup_enabled = cleanup.is_some();
         cfg.cleanup_default_model = cleanup.unwrap_or("groq/unused").into();
         cloud_origins(&cfg)
     };
-    let origins = |transcription: &str, cleanup: Option<&str>| with(transcription, cleanup, "medium");
+    let origins = |transcription: &str, cleanup: Option<&str>| with(transcription, cleanup, "medium", "key");
     assert_eq!(origins("groq/whisper-large-v3-turbo", Some("groq/qwen/qwen3.8-27b")), ["https://api.groq.com/"]);
     assert_eq!(origins("assemblyai/universal-2", Some("google/gemini-3.5-flash-lite")), ["https://api.assemblyai.com/", "https://generativelanguage.googleapis.com/"]);
     assert_eq!(origins("local/whisper-small", None), [""; 0]);
-    for intensity in ["none", "rules"] { assert_eq!(with("local/whisper-small", Some("google/gemini-3.5-flash-lite"), intensity), [""; 0]); }
+    for (intensity, key) in [("none", "key"), ("rules", "key"), ("medium", "")] { assert_eq!(with("local/whisper-small", Some("google/gemini-3.5-flash-lite"), intensity, key), [""; 0]); }
     assert_eq!(origins("custom:12345678-1234-1234-1234-123456789012/whisper-1", Some("local/qwen")), [""; 0]);
 }
 
