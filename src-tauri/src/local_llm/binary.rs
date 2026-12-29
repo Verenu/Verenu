@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
+use crate::api::{fetch::Download, model_download::while_wanted};
+
 const LLAMA_CPP_TAG: &str = "b9842";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -239,25 +241,19 @@ async fn download_to_file(
 ) -> anyhow::Result<()> {
     let _consent = crate::legal_consent::network_permit().await?;
     ensure_not_cancelled(cancel)?;
-    let request = super::download::download_client()
-        .get(url)
-        .send();
-    let response = crate::legal_consent::while_network_allowed(request).await??
-        .error_for_status()?;
+    let mut download = while_wanted(cancel, Download::start(url, 0)).await?;
     let aggregate_total = if *aggregate_downloaded == 0 {
-        aggregate_total.or(response.content_length())
+        aggregate_total.or(download.total())
     } else {
         aggregate_total
     };
 
     use tokio::io::AsyncWriteExt;
     let mut file = tokio::fs::File::create(dest).await?;
-    let mut response = response;
     let mut last_emit = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .unwrap_or_else(Instant::now);
-    while let Some(chunk) = crate::legal_consent::while_local_download(response.chunk()).await?? {
-        ensure_not_cancelled(cancel)?;
+    while let Some(chunk) = while_wanted(cancel, download.chunk()).await? {
         file.write_all(&chunk).await?;
         *aggregate_downloaded += chunk.len() as u64;
         if last_emit.elapsed() >= Duration::from_millis(150) {

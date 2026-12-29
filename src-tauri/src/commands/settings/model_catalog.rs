@@ -5,7 +5,6 @@ const METADATA_URL: &str = "https://models.dev/api.json?type=all";
 const EXCEPTIONS_URL: &str =
     "https://raw.githubusercontent.com/Verenu/Verenu/master/resources/model-catalog.json";
 const BUNDLED_EXCEPTIONS: &str = include_str!("../../../../resources/model-catalog.json");
-const MAX_METADATA_BYTES: usize = 12 * 1024 * 1024;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,43 +20,20 @@ pub struct ProviderModelCatalog {
     warning: Option<String>,
 }
 
+/// Model details change slowly, so a copy is good for a day. Without one the page waits six
+/// seconds at most. The rest arrives in the background.
 async fn public_json(url: &'static str) -> Result<serde_json::Value, String> {
-    crate::legal_consent::require_network().map_err(|e| e.to_string())?;
-    type Snapshot = (std::time::Instant, Result<serde_json::Value, String>);
-    static CACHE: std::sync::OnceLock<tokio::sync::Mutex<BTreeMap<&'static str, Snapshot>>> =
-        std::sync::OnceLock::new();
-    let mut cache = CACHE.get_or_init(Default::default).lock().await;
-    if let Some((at, result)) = cache.get(url) {
-        let ttl = if result.is_ok() { 86400 } else { 900 };
-        if at.elapsed().as_secs() < ttl {
-            return result.clone();
-        }
-    }
-    let result = async {
-        let mut response = crate::api::client::get()
-            .get(url)
-            .timeout(std::time::Duration::from_secs(6))
-            .send()
-            .await
-            .map_err(|_| "Model metadata could not be reached.".to_string())?
-            .error_for_status()
-            .map_err(|_| "Model metadata is unavailable.".to_string())?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "Incomplete model metadata.")?
-        {
-            if bytes.len() + chunk.len() > MAX_METADATA_BYTES {
-                return Err("Model metadata exceeded the size limit.".to_string());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        serde_json::from_slice(&bytes).map_err(|_| "Invalid model metadata.".to_string())
-    }
-    .await;
-    cache.insert(url, (std::time::Instant::now(), result.clone()));
-    result
+    use std::time::Duration;
+    crate::api::fetch::list(url, Duration::from_secs(86400), Duration::from_secs(6)).await
+        .map_err(|_| "Model metadata could not be reached.".to_string())
+}
+
+async fn xai_models() -> Option<serde_json::Value> {
+    let request = crate::api::client::get()
+        .get("https://api.x.ai/v1/language-models")
+        .bearer_auth(crate::data::credentials::get(store::XAI))
+        .timeout(std::time::Duration::from_secs(10));
+    request.send().await.ok()?.error_for_status().ok()?.json().await.ok()
 }
 
 fn valid_capability(value: &serde_json::Value) -> Option<ModelCapability> {
@@ -279,69 +255,33 @@ pub async fn get_provider_model_catalog(
         metadata.insert(id, info);
     }
     if matches!(provider.as_str(), store::OPENROUTER | store::XAI) {
-        let client = crate::api::client::get();
-        let request = if provider == store::OPENROUTER {
-            client
-                .get("https://openrouter.ai/api/v1/models")
-                .query(&[("output_modalities", "all")])
+        let details = if provider == store::OPENROUTER {
+            crate::api::openrouter::models().await.ok()
         } else {
-            client
-                .get("https://api.x.ai/v1/language-models")
-                .bearer_auth(crate::data::credentials::get(&provider))
+            xai_models().await
         };
-        if let Ok(response) = request
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await
-        {
-            if response.status().is_success() {
-                if let Ok(value) = response.json::<serde_json::Value>().await {
-                    let entries = value
-                        .get(if provider == store::XAI {
-                            "models"
-                        } else {
-                            "data"
-                        })
-                        .and_then(serde_json::Value::as_array);
-                    for model in entries.into_iter().flatten() {
-                        let Some(id) = model.get("id").and_then(serde_json::Value::as_str) else {
-                            continue;
-                        };
-                        if !ids.iter().any(|listed| listed == id) {
-                            continue;
-                        }
-                        let shape = model.get("architecture").unwrap_or(model);
-                        if !shape
-                            .get("input_modalities")
-                            .is_some_and(serde_json::Value::is_array)
-                            || !shape
-                                .get("output_modalities")
-                                .is_some_and(serde_json::Value::is_array)
-                        {
-                            continue;
-                        }
-                        let label = model
-                            .get("name")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or(id);
-                        let info = capability(
-                            &provider,
-                            id,
-                            model
-                                .get("name")
-                                .and_then(serde_json::Value::as_str)
-                                .unwrap_or(id),
-                            shape.get("input_modalities"),
-                            shape.get("output_modalities"),
-                        )
-                        .unwrap_or(ModelCapability {
-                            label: label.chars().take(200).collect(),
-                            tasks: Vec::new(),
-                        });
-                        metadata.insert(id.into(), info);
-                    }
-                }
+        let entries = details
+            .as_ref()
+            .and_then(|value| value.get(if provider == store::XAI { "models" } else { "data" }))
+            .and_then(serde_json::Value::as_array);
+        for model in entries.into_iter().flatten() {
+            let Some(id) = model.get("id").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            if !ids.iter().any(|listed| listed == id) {
+                continue;
             }
+            let shape = model.get("architecture").unwrap_or(model);
+            let (input, output) = (shape.get("input_modalities"), shape.get("output_modalities"));
+            if ![input, output].iter().all(|list| list.is_some_and(serde_json::Value::is_array)) {
+                continue;
+            }
+            let label = model.get("name").and_then(serde_json::Value::as_str).unwrap_or(id);
+            let info = capability(&provider, id, label, input, output).unwrap_or(ModelCapability {
+                label: label.chars().take(200).collect(),
+                tasks: Vec::new(),
+            });
+            metadata.insert(id.into(), info);
         }
     }
     Ok(ProviderModelCatalog {
