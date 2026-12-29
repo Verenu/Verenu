@@ -41,7 +41,7 @@ func family(_ root: pid_t) -> [Process] {
     return all.filter { ids.contains($0.pid) }
 }
 
-func memory(_ pid: pid_t) -> [String: UInt64]? {
+func sizes(_ pid: pid_t) -> [String: UInt64]? {
     var usage = rusage_info_v4()
     let result = withUnsafeMutablePointer(to: &usage) {
         $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
@@ -58,7 +58,7 @@ func mainShown(_ root: pid_t) -> Bool {
     }
 }
 
-func close(_ root: pid_t) throws {
+func closeMain(_ root: pid_t) throws {
     struct Refused: Error, CustomStringConvertible { let description: String }
     let app = AXUIElementCreateApplication(root)
     var value: CFTypeRef?
@@ -78,10 +78,10 @@ while let line = readLine() {
     do {
         switch words.first {
         case "shown": answer = mainShown(pid)
-        case "close": try close(pid)
+        case "close": try closeMain(pid)
         case "processes":
             answer = family(pid).compactMap { one -> [String: Any]? in
-                guard let memory = memory(one.pid) else { return nil }
+                guard let memory = sizes(one.pid) else { return nil }
                 return ["pid": Int(one.pid), "name": one.pid == pid ? "Verenu" : one.name, "bytes": memory["footprint"]!, "detail": memory]
             }
         default: break

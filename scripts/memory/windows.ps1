@@ -53,7 +53,7 @@ public static class Verenu {
         } finally { CloseHandle(process); }
     }
 
-    public static IntPtr Main(int root) {
+    public static IntPtr MainWindow(int root) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((window, data) => {
             int pid; GetWindowThreadProcessId(window, out pid);
@@ -91,8 +91,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     try {
         switch ($words[0]) {
             'hello' { $answer = 'true' }
-            'shown' { $answer = if ([Verenu]::Main([int]$words[1]) -ne [IntPtr]::Zero) { 'true' } else { 'false' } }
-            'close' { [Verenu]::Close([Verenu]::Main([int]$words[1])); $answer = 'true' }
+            'shown' { $answer = if ([Verenu]::MainWindow([int]$words[1]) -ne [IntPtr]::Zero) { 'true' } else { 'false' } }
+            'close' { [Verenu]::Close([Verenu]::MainWindow([int]$words[1])); $answer = 'true' }
             'processes' {
                 $root = [int]$words[1]
                 $rows = foreach ($one in Family $root) {
