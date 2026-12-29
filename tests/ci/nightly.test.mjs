@@ -15,6 +15,8 @@ const workflow = name => YAML.parse(fs.readFileSync(path.join(root, '.github/wor
 const notAcquired = [{ message: 'The job was not acquired by Runner of type hosted even after multiple attempts' }];
 const waiting = { id: 1, name: 'Build macos installers', conclusion: 'cancelled', runner_name: '', steps: [] };
 const broken = { id: 2, name: 'UI tests', conclusion: 'failure', runner_name: 'GitHub Actions 2', steps: [{ name: 'Run suites', conclusion: 'failure' }] };
+const outOfTime = [{ message: 'The job has exceeded the maximum execution time of 1m0s' }, { message: 'The operation was canceled.' }];
+const slow = { ...broken, id: 6, conclusion: 'cancelled' };
 const passed = { id: 3, name: 'Build linux installers', conclusion: 'success', runner_name: 'GitHub Actions 1', steps: [{}] };
 const unpublished = { id: 4, name: 'Publish nightly release', conclusion: 'skipped', runner_name: '', steps: [] };
 const published = { ...unpublished, conclusion: 'success' };
@@ -28,7 +30,7 @@ async function follow(attempts, { issues = [], conclusion = 'failure', rerunErro
     json: async path => ({ run_attempt: attempts.length + (path.includes('/attempts/') ? 0 : reruns), conclusion, head_sha: 'cad88fd005f0', html_url: 'https://run', created_at: '2026-12-28T23:59:40Z' }),
     list: async path => {
       if (path.startsWith('issues')) return issues;
-      if (path.startsWith('check-runs/')) return path.startsWith(`check-runs/${waiting.id}/`) ? notAcquired : [];
+      if (path.startsWith('check-runs/')) return { [waiting.id]: notAcquired, [slow.id]: outOfTime }[path.split('/')[1]] ?? [];
       return attempts[Number(path.match(/attempts\/(\d+)/)[1]) - 1].map(job => ({ ...job }));
     },
     text: async () => '2026-12-29T00:05:00.1Z   FAIL  ui.dictionary [6.12s]\n',
@@ -98,6 +100,13 @@ test('a nightly someone cancelled is left alone', async () => {
   const stopped = { ...broken, id: 5, conclusion: 'cancelled' };
   assert.deepEqual(await follow([[stopped, unpublished]], { conclusion: 'cancelled' }), { result: 'cancelled', writes: [] });
   assert.deepEqual(await follow([[stopped, unpublished]]), { result: 'cancelled', writes: [] });
+});
+
+test('a job that ran out of time counts as a failure, although GitHub calls it cancelled', async () => {
+  assert.equal((await follow([[slow, unpublished]], { conclusion: 'cancelled' })).result, 'rerun');
+  const { result, writes } = await follow([[slow, unpublished], [slow, unpublished]], { conclusion: 'cancelled' });
+  assert.equal(result, 'reported');
+  assert.match(writes[0][2].body, /ran out of time/);
 });
 
 test('logs of past failures name the test, lint, or advisory', () => {

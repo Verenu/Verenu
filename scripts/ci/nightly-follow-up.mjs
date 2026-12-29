@@ -11,6 +11,8 @@ import { githubClient } from './github.mjs';
 // GitHub gives up on a queued job after about 15 minutes, so this waits about four hours for a Mac.
 const MAX_ATTEMPTS = 16;
 const NOT_ACQUIRED = /^The job was not acquired by Runner of type hosted/;
+// GitHub calls a job that hit its own time limit "cancelled", like one a person stopped.
+const TIMED_OUT = /has exceeded the maximum execution time/;
 const PUBLISH = 'Publish nightly release';
 const MARKER = '<!-- verenu-nightly-failure -->';
 
@@ -92,19 +94,21 @@ export async function followUp({ github, runId, attempt, log = console.log }) {
   for (let number = 1; number <= attempt; number += 1) {
     const list = number === attempt ? jobs : await jobsOf(number);
     const unsuccessful = list.filter(job => job.conclusion !== 'success' && job.conclusion !== 'skipped');
-    attempts.push(await Promise.all(unsuccessful.map(async job => ({
-      ...job,
-      starved: job.conclusion === 'cancelled' && neverGotRunner(job, await github.list(`check-runs/${job.id}/annotations`)),
-    }))));
+    attempts.push(await Promise.all(unsuccessful.map(async job => {
+      const annotations = job.conclusion === 'cancelled' ? await github.list(`check-runs/${job.id}/annotations`) : [];
+      return { ...job, starved: neverGotRunner(job, annotations), timedOut: annotations.some(({ message }) => TIMED_OUT.test(message)) };
+    })));
   }
   const latest = attempts.at(-1);
   if (!latest.length) { log('Nothing failed and nothing was due.'); return 'nothing'; }
   // Someone pressed Cancel, or a newer start replaced this one in the queue.
-  if (run.conclusion === 'cancelled' || latest.every(job => job.conclusion === 'cancelled' && !job.starved)) { log('The run was cancelled.'); return 'cancelled'; }
+  const stopped = job => job.conclusion === 'cancelled' && !job.starved && !job.timedOut;
+  if (latest.every(stopped) || (run.conclusion === 'cancelled' && !latest.some(job => job.timedOut))) { log('The run was cancelled.'); return 'cancelled'; }
 
   for (const job of latest) {
     job.step = job.steps?.find(step => step.conclusion === 'failure')?.name;
     job.failures = job.starved ? [] : failuresInLog(await github.text(`actions/jobs/${job.id}/logs`).catch(() => ''));
+    if (job.timedOut) job.failures.unshift('ran out of time');
     log(`Attempt ${attempt}, ${job.name}: ${job.starved ? 'no runner' : [...job.failures, job.step].filter(Boolean).join('; ')}`);
   }
   const { action, jobs: blamed } = decide(attempts);
