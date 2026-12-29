@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { cargoDebugDirectoryStatus, cargoPackageNames, classifyPanicLocation, classifyPanicOsError, classifyStartupLog, sessionIdentityMismatch, sessionStartupDiagnostics } from '../../scripts/verification/session.mjs';
+import { cargoDebugDirectoryStatus, cargoPackageNames, classifyPanicLocation, classifyPanicOsError, classifyStartupLog, createSessionDirectories, panicMessage, sessionIdentityMismatch, sessionStartupDiagnostics } from '../../scripts/verification/session.mjs';
 
 test('backend identity comparison names stale source fields without exposing worktree paths', () => {
   const runner = { commit: 'runner-commit', fingerprint: 'a'.repeat(64), worktree: 'D:\\a\\Verenu\\Verenu' };
@@ -35,6 +35,39 @@ test('panic location includes only allowlisted sources and numeric lines', () =>
   assert.deepEqual(classifyPanicLocation("thread 'main' panicked at src/data/db/schema.rs:42:5:\nprivate"), { source: 'app-source', line: 42 });
   assert.equal(classifyPanicLocation("thread 'main' panicked at C:\\private\\secret.rs:20:5:\nprivate"), null);
   assert.equal(classifyPanicLocation('error: source example tauri-2.8.0/src/lib.rs:135:9'), null);
+});
+
+test('a failed start shows the words of the app without private paths or keys', () => {
+  const log = (message) => `Running target/debug/verenu\n\n\u001b[1mthread 'main' (12) panicked at /home/someone/tauri-2.8.0/src/app.rs:1425:11:\u001b[0m\n${message}\nnote: run with \`RUST_BACKTRACE=1\`\nlater output`;
+  assert.equal(panicMessage(log('Failed to setup app: Agent profile directory is not private to this user')),
+    'Failed to setup app: Agent profile directory is not private to this user');
+  assert.equal(panicMessage(log('Cannot open /home/someone/data'), '/home/someone'), 'Cannot open ~/data');
+  assert.equal(panicMessage(log(`Bad key sk-${'a1'.repeat(20)} here`)), 'Bad key [hidden] here');
+  assert.equal(panicMessage(log('x '.repeat(600))).length, 500);
+  assert.equal(panicMessage('error: private output without a panic'), null);
+});
+
+test('session folders are writable only by their owner under any umask', { skip: process.platform === 'win32' }, async () => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'verenu-session-folders-'));
+  const previous = process.umask();
+  try {
+    for (const umask of [0o000, 0o002, 0o022, 0o077]) {
+      process.umask(umask);
+      const stateRoot = path.join(parent, `umask-${umask.toString(8)}`);
+      const directory = path.join(stateRoot, 'session');
+      // A folder left by an earlier session is corrected too.
+      await fs.mkdir(path.join(directory, 'data'), { recursive: true });
+      for (const session of [directory, path.join(stateRoot, 'new-session')]) {
+        await createSessionDirectories(stateRoot, session);
+        for (const folder of [stateRoot, session, path.join(session, 'data')]) {
+          assert.equal((await fs.stat(folder)).mode & 0o777, 0o700, `${path.relative(parent, folder)} under umask ${umask.toString(8)}`);
+        }
+      }
+    }
+  } finally {
+    process.umask(previous);
+    await fs.rm(parent, { recursive: true, force: true });
+  }
 });
 
 test('panic OS error classification retains only the numeric code', () => {

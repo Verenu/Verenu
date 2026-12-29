@@ -145,10 +145,12 @@ pub(super) fn query_detail(
     context_id: Option<i64>,
     lifetime_daily: &[InsightsDay],
 ) -> Result<InsightsDetail> {
+    // Reads desktop entries from disk, so it happens before taking the database lock.
+    let aliases = crate::system::apps::app_id_aliases();
     let (places, mut records, vocabulary) = {
         let conn = lock_conn(db)?;
         (
-            query_places(&conn, range, previous, context_id)?,
+            query_places(&conn, range, previous, context_id, &aliases)?,
             query_records(&conn, context_id)?,
             query_vocabulary(&conn, range, context_id)?,
         )
@@ -183,6 +185,7 @@ fn read_places(
     conn: &Connection,
     range: &DateRange,
     context_id: Option<i64>,
+    aliases: &HashMap<String, String>,
 ) -> Result<(HashMap<PlaceKey, InsightsPlace>, i64, i64)> {
     let mut stmt = conn.prepare(&format!(
         "SELECT NULLIF(TRIM(t.website_domain), ''), NULLIF(TRIM(t.app_name), ''),
@@ -207,17 +210,27 @@ fn read_places(
         };
         dictations += count;
         let lower = name.to_lowercase();
-        let key = lower.strip_suffix(".exe").unwrap_or(&lower).to_string();
+        let id = lower.strip_suffix(".exe").unwrap_or(&lower);
+        // A site is never another name for an app.
+        let key = match aliases.get(id) {
+            Some(app) if !is_site => app.clone(),
+            _ => id.to_string(),
+        };
+        // The merged row goes by the ID the others point to, which is the one apps are listed under.
+        let canonical = id == key;
         let place = places
             .entry((is_site, key))
             .or_insert_with(|| InsightsPlace {
-                name,
+                name: name.clone(),
                 kind: if is_site { "site" } else { "app" }.to_string(),
                 words: 0,
                 transcriptions: 0,
                 speaking_ms: 0,
                 prev_words: 0,
             });
+        if canonical {
+            place.name = name;
+        }
         place.words += row.get::<_, i64>(2)?;
         place.transcriptions += count;
         place.speaking_ms += row.get::<_, i64>(4)?;
@@ -230,8 +243,9 @@ fn query_places(
     range: &DateRange,
     previous: Option<&DateRange>,
     context_id: Option<i64>,
+    aliases: &HashMap<String, String>,
 ) -> Result<InsightsPlaces> {
-    let (mut places, dictations, unknown) = read_places(conn, range, context_id)?;
+    let (mut places, dictations, unknown) = read_places(conn, range, context_id, aliases)?;
     let mut prev_comparable = false;
     if let Some(previous) = previous {
         let saved: i64 = conn.query_row(
@@ -256,7 +270,7 @@ fn query_places(
         )?;
         prev_comparable = counted > 0 && saved >= counted;
         if prev_comparable {
-            for (key, before) in read_places(conn, previous, context_id)?.0 {
+            for (key, before) in read_places(conn, previous, context_id, aliases)?.0 {
                 if let Some(place) = places.get_mut(&key) {
                     place.prev_words = before.words;
                 }

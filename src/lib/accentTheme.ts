@@ -5,6 +5,18 @@ export { relativeLuminance };
 
 export const ACCENT_CHANGE_EVENT = 'verenu:accent-color-changed';
 
+/** The colors offered beside Default in Settings. Nightly art is drawn for each of these. */
+export const ACCENT_PRESETS = [
+  { label: 'Blue', value: '#4F7FD8' },
+  { label: 'Teal', value: '#398E94' },
+  { label: 'Green', value: '#4F9C78' },
+  { label: 'Amber', value: '#C9912E' },
+  { label: 'Orange', value: '#D9733B' },
+  { label: 'Rose', value: '#D2637A' },
+  { label: 'Violet', value: '#8B6FD6' },
+  { label: 'Slate', value: '#64748B' },
+] as const;
+
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const ACCENT_PROPERTIES = [
   '--jap-50',

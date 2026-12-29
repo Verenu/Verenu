@@ -48,7 +48,7 @@ async fn t3_skill_pull_negotiates_protocol_two_and_uses_ticket_rpc() {
                 assert_eq!(request["payload"], json!({"omitProviders": true}));
             }
             let value = if method == "server.getConfig" {
-                json!({"cwd":"/synthetic", "providers":[{"instanceId":"codex", "enabled":true, "skills":[{"name":"babysit-pr", "enabled":true}]}]})
+                json!({"cwd":"/synthetic", "providers":[{"instanceId":"codex", "enabled":true, "skills":[{"name":"inspect-pr", "enabled":true}]}]})
             } else {
                 json!(null)
             };
@@ -59,7 +59,7 @@ async fn t3_skill_pull_negotiates_protocol_two_and_uses_ticket_rpc() {
         .await
         .unwrap();
     server.await.unwrap();
-    assert_eq!(catalogs[0].skills[0].name, "babysit-pr");
+    assert_eq!(catalogs[0].skills[0].name, "inspect-pr");
 }
 
 #[tokio::test]
@@ -212,14 +212,14 @@ fn provider_catalogs_follow_workspace_precedence_and_hide_noninvocable_skills() 
     let config = json!({"cwd":"/synthetic", "providers":[{
         "instanceId":"codex", "enabled":true, "skills":[{"name":"default-only","enabled":true}],
         "workspaceSnapshots":[{"cwd":"/synthetic", "skills":[
-            {"name":"babysit-pr","enabled":true,"description":"Monitor PR","path":"/private/path/SKILL.md"},
+            {"name":"inspect-pr","enabled":true,"description":"Monitor PR","path":"/private/path/SKILL.md"},
             {"name":"disabled","enabled":false}, {"name":"agent-only","enabled":true,"userInvocable":false}
         ]}]
     }]});
     let catalogs = parse_catalogs(&config, "env").unwrap();
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].skills.len(), 1);
-    assert_eq!(catalogs[0].skills[0].name, "babysit-pr");
+    assert_eq!(catalogs[0].skills[0].name, "inspect-pr");
     assert!(!serde_json::to_string(&catalogs)
         .unwrap()
         .contains("private/path"));
@@ -259,7 +259,7 @@ fn t3_0_1_18_config_keeps_usable_skills_beside_ones_the_composer_cannot_name() {
                 "cwd": "/synthetic", "checkedAt": "2026-12-26T00:00:00.000Z", "slashCommands": [],
                 "skills": [
                     {"name":"agent-only","description":"Hidden.","path":"/p","scope":"user","enabled":true,"userInvocable":false},
-                    {"name":"babysit-pr","description":"Keep a pull request green.","path":"/p","scope":"user","enabled":true},
+                    {"name":"inspect-pr","description":"Keep a pull request green.","path":"/p","scope":"user","enabled":true},
                     {"name":"disabled-here","description":"Off in settings.","path":"/p","scope":"user","enabled":true},
                     {"name":"dotted.name","description":"Dotted.","path":"/p","scope":"user","enabled":true},
                     {"name":"long-text","description":"wörd ".repeat(600),"path":"/p","scope":"user","enabled":true},
@@ -270,12 +270,12 @@ fn t3_0_1_18_config_keeps_usable_skills_beside_ones_the_composer_cannot_name() {
         }],
         "settings": {
             "disabledSkills": ["Disabled-Here", "project-skill"],
-            "projectSettingsOverrides": {"project": {"disabledSkills": {"project-skill": false, "babysit-pr": true}}}
+            "projectSettingsOverrides": {"project": {"disabledSkills": {"project-skill": false, "inspect-pr": true}}}
         }
     });
     let catalogs = parse_catalogs(&config, "env").unwrap();
     let names: Vec<_> = catalogs.iter().flat_map(|catalog| &catalog.skills).map(|skill| skill.name.as_str()).collect();
-    assert_eq!(names, ["babysit-pr", "long-text", "project-skill", "user-only"]);
+    assert_eq!(names, ["inspect-pr", "long-text", "project-skill", "user-only"]);
     let long = catalogs[0].skills.iter().find(|skill| skill.name == "long-text").unwrap();
     assert!(long.description.as_ref().unwrap().len() <= 2_000);
 }

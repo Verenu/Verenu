@@ -599,6 +599,8 @@ pub const ACCENT_COLOR: &str = "accent_color";
 pub const CUSTOM_THEME: &str = "custom_theme";
 pub const CUSTOM_THEMES: &str = "custom_themes";
 pub const INTERFACE_FONT: &str = "interface_font";
+/// The picture behind the logo in nightly builds. On unless it was turned off.
+pub const NIGHTLY_ART_ENABLED: &str = "nightly_art_enabled";
 pub const PILL_EDGE: &str = "pill_edge";
 pub const ANDROID_PILL_POSITION: &str = "android_pill_position";
 pub const ANDROID_PILL_DOCK_POSITION: &str = "android_pill_dock_position";

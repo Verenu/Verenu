@@ -62,5 +62,5 @@ caused, is a blocker to fix, not a gap to list. When one part of a request is
 blocked, finish the other parts before you hand off.
 
 Handoff includes changed behavior, source identity, checks, gaps, and evidence.
-For UI changes, use `upload-file` for before/after public screenshot URLs after
-inspecting them for private data.
+For UI changes, inspect before/after screenshots for private data, then embed them
+in the pull request with `gh pr create|edit|comment --attach "FILE#ALT TEXT"`.

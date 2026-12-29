@@ -136,7 +136,7 @@
   {#if !isAndroid && !editing && activeSkills.length}
     <p class="skills"><span>Skills you can say</span>{#each activeSkills.slice(0, SHOWN_SKILLS) as name (name)}<code>${name}</code>{/each}{#if activeSkills.length > SHOWN_SKILLS}<span>and {activeSkills.length - SHOWN_SKILLS} more</span>{/if}</p>
   {:else if !isAndroid && !editing && t3State.status && !connection}
-    <dl class="int-facts example"><dt>You say</dt><dd>use the file PR skill</dd><dt>It types</dt><dd>use the <code>$file-pr</code> skill</dd></dl>
+    <dl class="int-facts example"><dt>You say</dt><dd>use the fix bug skill</dd><dt>It types</dt><dd>use the <code>$fix-bug</code> skill</dd></dl>
   {/if}
 
   {#if editing}

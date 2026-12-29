@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { foregroundForAccent, normalizeAccentColor } from '../../accentTheme';
+  import { ACCENT_PRESETS, foregroundForAccent, normalizeAccentColor } from '../../accentTheme';
   import { radioKeydown } from '../../radioKeys';
   import Icon from '../Icon.svelte';
   import Row from '../Row.svelte';
@@ -17,17 +17,7 @@
     onchange: (value: string | null) => void;
   } = $props();
 
-  const presets = [
-    { label: 'Blue', value: '#4F7FD8' },
-    { label: 'Teal', value: '#398E94' },
-    { label: 'Green', value: '#4F9C78' },
-    { label: 'Amber', value: '#C9912E' },
-    { label: 'Orange', value: '#D9733B' },
-    { label: 'Rose', value: '#D2637A' },
-    { label: 'Violet', value: '#8B6FD6' },
-    { label: 'Slate', value: '#64748B' },
-  ];
-  const choices = $derived([{ label: 'Default', value: null as string | null }, ...presets]);
+  const choices = $derived([{ label: 'Default', value: null as string | null }, ...ACCENT_PRESETS]);
   const selected = $derived(choices.findIndex((choice) => choice.value === value));
   const custom = $derived(selected < 0 ? value : null);
 
