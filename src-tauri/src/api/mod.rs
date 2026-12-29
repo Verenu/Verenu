@@ -68,10 +68,15 @@ impl Wire {
         }
         anyhow::bail!("Custom provider request failed status={status}");
     }
-    /// Which of the names Verenu sent a custom service's error mentions. The error
-    /// itself can repeat private content, so nothing else of it is kept.
+    /// Which of the names Verenu sent a custom service's error mentions, and which
+    /// words of a fixed list. The error itself can repeat private content, so
+    /// nothing else of it is kept.
     pub async fn names_in_error(&self, mut response: reqwest::Response, sent: &[&str]) -> String {
         const MAX_ERROR_BYTES: usize = 16 * 1024;
+        const REASONS: &[&str] = &[
+            "required", "missing", "before", "after", "order", "first", "last", "invalid", "unsupported",
+            "unknown", "unexpected", "empty", "multipart", "boundary", "length", "duration", "decode", "parse",
+        ];
         let mut body: Vec<u8> = Vec::new();
         while let Ok(Some(chunk)) = response.chunk().await {
             body.extend_from_slice(&chunk);
@@ -83,8 +88,11 @@ impl Wire {
         let text = String::from_utf8_lossy(&body).to_lowercase();
         let words: std::collections::HashSet<&str> =
             text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
-        let named: Vec<&str> = sent.iter().copied().filter(|name| words.contains(name)).collect();
-        if named.is_empty() { "none".into() } else { named.join(",") }
+        let mentioned = |list: &[&str]| {
+            let found: Vec<&str> = list.iter().copied().filter(|word| words.contains(word)).collect();
+            if found.is_empty() { "none".to_string() } else { found.join(",") }
+        };
+        format!("fields_named={} reasons_named={}", mentioned(sent), mentioned(REASONS))
     }
     pub fn client(&self) -> &'static reqwest::Client {
         if self.hardened {

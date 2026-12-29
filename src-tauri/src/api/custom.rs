@@ -885,8 +885,8 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_rejected_transcription_names_our_fields_and_nothing_else() {
         for (body, named) in [
-            (r#"{"message":"unknown field: language, echoed-private-content"}"#, "fields_named=language"),
-            (r#"{"message":"echoed-private-content languages"}"#, "fields_named=none"),
+            (r#"{"message":"unknown field: language, echoed-private-content"}"#, "fields_named=language reasons_named=unknown"),
+            (r#"{"message":"echoed-private-content languages"}"#, "fields_named=none reasons_named=none"),
         ] {
             let (url, request) = server("400 Bad Request", body);
             let mut p = sample();
