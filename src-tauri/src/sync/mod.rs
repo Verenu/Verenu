@@ -9,5 +9,8 @@ pub(crate) mod transport;
 
 pub use manager::SyncManager;
 
+#[cfg(all(test, target_os = "linux"))]
+mod bench;
+
 #[cfg(test)]
 mod tests;
