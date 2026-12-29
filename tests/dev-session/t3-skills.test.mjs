@@ -14,7 +14,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
   const seed = path.join(directory, 'seed');
   await fs.mkdir(seed);
   const catalog = { environmentId: 'public-environment', id: 'public-catalog', label: 'Public skills', providerInstanceId: 'codex', workspaceId: 'public-workspace', revision: '1', skills: [{ name: 'skill-designer', description: 'Create and improve skills.' }] };
-  const other = { ...catalog, id: 'other-catalog', providerInstanceId: 'claude', workspaceId: 'other-workspace', skills: [{ name: 'babysit-pr', description: 'Private description sentinel, not cleanup evidence.' }, { name: 'pr-babysit' }, ...catalog.skills] };
+  const other = { ...catalog, id: 'other-catalog', providerInstanceId: 'claude', workspaceId: 'other-workspace', skills: [{ name: 'inspect-pr', description: 'Private description sentinel, not cleanup evidence.' }, { name: 'pr-inspect' }, ...catalog.skills] };
   const catalogs = Array.from({ length: 36 }, (_, index) => ({ ...(index % 2 ? other : catalog), id: `public-catalog-${index}`, workspaceId: `public-workspace-${index}` }));
   const now = Math.floor(Date.now() / 1000);
   await fs.writeFile(path.join(seed, 'settings.json'), JSON.stringify({ setup_complete: true, noise_reduction: false, t3_connection: { id: 'public-connection', baseUrl: 'https://synthetic.invalid', environmentId: catalog.environmentId, label: 'Public workstation', version: '0.1.18', expiresAt: now + 86400, fetchedAt: now, attemptedAt: now, selectedCatalog: null, catalogs, error: null } }));
@@ -67,7 +67,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
     const audio = Buffer.from(await fixture.arrayBuffer());
     const status = await invoke('get_t3_skills');
     assert.equal(status.connection.selectedCatalog, null);
-    assert.deepEqual(status.skills.map(skill => skill.name), ['babysit-pr', 'pr-babysit', 'skill-designer']);
+    assert.deepEqual(status.skills.map(skill => skill.name), ['inspect-pr', 'pr-inspect', 'skill-designer']);
     browser = await chromium.launch({ headless: true });
     const screenshots = process.env.VERENU_T3_SCREENSHOT_DIR;
     for (const viewport of [{ width: 1320, height: 860 }, { width: 390, height: 844 }]) {
@@ -100,7 +100,7 @@ test('provided audio captures shared T3 skills without workspace selection only 
         });
         const list = dialog.getByRole('list', { name: 'Shared T3 skill names', exact: true });
         const tokens = async () => (await list.locator('code').allTextContents()).map(text => text.trim());
-        assert.deepEqual(await tokens(), ['$babysit-pr', '$pr-babysit', '$skill-designer']);
+        assert.deepEqual(await tokens(), ['$inspect-pr', '$pr-inspect', '$skill-designer']);
         const dialogText = await dialog.innerText();
         assert.ok(!dialogText.includes('Private description sentinel'));
         assert.ok(!dialogText.includes('Create and improve skills.'));
@@ -119,8 +119,8 @@ test('provided audio captures shared T3 skills without workspace selection only 
         await search.fill('sentinel');
         assert.deepEqual(await tokens(), []);
         assert.ok((await dialog.innerText()).includes('No skill name contains "sentinel".'));
-        await search.fill('$BABY');
-        assert.deepEqual(await tokens(), ['$babysit-pr', '$pr-babysit']);
+        await search.fill('$INSP');
+        assert.deepEqual(await tokens(), ['$inspect-pr', '$pr-inspect']);
         await search.fill('');
         assert.equal((await tokens()).length, 3);
 
@@ -190,9 +190,9 @@ test('provided audio captures shared T3 skills without workspace selection only 
       assert.equal(requests.at(-1).evidence, expected);
       assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
     }
-    phrase = 'Can you use my babysit PR skill?';
-    skill = 'babysit-pr';
-    cleanupContent = 'Use $BABYSIT-PR?';
+    phrase = 'Can you use my inspect PR skill?';
+    skill = 'inspect-pr';
+    cleanupContent = 'Use $INSPECT-PR?';
     await invoke('set_context_t3_skill_mentions', { contextId: context.id, enabled: true });
     for (const failed of [false, true]) {
       failCleanup = failed;
@@ -202,9 +202,9 @@ test('provided audio captures shared T3 skills without workspace selection only 
       assert.equal(response.status, 200);
       const output = await response.json();
       assert.equal(output.pipeline, 'production');
-      assert.equal(output.text.includes('$babysit-pr'), !failed);
-      assert.ok(!output.text.includes('$pr-babysit'));
-      if (!failed) assert.equal(output.text, 'Use $babysit-pr ? ');
+      assert.equal(output.text.includes('$inspect-pr'), !failed);
+      assert.ok(!output.text.includes('$pr-inspect'));
+      if (!failed) assert.equal(output.text, 'Use $inspect-pr ? ');
       assert.equal(requests.at(-1).evidence, true);
       assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
       const rows = (await invoke('get_recent')).filter(row => !before.has(row.id));
@@ -215,14 +215,14 @@ test('provided audio captures shared T3 skills without workspace selection only 
       if (failed) assert.ok(events.events.some(event => event.event === 'verenu:model-notice' && /Cleanup was unavailable/.test(event.payload)));
     }
     failCleanup = false;
-    cleanupContent = '$babysit-pr';
+    cleanupContent = '$inspect-pr';
     const beforeBare = new Set((await invoke('get_recent')).map(row => row.id));
     const bareCursor = (await (await request('/events?after=0')).json()).cursor;
     const bareResponse = await request(`/audio?context=${context.id}&process=com.t3tools.T3Code`, { method: 'POST', body: audio });
     assert.equal(bareResponse.status, 200);
     const bareOutput = await bareResponse.json();
     assert.equal(bareOutput.pipeline, 'production');
-    assert.equal(bareOutput.text, '$babysit-pr ');
+    assert.equal(bareOutput.text, '$inspect-pr ');
     const bareRows = (await invoke('get_recent')).filter(row => !beforeBare.has(row.id));
     assert.equal(bareRows.length, 1);
     assert.equal(bareRows[0].clean_text, bareOutput.text);
@@ -230,14 +230,14 @@ test('provided audio captures shared T3 skills without workspace selection only 
     assert.ok(bareEvents.events.some(event => event.event === 'verenu:transcribed' && event.payload === bareOutput.text));
     assert.equal(requests.at(-1).evidence, true);
     assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
-    cleanupContent = 'Use ($BABYSIT-PR)';
+    cleanupContent = 'Use ($INSPECT-PR)';
     const beforeWrapped = new Set((await invoke('get_recent')).map(row => row.id));
     const wrappedCursor = (await (await request('/events?after=0')).json()).cursor;
     const wrappedResponse = await request(`/audio?context=${context.id}&process=com.t3tools.T3Code`, { method: 'POST', body: audio });
     assert.equal(wrappedResponse.status, 200);
     const wrappedOutput = await wrappedResponse.json();
     assert.equal(wrappedOutput.pipeline, 'production');
-    assert.equal(wrappedOutput.text, 'Use ( $babysit-pr ) ');
+    assert.equal(wrappedOutput.text, 'Use ( $inspect-pr ) ');
     const wrappedRows = (await invoke('get_recent')).filter(row => !beforeWrapped.has(row.id));
     assert.equal(wrappedRows.length, 1);
     assert.equal(wrappedRows[0].clean_text, wrappedOutput.text);
@@ -278,11 +278,11 @@ test('provided audio captures shared T3 skills without workspace selection only 
     assert.equal(requests.at(-1).evidence, true);
     assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
     phrase = 'Please prepare the quarterly report.';
-    cleanupContent = 'Use $BABYSIT-PR';
+    cleanupContent = 'Use $INSPECT-PR';
     failCleanup = false;
     const listedSelection = await request(`/audio?context=${context.id}&process=t3-code`, { method: 'POST', body: audio });
     assert.equal(listedSelection.status, 200);
-    assert.equal((await listedSelection.json()).text, 'Use $babysit-pr ');
+    assert.equal((await listedSelection.json()).text, 'Use $inspect-pr ');
     assert.equal(requests.at(-1).evidence, true);
     assert.ok(!requests.at(-1).body.includes('Private description sentinel'));
   } finally {

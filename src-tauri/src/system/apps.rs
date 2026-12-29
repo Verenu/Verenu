@@ -112,6 +112,25 @@ pub fn list_installed_apps() -> Vec<InstalledApp> {
 #[cfg(target_os = "linux")]
 fn list_linux_desktop_apps() -> Vec<InstalledApp> {
     use std::collections::HashMap;
+
+    let mut apps = HashMap::<String, InstalledApp>::new();
+    for (_, app) in linux_desktop_entries() {
+        apps.entry(app.exe.clone()).or_insert(app);
+    }
+
+    let mut apps: Vec<_> = apps.into_values().collect();
+    apps.sort_by(|left, right| {
+        left.name
+            .to_lowercase()
+            .cmp(&right.name.to_lowercase())
+            .then_with(|| left.exe.cmp(&right.exe))
+    });
+    apps
+}
+
+/// Every visible desktop entry with its desktop ID, in XDG precedence order.
+#[cfg(target_os = "linux")]
+fn linux_desktop_entries() -> Vec<(String, InstalledApp)> {
     use std::path::PathBuf;
 
     let mut directories = Vec::new();
@@ -132,7 +151,7 @@ fn list_linux_desktop_apps() -> Vec<InstalledApp> {
     }
     directories.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
 
-    let mut apps = HashMap::<String, InstalledApp>::new();
+    let mut found = Vec::new();
     for directory in directories {
         let Ok(entries) = std::fs::read_dir(&directory) else {
             continue;
@@ -151,18 +170,56 @@ fn list_linux_desktop_apps() -> Vec<InstalledApp> {
             let Some(app) = parse_linux_desktop_entry(&contents, desktop_id) else {
                 continue;
             };
-            apps.entry(app.exe.clone()).or_insert(app);
+            found.push((desktop_id.to_string(), app));
         }
     }
+    found
+}
 
-    let mut apps: Vec<_> = apps.into_values().collect();
-    apps.sort_by(|left, right| {
-        left.name
-            .to_lowercase()
-            .cmp(&right.name.to_lowercase())
-            .then_with(|| left.exe.cmp(&right.exe))
-    });
-    apps
+/// Flatpak IDs of common apps whose other installs use a short name. Kept so history from an
+/// install that has since been removed still counts as the same app.
+const KNOWN_ALIASES: &[(&str, &str)] = &[
+    ("com.discordapp.discord", "discord"),
+    ("com.slack.slack", "slack"),
+    ("com.spotify.client", "spotify"),
+    ("com.t3tools.t3code", "t3code"),
+    ("md.obsidian.obsidian", "obsidian"),
+    ("org.mozilla.firefox", "firefox"),
+];
+
+/// Lowercase app IDs that are another ID for the same app. A shared display name is not enough.
+pub fn app_id_aliases() -> std::collections::HashMap<String, String> {
+    #[cfg(target_os = "linux")]
+    let entries = linux_desktop_entries();
+    #[cfg(not(target_os = "linux"))]
+    let entries = Vec::new();
+    aliases_from(&entries)
+}
+
+/// A desktop entry ties its ID to a window class. It counts only when the ID also ends in that
+/// class (`com.discordapp.Discord` and `discord`), so a generic class such as `electron` cannot
+/// pull unrelated apps together, and only when everything using the class has the same name.
+fn aliases_from(entries: &[(String, InstalledApp)]) -> std::collections::HashMap<String, String> {
+    let mut aliases: std::collections::HashMap<String, String> = KNOWN_ALIASES
+        .iter()
+        .map(|(id, app)| (id.to_string(), app.to_string()))
+        .collect();
+    for (desktop_id, app) in entries {
+        let id = desktop_id.to_lowercase();
+        let mut parts = id.split('.');
+        let tail = parts.next_back().unwrap_or_default();
+        if parts.count() < 2 || tail != app.exe {
+            continue;
+        }
+        let one_name = entries
+            .iter()
+            .filter(|(_, other)| other.exe == app.exe)
+            .all(|(_, other)| other.name.eq_ignore_ascii_case(&app.name));
+        if one_name {
+            aliases.insert(id, app.exe.clone());
+        }
+    }
+    aliases
 }
 
 #[cfg(target_os = "linux")]
@@ -861,4 +918,51 @@ fn levenshtein(left: &[char], right: &[char]) -> usize {
         std::mem::swap(&mut previous, &mut current);
     }
     previous[right.len()]
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::{aliases_from, InstalledApp};
+
+    fn entry(id: &str, class: &str, name: &str) -> (String, InstalledApp) {
+        let app = InstalledApp {
+            name: name.into(),
+            exe: class.into(),
+            developer: None,
+        };
+        (id.into(), app)
+    }
+
+    #[test]
+    fn a_desktop_entry_ties_its_id_to_the_class_it_ends_in() {
+        let aliases = aliases_from(&[
+            entry("com.example.Notes", "notes", "Notes"),
+            entry("notes", "notes", "Notes"),
+        ]);
+        assert_eq!(
+            aliases.get("com.example.notes").map(String::as_str),
+            Some("notes")
+        );
+    }
+
+    #[test]
+    fn a_shared_class_or_name_alone_ties_nothing_together() {
+        let aliases = aliases_from(&[
+            // Two different apps behind one class.
+            entry("com.example.Editor", "editor", "Example Editor"),
+            entry("editor", "editor", "Other Editor"),
+            // A toolkit class says nothing about which app this is.
+            entry("com.example.Chat", "electron", "Chat"),
+            // The same name under unrelated IDs.
+            entry("com.example.Player", "com.example.player", "Player"),
+            entry("player", "player", "Player"),
+        ]);
+        for id in [
+            "com.example.editor",
+            "com.example.chat",
+            "com.example.player",
+        ] {
+            assert_eq!(aliases.get(id), None, "{id}");
+        }
+    }
 }

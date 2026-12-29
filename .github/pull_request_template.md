@@ -34,7 +34,8 @@
 <!--
   How can a reviewer confirm this works?
   Include test commands, manual steps, or both.
-  For UI changes: before/after screenshots.
+  For UI changes: before/after screenshots, embedded here (drag them in, or use
+  `gh pr create --attach`), not linked.
   For pipeline changes: describe the test scenario (hotkey hold -> injection).
 -->
 

@@ -12,7 +12,7 @@ import { t3State, type T3Connection } from '../../t3Store.svelte';
 const seconds = Math.floor(Date.now() / 1000);
 const connection = (over: Partial<T3Connection> = {}): T3Connection => ({
   id: 'c', label: 'Studio PC', version: '0.46.2', expiresAt: seconds + 86_400, fetchedAt: seconds - 180, selectedCatalog: null,
-  catalogs: [], error: null, excludedSkills: ['file-pr'], scopes: ['settings:write'],
+  catalogs: [], error: null, excludedSkills: ['release-notes'], scopes: ['settings:write'],
   dictionary: { syncedTerms: ['Verenu'], syncedAt: seconds, attemptedAt: seconds, skipped: 0, error: null }, ...over,
 });
 let t3: T3Connection | null;
@@ -28,7 +28,7 @@ beforeEach(() => {
   Object.assign(t3State, { status: null, error: '', notice: '', loading: false });
   Object.assign(githubState, { username: '', snapshot: null, loading: false, ready: false, error: '' });
   ipc.invoke.mockReset().mockImplementation(async (command: string) => {
-    if (command === 'get_t3_skills' || command === 'pull_t3_skills') return { minimumVersion: '0.46', connection: t3, skills: t3 ? [{ name: 'file-pr' }, { name: 'postplan' }] : [] };
+    if (command === 'get_t3_skills' || command === 'pull_t3_skills') return { minimumVersion: '0.46', connection: t3, skills: t3 ? [{ name: 'release-notes' }, { name: 'postplan' }] : [] };
     if (command === 'get_setting') return username;
     return null;
   });
@@ -66,7 +66,7 @@ describe('Integrations', () => {
 
   describe('pairing with T3 Code', () => {
     const base = async (command: string) => (command === 'get_t3_skills' || command === 'pull_t3_skills')
-      ? { minimumVersion: '0.46', connection: t3, skills: t3 ? [{ name: 'file-pr' }] : [] } : command === 'get_setting' ? '' : null;
+      ? { minimumVersion: '0.46', connection: t3, skills: t3 ? [{ name: 'release-notes' }] : [] } : command === 'get_setting' ? '' : null;
     const submitLink = async () => {
       await fireEvent.input(screen.getByLabelText<HTMLInputElement>(/pairing link/i), { target: { value: 'https://t3.test/pair#one-time' } });
       await fireEvent.click(screen.getByRole('button', { name: 'Connect T3 Code' }));
