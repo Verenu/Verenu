@@ -1068,7 +1068,8 @@ pub async fn check_connectivity() -> bool {
     let online = crate::api::client::get()
         .head("https://github.com")
         .header("User-Agent", "verenu")
-        .timeout(std::time::Duration::from_secs(3))
+        // On a very weak signal the greeting alone takes five seconds.
+        .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
         .is_ok();

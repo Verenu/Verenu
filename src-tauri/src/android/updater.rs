@@ -1,6 +1,6 @@
-use sha2::{Digest, Sha256};
-use tauri::{plugin::PluginHandle, AppHandle, Emitter, Manager, Runtime};
-use tokio::io::AsyncWriteExt;
+use tauri::{plugin::PluginHandle, AppHandle, Manager, Runtime};
+
+use crate::system::update_download::{download_file, progress};
 
 struct AndroidUpdater<R: Runtime>(PluginHandle<R>);
 
@@ -21,15 +21,6 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
-fn progress(app: &AppHandle, phase: &str, downloaded: u64, total: Option<u64>) {
-    let _ = app.emit(
-        "verenu:update-progress",
-        serde_json::json!({
-            "phase": phase, "downloaded": downloaded, "total": total,
-        }),
-    );
-}
-
 pub async fn install(
     app: &AppHandle,
     url: &str,
@@ -46,7 +37,7 @@ pub async fn install(
         .await
         .map_err(|e| crate::api::user_facing_error(&e))?;
     let path = std::path::Path::new(&prepared.directory).join("update.apk");
-    let result = download(app, url, &path, &expected).await;
+    let result = download_file(url, &path, &expected, |phase, done, total| progress(app, phase, done, total)).await;
     if let Err(error) = result {
         let _ = tokio::fs::remove_file(&path).await;
         return Err(error);
@@ -70,65 +61,6 @@ pub async fn notify(app: &AppHandle, version: &str) -> Result<(), String> {
         .run_mobile_plugin_async("notify", serde_json::json!({ "version": version }))
         .await
         .map_err(|e| e.to_string())
-}
-
-async fn download(
-    app: &AppHandle,
-    url: &str,
-    path: &std::path::Path,
-    expected: &str,
-) -> Result<(), String> {
-    let _consent = crate::legal_consent::network_permit().await.map_err(|e| e.to_string())?;
-    const LIMIT: u64 = 1024 * 1024 * 1024;
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .read_timeout(std::time::Duration::from_secs(60))
-        .timeout(std::time::Duration::from_secs(30 * 60))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let request = client
-        .get(url)
-        .header("User-Agent", "verenu")
-        .send();
-    let mut response = crate::legal_consent::while_network_allowed(request).await.map_err(|error| error.to_string())?
-        .map_err(|e| crate::api::updater::request_error_message(&e))?
-        .error_for_status()
-        .map_err(|e| crate::api::updater::request_error_message(&e))?;
-    let total = response.content_length();
-    if total.is_some_and(|size| size > LIMIT) {
-        return Err("The update exceeds the 1 GiB download limit.".into());
-    }
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
-    let mut downloaded = 0;
-    let mut last_event = std::time::Instant::now();
-    progress(app, "downloading", 0, total);
-    while let Some(chunk) = crate::legal_consent::while_network_allowed(response.chunk())
-        .await.map_err(|error| error.to_string())?
-        .map_err(|e| crate::api::updater::request_error_message(&e))?
-    {
-        downloaded += chunk.len() as u64;
-        if downloaded > LIMIT {
-            return Err("The update exceeds the 1 GiB download limit.".into());
-        }
-        hash.update(&chunk);
-        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-        if last_event.elapsed() >= std::time::Duration::from_millis(200) {
-            progress(app, "downloading", downloaded, total);
-            last_event = std::time::Instant::now();
-        }
-    }
-    file.sync_all().await.map_err(|e| e.to_string())?;
-    progress(app, "verifying", downloaded, total);
-    if downloaded == 0 || format!("{:x}", hash.finalize()) != expected {
-        return Err("The APK checksum did not match. Installation was blocked. Try again.".into());
-    }
-    Ok(())
 }
 
 /// Runs the shared update check for `VerenuUpdateJob`, with or without the app

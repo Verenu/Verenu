@@ -283,6 +283,8 @@ Verenu checks GitHub release metadata for updates. On Android it also does this 
 
 That request does not include your dictated text, history, snippets, or API keys.
 
+The public model lists from OpenRouter, models.dev, and GitHub are kept in a `lists/` folder in the app data directory. When Verenu asks for one again, it sends the version mark that came with its copy, so the service can answer that nothing changed.
+
 Verenu installs an update only after you press **Update Verenu** and only when the download matches the SHA256 checksum of the official release. On Windows it runs the setup program from a new folder of its own, and checks it again right before that. On macOS it replaces the app only when the new one meets the signing requirement of the one that is running. In all other cases it opens the published GitHub asset for you to install.
 
 After an update, the app reads the release notes from GitHub once to show what is new.

@@ -245,9 +245,6 @@ fn models_list_request(
             .get("https://api.openai.com/v1/models")
             .bearer_auth(key),
         store::XAI => client.get("https://api.x.ai/v1/models").bearer_auth(key),
-        store::OPENROUTER => client
-            .get("https://openrouter.ai/api/v1/models")
-            .query(&[("output_modalities", "all")]),
         store::GOOGLE => {
             let mut request = client
                 .get("https://generativelanguage.googleapis.com/v1beta/models")
@@ -266,7 +263,11 @@ fn models_list_request(
 pub fn parse_openai_models(body: &str) -> Result<Vec<String>, String> {
     let value: serde_json::Value =
         serde_json::from_str(body).map_err(|e| format!("Malformed model list: {e}"))?;
-    let data = value
+    openai_model_ids(&value)
+}
+
+fn openai_model_ids(list: &serde_json::Value) -> Result<Vec<String>, String> {
+    let data = list
         .get("data")
         .and_then(|d| d.as_array())
         .ok_or_else(|| "Model list had no `data` array.".to_string())?;
@@ -337,10 +338,14 @@ pub async fn list_provider_models(
     if provider == store::LOCAL {
         return Err("Local models are not listed by a provider.".to_string());
     }
+    if provider == store::OPENROUTER {
+        let models = crate::api::openrouter::models().await.map_err(|_| format!("Couldn't reach {provider} to list models."))?;
+        return Ok(dedupe(openai_model_ids(&models)?));
+    }
 
     let key = crate::data::credentials::get(&provider);
     let key = key.trim().to_string();
-    if key.is_empty() && provider != store::OPENROUTER {
+    if key.is_empty() {
         return Err(format!("No saved API key for {provider}."));
     }
 
