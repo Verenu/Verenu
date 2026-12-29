@@ -258,16 +258,16 @@ flow('a key can be replaced with one of the same provider, and a provider can be
   await expect.poll(speech(saved)).toEqual(['groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'openai/gpt-transcribe']);
 });
 
-flow('any model of OpenRouter can be added, used and taken out again', { settings: ME, keyed: ['groq', 'openrouter'] }, async ({ page, session, state, saved, openModels, testInfo }) => {
-  // The open page saves its own failed lists first, or that save would replace the made-up one.
-  await expect.poll(async () => { const lists = await saved('provider_model_cache'); return ['groq', 'openrouter'].every(id => lists?.[id]?.lastError); }).toBe(true);
-  const now = Date.now();
-  const ids = Array.from({ length: 650 }, (_, index) => `made-up/model-${index}`);
-  await session.invoke('save_setting', { key: 'provider_model_cache', value: { openrouter: {
-    ids, everSeen: ids, lastSuccessAt: now - 3600_000, lastAttemptAt: now - 3600_000, lastError: null, missing: {}, warning: null,
-    metadata: Object.fromEntries(ids.map((id, index) => [id, { label: `Made-up ${index}`, tasks: ['cleanup'] }])),
-  } } });
-  await openModels();
+const MADE_UP = Array.from({ length: 650 }, (_, index) => `made-up/model-${index}`);
+const HOUR_AGO = Date.now() - 3600_000;
+flow('any model of OpenRouter can be added, used and taken out again', {
+  // Saved before the page opens. An open page may still be saving its own lists over it.
+  settings: { ...ME, provider_model_cache: { openrouter: {
+    ids: MADE_UP, everSeen: MADE_UP, lastSuccessAt: HOUR_AGO, lastAttemptAt: HOUR_AGO, lastError: null, missing: {}, warning: null,
+    metadata: Object.fromEntries(MADE_UP.map((id, index) => [id, { label: `Made-up ${index}`, tasks: ['cleanup'] }])),
+  } } },
+  keyed: ['groq', 'openrouter'],
+}, async ({ page, state, saved, testInfo }) => {
   const asked = state.catalogs;
   await row(page, 'openrouter').getByRole('button', { name: /^OpenRouter/ }).click();
   const dialog = page.getByRole('dialog', { name: 'OpenRouter' });
