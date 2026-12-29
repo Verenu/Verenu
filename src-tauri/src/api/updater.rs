@@ -1,4 +1,8 @@
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
 use super::client::GzipJsonError;
+use super::fetch::Copy;
 use serde::{Deserialize, Serialize};
 
 const UNREADABLE_UPDATE_DATA: &str =
@@ -190,8 +194,8 @@ pub async fn stable_available() -> anyhow::Result<bool> {
     if !is_android(target) {
         return Ok(true);
     }
-    let releases = fetch_releases(RELEASE_REPO, UpdateChannel::Stable).await?;
-    Ok(select_compatible_release(&releases, UpdateChannel::Stable, target).is_some())
+    let has_stable = |releases: &[GhRelease]| select_compatible_release(releases, UpdateChannel::Stable, target).is_some();
+    Ok(has_stable(&fetch_releases(RELEASE_REPO, UpdateChannel::Stable, has_stable).await?))
 }
 
 fn is_android(target: UpdateTarget) -> bool {
@@ -216,8 +220,8 @@ async fn check_repo(
     channel: UpdateChannel,
     require_newer: bool,
 ) -> anyhow::Result<Option<UpdateInfo>> {
-    let releases = fetch_releases(repo, channel).await?;
     let target = tokio::task::spawn_blocking(current_update_target).await?;
+    let releases = fetch_releases(repo, channel, has_installer(channel, target)).await?;
     let channel = effective_channel(&releases, channel, target);
     let Some((_, asset, install_mode)) = select_compatible_release(&releases, channel, target)
     else {
@@ -255,57 +259,50 @@ async fn check_repo(
     }))
 }
 
-async fn fetch_release_list(url: &str) -> anyhow::Result<Vec<GhRelease>> {
-    let resp = super::client::get_gzip(url)
-        .header("User-Agent", "verenu")
-        .send()
-        .await
-        .map_err(request_error)?;
+/// Release lists stay in memory only. Installing trusts the checksums in them.
+static LISTS: Mutex<BTreeMap<String, Copy>> = Mutex::new(BTreeMap::new());
 
-    if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        anyhow::bail!("The Verenu release repository is unavailable. Try again later.");
+/// `None` means that GitHub has no such page.
+async fn fetch_release_data<T: serde::de::DeserializeOwned>(url: &str) -> anyhow::Result<Option<T>> {
+    let lists = || LISTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = lists().get(url).cloned();
+    let request = tokio::time::timeout(std::time::Duration::from_secs(120), super::fetch::newest(url, known));
+    let Ok(answer) = request.await else { anyhow::bail!(update_status_error_message(408)) };
+    match answer.and_then(|copy| Ok((copy.json()?, copy))) {
+        Ok((data, copy)) => {
+            lists().insert(url.to_owned(), copy);
+            Ok(Some(data))
+        }
+        Err(GzipJsonError::Request(error)) if error.status() == Some(reqwest::StatusCode::NOT_FOUND) => Ok(None),
+        Err(GzipJsonError::Request(error)) => Err(request_error(error)),
+        Err(GzipJsonError::Decode(_)) => Err(anyhow::anyhow!(UNREADABLE_UPDATE_DATA)),
     }
-    if matches!(resp.status().as_u16(), 401 | 403 | 429) {
-        anyhow::bail!(update_status_error_message(resp.status().as_u16()));
-    }
-    if resp.status().is_server_error() {
-        anyhow::bail!("GitHub's update service is temporarily unavailable. Try again later.");
-    }
-    let resp = resp.error_for_status().map_err(request_error)?;
-    super::client::gzip_json(resp).await.map_err(|error| match error {
-        GzipJsonError::Request(error) => request_error(error),
-        GzipJsonError::Decode(_) => anyhow::anyhow!(UNREADABLE_UPDATE_DATA),
-    })
 }
 
-async fn fetch_releases(repo: &str, channel: UpdateChannel) -> anyhow::Result<Vec<GhRelease>> {
+/// The newest releases. Ten of them nearly always hold the answer in a fifth of the bytes, so
+/// the long list is only fetched when `enough` says no.
+async fn fetch_releases(repo: &str, channel: UpdateChannel, enough: impl Fn(&[GhRelease]) -> bool) -> anyhow::Result<Vec<GhRelease>> {
     let _consent = crate::legal_consent::network_permit().await?;
-    let mut releases = fetch_release_list(&format!(
-        "https://api.github.com/repos/{repo}/releases?per_page=100"
-    ))
-    .await?;
-    if channel == UpdateChannel::Stable && needs_latest_stable_fallback(&releases) {
-        let latest = super::client::get()
-            .get(format!(
-                "https://api.github.com/repos/{repo}/releases/latest"
-            ))
-            .header("User-Agent", "verenu")
-            .send()
-            .await
-            .map_err(request_error)?;
-        if latest.status() != reqwest::StatusCode::NOT_FOUND {
-            releases.insert(
-                0,
-                latest
-                    .error_for_status()
-                    .map_err(request_error)?
-                    .json()
-                    .await
-                    .map_err(request_error)?,
-            );
+    fetch_releases_from(&format!("https://api.github.com/repos/{repo}/releases"), channel, enough).await
+}
+
+async fn fetch_releases_from(url: &str, channel: UpdateChannel, enough: impl Fn(&[GhRelease]) -> bool) -> anyhow::Result<Vec<GhRelease>> {
+    let mut count = 10;
+    loop {
+        let list: Option<Vec<GhRelease>> = fetch_release_data(&format!("{url}?per_page={count}")).await?;
+        let mut releases = list.ok_or_else(|| anyhow::anyhow!("The Verenu release repository is unavailable. Try again later."))?;
+        let whole = count == 100 || releases.len() < count;
+        if channel == UpdateChannel::Stable && needs_latest_stable_fallback(&releases) {
+            if let Some(latest) = fetch_release_data(&format!("{url}/latest")).await? { releases.insert(0, latest); }
         }
+        if whole || enough(&releases) { return Ok(releases); }
+        count = 100;
     }
-    Ok(releases)
+}
+
+/// Whether the list holds an installer for this device.
+fn has_installer(channel: UpdateChannel, target: UpdateTarget) -> impl Fn(&[GhRelease]) -> bool {
+    move |releases| select_compatible_release(releases, effective_channel(releases, channel, target), target).is_some()
 }
 
 fn needs_latest_stable_fallback(releases: &[GhRelease]) -> bool {
@@ -343,8 +340,8 @@ pub async fn resolve_verified_download(
     url: &str,
     channel: UpdateChannel,
 ) -> anyhow::Result<(String, String)> {
-    let releases = fetch_releases(RELEASE_REPO, channel).await?;
     let target = tokio::task::spawn_blocking(current_update_target).await?;
+    let releases = fetch_releases(RELEASE_REPO, channel, has_installer(channel, target)).await?;
     let channel = effective_channel(&releases, channel, target);
     let (release, asset, _) =
         select_compatible_release(&releases, channel, target).ok_or_else(|| {
@@ -672,10 +669,11 @@ const HIGHLIGHTS: usize = 4;
 /// The first changes of the running version's own release.
 pub async fn current_highlights() -> anyhow::Result<Option<ReleaseHighlights>> {
     let current = current_package_version();
-    let releases = fetch_releases(RELEASE_REPO, UpdateChannel::Beta).await?;
+    let is_current = |release: &&GhRelease| !release.draft && release.assets.iter().filter_map(|asset| installer_version(&asset.name)).any(|version| same_version(&version, &current));
+    let releases = fetch_releases(RELEASE_REPO, UpdateChannel::Beta, |releases| releases.iter().any(|release| is_current(&release))).await?;
     Ok(releases
         .iter()
-        .find(|release| !release.draft && release.assets.iter().filter_map(|asset| installer_version(&asset.name)).any(|version| same_version(&version, &current)))
+        .find(is_current)
         .map(|release| ReleaseHighlights {
             items: highlights(release.body.as_deref().unwrap_or_default()),
             url: format!("https://github.com/{RELEASE_REPO}/releases/tag/{}", release.tag_name),
@@ -909,25 +907,40 @@ mod tests {
     };
 
     #[tokio::test]
-    async fn release_list_is_requested_and_decoded_as_gzip() {
-        use crate::api::client::test_server::{gzip, serve_once};
-        let body = gzip(br#"[{"tag_name":"v1.2.3","assets":[]}]"#);
-        let (url, request) = serve_once(Some("gzip"), body).await;
-
-        let releases = super::fetch_release_list(&url).await.unwrap();
-
-        assert_eq!(releases[0].tag_name, "v1.2.3");
-        assert!(request.await.unwrap().contains("accept-encoding: gzip\r\n"));
-    }
-
-    #[tokio::test]
     async fn corrupt_gzip_release_list_reports_unreadable_data() {
         use crate::api::client::test_server::serve_once;
         let (url, _request) = serve_once(Some("gzip"), b"not gzip".to_vec()).await;
 
-        let error = super::fetch_release_list(&url).await.err().unwrap();
+        let error = super::fetch_release_data::<Vec<GhRelease>>(&url).await.err().unwrap();
 
         assert_eq!(error.to_string(), super::UNREADABLE_UPDATE_DATA);
+    }
+
+    #[tokio::test]
+    async fn an_update_check_reads_a_short_list_and_only_once() {
+        use crate::api::client::test_server::gzip;
+        use crate::api::fetch::tests::{answer, server};
+        let (url, heads) = server(|head| {
+            let count = if head.contains("per_page=100") { 60 } else { 10 };
+            let nightly = |index| format!(r#"{{"tag_name":"n{index}","name":"nightly","prerelease":true,"target_commitish":"master","assets":[]}}"#);
+            let stable = r#"{"tag_name":"v1.2.3","target_commitish":"master","assets":[]}"#;
+            let body = if head.contains("/latest") { stable.into() } else { format!("[{}]", (0..count).map(nightly).collect::<Vec<_>>().join(",")) };
+            if head.contains("if-none-match: \"same\"") { return answer("304 Not Modified", "", 0, b""); }
+            let body = gzip(body.as_bytes());
+            answer("200 OK", "ETag: \"same\"\r\nContent-Encoding: gzip\r\n", body.len(), &body)
+        }).await;
+        let asked = || heads.lock().unwrap().drain(..).map(|head| head.lines().next().unwrap().to_owned() + if head.contains("if-none-match") { " again" } else { "" }).collect::<Vec<_>>();
+        let fetch = |channel, wanted: usize| super::fetch_releases_from(&url, channel, move |releases| releases.len() >= wanted);
+
+        assert_eq!(fetch(UpdateChannel::Beta, 1).await.unwrap().len(), 10);
+        assert_eq!(asked(), ["get /file?per_page=10 http/1.1"]);
+        assert_eq!(fetch(UpdateChannel::Beta, 1).await.unwrap().len(), 10);
+        assert_eq!(asked(), ["get /file?per_page=10 http/1.1 again"]);
+        assert_eq!(fetch(UpdateChannel::Beta, 50).await.unwrap().len(), 60, "the long list when the short one is not enough");
+        assert_eq!(asked().len(), 2);
+        let stable = fetch(UpdateChannel::Stable, 1).await.unwrap();
+        assert_eq!((stable[0].tag_name.as_str(), stable.len()), ("v1.2.3", 11));
+        assert_eq!(asked(), ["get /file?per_page=10 http/1.1 again", "get /file/latest http/1.1"]);
     }
 
     fn asset(name: &str) -> GhAsset {

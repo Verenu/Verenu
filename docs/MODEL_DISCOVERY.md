@@ -33,6 +33,11 @@ can add arbitrary undiscovered IDs; Google additions must already appear in its
 provider list or be the dedicated transcriber supported by this build. New
 endpoint families and request formats still require application changes.
 
+The public lists themselves are kept in `lists/` in the app data directory. The
+OpenRouter list is asked for again after 10 minutes and the others after a day, and
+models.dev answers in a few bytes when nothing changed. A list that takes longer than
+the page waits for still arrives in the background and is there the next time.
+
 Both IDs and capabilities are cached on the device. Network failures retain the
 last list, and failed attempts have a 15-minute retry cooldown. A response that
 drops more than half the previous IDs is treated as incomplete. Normal missing

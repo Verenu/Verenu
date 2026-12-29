@@ -10,6 +10,8 @@ use std::{
 use tauri::AppHandle;
 use tokio::io::AsyncWriteExt;
 
+use crate::api::{fetch::Download, model_download::while_wanted};
+
 #[derive(Default)]
 struct ProgressThrottle(Option<std::time::Instant>);
 impl ProgressThrottle {
@@ -83,7 +85,6 @@ pub async fn download(
     .await?;
     let mut completed = 0;
     let mut progress = ProgressThrottle::default();
-    let client = reqwest::Client::new();
     for file in &bundle.files {
         crate::legal_consent::require_local_download()?;
         anyhow::ensure!(!cancel.load(Ordering::Relaxed), "model download cancelled");
@@ -105,19 +106,11 @@ pub async fn download(
         let path = staging.join(&file.path);
         tokio::fs::create_dir_all(path.parent().unwrap()).await?;
         let mut output = tokio::fs::File::create(path).await?;
-        let mut response = cancellable_io(
-            &cancel,
-            client
-                .get(format!("https://huggingface.co/{repo}/resolve/{revision}/{source}"))
-                .send(),
-        )
-        .await?
-        .error_for_status()?;
+        let url = format!("https://huggingface.co/{repo}/resolve/{revision}/{source}");
+        let mut download = while_wanted(&cancel, Download::start(&url, 0)).await?;
         let mut hash = Sha256::new();
         let mut received = 0;
-        while let Some(chunk) = cancellable_io(&cancel, response.chunk()).await? {
-            crate::legal_consent::require_local_download()?;
-            anyhow::ensure!(!cancel.load(Ordering::Relaxed), "model download cancelled");
+        while let Some(chunk) = while_wanted(&cancel, download.chunk()).await? {
             received += chunk.len() as u64;
             anyhow::ensure!(
                 received <= file.size,
@@ -177,24 +170,6 @@ pub async fn download(
     )
     .await?;
     Ok(())
-}
-
-async fn cancellable_io<T>(
-    cancel: &AtomicBool,
-    operation: impl std::future::Future<Output = reqwest::Result<T>>,
-) -> anyhow::Result<T> {
-    crate::api::model_download::ensure_not_cancelled(cancel)?;
-    tokio::select! {
-        result = operation => Ok(result?),
-        _ = async {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                if cancel.load(Ordering::Acquire) || crate::legal_consent::require_local_download().is_err() {
-                    break;
-                }
-            }
-        } => anyhow::bail!("model download cancelled"),
-    }
 }
 
 async fn finish_validated_install(
@@ -263,23 +238,6 @@ fn promote_with_cleanup(
 
 #[cfg(test)]
 mod tests {
-    #[tokio::test]
-    async fn cancellation_interrupts_pending_network_io() {
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        let pending = async {
-            cancel.store(true, std::sync::atomic::Ordering::Release);
-            std::future::pending::<reqwest::Result<()>>().await
-        };
-        let error = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            super::cancellable_io(&cancel, pending),
-        )
-        .await
-        .expect("cancelled network I/O must not remain active")
-        .unwrap_err();
-        assert!(error.to_string().contains("cancelled"));
-    }
-
     #[tokio::test]
     async fn cancellation_during_validation_preserves_existing_install() {
         let root =

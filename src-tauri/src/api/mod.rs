@@ -6,6 +6,7 @@ pub(crate) mod cleanup_capture;
 pub(crate) mod usage;
 pub mod client;
 pub mod custom;
+pub(crate) mod fetch;
 pub mod gemini_types;
 pub mod github;
 pub(crate) mod model_download;

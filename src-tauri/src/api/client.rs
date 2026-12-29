@@ -1,8 +1,6 @@
 use std::io::Read;
 use std::sync::OnceLock;
 
-use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING};
-
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub fn get() -> &'static reqwest::Client {
@@ -30,17 +28,19 @@ pub fn hardened() -> &'static reqwest::Client {
 
 static DOWNLOAD: OnceLock<reqwest::Client> = OnceLock::new();
 
+/// For files and lists of any size. There is no limit for the whole request, only for silence.
 pub fn download() -> &'static reqwest::Client {
     DOWNLOAD.get_or_init(|| {
         reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .read_timeout(std::time::Duration::from_secs(30))
             .user_agent("Verenu/0.15.0")
             .build()
-            .expect("local model download client")
+            .expect("download client")
     })
 }
 
-const MAX_DECODED_JSON_BYTES: u64 = 32 * 1024 * 1024;
+pub(super) const MAX_DECODED_JSON_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum GzipJsonError {
@@ -59,31 +59,7 @@ impl std::fmt::Display for GzipJsonError {
 
 impl std::error::Error for GzipJsonError {}
 
-/// Starts a request that accepts gzip. Read its response with [`gzip_json`].
-///
-/// This is opt-in per request. Reqwest's `gzip` feature would turn compression
-/// on for every client and drop the Content-Length that downloads rely on.
-pub fn get_gzip(url: &str) -> reqwest::RequestBuilder {
-    get().get(url).header(ACCEPT_ENCODING, "gzip")
-}
-
-/// Parses a JSON response to [`get_gzip`], whether or not the server compressed it.
-pub async fn gzip_json<T: serde::de::DeserializeOwned>(
-    response: reqwest::Response,
-) -> Result<T, GzipJsonError> {
-    let compressed = response
-        .headers()
-        .get(CONTENT_ENCODING)
-        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"gzip"));
-    if !compressed {
-        return response.json().await.map_err(GzipJsonError::Request);
-    }
-    let body = response.bytes().await.map_err(GzipJsonError::Request)?;
-    let json = decode_gzip(&body, MAX_DECODED_JSON_BYTES).map_err(GzipJsonError::Decode)?;
-    serde_json::from_slice(&json).map_err(|error| GzipJsonError::Decode(error.into()))
-}
-
-fn decode_gzip(body: &[u8], limit: u64) -> std::io::Result<Vec<u8>> {
+pub(super) fn decode_gzip(body: &[u8], limit: u64) -> std::io::Result<Vec<u8>> {
     let mut decoded = Vec::new();
     flate2::read::MultiGzDecoder::new(body)
         .take(limit + 1)
@@ -151,26 +127,6 @@ mod tests {
             assert_eq!(response.bytes().await.unwrap(), body);
             assert!(!request.await.unwrap().contains("accept-encoding"));
         }
-    }
-
-    #[tokio::test]
-    async fn gzip_json_reads_a_response_the_server_did_not_compress() {
-        let (url, request) = serve_once(None, b"[1,2]".to_vec()).await;
-        let response = get_gzip(&url).send().await.unwrap();
-
-        assert_eq!(gzip_json::<Vec<u8>>(response).await.unwrap(), [1, 2]);
-        assert!(request.await.unwrap().contains("accept-encoding: gzip\r\n"));
-    }
-
-    #[tokio::test]
-    async fn gzip_json_rejects_a_truncated_body() {
-        let mut body = gzip(b"[1,2]");
-        body.truncate(body.len() - 4);
-        let (url, _request) = serve_once(Some("gzip"), body).await;
-        let response = get_gzip(&url).send().await.unwrap();
-
-        let error = gzip_json::<Vec<u8>>(response).await.unwrap_err();
-        assert!(matches!(error, GzipJsonError::Decode(_)));
     }
 
     #[test]
