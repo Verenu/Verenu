@@ -50,7 +50,8 @@ export function createSandbox({ template, target, environment, nodeModules }) {
   if (nodeModules) must(['cp', '-a', '--reflink=auto', nodeModules, path.join(repo, 'node_modules')], target);
   fs.copyFileSync(path.join(environment, 'CLAUDE.md'), path.join(target, 'CLAUDE.md'));
   fs.mkdirSync(path.join(repo, '.claude'), { recursive: true });
-  must(['cp', '-a', path.join(environment, 'skills'), path.join(repo, '.claude/skills')], target);
+  const skills = path.join(environment, 'skills');
+  if (fs.existsSync(skills)) must(['cp', '-a', skills, path.join(repo, '.claude/skills')], target);
   writeJson(path.join(state, 'github.json'), {});
   return { directory: target, repo, state, origin };
 }

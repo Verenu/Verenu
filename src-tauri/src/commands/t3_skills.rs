@@ -726,7 +726,7 @@ mod tests {
                 workspace_id: "default".into(),
                 revision: "1".into(),
                 skills: vec![crate::system::t3_skills::Skill {
-                    name: "babysit-pr".into(),
+                    name: "inspect-pr".into(),
                     display_name: None,
                     description: None,
                 }],
@@ -747,7 +747,7 @@ mod tests {
         assert!(catalog_for_destination(&snapshot(&value), "chrome.exe", false).is_none());
         assert!(catalog_for_destination(&snapshot(&value), "t3code", true).is_none());
         value.catalogs[0].skills.clear();
-        assert_eq!(captured.skills[0].name, "babysit-pr");
+        assert_eq!(captured.skills[0].name, "inspect-pr");
         assert!(captured_catalog(&snapshot(&value)).is_none());
         value = sample();
         value.expires_at = now();
@@ -836,16 +836,16 @@ mod tests {
     fn t3_excluded_skills_are_hidden_from_captured_catalog_but_kept_in_status() {
         let mut value = sample();
         value.catalogs[0].skills.push(Skill {
-            name: "file-pr".into(),
+            name: "release-notes".into(),
             display_name: None,
             description: None,
         });
-        value.excluded_skills = vec!["BABYSIT-PR".into()];
+        value.excluded_skills = vec!["INSPECT-PR".into()];
         let captured = captured_catalog(&snapshot(&value)).unwrap();
         assert_eq!(captured.skills.len(), 1);
-        assert_eq!(captured.skills[0].name, "file-pr");
+        assert_eq!(captured.skills[0].name, "release-notes");
         assert_eq!(status(&snapshot(&value)).skills.len(), 2);
-        value.excluded_skills.push("file-pr".into());
+        value.excluded_skills.push("release-notes".into());
         assert!(captured_catalog(&snapshot(&value)).is_none());
     }
 
@@ -871,18 +871,18 @@ mod tests {
             assert_eq!(value.error.as_deref(), Some(error));
             assert_eq!(
                 captured_catalog(&snapshot(&value)).unwrap().skills[0].name,
-                "babysit-pr"
+                "inspect-pr"
             );
             let mut updated = previous;
             updated[0].revision = "2".into();
-            updated[0].skills[0].name = "file-pr".into();
+            updated[0].skills[0].name = "release-notes".into();
             let timestamp = now();
             apply_refresh_result(&mut value, Ok(updated), timestamp);
             assert_eq!(value.fetched_at, timestamp);
             assert!(value.error.is_none());
             assert_eq!(
                 captured_catalog(&snapshot(&value)).unwrap().skills[0].name,
-                "file-pr"
+                "release-notes"
             );
         }
         assert!(captured_catalog(&store::SettingsSnapshot::from_pairs([(
@@ -926,7 +926,7 @@ mod tests {
                 .unwrap()
                 .skills[0]
                 .name,
-            "babysit-pr"
+            "inspect-pr"
         );
 
         commit_disconnect(&settings, || Ok(())).unwrap();
