@@ -11,8 +11,8 @@ description: Use when the user asks to create, open, file, ship, or ready a pull
    separable hunks.
 3. Update the branch's existing PR, or create one with the normal forge workflow.
 4. Follow the repository template. Describe the problem, resulting behavior,
-   verification, and gaps. For UI work, include inspected before/after public
-   screenshot URLs through `upload-file`.
+   verification, and gaps. For UI work, embed before/after screenshots
+   with `gh pr create --attach`, checked as `upload-file` describes.
 5. Inspect the actual PR's title, rendered body, diff, base, and pushed head.
    Refresh stale descriptions when scope changes and report check/review state.
 

@@ -59,7 +59,7 @@ reproduction, a screenshot. Use the most direct proof the change allows:
   and the repo has a test setup.
 - For UI and runtime behavior, run the app and look at the change. Green mocked
   tests do not prove that the user experience works. For UI changes, inspect
-  before/after screenshots and attach public URLs through `upload-file`.
+  before/after screenshots and embed them in the PR as `upload-file` describes.
 
 When you cannot find a way to prove a change, you do not have full confidence.
 Ask the user.
