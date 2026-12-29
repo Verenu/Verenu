@@ -4,6 +4,8 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Cloud dictation sends about half as much and waits about half as long on a weak signal. Recordings go to Groq, OpenAI, Google, AssemblyAI, and xAI as FLAC, which holds exactly the same sound as before. Verenu also connects to the service while you are still talking.
+- A slow upload is no longer cut off while it is still moving. Before, a 5-second dictation on a very weak signal always failed after 30 seconds. It now takes about 45 seconds and arrives.
 - Long dictations are split into paragraphs where you change topic, at every cleanup level. Before, Light told the model not to, so some models returned one block. Short ones stay whole, and you get a list only when you dictate one, also at Strong. Cleanup also drops more filler such as "like" and "you know", and keeps "like" where it means something. If you wrote your own cleanup prompt with the `{{ formatting_rules }}` tag, it gets the new rules too.
 - End a dictation with "okay, send it" and Verenu removes those words, pastes the rest, and presses Enter for you. You can change the phrase. Turn it on under **Settings → Text**, or for one context group under **More options**. It is off by default. Verenu presses Enter only after it has seen your text arrive in the same field you started in. If the paste fails, you move to another field, or the app does not show its text, as most terminals do not, nothing is pressed. Not available on Android, and dictation through the API never presses Enter.
 - Insights shows app names instead of IDs such as `com.discordapp.Discord` on desktop. An app that is no longer installed gets a name read from its ID.
