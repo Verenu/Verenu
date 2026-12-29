@@ -361,7 +361,11 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
     telemetry.start_stage(Stage::Transcription);
     let mut transcribed: Option<String> = None;
     let mut last_err: Option<anyhow::Error> = None;
-    for (index, (provider_id, model)) in transcription_model_chain(&cfg).into_iter().enumerate() {
+    let mut chain = chain_for_recording(transcription_model_chain(&cfg), &cfg.transcription_language, captured_audio.duration_ms as i64);
+    let mut next_index = 0;
+    while let Some((provider_id, model)) = chain.get(next_index).cloned() {
+        let index = next_index;
+        next_index += 1;
         let language = cfg.transcription_language.clone();
         let key = cfg.key_for_request(&provider_id);
         match transcribe_any(
@@ -405,7 +409,8 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
                     retryable,
                     trim_err(&e.to_string())
                 );
-                last_err = Some(e);
+                after_sync_failure(&mut chain, next_index, &provider_id, &model, &e);
+                note_error(&mut last_err, e);
             }
         }
     }

@@ -40,11 +40,15 @@ export type Candidate = {
   leads: boolean;
   /** A backup until someone turns it off. */
   backup: boolean;
+  /** A model that starts instead of this one, unless it was turned off. */
+  behind?: string;
   /** Typed or searched by the person, so it can be removed again. */
   added: boolean;
 };
 
-type Facts = { price: number; rank?: number; good?: boolean; leads?: false; backup?: false };
+type Facts = { price: number; rank?: number; good?: boolean; leads?: false; backup?: false; behind?: string };
+const SYNC = 'assemblyai/universal-3-6-pro';
+const RECORDED = 'assemblyai/assemblyai-stt-3-7';
 /** Too slow or too costly to be used without being asked. */
 const HELD = { leads: false, backup: false } as const;
 /** One figure from two prices per million tokens. A cleanup sends about twice as much as it gets back. */
@@ -56,15 +60,17 @@ const cleanupPrice = (perMillionIn: number, perMillionOut: number) => perMillion
  */
 const FACTS: Record<TaskType, Record<string, Facts>> = {
   transcription: {
-    'groq/whisper-large-v3-turbo': { price: 0.04, rank: 6 },
-    'groq/whisper-large-v3': { price: 0.111, rank: 4, good: true },
-    'google/gemini-3.5-flash-lite': { price: 0.06, rank: 7 },
+    'groq/whisper-large-v3-turbo': { price: 0.04, rank: 7 },
+    'groq/whisper-large-v3': { price: 0.111, rank: 5, good: true },
+    'google/gemini-3.5-flash-lite': { price: 0.06, rank: 8 },
     'google/gemini-3.5-transcribe': { price: 0.306, rank: 2, good: true, ...HELD },
-    'openai/gpt-transcribe': { price: 0.27, rank: 5, good: true },
+    'openai/gpt-transcribe': { price: 0.27, rank: 6, good: true },
     'xai/grok-voice-transcribe-2.0': { price: 0.1, rank: 1, good: true },
-    'assemblyai/universal-2': { price: 0.15, rank: 8 },
-    'assemblyai/assemblyai-stt-3-7': { price: 0.21, rank: 3, good: true },
-    'openrouter/openai/whisper-large-v3': { price: 0.115, rank: 4, good: true },
+    'assemblyai/universal-2': { price: 0.15, rank: 9 },
+    [RECORDED]: { price: 0.21, rank: 3, good: true, behind: SYNC },
+    // The generation before 3.7, so it ranks behind it. It answers much faster.
+    [SYNC]: { price: 0.3, rank: 4, good: true },
+    'openrouter/openai/whisper-large-v3': { price: 0.115, rank: 5, good: true },
   },
   cleanup: {
     'groq/qwen/qwen3.8-27b': { price: cleanupPrice(0.8, 4) },
@@ -102,7 +108,7 @@ export function candidates(step: TaskType, { providers, custom, known, labels, p
       const facts = FACTS[step][modelId(provider, id)];
       return {
         id: modelId(provider, id), provider, label, price: facts?.price ?? Infinity, rank: facts?.rank ?? Infinity,
-        good: facts?.good ?? step === 'cleanup', leads: facts !== undefined && facts.leads !== false, backup: facts?.backup !== false, added: false,
+        good: facts?.good ?? step === 'cleanup', leads: facts !== undefined && facts.leads !== false, backup: facts?.backup !== false, behind: facts?.behind, added: false,
       };
     });
     const added = (known[provider] ?? []).filter(model => !listed.some(entry => entry.id === modelId(provider, model))).map(model => {
@@ -162,6 +168,7 @@ export type PlanOptions = {
 
 /** The models of a step in the order they are tried. Empty when nothing can do it. */
 export function plan(step: TaskType, list: Candidate[], settings: PickerSettings, { main, local, compare = false }: PlanOptions = {}): string[] {
+  list = list.map(model => (list.some(other => other.id === model.behind && isBackup(step, other, settings)) ? { ...model, leads: false } : model));
   const first = main ?? best(step, list, settings)?.id ?? local;
   if (!first) return [];
   // Someone who picked a model on this computer did not ask for their words to go online when it fails.
@@ -203,6 +210,13 @@ function withCurrentNames(settings: PickerSettings): PickerSettings {
   return { ...settings, saved: rename(settings.saved), on: rename(settings.on), off: rename(settings.off) };
 }
 
+/** Someone who already dictates with the recorded AssemblyAI model stays there, because Sync costs more. */
+function withoutNewSync(chain: string[], settings: PickerSettings): PickerSettings {
+  const { transcription } = settings.off;
+  if (!chain.includes(RECORDED) || chain.includes(SYNC) || transcription.includes(SYNC)) return settings;
+  return { ...settings, off: { ...settings.off, transcription: [...transcription, SYNC] } };
+}
+
 /** What the picker knows when the page opens. */
 export function readPicker(saved: PickerSettings | null | undefined, chains: Chains, lists: Lists, compare = false): PickerSettings {
   const known = saved ? withCurrentNames(saved) : automatic('balanced');
@@ -210,17 +224,18 @@ export function readPicker(saved: PickerSettings | null | undefined, chains: Cha
   // Someone who used Verenu before the picker keeps every model they had. A step only counts as automatic where the picker
   // would have chosen the same first model, without a provider that was not already part of the order.
   const matches = (step: TaskType, priority: Priority) => {
-    const next = plan(step, lists[step], automatic(priority), { compare: compare && step === 'transcription' });
+    const next = plan(step, lists[step], withoutNewSync(chains.transcription, automatic(priority)), { compare: compare && step === 'transcription' });
     const providers = new Set(chains[step].map(id => splitModelId(id)?.provider));
     return next[0] === chains[step][0] && without(chains[step]).every(id => next.includes(id)) && next.every(id => providers.has(splitModelId(id)?.provider));
   };
   const priority = isNew('transcription') ? [known.priority, ...(['balanced', 'price', 'accuracy'] as const)].find(level => matches('transcription', level)) : undefined;
-  return STEPS.reduce((settings, step) => {
+  const read = STEPS.reduce((settings, step) => {
     const own = isNew(step)
       ? (lists[step].length > 0 || !isCloudModel(chains[step][0] ?? '')) && !(step === 'transcription' ? priority : matches(step, 'balanced'))
       : !sameOnline(known.saved[step], chains[step]);
     return own ? adopt(step, chains[step], lists[step], settings) : isNew(step) ? released(step, settings) : settings;
   }, { ...known, priority: priority ?? known.priority });
+  return withoutNewSync(chains.transcription, read);
 }
 
 /** Hands a step back to the picker. What was switched on or off by hand goes with it, because an order that was taken over is written down the same way. */

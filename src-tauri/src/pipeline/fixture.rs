@@ -120,7 +120,10 @@ pub async fn run_pipeline_fixture(
 
     let mut transcribed: Option<(String, String)> = None;
     let mut last_err: Option<anyhow::Error> = None;
-    for (provider_id, model) in transcription_model_chain(&request.config) {
+    let mut chain = chain_for_recording(transcription_model_chain(&request.config), &request.config.transcription_language, request.audio.duration_ms as i64);
+    let mut next_index = 0;
+    while let Some((provider_id, model)) = chain.get(next_index).cloned() {
+        next_index += 1;
         match transcribe_fixture_provider(&request.audio, &request.config, &provider_id, &model)
             .await
         {
@@ -133,7 +136,8 @@ pub async fn run_pipeline_fixture(
             }
             Ok(_) => {}
             Err(e) => {
-                last_err = Some(e);
+                after_sync_failure(&mut chain, next_index, &provider_id, &model, &e);
+                note_error(&mut last_err, e);
             }
         }
     }

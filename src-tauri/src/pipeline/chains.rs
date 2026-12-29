@@ -79,6 +79,111 @@ pub(super) fn transcription_model_chain(cfg: &store::PipelineConfig) -> Vec<(Str
     )
 }
 
+/// The recorded AssemblyAI flow. It stands in for the Sync API, with the same key.
+fn recorded_assemblyai() -> (String, String) {
+    (store::ASSEMBLYAI.into(), store::ASSEMBLYAI_STT_MODEL.into())
+}
+
+fn put_recorded_at(chain: &mut Vec<(String, String)>, index: usize) {
+    let recorded = recorded_assemblyai();
+    // It has already had its turn, or is about to have it.
+    if chain[..index].contains(&recorded) { return; }
+    chain.retain(|entry| *entry != recorded);
+    chain.insert(index, recorded);
+}
+
+/// Sends what the Sync API does not take to the recorded flow: very long recordings and the
+/// languages it does not know.
+pub(super) fn chain_for_recording(
+    mut chain: Vec<(String, String)>,
+    language: &str,
+    duration_ms: i64,
+) -> Vec<(String, String)> {
+    if !crate::api::transcription::sync_takes(language, duration_ms) {
+        if let Some(index) = chain.iter().position(|(provider, model)| crate::api::transcription::uses_sync(provider, model)) {
+            chain.remove(index);
+            put_recorded_at(&mut chain, index);
+        }
+    }
+    chain
+}
+
+/// Changes what is left of the chain after a Sync request failed. The recorded flow comes next,
+/// except after a wrong key, which no other AssemblyAI model would accept either.
+pub(super) fn after_sync_failure(
+    chain: &mut Vec<(String, String)>,
+    next: usize,
+    provider: &str,
+    model: &str,
+    error: &anyhow::Error,
+) {
+    if !crate::api::transcription::uses_sync(provider, model) { return; }
+    if crate::api::is_wrong_key_error(error) {
+        let mut index = 0;
+        chain.retain(|(provider, _)| { index += 1; index <= next || provider != store::ASSEMBLYAI });
+    } else {
+        put_recorded_at(chain, next);
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    const SYNC: &str = "assemblyai/universal-3-6-pro";
+    const RECORDED: &str = "assemblyai/assemblyai-stt-3-7";
+    const GROQ: &str = "groq/whisper-large-v3";
+
+    fn chain(ids: &[&str]) -> Vec<(String, String)> { ids.iter().map(|id| store::parse_model_id(id).unwrap()).collect() }
+
+    #[test]
+    fn what_sync_does_not_take_goes_to_the_recorded_flow() {
+        let minutes = |count: i64| count * 60_000;
+        for (language, duration, before, after) in [
+            ("en", minutes(19), vec![SYNC, GROQ], vec![SYNC, GROQ]),
+            ("en", minutes(20), vec![SYNC, GROQ], vec![RECORDED, GROQ]),
+            ("pl", 3000, vec![SYNC, GROQ, RECORDED], vec![RECORDED, GROQ]),
+            ("pl", 3000, vec![RECORDED, SYNC, GROQ], vec![RECORDED, GROQ]),
+            ("pl", 3000, vec![GROQ, SYNC], vec![GROQ, RECORDED]),
+            ("pl", 3000, vec![GROQ, RECORDED], vec![GROQ, RECORDED]),
+        ] {
+            assert_eq!(chain_for_recording(chain(&before), language, duration), chain(&after), "{language} {duration} {before:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_sync_request_tries_the_recorded_flow_before_the_backups() {
+        let busy = anyhow::anyhow!("Transcription API error status=503");
+        for (before, next, after) in [
+            (vec![SYNC, GROQ], 1, vec![SYNC, RECORDED, GROQ]),
+            (vec![SYNC], 1, vec![SYNC, RECORDED]),
+            (vec![SYNC, GROQ, RECORDED], 1, vec![SYNC, RECORDED, GROQ]),
+            // Comparing has already started the second model.
+            (vec![SYNC, GROQ], 2, vec![SYNC, GROQ, RECORDED]),
+            (vec![RECORDED, SYNC, GROQ], 2, vec![RECORDED, SYNC, GROQ]),
+        ] {
+            let mut now = chain(&before);
+            after_sync_failure(&mut now, next, "assemblyai", "universal-3-6-pro", &busy);
+            assert_eq!(now, chain(&after), "{before:?}");
+        }
+        let mut other = chain(&[GROQ, SYNC]);
+        after_sync_failure(&mut other, 1, "groq", "whisper-large-v3", &busy);
+        assert_eq!(other, chain(&[GROQ, SYNC]));
+    }
+
+    #[test]
+    fn a_wrong_key_is_not_tried_again() {
+        let refused = |status| crate::api::auth_status_error("AssemblyAI", "universal-3-6-pro", "-", status, crate::api::AuthErrorCategory::InvalidOrRevokedKey);
+        let mut now = chain(&[SYNC, RECORDED, GROQ, "assemblyai/universal-2"]);
+        after_sync_failure(&mut now, 1, "assemblyai", "universal-3-6-pro", &refused(401));
+        assert_eq!(now, chain(&[SYNC, GROQ]));
+        // An account without the Sync API may still have the recorded one.
+        let mut now = chain(&[SYNC]);
+        after_sync_failure(&mut now, 1, "assemblyai", "universal-3-6-pro", &refused(403));
+        assert_eq!(now, chain(&[SYNC, RECORDED]));
+    }
+}
+
 pub(super) fn cleanup_model_chain(cfg: &store::PipelineConfig) -> Vec<(String, String)> {
     model_chain(&cfg.cleanup_default_model, &cfg.cleanup_fallback_models)
 }

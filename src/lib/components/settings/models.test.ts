@@ -92,6 +92,7 @@ describe('catalogFor', () => {
     ['assemblyai/universal-3-5-pro', 'assemblyai/assemblyai-stt-3-7'],
     ['assemblyai/universal-3-pro', 'assemblyai/assemblyai-stt-3-7'],
     ['assemblyai/universal-2', 'assemblyai/universal-2'],
+    ['assemblyai/universal-3-6-pro', 'assemblyai/universal-3-6-pro'],
     ['openrouter/assemblyai/universal-3-5-pro', 'openrouter/assemblyai/universal-3-5-pro'],
     ['groq/whisper-large-v3', 'groq/whisper-large-v3'],
     ['openrouter/openai/whisper-1', 'openrouter/openai/whisper-1'],
@@ -111,9 +112,10 @@ describe('catalogFor', () => {
     expect(migrateSpeechPicks('groq/whisper-large-v3', [], true).dual).toBe(true);
   });
 
-  it('offers the current AssemblyAI models, the most accurate first', () => {
+  it('offers the current AssemblyAI models, the default first', () => {
     expect(catalogFor('transcription', 'assemblyai').map(({ id, label, tags, tier }) => ({ id, label, tags, tier }))).toEqual([
-      { id: 'assemblyai-stt-3-7', label: 'AssemblyAI-STT-3.7', tags: ['accurate'], tier: 'premium' },
+      { id: 'universal-3-6-pro', label: 'Universal-3.6 Pro (Sync)', tags: ['fast', 'accurate'], tier: 'premium' },
+      { id: 'assemblyai-stt-3-7', label: 'AssemblyAI-STT-3.7', tags: ['accurate'], tier: undefined },
       { id: 'universal-2', label: 'Universal-2', tags: ['fast', 'cheap'], tier: 'standard' },
     ]);
     expect(mergeProviderModelMap({ assemblyai: ['universal-2', 'universal-3-5-pro', 'assemblyai-stt-3-7'] }).assemblyai).toEqual(['universal-2', 'assemblyai-stt-3-7']);

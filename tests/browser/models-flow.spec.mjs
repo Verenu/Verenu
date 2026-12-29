@@ -322,6 +322,12 @@ flow('a retired AssemblyAI model moves to its replacement and nothing else chang
   // Opening the page again leaves the same picks.
   await openModels();
   expect(await speech(saved)()).toEqual(moved);
+  // The Sync model is offered, and only used once someone picks it.
+  await step(page, 'transcription').getByRole('button').first().click();
+  await menuOf(page, 'Speech').getByRole('menuitemradio', { name: 'Universal-3.6 Pro (Sync)' }).click();
+  await expect.poll(async () => (await speech(saved)())[0]).toBe('assemblyai/universal-3-6-pro');
+  await expect(row(page, 'assemblyai')).toContainText('Universal-3.6 Pro (Sync)');
+  await page.screenshot({ path: testInfo.outputPath('assemblyai-sync.png') });
   // A retired model as a backup moves too, without appearing twice.
   await setup(session, { ...ME, transcription_default_model: 'groq/whisper-large-v3', transcription_fallback_models: ['assemblyai/universal-3-5-pro', 'assemblyai/assemblyai-stt-3-7'] });
   await openModels();

@@ -543,13 +543,12 @@ async fn run_dual_transcription_candidates(
     telemetry: &PipelineTelemetry,
     empty_moonshine_model: &mut Option<String>,
 ) -> anyhow::Result<(String, String, String, Option<(String, String, String)>)> {
-    let chain = runtime_model_chain(Some(app), cfg, "transcription");
+    let mut chain = chain_for_recording(runtime_model_chain(Some(app), cfg, "transcription"), &cfg.transcription_language, audio.duration_ms as i64);
     let mut next_index = 0usize;
     let mut in_flight = tokio::task::JoinSet::<CandidateOutcome>::new();
     let mut successes = Vec::<(usize, String, String, String)>::new();
     let mut last_err: Option<anyhow::Error> = None;
     let mut heard_nothing = false;
-
     let mut offline = crate::system::connectivity::recently_confirmed_offline();
     loop {
         while next_index < chain.len() && successes.len() + in_flight.len() < 2 {
@@ -626,7 +625,8 @@ async fn run_dual_transcription_candidates(
                 {
                     offline = confirm_offline(app).await;
                 }
-                last_err = Some(error);
+                after_sync_failure(&mut chain, next_index, &provider, &model, &error);
+                note_error(&mut last_err, error);
             }
             Err(error) => {
                 log::warn!("pipeline: dual transcription task failed error={error}");
@@ -666,6 +666,19 @@ mod dual_selection_tests {
         assert!(chain_error(missing(), true).to_string().starts_with("Nothing transcribed"));
         assert!(chain_error(missing(), false).to_string().starts_with("Download"));
         assert!(chain_error(None, false).to_string().starts_with("Nothing transcribed"));
+    }
+
+    #[test]
+    fn a_refused_key_is_what_the_user_hears_about() {
+        let refused = |provider, model| crate::api::auth_401_error(provider, model, "-", crate::api::AuthErrorCategory::InvalidOrRevokedKey);
+        let mut last = None;
+        note_error(&mut last, refused("AssemblyAI", store::ASSEMBLYAI_SYNC_MODEL));
+        note_error(&mut last, anyhow::anyhow!("Groq is busy"));
+        assert!(crate::api::user_facing_error(&last.unwrap()).contains("AssemblyAI API key"));
+        // Other models work as before.
+        let mut last = Some(refused("Groq", "whisper-large-v3"));
+        note_error(&mut last, anyhow::anyhow!("OpenAI is busy"));
+        assert_eq!(last.unwrap().to_string(), "OpenAI is busy");
     }
 
     #[test]
@@ -797,11 +810,11 @@ async fn run_primary_transcription_chain(
     let mut last_err: Option<anyhow::Error> = None;
     let mut heard_nothing = false;
     let mut offline = crate::system::connectivity::recently_confirmed_offline();
-    for (provider_index, (provider_id, model)) in
-        runtime_model_chain(Some(app), cfg, "transcription")
-            .into_iter()
-            .enumerate()
-    {
+    let mut chain = chain_for_recording(runtime_model_chain(Some(app), cfg, "transcription"), &cfg.transcription_language, audio.duration_ms as i64);
+    let mut next_index = 0;
+    while let Some((provider_id, model)) = chain.get(next_index).cloned() {
+        let provider_index = next_index;
+        next_index += 1;
         if !candidate_available_offline(&provider_id, offline) {
             telemetry.provider_skipped(Stage::Transcription, &provider_id, &model, FailureCategory::Network);
             continue;
@@ -864,12 +877,19 @@ async fn run_primary_transcription_chain(
                     retryable,
                     trim_err(&e.to_string())
                 );
-                last_err = Some(e);
+                after_sync_failure(&mut chain, next_index, &provider_id, &model, &e);
+                note_error(&mut last_err, e);
             }
         }
     }
 
     Err(chain_error(last_err, heard_nothing))
+}
+
+/// Keeps the last error, or the one about a key that Sync refused, because that one can be fixed.
+pub(super) fn note_error(last_err: &mut Option<anyhow::Error>, error: anyhow::Error) {
+    let refused = |error: &anyhow::Error| crate::api::is_wrong_key_error(error) && error.to_string().contains(store::ASSEMBLYAI_SYNC_MODEL);
+    if !last_err.as_ref().is_some_and(refused) { *last_err = Some(error); }
 }
 
 /// Why no model in the chain produced text. A model that worked and heard nothing says more about
