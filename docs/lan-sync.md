@@ -78,10 +78,13 @@ deleted.
 
 ### The link
 
-Two paired devices keep one encrypted connection open (`link.rs`). An idle
-connection sends nothing except a TCP keepalive every 15 minutes. A change
-leaves about 20 ms after it is saved, usually in one packet, and nobody waits
-for a turn or an answer:
+Two paired devices exchange single encrypted packets (UDP). There is no
+connection to keep open, so an idle pair sends nothing at all. A change leaves
+about 20 ms after it is saved. It is one packet, and the other device answers
+with one packet of 9 bytes once the change is saved there. `line.rs` turns
+messages into packets, `office.rs` starts and restarts the exchange with each
+device, `lines.rs` connects both to the network, and `link.rs` decides what to
+send:
 
 - **What is sent.** Only changes the other device does not have. Rows that a
   device sent, or that it made itself, are never sent back to it. Settings and
@@ -95,20 +98,65 @@ for a turn or an answer:
   data (`ledger.rs`). A connection that breaks at any point continues from there.
   Nothing is lost and nothing arrives twice. A change that refers to a row that
   has not arrived is kept and applied once it does.
-- **Slow connections.** Old history only uses part of the connection, so a new
-  change never queues behind it. The cleanup cache stays home when an answer
-  takes longer than 30 ms.
-- **Lost signal.** While changes wait and nothing answers, Verenu dials again in
-  parallel on every known address, and starts a new attempt every 1.5 seconds.
-  The first connection that gets through wins. A reconnect resumes the TLS
-  session, and the certificate pin is checked every time.
-- **Two connections at once.** If both devices dial at the same moment, both
-  keep the one opened by the device with the smaller identifier. Otherwise the
-  newer connection replaces the older one.
+- **Slow networks.** Old history only uses part of the way, so a new change
+  never queues behind it. The cleanup cache stays home when an answer takes
+  longer than 30 ms.
+- **Lost packets.** A packet without an answer is sent again after a little more
+  than the usual round trip. Packets can arrive twice or in any order; each one
+  is used once.
+- **Lost signal.** After three attempts, only an 11-byte question goes out, less
+  and less often: a fifteenth of the time the other device has been away, and an
+  eighth after ten minutes, at most every 15 minutes. A new change, another
+  network, or any sign of life starts an attempt at once, and everything that
+  waits follows.
+- **Moving.** A device that changes networks keeps going from its new address.
+  The other one follows the first valid packet from there.
+
+### Starting without a connection
+
+The first packet to a device is a call. It names nobody in readable form, and
+only the called device can read it. The answer makes fresh keys, and everything
+personal waits for it: a call contains a greeting with positions in the change
+log and no names or text. Somebody who steals a device later cannot read what
+was sent before.
+
+The handshake is Noise `KK` with X25519, ChaCha20-Poly1305, and SHA-256. Its key
+is derived from the device's identity key, so there is no other secret to store.
+Paired devices give each other the public half inside the pinned TLS connection,
+and SQLite keeps it in `sync_lines`. That row goes away when a device is removed or
+gets another certificate. Packets use AES-256-CCM with an 8-byte tag, as the TLS suites
+for small devices do. A longer tag would add 8 bytes to every packet. Eight
+bytes mean that a guess is right once in 2^64 packets, and a line ends after
+2^20 wrong ones.
+
+A call that is repeated or recorded and sent again has no effect: each one
+carries a time that has to be newer than that of the last call from that device.
+Packets that are not from a paired device get no answer at all.
+
+### When packets cannot be used
+
+A TLS connection remains for the first contact after pairing, for the exchange
+of public keys, and for networks that block UDP. A device first calls for up to
+three seconds and then connects. If the call is answered later, the pair moves
+to packets. If the connection works and packets do not, the pair stays on the
+connection and tries packets again after 10 minutes, then after twice as long,
+up to a day, or at once on another network. On a connection:
+
+- An idle pair sends a TCP keepalive every 15 minutes.
+- While changes wait and nothing answers, Verenu dials again in parallel on
+  every known address, and starts a new attempt every 1.5 seconds. The first
+  connection that gets through wins. A reconnect resumes the TLS session, and
+  the certificate pin is checked every time.
+- If both devices dial at the same moment, both keep the connection opened by the
+  device with the smaller identifier. Otherwise the newer one replaces the older.
+
+### The format
 
 `wire.rs` writes every change with each field guessed from the ones before it,
 and `sync-codec` compresses the result. Both devices train the same model on what
-they exchange, starting from the short text in `sync-codec/src/prime.txt`. New
+they exchange, starting from the short text in `sync-codec/src/prime.txt`. Before
+the first new change on a line, both also train it on the 150 newest dictations
+that they share. They compare a checksum first, and skip this when it differs. New
 rows are named by time, change number, and device, which the other device already
 knows, so an identifier costs nothing. The format has a name, `transport::LINK`,
 that the devices compare during the TLS handshake. A test fails when the bytes
@@ -129,8 +177,9 @@ A device on an older build, or on one with another version of the link format,
 uses the previous protocol instead: a session of JSON messages after each edit
 and every 30 seconds, with a cursor for each direction, batches of 400 changes
 that wait for an answer, and snapshots for new or stale peers. The TLS handshake
-chooses, so no extra round trip is needed. Both protocols keep the same change
-log and positions, and a pair can move between them at any time.
+chooses, so no extra round trip is needed. A call to a device that changed its
+version is not answered, and the pair falls back to TLS. Both protocols keep the
+same change log and positions, and a pair can move between them at any time.
 
 ### Different Verenu versions
 
@@ -192,7 +241,7 @@ They do not grant access without the code exchange. The editor rejects details
 for a different paired device. An empty connection restores LAN-only routing.
 MagicDNS names and HTTPS URLs are not accepted by this raw TLS transport.
 
-Tailscale Serve can also forward this raw TLS connection. On the receiving
+Tailscale Serve can also forward this raw TLS connection. It does not forward UDP. On the receiving
 device, configure a private TCP forwarder to `tcp://127.0.0.1:<sync-port>` using
 `tailscale serve --bg --tcp=<serve-port> tcp://127.0.0.1:<sync-port>`. Use the
 device's Tailscale IPv4 address and the Serve port in its connection details;
@@ -202,7 +251,9 @@ not HTTPS or TLS termination, so Verenu can verify its own certificate pin.
 Choose an unused Serve port and remove only that forwarder when finished.
 
 Both devices must be running Verenu and connected to Tailscale. Firewalls and
-tailnet access rules must allow the shown TCP sync port from the other device.
+tailnet access rules must allow the shown sync port from the other device, for
+TCP and UDP. With TCP alone, sync works but stays on a connection. If only one of
+the two devices can be reached from outside, that is enough.
 If the address or listener port changes, copy fresh details and update the
 connection on its peers. Do not expose the browser development backend.
 
@@ -275,7 +326,7 @@ rows rather than re-pairing before each session.
 
 `npm run bench:sync` runs the real `SyncManager` of two devices in two Linux
 network namespaces joined by a virtual cable, and counts every byte and packet
-on that cable, including IP, TCP, and TLS. netem shapes the cable, so the PC's
+on that cable, including IP, UDP, TCP, and TLS. netem shapes the cable, so the PC's
 own network is not touched. Data directories are temporary. The dictated text is
 a public-domain book, downloaded once to `~/.cache/verenu/sync-bench/`.
 
@@ -296,8 +347,11 @@ On `rtt` the time in seconds equals the number of round trips.
 | `few`, `lot` | The signal is gone for 45 seconds while one device adds 3 dictations and 2 words, or 500 and 20 |
 | `first` | First pairing with 2,000 dictations |
 | `cut` | The same, with the signal gone for 20 seconds in the middle |
+| `restart` | One app is killed, misses 3 dictations and 2 words, and starts again |
+| `detour` | UDP is blocked while the pair uses it, then the signal is gone |
 
-Useful options are `--link onebar,quarter`, `--scenario edits,few`, `--reps 10`,
+`--wall udp` blocks UDP, and `--wall answers` only lets replies in, like most
+home routers. Other useful options are `--link onebar,quarter`, `--scenario edits,few`, `--reps 10`,
 `--history 2000`, `--out result.json`, and `--log debug`. It needs Linux with
 `unshare`, `tc`, `nft`, and `Xvfb`, and no root. A run fails if the two devices
 do not hold the same data at the end.
