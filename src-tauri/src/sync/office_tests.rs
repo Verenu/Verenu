@@ -405,6 +405,21 @@ async fn packets_from_the_past_change_nothing() {
 
 /// Random work on three devices, with packets lost, apps restarted, and devices moving to
 /// other addresses at any moment.
+#[test]
+fn a_clock_that_was_set_back_brings_no_old_call_back() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    meet(&a, &b);
+    let tomorrow = chrono::Utc::now().timestamp_millis() + 86_400_000;
+    let near = a.db.lock().unwrap();
+    near.execute("UPDATE sync_lines SET called = ?1", [tomorrow]).unwrap();
+    let old = sync_store::next_call(&near, B).unwrap();
+    let far = b.db.lock().unwrap();
+    assert!(sync_store::note_call(&far, A, old).unwrap());
+    sync_store::save_line_key(&far, A, &keys(A).public, sync_store::calls_until(&near, B).unwrap()).unwrap();
+    assert!(!sync_store::note_call(&far, A, old).unwrap(), "an old call counts again");
+    assert!(sync_store::note_call(&far, A, sync_store::next_call(&near, B).unwrap()).unwrap());
+}
+
 async fn random_life(seed: u64) {
     let mut random = StdRng::seed_from_u64(seed);
     let devices = [Device::new(A), Device::new(C), Device::new(B)];

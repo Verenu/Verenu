@@ -161,12 +161,12 @@ pub fn ensure_line_schema(conn: &Connection) -> rusqlite::Result<()> {
         CREATE TRIGGER IF NOT EXISTS sync_line_replace AFTER UPDATE OF cert_fp ON sync_peers WHEN OLD.cert_fp <> NEW.cert_fp BEGIN DELETE FROM sync_lines WHERE device_uuid = NEW.device_uuid; END;")
 }
 
-/// `now_ms` is the other device's clock. Calls from before this connection no longer count.
-pub fn save_line_key(conn: &Connection, device_uuid: &str, key: &[u8; 32], now_ms: i64) -> Result<()> {
+/// `until_ms` comes from the other device's [`calls_until`]. Its calls up to then no longer count.
+pub fn save_line_key(conn: &Connection, device_uuid: &str, key: &[u8; 32], until_ms: i64) -> Result<()> {
     conn.execute(
         "INSERT INTO sync_lines (device_uuid, key, last_call) SELECT device_uuid, ?2, ?3 FROM sync_peers WHERE device_uuid = ?1
          ON CONFLICT(device_uuid) DO UPDATE SET key = excluded.key, last_call = excluded.last_call",
-        params![device_uuid, key, now_ms],
+        params![device_uuid, key, until_ms],
     )?;
     Ok(())
 }
@@ -181,6 +181,13 @@ pub fn line_keys(conn: &Connection) -> Result<Vec<LineKey>> {
 /// the clock was set back.
 pub fn next_call(conn: &Connection, device_uuid: &str) -> Result<i64> {
     Ok(conn.query_row("UPDATE sync_lines SET called = MAX(called + 1, ?2) WHERE device_uuid = ?1 RETURNING called", params![device_uuid, chrono::Utc::now().timestamp_millis()], |r| r.get(0))?)
+}
+
+/// A time that no call to a device so far is later than.
+/// The clock alone would not do after it was set back.
+pub fn calls_until(conn: &Connection, device_uuid: &str) -> Result<i64> {
+    let called: Option<i64> = conn.query_row("SELECT called FROM sync_lines WHERE device_uuid = ?1", [device_uuid], |r| r.get(0)).optional()?;
+    Ok(called.unwrap_or(0).max(chrono::Utc::now().timestamp_millis()))
 }
 
 /// Notes an answered call. Returns false if it is not newer than the last one.

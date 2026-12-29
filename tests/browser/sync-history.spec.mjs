@@ -59,7 +59,10 @@ test('open Text settings reflects voice commands after sync without remount or a
   }
 });
 
-test('Home refreshes imported history and totals when sync completes', async ({ page, session }) => {
+for (const [when, event, payload] of [
+  ['when sync completes', 'verenu:sync-status', { state: 'synced' }],
+  ['for a change over an open link', 'verenu:sync-data-changed', { tables: ['history'] }],
+]) test(`Home refreshes imported history and totals ${when}`, async ({ page, session }) => {
   const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
   const manifest = JSON.parse(await fs.readFile(path.join(directory, 'session.json'), 'utf8'));
   expect(manifest.syntheticSeed, 'Use disposable public fixture data').toBe(true);
@@ -81,10 +84,10 @@ test('Home refreshes imported history and totals when sync completes', async ({ 
       await emit('verenu:sync-status', { state: 'syncing' });
     });
     await expect(page.getByText(text, { exact: true })).toHaveCount(0);
-    await page.evaluate(async () => {
+    await page.evaluate(async ([event, payload]) => {
       const { emit } = await import('/src/lib/tauri.ts');
-      await emit('verenu:sync-status', { state: 'synced' });
-    });
+      await emit(event, payload);
+    }, [event, payload]);
     await expect(page.getByText(text, { exact: true })).toBeVisible();
     await expect(page.locator('.stat-num').first()).toHaveText((before.total_words + 3).toLocaleString('en-US'));
   } finally {

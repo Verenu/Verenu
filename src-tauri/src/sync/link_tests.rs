@@ -17,11 +17,15 @@ pub(super) const A: &str = "11111111-1111-4111-8111-111111111111";
 pub(super) const B: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 pub(super) const C: &str = "77777777-7777-4777-8777-777777777777";
 
-pub(super) struct Device { pub uuid: &'static str, pub db: DbHandle, pub host: Arc<TestHost>, pub changed: watch::Sender<u64> }
+pub(super) struct Device {
+    pub uuid: &'static str, pub db: DbHandle, pub host: Arc<TestHost>, pub changed: watch::Sender<u64>,
+    /// A word this device adds the moment its next link is ready.
+    when_ready: Arc<Mutex<Option<&'static str>>>,
+}
 
 impl Device {
     pub fn new(uuid: &'static str) -> Self {
-        Self { uuid, db: test_db(uuid), host: Arc::new(TestHost::new(uuid)), changed: watch::channel(0).0 }
+        Self { uuid, db: test_db(uuid), host: Arc::new(TestHost::new(uuid)), changed: watch::channel(0).0, when_ready: Arc::default() }
     }
 
     pub fn pair(&self, other: &Device) { pair_test_dbs(&self.db, &other.db, self.uuid, other.uuid); }
@@ -115,13 +119,14 @@ fn join_until(a: &Device, b: &Device, limit: u64) -> Joined {
         let (db, host, peer, changed) = (device.db.clone(), device.host.clone(), peer.uuid, device.changed.subscribe());
         let (settled_tx, applied) = (settled_tx.clone(), applied.clone());
         let changed_tx = device.changed.clone();
+        let when_ready = device.when_ready.clone();
         tasks.push(tokio::spawn(async move {
             link::run(&db, host.as_ref(), stream, peer, index == 0, changed, control, |event| match event {
                 Event::Settled => { settled_tx.send_modify(|settled| settled[index] = true); }
                 Event::Busy => { settled_tx.send_modify(|settled| settled[index] = false); }
                 // The app notices every commit. Other links of this device then relay it.
                 Event::Applied(summary) => { applied.lock().unwrap()[index] += summary.applied; changed_tx.send_modify(|count| *count += 1); }
-                Event::Ready => {}
+                Event::Ready => if let Some(term) = when_ready.lock().unwrap().take() { db::insert_dictionary_entry_returning(&db, term, None, None).unwrap(); }
             }).await
         }));
     }
@@ -245,6 +250,94 @@ async fn after_a_dead_spot_the_newest_dictation_comes_first() {
     let link = join(&a, &b);
     link.flush().await;
     assert_eq!(*link.applied.lock().unwrap(), [0, 0], "nothing is sent twice");
+    link.close().await;
+}
+
+#[tokio::test]
+async fn a_change_between_the_greeting_and_the_first_page_is_not_lost() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    for index in 0..30 { a.word(&format!("Old{index}")); }
+    *a.when_ready.lock().unwrap() = Some("Between");
+    let link = join(&a, &b);
+    link.flush().await;
+    a.word("Later");
+    link.flush().await;
+    link.close().await;
+    assert_eq!(b.count("SELECT COUNT(*) FROM dictionary WHERE term IN ('Between','Later')"), 2);
+    assert_eq!(a.contents(), b.contents());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_to_sync_now_waits_for_the_other_devices_history() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    let link = join(&a, &b);
+    link.flush().await;
+    // Far more than one window, because random text hardly gets smaller.
+    for _ in 0..600 { a.dictate(&std::array::from_fn::<_, 6, _>(|_| uuid::Uuid::new_v4().to_string()).join(" "), CLEAN); }
+    while b.count("SELECT COUNT(*) FROM transcriptions") == 0 { tokio::time::sleep(Duration::from_millis(1)).await; }
+    tokio::time::timeout(Duration::from_secs(20), link.handles[1].flush()).await.unwrap().unwrap();
+    assert_eq!(b.count("SELECT COUNT(*) FROM transcriptions"), 600);
+    link.close().await;
+}
+
+#[tokio::test]
+async fn a_device_that_was_removed_meanwhile_gets_no_link() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    a.dictate(RAW, CLEAN);
+    b.dictate(RAW, CLEAN);
+    sync_store::remove_peer(&a.db.lock().unwrap(), B).unwrap();
+    let link = join(&a, &b);
+    for (task, expected) in link.tasks.into_iter().zip([Some("not paired with this device"), None]) {
+        let error = tokio::time::timeout(Duration::from_secs(20), task).await.expect("the link went on").unwrap().unwrap_err();
+        if let Some(expected) = expected { assert_eq!(error.to_string(), expected); }
+    }
+    assert_eq!((a.count("SELECT COUNT(*) FROM transcriptions"), b.count("SELECT COUNT(*) FROM transcriptions")), (1, 1));
+}
+
+/// Two devices rename a Context and add a snippet to it. A third hears about both names
+/// before it has either snippet, so both changes have to wait there.
+#[tokio::test]
+async fn of_two_waiting_versions_of_a_row_the_newer_one_wins() {
+    let (a, b, c) = (Device::new(A), Device::new(B), Device::new(C));
+    b.pair(&a);
+    b.pair(&c);
+    let shared = db::insert_context_returning(&a.db, "Shared", None, None, None, None, false).unwrap().id;
+    for other in [&a, &c, &a] { let link = join(&b, other); link.flush().await; link.close().await; }
+    let there = c.count("SELECT id FROM contexts WHERE name='Shared'");
+    for (device, id, name, trigger) in [(&a, shared, "Older", "one"), (&c, there, "Newer", "two")] {
+        db::insert_snippet_returning(&device.db, trigger, "text", "", Some(id)).unwrap();
+        db::update_context(&device.db, id, name).unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let sent = |device: &Device| super::ledger::changes(&device.db.lock().unwrap(), B, 0, 1000).unwrap().0;
+    let (from_a, from_c) = (sent(&a), sent(&c));
+    let conn = b.db.lock().unwrap();
+    for names in [true, false] {
+        for (peer, ops) in [(C, &from_c), (A, &from_a)] {
+            let ops = ops.iter().filter(|op| if names { op.table == "contexts" } else { op.table == "snippets" }).cloned().collect();
+            super::ledger::apply(&conn, b.host.as_ref(), peer, ops).unwrap();
+        }
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM sync_waiting"), i64::from(names));
+    }
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM contexts WHERE name='Newer'"), 1);
+}
+
+#[tokio::test]
+async fn a_new_vocabulary_expiration_is_confirmed_by_the_other_device() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    let link = join(&a, &b);
+    link.flush().await;
+    db::set_vocabulary_expiration(&a.db, Some(30)).unwrap();
+    a.poke();
+    link.flush().await;
+    for (device, peer) in [(&a, B), (&b, A)] {
+        let confirmed = "SELECT COUNT(*) FROM vocabulary_policy_peer p JOIN sync_setting_meta s ON s.key='vocabulary_expiration_policy' AND s.ts_ms=p.ts_ms AND s.origin=p.origin";
+        assert_eq!(device.count(confirmed), 1, "{} waits for {peer}", device.uuid);
+    }
     link.close().await;
 }
 

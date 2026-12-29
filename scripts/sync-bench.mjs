@@ -245,6 +245,8 @@ class Lab {
   record(row) {
     const full = { label: args.label ?? '', link: this.link, ...row };
     this.rows.push(full);
+    // The rest is still measured, but a run that lost or missed something must not look fine.
+    if (full.failed || full.equal === false || full.missed) process.exitCode = 1;
     log(JSON.stringify(full));
     if (args.out) fs.writeFileSync(args.out, JSON.stringify(this.rows, null, 1));
   }
@@ -320,7 +322,8 @@ class Lab {
       arrived: await b.query('SELECT COUNT(*) FROM transcriptions'), expected: total });
   }
 
-  /** Packets stop getting through although connections still would. Then nothing does. */
+  /** The signal goes and comes back. Then packets stop getting through although connections
+      still would, and then nothing does. */
   async detour() {
     const [a, b] = this.pair;
     const rename = async (name) => {
@@ -330,6 +333,10 @@ class Lab {
     };
     const now = async () => { const started = Date.now(); const { error } = await a.send('sync'); return { ms: Date.now() - started, error }; };
     this.record({ scenario: 'sync now', ...await now() });
+    this.cut();
+    this.record({ scenario: 'sync now without signal', ...await now() });
+    this.restore();
+    this.record({ scenario: 'signal back', ms: await rename('Detour zero') });
     this.enter.forEach((enter) => { const [command, ...prefix] = [...enter, 'bash', '-c', "nft 'add chain inet bench late { type filter hook input priority 1; meta l4proto udp drop; }'"]; execFileSync(command, prefix); });
     this.record({ scenario: 'packets blocked', ms: await rename('Detour one') });
     this.record({ scenario: 'then', ms: await rename('Detour two') });

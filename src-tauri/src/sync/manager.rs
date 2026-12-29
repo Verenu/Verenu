@@ -1828,8 +1828,12 @@ impl SyncManager {
                 }
                 Ok(())
             }
-            // The other device got through first.
-            Err(_) if self.inner.links.has(peer_uuid) => Ok(()),
+            // The other device got through first, or a silent line is still waiting for its signal.
+            Err(_) if self.inner.links.has(peer_uuid) => {
+                let result = self.await_link(peer_uuid, None, manual).await;
+                if result.is_err() { self.set_status(peer_uuid, PeerState::Offline, None); }
+                result
+            }
             Err(err) => {
                 let message = format!("{err:#}");
                 log::warn!("sync: session with {peer_uuid} failed: {message}");

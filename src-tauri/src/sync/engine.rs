@@ -3895,6 +3895,10 @@ pub(super) fn apply_shared_items(conn: &Connection, host: &dyn SyncHost, peer: &
     }
     let changed = apply_settings_exchange(conn, host, &settings)? + usize::from(apply_vocabulary_policy(conn, peer, &settings)?);
     if !topology.is_empty() {
+        // The other device does not send back a policy it took over, only that it has it now.
+        for entry in serde_json::from_value::<Vec<VocabularyTopology>>(topology.clone().into())?.iter().filter(|entry| entry.device == peer) {
+            conn.execute("INSERT INTO vocabulary_policy_peer(device_uuid,ts_ms,origin) VALUES (?1,?2,?3) ON CONFLICT(device_uuid) DO UPDATE SET ts_ms=excluded.ts_ms,origin=excluded.origin", params![peer, entry.policy_ts, entry.policy_origin])?;
+        }
         apply_vocabulary_topology(conn, &[SettingRecord { key: VOCABULARY_TOPOLOGY.into(), value: topology.into(), ts_ms: 0, origin: String::new() }])?;
     }
     summary.settings = changed > 0;

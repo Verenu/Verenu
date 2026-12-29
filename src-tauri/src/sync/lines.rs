@@ -1,6 +1,7 @@
 //! Lines of single packets to the paired devices (see `office`), on the UDP port with the
 //! same number as the TCP port. Where packets do not get through, a connection takes over.
 
+use std::future::Future;
 use std::sync::atomic::AtomicBool;
 
 use tokio::net::UdpSocket;
@@ -82,6 +83,24 @@ impl Lines {
         let slept = last.is_some_and(|last| now.duration_since(last).is_ok_and(|passed| passed > ASLEEP));
         if moved { self.detours.lock().expect("detours lock").clear(); }
         if moved || slept { self.order(Order::Wake { moved }); }
+    }
+}
+
+/// Waits for a call to be answered, and starts `otherwise` next to it when that takes long.
+/// Returns `None` once the call is answered.
+async fn answered_or<T>(mut told: oneshot::Receiver<()>, wait: bool, otherwise: impl Future<Output = T>) -> Option<T> {
+    if wait {
+        match tokio::time::timeout(CALL_PATIENCE, &mut told).await {
+            Ok(Ok(())) => return None,
+            // The call is off, and a receiver must not be asked twice.
+            Ok(Err(_)) => return Some(otherwise.await),
+            Err(_) => {}
+        }
+    }
+    tokio::select! {
+        biased;
+        Ok(()) = &mut told => None,
+        result = otherwise => Some(result),
     }
 }
 
@@ -171,16 +190,12 @@ impl SyncManager {
         let uuid = peer.device_uuid.as_str();
         // One call goes on until the other device is there. Wait for it only at first.
         let ringing = self.inner.links.lines.ringing.lock().expect("ringing lock").contains_key(uuid);
-        let Some(mut told) = self.call(uuid, addresses, false) else { return self.run_client_session(peer, addresses, finish, patience).await };
-        let answered = (finish || !ringing) && matches!(tokio::time::timeout(CALL_PATIENCE, &mut told).await, Ok(Ok(())));
-        if !answered {
-            tokio::select! {
-                biased;
-                Ok(()) = &mut told => {}
-                result = self.run_client_session(peer, addresses, finish, patience) => return result,
-            }
+        let connect = self.run_client_session(peer, addresses, finish, patience);
+        let Some(told) = self.call(uuid, addresses, false) else { return connect.await };
+        match answered_or(told, finish || !ringing, connect).await {
+            Some(result) => result,
+            None => self.await_link(uuid, None, finish).await.map(|()| None),
         }
-        self.await_link(uuid, None, finish).await.map(|()| None)
     }
 
     /// Moves settled connections over to lines, which cost nothing while idle.
@@ -243,6 +258,9 @@ impl SyncManager {
                 if matches!(event, Event::Ready) && !greeted {
                     greeted = true;
                     links.replace(&peer, Running::new(id, handle.clone(), Carrier::Packets { silent: None, redial: Instant::now() }));
+                    // Unpairing ends only the links it can see, and this one was not there yet.
+                    let paired = manager.lock_db().and_then(|conn| sync_store::get_peer(&conn, &peer)).is_ok_and(|peer| peer.is_some());
+                    if !paired { handle.close(); }
                     if let Some(detour) = links.lines.detours.lock().expect("detours lock").get_mut(&peer) { detour.until = Instant::now(); }
                     links.lines.picked_up(&peer, true);
                 }
@@ -263,5 +281,24 @@ impl SyncManager {
             }
             manager.inner.emit_devices_changed();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_is_called_off_leaves_it_to_a_connection() {
+        for wait in [true, false] {
+            let (tell, told) = oneshot::channel();
+            drop(tell);
+            assert_eq!(answered_or(told, wait, async { "connected" }).await, Some("connected"));
+
+            let (tell, told) = oneshot::channel();
+            let answer = async { tokio::time::sleep(CALL_PATIENCE * 2).await; let _ = tell.send(()); };
+            let (result, ()) = tokio::join!(answered_or(told, wait, std::future::pending::<&str>()), answer);
+            assert_eq!(result, None);
+        }
     }
 }

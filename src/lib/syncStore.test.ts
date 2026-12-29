@@ -7,7 +7,7 @@ vi.mock('./stores.svelte', () => stores);
 vi.mock('./contextsStore.svelte', () => ({ loadContexts: vi.fn() }));
 import { listenForSyncCompletion, startSyncListeners, syncStore } from './syncStore.svelte';
 
-type SyncEventHandler = (event?: { payload?: { tables?: string[] } }) => void;
+type SyncEventHandler = (event?: { payload?: { tables?: string[]; state?: string } }) => void;
 let handlers: Map<string, SyncEventHandler>;
 let doc: EventTarget & { hidden: boolean };
 let stop: (() => void) | undefined;
@@ -52,13 +52,16 @@ it('refreshes the legacy dictionary store when a mapping-only sync lands', async
 it('refreshes history consumers only after a sync commits, including counter-only sessions', async () => {
   const refresh = vi.fn();
   const cleanup = await listenForSyncCompletion(refresh);
-  const handler = ipc.listen.mock.calls[ipc.listen.mock.calls.length - 1][1];
+  const handler = handlers.get('verenu:sync-status')!;
   for (const state of ['connecting', 'syncing', 'error', 'offline']) handler({ payload: { state } });
   expect(refresh).not.toHaveBeenCalled();
   handler({ payload: { state: 'synced' } });
   expect(refresh).toHaveBeenCalledTimes(1);
+  // A link that stays open reports what arrives without another state.
+  handlers.get('verenu:sync-data-changed')!({ payload: { tables: ['history'] } });
+  expect(refresh).toHaveBeenCalledTimes(2);
   cleanup();
-  expect(handlers.has('verenu:sync-status')).toBe(false);
+  expect(handlers.has('verenu:sync-status') || handlers.has('verenu:sync-data-changed')).toBe(false);
 });
 
 it('reacts to hidden incoming pairing events and retains the missed-event fallback', async () => {

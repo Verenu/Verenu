@@ -349,7 +349,7 @@ On `rtt` the time in seconds equals the number of round trips.
 | `first` | First pairing with 2,000 dictations |
 | `cut` | The same, with the signal gone for 20 seconds in the middle |
 | `restart` | One app is killed, misses 3 dictations and 2 words, and starts again |
-| `detour` | UDP is blocked while the pair uses it, then the signal is gone |
+| `detour` | Sync now without a signal, then UDP is blocked while the pair uses it, then the signal is gone |
 
 `--wall udp` blocks UDP, and `--wall answers` only lets replies in, like most
 home routers. Other useful options are `--link onebar,quarter`, `--scenario edits,few`, `--reps 10`,
