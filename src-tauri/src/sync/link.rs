@@ -40,6 +40,8 @@ const EARLY: usize = 20;
 const MAX_ROWS: usize = 200;
 const LAZY_ACK: Duration = Duration::from_secs(300);
 const HOUSEKEEPING: Duration = Duration::from_secs(6 * 3600);
+/// The shortest time between two rounds of small jobs.
+const CHORES: Duration = Duration::from_secs(10);
 /// The cleanup cache only saves a repeated request, so it never uses a slow link.
 const FAST: Duration = Duration::from_millis(30);
 
@@ -432,7 +434,8 @@ async fn work(
         session.answer_asks();
         session.report(&mut event);
         let owed = session.owes.map(|at| at + LAZY_ACK);
-        let deadline = owed.unwrap_or(session.kept_house + HOUSEKEEPING).min(session.kept_house + HOUSEKEEPING);
+        let chores = session.kept_house + if session.waits_for_history() { CHORES } else { HOUSEKEEPING };
+        let deadline = owed.map_or(chores, |owed| owed.min(chores));
         tokio::select! {
             biased;
             _ = control.stop.wait_for(|stop| *stop) => {
@@ -524,8 +527,16 @@ impl<'a> Session<'a> {
         })
     }
 
-    fn hello(&self) -> Result<Hello> {
+    /// The database, as long as the two devices are paired. Unpairing holds the same lock, so
+    /// after it nothing more is read or saved for that device.
+    fn conn(&self) -> Result<std::sync::MutexGuard<'a, rusqlite::Connection>> {
         let conn = lock(self.db)?;
+        ensure!(sync_store::get_peer(&conn, &self.peer)?.is_some(), "not paired with this device");
+        Ok(conn)
+    }
+
+    fn hello(&self) -> Result<Hello> {
+        let conn = self.conn()?;
         let cache = if crate::data::db::cleanup_cache_enabled_conn(&conn)? { Some(ledger::cache_position(&conn, &self.peer)?) } else { None };
         let card = self.setup.card.map(|key| anyhow::Ok(Card { key, now_ms: sync_store::calls_until(&conn, &self.peer)? })).transpose()?;
         Ok(Hello { card, data: self.host.data_versions(), position: self.position, cache, head: ledger::log_head(&conn)?, items: ledger::item_digests(&conn, &self.peer)? })
@@ -547,7 +558,7 @@ impl<'a> Session<'a> {
         }
         let (in_flight, unasked) = self.in_flight();
         let room = self.line.map_or(in_flight < self.window.limit, |line| !line.trouble && in_flight + unasked < line.window);
-        if (self.line.is_none() || self.their.is_some()) && std::mem::take(&mut self.wants) { frame.wants = ledger::wanted(&*lock(self.db)?, &self.peer)?; }
+        if (self.line.is_none() || self.their.is_some()) && std::mem::take(&mut self.wants) { frame.wants = ledger::wanted(&*self.conn()?, &self.peer)?; }
         self.look |= !self.wanted.is_empty();
         if self.look && room && (self.their.is_some() || self.early.is_some()) { self.add_changes(&mut frame)?; }
         if self.their.is_some() && room {
@@ -570,7 +581,7 @@ impl<'a> Session<'a> {
     fn add_changes(&mut self, frame: &mut Frame) -> Result<()> {
         let settings = self.host.settings_payload()?;
         let limit = self.rows();
-        let conn = lock(self.db)?;
+        let conn = self.conn()?;
         let items = ledger::new_items(&conn, &self.peer, engine::shared_items(&conn, settings)?)?;
         frame.items = items.into_iter().filter(|item| !self.unanswered.iter().any(|sent| sent.items.contains(item))).collect();
         if self.their.is_some() && self.backfill.is_none() && self.fell_behind(&conn)? { self.start_backfill(ledger::log_head(&conn)?); }
@@ -608,7 +619,7 @@ impl<'a> Session<'a> {
     fn add_page(&mut self, frame: &mut Frame) -> Result<()> {
         let limit = self.rows();
         let Some(mut place) = self.backfill else { return Ok(()) };
-        let ops = { let conn = lock(self.db)?; let ops = place.next(&conn, &self.peer, limit)?; self.shaped(&conn, ops)? };
+        let ops = { let conn = self.conn()?; let ops = place.next(&conn, &self.peer, limit)?; self.shaped(&conn, ops)? };
         self.backfill = (!place.done()).then_some(place);
         self.told = self.told.max(place.high);
         self.unopened = false;
@@ -622,7 +633,7 @@ impl<'a> Session<'a> {
         if self.look || !round_trip.is_some_and(|took| took < FAST) { return Ok(()); }
         // Turning the cache off waits for this gate, so nothing leaves after that.
         let Ok(_gate) = engine::cleanup_cache_send_gate().try_read() else { return Ok(()) };
-        let conn = lock(self.db)?;
+        let conn = self.conn()?;
         if from >= ledger::log_head(&conn)? { return Ok(()); }
         let (ops, to) = ledger::cache_changes(&conn, &self.peer, from, MAX_ROWS)?;
         self.cache = Some(to);
@@ -667,7 +678,7 @@ impl<'a> Session<'a> {
         if self.taught.is_some() || !batches.flatten().any(|change| change.op.table == "transcriptions" && change.op.payload.is_some()) { return Ok(None); }
         self.taught = Some(self.sent + 1);
         if !self.setup.teach.load(Ordering::Relaxed) { return Ok(None); }
-        let conn = lock(self.db)?;
+        let conn = self.conn()?;
         let Some(end) = ledger::lesson_end(&conn, &self.peer)?.and_then(|end| wire::parse_time(&end)) else { return Ok(None) };
         let Some((ops, check)) = ledger::lesson(&conn, &wire::format_time(end).unwrap_or_default())? else { return Ok(None) };
         self.setup.teach.store(false, Ordering::Relaxed);
@@ -710,7 +721,7 @@ impl<'a> Session<'a> {
         ensure!(self.line.is_some() || !bytes.is_empty(), "not paired with this device");
         self.inn.start_reading(bytes);
         if let Some(lesson) = code_lesson(&mut self.inn, None)? {
-            let same = ledger::lesson(&*lock(self.db)?, &wire::format_time(lesson.end).ok_or(Damaged)?)?.filter(|(_, check)| *check == lesson.check);
+            let same = ledger::lesson(&*self.conn()?, &wire::format_time(lesson.end).ok_or(Damaged)?)?.filter(|(_, check)| *check == lesson.check);
             self.inn.practice(&same.ok_or(OtherHistory)?.0);
         }
         let frame = code(&mut self.inn, &mut self.in_steps, None)?;
@@ -725,7 +736,7 @@ impl<'a> Session<'a> {
         }
         let mut summary = ApplySummary::default();
         {
-            let conn = lock(self.db)?;
+            let conn = self.conn()?;
             let tx = conn.unchecked_transaction()?;
             let mut position = self.position;
             if !frame.items.is_empty() {
@@ -766,7 +777,7 @@ impl<'a> Session<'a> {
         let version = self.host.app_version();
         let (writes, oldest) = self.host.data_versions();
         compat::check(Build::new(&version, writes, oldest), Build::new(&version, hello.data.0, hello.data.1))?;
-        let conn = lock(self.db)?;
+        let conn = self.conn()?;
         let tx = conn.unchecked_transaction()?;
         if let Some(card) = hello.card { sync_store::save_line_key(&tx, &self.peer, &card.key, card.now_ms)?; }
         let (acked, _) = sync_store::peer_send_position(&tx, &self.peer)?;
@@ -815,7 +826,7 @@ impl<'a> Session<'a> {
             reached = sent.reaches.or(reached);
         }
         {
-            let conn = lock(self.db)?;
+            let conn = self.conn()?;
             let tx = conn.unchecked_transaction()?;
             ledger::note_sent(&tx, &self.peer, &items)?;
             ledger::note_everywhere(&tx, &self.peer, &contexts)?;
@@ -835,13 +846,18 @@ impl<'a> Session<'a> {
         for (_, ask) in ready { let _: std::result::Result<(), ()> = ask.send(()); }
     }
 
+    /// Someone waits until everything is here, and only the other device has something to send.
+    fn waits_for_history(&self) -> bool { !self.asks.is_empty() && self.position.backfill.is_some() }
+
     /// Small jobs that are not worth doing for every message.
     fn wake(&mut self) -> Result<()> {
-        if self.kept_house.elapsed() < Duration::from_secs(10) { return Ok(()); }
+        if self.kept_house.elapsed() < CHORES { return Ok(()); }
         // Also when there is nothing to do yet, or the caller would not wait any more.
         self.kept_house = Instant::now();
+        // A device that only listens does not notice that the signal is gone, so it asks again.
+        if self.waits_for_history() { for (number, _) in &mut self.asks { *number = u64::MAX; } }
         if self.backfill.is_some() || self.their.is_none() { return Ok(()); }
-        let conn = lock(self.db)?;
+        let conn = self.conn()?;
         sync_store::mark_peer_synced(&conn, &self.peer, 0)?;
         sync_store::compact_log(&conn)?;
         Ok(())

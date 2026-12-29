@@ -224,6 +224,8 @@ fn imported_settings_and_counter_only_gossip_queue_relay_without_log_changes() {
         device_id: "origin-a".into(), total_words: 1, dictionary_fixes: 0,
     }).unwrap();
     assert_eq!(counters, ChangeStamp::read(&conn).unwrap(), "stale gossip must not create a relay loop");
+    conn.execute("INSERT INTO vocabulary_policy_topology(device_uuid,version,policy_ts,policy_origin,peers) VALUES ('origin-a',5,1,'','[]')", []).unwrap();
+    assert_ne!(counters, ChangeStamp::read(&conn).unwrap(), "a device that confirms a policy must be relayed too");
     assert_eq!(log, sync_store::max_log_seq(&conn).unwrap());
 }
 

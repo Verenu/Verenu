@@ -369,6 +369,32 @@ async fn a_removed_device_gets_and_changes_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn sync_now_notices_that_the_signal_is_gone_while_only_listening() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    meet(&a, &b);
+    let net = Net::new(1, 0.0, Duration::from_millis(200));
+    // Random text hardly gets smaller, so this takes many round trips.
+    for _ in 0..600 { a.dictate(&std::array::from_fn::<_, 6, _>(|_| uuid::Uuid::new_v4().to_string()).join(" "), CLEAN); }
+    let (left, right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
+    left.call(&b, &[address(2)]);
+    while b.count("SELECT COUNT(*) FROM transcriptions") == 0 { tokio::time::sleep(Duration::from_millis(10)).await; }
+    let handle = right.lines.lock().unwrap()[A].1.clone();
+    let sync_now = tokio::spawn(async move { handle.flush().await });
+    // The question arrives and is confirmed, and then there is nothing left to say.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    net.down.store(true, Ordering::SeqCst);
+    assert!(b.count("SELECT COUNT(*) FROM transcriptions") < 600, "everything had arrived already");
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(right.log(), ["ready", "silent true"]);
+    assert!(!sync_now.is_finished());
+
+    net.down.store(false, Ordering::SeqCst);
+    settle(&[&left, &right]).await;
+    sync_now.await.unwrap().unwrap();
+    assert_eq!(a.contents(), b.contents());
+}
+
+#[tokio::test(start_paused = true)]
 async fn packets_from_the_past_change_nothing() {
     let (a, b) = (Device::new(A), Device::new(B));
     meet(&a, &b);
