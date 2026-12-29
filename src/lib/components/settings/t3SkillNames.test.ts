@@ -3,35 +3,35 @@ import { filterSkillNames, isSkillExcluded, skillToken, sortedSkillNames, timeAg
 
 describe('T3 skill names', () => {
   it('copies the exact $skill-name token', () => {
-    expect(skillToken('babysit-pr')).toBe('$babysit-pr');
+    expect(skillToken('inspect-pr')).toBe('$inspect-pr');
   });
 
   it('lists unique names alphabetically and drops everything but the name', () => {
     const skills = [
       { name: 'skill-designer', description: 'Create and improve skills.' },
-      { name: 'babysit-pr', description: 'Private description sentinel' },
+      { name: 'inspect-pr', description: 'Private description sentinel' },
       { name: 'skill-designer', description: 'Duplicate from another workspace' },
       { name: 'Pr-Review' },
     ];
-    expect(sortedSkillNames(skills)).toEqual(['babysit-pr', 'Pr-Review', 'skill-designer']);
+    expect(sortedSkillNames(skills)).toEqual(['inspect-pr', 'Pr-Review', 'skill-designer']);
   });
 
   it('filters by name only, ignoring a leading dollar sign and case', () => {
-    const names = ['babysit-pr', 'pr-babysit', 'skill-designer'];
-    expect(filterSkillNames(names, '$BABYSIT')).toEqual(['babysit-pr', 'pr-babysit']);
+    const names = ['inspect-pr', 'pr-inspect', 'skill-designer'];
+    expect(filterSkillNames(names, '$INSPECT')).toEqual(['inspect-pr', 'pr-inspect']);
     expect(filterSkillNames(names, 'designer')).toEqual(['skill-designer']);
     expect(filterSkillNames(names, '  ')).toEqual(names);
   });
 
   it('never matches description text because descriptions are not passed in', () => {
-    const names = sortedSkillNames([{ name: 'babysit-pr' }]);
+    const names = sortedSkillNames([{ name: 'inspect-pr' }]);
     expect(filterSkillNames(names, 'sentinel')).toEqual([]);
   });
 
   it('matches excluded skills case-insensitively', () => {
-    expect(isSkillExcluded(['Babysit-PR'], 'babysit-pr')).toBe(true);
-    expect(isSkillExcluded(['file-pr'], 'babysit-pr')).toBe(false);
-    expect(isSkillExcluded(undefined, 'babysit-pr')).toBe(false);
+    expect(isSkillExcluded(['Inspect-PR'], 'inspect-pr')).toBe(true);
+    expect(isSkillExcluded(['release-notes'], 'inspect-pr')).toBe(false);
+    expect(isSkillExcluded(undefined, 'inspect-pr')).toBe(false);
   });
 
   it('describes recent pulls in short relative terms', () => {
