@@ -19,6 +19,7 @@ use crate::DbHandle;
 #[path = "muting.rs"]
 mod muting;
 
+use super::compat;
 use super::engine::{self, SyncHost};
 use super::identity::{self, DeviceIdentity};
 use super::pairing::{self, IdentityExchange};
@@ -559,6 +560,16 @@ impl SyncManager {
         });
         *self.inner.listener_task.lock().await = Some(listener_task);
 
+        {
+            let conn = self.lock_db()?;
+            let tx = conn.unchecked_transaction()?;
+            match compat::apply_kept(&tx) {
+                Ok(0) => {}
+                Ok(applied) => { tx.commit()?; log::info!("sync: applied {applied} changes an older version had kept"); }
+                Err(error) => log::error!("sync: could not apply the changes an older version kept: {error}"),
+            }
+        }
+
         if let Err(err) = self.reconcile_stale_context_targets() {
             log::warn!("sync: stale context target reconciliation failed: {err:#}");
         }
@@ -820,6 +831,8 @@ impl SyncManager {
             app_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             sync_port: Some(self.inner.listener_port.load(Ordering::Relaxed)),
             pairing_id: Some(uuid::Uuid::new_v4().to_string()),
+            data_version: compat::DATA_VERSION,
+            oldest_data_version: compat::OLDEST_DATA_VERSION,
         })
     }
 
@@ -2284,7 +2297,7 @@ async fn handle_incoming_pairing(
         let _ = send_message(
             &mut tls,
             Message::PairReject {
-                reason: format!("Both devices must run the same Verenu version. Update the older device and try again. (Unsupported sync protocol {protocol}.)"),
+                reason: format!("One of these devices has a much older Verenu. Update Verenu on both and try again. (protocol version {protocol} not supported)"),
             },
         )
         .await;
@@ -2381,7 +2394,7 @@ async fn handle_sync_hello(
             &mut tls,
             Message::Error {
                 message: format!(
-                    "Both devices must run the same Verenu version. Update the older device and try again. (Peer sync protocol v{}, local v{PROTOCOL_VERSION}.)",
+                    "One of these devices has a much older Verenu. Update Verenu on both and try again. (peer speaks sync protocol v{}, this device speaks v{PROTOCOL_VERSION})",
                     hello.protocol
                 ),
             },
@@ -2523,6 +2536,8 @@ impl SyncHost for ManagerHost {
         }
         Ok(records)
     }
+
+    fn check_setting(&self, key: &str, value: &serde_json::Value) -> Result<(), String> { validate_setting(key, value) }
 
     fn apply_remote_setting(&self, key: &str, value: &serde_json::Value) -> Result<(), String> {
         self.apply_remote_settings(&[(key.to_string(), value.clone())])

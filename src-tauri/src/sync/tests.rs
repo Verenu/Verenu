@@ -547,9 +547,11 @@ fn exchange(a: &DbHandle, b: &DbHandle) {
     }
 }
 
-struct TestHost {
+pub(super) struct TestHost {
     uuid: String,
     version: String,
+    data_versions: (u32, u32),
+    refused_setting: Option<String>,
     db_probe: Option<DbHandle>,
     settings: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
     stamps: std::sync::Mutex<std::collections::HashMap<String, (i64, String)>>,
@@ -558,10 +560,12 @@ struct TestHost {
 }
 
 impl TestHost {
-    fn new(uuid: &str) -> Self {
+    pub(super) fn new(uuid: &str) -> Self {
         Self {
             uuid: uuid.to_string(),
             version: "test".to_string(),
+            data_versions: (super::compat::DATA_VERSION, super::compat::OLDEST_DATA_VERSION),
+            refused_setting: None,
             db_probe: None,
             settings: Default::default(),
             stamps: Default::default(),
@@ -592,6 +596,15 @@ impl SyncHost for TestHost {
 
     fn app_version(&self) -> String {
         self.version.clone()
+    }
+
+    fn data_versions(&self) -> (u32, u32) {
+        self.data_versions
+    }
+
+    fn check_setting(&self, key: &str, _value: &serde_json::Value) -> Result<(), String> {
+        if self.refused_setting.as_deref() == Some(key) { return Err("unknown choice".into()); }
+        Ok(())
     }
 
     fn settings_payload(&self) -> Result<Vec<super::protocol::SettingRecord>> {
@@ -2617,6 +2630,8 @@ async fn messages_roundtrip_through_the_framer() {
         cleanup_cache: true,
         vocabulary_usage: true,
         compressed_frames: true,
+        data_version: 0,
+        oldest_data_version: 0,
     });
     let (send, read) = tokio::join!(send_message(&mut client, hello), async {
         let message: Message = read_message(&mut server).await.expect("read");
@@ -2692,6 +2707,8 @@ async fn pairing_succeeds_with_matching_code_and_fails_with_wrong_code() {
         app_version: Some("test".into()),
         sync_port: Some(50001),
         pairing_id: Some(uuid::Uuid::new_v4().to_string()),
+        data_version: 0,
+        oldest_data_version: 0,
     };
     let identity_b = IdentityExchange {
         device_uuid: uuid("bbbb"),
@@ -2700,6 +2717,8 @@ async fn pairing_succeeds_with_matching_code_and_fails_with_wrong_code() {
         app_version: Some("test".into()),
         sync_port: Some(50002),
         pairing_id: None,
+        data_version: 0,
+        oldest_data_version: 0,
     };
     let identity_b_for_second = identity_b.clone();
     let code = pairing::generate_pairing_code();

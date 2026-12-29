@@ -1307,6 +1307,7 @@ fn ensure_current_schema(conn: &Connection, user_version: i64) -> Result<()> {
         "ALTER TABLE sync_peers ADD COLUMN recv_cursor INTEGER NOT NULL DEFAULT 0;",
     )?;
     ensure_sync_identity_placeholder(conn)?;
+    crate::sync::compat::ensure_schema(conn)?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS vocabulary_membership_reviews (
       context_uuid TEXT NOT NULL, dictionary_uuid TEXT NOT NULL, dictionary_term TEXT NOT NULL,
       reason TEXT NOT NULL, PRIMARY KEY(context_uuid,dictionary_uuid));")?;

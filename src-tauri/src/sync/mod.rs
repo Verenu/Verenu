@@ -1,3 +1,4 @@
+pub(crate) mod compat;
 pub(crate) mod engine;
 pub(crate) mod identity;
 pub(crate) mod manager;

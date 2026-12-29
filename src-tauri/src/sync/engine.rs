@@ -7,6 +7,7 @@ use crate::data::db::{self, CachedStatements as _};
 use crate::data::store;
 use crate::DbHandle;
 
+use super::compat::{self, Build};
 use super::protocol::{
     read_message, send_message, DeviceStatsDto, DictionaryCorrectionRow, Hello, Message, OpsBatch,
     PullRequest, SettingRecord, StatsExchange, SyncOp, OPS_PER_BATCH, PROTOCOL_VERSION,
@@ -193,8 +194,12 @@ pub trait SyncHost: Send + Sync {
     fn device_uuid(&self) -> String;
     fn device_name(&self) -> String;
     fn app_version(&self) -> String;
+    /// The data version this build writes and the oldest one it merges. See `compat`.
+    fn data_versions(&self) -> (u32, u32) { (compat::DATA_VERSION, compat::OLDEST_DATA_VERSION) }
     fn history_retention_days(&self) -> Option<i64> { None }
     fn settings_payload(&self) -> Result<Vec<SettingRecord>>;
+    /// Whether this version accepts the value. A newer one may offer more choices.
+    fn check_setting(&self, _key: &str, _value: &serde_json::Value) -> Result<(), String> { Ok(()) }
     fn apply_remote_setting(&self, key: &str, value: &serde_json::Value) -> Result<(), String>;
     fn apply_remote_settings(
         &self,
@@ -876,6 +881,16 @@ fn context_aggregate(conn: &Connection, uuid: &str) -> Result<Option<serde_json:
 }
 
 fn row_payload(conn: &Connection, table: &str, uuid: &str) -> Result<Option<serde_json::Value>> {
+    if compat::synced_fields(table).is_none() {
+        return Ok(compat::unknown_op(conn, table, uuid)?.and_then(|op| op.payload));
+    }
+    let mut payload = stored_payload(conn, table, uuid)?;
+    if let Some(payload) = payload.as_mut() { compat::add_unknown_fields(conn, table, uuid, payload)?; }
+    Ok(payload)
+}
+
+/// The row as this build stores it.
+pub(super) fn stored_payload(conn: &Connection, table: &str, uuid: &str) -> Result<Option<serde_json::Value>> {
     let mut payload = match table {
         "cleanup_cache" => conn.query_row_cached("SELECT clean_text, COALESCE(created_at_epoch, CAST(strftime('%s', created_at || 'Z') AS INTEGER)), COALESCE(expires_at_epoch, CAST(strftime('%s', expires_at || 'Z') AS INTEGER)), is_snippet FROM cleanup_cache WHERE key=?1 AND COALESCE(expires_at_epoch, CAST(strftime('%s', expires_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now') AS INTEGER) AND COALESCE(created_at_epoch, CAST(strftime('%s', created_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now','-7 days') AS INTEGER) AND COALESCE(last_hit_at_epoch, CAST(strftime('%s', last_hit_at || 'Z') AS INTEGER)) > CAST(strftime('%s','now','-2 days') AS INTEGER)", [uuid], |r| Ok(serde_json::json!({"clean_text":r.get::<_,String>(0)?, "created":r.get::<_,i64>(1)?, "expires":r.get::<_,i64>(2)?, "snippet":r.get::<_,bool>(3)?}))).optional().map_err(Into::into),
         "dictionary" => dictionary_payload(conn, uuid),
@@ -1077,7 +1092,7 @@ pub fn collect_ops(
                 let mut stmt = conn.prepare_cached(
                     "SELECT seq, table_name, row_uuid, ts_ms, origin, origin_seq, op
                      FROM sync_log AS current
-                     WHERE (current.op = 'delete' OR (current.table_name='cleanup_cache' AND current.op='upsert' AND NOT EXISTS (SELECT 1 FROM cleanup_cache WHERE key=current.row_uuid)))
+                     WHERE (current.op = 'delete' OR current.table_name IN (SELECT table_name FROM sync_unknown_ops) OR (current.table_name='cleanup_cache' AND current.op='upsert' AND NOT EXISTS (SELECT 1 FROM cleanup_cache WHERE key=current.row_uuid)))
                        AND current.seq > ?1
                        AND current.seq = (
                          SELECT MAX(previous.seq) FROM sync_log AS previous
@@ -1106,7 +1121,14 @@ pub fn collect_ops(
                 if let Some((last_seq, _)) = rows.last() {
                     progress.last_id = *last_seq;
                 }
-                ops.extend(rows.into_iter().map(|(_, op)| op));
+                for (_, mut op) in rows {
+                    // Unknown tables have no stage of their own. Known ones were sent above.
+                    if op.op == "upsert" && op.table != "cleanup_cache" {
+                        if compat::synced_fields(&op.table).is_some() { continue; }
+                        op.payload = row_payload(conn, &op.table, &op.row_uuid)?;
+                    }
+                    ops.push(op);
+                }
                 if fetched < chunk {
                     progress.stage = 19;
                     progress.origin_seq = Some(origin_seq);
@@ -1374,13 +1396,15 @@ fn apply_ops_inner(conn: &Connection, ops: &[SyncOp], cutoff: Option<&str>) -> R
             "held_api_calls" => (apply_api_call_op(conn, op)?, &mut summary.history),
             "transcription_receipts" | "call_receipts" => (apply_receipt_op(conn, op)?, &mut summary.history),
             other => {
-                log::warn!("sync: ignoring op for unknown table {other:?}");
+                log::debug!("sync: keeping a change to {other:?}, which a newer version wrote");
+                compat::keep_unknown_op(conn, op)?;
                 summary.skipped += 1;
                 continue;
             }
         };
         match applied {
             Applied::Yes => {
+                keep_unknown_fields(conn, op)?;
                 if matches!(original.table.as_str(), "dictionary" | "contexts" | "vocabulary_identity_links") {
                     refresh_memberships = true;
                 }
@@ -1409,6 +1433,47 @@ fn apply_ops_inner(conn: &Connection, ops: &[SyncOp], cutoff: Option<&str>) -> R
         db::record_correction_history_decisions(conn)?;
     }
     Ok(summary)
+}
+
+fn keep_unknown_fields(conn: &Connection, op: &SyncOp) -> Result<()> {
+    let everywhere = op.table == "contexts" && op.payload.as_ref().and_then(|payload| payload.get("is_everywhere")).and_then(serde_json::Value::as_bool) == Some(true);
+    if !everywhere { return compat::keep_unknown_fields(conn, op, &op.row_uuid); }
+    let local: String = conn.query_row_cached("SELECT uuid FROM contexts WHERE is_everywhere=1", [], |r| r.get(0))?;
+    compat::keep_unknown_fields(conn, op, &local)
+}
+
+/// Applies changes one by one and keeps the ones this build cannot read, so a single change
+/// from a newer version does not stop every other one behind it.
+pub(super) fn apply_separately(conn: &Connection, ops: &[SyncOp], days: Option<i64>) -> Result<ApplySummary> {
+    let mut summary = ApplySummary::default();
+    let mut ordered: Vec<&SyncOp> = ops.iter().collect();
+    ordered.sort_by_key(|op| apply_rank(op));
+    for op in ordered {
+        match apply_ops_with_retention(conn, std::slice::from_ref(op), days) {
+            Ok(applied) => summary.merge(applied),
+            Err(error) if unreadable(&error) => {
+                // Only the outer message. The cause can quote the text of the change.
+                log::warn!("sync: keeping a {} change this version cannot read: {error}", op.table);
+                compat::keep_unknown_op(conn, op)?;
+                summary.skipped += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(summary)
+}
+
+/// Whether the change itself is at fault, and not the disk or the database.
+fn unreadable(error: &anyhow::Error) -> bool {
+    !error.chain().any(|cause| matches!(cause.downcast_ref::<rusqlite::Error>(),
+        Some(rusqlite::Error::SqliteFailure(failure, _)) if failure.code != rusqlite::ErrorCode::ConstraintViolation))
+}
+
+pub(super) fn apply_received(conn: &Connection, ops: &[SyncOp], days: Option<i64>) -> Result<ApplySummary> {
+    match apply_ops_with_retention(conn, ops, days) {
+        Err(error) if unreadable(&error) => apply_separately(conn, ops, days),
+        result => result,
+    }
 }
 
 fn log_applied(conn: &Connection, op: &SyncOp) -> Result<()> {
@@ -3771,6 +3836,10 @@ pub fn apply_settings_exchange(
         if (record.ts_ms, record.origin.as_str()) <= (local_stamp.0, local_stamp.1.as_str()) {
             continue;
         }
+        if host.check_setting(&record.key, &record.value).is_err() {
+            log::warn!("sync: keeping the local {} setting, this version does not accept the received one", record.key);
+            continue;
+        }
         accepted.push(record);
     }
     if accepted.is_empty() {
@@ -3807,16 +3876,19 @@ pub struct SessionSummary {
     pub settings_applied: usize,
 }
 
-fn hello(uuid: &str, name: &str, app_version: &str) -> Hello {
+fn hello(host: &dyn SyncHost) -> Hello {
+    let (data_version, oldest_data_version) = host.data_versions();
     Hello {
-        device_uuid: uuid.to_string(),
-        device_name: name.to_string(),
+        device_uuid: host.device_uuid(),
+        device_name: host.device_name(),
         protocol: PROTOCOL_VERSION,
-        app_version: app_version.to_string(),
+        app_version: host.app_version(),
         activity_receipts: true,
         cleanup_cache: true,
         vocabulary_usage: true,
         compressed_frames: true,
+        data_version,
+        oldest_data_version,
     }
 }
 
@@ -3877,15 +3949,11 @@ where
     let remote = if initiator {
         send_message(
             stream,
-            Message::Hello(hello(
-                &host.device_uuid(),
-                &host.device_name(),
-                &host.app_version(),
-            )),
+            Message::Hello(hello(host)),
         )
         .await?;
         match read_message(stream).await? {
-            Message::HelloAck(remote) => { check_hello(&remote, &peer.device_uuid, &host.app_version())?; remote },
+            Message::HelloAck(remote) => { check_hello(&remote, &peer.device_uuid, host)?; remote },
             Message::Error { message } => return Err(anyhow!("peer error: {message}")),
             _ => return Err(anyhow!("expected HelloAck")),
         }
@@ -3899,17 +3967,14 @@ where
                 _ => return Err(anyhow!("expected Hello")),
             }
         };
-        if let Err(error) = check_hello(&remote, &peer.device_uuid, &host.app_version()) {
-            let _ = send_message(stream, Message::Error { message: error.to_string() }).await;
+        if let Err(error) = check_hello(&remote, &peer.device_uuid, host) {
+            let message = error.downcast_ref::<compat::Outdated>().map_or_else(|| error.to_string(), |outdated| outdated.seen_from_there().to_string());
+            let _ = send_message(stream, Message::Error { message }).await;
             return Err(error);
         }
         send_message(
             stream,
-            Message::HelloAck(hello(
-                &host.device_uuid(),
-                &host.device_name(),
-                &host.app_version(),
-            )),
+            Message::HelloAck(hello(host)),
         )
         .await?;
         remote
@@ -3986,7 +4051,7 @@ where
     Ok(summary)
 }
 
-fn check_hello(remote: &Hello, expected_uuid: &str, local_version: &str) -> Result<()> {
+fn check_hello(remote: &Hello, expected_uuid: &str, host: &dyn SyncHost) -> Result<()> {
     if remote.device_uuid != expected_uuid {
         return Err(anyhow!(
             "sync peer identity does not match the paired device"
@@ -3999,7 +4064,11 @@ fn check_hello(remote: &Hello, expected_uuid: &str, local_version: &str) -> Resu
             PROTOCOL_VERSION
         ));
     }
-    super::pairing::require_matching_version(local_version, Some(&remote.app_version))?;
+    let (writes, oldest) = host.data_versions();
+    compat::check(
+        Build::new(&host.app_version(), writes, oldest),
+        Build::new(&remote.app_version, remote.data_version, remote.oldest_data_version),
+    )?;
     Ok(())
 }
 
@@ -4040,7 +4109,7 @@ where
                 let resolved_ops = resolve_context_targets_in_ops(host, ops);
                 let applied = {
                     let conn = lock(db)?;
-                    apply_ops_with_retention(&conn, &resolved_ops, host.history_retention_days())?
+                    apply_received(&conn, &resolved_ops, host.history_retention_days())?
                 };
                 summary.merge(applied);
                 let acked = cursor;
@@ -4917,19 +4986,22 @@ mod payload_tests {
 
     #[test]
     fn peers_without_nullable_formatting_overrides_are_rejected() {
+        let host = crate::sync::tests::TestHost::new("local");
         let mut hello = Hello {
             device_uuid: "peer".into(),
             device_name: "Peer".into(),
             protocol: 2,
-            app_version: "0.0.0".into(),
+            app_version: host.app_version(),
             activity_receipts: false,
             cleanup_cache: false,
             vocabulary_usage: false,
             compressed_frames: false,
+            data_version: 0,
+            oldest_data_version: 0,
         };
-        assert!(check_hello(&hello, "peer", "0.0.0").is_err());
+        assert!(check_hello(&hello, "peer", &host).is_err());
         hello.protocol = PROTOCOL_VERSION;
-        assert!(check_hello(&hello, "peer", "0.0.0").is_ok());
+        assert!(check_hello(&hello, "peer", &host).is_ok());
     }
 
     #[test]
