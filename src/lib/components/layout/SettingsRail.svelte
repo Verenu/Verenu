@@ -266,6 +266,7 @@
   }
 
   .settings-search {
+    background: var(--sidebar-bg);
     align-items: center;
     display: flex;
     gap: 10px;

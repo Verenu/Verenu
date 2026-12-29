@@ -2,6 +2,7 @@ import { CATALOG, providerDisplayLabel, taskLabel } from './components/settings/
 import type { SettingsSectionId } from './settingsSections';
 import { isAndroid, isLinux, isMac, isWindows } from './platform';
 import { feedbackAvailable } from './feedback';
+import { nightlyArtOffered } from './nightlyArt/availability';
 
 export type SettingsSearchEntry = {
   id: string;
@@ -15,6 +16,8 @@ export type SettingsSearchEntry = {
   formerly?: string[];
   androidOnly?: boolean;
   desktopOnly?: boolean;
+  /** Listed only while this says the setting is on its page. */
+  offered?: () => boolean;
 };
 
 export type SettingsSearchRequest = Pick<
@@ -64,6 +67,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'appearance-themes', section: 'appearance', label: 'Themes', description: 'Pick, create, and edit full color themes', target: 'appearance-themes', keywords: ['custom colors', 'hex', 'background color', 'palette', 'create theme', 'theme gallery', 'theme editor', 'saved themes', 'catppuccin', 'nord', 'dracula', 'gruvbox', 'tokyo night'], desktopOnly: true },
   { id: 'appearance-pill-edge', section: 'appearance', label: 'Pill position', description: 'Put the dictation pill at the bottom, top, left, or right of the screen', target: 'appearance-pill-edge', keywords: ['pill', 'overlay', 'position', 'edge', 'side', 'top', 'bottom', 'left', 'right', 'move'], desktopOnly: true },
   { id: 'appearance-font', section: 'appearance', label: 'Interface font', description: 'Choose the typeface used across Verenu', target: 'appearance-font', keywords: ['typeface', 'font', 'monospace', 'mono', 'system font', 'text style'] },
+  { id: 'appearance-nightly-art', section: 'appearance', label: 'Nightly art', description: 'Show a night scene behind the logo in the sidebar', target: 'appearance-nightly-art', keywords: ['moon', 'lake', 'picture', 'background', 'sidebar', 'nightly', 'beta tag'], desktopOnly: true, offered: nightlyArtOffered },
   { id: 'general-startup', section: 'general', label: 'Open at startup', description: 'Start Verenu when you log in', target: 'general-startup', keywords: ['autostart', 'launch', 'boot', 'login'], formerly: ['Start on boot'], desktopOnly: true },
   { id: 'text-cleanup', section: 'text', label: 'Cleanup', description: 'Remove filler words and fix punctuation before text is typed', target: 'text-cleanup', keywords: ['formatting', 'rewrite', 'llm', 'ai', 'filler', 'um', 'grammar', 'raw transcript'] },
   { id: 'text-voice-commands', section: 'text', label: 'Voice commands', description: 'Say spoken punctuation, line breaks, and scratch that while dictating', target: 'text-voice-commands', keywords: ['voice commands', 'spoken punctuation', 'punctuation', 'new line', 'line break', 'new paragraph', 'scratch that', 'delete that', 'commands'] },
@@ -254,7 +258,7 @@ export function searchSettings(
   const useful = all.filter((token) => !FILLER_WORDS.has(token));
   const visible = new Set(visibleSections);
   const candidates = SETTINGS_SEARCH_ENTRIES
-    .filter((entry) => visible.has(entry.section) && (android ? !entry.desktopOnly : !entry.androidOnly));
+    .filter((entry) => visible.has(entry.section) && (android ? !entry.desktopOnly : !entry.androidOnly) && (entry.offered?.() ?? true));
 
   const rank = (tokens: string[], partial: boolean, atLeast = 0) => candidates
     .map((entry) => ({ entry, score: scoreEntry(entry, tokens.join(' '), tokens, partial) }))
