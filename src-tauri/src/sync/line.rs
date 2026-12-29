@@ -42,7 +42,9 @@ const WINDOW: u64 = 31;
 const SLOWEST: f64 = 2500.0;
 /// With nothing known about the way there yet.
 const FIRST_WAIT: Duration = Duration::from_millis(1200);
-const LONGEST_PAUSE: Duration = Duration::from_secs(300);
+/// Without a limit, waits after repeats would lengthen each other when many packets get lost.
+const LONGEST_ROUND_TRIP: Duration = Duration::from_secs(4);
+const LONGEST_PAUSE: Duration = Duration::from_secs(900);
 pub const NUDGE: Duration = Duration::from_secs(5);
 
 // The first two bits of a packet. For `OTHER`, the other six say what it is.
@@ -170,14 +172,15 @@ pub struct Way {
     rate: f64,
     /// Packets on their way at once.
     window: f64,
-    /// Attempts in vain since the last round trip that is certain. After a repeat nobody
-    /// knows which copy was answered, so a way that has become longer shows only here.
-    doubts: u32,
+    /// The longest that the answer to a needlessly repeated packet may have taken, since the
+    /// last round trip that is certain. Nobody knows which copy was answered, so a way that has
+    /// become longer shows only here.
+    perhaps: Duration,
     heard: Option<Instant>,
 }
 
 impl Default for Way {
-    fn default() -> Self { Self { round_trip: None, varies: Duration::ZERO, shortest: Duration::MAX, rate: SLOWEST, window: 4.0, doubts: 0, heard: None } }
+    fn default() -> Self { Self { round_trip: None, varies: Duration::ZERO, shortest: Duration::MAX, rate: SLOWEST, window: 4.0, perhaps: Duration::ZERO, heard: None } }
 }
 
 impl Way {
@@ -188,7 +191,11 @@ impl Way {
     pub fn heard(&self) -> Option<Instant> { self.heard }
 
     pub fn learn(&mut self, took: Duration, ahead: usize) {
-        self.doubts = 0;
+        self.perhaps = Duration::ZERO;
+        // A small packet that had the way to itself and still took this long is on another network.
+        if ahead <= PACKET && self.round_trip.is_some_and(|before| took > before * 2 + Duration::from_millis(50)) {
+            (self.round_trip, self.shortest) = (None, Duration::MAX);
+        }
         // Forgets slowly, in case the way has become longer for good.
         self.shortest = if took < self.shortest { took } else { self.shortest + (took - self.shortest) / 50 };
         self.rate = (self.rate * 0.95).max(ahead as f64 / took.as_secs_f64().max(0.001)).max(SLOWEST);
@@ -204,9 +211,10 @@ impl Way {
     /// How long an answer may take when `ahead` bytes are on their way.
     pub fn patience(&self, ahead: usize, now: Instant) -> Duration {
         let queue = Duration::from_secs_f64(ahead as f64 / self.rate);
-        let Some(round_trip) = self.round_trip else { return FIRST_WAIT + queue };
+        let perhaps = self.perhaps * 5 / 4;
+        let Some(round_trip) = self.round_trip else { return (FIRST_WAIT + queue).max(perhaps) };
         let expected = round_trip.max(self.shortest + queue);
-        let usual = expected + (self.varies * 4).max(expected / 4).max(Duration::from_millis(100));
+        let usual = (expected + (self.varies * 4).max(expected / 4).max(Duration::from_millis(100))).max(perhaps);
         // After a long pause, the devices may be on another network.
         if self.heard.is_none_or(|heard| now - heard > Duration::from_secs(60)) { usual.max(Duration::from_millis(700)) } else { usual }
     }
@@ -218,13 +226,16 @@ fn longer(patience: Duration, times: u32) -> Duration { patience * 8u32.pow(time
 /// so that a long absence costs little and a short one is noticed soon.
 pub fn pause(patience: Duration, failed: u32, away: Duration) -> Duration {
     let usual = longer(patience, failed);
-    if failed < 3 { usual } else { (away / 15).clamp(usual.min(Duration::from_secs(2)), LONGEST_PAUSE) }
+    // After ten minutes the other device is more likely off than in a dead spot. It calls when
+    // it starts, and a new change or another network also starts an attempt.
+    let part = if away < Duration::from_secs(600) { away / 15 } else { away / 8 };
+    if failed < 3 { usual } else { part.clamp(usual.min(Duration::from_secs(2)), LONGEST_PAUSE) }
 }
 
-struct Packet { bytes: Vec<u8>, sent: Option<Instant>, order: u64, tries: u32, arrived: bool, lost: bool, ahead: usize }
+struct Packet { bytes: Vec<u8>, first: Option<Instant>, sent: Option<Instant>, order: u64, tries: u32, arrived: bool, lost: bool, ahead: usize }
 
 impl Packet {
-    fn new(bytes: Vec<u8>) -> Self { Self { bytes, sent: None, order: 0, tries: 0, arrived: false, lost: false, ahead: 0 } }
+    fn new(bytes: Vec<u8>) -> Self { Self { bytes, first: None, sent: None, order: 0, tries: 0, arrived: false, lost: false, ahead: 0 } }
     fn on_the_way(&self) -> bool { self.sent.is_some() && !self.arrived && !self.lost }
 }
 
@@ -258,6 +269,8 @@ pub struct Line {
     order: u64,
     newest_arrived: u64,
     timer: Option<Instant>,
+    /// How long the last confirmed packet may have taken, if it was sent more than once.
+    repeated: Option<Duration>,
     /// Attempts in a row without any sign of life.
     failed: u32,
     failing_since: Option<Instant>,
@@ -282,7 +295,7 @@ impl Line {
     fn new(own: &[u8; 32], other: &[u8; 32], way: Way) -> Self {
         Self {
             seal: Seal(Ccm::new(own.into())), open: Seal(Ccm::new(other.into())), forged: 0,
-            queue: VecDeque::new(), base: 0, ends: VecDeque::new(), order: 0, newest_arrived: 0, timer: None, failed: 0, failing_since: None, tried: None,
+            queue: VecDeque::new(), base: 0, ends: VecDeque::new(), order: 0, newest_arrived: 0, timer: None, repeated: None, failed: 0, failing_since: None, tried: None,
             expect: 1, parts: BTreeMap::new(), partial: Vec::new(), handed: VecDeque::new(), confirm: None, unconfirmed: 0,
             pings: 0, asked: VecDeque::new(), pinged: 0, way,
         }
@@ -393,12 +406,13 @@ impl Line {
         if done < self.base || done > self.base + sent { return None; }
         self.unsealed(CONFIRM, done, arrived, 1 + bits.len(), packet)?;
         let mut newest: Option<(u64, Instant, u32, usize)> = None;
-        let mut news = false;
+        let (mut news, mut perhaps, mut repeated) = (false, Duration::ZERO, None);
         for (index, packet) in self.queue.iter_mut().enumerate().take(sent as usize) {
             let number = self.base + index as u64;
             if packet.arrived || !(number < done || number - done < 32 && arrived >> (number - done) & 1 == 1) { continue; }
             packet.arrived = true;
             news = true;
+            if let (true, Some(at)) = (packet.tries > 1, packet.first) { perhaps = perhaps.max(now - at); }
             if let Some(at) = packet.sent { if newest.is_none_or(|(order, ..)| packet.order > order) { newest = Some((packet.order, at, packet.tries, packet.ahead)); } }
         }
         news |= done > self.base;
@@ -408,15 +422,20 @@ impl Line {
         if let Some((order, at, tries, ahead)) = newest {
             self.newest_arrived = self.newest_arrived.max(order);
             // An answer to a repeated packet may belong to any of its copies.
-            if tries == 1 { self.way.learn(now - at, ahead); }
+            if tries == 1 { self.way.learn(now - at, ahead); } else if self.failed < 3 && ahead <= PACKET { repeated = Some(perhaps); }
         }
-        if news { self.progress(now); }
+        if news { self.repeated = repeated; self.progress(now); }
+        // The other device confirms every copy, so nothing was lost and the wait was too short.
+        else if let Some(took) = self.repeated.take() { self.way.perhaps = self.way.perhaps.max(took).min(LONGEST_ROUND_TRIP); }
         Some(Heard { confirmed: before - self.ends.len(), fresh: news, ..Heard::default() })
     }
 
     /// A sign of life. What was sent into a dead spot goes out again right away.
     fn progress(&mut self, now: Instant) {
-        if self.failed > 0 { for packet in &mut self.queue { packet.lost |= packet.on_the_way(); } }
+        if self.failed > 0 {
+            let patience = self.patience(now);
+            for packet in &mut self.queue { packet.lost |= packet.on_the_way() && packet.sent.is_some_and(|at| at + patience <= now); }
+        }
         // The signal may have come back as something much slower.
         if self.failed >= 3 { self.way = Way { heard: self.way.heard, ..Way::default() }; }
         self.failed = 0;
@@ -428,7 +447,7 @@ impl Line {
 
     fn start_timer(&mut self, now: Instant) {
         if self.timer.is_some() || self.queue.front().is_none_or(|packet| packet.sent.is_none()) { return; }
-        let patience = longer(self.patience(now), self.way.doubts);
+        let patience = self.patience(now);
         // Once everything has arrived, the other device is busy saving it.
         self.timer = Some(now + if self.queue.iter().any(Packet::on_the_way) { patience } else { patience.max(Duration::from_secs(2)) });
     }
@@ -489,8 +508,7 @@ impl Line {
             self.failing_since.get_or_insert(now);
             self.tried = Some(now);
             self.way.window = 2.0;
-            self.way.doubts = (self.way.doubts + 1).min(3);
-            self.timer = Some(now + pause(self.patience(now), self.failed.max(self.way.doubts.min(2)), self.failing_since.map_or(Duration::ZERO, |since| now - since)));
+            self.timer = Some(now + pause(self.patience(now), self.failed, self.failing_since.map_or(Duration::ZERO, |since| now - since)));
             // An answer from now on says nothing about how long the way is.
             for packet in &mut self.queue { packet.tries = packet.tries.saturating_mul(2); }
             // In a dead spot, the smallest packet that brings a sign of life will do. Everything
@@ -514,6 +532,7 @@ impl Line {
             ahead += packet.bytes.len();
             on_the_way += 1;
             self.order += 1;
+            packet.first.get_or_insert(now);
             (packet.sent, packet.order, packet.lost, packet.ahead) = (Some(now), self.order, false, ahead);
             packet.tries = packet.tries.saturating_add(1);
             packets.push(packet.bytes.clone());

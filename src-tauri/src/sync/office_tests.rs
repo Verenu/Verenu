@@ -272,7 +272,7 @@ async fn a_restarted_device_calls_and_gets_what_it_missed() {
     assert_eq!(left.log(), ["ready", "silent true"]);
     let (packets, bytes) = net.total();
     eprintln!("eight hours of trying: {packets} packets, {bytes} bytes");
-    assert!(bytes < 9000, "{bytes}");
+    assert!(bytes < 5500, "{bytes}");
 
     // Back at another address.
     let before = net.total().1;
@@ -292,7 +292,7 @@ async fn a_restarted_device_calls_and_gets_what_it_missed() {
     left.call(&b, &[address(2)]);
     tokio::time::sleep(Duration::from_secs(8 * 3600)).await;
     eprintln!("eight hours of calling: {} bytes", net.total().1 - before);
-    assert!(net.total().1 - before < 40_000);
+    assert!(net.total().1 - before < 20_000);
     let right = App::start(&net, &b, address(9));
     right.call(&a, &[]);
     settle(&[&right, &left]).await;

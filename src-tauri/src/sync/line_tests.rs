@@ -173,7 +173,7 @@ fn everything_arrives_once_and_in_order_on_a_terrible_network() {
 
 #[test]
 fn a_dead_spot_costs_little_and_ends_soon() {
-    for (away, most) in [(45, 1_600), (600, 4_000), (8 * 3600, 9_000)] {
+    for (away, most) in [(45, 1_600), (600, 3_000), (8 * 3600, 5_000)] {
         let (mut near, mut far) = open();
         let mut net = Net::new(1, 0.0, 150);
         near.send(&[7; 60]);
@@ -185,10 +185,30 @@ fn a_dead_spot_costs_little_and_ends_soon() {
         assert!(net.sent[1] < most, "{} bytes in {away} s without signal", net.sent[1]);
         net.down = false;
         let back = start + Duration::from_secs(away);
-        let (arrived, _, took) = run(&mut near, &mut far, &mut net, back, Duration::from_secs(600));
+        let (arrived, _, took) = run(&mut near, &mut far, &mut net, back, Duration::from_secs(1000));
         assert_eq!(arrived[1].len(), 1);
-        assert!(took < Duration::from_secs(4 + away / 10).min(Duration::from_secs(302)), "back after {took:?}");
+        assert!(took < Duration::from_secs(4 + away / 8).min(Duration::from_secs(902)), "back after {took:?}");
         assert!(!near.in_trouble());
+    }
+}
+
+#[test]
+fn a_slower_network_is_noticed_after_a_few_changes() {
+    for (before, after) in [(1, 500), (25, 300), (150, 1500)] {
+        let (mut near, mut far) = open();
+        let mut net = Net::new(1, 0.0, before);
+        let mut start = Instant::now();
+        for round in 0..20u64 {
+            if round == 10 { net.one_way = Duration::from_millis(after); }
+            let sent = net.sent;
+            // Both sides take turns, and sometimes write at the same time.
+            if round % 3 != 1 { near.send(&[7; 60]); }
+            if round % 3 != 0 { far.send(&[8; 60]); }
+            start += run(&mut near, &mut far, &mut net, start, Duration::from_secs(600)).2 + Duration::from_secs(1);
+            let (changes, cost) = (if round % 3 == 2 { 2 } else { 1 }, net.sent[0] + net.sent[1] - sent[0] - sent[1]);
+            eprintln!("{before} to {after} ms, round {round}: {changes} changes, {cost} bytes");
+            if !(10..14).contains(&round) { assert_eq!(cost, changes * (69 + 9 + 2 * 28), "round {round}"); }
+        }
     }
 }
 
