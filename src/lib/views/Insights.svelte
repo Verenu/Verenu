@@ -6,18 +6,18 @@
   import { normalizeExe } from '../appMappings';
   import { MOTION_MS, motionPx, pageSwap } from '../motion';
   import { isAndroid } from '../platform';
-  import { contextsStore, loadContexts, orderedContexts } from '../contextsStore.svelte';
+  import { contextsStore, loadContexts, loadInstalledApps, orderedContexts } from '../contextsStore.svelte';
   import { githubState, refreshGithub } from '../githubStore.svelte';
   import Callout from '../components/Callout.svelte';
   import CompactSelect from '../components/CompactSelect.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
-  import { formatAppLabel } from './home/helpers';
   import { haptic } from '../phone/native';
   import { currentTab, phone, phoneAppLabel } from '../phone/phone.svelte';
   import PhoneInsights from '../phone/PhoneInsights.svelte';
   import PhoneStack from '../phone/PhoneStack.svelte';
   import Segmented from '../components/Segmented.svelte';
+  import { insightsAppName } from './insights/appNames';
   import HabitsTab from './insights/HabitsTab.svelte';
   import Overview from './insights/Overview.svelte';
   import PlacesTab from './insights/PlacesTab.svelte';
@@ -49,7 +49,7 @@
   const appNames = $derived(new Map(contextsStore.targets.map((target) => [normalizeExe(target.executable).replace(/\.exe$/, ''), target.app_name])));
   function placeName(name: string, kind: InsightsPlace['kind']): string {
     if (kind === 'site') return name;
-    return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || (phone.on ? phoneAppLabel(name, contextsStore.installedApps) : formatAppLabel(name));
+    return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || (phone.on ? phoneAppLabel(name, contextsStore.installedApps) : insightsAppName(name, contextsStore.installedApps));
   }
 
   /** Zero stands for every group, since no group has that id. */
@@ -190,6 +190,8 @@
     mounted = true;
     void refreshGithub();
     void loadContexts();
+    // Names appear when this arrives. Until then, or if it fails, they come from the app IDs.
+    void loadInstalledApps().catch((err) => console.warn('get_installed_apps failed:', err));
     void load({ silent: data !== null });
     void loadPricing();
     const poll = startPolling(async () => { if (onScreen) await load({ silent: true }); }, 60_000, { immediate: false });

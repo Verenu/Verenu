@@ -10,6 +10,8 @@
   import { MOTION_MS, menuPop, motionMs, travel } from '../../motion';
   import { preloadPage } from '../../navigation.svelte';
   import { insightsSession } from '../../views/insights/session.svelte';
+  import { lazyComponent } from '../../lazyComponent.svelte';
+  import { activeNightlyArt } from '../../nightlyArt/availability';
   import Brand from './Brand.svelte';
   import SettingsRail from './SettingsRail.svelte';
   import { classifyIpcError } from '../../errors';
@@ -46,6 +48,10 @@
       ? [...HOME_NAV_ITEMS, ...LEGACY_NAV_ITEMS, ...STYLE_NAV_ITEMS]
       : [...HOME_NAV_ITEMS, ...STYLE_NAV_ITEMS]
   );
+
+  const nightlyArt = lazyComponent(() => import('../../nightlyArt/NightlyArt.svelte'));
+  const nightlyArtColor = $derived(activeNightlyArt());
+  $effect(() => { if (nightlyArtColor) void nightlyArt.load(); });
 
   const activeDownloads = $derived(getActiveDownloads());
   const doneDownloads = $derived.by(() => {
@@ -336,6 +342,7 @@
 </script>
 
 <aside class="sidebar" class:rail-settings={appStore.settingsOpen}>
+  {#if nightlyArtColor && nightlyArt.component}<nightlyArt.component color={nightlyArtColor} />{/if}
   <Brand />
 
   <div class="nav-section">
@@ -718,7 +725,11 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 0 var(--side-pad) 8px;
+    /* Rows fade out above Settings. The padding is as tall as the fade, so the last row and a focused row stay clear of it. */
+    padding: 0 var(--side-pad) 16px;
+    scroll-padding-bottom: 16px;
+    -webkit-mask: linear-gradient(to top, transparent, #000 16px);
+    mask: linear-gradient(to top, transparent, #000 16px);
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
   }
@@ -816,7 +827,6 @@
   .sidebar-foot {
     flex-shrink: 0;
     padding: 8px var(--side-pad) 10px;
-    border-top: 1px solid var(--line);
   }
 
   .side-status {

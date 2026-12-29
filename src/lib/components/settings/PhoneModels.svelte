@@ -1295,7 +1295,7 @@
     const saved = connectService(service, false);
     return (message) => { openRow = id; saved(message); };
   }}
-  onchange={async () => { await refreshServices(); if (modelBaseline) await migrateAndLoad(true); }}
+  onchange={async () => { undo = null; await refreshServices(); if (modelBaseline) await migrateAndLoad(true); }}
   onsaved={(id, message) => { notice = message; openRow = id; focusRow(id); }}
 />
 

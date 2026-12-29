@@ -222,8 +222,8 @@
     if (!/^https?:\/\/[^/\s]+/i.test(base)) throw new FieldError('address', 'Enter the full address, such as https://api.example.com/v1.');
     const speech = current.supports_transcription ? list([...speechModels, speechDraft]) : [];
     const cleanup = current.supports_cleanup ? list([...cleanupModels, cleanupDraft]) : [];
-    for (const [field, models, on] of [['speech', speech, current.supports_transcription], ['cleanup', cleanup, current.supports_cleanup]] as const) {
-      if (on && !models.length) throw new FieldError(field, 'Add at least one model.');
+    if (!speech.length && !cleanup.length) throw new FieldError(current.supports_transcription ? 'speech' : 'cleanup', 'Add at least one model.');
+    for (const [field, models] of [['speech', speech], ['cleanup', cleanup]] as const) {
       if (models.length > 100) throw new FieldError(field, 'Use at most 100 models.');
       if (models.some(model => model.length > 200)) throw new FieldError(field, 'A model name can have at most 200 characters.');
     }
@@ -237,6 +237,8 @@
       auth_header: current.auth_header?.trim() || null,
       extra_headers: extra as Record<string, string>,
       body_overrides: Object.keys(body).length ? body : null,
+      // One kind of model is enough. The provider is then only used for that.
+      supports_transcription: speech.length > 0, supports_cleanup: cleanup.length > 0,
       transcription_models: speech, cleanup_models: cleanup,
     };
   }

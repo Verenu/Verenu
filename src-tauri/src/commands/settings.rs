@@ -178,6 +178,7 @@ setting_specs! {
     CUSTOM_THEME: CustomTheme = true,
     CUSTOM_THEMES: CustomThemes = true,
     INTERFACE_FONT: InterfaceFont = true,
+    NIGHTLY_ART_ENABLED: Bool = true,
     PILL_EDGE: PillEdge = true,
     ANDROID_PILL_POSITION: AndroidPillPosition = true,
     ANDROID_PILL_DOCK_POSITION: AndroidPillDockPosition = true,
@@ -1255,8 +1256,12 @@ async fn save_setting_inner(
                     false.into()
                 } else { value.clone() })).collect();
             if github_changed { values.push((store::GITHUB_COMMIT_CACHE.into(), serde_json::Value::Null)); }
+            let snapshot = settings.snapshot()?;
+            let repairs = providers.as_ref().map(|providers| repairs_for_edited_providers(&snapshot, providers)).unwrap_or_default();
+            values.extend(repairs.iter().cloned());
             settings.save_values_with_commit(values, |current| {
                 check_expected_settings(current, &expected)?;
+                check_repairs_current(&snapshot, current, &repairs)?;
                 if let Some(providers) = &providers {
                     let before = crate::api::custom::parse_stored(current.get(store::CUSTOM_PROVIDERS));
                     if before.iter().any(|old| !providers.iter().any(|new| new.id == old.id)) {
@@ -1270,10 +1275,15 @@ async fn save_setting_inner(
             Ok(())
         } else if key_clone == store::CUSTOM_PROVIDERS {
             let providers = crate::api::custom::normalize_list(&value)?;
+            let snapshot = settings.snapshot()?;
+            let repairs = repairs_for_edited_providers(&snapshot, &providers);
+            let mut values = vec![(key_clone, value)];
+            values.extend(repairs.iter().cloned());
             settings
                 .save_values_with_commit(
-                    [(key_clone, value)],
+                    values,
                     |previous| {
+                        check_repairs_current(&snapshot, previous, &repairs)?;
                         clear_changed_custom_provider_keys(&credential_app, previous, &providers)
                     },
                     || Ok(()),
@@ -1536,6 +1546,7 @@ pub struct AllSettings {
     pub custom_theme: Option<serde_json::Value>,
     pub custom_themes: Option<serde_json::Value>,
     pub interface_font: Option<String>,
+    pub nightly_art_enabled: Option<bool>,
     pub pill_edge: Option<String>,
     pub android_pill_position: Option<String>,
     pub android_pill_dock_position: Option<String>,
@@ -1647,6 +1658,7 @@ all_settings! {
     custom_theme = json_val(store::CUSTOM_THEME),
     custom_themes = json_val(store::CUSTOM_THEMES),
     interface_font = str_val(store::INTERFACE_FONT),
+    nightly_art_enabled = bool_val(store::NIGHTLY_ART_ENABLED),
     pill_edge = str_val(store::PILL_EDGE),
     android_pill_position = str_val(store::ANDROID_PILL_POSITION),
     android_pill_dock_position = str_val(store::ANDROID_PILL_DOCK_POSITION),
