@@ -80,9 +80,10 @@ fn assert_exact(mut body: Value, expected: Value) {
     assert_eq!(envelope.remove("event"), Some(json!("$exception")));
     assert!(Uuid::parse_str(envelope.remove("uuid").unwrap().as_str().unwrap()).is_ok());
     assert!(chrono::DateTime::parse_from_rfc3339(envelope.remove("timestamp").unwrap().as_str().unwrap()).is_ok());
+    assert!(Uuid::parse_str(envelope.remove("distinct_id").unwrap().as_str().unwrap()).is_ok());
     let mut properties = envelope.remove("properties").unwrap();
     assert!(envelope.is_empty(), "unexpected envelope fields: {envelope:?}");
-    for id in ["distinct_id", "analytics_session_id", "$session_id"] {
+    for id in ["analytics_session_id", "$session_id"] {
         let id = properties.as_object_mut().unwrap().remove(id).unwrap();
         assert!(Uuid::parse_str(id.as_str().unwrap()).is_ok());
     }

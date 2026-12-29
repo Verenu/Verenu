@@ -1,6 +1,9 @@
 //! Ordered delivery for analytics events, with a disk copy for events that could
 //! not be sent. Events keep their own timestamp and UUID, so a late or repeated
 //! delivery lands at the right time and PostHog can drop the duplicate.
+//!
+//! Events of about a minute travel together in one compressed request. A dictation has around
+//! ten, and on a weak signal ten requests would hold up the dictation itself.
 
 use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
@@ -13,85 +16,49 @@ const MAX_QUEUED_EVENTS: usize = 1_000;
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const LONGEST_RETRY: Duration = Duration::from_secs(300);
 
+/// How long an event waits for others. The disk copy covers an app that is killed meanwhile.
+const GATHER: Duration = if cfg!(test) { Duration::from_millis(150) } else { Duration::from_secs(60) };
+const MAX_BATCH: usize = 200;
+
 static DELIVERY_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum DeliveryKind {
-    Event,
-    Exception,
-}
-
-impl DeliveryKind {
-    pub(super) fn endpoint(self) -> &'static str {
-        match self {
-            Self::Event => "capture/",
-            Self::Exception => "i/v0/e/",
-        }
-    }
-
-    fn token_key(self) -> &'static str {
-        match self {
-            Self::Event => "api_key",
-            Self::Exception => "token",
-        }
-    }
-
-    /// The request body without the project token, which is added on send so it
-    /// is never written to disk.
-    pub(super) fn body(self, event: &str, distinct_id: &str, properties: Value) -> Value {
-        let mut body = json!({
-            "event": event,
-            "uuid": uuid::Uuid::new_v4().to_string(),
-            "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-        });
-        match self {
-            Self::Event => {
-                body["distinct_id"] = json!(distinct_id);
-                body["properties"] = properties;
-            }
-            Self::Exception => {
-                let mut properties = match properties {
-                    Value::Object(properties) => properties,
-                    _ => serde_json::Map::new(),
-                };
-                properties.insert("distinct_id".into(), json!(distinct_id));
-                body["properties"] = Value::Object(properties);
-            }
-        }
-        body
-    }
+/// One event as PostHog wants it. The project token is not part of it, so it is never written to disk.
+pub(super) fn event_body(event: &str, distinct_id: &str, properties: Value) -> Value {
+    json!({
+        "event": event,
+        "uuid": uuid::Uuid::new_v4().to_string(),
+        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "distinct_id": distinct_id,
+        "properties": properties,
+    })
 }
 
 #[derive(Clone)]
-struct Queued {
-    kind: DeliveryKind,
-    body: Value,
-}
+struct Queued(Value);
 
 impl Queued {
     fn uuid(&self) -> &str {
-        self.body["uuid"].as_str().unwrap_or_default()
+        self.0["uuid"].as_str().unwrap_or_default()
     }
 
     fn to_line(&self) -> String {
-        json!({ "exception": self.kind == DeliveryKind::Exception, "body": self.body }).to_string()
+        json!({ "body": self.0 }).to_string()
     }
 
     fn from_line(line: &str) -> Option<Self> {
-        let mut value: Value = serde_json::from_str(line).ok()?;
-        let kind = if value["exception"].as_bool()? {
-            DeliveryKind::Exception
-        } else {
-            DeliveryKind::Event
-        };
-        let queued = Self { kind, body: value["body"].take() };
+        let mut body = serde_json::from_str::<Value>(line).ok()?["body"].take();
+        // Versions up to 0.21 kept the ID of an error report among its properties.
+        if body["distinct_id"].is_null() { body["distinct_id"] = body.get_mut("properties")?.as_object_mut()?.remove("distinct_id")?; }
+        let queued = Self(body);
         (!queued.uuid().is_empty()).then_some(queued)
     }
 }
 
 enum Sent {
-    Done,
-    Rejected,
+    /// Finished with these events, stored or not.
+    Done(Vec<String>),
+    /// PostHog did not accept the request as it is.
+    Refused,
     Retry,
 }
 
@@ -133,7 +100,7 @@ impl Transport {
         !self.0.token.is_empty()
     }
 
-    pub(super) fn enqueue(&self, kind: DeliveryKind, body: Value) {
+    pub(super) fn enqueue(&self, body: Value) {
         if !self.configured() {
             return;
         }
@@ -146,7 +113,7 @@ impl Transport {
             if queue.len() >= MAX_QUEUED_EVENTS {
                 queue.pop_front();
             }
-            queue.push_back(Queued { kind, body });
+            queue.push_back(Queued(body));
         }
         self.start_worker();
         self.0.added.notify_one();
@@ -255,102 +222,121 @@ impl Inner {
         }
     }
 
-    fn remove(&self, uuid: &str) {
-        self.queue().retain(|item| item.uuid() != uuid);
-    }
-
-    async fn send(&self, item: &Queued) -> Sent {
-        let mut body = item.body.clone();
-        body[item.kind.token_key()] = json!(self.token);
-        let url = format!("{}/{}", self.host, item.kind.endpoint());
+    async fn send(&self, batch: &[Queued]) -> Sent {
         // Registered before the checks, so turning analytics off at any later point cancels it.
         let stopped = self.stopped.notified();
         tokio::pin!(stopped);
         stopped.as_mut().enable();
-        // An opt-out may have cleared this event since the worker copied it.
-        if !self.queue().iter().any(|queued| queued.uuid() == item.uuid()) {
-            return Sent::Rejected;
+        // An opt-out may have cleared these events since the worker copied them.
+        let batch: Vec<&Value> = {
+            let queue = self.queue();
+            batch.iter().filter(|item| queue.iter().any(|queued| queued.uuid() == item.uuid())).map(|item| &item.0).collect()
+        };
+        if batch.is_empty() {
+            return Sent::Done(Vec::new());
         }
+        let url = format!("{}/i/v1/analytics/events", self.host);
         let delivered = tokio::select! {
             biased;
             _ = stopped => return Sent::Retry,
-            delivered = deliver_analytics(&url, &body, &self.enabled) => delivered,
+            delivered = deliver_analytics(&url, &self.token, &batch, &self.enabled) => delivered,
         };
-        match delivered {
-            Some(Ok(_)) => Sent::Done,
+        let results = match delivered {
+            Some(Ok(answer)) => answer.json::<Value>().await.unwrap_or_default(),
             Some(Err(error)) => {
                 let status = error.status().map(|status| status.as_u16());
                 log::debug!("analytics: delivery failed (status {})", status.unwrap_or(0));
-                match status {
-                    Some(408 | 429) | None => Sent::Retry,
-                    Some(status) if status >= 500 => Sent::Retry,
-                    Some(_) => Sent::Rejected,
-                }
+                return match status {
+                    Some(status) if !matches!(status, 404 | 408 | 429) && status < 500 => Sent::Refused,
+                    _ => Sent::Retry,
+                };
             }
-            None => Sent::Retry,
+            None => return Sent::Retry,
+        };
+        let done = |uuid: &str| results["results"][uuid]["result"] != "retry";
+        let done: Vec<String> = batch.iter().filter_map(|event| event["uuid"].as_str()).filter(|uuid| done(uuid)).map(str::to_owned).collect();
+        if done.is_empty() { Sent::Retry } else { Sent::Done(done) }
+    }
+
+    /// Waits while the disk copy stays complete. Returns true when something wants a try now.
+    async fn wait(&self, time: Duration) -> bool {
+        self.save();
+        let over = tokio::time::sleep(time);
+        tokio::pin!(over);
+        loop {
+            tokio::select! {
+                _ = &mut over => return false,
+                _ = self.retry_now.notified() => return true,
+                _ = self.added.notified() => self.save(),
+            }
         }
     }
 }
 
 async fn run(inner: Arc<Inner>) {
     let mut delay = FIRST_RETRY;
+    let mut size = MAX_BATCH;
     loop {
-        let next = inner.queue().front().cloned();
-        let Some(item) = next else {
-            inner.save();
-            inner.added.notified().await;
-            continue;
-        };
-        match inner.send(&item).await {
-            Sent::Done | Sent::Rejected => {
-                inner.remove(item.uuid());
-                delay = FIRST_RETRY;
-            }
-            Sent::Retry => {
-                inner.save();
-                inner.failed_attempts.fetch_add(1, Ordering::AcqRel);
-                let wait = tokio::time::sleep(delay);
-                tokio::pin!(wait);
-                loop {
-                    tokio::select! {
-                        _ = &mut wait => {
-                            delay = (delay * 2).min(LONGEST_RETRY);
-                            break;
-                        }
-                        _ = inner.retry_now.notified() => {
-                            delay = FIRST_RETRY;
-                            break;
-                        }
-                        // Keeps the disk copy complete if the app is killed during an outage.
-                        _ = inner.added.notified() => inner.save(),
-                    }
+        inner.wait(GATHER).await;
+        loop {
+            let batch: Vec<Queued> = inner.queue().iter().take(size).cloned().collect();
+            if batch.is_empty() { break; }
+            match inner.send(&batch).await {
+                Sent::Done(done) => {
+                    inner.queue().retain(|item| !done.iter().any(|uuid| uuid == item.uuid()));
+                    delay = FIRST_RETRY;
+                }
+                // One bad event must not cost the others, so they go one by one.
+                Sent::Refused if batch.len() > 1 => size = 1,
+                Sent::Refused => inner.queue().retain(|item| item.uuid() != batch[0].uuid()),
+                Sent::Retry => {
+                    inner.failed_attempts.fetch_add(1, Ordering::AcqRel);
+                    let hurried = inner.wait(delay).await;
+                    delay = if hurried { FIRST_RETRY } else { (delay * 2).min(LONGEST_RETRY) };
                 }
             }
         }
+        size = MAX_BATCH;
+        inner.save();
+        while inner.queue().is_empty() { inner.added.notified().await; }
     }
 }
 
+/// Sends events to PostHog's batch address, documented at posthog.com/docs/api/capture-v1.
 pub(crate) async fn deliver_analytics(
     url: &str,
-    payload: &Value,
+    token: &str,
+    events: &[&Value],
     enabled: &AtomicBool,
 ) -> Option<reqwest::Result<reqwest::Response>> {
+    use std::io::Write;
     if !enabled.load(Ordering::Acquire) {
         return None;
     }
     let Ok(_consent) = crate::legal_consent::verenu_permit().await else {
         return None;
     };
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut body = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    body.write_all(json!({ "created_at": now, "batch": events }).to_string().as_bytes()).ok()?;
     Some(
         DELIVERY_CLIENT
             .get_or_init(|| {
                 reqwest::Client::builder()
-                    .timeout(Duration::from_secs(10))
+                    .timeout(Duration::from_secs(30))
                     .build()
                     .expect("analytics client")
             })
             .post(url)
-            .json(payload)
+            .bearer_auth(token)
+            .header("Content-Type", "application/json")
+            .header("Content-Encoding", "gzip")
+            .header("User-Agent", "verenu")
+            .header("PostHog-Sdk-Info", concat!("verenu/", env!("CARGO_PKG_VERSION")))
+            .header("PostHog-Request-Id", uuid::Uuid::new_v4().to_string())
+            .header("PostHog-Attempt", "1")
+            .header("PostHog-Request-Timestamp", now)
+            .body(body.finish().ok()?)
             .send()
             .await
             .and_then(reqwest::Response::error_for_status),
@@ -360,11 +346,12 @@ pub(crate) async fn deliver_analytics(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
+    use std::io::{BufRead, Read, Write};
 
-    type Requests = Arc<Mutex<Vec<(String, Value)>>>;
+    /// The head of each request and the events in it.
+    type Requests = Arc<Mutex<Vec<(String, Vec<Value>)>>>;
 
-    /// Answers each request with the next status, then 200, and records the bodies.
+    /// Answers each request with the next status, then 200, and records the events.
     fn server(statuses: Vec<u16>) -> (String, Requests) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
@@ -373,24 +360,23 @@ mod tests {
         std::thread::spawn(move || {
             let mut statuses = statuses.into_iter();
             for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let mut received = Vec::new();
-                let mut chunk = [0u8; 4096];
-                let (path, body) = loop {
-                    let count = stream.read(&mut chunk).unwrap_or(0);
-                    if count == 0 {
-                        break (String::new(), Value::Null);
-                    }
-                    received.extend_from_slice(&chunk[..count]);
-                    let text = String::from_utf8_lossy(&received).into_owned();
-                    let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
-                    if let Ok(body) = serde_json::from_str(body) {
-                        break (head.split_whitespace().nth(1).unwrap().to_owned(), body);
-                    }
-                };
-                seen.lock().unwrap().push((path, body));
+                let mut stream = std::io::BufReader::new(stream.unwrap());
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") && stream.read_line(&mut head).unwrap() > 0 {}
+                let head = head.to_ascii_lowercase();
+                let length = head.split_once("content-length: ").unwrap().1.lines().next().unwrap().parse().unwrap();
+                let mut body = vec![0; length];
+                stream.read_exact(&mut body).unwrap();
+                let mut body: Value = serde_json::from_reader(flate2::read::GzDecoder::new(&body[..])).unwrap();
+                assert!(chrono::DateTime::parse_from_rfc3339(body["created_at"].as_str().unwrap()).is_ok());
+                let Value::Array(events) = body["batch"].take() else { panic!("no batch") };
+                // PostHog could not store the events with this name for the moment.
+                let result = |event: &Value| if event["event"] == "later" && seen.lock().unwrap().is_empty() { "retry" } else { "ok" };
+                let results: serde_json::Map<_, _> = events.iter().map(|event| (event["uuid"].as_str().unwrap().to_owned(), json!({ "result": result(event) }))).collect();
+                let answer = json!({ "results": results }).to_string();
+                seen.lock().unwrap().push((head, events));
                 let status = statuses.next().unwrap_or(200);
-                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                let _ = write!(stream.get_mut(), "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
             }
         });
         (host, requests)
@@ -406,7 +392,7 @@ mod tests {
     }
 
     fn add(transport: &Transport, name: &str) {
-        transport.enqueue(DeliveryKind::Event, DeliveryKind::Event.body(name, "install", json!({})));
+        transport.enqueue(event_body(name, "install", json!({})));
     }
 
     fn wait_for(what: &str, ready: impl Fn() -> bool) {
@@ -417,35 +403,42 @@ mod tests {
         }
     }
 
+    /// The names in each request.
     fn names(requests: &Requests) -> Vec<String> {
-        requests.lock().unwrap().iter().map(|(_, body)| body["event"].as_str().unwrap().to_owned()).collect()
+        let name = |event: &Value| event["event"].as_str().unwrap().to_owned();
+        requests.lock().unwrap().iter().map(|(_, events)| events.iter().map(name).collect::<Vec<_>>().join(" ")).collect()
     }
 
     #[test]
-    fn events_arrive_in_order_with_their_own_time_and_id() {
+    fn events_travel_together_with_their_own_time_and_id() {
         let (host, requests) = server(vec![]);
-        let (transport, ..) = transport(&host);
+        let (transport, path, _) = transport(&host);
         for name in ["one", "two", "three"] {
             add(&transport, name);
         }
-        wait_for("delivery", || requests.lock().unwrap().len() == 3);
-        assert_eq!(names(&requests), ["one", "two", "three"]);
-        let requests = requests.lock().unwrap();
-        let ids: HashSet<&str> = requests.iter().map(|(_, body)| body["uuid"].as_str().unwrap()).collect();
+        wait_for("saved copy", || std::fs::read_to_string(&path).is_ok_and(|saved| saved.lines().count() == 3));
+        wait_for("delivery", || !requests.lock().unwrap().is_empty());
+        assert_eq!(names(&requests), ["one two three"]);
+        wait_for("clean disk", || !path.exists());
+        let (head, events) = requests.lock().unwrap()[0].clone();
+        assert!(head.starts_with("post /i/v1/analytics/events http"));
+        for header in ["authorization: bearer public-token", "content-encoding: gzip", "content-type: application/json", "user-agent: ", "posthog-sdk-info: verenu/", "posthog-request-id: ", "posthog-attempt: 1", "posthog-request-timestamp: "] {
+            assert!(head.contains(&format!("\r\n{header}")), "{header}");
+        }
+        let ids: HashSet<&str> = events.iter().map(|event| event["uuid"].as_str().unwrap()).collect();
         assert_eq!(ids.len(), 3);
-        for (path, body) in requests.iter() {
-            assert_eq!(path, "/capture/");
-            assert_eq!(body["api_key"], "public-token");
-            assert!(chrono::DateTime::parse_from_rfc3339(body["timestamp"].as_str().unwrap()).is_ok());
+        for event in &events {
+            assert_eq!(event["distinct_id"], "install");
+            assert!(chrono::DateTime::parse_from_rfc3339(event["timestamp"].as_str().unwrap()).is_ok());
         }
     }
 
     #[test]
-    fn a_failed_event_is_kept_on_disk_and_retried_before_later_events() {
+    fn a_failed_request_is_kept_on_disk_and_retried_with_later_events() {
         let (host, requests) = server(vec![503]);
         let (transport, path, _) = transport(&host);
         add(&transport, "first");
-        wait_for("saved copy", || path.exists());
+        wait_for("the first try", || requests.lock().unwrap().len() == 1);
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(saved.contains("first") && !saved.contains("public-token"));
         add(&transport, "second");
@@ -453,10 +446,19 @@ mod tests {
             std::fs::read_to_string(&path).is_ok_and(|saved| saved.contains("second"))
         });
         transport.flush(Duration::from_secs(10));
-        assert_eq!(names(&requests), ["first", "first", "second"]);
+        assert_eq!(names(&requests), ["first", "first second"]);
         let requests = requests.lock().unwrap();
-        assert_eq!(requests[0].1["uuid"], requests[1].1["uuid"]);
-        assert!(!path.exists());
+        assert_eq!(requests[0].1[0]["uuid"], requests[1].1[0]["uuid"]);
+    }
+
+    #[test]
+    fn only_events_that_were_not_stored_are_sent_again() {
+        let (host, requests) = server(vec![]);
+        let (transport, ..) = transport(&host);
+        for name in ["stored", "later"] {
+            add(&transport, name);
+        }
+        wait_for("delivery", || names(&requests) == ["stored later", "later"]);
     }
 
     #[test]
@@ -479,19 +481,47 @@ mod tests {
     fn an_event_cleared_after_the_worker_copied_it_is_not_sent() {
         let (host, requests) = server(vec![]);
         let (transport, ..) = transport(&host);
-        let copied = Queued { kind: DeliveryKind::Event, body: DeliveryKind::Event.body("old", "install", json!({})) };
-        let sent = tauri::async_runtime::block_on(transport.0.send(&copied));
-        assert!(matches!(sent, Sent::Rejected));
+        let copied = Queued(event_body("old", "install", json!({})));
+        let sent = tauri::async_runtime::block_on(transport.0.send(&[copied]));
+        assert!(matches!(sent, Sent::Done(done) if done.is_empty()));
         assert!(requests.lock().unwrap().is_empty());
     }
 
     #[test]
-    fn a_rejected_event_does_not_block_the_queue() {
-        let (host, requests) = server(vec![400]);
+    fn a_refused_event_does_not_cost_the_others() {
+        let (host, requests) = server(vec![400, 400]);
         let (transport, ..) = transport(&host);
-        add(&transport, "bad");
-        add(&transport, "good");
-        wait_for("delivery", || names(&requests) == ["bad", "good"]);
+        for name in ["bad", "good", "fine"] {
+            add(&transport, name);
+        }
+        wait_for("delivery", || names(&requests) == ["bad good fine", "bad", "good", "fine"]);
+    }
+
+    #[test]
+    fn a_dictation_costs_one_small_request() {
+        let (host, requests) = server(vec![]);
+        let (transport, ..) = transport(&host);
+        let properties = |step: usize| json!({ "run_id": uuid::Uuid::new_v4().to_string(), "$session_id": uuid::Uuid::new_v4().to_string(), "$ip": "0.0.0.0", "$geoip_disable": true,
+            "$process_person_profile": false, "platform": "linux", "os_version": "unknown", "arch": "x86_64", "app_version": "0.21.0", "first_seen_version": "0.20.0", "analytics_schema_version": 12, "duration_ms": step * 731 });
+        for step in 0..10 {
+            transport.enqueue(event_body("pipeline_stage_completed", "install", properties(step)));
+        }
+        wait_for("delivery", || !requests.lock().unwrap().is_empty());
+        let requests = requests.lock().unwrap();
+        assert_eq!((requests.len(), requests[0].1.len()), (1, 10));
+        let length: usize = requests[0].0.split_once("content-length: ").unwrap().1.lines().next().unwrap().parse().unwrap();
+        assert!(length < 2_000, "{length} bytes");
+    }
+
+    #[test]
+    fn events_saved_by_an_older_version_are_still_sent() {
+        let event = Queued::from_line(r#"{"exception":false,"body":{"event":"app_launched","uuid":"u1","timestamp":"t","distinct_id":"install","properties":{}}}"#).unwrap();
+        assert_eq!((event.uuid(), &event.0["distinct_id"]), ("u1", &json!("install")));
+        let error = Queued::from_line(r#"{"exception":true,"body":{"event":"$exception","uuid":"u2","timestamp":"t","properties":{"distinct_id":"install","handled":true}}}"#).unwrap();
+        assert_eq!((&error.0["distinct_id"], &error.0["properties"]), (&json!("install"), &json!({ "handled": true })));
+        for damaged in ["", "{", "{}", r#"{"body":null}"#, r#"{"body":{"event":"x"}}"#] {
+            assert!(Queued::from_line(damaged).is_none(), "{damaged}");
+        }
     }
 
     #[test]
