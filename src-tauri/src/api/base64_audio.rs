@@ -24,6 +24,7 @@ pub fn json_request<T: Serialize>(
     body: &T,
     audio_bytes: usize,
     text_bytes: usize,
+    wrap: impl FnOnce(Bytes) -> reqwest::Body,
 ) -> anyhow::Result<reqwest::RequestBuilder> {
     let capacity = base64::encoded_len(audio_bytes, true)
         .and_then(|length| length.checked_add(text_bytes.checked_mul(6)?))
@@ -33,7 +34,7 @@ pub fn json_request<T: Serialize>(
     serde_json::to_writer(&mut json, body)?;
     Ok(request
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(json))
+        .body(wrap(json.into())))
 }
 
 #[cfg(test)]
@@ -71,6 +72,7 @@ mod tests {
             &body,
             wav.len(),
             prompt.len(),
+            reqwest::Body::from,
         )
         .unwrap()
         .build()

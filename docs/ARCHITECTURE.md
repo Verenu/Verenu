@@ -9,7 +9,7 @@ Verenu is a Tauri desktop app. The Svelte frontend owns the interface and local 
 | Desktop shell | Tauri 2 | Windows, macOS, and Linux windows, commands, events, and packaging |
 | Frontend | Svelte 5, TypeScript, shared CSS | Setup, settings, contexts, history, insights, and the dictation pill |
 | Backend | Rust, Tokio | Pipeline orchestration, platform integration, provider requests, and background work |
-| Audio | `cpal`, `hound`, `nnnoiseless`, `rustfft` | Microphone capture, WAV encoding, gain, noise reduction, and Linux echo cancellation |
+| Audio | `cpal`, `hound`, `flacenc`, `nnnoiseless`, `rustfft` | Microphone capture, WAV and FLAC encoding, gain, noise reduction, and Linux echo cancellation |
 | Cloud AI | `reqwest` provider clients | Cloud transcription and cleanup through the configured providers |
 | Local transcription | `transcribe-rs` and downloaded model files | On-device speech-to-text |
 | Local cleanup | Managed local LLM runtime and downloaded model files | On-device text cleanup |
@@ -47,7 +47,7 @@ Verenu resolves a foreground executable and, when available, a browser domain to
 - History, Contexts, vocabulary, snippets, insights, and cleanup-cache records live in local SQLite.
 - Downloaded transcription models are stored below the app-data `models/stt` directory.
 - Downloaded cleanup models and the local cleanup runtime are stored below the app-data `models` directory.
-- Cloud transcription sends audio to the selected transcription provider.
+- Cloud transcription sends audio to the selected transcription provider. `src-tauri/src/api/upload.rs` packs it as FLAC where the service documents it, and gives up only when an upload stops moving.
 - Cloud cleanup sends raw transcript text, selected vocabulary, and saved cleanup instructions to the selected cleanup provider. App, website, window-title, and Context-name hints are not included.
 - Local transcription and local cleanup keep the processing data on the device after the required model files have been downloaded.
 

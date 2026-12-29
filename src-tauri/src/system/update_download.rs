@@ -4,6 +4,8 @@ use std::path::Path;
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 
+use crate::api::fetch::Download;
+
 pub(crate) const MAX_DOWNLOAD: u64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, serde::Serialize)]
@@ -33,6 +35,7 @@ pub(crate) fn has_checksum(path: &Path, expected: &str) -> bool {
         && format!("{:x}", hash.finalize()).eq_ignore_ascii_case(expected)
 }
 
+/// A weak signal may take its time. A broken connection goes on where it stopped.
 pub(crate) async fn download_file(
     url: &str,
     destination: &Path,
@@ -40,21 +43,10 @@ pub(crate) async fn download_file(
     mut report: impl FnMut(&'static str, u64, Option<u64>),
 ) -> Result<(), String> {
     let _consent = crate::legal_consent::network_permit().await.map_err(|e| e.to_string())?;
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .read_timeout(std::time::Duration::from_secs(60))
-        .timeout(std::time::Duration::from_secs(30 * 60))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let request = client
-        .get(url)
-        .header("User-Agent", "verenu")
-        .send();
-    let mut response = crate::legal_consent::while_network_allowed(request).await.map_err(|error| error.to_string())?
-        .map_err(|error| crate::api::updater::request_error_message(&error))?
-        .error_for_status()
-        .map_err(|error| crate::api::updater::request_error_message(&error))?;
-    let total = response.content_length();
+    let network = |error: &reqwest::Error| crate::api::updater::request_error_message(error);
+    let mut download = crate::legal_consent::while_network_allowed(Download::start(url, 0))
+        .await.map_err(|error| error.to_string())?.map_err(|error| network(&error))?;
+    let total = download.total();
     if total.is_some_and(|size| size > MAX_DOWNLOAD) {
         return Err("The update exceeds the 1 GiB download limit.".into());
     }
@@ -67,15 +59,12 @@ pub(crate) async fn download_file(
         .await
         .map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
-    let mut downloaded = 0;
     let mut last_event = std::time::Instant::now();
     report("downloading", 0, total);
-    while let Some(chunk) = crate::legal_consent::while_network_allowed(response.chunk())
-        .await.map_err(|error| error.to_string())?
-        .map_err(|error| crate::api::updater::request_error_message(&error))?
+    while let Some(chunk) = crate::legal_consent::while_network_allowed(download.chunk())
+        .await.map_err(|error| error.to_string())?.map_err(|error| network(&error))?
     {
-        downloaded += chunk.len() as u64;
-        if downloaded > MAX_DOWNLOAD {
+        if download.at() > MAX_DOWNLOAD {
             return Err("The update exceeds the 1 GiB download limit.".into());
         }
         hash.update(&chunk);
@@ -83,10 +72,11 @@ pub(crate) async fn download_file(
             .await
             .map_err(|e| format!("Could not save the update. Check free disk space: {e}"))?;
         if last_event.elapsed() >= std::time::Duration::from_millis(250) {
-            report("downloading", downloaded, total);
+            report("downloading", download.at(), total);
             last_event = std::time::Instant::now();
         }
     }
+    let downloaded = download.at();
     report("verifying", downloaded, total);
     if downloaded == 0
         || total.is_some_and(|size| size != downloaded)

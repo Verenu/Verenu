@@ -59,6 +59,8 @@ bytes       = "1"
 cpal        = "0.15"
 rodio       = { version = "0.20", default-features = false }
 hound       = "3.5"
+flacenc     = { version = "0.5.1", default-features = false }
+http-body   = "1"
 nnnoiseless = "0.4"
 base64      = "0.22"
 anyhow      = "1"
@@ -162,6 +164,7 @@ webkit2gtk = "2.0.2"
 verenu-echo-canceller = { path = "echo-canceller" }
 
 [dev-dependencies]
+claxon = "0.4.3"
 url = "2"
 
 # Full debug info made each compile of this crate need more memory and disk.
@@ -175,6 +178,10 @@ debug = false
 
 # Unoptimized, echo cancellation is slower than real time.
 [profile.dev.package.verenu-echo-canceller]
+opt-level = 3
+
+# Unoptimized, packing a long recording keeps the user waiting.
+[profile.dev.package.flacenc]
 opt-level = 3
 
 [profile.dev.package.rustfft]

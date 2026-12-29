@@ -1,9 +1,8 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
-
-use super::client;
 
 const MODELS_URL: &str = "https://openrouter.ai/api/v1/models?output_modalities=all";
 
@@ -32,34 +31,21 @@ struct ModelPricingFields {
     completion: String,
 }
 
-pub async fn fetch_model_pricing() -> Result<Vec<ModelPricing>> {
-    let _consent = crate::legal_consent::network_permit().await?;
-    let response = fetch_models(MODELS_URL).await?;
+/// Everything OpenRouter offers. The model list, the model details and the prices all come from
+/// it, and it is 145 KB, so one copy serves them all.
+pub async fn models() -> Result<serde_json::Value, String> {
+    const PATIENCE: Duration = Duration::from_secs(30);
+    super::fetch::list(MODELS_URL, Duration::from_secs(600), PATIENCE).await
+}
 
+pub async fn fetch_model_pricing() -> Result<Vec<ModelPricing>> {
+    let response: ModelsResponse = serde_json::from_value(models().await.map_err(anyhow::Error::msg)?)
+        .context("OpenRouter pricing response was invalid")?;
     let rates = parse_model_pricing(response.data);
     if rates.is_empty() {
         anyhow::bail!("OpenRouter returned no usable model pricing");
     }
     Ok(rates)
-}
-
-async fn fetch_models(url: &str) -> Result<ModelsResponse> {
-    let response = tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        client::get_gzip(url)
-            .header(
-                reqwest::header::USER_AGENT,
-                format!("Verenu/{}", env!("CARGO_PKG_VERSION")),
-            )
-            .send(),
-    )
-    .await
-    .context("OpenRouter pricing request timed out")??
-    .error_for_status()
-    .context("OpenRouter pricing request returned an error")?;
-    client::gzip_json(response)
-        .await
-        .context("OpenRouter pricing response was invalid")
 }
 
 fn parse_model_pricing(records: Vec<ModelRecord>) -> Vec<ModelPricing> {
@@ -106,18 +92,6 @@ fn parse_model_pricing(records: Vec<ModelRecord>) -> Vec<ModelPricing> {
 #[cfg(test)]
 mod tests {
     use super::{parse_model_pricing, ModelPricingFields, ModelRecord};
-
-    #[tokio::test]
-    async fn model_list_is_requested_and_decoded_as_gzip() {
-        use crate::api::client::test_server::{gzip, serve_once};
-        let body = gzip(br#"{"data":[{"id":"a/b","pricing":{"prompt":"0.1","completion":"0.2"}}]}"#);
-        let (url, request) = serve_once(Some("gzip"), body).await;
-
-        let models = super::fetch_models(&url).await.unwrap();
-
-        assert_eq!(parse_model_pricing(models.data)[0].model_id, "a/b");
-        assert!(request.await.unwrap().contains("accept-encoding: gzip\r\n"));
-    }
 
     fn record(id: &str, prompt: &str, completion: &str) -> ModelRecord {
         ModelRecord {
