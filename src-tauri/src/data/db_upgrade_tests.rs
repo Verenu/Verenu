@@ -80,7 +80,7 @@ fn an_older_database_is_copied_then_changed_with_real_progress() {
     let copied = seen.iter().rfind(|progress| progress.phase == Phase::Copying).unwrap();
     assert!(copied.total > 0 && copied.done == copied.total);
     let updated = seen.iter().rfind(|progress| progress.phase == Phase::Updating).unwrap();
-    assert_eq!((updated.done, updated.total), (3, 3));
+    assert_eq!((updated.done, updated.total), (SCHEMA_VERSION - 39, SCHEMA_VERSION - 39));
 }
 
 #[cfg(unix)]

@@ -84,6 +84,13 @@ pub(super) fn apply_app_style_overrides(
         cfg.contextual_formatting_enabled = !disabled;
     }
 
+    if let Some(enabled) = specific_context
+        .and_then(|value| value.send_phrase_override)
+        .or_else(|| global_context.and_then(|value| value.send_phrase_override))
+    {
+        cfg.send_phrase_enabled = store::SEND_PHRASE_SUPPORTED && enabled;
+    }
+
     let context_tone = specific_context
         .and_then(|c| c.tone.as_deref())
         .map(str::trim)

@@ -26,6 +26,9 @@ pub struct Context {
     /// `None` inherits the global smart-formatting setting, `Some(false)`
     /// explicitly enables it, and `Some(true)` explicitly disables it.
     pub contextual_formatting_override: Option<bool>,
+    /// Whether the send phrase works here. `None` follows Everywhere and the setting.
+    #[serde(default)]
+    pub send_phrase_override: Option<bool>,
     /// `NULL` when unpinned. Pinned contexts sort newest-pin-first in the
     /// sidebar; Everywhere is pinned implicitly by the UI and never sets this.
     pub pinned_at: Option<String>,
@@ -97,6 +100,7 @@ fn context_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Context> {
         created_at: row.get(10)?,
         updated_at: row.get(11)?,
         contextual_formatting_override: row.get::<_, Option<i64>>(14)?.map(|value| value != 0),
+        send_phrase_override: row.get(15)?,
     })
 }
 
@@ -160,11 +164,17 @@ pub fn query_contexts(db: &Db) -> Result<Vec<Context>> {
     let conn = lock_conn(db)?;
     query_all(
         &conn,
-        "SELECT id, name, is_everywhere, icon, tone, cleanup_intensity, color, custom_instructions, contextual_formatting_disabled, pinned_at, created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override
+        "SELECT id, name, is_everywhere, icon, tone, cleanup_intensity, color, custom_instructions, contextual_formatting_disabled, pinned_at, created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override, send_phrase_override
          FROM contexts
          ORDER BY id ASC",
         [], context_from_row,
     )
+}
+
+/// Whether any group turns the send phrase on.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub fn any_context_sends(db: &Db) -> Result<bool> {
+    Ok(lock_conn(db)?.query_row("SELECT EXISTS(SELECT 1 FROM contexts WHERE send_phrase_override = 1)", [], |row| row.get(0))?)
 }
 
 pub fn count_user_contexts(db: &Db) -> Result<i64> {
@@ -197,7 +207,7 @@ pub fn patch_context_settings_extended(
     }
     let fields = patch.as_object().ok_or_else(|| anyhow::anyhow!("patch must be an object"))?;
     for key in fields.keys() {
-        if !["name", "icon", "tone", "cleanup_intensity", "custom_instructions", "contextual_formatting_override", "paste_in_chunks", "color", "t3_skill_mentions_disabled"].contains(&key.as_str()) {
+        if !["name", "icon", "tone", "cleanup_intensity", "custom_instructions", "contextual_formatting_override", "paste_in_chunks", "color", "t3_skill_mentions_disabled", "send_phrase_override"].contains(&key.as_str()) {
             anyhow::bail!("Unknown patch field: {key}");
         }
     }
@@ -236,6 +246,14 @@ pub fn patch_context_settings_extended(
     if let Some(value) = fields.get("t3_skill_mentions_disabled") {
         let value = value.as_bool().ok_or_else(|| anyhow::anyhow!("t3_skill_mentions_disabled must be a boolean"))?;
         tx.execute("UPDATE contexts SET t3_skill_mentions_disabled = ?2 WHERE id = ?1", params![context_id, value])?;
+    }
+    if let Some(value) = fields.get("send_phrase_override") {
+        let value = match value {
+            serde_json::Value::Null => None,
+            serde_json::Value::Bool(value) => Some(*value),
+            _ => anyhow::bail!("send_phrase_override must be a boolean or null"),
+        };
+        tx.execute("UPDATE contexts SET send_phrase_override = ?2 WHERE id = ?1", params![context_id, value])?;
     }
     update_context_settings_with_override_and_delivery_conn(
         &tx, context_id, icon.as_deref(), tone.as_deref(), intensity.as_deref(),
@@ -326,7 +344,7 @@ pub fn query_snippet_entry_contexts(db: &Db, trigger: &str) -> Result<Vec<Contex
 
 pub(super) fn query_context_conn(conn: &rusqlite::Connection, context_id: i64) -> Result<Context> {
     conn.query_row(
-        "SELECT id, name, is_everywhere, icon, tone, cleanup_intensity, color, custom_instructions, contextual_formatting_disabled, pinned_at, created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override
+        "SELECT id, name, is_everywhere, icon, tone, cleanup_intensity, color, custom_instructions, contextual_formatting_disabled, pinned_at, created_at, updated_at, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override, send_phrase_override
          FROM contexts WHERE id = ?1",
         params![context_id],
         context_from_row,
@@ -444,8 +462,8 @@ pub fn duplicate_context(db: &Db, context_id: i64) -> Result<Context> {
     tx.execute(
         "INSERT INTO contexts (
            name, is_everywhere, icon, tone, cleanup_intensity, color,
-           custom_instructions, contextual_formatting_disabled, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override
-         ) VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+           custom_instructions, contextual_formatting_disabled, paste_in_chunks, t3_skill_mentions_disabled, contextual_formatting_override, send_phrase_override
+         ) VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             name,
             source.icon,
@@ -457,6 +475,7 @@ pub fn duplicate_context(db: &Db, context_id: i64) -> Result<Context> {
             source.paste_in_chunks,
             source.t3_skill_mentions_disabled,
             source.contextual_formatting_override,
+            source.send_phrase_override,
         ],
     )?;
     let duplicate_id = tx.last_insert_rowid();
@@ -495,12 +514,13 @@ pub fn save_context_if_unchanged(db: &Db, original: Context, updated: Context) -
         || current.color != original.color || current.custom_instructions != original.custom_instructions
         || current.contextual_formatting_override != original.contextual_formatting_override
         || current.paste_in_chunks != original.paste_in_chunks
-        || current.t3_skill_mentions_disabled != original.t3_skill_mentions_disabled {
+        || current.t3_skill_mentions_disabled != original.t3_skill_mentions_disabled
+        || current.send_phrase_override != original.send_phrase_override {
         anyhow::bail!("This context changed while you were editing. Close and reopen it to see the latest changes.");
     }
     tx.execute(
-        "UPDATE contexts SET name = ?2, icon = ?3, tone = ?4, cleanup_intensity = ?5, color = ?6, custom_instructions = ?7, contextual_formatting_disabled = ?8, contextual_formatting_override = ?9, paste_in_chunks = ?10, t3_skill_mentions_disabled = ?11, updated_at = datetime('now') WHERE id = ?1",
-        params![original.id, name, normalize_optional_trimmed(updated.icon.as_deref()), normalize_optional_trimmed(updated.tone.as_deref()), normalize_optional_trimmed(updated.cleanup_intensity.as_deref()), normalize_optional_trimmed(updated.color.as_deref()), instructions, updated.contextual_formatting_override == Some(true), updated.contextual_formatting_override, updated.paste_in_chunks, updated.t3_skill_mentions_disabled],
+        "UPDATE contexts SET name = ?2, icon = ?3, tone = ?4, cleanup_intensity = ?5, color = ?6, custom_instructions = ?7, contextual_formatting_disabled = ?8, contextual_formatting_override = ?9, paste_in_chunks = ?10, t3_skill_mentions_disabled = ?11, send_phrase_override = ?12, updated_at = datetime('now') WHERE id = ?1",
+        params![original.id, name, normalize_optional_trimmed(updated.icon.as_deref()), normalize_optional_trimmed(updated.tone.as_deref()), normalize_optional_trimmed(updated.cleanup_intensity.as_deref()), normalize_optional_trimmed(updated.color.as_deref()), instructions, updated.contextual_formatting_override == Some(true), updated.contextual_formatting_override, updated.paste_in_chunks, updated.t3_skill_mentions_disabled, updated.send_phrase_override],
     )?;
     let result = query_context_conn(&tx, original.id)?;
     tx.commit()?;
@@ -582,11 +602,13 @@ pub struct ContextSettingsPatch {
     pub custom_instructions: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_nullable")]
     pub contextual_formatting_override: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "present_nullable")]
+    pub send_phrase_override: Option<Option<bool>>,
     #[serde(default, deserialize_with = "present_value")]
     pub paste_in_chunks: Option<bool>,
 }
 
-fn present_nullable<'de, D, T>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
+pub(crate) fn present_nullable<'de, D, T>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
 where D: serde::Deserializer<'de>, T: Deserialize<'de> {
     Option::<T>::deserialize(deserializer).map(Some)
 }
@@ -608,7 +630,7 @@ pub fn patch_context_settings_if_unchanged(db: &Db, context_id: i64, patch: Cont
 fn patch_context_settings_inner(db: &Db, context_id: i64, patch: ContextSettingsPatch, expected: Option<Context>) -> Result<Context> {
     if patch.icon.is_none() && patch.tone.is_none() && patch.cleanup_intensity.is_none()
         && patch.custom_instructions.is_none() && patch.contextual_formatting_override.is_none()
-        && patch.paste_in_chunks.is_none() {
+        && patch.paste_in_chunks.is_none() && patch.send_phrase_override.is_none() {
         anyhow::bail!("Provide at least one Context setting to update");
     }
     let mut conn = lock_conn(db)?;
@@ -621,7 +643,8 @@ fn patch_context_settings_inner(db: &Db, context_id: i64, patch: ContextSettings
             || (patch.cleanup_intensity.is_some() && current.cleanup_intensity != expected.cleanup_intensity)
             || (patch.custom_instructions.is_some() && current.custom_instructions != expected.custom_instructions)
             || (patch.contextual_formatting_override.is_some() && current.contextual_formatting_override != expected.contextual_formatting_override)
-            || (patch.paste_in_chunks.is_some() && current.paste_in_chunks != expected.paste_in_chunks) {
+            || (patch.paste_in_chunks.is_some() && current.paste_in_chunks != expected.paste_in_chunks)
+            || (patch.send_phrase_override.is_some() && current.send_phrase_override != expected.send_phrase_override) {
             anyhow::bail!("This context changed while you were editing. Close and reopen it to see the latest changes.");
         }
     }
@@ -631,9 +654,10 @@ fn patch_context_settings_inner(db: &Db, context_id: i64, patch: ContextSettings
     let instructions = match patch.custom_instructions { Some(value) => normalize_custom_instructions(value.as_deref())?, None => current.custom_instructions };
     let formatting = patch.contextual_formatting_override.unwrap_or(current.contextual_formatting_override);
     let paste = patch.paste_in_chunks.unwrap_or(current.paste_in_chunks);
+    let send = patch.send_phrase_override.unwrap_or(current.send_phrase_override);
     tx.execute(
-        "UPDATE contexts SET icon = ?2, tone = ?3, cleanup_intensity = ?4, custom_instructions = ?5, contextual_formatting_disabled = ?6, paste_in_chunks = ?7, contextual_formatting_override = ?8, updated_at = datetime('now') WHERE id = ?1",
-        params![context_id, icon, tone, intensity, instructions, formatting == Some(true), paste, formatting],
+        "UPDATE contexts SET icon = ?2, tone = ?3, cleanup_intensity = ?4, custom_instructions = ?5, contextual_formatting_disabled = ?6, paste_in_chunks = ?7, contextual_formatting_override = ?8, send_phrase_override = ?9, updated_at = datetime('now') WHERE id = ?1",
+        params![context_id, icon, tone, intensity, instructions, formatting == Some(true), paste, formatting, send],
     )?;
     let updated = query_context_conn(&tx, context_id)?;
     tx.commit()?;
@@ -1315,6 +1339,40 @@ mod tests {
         let invalid = serde_json::from_value(serde_json::json!({"tone": "formal", "customInstructions": oversized})).unwrap();
         assert!(patch_context_settings(&db, context.id, invalid).is_err());
         assert_eq!(query_context(&db, context.id).unwrap().tone.as_deref(), Some("casual"));
+    }
+
+    #[test]
+    fn send_phrase_choice_is_patched_duplicated_and_migrated() {
+        let path = std::env::temp_dir().join(format!("verenu-send-phrase-{}.db", uuid::Uuid::new_v4()));
+        let id = {
+            let db = open(&path).unwrap();
+            let group = insert_context_returning(&db, "Chat", None, None, None, None, false).unwrap();
+            assert_eq!(group.send_phrase_override, None);
+            let patch = |value: serde_json::Value| serde_json::from_value(value).unwrap();
+            assert!(!any_context_sends(&db).unwrap());
+            let on = patch_context_settings(&db, group.id, patch(serde_json::json!({"sendPhraseOverride": true}))).unwrap();
+            assert_eq!(on.send_phrase_override, Some(true));
+            assert!(any_context_sends(&db).unwrap());
+            let kept = patch_context_settings(&db, group.id, patch(serde_json::json!({"tone": "formal"}))).unwrap();
+            assert_eq!(kept.send_phrase_override, Some(true));
+            assert_eq!(duplicate_context(&db, group.id).unwrap().send_phrase_override, Some(true));
+            let cleared = patch_context_settings(&db, group.id, patch(serde_json::json!({"sendPhraseOverride": null}))).unwrap();
+            assert_eq!(cleared.send_phrase_override, None);
+            lock_conn(&db).unwrap().execute_batch(
+                "DROP TRIGGER sync_context_metadata_update;
+                 ALTER TABLE contexts DROP COLUMN send_phrase_override;
+                 PRAGMA user_version = 42;",
+            ).unwrap();
+            group.id
+        };
+        let migrated = open(&path).unwrap();
+        let group = query_context(&migrated, id).unwrap();
+        assert_eq!(group.send_phrase_override, None);
+        assert_eq!(group.tone.as_deref(), Some("formal"));
+        drop(migrated);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 
     #[test]

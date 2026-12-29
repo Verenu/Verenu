@@ -643,6 +643,7 @@ impl FocusedTextReader {
                 automation_id.as_str(),
                 class_name.as_str(),
                 native_hwnd.as_str(),
+                runtime_id(&element).as_str(),
             ]);
             let target_id = element.CurrentProcessId().unwrap_or_default().max(0) as usize;
 
@@ -791,6 +792,32 @@ impl FocusedTextReader {
                 target_id,
             }
         }
+    }
+}
+
+/// Tells two elements apart that look alike, such as two fields of one web page.
+#[cfg(windows)]
+fn runtime_id(element: &windows::Win32::UI::Accessibility::IUIAutomationElement) -> String {
+    use windows::Win32::System::Ole::{
+        SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetUBound, SafeArrayUnaccessData,
+    };
+    // SAFETY: the array belongs to this function, holds 32-bit integers and is read within its bounds.
+    unsafe {
+        let Ok(array) = element.GetRuntimeId() else { return String::new() };
+        if array.is_null() {
+            return String::new();
+        }
+        let mut id = String::new();
+        let mut data = std::ptr::null_mut();
+        if let Ok(last) = SafeArrayGetUBound(array, 1) {
+            if last >= 0 && SafeArrayAccessData(array, &mut data).is_ok() {
+                let parts = std::slice::from_raw_parts(data as *const i32, last as usize + 1);
+                id = parts.iter().map(i32::to_string).collect::<Vec<_>>().join(".");
+                let _ = SafeArrayUnaccessData(array);
+            }
+        }
+        let _ = SafeArrayDestroy(array);
+        id
     }
 }
 
