@@ -4,6 +4,8 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Insights shows app names instead of IDs such as `com.discordapp.Discord` on desktop. An app that is no longer installed gets a name read from its ID.
+- Insights counts one app saved under two IDs, such as a Flatpak and a native install of Discord, as one row. This applies to your existing history too.
 - You can start a new dictation while the last one is still being worked on. Before, the last one was cancelled and its recording was added to the new one, a quick tap of the shortcut threw it away, and a press during the paste or a retry was ignored. Now each dictation is transcribed on its own, and the texts arrive in the order you spoke them, each in the window you were in. Nothing is pasted while you are still talking. If several fail, one Retry repeats them all. After a crash, Verenu offers all unfinished recordings as one.
 - Added Cohere to **More providers**, for speech with Cohere Transcribe 2. You only paste a key.
 - Verenu no longer sends an empty `prompt` field to providers you add yourself. It also sends the audio after the other fields, as Cohere's own software does. Requests to Groq and OpenAI are unchanged.
