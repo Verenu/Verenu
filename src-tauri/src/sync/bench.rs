@@ -239,6 +239,10 @@ impl Bench {
                 }).unwrap_or(Value::Null);
                 json!({ "value": value })
             }
+            "sync" => match tauri::async_runtime::block_on(self.sync.sync_now(None)) {
+                Ok(()) => json!({}),
+                Err(error) => json!({ "error": format!("{error:#}") }),
+            },
             "status" => {
                 let peers = self.sync.snapshot().peers.into_iter()
                     .map(|peer| json!({ "state": peer.state, "error": peer.error, "last_sync_at": peer.last_sync_at }))

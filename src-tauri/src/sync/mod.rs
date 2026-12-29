@@ -2,8 +2,10 @@ pub(crate) mod compat;
 pub(crate) mod engine;
 pub(crate) mod identity;
 pub(crate) mod ledger;
+pub(crate) mod line;
 pub(crate) mod link;
 pub(crate) mod manager;
+pub(crate) mod office;
 pub(crate) mod pairing;
 pub(crate) mod path;
 pub(crate) mod protocol;
@@ -21,5 +23,9 @@ mod bench;
 mod tests;
 #[cfg(test)]
 mod link_tests;
+#[cfg(test)]
+mod line_tests;
+#[cfg(test)]
+mod office_tests;
 #[cfg(test)]
 mod wire_tests;

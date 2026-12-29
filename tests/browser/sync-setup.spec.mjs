@@ -64,7 +64,7 @@ test('Tailscale setup is a disclosure that copies, validates, and fits', async (
 
   await page.getByRole('button', { name: 'Not showing up?' }).click();
   await expect(page.locator('#sync-tips').getByText(/Keep Verenu open on both devices/)).toBeVisible();
-  await expect(page.locator('#sync-tips').getByText(/TCP port 48211/)).toBeVisible();
+  await expect(page.locator('#sync-tips').getByText(/TCP and UDP port 48211/)).toBeVisible();
   const fit = await fitsWidth(page.locator('[data-setting-target="sync-tailscale"]'));
   expect(fit, 'Setup fits its container').toEqual({ scrolls: false, overflowing: [] });
 

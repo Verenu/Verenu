@@ -13,25 +13,25 @@ use super::tests::{count, pair_test_dbs, test_db, TestHost};
 use crate::data::db;
 use crate::DbHandle;
 
-const A: &str = "11111111-1111-4111-8111-111111111111";
-const B: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-const C: &str = "77777777-7777-4777-8777-777777777777";
+pub(super) const A: &str = "11111111-1111-4111-8111-111111111111";
+pub(super) const B: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+pub(super) const C: &str = "77777777-7777-4777-8777-777777777777";
 
-struct Device {
-    uuid: &'static str, db: DbHandle, host: Arc<TestHost>, changed: watch::Sender<u64>,
+pub(super) struct Device {
+    pub uuid: &'static str, pub db: DbHandle, pub host: Arc<TestHost>, pub changed: watch::Sender<u64>,
     /// A word this device adds the moment its next link is ready.
     when_ready: Arc<Mutex<Option<&'static str>>>,
 }
 
 impl Device {
-    fn new(uuid: &'static str) -> Self {
+    pub fn new(uuid: &'static str) -> Self {
         Self { uuid, db: test_db(uuid), host: Arc::new(TestHost::new(uuid)), changed: watch::channel(0).0, when_ready: Arc::default() }
     }
 
-    fn pair(&self, other: &Device) { pair_test_dbs(&self.db, &other.db, self.uuid, other.uuid); }
-    fn poke(&self) { self.changed.send_modify(|count| *count += 1); }
+    pub fn pair(&self, other: &Device) { pair_test_dbs(&self.db, &other.db, self.uuid, other.uuid); }
+    pub fn poke(&self) { self.changed.send_modify(|count| *count += 1); }
 
-    fn dictate(&self, raw: &str, clean: &str) -> i64 {
+    pub fn dictate(&self, raw: &str, clean: &str) -> i64 {
         let used = "groq/whisper-large-v3-turbo;cleanup=groq/openai/gpt-oss-120b";
         let entry = db::insert_transcription_with_metrics(&self.db, raw, clean, 0, 6200, used, Some("slack"), None, None, Some((0, 0))).unwrap();
         db::insert_api_calls(&self.db, &db::build_api_calls(entry.id, &entry.created_at, used, 6200, raw, clean)).unwrap();
@@ -39,14 +39,14 @@ impl Device {
         entry.id
     }
 
-    fn word(&self, term: &str) { db::insert_dictionary_entry_returning(&self.db, term, None, None).unwrap(); self.poke(); }
+    pub fn word(&self, term: &str) { db::insert_dictionary_entry_returning(&self.db, term, None, None).unwrap(); self.poke(); }
 
-    fn delete_dictation(&self, id: i64) { db::delete_history_entry(&self.db, id).unwrap(); self.poke(); }
+    pub fn delete_dictation(&self, id: i64) { db::delete_history_entry(&self.db, id).unwrap(); self.poke(); }
 
-    fn count(&self, sql: &str) -> i64 { count(&self.db.lock().unwrap(), sql) }
+    pub fn count(&self, sql: &str) -> i64 { count(&self.db.lock().unwrap(), sql) }
 
     /// Everything a person would notice, plus the stamps that decide later conflicts.
-    fn contents(&self) -> Vec<String> {
+    pub fn contents(&self) -> Vec<String> {
         let conn = self.db.lock().unwrap();
         let mut rows = Vec::new();
         for sql in [
@@ -72,16 +72,16 @@ impl Device {
 }
 
 /// A running link between two devices.
-struct Joined { handles: [Handle; 2], bytes: Arc<[AtomicU64; 2]>, messages: Arc<AtomicUsize>, settled: watch::Receiver<[bool; 2]>, tasks: Vec<tokio::task::JoinHandle<anyhow::Result<()>>>, applied: Arc<Mutex<[usize; 2]>> }
+pub(super) struct Joined { handles: [Handle; 2], bytes: Arc<[AtomicU64; 2]>, messages: Arc<AtomicUsize>, settled: watch::Receiver<[bool; 2]>, tasks: Vec<tokio::task::JoinHandle<anyhow::Result<()>>>, applied: Arc<Mutex<[usize; 2]>> }
 
 impl Joined {
     fn total(&self) -> u64 { self.bytes.iter().map(|bytes| bytes.load(Ordering::SeqCst)).sum() }
 
-    async fn flush(&self) {
+    pub async fn flush(&self) {
         for _ in 0..2 { for handle in &self.handles { tokio::time::timeout(Duration::from_secs(20), handle.flush()).await.expect("flush timed out").unwrap(); } }
     }
 
-    async fn close(self) {
+    pub async fn close(self) {
         self.handles[0].close();
         for task in self.tasks { let _ = task.await.unwrap(); }
     }
@@ -114,7 +114,7 @@ fn join_until(a: &Device, b: &Device, limit: u64) -> Joined {
     let mut handles = Vec::new();
     let mut tasks = Vec::new();
     for (index, (device, peer, stream)) in [(a, b, near), (b, a, far)].into_iter().enumerate() {
-        let (handle, control) = link::control(Box::new(|| Some(Duration::from_millis(1))));
+        let (handle, control) = link::control(Box::new(|| Some(Duration::from_millis(1))), link::Setup::default());
         handles.push(handle);
         let (db, host, peer, changed) = (device.db.clone(), device.host.clone(), peer.uuid, device.changed.subscribe());
         let (settled_tx, applied) = (settled_tx.clone(), applied.clone());
@@ -133,10 +133,10 @@ fn join_until(a: &Device, b: &Device, limit: u64) -> Joined {
     Joined { handles: handles.try_into().ok().unwrap(), bytes, messages, settled, tasks, applied }
 }
 
-fn join(a: &Device, b: &Device) -> Joined { join_until(a, b, u64::MAX) }
+pub(super) fn join(a: &Device, b: &Device) -> Joined { join_until(a, b, u64::MAX) }
 
-const RAW: &str = "um, can we move the meeting to Thursday afternoon, I have another call at the same time";
-const CLEAN: &str = "Can we move the meeting to Thursday afternoon? I have another call at the same time.";
+pub(super) const RAW: &str = "um, can we move the meeting to Thursday afternoon, I have another call at the same time";
+pub(super) const CLEAN: &str = "Can we move the meeting to Thursday afternoon? I have another call at the same time.";
 
 #[tokio::test]
 async fn first_link_exchanges_everything_and_later_changes_stay_tiny() {
@@ -496,8 +496,8 @@ async fn encrypted(connector: &tokio_rustls::TlsConnector, acceptor: &tokio_rust
     assert!(dialed.get_ref().1.peer_certificates().is_some() && accepted.get_ref().1.peer_certificates().is_some(), "both sides must know who they talk to");
     let kind = dialed.get_ref().1.handshake_kind();
     let hands: Vec<u64> = bytes.iter().map(|bytes| bytes.load(Ordering::SeqCst)).collect();
-    let (left, control) = link::control(Box::new(|| None));
-    let (_right, other) = link::control(Box::new(|| None));
+    let (left, control) = link::control(Box::new(|| None), link::Setup::default());
+    let (_right, other) = link::control(Box::new(|| None), link::Setup::default());
     let ((), _, _) = tokio::join!(
         async { left.flush().await.unwrap(); left.close(); },
         link::run(&a.db, a.host.as_ref(), dialed, b.uuid, true, a.changed.subscribe(), control, |_| {}),

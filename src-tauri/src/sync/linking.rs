@@ -1,4 +1,5 @@
-//! Keeps one [`link`] running for every paired device that can be reached.
+//! Keeps one [`link`] running for every paired device that can be reached, over a line of
+//! packets where possible and over a connection otherwise.
 
 use std::collections::VecDeque;
 
@@ -8,6 +9,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch, Notify, Semaphore};
 
+use super::lines::Lines;
 use super::*;
 use crate::sync::engine::ApplySummary;
 use crate::sync::link::{self, Event};
@@ -15,6 +17,8 @@ use crate::sync::path;
 
 /// The reason for a new connection while a stuck one still exists.
 pub(super) const REPLACE: &str = "replace";
+/// The reason for a connection where a line will not do.
+pub(super) const CONNECT: &str = "connect";
 /// How long two devices that dial each other at once still count as doing so.
 const SAME_MOMENT: Duration = Duration::from_secs(10);
 /// Lets the writes of one action, such as a dictation, go out together.
@@ -29,7 +33,11 @@ const NEXT_ADDRESS: Duration = Duration::from_millis(250);
 /// How long to keep starting attempts: when someone is watching or nothing waits, and when
 /// changes wait for the signal to come back.
 pub(super) const BRIEFLY: Duration = Duration::from_secs(5);
+/// For a device that a call is already looking for.
+pub(super) const ONCE: Duration = Duration::from_millis(1);
 pub(super) const PATIENTLY: Duration = Duration::from_secs(60);
+/// How long **Sync now** waits without any sign of life on a connection.
+const SILENCE: Duration = Duration::from_secs(15);
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A second connection that also got through waits this long for the first one.
 const TURN: Duration = Duration::from_secs(5);
@@ -38,8 +46,16 @@ pub(super) const URGENT_RETRY: Duration = Duration::from_secs(4);
 
 type Dialed = tokio_rustls::client::TlsStream<TcpStream>;
 
-struct Running {
-    id: u64, dialed: bool, since: Instant, handle: link::Handle,
+pub(super) struct Running { id: u64, since: Instant, settled: bool, handle: link::Handle, carrier: Carrier }
+
+pub(super) enum Carrier {
+    Connection(Connection),
+    /// Since when nothing comes back, and when to try a connection next.
+    Packets { silent: Option<Instant>, redial: Instant },
+}
+
+pub(super) struct Connection {
+    dialed: bool,
     /// The same connection, to ask the system about it.
     socket: Socket,
     /// The last sign of life, or the last time nothing was waiting for one.
@@ -48,12 +64,28 @@ struct Running {
 }
 
 impl Running {
-    /// Ends a connection that another one replaces, without trying to deliver what is left.
+    pub fn new(id: u64, handle: link::Handle, carrier: Carrier) -> Self { Self { id, since: Instant::now(), settled: false, handle, carrier } }
+
+    /// Ends a link that another one replaces, without trying to deliver what is left.
     fn cut(&self) {
-        let _ = self.socket.set_linger(Some(Duration::ZERO));
+        if let Carrier::Connection(connection) = &self.carrier { let _ = connection.socket.set_linger(Some(Duration::ZERO)); }
         self.handle.close();
     }
 
+    /// Whether a new connection is likely to get through sooner than what this link is trying.
+    fn is_stuck(&mut self, addresses: Option<&HashSet<IpAddr>>) -> bool {
+        match &mut self.carrier {
+            Carrier::Connection(connection) => connection.is_stuck(addresses),
+            Carrier::Packets { silent: Some(since), redial } if *redial <= Instant::now() => {
+                *redial = Instant::now() + since.elapsed().clamp(Duration::from_secs(10), MAX_BACKOFF);
+                true
+            }
+            Carrier::Packets { .. } => false,
+        }
+    }
+}
+
+impl Connection {
     /// Whether sent bytes have gone unanswered for so long that a new connection is likely
     /// to get through sooner.
     fn is_stuck(&mut self, addresses: Option<&HashSet<IpAddr>>) -> bool {
@@ -79,7 +111,8 @@ struct News { waiting: ApplySummary, last: Option<Instant>, scheduled: bool }
 
 pub(crate) struct Links {
     running: Mutex<HashMap<String, Running>>,
-    next_id: AtomicU64,
+    pub(super) next_id: Arc<AtomicU64>,
+    pub(super) lines: Lines,
     /// Moves when local data changed. Every link listens to it.
     changed: watch::Sender<u64>,
     committed: Arc<Notify>,
@@ -94,7 +127,7 @@ pub(crate) struct Links {
 
 impl Default for Links {
     fn default() -> Self {
-        Self { running: Mutex::default(), next_id: AtomicU64::new(1), changed: watch::channel(0).0, committed: Arc::default(), client: Mutex::default(), news: Mutex::default(), reached: Mutex::default(), addresses: Mutex::default() }
+        Self { running: Mutex::default(), next_id: Arc::new(AtomicU64::new(1)), lines: Lines::default(), changed: watch::channel(0).0, committed: Arc::default(), client: Mutex::default(), news: Mutex::default(), reached: Mutex::default(), addresses: Mutex::default() }
     }
 }
 
@@ -103,7 +136,10 @@ impl Links {
     pub fn is_empty(&self) -> bool { self.lock().is_empty() }
     pub fn has(&self, peer: &str) -> bool { self.lock().contains_key(peer) }
     pub fn handle(&self, peer: &str) -> Option<link::Handle> { self.lock().get(peer).map(|link| link.handle.clone()) }
-    pub fn close(&self, peer: &str) { if let Some(link) = self.lock().remove(peer) { link.handle.close(); } }
+    pub fn close(&self, peer: &str) {
+        if let Some(link) = self.lock().remove(peer) { link.handle.close(); }
+        self.lines.hang_up(peer);
+    }
     pub fn close_all(&self) { for link in self.lock().values() { link.handle.close(); } }
     /// Devices whose connection has gone quiet with something still to deliver.
     fn stuck(&self) -> Vec<String> {
@@ -111,6 +147,50 @@ impl Links {
         let known = (!addresses.is_empty()).then_some(&addresses);
         self.lock().iter_mut().filter_map(|(peer, link)| link.is_stuck(known).then(|| peer.clone())).collect()
     }
+    pub fn is_running(&self, peer: &str, id: u64) -> bool { self.lock().get(peer).is_some_and(|link| link.id == id) }
+    pub fn listen(&self) -> watch::Receiver<u64> { self.changed.subscribe() }
+    pub fn remember(&self, peer: &str, address: SocketAddr) { self.reached.lock().expect("reached lock").insert(peer.to_string(), address); }
+
+    pub fn last_address(&self, peer: &str) -> Option<SocketAddr> { self.reached.lock().expect("reached lock").get(peer).copied() }
+
+    pub(super) fn replace(&self, peer: &str, link: Running) {
+        if let Some(other) = self.lock().insert(peer.to_string(), link) { other.cut(); }
+    }
+
+    /// Returns false if another link has taken over, or this one was never the current one.
+    pub fn forget(&self, peer: &str, id: u64) -> bool {
+        let mut running = self.lock();
+        let current = running.get(peer).is_some_and(|link| link.id == id);
+        if current { running.remove(peer); }
+        current
+    }
+
+    /// Returns false if this is not the current link.
+    pub fn note_silence(&self, peer: &str, id: u64, silence: bool) -> bool {
+        match self.lock().get_mut(peer) {
+            Some(Running { id: current, carrier: Carrier::Packets { silent, redial }, .. }) if *current == id => {
+                (*silent, *redial) = (silence.then(Instant::now), Instant::now());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether something was sent to this device and nothing at all has come back for a while.
+    pub fn is_silent(&self, peer: &str) -> bool {
+        match self.lock().get(peer).map(|link| &link.carrier) {
+            Some(Carrier::Packets { silent, .. }) => silent.is_some(),
+            Some(Carrier::Connection(connection)) => connection.heard.1.elapsed() > SILENCE && path::look(&connection.socket).is_some_and(|path| path.waiting > 0 && path.heard == connection.heard.0),
+            None => false,
+        }
+    }
+    pub fn uses_packets(&self, peer: &str) -> bool { matches!(self.lock().get(peer), Some(Running { carrier: Carrier::Packets { .. }, .. })) }
+
+    /// Devices that this one has opened a connection to, with nothing left to send.
+    pub fn settled_connections(&self) -> Vec<String> {
+        self.lock().iter().filter(|(_, link)| link.settled && matches!(link.carrier, Carrier::Connection(Connection { dialed: true, .. }))).map(|(peer, _)| peer.clone()).collect()
+    }
+
     pub fn look(&self) { self.changed.send_modify(|count| *count += 1); }
     /// Something was saved that the database does not announce, such as a setting.
     pub fn check_soon(&self) { self.committed.notify_one(); }
@@ -156,6 +236,8 @@ impl SyncManager {
         if moved {
             if let Ok(mut backoff) = self.inner.backoff.lock() { for entry in backoff.values_mut() { if entry.failures > 0 { *entry = Backoff { failures: 0, next_attempt: Instant::now() }; } } }
         }
+        self.inner.links.lines.look_around(moved);
+        self.leave_connections();
         for uuid in self.inner.links.stuck() {
             if self.inner.sessions.lock().expect("sessions lock").contains(&uuid) { continue; }
             let manager = self.clone();
@@ -169,9 +251,13 @@ impl SyncManager {
             .and_then(|(sent, _)| crate::sync::ledger::waiting_for(&conn, peer, sent, 1)).is_ok_and(|waiting| waiting > 0))
     }
 
-    /// Returns once a stuck connection has come back to life or ended.
+    /// Returns once a stuck link has come back to life or ended.
     pub(super) async fn unstuck(&self, peer: &str) {
-        let heard = || self.inner.links.lock().get(peer).and_then(|link| path::look(&link.socket)).map(|path| path.heard);
+        while self.inner.links.uses_packets(peer) && self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(250)).await; }
+        let heard = || self.inner.links.lock().get(peer).and_then(|link| match &link.carrier {
+            Carrier::Connection(connection) => path::look(&connection.socket).map(|path| path.heard),
+            Carrier::Packets { .. } => None,
+        });
         let before = heard();
         while before.is_some() && heard() == before { tokio::time::sleep(Duration::from_millis(250)).await; }
     }
@@ -234,7 +320,7 @@ impl SyncManager {
         if presented != peer.cert_fp {
             return Err(anyhow!("{}'s identity changed since pairing - remove and re-pair the device", peer.name));
         }
-        self.inner.links.reached.lock().expect("reached lock").insert(peer.device_uuid.clone(), address);
+        self.inner.links.remember(&peer.device_uuid, address);
         Ok(tls)
     }
 
@@ -246,17 +332,19 @@ impl SyncManager {
         let links = &self.inner.links;
         let id = links.next_id.fetch_add(1, Ordering::Relaxed);
         let own = socket.try_clone().ok();
-        let (handle, control) = link::control(Box::new(move || own.as_ref().and_then(path::look).map(|path| path.round_trip)));
+        let (handle, control) = link::control(Box::new(move || own.as_ref().and_then(path::look).map(|path| path.round_trip)), links.lines.setup(&peer.device_uuid));
         {
             let mut running = links.lock();
             if let Some(other) = running.get(&peer.device_uuid) {
                 // A new connection normally replaces one that may be dead. When both devices
                 // dialed at once, both keep the one the device with the smaller name opened.
-                let crossed = other.dialed != dialed && other.since.elapsed() < SAME_MOMENT;
+                let crossed = matches!(&other.carrier, Carrier::Connection(connection) if connection.dialed != dialed) && other.since.elapsed() < SAME_MOMENT;
                 if crossed && dialed != should_auto_initiate(&self.device_uuid(), &peer.device_uuid) { return None; }
+                if matches!(other.carrier, Carrier::Packets { silent: Some(_), .. }) { links.lines.take_detour(&peer.device_uuid); }
                 other.cut();
             }
-            running.insert(peer.device_uuid.clone(), Running { id, dialed, since: Instant::now(), handle, socket, heard: (0, Instant::now()), retry: RETRY });
+            let connection = Connection { dialed, socket, heard: (0, Instant::now()), retry: RETRY };
+            running.insert(peer.device_uuid.clone(), Running::new(id, handle, Carrier::Connection(connection)));
         }
         let changed = links.changed.subscribe();
         let (tell, told) = oneshot::channel();
@@ -266,58 +354,66 @@ impl SyncManager {
             let uuid = peer.device_uuid.as_str();
             let mut tell = Some(tell);
             let mut settled = false;
-            let result = link::run(&manager.inner.db, &host, stream, uuid, dialed, changed, control, |event| match event {
-                Event::Ready => {
-                    manager.reset_backoff(uuid);
-                    manager.set_status(uuid, PeerState::Syncing, None);
-                    manager.inner.emit_devices_changed();
+            let result = link::run(&manager.inner.db, &host, stream, uuid, dialed, changed, control, |event| {
+                if matches!(event, Event::Ready) {
+                    manager.inner.links.lines.hang_up(uuid);
                     if let Some(tell) = tell.take() { let _ = tell.send(Ok(())); }
                 }
-                Event::Settled => {
-                    settled = true;
-                    if let Ok(conn) = manager.lock_db() { let _ = sync_store::mark_peer_synced(&conn, uuid, 0); }
-                    manager.set_status(uuid, PeerState::Synced, None);
-                }
-                Event::Busy => { settled = false; manager.set_status(uuid, PeerState::Syncing, None); }
-                Event::Applied(summary) => manager.announce(summary),
+                manager.follow(uuid, event, &mut settled);
             }).await;
             manager.end_link(&peer, id, result, tell, settled);
         });
         Some(told)
     }
 
+    /// Shows what a link reports.
+    pub(super) fn follow(&self, peer: &str, event: Event, settled: &mut bool) {
+        let mut note = |state: PeerState| {
+            *settled = state == PeerState::Synced;
+            if let Some(link) = self.inner.links.lock().get_mut(peer) { link.settled = *settled; }
+            self.set_status(peer, state, None);
+        };
+        match event {
+            Event::Ready => {
+                self.reset_backoff(peer);
+                note(PeerState::Syncing);
+                self.inner.emit_devices_changed();
+            }
+            Event::Settled => {
+                if let Ok(conn) = self.lock_db() { let _ = sync_store::mark_peer_synced(&conn, peer, 0); }
+                note(PeerState::Synced);
+            }
+            Event::Busy => note(PeerState::Syncing),
+            Event::Applied(summary) => self.announce(summary),
+        }
+    }
+
     fn end_link(&self, peer: &SyncPeer, id: u64, result: Result<()>, tell: Option<oneshot::Sender<Result<()>>>, settled: bool) {
         let uuid = peer.device_uuid.as_str();
-        {
-            let mut running = self.inner.links.lock();
-            if running.get(uuid).is_some_and(|link| link.id != id) {
-                // Another connection took over.
-                if let Some(tell) = tell { let _ = tell.send(Ok(())); }
-                return;
-            }
-            running.remove(uuid);
+        if !self.inner.links.forget(uuid, id) {
+            // Another link took over.
+            if let Some(tell) = tell { let _ = tell.send(Ok(())); }
+            return;
         }
-        let greeted = tell.is_none();
-        match result {
-            Err(error) if !greeted => {
-                log::warn!("sync: could not start a link with {}: {error:#}", peer.name);
-                let message = format!("{error:#}");
-                if let Ok(conn) = self.lock_db() { let _ = sync_store::mark_peer_error(&conn, uuid, &message); }
-                self.set_status(uuid, PeerState::Error, Some(&message));
-                if let Some(tell) = tell { let _ = tell.send(Err(error)); }
-            }
-            Err(error) => {
-                log::info!("sync: the link with {} ended: {error:#}", peer.name);
-                if !settled {
-                    self.set_status(uuid, PeerState::Offline, None);
-                    self.inner.pending_changes.lock().expect("pending changes lock").insert(uuid.to_string());
-                }
-                // Try again right away. Backoff starts if that fails.
-                if let Ok(mut backoff) = self.inner.backoff.lock() { backoff.insert(uuid.to_string(), Backoff { failures: 0, next_attempt: Instant::now() }); }
-            }
-            Ok(()) => { if let Some(tell) = tell { let _ = tell.send(Err(anyhow!("the other device closed the connection"))); } }
-        }
+        if let Err(error) = &result { self.link_failed(uuid, error, tell.is_none(), settled); }
+        if let Some(tell) = tell { let _ = tell.send(result.and_then(|()| Err(anyhow!("the other device closed the connection")))); }
         self.inner.emit_devices_changed();
+    }
+
+    pub(super) fn link_failed(&self, peer: &str, error: &anyhow::Error, greeted: bool, settled: bool) {
+        if !greeted {
+            log::warn!("sync: could not start a link with {peer}: {error:#}");
+            let message = format!("{error:#}");
+            if let Ok(conn) = self.lock_db() { let _ = sync_store::mark_peer_error(&conn, peer, &message); }
+            return self.set_status(peer, PeerState::Error, Some(&message));
+        }
+        log::info!("sync: the link with {peer} ended: {error:#}");
+        if !settled {
+            self.set_status(peer, PeerState::Offline, None);
+            self.inner.pending_changes.lock().expect("pending changes lock").insert(peer.to_string());
+        }
+        // Try again right away. Backoff starts if that fails.
+        if let Ok(mut backoff) = self.inner.backoff.lock() { backoff.insert(peer.to_string(), Backoff { failures: 0, next_attempt: Instant::now() }); }
     }
 
     /// Waits for a new link to greet and, for **Sync now**, until both devices match.
@@ -328,7 +424,13 @@ impl SyncManager {
                 .map_err(|_| anyhow!("the connection ended"))??;
         }
         if finish {
-            if let Some(handle) = self.inner.links.handle(peer) { handle.flush().await?; }
+            if let Some(handle) = self.inner.links.handle(peer) {
+                let silence = async { while !self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(100)).await; } };
+                tokio::select! {
+                    result = handle.flush() => result?,
+                    () = silence => return Err(anyhow!("The other device does not answer. Changes will sync once it does")),
+                }
+            }
         }
         Ok(())
     }

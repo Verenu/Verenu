@@ -53,6 +53,10 @@ rcgen            = { version = "0.14", default-features = false, features = ["cr
 spake2           = { version = "0.5.0-pre.0", features = ["getrandom"] }
 hkdf             = "0.12"
 chacha20poly1305 = "0.10"
+# Sync packets: the Noise handshake, then AES-CCM with an 8-byte tag as in TLS_AES_128_CCM_8.
+snow             = { version = "0.10", default-features = false, features = ["ring-accelerated", "use-curve25519", "risky-raw-split"] }
+ccm              = { version = "0.6", default-features = false, features = ["alloc"] }
+aes              = "0.9"
 rand             = "0.8"
 uuid             = { version = "1", features = ["v4"] }
 bytes       = "1"
@@ -166,6 +170,8 @@ verenu-echo-canceller = { path = "echo-canceller" }
 [dev-dependencies]
 claxon = "0.4.3"
 url = "2"
+# Tests of packets that get lost skip the waiting.
+tokio = { version = "1", features = ["test-util"] }
 
 # Full debug info made each compile of this crate need more memory and disk.
 # Line tables keep file and line numbers in panics and backtraces. To inspect

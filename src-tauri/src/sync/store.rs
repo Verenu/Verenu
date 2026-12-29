@@ -141,6 +141,65 @@ pub fn pairing_id(conn: &Connection, device_uuid: &str) -> Result<Option<Option<
     ).optional()?)
 }
 
+/// What this device needs to reach another one with single packets (see `line`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineKey {
+    pub device_uuid: String,
+    pub key: [u8; 32],
+    /// When the newest call that was answered was made, by the other device's clock. Older
+    /// ones are repeats.
+    pub last_call: i64,
+    /// Where the other device was last.
+    pub address: Option<String>,
+}
+
+pub fn ensure_line_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("
+        CREATE TABLE IF NOT EXISTS sync_lines (
+          device_uuid TEXT PRIMARY KEY, key BLOB NOT NULL, last_call INTEGER NOT NULL DEFAULT 0, called INTEGER NOT NULL DEFAULT 0, address TEXT) WITHOUT ROWID;
+        CREATE TRIGGER IF NOT EXISTS sync_line_remove AFTER DELETE ON sync_peers BEGIN DELETE FROM sync_lines WHERE device_uuid = OLD.device_uuid; END;
+        CREATE TRIGGER IF NOT EXISTS sync_line_replace AFTER UPDATE OF cert_fp ON sync_peers WHEN OLD.cert_fp <> NEW.cert_fp BEGIN DELETE FROM sync_lines WHERE device_uuid = NEW.device_uuid; END;")
+}
+
+/// `until_ms` comes from the other device's [`calls_until`]. Its calls up to then no longer count.
+pub fn save_line_key(conn: &Connection, device_uuid: &str, key: &[u8; 32], until_ms: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO sync_lines (device_uuid, key, last_call) SELECT device_uuid, ?2, ?3 FROM sync_peers WHERE device_uuid = ?1
+         ON CONFLICT(device_uuid) DO UPDATE SET key = excluded.key, last_call = excluded.last_call",
+        params![device_uuid, key, until_ms],
+    )?;
+    Ok(())
+}
+
+pub fn line_keys(conn: &Connection) -> Result<Vec<LineKey>> {
+    let mut statement = conn.prepare_cached("SELECT device_uuid, key, last_call, address FROM sync_lines")?;
+    let rows = statement.query_map([], |r| Ok(LineKey { device_uuid: r.get(0)?, key: r.get(1)?, last_call: r.get(2)?, address: r.get(3)? }))?.collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// The time to put into the next call to a device. Always later than the last one, even if
+/// the clock was set back.
+pub fn next_call(conn: &Connection, device_uuid: &str) -> Result<i64> {
+    Ok(conn.query_row("UPDATE sync_lines SET called = MAX(called + 1, ?2) WHERE device_uuid = ?1 RETURNING called", params![device_uuid, chrono::Utc::now().timestamp_millis()], |r| r.get(0))?)
+}
+
+/// A time that no call to a device so far is later than.
+/// The clock alone would not do after it was set back.
+pub fn calls_until(conn: &Connection, device_uuid: &str) -> Result<i64> {
+    let called: Option<i64> = conn.query_row("SELECT called FROM sync_lines WHERE device_uuid = ?1", [device_uuid], |r| r.get(0)).optional()?;
+    Ok(called.unwrap_or(0).max(chrono::Utc::now().timestamp_millis()))
+}
+
+/// Notes an answered call. Returns false if it is not newer than the last one.
+pub fn note_call(conn: &Connection, device_uuid: &str, ts_ms: i64) -> Result<bool> {
+    Ok(conn.execute("UPDATE sync_lines SET last_call = ?2 WHERE device_uuid = ?1 AND last_call < ?2", params![device_uuid, ts_ms])? > 0)
+}
+
+pub fn note_line_address(conn: &Connection, device_uuid: &str, address: &str) -> Result<()> {
+    conn.execute("UPDATE sync_lines SET address = ?2 WHERE device_uuid = ?1 AND address IS NOT ?2", params![device_uuid, address])?;
+    Ok(())
+}
+
 pub fn mark_peer_synced(conn: &Connection, device_uuid: &str, send_cursor: i64) -> Result<()> {
     conn.execute(
         "UPDATE sync_peers

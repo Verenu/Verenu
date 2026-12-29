@@ -4,6 +4,7 @@
 //   node scripts/sync-bench.mjs [--link perfect,onebar,quarter,rtt] [--scenario edits,...]
 //                               [--reps 10] [--history 2000] [--out file.json] [--label text]
 //                               [--binary file] [--other file]   test builds for the two devices
+//                               [--wall udp|answers]             a firewall that stops packets
 //
 // Two devices run in separate network namespaces joined by a virtual cable. netem shapes
 // the cable, so nothing here touches the PC's own network. Data directories are temporary
@@ -30,7 +31,7 @@ const LINKS = {
   onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
   quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
 };
-const SCENARIOS = ['edits', 'dictation', 'idle', 'few', 'lot', 'first', 'cut'];
+const SCENARIOS = ['edits', 'dictation', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut'];
 const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'];
 const ADDRESSES = ['100.64.0.1', '100.64.0.2'];
 
@@ -79,11 +80,14 @@ class Device {
   async start(binary, text, directory, seed) {
     this.directory = directory;
     fs.mkdirSync(directory, { recursive: true });
+    this.exited = false;
+    this.starting = [binary, text, directory, seed];
     const pipe = path.join(directory, 'replies');
+    fs.rmSync(pipe, { force: true });
     execFileSync('mkfifo', [pipe]);
     const [command, ...prefix] = [...this.enter, binary, '--exact', 'sync::bench::device', '--ignored', '--nocapture'];
     this.process = spawn(command, prefix, {
-      stdio: ['pipe', fs.openSync(path.join(directory, 'log'), 'w'), fs.openSync(path.join(directory, 'log'), 'a')],
+      stdio: ['pipe', fs.openSync(path.join(directory, 'log'), 'a'), fs.openSync(path.join(directory, 'log'), 'a')],
       env: {
         PATH: process.env.PATH, HOME: directory, XDG_CONFIG_HOME: directory, XDG_RUNTIME_DIR: directory, TMPDIR: directory,
         LANG: 'C.UTF-8', GDK_BACKEND: 'x11', DISPLAY: process.env.DISPLAY, NO_AT_BRIDGE: '1', RUST_LOG: args.log ?? 'warn',
@@ -126,6 +130,15 @@ class Device {
     if (!this.exited) { this.process.stdin.write('{"cmd":"quit"}\n'); await sleep(200); }
     if (!this.exited) this.process.kill('SIGKILL');
   }
+
+  /** Ends the app without a goodbye, as a crash or a dead battery would. */
+  async crash() {
+    const gone = once(this.process, 'exit');
+    this.process.kill('SIGKILL');
+    await gone;
+  }
+
+  again() { return this.start(...this.starting); }
 }
 
 class Lab {
@@ -146,10 +159,18 @@ class Lab {
       ip link set link${index} mtu 1280 gso_max_segs 1 gso_max_size 1280 up
       sysctl -qw net.ipv4.tcp_congestion_control=cubic net.ipv6.conf.all.disable_ipv6=1
       nft add table inet bench; nft add counter inet bench sent
-      nft 'add chain inet bench out { type filter hook output priority 0; oifname "link${index}" counter name sent; }'`;
+      nft 'add chain inet bench out { type filter hook output priority 0; oifname "link${index}" counter name sent; }'
+      ${this.firewall(index)}`;
     sh(`ip link add link0 type veth peer name link1 netns ${pid}`);
     sh(setup(0));
     execFileSync('nsenter', ['-t', String(pid), '-n', 'bash', '-c', setup(1)]);
+  }
+
+  /** `--wall udp` drops every UDP packet. `--wall answers` lets only answers in to the first device. */
+  firewall(index) {
+    if (args.wall === 'udp') return "nft 'add chain inet bench in { type filter hook input priority 0; meta l4proto udp drop; }'";
+    if (args.wall === 'answers' && index === 0) return "nft 'add chain inet bench in { type filter hook input priority 0; meta l4proto udp ct state new drop; }'";
+    return '';
   }
 
   shape(netem) {
@@ -301,6 +322,51 @@ class Lab {
       arrived: await b.query('SELECT COUNT(*) FROM transcriptions'), expected: total });
   }
 
+  /** The signal goes and comes back. Then packets stop getting through although connections
+      still would, and then nothing does. */
+  async detour() {
+    const [a, b] = this.pair;
+    const rename = async (name) => {
+      const { at } = await a.send('rename', { name });
+      const seen = await b.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM contexts WHERE name=?1)', value: name, timeout_ms: 60_000 });
+      return seen.at ? (seen.at - at) / 1000 : null;
+    };
+    const now = async () => { const started = Date.now(); const { error } = await a.send('sync'); return { ms: Date.now() - started, error }; };
+    this.record({ scenario: 'sync now', ...await now() });
+    this.cut();
+    this.record({ scenario: 'sync now without signal', ...await now() });
+    this.restore();
+    this.record({ scenario: 'signal back', ms: await rename('Detour zero') });
+    this.enter.forEach((enter) => { const [command, ...prefix] = [...enter, 'bash', '-c', "nft 'add chain inet bench late { type filter hook input priority 1; meta l4proto udp drop; }'"]; execFileSync(command, prefix); });
+    this.record({ scenario: 'packets blocked', ms: await rename('Detour one') });
+    this.record({ scenario: 'then', ms: await rename('Detour two') });
+    this.record({ scenario: 'sync now', ...await now() });
+    this.cut();
+    this.record({ scenario: 'sync now without signal', ...await now() });
+    this.restore();
+    this.record({ scenario: 'signal back', ms: await rename('Detour three') });
+  }
+
+  /** The second device is closed without a goodbye, the first keeps working, then the
+      second starts again. `ms` counts from the moment its app is ready. */
+  async restart(name, { dictations, words, seconds }, limit) {
+    const [a, b] = this.pair;
+    await this.quiet(4000, 60_000);
+    await b.crash();
+    for (let index = 0; index < words; index++) await a.send('word', { term: `${name} ${this.link} ${index}` });
+    if (dictations > 1) await a.send('dictate', { count: dictations - 1 });
+    const { uuid } = await a.send('dictate');
+    await sleep(seconds * 1000);
+    const before = this.counters();
+    await b.again();
+    const started = Date.now();
+    const seen = await b.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: limit });
+    const equal = seen.at ? await this.converge(60_000) : false;
+    await this.quiet(4000, 60_000);
+    const moved = this.traffic(before);
+    this.record({ scenario: name, dictations, words, ms: seen.at ? seen.at / 1000 - started : null, out: moved.up, back: moved.down, total: moved.up + moved.down, packets: moved.packets, equal });
+  }
+
   /** Pairs with a big history already there. `cut` drops the signal halfway through. */
   async first(name, history, limit, cut) {
     this.shape(LINKS[this.link].netem);
@@ -351,6 +417,8 @@ class Lab {
       if (steady.includes('edits')) await this.changes(['rename', 'word'], reps);
       if (steady.includes('dictation')) await this.changes(['dictation'], reps);
       if (steady.includes('idle')) await this.idle(Number(args.idle ?? 300));
+      if (steady.includes('restart')) await this.restart('restart', { dictations: 3, words: 2, seconds: Number(args.offline ?? 20) }, limit);
+      if (steady.includes('detour')) await this.detour();
       if (steady.includes('few')) await this.offline('few', { dictations: 3, words: 2, seconds: Number(args.offline ?? 45) }, limit);
       if (steady.includes('lot')) await this.offline('lot', { dictations: Number(args.lot ?? 500), words: 20, seconds: Number(args.offline ?? 45) }, limit);
       this.shape(LINKS.perfect.netem);

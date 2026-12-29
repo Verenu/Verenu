@@ -1,18 +1,23 @@
-//! One lasting connection between two paired devices.
+//! What two paired devices say to each other, over one lasting connection or over a line
+//! of single packets (see `line`).
 //!
 //! Both devices send at any time and nobody waits for a turn. A change goes out as soon as
 //! it is saved, in one small encrypted packet, and an idle link is silent. Old history
 //! fills the gaps, newest first, and stops short of filling the connection so that a new
 //! change never queues behind it.
 //!
-//! TCP keeps everything in order, so a frame needs no answer. The receiver saves how far
-//! it got together with the data and says so when the devices next connect. It confirms
-//! frames only when it has something to send anyway, when asked, or after a while.
+//! Messages arrive in order either way. The receiver saves how far it got together with the
+//! data and says so when the devices next greet each other. TCP repeats lost packets by
+//! itself, so over a connection a message is confirmed only along with another one, when
+//! asked, or after a while. On a line, the line confirms each message once it is saved.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Result};
+use futures_util::{Stream, StreamExt};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -23,10 +28,10 @@ use super::engine::{self, ApplySummary, SyncHost};
 use super::ledger::{self, Backfill, Item, Position};
 use super::protocol::SyncOp;
 use super::store as sync_store;
-use super::wire::{Damaged, Patch, Wire};
+use super::wire::{self, Damaged, Patch, Wire};
 use crate::DbHandle;
 
-const MAX_FRAME: usize = 32 * 1024 * 1024;
+pub const MAX_FRAME: usize = 32 * 1024 * 1024;
 /// More changes than this are sent as a backfill, so that a new one does not wait for them.
 const BURST: usize = 48;
 /// Changes sent along with the greeting, before the other device says what it has.
@@ -35,6 +40,8 @@ const EARLY: usize = 20;
 const MAX_ROWS: usize = 200;
 const LAZY_ACK: Duration = Duration::from_secs(300);
 const HOUSEKEEPING: Duration = Duration::from_secs(6 * 3600);
+/// The shortest time between two rounds of small jobs.
+const CHORES: Duration = Duration::from_secs(10);
 /// The cleanup cache only saves a repeated request, so it never uses a slow link.
 const FAST: Duration = Duration::from_millis(30);
 
@@ -46,7 +53,28 @@ struct Hello {
     cache: Option<i64>,
     head: i64,
     items: (u32, u32),
+    card: Option<Card>,
 }
+
+/// What another device needs for a [`super::line`], told over a connection that has checked
+/// who is there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Card { key: [u8; 32], now_ms: i64 }
+
+/// Dictations that the sender has just trained its compressor on. The reader does the same
+/// before it reads on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Lesson { end: i64, check: u32 }
+
+/// The devices do not have the same history after all, so this message cannot be read.
+#[derive(Debug)]
+pub struct OtherHistory;
+
+impl std::fmt::Display for OtherHistory {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { formatter.write_str("the devices have different histories") }
+}
+
+impl std::error::Error for OtherHistory {}
 
 #[derive(Debug, Default)]
 struct Batch { from: Option<i64>, to: i64, ops: Vec<Change> }
@@ -85,6 +113,12 @@ struct Steps { live: i64, cache: i64, place: Option<Backfill> }
 
 type Coded<T> = std::result::Result<T, Damaged>;
 
+fn code_lesson(wire: &mut Wire, lesson: Option<&Lesson>) -> Coded<Option<Lesson>> {
+    if !wire.flag("lesson", lesson.is_some()) { return Ok(None); }
+    let end = wire.count("lesson end", lesson.map_or(0, |lesson| lesson.end) as u64) as i64;
+    Ok(Some(Lesson { end, check: wire.hash(lesson.map_or(0, |lesson| lesson.check))? }))
+}
+
 /// Writes `frame`, or reads one if there is none. The same code does both.
 fn code(wire: &mut Wire, steps: &mut Steps, frame: Option<&Frame>) -> Coded<Frame> {
     let mut read = Frame {
@@ -104,7 +138,14 @@ fn code(wire: &mut Wire, steps: &mut Steps, frame: Option<&Frame>) -> Coded<Fram
         let cache = number("cache", value.cache.map_or(0, |cache| cache + 1));
         let backfill = value.position.backfill;
         let backfill = if wire.flag("cut short", backfill.is_some()) { Some(code_place(wire, backfill, None)?) } else { None };
-        read.hello = Some(Hello { data, position: Position { live, backfill, order: value.position.order }, cache: (cache > 0).then(|| cache - 1), head, items });
+        let card = value.card;
+        let card = if wire.flag("card", card.is_some()) {
+            let card = card.unwrap_or_default();
+            let mut key = [0; 32];
+            for (byte, own) in key.iter_mut().zip(card.key) { *byte = wire.byte(own); }
+            Some(Card { key, now_ms: wire.count("now", card.now_ms as u64) as i64 })
+        } else { None };
+        read.hello = Some(Hello { card, data, position: Position { live, backfill, order: value.position.order }, cache: (cache > 0).then(|| cache - 1), head, items });
     }
     let items = frame.map_or(&[][..], |frame| &frame.items);
     for index in 0..wire.items("items", items.len())? {
@@ -185,17 +226,47 @@ pub enum Event<'a> {
 /// Tells how long an answer takes on this connection, if the system knows.
 pub type RoundTrip = Box<dyn Fn() -> Option<Duration> + Send + Sync>;
 
+/// What a session is told besides messages.
+#[derive(Debug)]
+pub enum Arrival {
+    Message(Vec<u8>),
+    /// The other device has saved this many more messages. `window` bytes may be on their way.
+    Confirmed { messages: usize, window: usize, round_trip: Option<Duration> },
+    /// Nothing comes back at the moment.
+    Trouble(bool),
+}
+
+/// What a session gives to a line.
+#[derive(Debug)]
+pub enum Departure {
+    Message(Vec<u8>),
+    /// The oldest message that arrived is saved.
+    Saved,
+    /// Something new waits for the other device to answer.
+    Nudge,
+}
+
+/// What a session needs to know about this device.
+#[derive(Default)]
+pub struct Setup {
+    /// This device's key for lines, told to devices that speak over a connection.
+    pub card: Option<[u8; 32]>,
+    /// Whether to train on shared history first. Turned off by each attempt until the other
+    /// device has understood it, so a pair whose histories differ tries only once.
+    pub teach: Arc<AtomicBool>,
+}
+
 /// The app's side of a running link.
 #[derive(Clone)]
 pub struct Handle { stop: watch::Sender<bool>, asks: mpsc::UnboundedSender<oneshot::Sender<()>> }
 
 /// The link's side of its [`Handle`].
-pub struct Control { round_trip: RoundTrip, stop: watch::Receiver<bool>, asks: mpsc::UnboundedReceiver<oneshot::Sender<()>> }
+pub struct Control { round_trip: RoundTrip, setup: Setup, stop: watch::Receiver<bool>, asks: mpsc::UnboundedReceiver<oneshot::Sender<()>> }
 
-pub fn control(round_trip: RoundTrip) -> (Handle, Control) {
+pub fn control(round_trip: RoundTrip, setup: Setup) -> (Handle, Control) {
     let (stop, stopped) = watch::channel(false);
     let (asks, asked) = mpsc::unbounded_channel();
-    (Handle { stop, asks }, Control { round_trip, stop: stopped, asks: asked })
+    (Handle { stop, asks }, Control { round_trip, setup, stop: stopped, asks: asked })
 }
 
 impl Handle {
@@ -229,6 +300,9 @@ struct Sent {
     items: Vec<Item>, contexts: Vec<String>,
 }
 
+#[derive(Clone, Copy)]
+struct Line { trouble: bool, window: usize, round_trip: Option<Duration> }
+
 struct Session<'a> {
     db: &'a DbHandle,
     host: &'a dyn SyncHost,
@@ -237,6 +311,12 @@ struct Session<'a> {
     inn: Wire,
     out_steps: Steps,
     in_steps: Steps,
+
+    /// How things stand on the line. `None` over a connection.
+    line: Option<Line>,
+    setup: Setup,
+    /// The message with the lesson, once it is written.
+    taught: Option<u64>,
 
     /// Tells versions sent on this connection from those sent on earlier ones.
     connection: i64,
@@ -283,50 +363,37 @@ struct Session<'a> {
 #[allow(clippy::too_many_arguments)]
 pub async fn run<S>(
     db: &DbHandle, host: &dyn SyncHost, stream: S, peer: &str, dialed: bool,
-    mut changed: watch::Receiver<u64>, mut control: Control, mut event: impl FnMut(Event),
+    changed: watch::Receiver<u64>, mut control: Control, event: impl FnMut(Event),
 ) -> Result<()>
 where S: AsyncRead + AsyncWrite + Unpin {
     let (mut reader, mut writer) = tokio::io::split(stream);
-    let (arrived, mut frames) = mpsc::channel::<Vec<u8>>(4);
+    let (arrived, mut frames) = mpsc::channel::<Arrival>(4);
     let (queue, mut outgoing) = mpsc::unbounded_channel::<Vec<u8>>();
     let reading = async move {
         loop {
             let frame = read_frame(&mut reader).await?;
-            if arrived.send(frame).await.is_err() { return Ok::<(), anyhow::Error>(()); }
+            if arrived.send(Arrival::Message(frame)).await.is_err() { return Ok::<(), anyhow::Error>(()); }
         }
     };
     let writing = async move {
         while let Some(frame) = outgoing.recv().await {
-            writer.write_all(&frame).await?;
+            let mut length = frame.len();
+            let mut message = Vec::with_capacity(length + 4);
+            while length > 0x7f { message.push(length as u8 | 0x80); length >>= 7; }
+            message.push(length as u8);
+            message.extend_from_slice(&frame);
+            writer.write_all(&message).await?;
             writer.flush().await?;
         }
         let _ = writer.shutdown().await;
         Ok::<(), anyhow::Error>(())
     };
-    // Ends with `true` after a goodbye from either side.
+    let setup = std::mem::take(&mut control.setup);
+    let round_trip = std::mem::replace(&mut control.round_trip, Box::new(|| None));
     let working = async move {
-        let mut session = Session::new(db, host, peer, dialed, std::mem::replace(&mut control.round_trip, Box::new(|| None)))?;
-        loop {
-            while let Some(frame) = session.next_frame()? { let _ = queue.send(frame); }
-            session.answer_asks();
-            session.report(&mut event);
-            let owed = session.owes.map(|at| at + LAZY_ACK);
-            let deadline = owed.unwrap_or(session.kept_house + HOUSEKEEPING).min(session.kept_house + HOUSEKEEPING);
-            tokio::select! {
-                biased;
-                _ = control.stop.wait_for(|stop| *stop) => {
-                    let _ = queue.send(session.write(Frame { bye: true, ..Frame::default() })?);
-                    return Ok(true);
-                }
-                frame = frames.recv() => {
-                    let Some(frame) = frame else { return Ok::<bool, anyhow::Error>(false) };
-                    if !session.handle(frame, &mut event)? { return Ok(true); }
-                }
-                result = changed.changed() => { result?; session.look = true; }
-                ask = control.asks.recv() => if let Some(ask) = ask { session.look = true; session.asks.push((u64::MAX, ask)); },
-                () = tokio::time::sleep_until(deadline) => session.wake()?,
-            }
-        }
+        let session = Session::new(db, host, peer, dialed.then_some(EARLY), None, round_trip, setup)?;
+        let arrivals = futures_util::stream::poll_fn(move |context| frames.poll_recv(context));
+        work(session, arrivals, |departure| if let Departure::Message(frame) = departure { let _ = queue.send(frame); }, changed, control, event).await
     };
     // The writer ends once the worker has dropped its queue, which lets a goodbye go out.
     tokio::pin!(reading, writing, working);
@@ -338,6 +405,65 @@ where S: AsyncRead + AsyncWrite + Unpin {
     };
     let _ = tokio::time::timeout(Duration::from_secs(2), writing).await;
     result
+}
+
+/// Runs a session over a line until either side ends it. `first` is the message that came
+/// with the other device's call, or `None` if this device calls. The first message this
+/// session writes then goes out with the call or the answer.
+#[allow(clippy::too_many_arguments)]
+pub async fn converse(
+    db: &DbHandle, host: &dyn SyncHost, peer: &str, first: Option<Vec<u8>>,
+    arrivals: mpsc::UnboundedReceiver<Arrival>, depart: impl Fn(Departure),
+    changed: watch::Receiver<u64>, mut control: Control, mut event: impl FnMut(Event),
+) -> Result<()> {
+    let line = Some(Line { trouble: false, window: 12 << 10, round_trip: None });
+    // A call has no fresh keys yet. It only greets, and everything personal waits for the answer.
+    let mut session = Session::new(db, host, peer, None, line, Box::new(|| None), std::mem::take(&mut control.setup))?;
+    if let Some(first) = first { if !session.handle(first, &mut event)? { return Ok(()); } }
+    let mut arrivals = arrivals;
+    work(session, futures_util::stream::poll_fn(move |context| arrivals.poll_recv(context)), depart, changed, control, event).await.map(|_| ())
+}
+
+/// Returns `true` after a goodbye from either side, and `false` when nothing more arrives.
+async fn work(
+    mut session: Session<'_>, mut arrivals: impl Stream<Item = Arrival> + Unpin, depart: impl Fn(Departure),
+    mut changed: watch::Receiver<u64>, mut control: Control, mut event: impl FnMut(Event),
+) -> Result<bool> {
+    loop {
+        if !*control.stop.borrow() { while let Some(frame) = session.next_frame()? { depart(Departure::Message(frame)); } }
+        session.answer_asks();
+        session.report(&mut event);
+        let owed = session.owes.map(|at| at + LAZY_ACK);
+        let chores = session.kept_house + if session.waits_for_history() { CHORES } else { HOUSEKEEPING };
+        let deadline = owed.map_or(chores, |owed| owed.min(chores));
+        tokio::select! {
+            biased;
+            _ = control.stop.wait_for(|stop| *stop) => {
+                depart(Departure::Message(session.write(Frame { bye: true, ..Frame::default() })?));
+                return Ok(true);
+            }
+            arrival = arrivals.next() => match arrival {
+                None => return Ok(false),
+                Some(Arrival::Message(frame)) => {
+                    let goes_on = session.handle(frame, &mut event)?;
+                    depart(Departure::Saved);
+                    if !goes_on { return Ok(true); }
+                }
+                Some(Arrival::Confirmed { messages, window, round_trip }) => {
+                    if let Some(line) = &mut session.line { (line.window, line.round_trip) = (window, round_trip); }
+                    if messages > 0 { session.answered(messages as u64)?; }
+                }
+                Some(Arrival::Trouble(trouble)) => if let Some(line) = &mut session.line { line.trouble = trouble; },
+            },
+            result = changed.changed() => {
+                result?;
+                session.look = true;
+                if session.their.is_none() || session.line.is_some_and(|line| line.trouble) { depart(Departure::Nudge); }
+            }
+            ask = control.asks.recv() => if let Some(ask) = ask { session.look = true; session.asks.push((u64::MAX, ask)); },
+            () = tokio::time::sleep_until(deadline) => session.wake()?,
+        }
+    }
 }
 
 async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
@@ -366,7 +492,8 @@ fn lock(db: &DbHandle) -> Result<std::sync::MutexGuard<'_, rusqlite::Connection>
 }
 
 impl<'a> Session<'a> {
-    fn new(db: &'a DbHandle, host: &'a dyn SyncHost, peer: &str, dialed: bool, round_trip: RoundTrip) -> Result<Self> {
+    /// Sends up to `early` waiting changes along with the greeting, if this device goes first.
+    fn new(db: &'a DbHandle, host: &'a dyn SyncHost, peer: &str, early: Option<usize>, line: Option<Line>, round_trip: RoundTrip, setup: Setup) -> Result<Self> {
         let own = host.device_uuid();
         let (position, early) = {
             let conn = lock(db)?;
@@ -376,7 +503,10 @@ impl<'a> Session<'a> {
             engine::note_capabilities(&tx, peer)?;
             let (acked, snapshot) = sync_store::peer_send_position(&tx, peer)?;
             // Most reconnects carry a change or two. Send them with the greeting.
-            let early = dialed && !snapshot && acked > 0 && ledger::waiting_for(&tx, peer, acked, EARLY + 1)? <= EARLY;
+            let early = match early {
+                Some(most) if !snapshot && acked > 0 => ledger::waiting_for(&tx, peer, acked, most + 1)? <= most,
+                _ => false,
+            };
             let position = ledger::position(&tx, peer)?;
             tx.commit()?;
             (position, early.then_some(acked))
@@ -386,6 +516,7 @@ impl<'a> Session<'a> {
             db, host, peer: peer.to_string(),
             out, inn,
             out_steps: Steps::default(), in_steps: Steps::default(),
+            line, setup, taught: None,
             connection: i64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into().expect("eight bytes")), wants: true, wanted: Vec::new(),
             greeted: false, their: None,
             live: early.unwrap_or(0), told: early.unwrap_or(0), live_from: early, early, backfill: None, unopened: false, cache: None, cache_from: None,
@@ -407,7 +538,8 @@ impl<'a> Session<'a> {
     fn hello(&self) -> Result<Hello> {
         let conn = self.conn()?;
         let cache = if crate::data::db::cleanup_cache_enabled_conn(&conn)? { Some(ledger::cache_position(&conn, &self.peer)?) } else { None };
-        Ok(Hello { data: self.host.data_versions(), position: self.position, cache, head: ledger::log_head(&conn)?, items: ledger::item_digests(&conn, &self.peer)? })
+        let card = self.setup.card.map(|key| anyhow::Ok(Card { key, now_ms: sync_store::calls_until(&conn, &self.peer)? })).transpose()?;
+        Ok(Hello { card, data: self.host.data_versions(), position: self.position, cache, head: ledger::log_head(&conn)?, items: ledger::item_digests(&conn, &self.peer)? })
     }
 
     /// Bytes that an expected answer has not covered yet, and bytes nobody asked about.
@@ -425,19 +557,19 @@ impl<'a> Session<'a> {
             self.greeted = true;
         }
         let (in_flight, unasked) = self.in_flight();
-        let room = in_flight < self.window.limit;
-        if std::mem::take(&mut self.wants) { frame.wants = ledger::wanted(&*self.conn()?, &self.peer)?; }
+        let room = self.line.map_or(in_flight < self.window.limit, |line| !line.trouble && in_flight + unasked < line.window);
+        if (self.line.is_none() || self.their.is_some()) && std::mem::take(&mut self.wants) { frame.wants = ledger::wanted(&*self.conn()?, &self.peer)?; }
         self.look |= !self.wanted.is_empty();
         if self.look && room && (self.their.is_some() || self.early.is_some()) { self.add_changes(&mut frame)?; }
-        if frame.live.is_none() && self.their.is_some() && room {
-            if self.backfill.is_some() { self.add_page(&mut frame)?; } else { self.add_cache(&mut frame)?; }
+        if self.their.is_some() && room {
+            if self.backfill.is_none() { self.add_cache(&mut frame)?; } else if frame.live.is_none() { self.add_page(&mut frame)?; }
         }
         // An ask is answered once everything sent up to here is confirmed.
-        let complete = !self.look && self.backfill.is_none() && self.their.is_some();
+        let complete = !self.look && self.backfill.is_none() && self.their.is_some() && (room || self.line.is_none());
         let asking = complete && self.asks.iter().any(|(number, _)| *number == u64::MAX);
-        frame.want_ack = asking || frame.page.is_some()
+        frame.want_ack = self.line.is_none() && (asking || frame.page.is_some()
             || frame.live.is_some() && self.look
-            || (frame.live.is_some() || frame.cache.is_some()) && unasked > 8 << 10;
+            || (frame.live.is_some() || frame.cache.is_some()) && unasked > 8 << 10);
         let content = frame.hello.is_some() || !frame.items.is_empty() || !frame.wants.is_empty() || frame.live.is_some() || frame.page.is_some() || frame.cache.is_some() || asking;
         let ack_due = self.answer_now || self.owes.is_some_and(|at| at.elapsed() >= LAZY_ACK);
         if !content && !ack_due { return Ok(None); }
@@ -480,8 +612,9 @@ impl<'a> Session<'a> {
         self.unopened = true;
     }
 
-    /// Rows for one message: a quarter of the window, so that messages keep flowing.
-    fn rows(&self) -> usize { ((self.window.limit / 4) as f64 / self.row_bytes).clamp(8.0, MAX_ROWS as f64) as usize }
+    /// Rows for one message: a quarter of the window, so that messages keep flowing, but
+    /// enough to fill a packet.
+    fn rows(&self) -> usize { (self.line.map_or(self.window.limit / 4, |line| (line.window / 4).max(super::line::PACKET)) as f64 / self.row_bytes).clamp(8.0, MAX_ROWS as f64) as usize }
 
     fn add_page(&mut self, frame: &mut Frame) -> Result<()> {
         let limit = self.rows();
@@ -496,7 +629,8 @@ impl<'a> Session<'a> {
 
     fn add_cache(&mut self, frame: &mut Frame) -> Result<()> {
         let Some(from) = self.cache else { return Ok(()) };
-        if self.look || !(self.round_trip)().is_some_and(|took| took < FAST) { return Ok(()); }
+        let round_trip = match &self.line { Some(line) => line.round_trip, None => (self.round_trip)() };
+        if self.look || !round_trip.is_some_and(|took| took < FAST) { return Ok(()); }
         // Turning the cache off waits for this gate, so nothing leaves after that.
         let Ok(_gate) = engine::cleanup_cache_send_gate().try_read() else { return Ok(()) };
         let conn = self.conn()?;
@@ -537,20 +671,33 @@ impl<'a> Session<'a> {
         Ok(ops)
     }
 
+    /// The lesson that goes with the first dictations of a session. Between sessions the
+    /// compressor forgets how this person speaks, and learning it again takes a while.
+    fn lesson(&mut self, frame: &Frame) -> Result<Option<(Lesson, Vec<SyncOp>)>> {
+        let batches = frame.live.iter().chain(&frame.cache).map(|batch| &batch.ops).chain(frame.page.iter().map(|page| &page.ops));
+        if self.taught.is_some() || !batches.flatten().any(|change| change.op.table == "transcriptions" && change.op.payload.is_some()) { return Ok(None); }
+        self.taught = Some(self.sent + 1);
+        if !self.setup.teach.load(Ordering::Relaxed) { return Ok(None); }
+        let conn = self.conn()?;
+        let Some(end) = ledger::lesson_end(&conn, &self.peer)?.and_then(|end| wire::parse_time(&end)) else { return Ok(None) };
+        let Some((ops, check)) = ledger::lesson(&conn, &wire::format_time(end).unwrap_or_default())? else { return Ok(None) };
+        self.setup.teach.store(false, Ordering::Relaxed);
+        Ok(Some((Lesson { end, check }, ops)))
+    }
+
     fn write(&mut self, mut frame: Frame) -> Result<Vec<u8>> {
+        let lesson = self.lesson(&frame)?;
+        frame.want_ack |= lesson.is_some() && self.line.is_none();
         // How many more messages arrived since this was last said.
-        frame.acked = self.received - self.confirmed;
+        frame.acked = if self.line.is_some() { 0 } else { self.received - self.confirmed };
         self.confirmed = self.received;
         self.owes = None;
         self.answer_now = false;
         self.out.start_writing();
+        code_lesson(&mut self.out, lesson.as_ref().map(|(lesson, _)| lesson))?;
+        if let Some((_, ops)) = &lesson { self.out.practice(ops); }
         code(&mut self.out, &mut self.out_steps, Some(&frame))?;
-        let body = self.out.finish();
-        let mut message = Vec::with_capacity(body.len() + 4);
-        let mut length = body.len();
-        while length > 0x7f { message.push(length as u8 | 0x80); length >>= 7; }
-        message.push(length as u8);
-        message.extend_from_slice(&body);
+        let message = self.out.finish();
 
         let ops = || frame.live.iter().chain(&frame.cache).map(|batch| &batch.ops).chain(frame.page.iter().map(|page| &page.ops)).flatten();
         let rows = ops().count();
@@ -558,7 +705,7 @@ impl<'a> Session<'a> {
             eprintln!("message {} bytes: acked {}, want {}, hello {}, items {:?}, live {:?}, page {:?}, cache {:?}, round trip {:?}", message.len(), frame.acked, frame.want_ack, frame.hello.is_some(),
                 frame.items.iter().map(|item| &item.key).collect::<Vec<_>>(), frame.live.as_ref().map(|batch| batch.ops.len()), frame.page.as_ref().map(|page| page.ops.len()), frame.cache.as_ref().map(|batch| batch.ops.len()), (self.round_trip)());
         }
-        if rows > 4 { self.row_bytes = self.row_bytes * 0.5 + body.len() as f64 / rows as f64 * 0.5; }
+        if rows > 4 { self.row_bytes = self.row_bytes * 0.5 + message.len() as f64 / rows as f64 * 0.5; }
         self.sent += 1;
         self.unanswered.push_back(Sent {
             number: self.sent, bytes: message.len(), at: Instant::now(), asked: frame.want_ack,
@@ -571,8 +718,12 @@ impl<'a> Session<'a> {
 
     /// Returns false when the other device said goodbye.
     fn handle(&mut self, bytes: Vec<u8>, event: &mut impl FnMut(Event)) -> Result<bool> {
-        ensure!(!bytes.is_empty(), "not paired with this device");
+        ensure!(self.line.is_some() || !bytes.is_empty(), "not paired with this device");
         self.inn.start_reading(bytes);
+        if let Some(lesson) = code_lesson(&mut self.inn, None)? {
+            let same = ledger::lesson(&*self.conn()?, &wire::format_time(lesson.end).ok_or(Damaged)?)?.filter(|(_, check)| *check == lesson.check);
+            self.inn.practice(&same.ok_or(OtherHistory)?.0);
+        }
         let frame = code(&mut self.inn, &mut self.in_steps, None)?;
         self.received += 1;
         if frame.bye { return Ok(false); }
@@ -617,7 +768,7 @@ impl<'a> Session<'a> {
             self.position = position;
         }
         self.answer_now |= frame.want_ack;
-        self.owes.get_or_insert_with(Instant::now);
+        if self.line.is_none() { self.owes.get_or_insert_with(Instant::now); }
         if summary.applied > 0 || summary.stats { event(Event::Applied(&summary)); }
         Ok(true)
     }
@@ -628,6 +779,7 @@ impl<'a> Session<'a> {
         compat::check(Build::new(&version, writes, oldest), Build::new(&version, hello.data.0, hello.data.1))?;
         let conn = self.conn()?;
         let tx = conn.unchecked_transaction()?;
+        if let Some(card) = hello.card { sync_store::save_line_key(&tx, &self.peer, &card.key, card.now_ms)?; }
         let (acked, _) = sync_store::peer_send_position(&tx, &self.peer)?;
         if hello.head < self.position.live || hello.position.live < acked {
             log::info!("sync: {} lost some data, comparing everything again", self.peer);
@@ -681,6 +833,7 @@ impl<'a> Session<'a> {
             if let Some(reached) = reached { sync_store::set_peer_send_position(&tx, &self.peer, reached, false)?; }
             tx.commit()?;
         }
+        if self.taught.is_some_and(|taught| taught <= up_to) { self.setup.teach.store(true, Ordering::Relaxed); }
         self.wake()
     }
 
@@ -693,11 +846,16 @@ impl<'a> Session<'a> {
         for (_, ask) in ready { let _: std::result::Result<(), ()> = ask.send(()); }
     }
 
+    /// Someone waits until everything is here, and only the other device has something to send.
+    fn waits_for_history(&self) -> bool { !self.asks.is_empty() && self.position.backfill.is_some() }
+
     /// Small jobs that are not worth doing for every message.
     fn wake(&mut self) -> Result<()> {
-        if self.kept_house.elapsed() < Duration::from_secs(10) { return Ok(()); }
+        if self.kept_house.elapsed() < CHORES { return Ok(()); }
         // Also when there is nothing to do yet, or the caller would not wait any more.
         self.kept_house = Instant::now();
+        // A device that only listens does not notice that the signal is gone, so it asks again.
+        if self.waits_for_history() { for (number, _) in &mut self.asks { *number = u64::MAX; } }
         if self.backfill.is_some() || self.their.is_none() { return Ok(()); }
         let conn = self.conn()?;
         sync_store::mark_peer_synced(&conn, &self.peer, 0)?;
@@ -706,7 +864,7 @@ impl<'a> Session<'a> {
     }
 
     fn report(&mut self, event: &mut impl FnMut(Event)) {
-        let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none();
+        let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none() && (self.line.is_none() || self.unanswered.is_empty());
         if settled != self.settled && self.their.is_some() {
             self.settled = settled;
             event(if settled { Event::Settled } else { Event::Busy });
@@ -746,7 +904,7 @@ mod format {
             Change { op, base, patch: None }
         }).collect();
         let place = Backfill { low: 3, high: 900, rank: 2, seq: 40 };
-        let hello = Hello { data: (1, 1), position: Position { live: 77, backfill: Some(place), order: 1 }, cache: Some(5), head: 901, items: (7, 0) };
+        let hello = Hello { data: (1, 1), position: Position { live: 77, backfill: Some(place), order: 1 }, cache: Some(5), head: 901, items: (7, 0), card: Some(Card { key: [9; 32], now_ms: 1_766_966_000_123 }) };
         let item = Item { key: "setting:default_tone".into(), ts_ms: 1_766_966_000_123, origin: String::new(), value: serde_json::json!("formal") };
         let frames = [
             Frame { hello: Some(hello), ..Frame::default() },
@@ -755,12 +913,15 @@ mod format {
             Frame { bye: true, ..Frame::default() },
         ];
         let mut hash = Sha256::new();
-        for frame in &frames {
+        for (index, frame) in frames.iter().enumerate() {
             wire.start_writing();
+            let lesson = (index == 2).then_some(Lesson { end: 1_766_966_000, check: 5 });
+            code_lesson(&mut wire, lesson.as_ref()).unwrap();
+            if lesson.is_some() { wire.practice(&rows()); }
             code(&mut wire, &mut steps, Some(frame)).unwrap();
             hash.update(wire.finish());
         }
         let found = format!("{:x}", hash.finalize());
-        assert_eq!((super::super::transport::LINK, &found[..16]), (b"s1".as_slice(), "06cb3a36c15a5da3"), "the format changed: raise `transport::LINK` and update this hash");
+        assert_eq!((super::super::transport::LINK, &found[..16]), (b"s2".as_slice(), "3c8e29a48a79e585"), "the format changed: raise `transport::LINK` and update this hash");
     }
 }

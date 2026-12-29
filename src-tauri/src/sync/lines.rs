@@ -1,0 +1,304 @@
+//! Lines of single packets to the paired devices (see `office`), on the UDP port with the
+//! same number as the TCP port. Where packets do not get through, a connection takes over.
+
+use std::future::Future;
+use std::sync::atomic::AtomicBool;
+
+use tokio::net::UdpSocket;
+use tokio::sync::{mpsc, oneshot};
+
+use super::linking::{Carrier, Running};
+use super::*;
+use crate::sync::line::Keys;
+use crate::sync::link::{self, Arrival, Event, OtherHistory, Setup};
+use crate::sync::office::{News, Office, Order, Post, Target};
+
+/// How long a connection waits for a call to be answered.
+const CALL_PATIENCE: Duration = Duration::from_secs(3);
+/// How long to stay on a connection where packets do not get through. Doubles each time, until
+/// the device is on another network.
+const DETOUR: Duration = Duration::from_secs(600);
+const LONGEST_DETOUR: Duration = Duration::from_secs(24 * 3600);
+/// The app looks around more often than this unless the device was asleep.
+const ASLEEP: Duration = Duration::from_secs(20);
+
+struct Detour { until: Instant, times: u32 }
+
+/// A place that takes orders for the office.
+struct Desk { orders: mpsc::UnboundedSender<Order>, public: [u8; 32], open: bool, task: tauri::async_runtime::JoinHandle<()> }
+
+#[derive(Default)]
+pub(super) struct Lines {
+    desk: Mutex<Option<Desk>>,
+    /// Whether each device still has to show that it shares this one's history.
+    teach: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Devices that should forget the line they believe in.
+    recalls: Mutex<HashSet<String>>,
+    detours: Mutex<HashMap<String, Detour>>,
+    /// Calls that have not been answered, and who wants to know when they are.
+    ringing: Mutex<HashMap<String, Vec<oneshot::Sender<()>>>>,
+    looked: Mutex<Option<SystemTime>>,
+}
+
+impl Lines {
+    fn order(&self, order: Order) { if let Some(desk) = &*self.desk.lock().expect("desk lock") { let _ = desk.orders.send(order); } }
+
+    /// What a connection to this device needs to know.
+    pub fn setup(&self, peer: &str) -> Setup {
+        Setup { card: self.desk.lock().expect("desk lock").as_ref().filter(|desk| desk.open).map(|desk| desk.public), teach: self.teach(peer) }
+    }
+
+    fn is_open(&self) -> bool { self.desk.lock().expect("desk lock").as_ref().is_some_and(|desk| desk.open) }
+
+    /// Tells everyone who waits for this call whether it was answered.
+    fn picked_up(&self, peer: &str, answered: bool) {
+        let waiting = self.ringing.lock().expect("ringing lock").remove(peer).unwrap_or_default();
+        if answered { for tell in waiting { let _ = tell.send(()); } }
+    }
+
+    fn teach(&self, peer: &str) -> Arc<AtomicBool> {
+        self.teach.lock().expect("teach lock").entry(peer.to_string()).or_insert_with(|| Arc::new(AtomicBool::new(true))).clone()
+    }
+
+    pub fn hang_up(&self, peer: &str) {
+        self.picked_up(peer, false);
+        self.order(Order::HangUp(peer.to_string()));
+    }
+    pub fn learn(&self, peer: &str, addresses: Vec<SocketAddr>) { self.order(Order::Learn(peer.to_string(), addresses)); }
+
+    /// Packets do not get through to this device, or not from there to here.
+    pub fn take_detour(&self, peer: &str) {
+        let mut detours = self.detours.lock().expect("detours lock");
+        let times = detours.get(peer).map_or(0, |detour| detour.times + 1);
+        detours.insert(peer.to_string(), Detour { until: Instant::now() + (DETOUR * (1 << times.min(8))).min(LONGEST_DETOUR), times });
+    }
+
+    fn on_detour(&self, peer: &str) -> bool { self.detours.lock().expect("detours lock").get(peer).is_some_and(|detour| detour.until > Instant::now()) }
+
+    /// Called several times a minute. Tells the other devices when this one has woken up or
+    /// `moved` to another network, so that they do not wait for their next attempt.
+    pub fn look_around(&self, moved: bool) {
+        let now = SystemTime::now();
+        let last = self.looked.lock().expect("looked lock").replace(now);
+        let slept = last.is_some_and(|last| now.duration_since(last).is_ok_and(|passed| passed > ASLEEP));
+        if moved { self.detours.lock().expect("detours lock").clear(); }
+        if moved || slept { self.order(Order::Wake { moved }); }
+    }
+}
+
+/// Waits for a call to be answered, and starts `otherwise` next to it when that takes long.
+/// Returns `None` once the call is answered.
+async fn answered_or<T>(mut told: oneshot::Receiver<()>, wait: bool, otherwise: impl Future<Output = T>) -> Option<T> {
+    if wait {
+        match tokio::time::timeout(CALL_PATIENCE, &mut told).await {
+            Ok(Ok(())) => return None,
+            // The call is off, and a receiver must not be asked twice.
+            Ok(Err(_)) => return Some(otherwise.await),
+            Err(_) => {}
+        }
+    }
+    tokio::select! {
+        biased;
+        Ok(()) = &mut told => None,
+        result = otherwise => Some(result),
+    }
+}
+
+struct Mailbox(UdpSocket);
+
+impl Post for Mailbox {
+    async fn receive(&self) -> (Vec<u8>, SocketAddr) {
+        let mut buffer = [0; 2048];
+        loop {
+            match self.0.recv_from(&mut buffer).await {
+                Ok((length, from)) => return (buffer[..length].to_vec(), from),
+                // Windows says here that nobody was there for an earlier packet.
+                Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
+            }
+        }
+    }
+
+    async fn send(&self, packet: Vec<u8>, to: SocketAddr, unused_port: bool) {
+        if crate::legal_consent::require_network().is_err() { return; }
+        #[cfg(test)] if std::env::var_os("TRACE").is_some() { eprintln!("{} packet to {to}: {} bytes, head {:02x}", chrono::Utc::now().format("%M:%S%.3f"), packet.len(), packet[0]); }
+        // Whatever cannot leave now counts as lost and is sent again later.
+        if !unused_port { let _ = self.0.send_to(&packet, to).await; }
+        else if let Ok(socket) = UdpSocket::bind("0.0.0.0:0").await { let _ = socket.send_to(&packet, to).await; }
+    }
+}
+
+impl SyncManager {
+    pub(super) async fn open_lines(&self, port: u16) -> Result<()> {
+        let keys = {
+            let guard = self.inner.identity.read().expect("identity lock");
+            Keys::from_identity(guard.as_ref().ok_or_else(|| anyhow!("identity missing"))?.tls_key().secret_pkcs8_der())?
+        };
+        // An office that was told to stop still has the port for a moment.
+        let last = self.inner.links.lines.desk.lock().expect("desk lock").take();
+        if let Some(last) = last { let _ = last.task.await; }
+        let socket = UdpSocket::bind(("0.0.0.0", port)).await?;
+        for key in { let conn = self.lock_db()?; sync_store::line_keys(&conn)? } {
+            if let Some(address) = key.address.and_then(|address| address.parse().ok()) { self.inner.links.remember(&key.device_uuid, address); }
+        }
+        let (orders, taken) = mpsc::unbounded_channel();
+        let public = keys.public;
+        let office = Office::new(self.inner.db.clone(), self.device_uuid(), keys, self.inner.links.next_id.clone(), tokio::time::Instant::now());
+        let manager = self.clone();
+        let task = tauri::async_runtime::spawn(office.run(taken, Mailbox(socket), move |news| manager.hear_news(news)));
+        *self.inner.links.lines.desk.lock().expect("desk lock") = Some(Desk { orders, public, open: true, task });
+        Ok(())
+    }
+
+    /// Goodbyes from the sessions still go out.
+    pub(super) fn close_lines(&self) {
+        self.inner.links.lines.order(Order::Stop);
+        if let Some(desk) = &mut *self.inner.links.lines.desk.lock().expect("desk lock") { desk.open = false; }
+        self.inner.links.lines.ringing.lock().expect("ringing lock").clear();
+    }
+
+    fn line_key(&self, peer: &str) -> Option<sync_store::LineKey> {
+        self.lock_db().ok().and_then(|conn| sync_store::line_keys(&conn).ok())?.into_iter().find(|key| key.device_uuid == peer)
+    }
+
+    /// Whether a call will find this device as soon as it is back.
+    pub(super) fn can_call(&self, peer: &str) -> bool {
+        let lines = &self.inner.links.lines;
+        lines.is_open() && !lines.on_detour(peer) && self.line_key(peer).is_some()
+    }
+
+    /// Calls a device, if it has met this one before. The receiver resolves once a line is up.
+    fn call(&self, peer: &str, addresses: &[SocketAddr], brief: bool) -> Option<oneshot::Receiver<()>> {
+        let links = &self.inner.links;
+        if !links.lines.is_open() || links.lines.on_detour(peer) { return None; }
+        let key = self.line_key(peer)?;
+        let addresses: Vec<SocketAddr> = unique_routes(links.last_address(peer).into_iter().chain(addresses.iter().copied()).filter(SocketAddr::is_ipv4).collect());
+        if addresses.is_empty() { return None; }
+        let recall = links.lines.recalls.lock().expect("recalls lock").remove(peer);
+        let (tell, told) = oneshot::channel();
+        {
+            let mut ringing = links.lines.ringing.lock().expect("ringing lock");
+            let waiting = ringing.entry(peer.to_string()).or_default();
+            waiting.retain(|tell| !tell.is_closed());
+            waiting.push(tell);
+        }
+        links.lines.order(Order::Call(Target { key, addresses, recall, brief }));
+        Some(told)
+    }
+
+    /// Reaches a device over a line, or else over a connection.
+    pub(super) async fn reach(&self, peer: &SyncPeer, addresses: &[SocketAddr], finish: bool, patience: Duration) -> Result<Option<engine::SessionSummary>> {
+        let uuid = peer.device_uuid.as_str();
+        // One call goes on until the other device is there. Wait for it only at first.
+        let ringing = self.inner.links.lines.ringing.lock().expect("ringing lock").contains_key(uuid);
+        let connect = self.run_client_session(peer, addresses, finish, patience);
+        let Some(told) = self.call(uuid, addresses, false) else { return connect.await };
+        match answered_or(told, finish || !ringing, connect).await {
+            Some(result) => result,
+            None => self.await_link(uuid, None, finish).await.map(|()| None),
+        }
+    }
+
+    /// Moves settled connections over to lines, which cost nothing while idle.
+    pub(super) fn leave_connections(&self) {
+        for peer in self.inner.links.settled_connections() {
+            if self.inner.links.lines.on_detour(&peer) { continue; }
+            // Holds until the call is answered or given up.
+            self.inner.links.lines.detours.lock().expect("detours lock").entry(peer.clone()).or_insert(Detour { until: Instant::now(), times: 0 });
+            let addresses = self.addr_candidates_for_peer(&peer).unwrap_or_default();
+            let calling = self.call(&peer, &addresses, true).is_some();
+            let mut detours = self.inner.links.lines.detours.lock().expect("detours lock");
+            if let Some(detour) = detours.get_mut(&peer) { detour.until = Instant::now() + if calling { Duration::from_secs(60) } else { DETOUR }; }
+        }
+    }
+
+    fn hear_news(&self, news: News) {
+        let links = &self.inner.links;
+        match news {
+            News::Start { peer, id, first, arrivals } => self.talk(peer, id, first, arrivals),
+            News::Moved { peer, address } => {
+                links.remember(&peer, address);
+                if let Ok(conn) = self.lock_db() { let _ = sync_store::note_line_address(&conn, &peer, &address.to_string()); }
+            }
+            News::Silent { peer, id, silent } => {
+                if !links.note_silence(&peer, id, silent) { return; }
+                self.set_status(&peer, if silent { PeerState::Offline } else { PeerState::Syncing }, None);
+                if silent { if let Ok(addresses) = self.addr_candidates_for_peer(&peer) { links.lines.learn(&peer, addresses); } }
+            }
+            News::Unreachable { peer, id } => {
+                if !links.is_running(&peer, id) { return; }
+                log::info!("sync: a firewall only lets answers in, so {peer} gets a connection instead");
+                links.lines.take_detour(&peer);
+                let manager = self.clone();
+                tauri::async_runtime::spawn(async move { let _ = manager.sync_to_peer(&peer, linking::CONNECT).await; });
+            }
+            News::Unanswered { peer } => {
+                links.lines.picked_up(&peer, false);
+                links.lines.take_detour(&peer);
+            }
+            News::Lost { peer } => self.call_again(&peer),
+        }
+    }
+
+    /// Starts over with a device that has lost track of this one, or the other way round.
+    fn call_again(&self, peer: &str) {
+        self.inner.links.lines.recalls.lock().expect("recalls lock").insert(peer.to_string());
+        let addresses = self.addr_candidates_for_peer(peer).unwrap_or_default();
+        let _ = self.call(peer, &addresses, false);
+    }
+
+    fn talk(&self, peer: String, id: u64, first: Option<Vec<u8>>, arrivals: mpsc::UnboundedReceiver<Arrival>) {
+        let manager = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let links = &manager.inner.links;
+            let (handle, control) = link::control(Box::new(|| None), Setup { card: None, teach: links.lines.teach(&peer) });
+            let host = ManagerHost::new(&manager.inner);
+            let depart = |departure| links.lines.order(Order::Depart(peer.clone(), id, departure));
+            let (mut greeted, mut settled) = (false, false);
+            let result = link::converse(&manager.inner.db, &host, &peer, first, arrivals, depart, links.listen(), control, |event| {
+                if matches!(event, Event::Ready) && !greeted {
+                    greeted = true;
+                    links.replace(&peer, Running::new(id, handle.clone(), Carrier::Packets { silent: None, redial: Instant::now() }));
+                    // Unpairing ends only the links it can see, and this one was not there yet.
+                    let paired = manager.lock_db().and_then(|conn| sync_store::get_peer(&conn, &peer)).is_ok_and(|peer| peer.is_some());
+                    if !paired { handle.close(); }
+                    if let Some(detour) = links.lines.detours.lock().expect("detours lock").get_mut(&peer) { detour.until = Instant::now(); }
+                    links.lines.picked_up(&peer, true);
+                }
+                manager.follow(&peer, event, &mut settled);
+            }).await;
+            links.lines.order(Order::Ended { peer: peer.clone(), id, deliver: result.is_ok() });
+            if !links.forget(&peer, id) && greeted { return; }
+            match result {
+                Ok(()) => {}
+                Err(error) if error.is::<OtherHistory>() => manager.call_again(&peer),
+                Err(error) => {
+                    links.lines.picked_up(&peer, false);
+                    links.lines.recalls.lock().expect("recalls lock").insert(peer.clone());
+                    manager.link_failed(&peer, &error, greeted, settled);
+                    if !greeted { manager.bump_backoff(&peer); }
+                    manager.inner.pending_changes.lock().expect("pending changes lock").insert(peer.clone());
+                }
+            }
+            manager.inner.emit_devices_changed();
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_is_called_off_leaves_it_to_a_connection() {
+        for wait in [true, false] {
+            let (tell, told) = oneshot::channel();
+            drop(tell);
+            assert_eq!(answered_or(told, wait, async { "connected" }).await, Some("connected"));
+
+            let (tell, told) = oneshot::channel();
+            let answer = async { tokio::time::sleep(CALL_PATIENCE * 2).await; let _ = tell.send(()); };
+            let (result, ()) = tokio::join!(answered_or(told, wait, std::future::pending::<&str>()), answer);
+            assert_eq!(result, None);
+        }
+    }
+}

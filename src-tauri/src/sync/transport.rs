@@ -130,7 +130,7 @@ impl ClientCertVerifier for AcceptAnyClient {
 /// The compact link, chosen during the TLS handshake. Builds that do not know it, or know
 /// another version of its format, use the JSON messages of `protocol`. A test in `link`
 /// fails when the format changes. Raise the number then.
-pub const LINK: &[u8] = b"s1";
+pub const LINK: &[u8] = b"s2";
 const MESSAGES: &[u8] = b"j";
 
 /// A link can stay silent for hours, so the system checks now and then that it still works.
