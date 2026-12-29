@@ -35,7 +35,7 @@ tauri-plugin-wdio-webdriver = { version = "=1.4.0", optional = true }
 tauri = { version = "2", features = ["tray-icon", "image-ico", "macos-private-api"] }
 tauri-plugin-notification = "2.3.3"
 tauri-plugin-shell       = "2"
-rusqlite = { version = "0.41", features = ["bundled", "backup"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup", "hooks"] }
 
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
@@ -47,6 +47,7 @@ tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 mdns-sd          = "0.21"
 if-addrs         = "0.15"
 rustls           = { version = "0.23", default-features = false, features = ["ring", "logging", "std"] }
+socket2          = "0.6"
 tokio-rustls     = { version = "0.26", default-features = false, features = ["ring", "logging"] }
 rcgen            = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 spake2           = { version = "0.5.0-pre.0", features = ["getrandom"] }
@@ -70,6 +71,7 @@ chrono      = { version = "0.4", features = ["serde"] }
 iana-time-zone = "0.1"
 crossbeam-queue = "0.3"
 flate2      = "1"
+verenu-sync-codec = { path = "sync-codec" }
 sha2        = "0.10"
 hmac        = "0.12"
 regex       = "1"
@@ -121,6 +123,8 @@ windows = { version = "0.61", features = [
   "Win32_Storage_EnhancedStorage",
   "Win32_Security_Credentials",
   "Win32_Networking_NetworkListManager",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_System_LibraryLoader",
@@ -181,6 +185,10 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.rustfft]
+opt-level = 3
+
+# Unoptimized, a big first sync is limited by the processor.
+[profile.dev.package.verenu-sync-codec]
 opt-level = 3
 
 [profile.release]

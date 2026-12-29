@@ -224,6 +224,8 @@ fn imported_settings_and_counter_only_gossip_queue_relay_without_log_changes() {
         device_id: "origin-a".into(), total_words: 1, dictionary_fixes: 0,
     }).unwrap();
     assert_eq!(counters, ChangeStamp::read(&conn).unwrap(), "stale gossip must not create a relay loop");
+    conn.execute("INSERT INTO vocabulary_policy_topology(device_uuid,version,policy_ts,policy_origin,peers) VALUES ('origin-a',5,1,'','[]')", []).unwrap();
+    assert_ne!(counters, ChangeStamp::read(&conn).unwrap(), "a device that confirms a policy must be relayed too");
     assert_eq!(log, sync_store::max_log_seq(&conn).unwrap());
 }
 
@@ -496,7 +498,7 @@ fn discovery_excludes_tunnels_virtual_and_non_lan_interfaces() {
     ));
 }
 
-fn test_db(device_uuid: &str) -> DbHandle {
+pub(super) fn test_db(device_uuid: &str) -> DbHandle {
     crate::legal_consent::enable_test_consent();
     let conn = db::open(":memory:").expect("test db");
     {
@@ -524,7 +526,7 @@ fn row_uuid(conn: &rusqlite::Connection, table: &str, id: i64) -> String {
     .expect("row uuid")
 }
 
-fn count(conn: &rusqlite::Connection, sql: &str) -> i64 {
+pub(super) fn count(conn: &rusqlite::Connection, sql: &str) -> i64 {
     conn.query_row(sql, [], |r| r.get(0)).expect("count")
 }
 
@@ -573,6 +575,8 @@ impl TestHost {
             fail_setting_batch: false,
         }
     }
+
+    pub(super) fn set_data_versions(&mut self, versions: (u32, u32)) { self.data_versions = versions; }
 
     fn with_db_probe(mut self, db: &DbHandle) -> Self {
         self.db_probe = Some(db.clone());
@@ -2825,7 +2829,7 @@ async fn pairing_succeeds_with_matching_code_and_fails_with_wrong_code() {
     assert!(responder.is_err(), "responder must fail on code mismatch");
 }
 
-fn pair_test_dbs(a: &DbHandle, b: &DbHandle, a_uuid: &str, b_uuid: &str) {
+pub(super) fn pair_test_dbs(a: &DbHandle, b: &DbHandle, a_uuid: &str, b_uuid: &str) {
     {
         let conn = a.lock().expect("lock");
         sync_store::upsert_peer(&conn, b_uuid, "B", "fp-b").expect("upsert a->b");

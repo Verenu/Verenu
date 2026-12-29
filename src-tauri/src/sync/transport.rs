@@ -127,6 +127,20 @@ impl ClientCertVerifier for AcceptAnyClient {
     }
 }
 
+/// The compact link, chosen during the TLS handshake. Builds that do not know it, or know
+/// another version of its format, use the JSON messages of `protocol`. A test in `link`
+/// fails when the format changes. Raise the number then.
+pub const LINK: &[u8] = b"s1";
+const MESSAGES: &[u8] = b"j";
+
+/// A link can stay silent for hours, so the system checks now and then that it still works.
+pub fn keep_open(tcp: &TcpStream) {
+    let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(900)).with_interval(Duration::from_secs(30));
+    if let Err(error) = tcp.set_nodelay(true).and_then(|()| socket2::SockRef::from(tcp).set_tcp_keepalive(&keepalive)) {
+        log::debug!("sync: could not set socket options: {error}");
+    }
+}
+
 pub fn crypto_provider() -> CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
@@ -136,12 +150,14 @@ pub fn server_config(
     key: PrivatePkcs8KeyDer<'static>,
 ) -> Result<Arc<ServerConfig>> {
     let provider = crypto_provider();
-    let config = ServerConfig::builder_with_provider(provider.clone().into())
+    let mut config = ServerConfig::builder_with_provider(provider.clone().into())
         .with_safe_default_protocol_versions()
         .map_err(|e| anyhow!("tls protocol setup failed: {e}"))?
         .with_client_cert_verifier(AcceptAnyClient::new(provider))
         .with_single_cert(vec![cert], PrivateKeyDer::Pkcs8(key))
         .map_err(|e| anyhow!("tls server certificate rejected: {e}"))?;
+    config.alpn_protocols = vec![LINK.to_vec(), MESSAGES.to_vec()];
+    config.send_tls13_tickets = 1;
     Ok(Arc::new(config))
 }
 
@@ -157,6 +173,15 @@ pub fn client_config(
         .with_custom_certificate_verifier(AcceptAnyServer::new(provider))
         .with_client_auth_cert(vec![cert], PrivateKeyDer::Pkcs8(key))
         .map_err(|e| anyhow!("tls client certificate rejected: {e}"))?;
+    Ok(Arc::new(config))
+}
+
+/// Offers the link. Keep the result: it holds the sessions that later connections resume.
+pub fn link_client_config(cert: CertificateDer<'static>, key: PrivatePkcs8KeyDer<'static>) -> Result<Arc<ClientConfig>> {
+    let mut config = Arc::unwrap_or_clone(client_config(cert, key)?);
+    config.alpn_protocols = vec![LINK.to_vec(), MESSAGES.to_vec()];
+    // The certificate pin says who answers. The name would only be readable on the network.
+    config.enable_sni = false;
     Ok(Arc::new(config))
 }
 

@@ -88,7 +88,7 @@ class Device {
         PATH: process.env.PATH, HOME: directory, XDG_CONFIG_HOME: directory, XDG_RUNTIME_DIR: directory, TMPDIR: directory,
         LANG: 'C.UTF-8', GDK_BACKEND: 'x11', DISPLAY: process.env.DISPLAY, NO_AT_BRIDGE: '1', RUST_LOG: args.log ?? 'warn',
         VERENU_APP_DATA_DIR_OVERRIDE: path.join(directory, 'data'), VERENU_SYNC_BENCH_UUID: UUIDS[this.index], VERENU_SYNC_BENCH_SEED: String(seed * 10 + this.index + 1),
-        VERENU_SYNC_BENCH_CORPUS: text, VERENU_SYNC_BENCH_OUT: pipe,
+        VERENU_SYNC_BENCH_CORPUS: text, VERENU_SYNC_BENCH_OUT: pipe, ...(args.trace ? { TRACE: '1' } : {}),
       },
     });
     this.process.on('exit', (code) => { this.exited = true; for (const { reject } of this.waiting.values()) reject(new Error(`device ${this.index} exited with ${code}; see ${directory}/log`)); });
@@ -190,7 +190,8 @@ class Lab {
   async converge(limit) {
     const started = Date.now();
     for (;;) {
-      const digests = await Promise.all(this.pair.map(async (device) => JSON.stringify((await device.send('digest')).digest)));
+      // Slow links leave the cleanup cache out on purpose.
+      const digests = await Promise.all(this.pair.map(async (device) => { const { cache, ...rest } = (await device.send('digest')).digest; return JSON.stringify(rest); }));
       if (digests[0] === digests[1]) return true;
       if (Date.now() - started > limit) { log(`not equal: ${digests.join(' ')}`); return false; }
       await sleep(500);
@@ -223,6 +224,8 @@ class Lab {
   record(row) {
     const full = { label: args.label ?? '', link: this.link, ...row };
     this.rows.push(full);
+    // The rest is still measured, but a run that lost or missed something must not look fine.
+    if (full.failed || full.equal === false || full.missed) process.exitCode = 1;
     log(JSON.stringify(full));
     if (args.out) fs.writeFileSync(args.out, JSON.stringify(this.rows, null, 1));
   }
@@ -234,8 +237,9 @@ class Lab {
       const samples = [];
       for (let rep = 0; rep < reps; rep++) {
         const [from, to] = rep % 2 ? [1, 0] : [0, 1];
-        await this.quiet(2500, 45_000);
-        await sleep(Math.random() * 1500);
+        // `--quick` only collects times: it does not wait for silence to count bytes.
+        if (args.quick) await sleep(LINKS[this.link].rttMs * 1.5); else await this.quiet(2500, 45_000);
+        await sleep(Math.random() * (args.quick ? 300 : 1500));
         const before = this.counters();
         const value = `${kind} ${rep} ${'sample draft notes review planning'.split(' ')[rep % 5]}`;
         let change;
@@ -245,15 +249,23 @@ class Lab {
         if (kind === 'dictation') { change = this.pair[from].send('dictate'); sql = 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)'; }
         const made = await change;
         const seen = await this.pair[to].send('wait', { sql, value: made.uuid ?? value, timeout_ms: limit });
-        await this.quiet(4000, 60_000);
+        if (!args.quick) await this.quiet(4000, 60_000);
         const moved = this.traffic(before);
         const [out, back] = from ? [moved.down, moved.up] : [moved.up, moved.down];
         samples.push({ ms: seen.at ? (seen.at - made.at) / 1000 : null, out, back, packets: moved.packets });
       }
       const of = (key, q) => quantile(samples.map((sample) => sample[key]), q);
       this.record({ scenario: kind, reps, ms: of('ms', 0.5), p90: of('ms', 0.9), out: of('out', 0.5), back: of('back', 0.5), total: quantile(samples.map((s) => s.out + s.back), 0.5), packets: of('packets', 0.5), missed: samples.filter((s) => s.ms === null).length,
+        samples: args.samples ? samples.map((sample) => [Math.round(sample.ms), sample.out + sample.back]) : undefined,
         rtts: this.link === 'rtt' ? of('ms', 0.5) / LINKS.rtt.rttMs : undefined });
     }
+  }
+
+  /** Lets both ends learn how slow the link has become, as they would have on a real one. */
+  async warm(link) {
+    for (let turn = 0; turn < 12; turn++) { await Promise.all(this.pair.map((device) => device.send('dictate'))); await sleep(LINKS[link].rttMs * 1.3); }
+    await this.converge(120_000);
+    await this.quiet(3000, 45_000);
   }
 
   async idle(seconds) {
@@ -281,11 +293,11 @@ class Lab {
     const restored = Date.now() * 1000;
     const newest = b.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: limit });
     const seen = await newest;
-    const everything = await b.send('wait', { sql: `SELECT COUNT(*)>=${total} FROM transcriptions WHERE ?1=?1`, value: '', timeout_ms: Math.max(1000, limit - (Date.now() - restored / 1000)) });
+    const everything = await b.send('wait', { sql: `SELECT COUNT(*)>=${total} FROM transcriptions WHERE ?1=?1`, value: '', timeout_ms: Math.max(1000, Math.round(limit - (Date.now() - restored / 1000))) });
     const equal = everything.at ? await this.converge(60_000) : false;
     await this.quiet(4000, 60_000);
     const moved = this.traffic(before);
-    this.record({ scenario: name, dictations, words, newest_ms: seen.at ? (seen.at - restored) / 1000 : null, ms: everything.at ? (everything.at - restored) / 1000 : null, out: moved.up, back: moved.down, total: moved.up + moved.down, packets: moved.packets, equal,
+    this.record({ scenario: name, dictations, words, missed: seen.at ? 0 : 1, newest_ms: seen.at ? (seen.at - restored) / 1000 : null, ms: everything.at ? (everything.at - restored) / 1000 : null, out: moved.up, back: moved.down, total: moved.up + moved.down, packets: moved.packets, equal,
       arrived: await b.query('SELECT COUNT(*) FROM transcriptions'), expected: total });
   }
 
@@ -305,7 +317,7 @@ class Lab {
     const [a, b] = this.pair;
     const want = await a.query('SELECT COUNT(*) FROM transcriptions');
     const count = (rows, ms) => b.send('wait', { sql: `SELECT COUNT(*)>=${rows} FROM transcriptions WHERE ?1=?1`, value: '', timeout_ms: ms });
-    const remaining = () => Math.max(1000, limit - (Date.now() - started / 1000));
+    const remaining = () => Math.max(1000, Math.round(limit - (Date.now() - started / 1000)));
     const newest = b.send('wait', { sql: 'SELECT ?1 IN (SELECT uuid FROM transcriptions)', value: await a.query('SELECT uuid FROM transcriptions ORDER BY created_at DESC LIMIT 1'), timeout_ms: limit });
     let lost = 0;
     if (cut) {
@@ -335,6 +347,7 @@ class Lab {
       await this.settledPair(Number(args.seed ?? 1), {});
       this.shape(LINKS[link].netem);
       await sleep(2000);
+      if (LINKS[link].rttMs > 1) await this.warm(link);
       if (steady.includes('edits')) await this.changes(['rename', 'word'], reps);
       if (steady.includes('dictation')) await this.changes(['dictation'], reps);
       if (steady.includes('idle')) await this.idle(Number(args.idle ?? 300));
@@ -346,6 +359,19 @@ class Lab {
     }
     if (scenarios.includes('first')) { await this.first('first', history, limit, false); await this.teardown(); }
     if (scenarios.includes('cut')) { await this.first('cut', history, limit, true); await this.teardown(); }
+  }
+}
+
+async function startScreen() {
+  for (let attempt = 1; ; attempt++) {
+    const screen = spawn('Xvfb', ['-displayfd', '1', '-nolock', '-nolisten', 'tcp', '-screen', '0', '64x64x24'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let problem = '';
+    screen.stderr.on('data', (text) => { problem = String(text).trim() || problem; });
+    const number = await Promise.race([once(screen.stdout, 'data').then(([text]) => String(text).trim()), once(screen, 'exit').then(() => null)]);
+    if (number !== null) { process.env.DISPLAY = `:${number}`; return screen; }
+    log(`Xvfb did not start: ${problem}`);
+    if (attempt === 5) throw new Error('no virtual screen');
+    await sleep(500);
   }
 }
 
@@ -361,8 +387,7 @@ if (!process.env.VERENU_SYNC_BENCH_INSIDE) {
   // Without a private socket folder, two runs at once can end up on the same screen, because
   // neither sees the other's processes. The first to finish would then take the other down.
   sh('mkdir -p /tmp/.X11-unix && mount -t tmpfs tmpfs /tmp/.X11-unix');
-  const screen = spawn('Xvfb', ['-displayfd', '1', '-nolock', '-nolisten', 'tcp', '-screen', '0', '64x64x24'], { stdio: ['ignore', 'pipe', 'ignore'] });
-  process.env.DISPLAY = `:${String(await once(screen.stdout, 'data')).trim()}`;
+  const screen = await startScreen();
   try {
     lab.prepareNetwork();
     const links = (args.link ?? 'perfect,rtt,onebar,quarter').split(',');

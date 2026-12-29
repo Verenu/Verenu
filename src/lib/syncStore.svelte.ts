@@ -68,10 +68,15 @@ export function thisDeviceName(): string {
   return syncStore.status?.this_device.name ?? '';
 }
 
-export function listenForSyncCompletion(refresh: () => void): Promise<() => void> {
-  return listen<{ state: string }>('verenu:sync-status', (event) => {
-    if (event.payload.state === 'synced') refresh();
-  });
+/** Calls `refresh` when a sync ends, and for changes that arrive over a link that stays open. */
+export async function listenForSyncCompletion(refresh: () => void): Promise<() => void> {
+  const stops = await Promise.all([
+    listen<{ state: string }>('verenu:sync-status', (event) => {
+      if (event.payload.state === 'synced') refresh();
+    }),
+    listen('verenu:sync-data-changed', () => refresh()),
+  ]);
+  return () => { for (const stop of stops) stop(); };
 }
 
 export function startSyncListeners(): () => void {

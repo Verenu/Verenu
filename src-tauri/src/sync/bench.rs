@@ -7,7 +7,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::Manager;
@@ -119,13 +119,15 @@ impl Bench {
                 &(chrono::Utc::now().naive_utc() + chrono::Duration::days(2)).format("%Y-%m-%d %H:%M:%S").to_string(), false).unwrap();
         }
         let api_used = format!("groq/{TRANSCRIPTION_MODEL};cleanup=groq/{CLEANUP_MODEL}");
+        let created = (age_seconds > 0).then(|| (chrono::Utc::now().naive_utc() - chrono::Duration::seconds(age_seconds)).format("%Y-%m-%d %H:%M:%S").to_string());
+        // Set along with the row, as in the app. Sync may read the row right after.
+        self.db.lock().unwrap().execute_batch("CREATE TEMP TABLE IF NOT EXISTS backdated(raw_text TEXT, created_at TEXT);
+            CREATE TEMP TRIGGER IF NOT EXISTS backdate AFTER INSERT ON main.transcriptions WHEN EXISTS(SELECT 1 FROM backdated WHERE raw_text=NEW.raw_text)
+            BEGIN UPDATE transcriptions SET created_at=(SELECT created_at FROM backdated) WHERE id=NEW.id; END; DELETE FROM backdated;").unwrap();
+        if let Some(created) = &created { self.db.lock().unwrap().execute("INSERT INTO backdated VALUES (?1,?2)", [&raw, created]).unwrap(); }
         let mut entry = db::insert_transcription_with_metrics(&self.db, &raw, &clean, 0, duration, &api_used,
             Some(["firefox", "code", "slack", "org.gnome.Evolution"][self.random.below(4)]), Some(context), None, Some((0, 0))).unwrap();
-        if age_seconds > 0 {
-            let created = (chrono::Utc::now().naive_utc() - chrono::Duration::seconds(age_seconds)).format("%Y-%m-%d %H:%M:%S").to_string();
-            self.db.lock().unwrap().execute("UPDATE transcriptions SET created_at=?1 WHERE id=?2", params![created, entry.id]).unwrap();
-            entry.created_at = created;
-        }
+        if let Some(created) = created { entry.created_at = created; }
         let calls = db::build_api_calls(entry.id, &entry.created_at, &api_used, duration, &raw, &clean);
         db::insert_api_calls(&self.db, &calls).unwrap();
         db::transcription_uuid(&self.db, entry.id).unwrap().unwrap()

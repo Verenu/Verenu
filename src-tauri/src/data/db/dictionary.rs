@@ -2,7 +2,6 @@ use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use uuid::Uuid;
 
 use super::*;
 
@@ -895,7 +894,7 @@ fn insert_correction_mappings_conn(
                 correction_count, confidence_tier, last_seen_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
-                Uuid::new_v4().to_string(),
+                None::<String>,
                 context_id,
                 dictionary_id,
                 variant,
@@ -1166,7 +1165,7 @@ pub fn seed_default_dictionary_entries(db: &Db) -> Result<()> {
                         "INSERT INTO dictionary_corrections
                            (uuid, context_id, dictionary_id, mistake, confidence_tier)
                          VALUES (?1, ?2, ?3, ?4, 'manual')",
-                        params![Uuid::new_v4().to_string(), everywhere_id, id, known],
+                        params![None::<String>, everywhere_id, id, known],
                     )?;
                 }
             }
@@ -1390,7 +1389,7 @@ pub fn insert_dictionary_entry_auto_learned_for_context(
                         correction_count, confidence_tier, last_seen_at)
                      VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, datetime('now'))",
                     params![
-                        Uuid::new_v4().to_string(),
+                        None::<String>,
                         context_id,
                         id,
                         variant,
@@ -1608,7 +1607,7 @@ pub fn auto_learn_promote_for_context(
            confidence_tier = excluded.confidence_tier,
            last_seen_at = datetime('now')",
         params![
-            Uuid::new_v4().to_string(),
+            None::<String>,
             context_id,
             dictionary_id,
             wrong,

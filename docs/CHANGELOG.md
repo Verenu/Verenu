@@ -4,6 +4,8 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Device sync is much smaller and faster, above all on a weak signal. A new dictation or edit reaches your other device in one tiny message, and when nothing changes, nothing is sent. After a dead spot, sync continues where it stopped as soon as the signal is back. After pairing, your Contexts, vocabulary, and newest dictations arrive first and older history follows. Both devices need this version. With an older one, sync works as before.
+- Home, search, and the shortcut that copies your last dictation now go by when you spoke. Before, a dictation that synced late appeared above newer ones.
 - Devices on different Verenu versions can sync and pair. Verenu now checks whether the two versions can read each other's data, and only stops when they cannot. It then says which device to update. Both devices need this version or newer first, because older versions still refuse.
 - Cloud dictation sends about half as much and waits about half as long on a weak signal. Recordings go to Groq, OpenAI, Google, AssemblyAI, and xAI as FLAC, which holds exactly the same sound as before. Verenu also connects to the service while you are still talking.
 - A slow upload is no longer cut off while it is still moving. Before, a 5-second dictation on a very weak signal always failed after 30 seconds. It now takes about 45 seconds and arrives.

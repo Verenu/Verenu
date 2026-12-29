@@ -1,0 +1,67 @@
+Hey, just wanted to let you know that I'm running about ten minutes late. I should be there by quarter past. Sorry about that, see you soon.
+Thanks for getting back to me so quickly. That sounds good, let's go with the second option and we can always change it later if it doesn't work out.
+Can you take a look at this when you get a chance? I think there's something wrong with the way it handles empty values, but I'm not completely sure.
+I want you to go through the whole file and make sure that everything still works the way it did before. Don't change anything that you don't have to change.
+Okay, so here's what I'm thinking. First, we should figure out what is actually causing the problem. Then we can decide whether it's worth fixing now or whether it can wait until next week.
+Hi Sarah, I hope you're doing well. I wanted to follow up on our conversation from last week about the project. Would you be available for a quick call on Thursday afternoon? Let me know what works best for you. Best regards.
+Good morning everyone, here is a quick update on where things stand. We finished most of the work yesterday, and there are only a few small things left to do before we can send it out.
+Could you please send me the latest version of the document? I'd like to read it before the meeting tomorrow so that I have some time to think about my questions.
+I don't know if that makes sense, but basically what I'm trying to say is that people should be able to do this without having to think about it.
+Yeah, I agree with that. I think it would be better if we kept it simple for now and added more features once we know what people actually want.
+Remind me to call the dentist tomorrow morning, pick up the groceries on the way home, and send the invoice before the end of the day.
+Please fix the bug where the button doesn't do anything when you click it. It should open the settings page, and it should also remember the last thing you were looking at.
+When I open the app, it takes a really long time to load, and sometimes it doesn't load at all. I've tried restarting it a couple of times, but it keeps happening. Do you have any idea what might be going on?
+That's not what I meant. What I meant was that the first one should be on the left and the second one should be on the right, with a little bit of space between them.
+I'm going to be out of the office from Monday to Wednesday next week, but I will still be checking my email from time to time. If anything is urgent, just give me a call.
+Let's schedule a meeting for next Tuesday at two thirty. It shouldn't take more than half an hour. I'll send out an invitation later today.
+I just had a really good conversation with them about what they need. They said that the most important thing for them is that it's fast and that it works every single time.
+We need to talk about the budget. We have already spent more than half of the money, and there are still four months left in the year.
+Write a function that takes a list of numbers and returns the largest one. If the list is empty, it should return nothing instead of throwing an error. Add a few tests for it as well.
+Before you start, read the existing code and tell me how it works. Then make a plan, and wait for me to say that it's okay before you change anything.
+The tests are failing again on the main branch. It looks like somebody changed the name of the database table without updating the code that uses it.
+Run the tests, fix whatever is broken, commit your changes, and then open a pull request with a short description of what you did and why.
+I was thinking about what you said yesterday, and I think you're right. We should probably have done this a long time ago, but better late than never.
+How was your weekend? We went for a long walk on Saturday because the weather was so nice, and then we just stayed at home on Sunday and watched a movie with the kids.
+Happy birthday! I hope you have a wonderful day and that all of your wishes come true. We should get together soon and celebrate.
+Dear Mr. Johnson, thank you for your message. I have attached the information that you asked for. Please let me know if you have any other questions, and I would be happy to help. Sincerely.
+The first thing I would do is make a list of everything that needs to happen. After that, I would put the list in order, starting with the things that other people are waiting for.
+It's kind of hard to explain, but I'll try. Imagine that you have a big box, and inside of the box there are a lot of smaller boxes, and each one of those has a label on it.
+She told me that they would probably not be able to come, because her mother has been in the hospital since last Friday. I told her not to worry about it.
+He said that he had never seen anything like it before, and he has been working there for more than twenty years.
+There were a lot of people there, and most of them didn't know each other, so it took a while before anyone really started talking.
+I would like to order two large pizzas, one with mushrooms and one with extra cheese, and a bottle of water. We will pick it up at around seven o'clock.
+What do you think we should do about the other one? I don't want to just leave it the way it is, but I also don't want to make a big deal out of it.
+If you look at the numbers from last month, you can see that we are doing a lot better than we were at the same time last year. That's great news, and we should tell the whole team.
+Make the text a little bit bigger and use a darker color, so that it's easier to read. Also, the space at the top of the page looks too big on my phone.
+Can we move this to a different place? I feel like nobody is ever going to find it here. Maybe it should be somewhere in the menu instead.
+So, the way it works right now is that every time something changes, we send the whole thing again. That is a waste, because most of the time only one small part of it is different.
+I need to remember to ask them about the price, how long it will take, and whether they can come to our house or if we have to bring it to them.
+No worries at all, take your time. There's no rush on this, so whenever you get to it is fine with me.
+Sounds good. Perfect. Thank you so much. I really appreciate it. Yes, please. No, thanks. Never mind. Got it. On my way. Talk to you later. Have a great day. Good night.
+Everything that has happened over the last few weeks has shown me how important it is to write things down. Otherwise you forget half of it, and then you have to start over from the beginning.
+Today we are going to look at three different ways of solving this problem, and at the end I will tell you which one I would use and which ones I would stay away from.
+One more thing. When you are done with that, could you also check whether the same problem exists in any of the other places where we use it? I would be surprised if this was the only one.
+I haven't heard anything from them since the beginning of the month, which is a little strange, because they usually answer within a day or two.
+On the other hand, it might be a good idea to wait and see what happens. Nothing bad is going to happen if we don't decide this right now.
+My flight leaves at six in the morning, so I have to get up at around three. I will try to sleep on the plane, but we both know that is never going to work.
+According to the report, about a third of the people who tried it said they would use it again, and almost nobody said that it was too expensive.
+This is a note to myself. The code for the front door has changed, the spare key is with the neighbors, and the cat needs to be fed twice a day.
+Open the project, look at the error message in the terminal, and tell me what it means. Then search the code for other places where the same mistake was made.
+You can use whatever you want, as long as it works on Windows, Mac, and Linux. I don't care how it looks on the inside. I care about whether it's fast, whether it's reliable, and whether people can understand it.
+I think that the main reason why this didn't work is that we were trying to do too many things at once. Let's do one thing, do it well, and then move on to the next one.
+Those are some of the questions that came up during the discussion. Does anybody have anything to add before we finish? If not, then thank you all for coming, and I will see you again next month.
+We've been working on this for about six weeks now, and I have to say that I'm really happy with how it turned out. Of course, there's always something that could be better.
+Her brother and his wife are going to stay with us for the summer. They have two small children, so the house will be a lot louder than it usually is.
+It was raining when we left, but by the time we got there the sun had come out, and you could see all the way across the water to the other side.
+I'm not saying that it's a bad idea. I'm just saying that somebody has to pay for it, and I don't know who that would be.
+Turn off the lights when you leave, please, and make sure that the window in the kitchen is closed.
+What time does the store close today? Do they have it in stock, or do we have to order it? How much does it cost, and where can I find it?
+As far as I can tell, there are only two possible explanations. Either somebody deleted the file by mistake, or it was never there in the first place.
+Everybody knows that this is going to be difficult, but I believe that we can do it if we work together and help each other.
+Just to be clear, I am not upset with you. I would have done the same thing if I had been in your position. I only wish that you had told me about it sooner.
+This morning I went through all of the messages that came in over the weekend. Most of them were about the same thing, so I wrote one answer and sent it to everybody.
+It doesn't have to be perfect. It just has to be good enough that we can show it to someone and find out what they think about it.
+um, so I guess, you know, what I was going to say is, like, I mean, it's kind of, uh, a little bit different from what we had before, right? Okay, so, well, actually, let me start over.
+the of and to a in is it you that he was for on are with as his they be at one have this from or had by but not what all were when your can said there use an each which she do how their if will up other about out many then them these so some her would make like him into time has look two more write go see number no way could people my than first been call who its now find long down day did get come made may part over new sound take only little work know place year live me back give most very after thing our just name good sentence man think say great where help through much before line right too mean old any same tell boy follow came want show also around form three small set put end does another well large must big even such because turn here why ask went men read need land different home us move try kind hand picture again change off play spell air away animal house point page letter mother answer found study still learn should world high every near add food between own below country plant last school father keep tree never start city earth eye light thought head under story saw left don't few while along might close something seem next hard open example begin life always those both paper together got group often run important until children side feet car mile night walk white sea began grow took river four carry state once book hear stop without second later miss idea enough eat face watch far really almost let above girl sometimes mountain cut young talk soon list song being leave family it's
+yesterday actually probably definitely basically especially anything everything nothing someone everyone somebody question problem company business customer service software computer keyboard screen window button browser website password account update version download install settings feature request release server client database function variable string error message review branch commit repository deploy production development environment configuration performance security design language model agent prompt context dictionary vocabulary transcription cleanup dictation recording microphone sentence paragraph comma period capital letter
+Monday Tuesday Wednesday Thursday Friday Saturday Sunday January February March April May June July August September October November December America England London New York California Google Microsoft Apple GitHub Slack Discord Claude ChatGPT Python JavaScript TypeScript Rust Linux
