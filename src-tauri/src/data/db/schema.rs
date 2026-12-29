@@ -1305,6 +1305,7 @@ fn ensure_current_schema(conn: &Connection, user_version: i64) -> Result<()> {
     ensure_table_column(conn, "sync_log", "known_by", "ALTER TABLE sync_log ADD COLUMN known_by TEXT")?;
     ensure_table_column(conn, "sync_peers", "position", "ALTER TABLE sync_peers ADD COLUMN position TEXT")?;
     ensure_table_column(conn, "sync_peers", "cache_position", "ALTER TABLE sync_peers ADD COLUMN cache_position INTEGER NOT NULL DEFAULT 0")?;
+    crate::sync::store::ensure_line_schema(conn)?;
     crate::sync::ledger::ensure_schema(conn).map_err(|error| match error.downcast::<rusqlite::Error>() { Ok(error) => error, Err(_) => rusqlite::Error::InvalidQuery })?;
     conn.execute_batch("CREATE TABLE IF NOT EXISTS vocabulary_membership_reviews (
       context_uuid TEXT NOT NULL, dictionary_uuid TEXT NOT NULL, dictionary_term TEXT NOT NULL,

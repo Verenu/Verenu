@@ -98,13 +98,13 @@ impl std::error::Error for Damaged {}
 
 type Coded<T> = Result<T, Damaged>;
 
-fn parse_time(text: &str) -> Option<i64> {
+pub fn parse_time(text: &str) -> Option<i64> {
     if text.len() != 19 { return None; }
     let seconds = NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S").ok()?.and_utc().timestamp();
     (format_time(seconds)? == text).then_some(seconds)
 }
 
-fn format_time(seconds: i64) -> Option<String> {
+pub fn format_time(seconds: i64) -> Option<String> {
     Some(chrono::DateTime::from_timestamp(seconds, 0)?.format("%Y-%m-%d %H:%M:%S").to_string())
 }
 
@@ -179,6 +179,13 @@ impl Wire {
         self
     }
 
+    /// Trains on changes that both devices already have, as if they had just been sent.
+    pub fn practice(&mut self, ops: &[SyncOp]) {
+        let paused = self.coder.practice();
+        for op in ops { let _ = self.op(Some(op), None); }
+        self.coder.resume(paused);
+    }
+
     pub fn start_writing(&mut self) { self.coder.start_writing(); }
     pub fn finish(&mut self) -> Vec<u8> { self.coder.finish() }
     pub fn start_reading(&mut self, bytes: Vec<u8>) { self.coder.start_reading(bytes); }
@@ -198,6 +205,8 @@ impl Wire {
         let value = self.coder.plain(value.into(), 24) as u32;
         if self.coder.overrun() { Err(Damaged) } else { Ok(value) }
     }
+
+    pub fn byte(&mut self, value: u8) -> u8 { self.coder.plain(value.into(), 8) as u8 }
 
     /// A shared value. Pass `None` to read one.
     pub fn shared(&mut self, item: Option<&Item>) -> Coded<Item> {

@@ -9,7 +9,10 @@ use model::Chance;
 const SMALL: usize = 1 << 14;
 
 /// Turns predictions into bytes. Well-predicted bits cost almost nothing.
-enum Tape { Write(Vec<u8>), Read { bytes: Vec<u8>, at: usize, code: u32 } }
+enum Tape { Write(Vec<u8>), Read { bytes: Vec<u8>, at: usize, code: u32 }, Practice }
+
+/// A message put aside by [`Coder::practice`].
+pub struct Paused(Tape);
 
 /// One direction of one connection. The model remembers across messages.
 pub struct Coder {
@@ -48,6 +51,12 @@ impl Coder {
         self.high = u32::MAX;
     }
 
+    /// Everything written from here to [`Coder::resume`] trains the model and goes nowhere.
+    pub fn practice(&mut self) -> Paused { Paused(std::mem::replace(&mut self.tape, Tape::Practice)) }
+
+    /// Continues the message that was being written or read.
+    pub fn resume(&mut self, paused: Paused) { self.tape = paused.0; }
+
     pub fn reading(&self) -> bool { matches!(self.tape, Tape::Read { .. }) }
 
     /// True once a reader has used far more than it was given, which only damage can cause.
@@ -74,14 +83,16 @@ impl Coder {
     }
 
     fn step(&mut self, p12: i32, bit: bool) -> bool {
+        if matches!(self.tape, Tape::Practice) { return bit; }
         let range = self.high - self.low;
         let middle = self.low + (range >> 12) * p12 as u32 + (((range & 0xfff) * p12 as u32) >> 12);
-        let bit = match &self.tape { Tape::Write(_) => bit, Tape::Read { code, .. } => *code <= middle };
+        let bit = match &self.tape { Tape::Read { code, .. } => *code <= middle, _ => bit };
         if bit { self.high = middle } else { self.low = middle + 1 }
         while (self.low ^ self.high) & 0xff00_0000 == 0 {
             match &mut self.tape {
                 Tape::Write(bytes) => bytes.push((self.high >> 24) as u8),
                 Tape::Read { bytes, at, code } => { *code = *code << 8 | u32::from(bytes.get(*at).copied().unwrap_or(0)); *at += 1; }
+                Tape::Practice => {}
             }
             self.low <<= 8;
             self.high = self.high << 8 | 255;

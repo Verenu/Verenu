@@ -16,6 +16,8 @@ use crate::commands::validate_setting;
 use crate::data::store::{self, SettingsHandle};
 use crate::DbHandle;
 
+#[path = "lines.rs"]
+mod lines;
 #[path = "linking.rs"]
 mod linking;
 #[path = "muting.rs"]
@@ -383,6 +385,7 @@ impl SyncManager {
         }
         self.inner.available.store(false, Ordering::Release);
         self.inner.links.close_all();
+        self.close_lines();
         if let Some(daemon) = self.inner.mdns.lock().await.take() {
             let receiver = daemon.shutdown().map_err(|error| anyhow!("discovery shutdown failed: {error}"))?;
             tokio::time::timeout(Duration::from_secs(5), receiver.recv_async())
@@ -565,6 +568,7 @@ impl SyncManager {
             }
         });
         *self.inner.listener_task.lock().await = Some(listener_task);
+        if let Err(error) = self.open_lines(port).await { log::warn!("sync: only connections are possible: {error:#}"); }
 
         {
             let conn = self.lock_db()?;
@@ -585,6 +589,8 @@ impl SyncManager {
             ChangeStamp::read(&conn)?
         };
         *self.inner.last_change.lock().expect("change stamp lock") = Some(initial_change);
+        // The other devices do not notice by themselves that this one is back.
+        self.inner.pending_changes.lock().expect("pending changes lock").extend(conn_peers(&self.inner.db).into_iter().map(|peer| peer.device_uuid));
         if !self.inner.monitor_started.swap(true, Ordering::AcqRel) {
             if let Err(error) = self.watch_commits() { log::warn!("sync: changes are only noticed by polling: {error:#}"); }
             let monitor = self.clone();
@@ -1741,7 +1747,11 @@ impl SyncManager {
             return Err(anyhow!("Cannot sync this device with itself"));
         }
         let replacing = trigger == linking::REPLACE;
-        if !replacing && self.inner.links.has(peer_uuid) { return self.await_link(peer_uuid, None, trigger == "manual").await; }
+        if !replacing && trigger != linking::CONNECT && self.inner.links.has(peer_uuid) {
+            let result = self.await_link(peer_uuid, None, trigger == "manual").await;
+            // A connection may still get through where packets do not.
+            if result.is_ok() || !self.inner.links.uses_packets(peer_uuid) { return result; }
+        }
         {
             let mut sessions = self
                 .inner
@@ -1769,16 +1779,17 @@ impl SyncManager {
             // Whichever gets through first wins: the old connection or a new one.
             return tokio::select! {
                 () = self.unstuck(peer_uuid) => Ok(()),
-                result = self.run_client_session(&peer, &addrs, false, linking::PATIENTLY) => result.map(|_| ()),
+                result = self.run_client_session(&peer, &addrs, false, if self.inner.links.uses_packets(peer_uuid) { linking::ONCE } else { linking::PATIENTLY }) => result.map(|_| ()),
             };
         }
+        if trigger == linking::CONNECT { return self.run_client_session(&peer, &addrs, false, linking::BRIEFLY).await.map(|_| ()); }
         self.set_status(peer_uuid, PeerState::Connecting, None);
         crate::analytics::with(&self.inner.app, |analytics| {
             analytics.sync_event("sync_started", "started", trigger);
         });
         let manual = trigger == "manual";
-        let patience = if !manual && self.has_changes_for(peer_uuid) { linking::PATIENTLY } else { linking::BRIEFLY };
-        let result = self.run_client_session(&peer, &addrs, manual, patience).await;
+        let patience = if manual { linking::BRIEFLY } else if self.can_call(peer_uuid) { linking::ONCE } else if self.has_changes_for(peer_uuid) { linking::PATIENTLY } else { linking::BRIEFLY };
+        let result = if self.inner.links.uses_packets(peer_uuid) { self.run_client_session(&peer, &addrs, manual, patience).await } else { self.reach(&peer, &addrs, manual, patience).await };
         crate::analytics::with(&self.inner.app, |analytics| match &result {
             Ok(_) => analytics.sync_event("sync_completed", "completed", trigger),
             Err(_) => {
@@ -1905,7 +1916,9 @@ impl SyncManager {
     }
 
     fn bump_backoff(&self, peer_uuid: &str) {
-        let waiting = self.has_changes_for(peer_uuid);
+        // A call goes on by itself and costs less than looking for a connection.
+        let calling = self.can_call(peer_uuid);
+        let waiting = !calling && self.has_changes_for(peer_uuid);
         let mut backoff = match self.inner.backoff.lock() {
             Ok(b) => b,
             Err(_) => return,
@@ -1921,7 +1934,7 @@ impl SyncManager {
             3u64
         };
         let secs = base
-            .saturating_mul(1u64 << entry.failures.saturating_sub(1).min(5))
+            .saturating_mul(1u64 << entry.failures.saturating_sub(1).min(if calling { 9 } else { 5 }))
             .min(MAX_BACKOFF.as_secs());
         // Changes that wait are worth a few small packets every now and then.
         let urgent = entry.failures < 60 && waiting;

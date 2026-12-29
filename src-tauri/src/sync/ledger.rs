@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::compat;
 use super::engine::{self, ApplySummary, SyncHost};
 use super::protocol::SyncOp;
 use super::store::LogEntry;
@@ -352,6 +353,56 @@ pub fn forget_items(conn: &Connection, peer: &str) -> Result<()> {
 const SHAPED: [&str; 2] = ["contexts", "snippets"];
 /// Versions kept of each row. Edits can cross, so the newest is not always the shared one.
 const SHAPES: i64 = 3;
+
+/// Dictations to train the compressor on before the first new one. Two hundred would save
+/// another 3 bytes each and take a third longer.
+const LESSON: i64 = 150;
+/// Below this, a lesson costs more than it saves.
+const SHORTEST_LESSON: usize = 8;
+
+/// A moment before which both devices have the same dictations, as far as this one knows.
+pub fn lesson_end(conn: &Connection, peer: &str) -> Result<Option<String>> {
+    let (last_sync, sent): (Option<String>, i64) = conn.query_row("SELECT last_sync_at, send_cursor FROM sync_peers WHERE device_uuid=?1", [peer], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let Some(last_sync) = last_sync else { return Ok(None) };
+    let unsent = entries(conn, peer, "table_name IN ('transcriptions','user_deleted_transcription')", "seq", sent, i64::MAX, 10_000)?;
+    if unsent.iter().any(|entry| entry.op == "delete" || entry.table_name != "transcriptions") { return Ok(None); }
+    let mut end = last_sync;
+    let mut created = conn.prepare_cached("SELECT created_at FROM transcriptions WHERE uuid=?1")?;
+    for entry in &unsent {
+        if let Some(at) = created.query_row([&entry.row_uuid], |r| r.get::<_, String>(0)).optional()? { if at < end { end = at; } }
+    }
+    Ok(Some(end))
+}
+
+/// The newest dictations before `end`, oldest first, and a number that is the same on both
+/// devices if they are.
+pub fn lesson(conn: &Connection, end: &str) -> Result<Option<(Vec<SyncOp>, u32)>> {
+    let _reuse = db::StatementReuse::new(conn);
+    let mut rows = conn.prepare_cached("SELECT id, uuid FROM transcriptions WHERE created_at < ?1 AND uuid IS NOT NULL ORDER BY created_at DESC, uuid DESC LIMIT ?2")?
+        .query_map(params![end, LESSON], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() < SHORTEST_LESSON { return Ok(None); }
+    rows.reverse();
+    // Each device has its own identifier for Everywhere.
+    let everywhere: Option<String> = conn.query_row_cached("SELECT uuid FROM contexts WHERE is_everywhere=1", [], |r| r.get(0)).optional()?;
+    let mut calls = conn.prepare_cached("SELECT uuid FROM api_calls WHERE transcription_id=?1 AND uuid IS NOT NULL ORDER BY uuid")?;
+    let mut newest = conn.prepare_cached("SELECT seq, table_name, row_uuid, op, ts_ms, origin, origin_seq FROM sync_log WHERE table_name=?1 AND row_uuid=?2 ORDER BY seq DESC LIMIT 1")?;
+    let mut ops = Vec::with_capacity(rows.len() * 3);
+    let mut hash = Sha256::new();
+    for (id, uuid) in rows {
+        let calls = calls.query_map([id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for (table, uuid) in std::iter::once(("transcriptions", uuid)).chain(calls.into_iter().map(|uuid| ("api_calls", uuid))) {
+            let Some(entry) = newest.query_row([table, uuid.as_str()], entry_from).optional()? else { continue };
+            let Some(mut op) = engine::resolve_entry(conn, entry)? else { continue };
+            let Some(Value::Object(payload)) = &mut op.payload else { continue };
+            payload.retain(|field, value| field != "context_sources" && compat::synced_fields(table).is_some_and(|fields| fields.contains(&field.as_str()))
+                && (field != "context_uuid" || value.as_str() != everywhere.as_deref()));
+            hash.update(serde_json::json!([op.table, op.row_uuid, op.ts_ms, op.origin, op.origin_seq, sorted(&Value::Object(payload.clone()))]).to_string());
+            ops.push(op);
+        }
+    }
+    let hash = hash.finalize();
+    Ok(Some((ops, u32::from_le_bytes([hash[0], hash[1], hash[2], 0]))))
+}
 
 fn forget_shapes(conn: &Connection, peer: &str) -> Result<()> {
     conn.execute("DELETE FROM sync_shapes WHERE device_uuid=?1", [peer])?;
