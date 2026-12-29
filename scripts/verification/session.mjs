@@ -9,6 +9,15 @@ export function cargoTargetDirectory(environment = process.env) {
   return environment.CARGO_TARGET_DIR || path.join(root, 'src-tauri', 'target');
 }
 
+// The app refuses a data folder that other users can write to. Left to create the folder
+// itself, it would follow the umask of the computer, and some Linux systems default to 0002.
+export async function createSessionDirectories(stateRoot, directory) {
+  for (const folder of [stateRoot, directory, path.join(directory, 'data')]) {
+    await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+    await fs.chmod(folder, 0o700);
+  }
+}
+
 export async function cargoDebugDirectoryStatus(target = cargoTargetDirectory(), stat = fs.stat) {
   const directoryExists = async (directory) => stat(directory).then((entry) => entry.isDirectory()).catch((error) => ['ENOENT', 'ENOTDIR'].includes(error.code) ? false : null);
   const debug = path.join(target, 'debug');
@@ -69,6 +78,23 @@ export function classifyPanicOsError(log) {
   if (!match) return null;
   const code = Number(match[1]);
   return code <= 65535 ? code : null;
+}
+
+// The app's own words about a panic, for the output of a failed test. Reports leave it out.
+export function panicMessage(log, home = os.homedir()) {
+  if (typeof log !== 'string') return null;
+  const lines = log.replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/);
+  const start = lines.findIndex((line) => /^\s*thread .{1,200} panicked at /.test(line));
+  if (start < 0) return null;
+  const message = [];
+  for (const line of lines.slice(start + 1, start + 6)) {
+    if (!line.trim() || /^\s*(?:note: |stack backtrace:|thread .{1,200} panicked at )/.test(line)) break;
+    message.push(line.trim());
+  }
+  return message.join(' ')
+    .replaceAll(home, '~')
+    .replace(/\b(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}\b/g, '[hidden]')
+    .slice(0, 500) || null;
 }
 
 export function classifyPanicLocation(log, packages = new Set()) {
@@ -195,6 +221,11 @@ export async function startOwnedSession({ id, fixtures, native = false, director
           const lockfile = await fs.readFile(path.join(root, 'src-tauri', 'Cargo.lock'), 'utf8').catch(() => '');
           const panicLocation = classifyPanicLocation(text, cargoPackageNames(lockfile));
           if (panicLocation) error.startupFailure.panicLocation = panicLocation;
+          const startupError = panicMessage(text);
+          if (startupError) {
+            error.startupError = startupError;
+            console.error(`Verenu did not start: ${startupError}`);
+          }
           const osErrorCode = classifyPanicOsError(text);
           if (osErrorCode !== null) error.startupFailure.panicOsErrorCode = osErrorCode;
           if (process.platform === 'win32' && panicLocation?.source === 'ort-sys' && osErrorCode === 3) {
