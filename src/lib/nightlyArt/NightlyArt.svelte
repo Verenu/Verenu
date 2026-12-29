@@ -40,7 +40,7 @@
 <style>
   /* Under the sidebar's rows and their highlight, and gone before the second row. */
   .nightly-art {
-    --fade: linear-gradient(#000 48px, rgb(0 0 0 / 0.5) 62px, rgb(0 0 0 / 0.14) 74px, transparent 84px);
+    --fade: linear-gradient(#000 30px, rgb(0 0 0 / 0.86) 42px, rgb(0 0 0 / 0.58) 55px, rgb(0 0 0 / 0.28) 68px, rgb(0 0 0 / 0.08) 79px, transparent 88px);
     position: absolute;
     z-index: -1;
     inset: 0 0 auto;
