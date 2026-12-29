@@ -253,6 +253,12 @@ describe('unverifiedRows', () => {
     const context = ctx({ cache: { openai: providerCache({ ids, metadata }) } });
     expect([...discoveredRows(context), ...unverifiedRows(context)]).toEqual([]);
   });
+  it('does not offer the old AssemblyAI model that a cached list still has', () => {
+    const metadata = { 'universal-3-5-pro': { label: 'Universal 3.5 Pro', tasks: ['transcription' as const] } };
+    const context = ctx({ cache: { assemblyai: providerCache({ ids: ['universal-2', 'universal-3-5-pro'], metadata }) } });
+    expect([...discoveredRows(context), ...unverifiedRows(context)]).toEqual([]);
+    expect(curatedRows(context).find((row) => row.id === 'assemblyai-stt-3-7')?.state).toBe('ready');
+  });
   it('only surfaces ids the catalog does not know', () => {
     const cache: ModelCatalogCache = {
       groq: providerCache({ ids: ['whisper-large-v3', 'distil-whisper-large-v3-en'] }),

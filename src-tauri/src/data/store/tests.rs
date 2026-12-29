@@ -543,6 +543,41 @@ fn retired_openai_transcription_models_migrate_to_gpt_transcribe() {
 }
 
 #[test]
+fn deprecated_assemblyai_models_migrate_without_touching_other_picks() {
+    let new = "assemblyai/assemblyai-stt-3-7";
+    for model in ["universal-3-5-pro", "universal-3-pro"] {
+        assert_eq!(migrate_deprecated_transcription_model_id(&format!(" AssemblyAI/{model} ")), new);
+    }
+    for kept in [new, "assemblyai/universal-2", "openrouter/assemblyai/universal-3-5-pro"] {
+        assert_eq!(migrate_deprecated_transcription_model_id(kept), kept);
+    }
+    let load = |values: &[(&str, serde_json::Value)]| {
+        load_pipeline_config(&SettingsSnapshot::from_pairs(values.iter().map(|(key, value)| (key.to_string(), value.clone()))))
+    };
+    let cfg = load(&[
+        (TRANSCRIPTION_DEFAULT_MODEL, json!("assemblyai/universal-3-5-pro")),
+        (TRANSCRIPTION_FALLBACK_MODELS, json!(["groq/whisper-large-v3", "assemblyai/universal-2"])),
+        (DUAL_TRANSCRIPTION_ENABLED, json!(true)),
+        (TRANSCRIPTION_LANGUAGE, json!("pl")),
+        (CLEANUP_DEFAULT_MODEL, json!("google/gemini-helium")),
+    ]);
+    assert_eq!(cfg.transcription_default_model, new);
+    assert_eq!(cfg.transcription_fallback_models, ["groq/whisper-large-v3", "assemblyai/universal-2"]);
+    assert!(cfg.dual_transcription_enabled);
+    assert_eq!(cfg.transcription_language, "pl");
+    assert_eq!(cfg.cleanup_default_model, "google/gemini-helium");
+    // Settings from before the default and backup models had their own keys.
+    assert_eq!(load(&[(TRANSCRIPTION_MODEL, json!("assemblyai/universal-3-5-pro"))]).transcription_default_model, new);
+    assert_eq!(load(&[(TRANSCRIPTION_PROVIDER, json!(ASSEMBLYAI)), (TRANSCRIPTION_MODEL, json!("assemblyai/"))]).transcription_default_model, new);
+    // As a backup, next to the new one.
+    let cfg = load(&[
+        (TRANSCRIPTION_DEFAULT_MODEL, json!("groq/whisper-large-v3")),
+        (TRANSCRIPTION_FALLBACK_MODELS, json!(["assemblyai/universal-3-5-pro", new])),
+    ]);
+    assert_eq!(cfg.transcription_fallback_models, [new]);
+}
+
+#[test]
 fn comparison_needs_two_models_after_the_openai_migration() {
     let load = |main: &str, fallbacks: serde_json::Value| {
         let cfg = load_pipeline_config(&SettingsSnapshot::from_pairs([

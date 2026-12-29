@@ -305,6 +305,29 @@ flow('retired OpenAI speech models are saved as gpt-transcribe', {
   await expect.poll(speech(saved)).toEqual(['groq/whisper-large-v3', 'openai/gpt-transcribe']);
 });
 
+flow('a retired AssemblyAI model moves to its replacement and nothing else changes', {
+  keyed: ['assemblyai', 'groq'],
+  settings: { transcription_default_model: 'assemblyai/universal-3-5-pro', transcription_fallback_models: ['groq/whisper-large-v3', 'assemblyai/universal-2'] },
+}, async ({ page, session, testInfo, saved, openModels }) => {
+  const moved = ['assemblyai/assemblyai-stt-3-7', 'groq/whisper-large-v3', 'assemblyai/universal-2'];
+  await expect.poll(speech(saved)).toEqual(moved);
+  await expect(row(page, 'assemblyai')).toContainText('AssemblyAI-STT-3.7');
+  await expect(page.locator('.models-body')).not.toContainText('3.5 Pro');
+  expect(await saved('cleanup_default_model', 'model_selection_mode')).toEqual([ME.cleanup_default_model, 'manual']);
+  await advanced(page).click();
+  await step(page, 'transcription').getByRole('button').first().click();
+  await expect(menuOf(page, 'Speech')).toContainText('AssemblyAI-STT-3.7');
+  await expect(menuOf(page, 'Speech')).toContainText('Universal-2');
+  await page.screenshot({ path: testInfo.outputPath('assemblyai-moved.png') });
+  // Opening the page again leaves the same picks.
+  await openModels();
+  expect(await speech(saved)()).toEqual(moved);
+  // A retired model as a backup moves too, without appearing twice.
+  await setup(session, { ...ME, transcription_default_model: 'groq/whisper-large-v3', transcription_fallback_models: ['assemblyai/universal-3-5-pro', 'assemblyai/assemblyai-stt-3-7'] });
+  await openModels();
+  await expect.poll(speech(saved)).toEqual(['groq/whisper-large-v3', 'assemblyai/assemblyai-stt-3-7']);
+});
+
 flow('using the fastest provider keeps the exact models', {
   settings: { transcription_default_model: 'groq/whisper-large-v3', transcription_fallback_models: ['openai/gpt-transcribe'], cleanup_default_model: 'openai/gpt-6-luna', cleanup_fallback_models: ['groq/qwen/qwen3.8-27b'], model_selection_mode: 'fastest', advanced_model_ui: true },
 }, async ({ page, saved }) => {

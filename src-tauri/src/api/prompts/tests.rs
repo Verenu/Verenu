@@ -528,10 +528,10 @@ fn transcription_prompts_match_provider_semantics() {
         ("openai", "gpt-transcribe"),
         ("groq", "whisper-large-v3-turbo"),
         ("google", "gemini-2.5-flash-lite"),
-        ("assemblyai", "universal-3-5-pro"),
+        ("assemblyai", "assemblyai-stt-3-7"),
     ] {
         let rendered = get_transcription_prompt(provider, model, "English");
-        if matches!(provider, "google" | "assemblyai") {
+        if provider == "google" {
             assert!(!rendered.is_empty(), "{provider}/{model} prompt was empty");
         } else {
             assert!(

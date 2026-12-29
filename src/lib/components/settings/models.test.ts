@@ -89,6 +89,10 @@ describe('catalogFor', () => {
     ['openai/gpt-4o-mini-transcribe-2025-12-15', 'openai/gpt-transcribe'],
     ['openai/whisper-1', 'openai/gpt-transcribe'],
     ['openai/gpt-4o-transcribe-diarize', 'openai/gpt-4o-transcribe-diarize'],
+    ['assemblyai/universal-3-5-pro', 'assemblyai/assemblyai-stt-3-7'],
+    ['assemblyai/universal-3-pro', 'assemblyai/assemblyai-stt-3-7'],
+    ['assemblyai/universal-2', 'assemblyai/universal-2'],
+    ['openrouter/assemblyai/universal-3-5-pro', 'openrouter/assemblyai/universal-3-5-pro'],
     ['groq/whisper-large-v3', 'groq/whisper-large-v3'],
     ['openrouter/openai/whisper-1', 'openrouter/openai/whisper-1'],
     ['custom:4c28f3de-9e72-46e8-9f80-2680b9028d1b/whisper-1', 'custom:4c28f3de-9e72-46e8-9f80-2680b9028d1b/whisper-1'],
@@ -105,6 +109,14 @@ describe('catalogFor', () => {
     expect(migrateSpeechPicks('groq/whisper-large-v3', ['openai/whisper-1', 'openai/gpt-4o-transcribe'], true))
       .toEqual({ main: 'groq/whisper-large-v3', fallbacks: [main], dual: true });
     expect(migrateSpeechPicks('groq/whisper-large-v3', [], true).dual).toBe(true);
+  });
+
+  it('offers the current AssemblyAI models, the most accurate first', () => {
+    expect(catalogFor('transcription', 'assemblyai').map(({ id, label, tags, tier }) => ({ id, label, tags, tier }))).toEqual([
+      { id: 'assemblyai-stt-3-7', label: 'AssemblyAI-STT-3.7', tags: ['accurate'], tier: 'premium' },
+      { id: 'universal-2', label: 'Universal-2', tags: ['fast', 'cheap'], tier: 'standard' },
+    ]);
+    expect(mergeProviderModelMap({ assemblyai: ['universal-2', 'universal-3-5-pro', 'assemblyai-stt-3-7'] }).assemblyai).toEqual(['universal-2', 'assemblyai-stt-3-7']);
   });
 
   it('updates saved OpenAI model lists and leaves other providers alone', () => {
@@ -131,7 +143,7 @@ describe('catalogFor', () => {
 
 describe('modelDisplayLabel', () => {
   const LEGACY_LABELS: Record<string, string> = {
-    'assemblyai/universal-3-5-pro': 'Universal 3.5 Pro',
+    'assemblyai/assemblyai-stt-3-7': 'AssemblyAI-STT-3.7',
     'assemblyai/universal-2': 'Universal-2',
     'local/gemma-4-e2b': 'Gemma 4 E2B',
     'local/gemma-4-e4b': 'Gemma 4 E4B',

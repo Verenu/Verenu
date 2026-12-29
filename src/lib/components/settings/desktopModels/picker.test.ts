@@ -42,7 +42,7 @@ describe('the first speech model', () => {
 describe('backups', () => {
   it('go from the cheapest to the most expensive, with this computer last', () => {
     expect(speech('accuracy', ['openai', 'assemblyai', 'groq'], { local: 'local/parakeet-v3' })).toEqual([
-      'assemblyai/universal-3-5-pro', 'groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'assemblyai/universal-2', 'openai/gpt-transcribe', 'local/parakeet-v3',
+      'assemblyai/assemblyai-stt-3-7', 'groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'assemblyai/universal-2', 'openai/gpt-transcribe', 'local/parakeet-v3',
     ]);
   });
 
@@ -58,7 +58,7 @@ describe('backups', () => {
   });
 
   it('puts the strongest other model second when two are compared', () => {
-    expect(speech('accuracy', ['groq', 'assemblyai', 'xai'], { compare: true }).slice(0, 2)).toEqual(['xai/grok-voice-transcribe-2.0', 'assemblyai/universal-3-5-pro']);
+    expect(speech('accuracy', ['groq', 'assemblyai', 'xai'], { compare: true }).slice(0, 2)).toEqual(['xai/grok-voice-transcribe-2.0', 'assemblyai/assemblyai-stt-3-7']);
   });
 
   it('stay off the internet when a model on this computer was picked', () => {
@@ -119,6 +119,16 @@ describe('settings from before the picker', () => {
     const picker = read(['groq'], ['groq/whisper-large-v3-turbo'], ['groq/qwen/qwen3.8-27b']);
     expect(picker).toEqual(automatic('price'));
     expect(read(['groq'], ['groq/whisper-large-v3'], ['groq/qwen/qwen3.8-27b']).priority).toBe('balanced');
+  });
+
+  it('does not take a renamed speech model for a choice made somewhere else', () => {
+    const [old, now] = ['assemblyai/universal-3-5-pro', 'assemblyai/assemblyai-stt-3-7'];
+    const order = (main: string) => [main, 'groq/whisper-large-v3-turbo', 'groq/whisper-large-v3', 'assemblyai/universal-2'];
+    const cleanup = ['groq/qwen/qwen3.8-27b'];
+    const saved = { ...automatic('accuracy'), saved: { transcription: order(old), cleanup } };
+    expect(read(['groq', 'assemblyai'], order(now), cleanup, saved)).toEqual({ ...automatic('accuracy'), saved: { transcription: order(now), cleanup } });
+    const backup = { ...automatic('price'), on: { transcription: [old], cleanup: [] }, off: { transcription: ['groq/whisper-large-v3'], cleanup: [] }, saved: { transcription: ['groq/whisper-large-v3-turbo', old], cleanup } };
+    expect(read(['groq', 'assemblyai'], ['groq/whisper-large-v3-turbo', now], cleanup, backup)).toEqual({ ...backup, on: { transcription: [now], cleanup: [] }, saved: { transcription: ['groq/whisper-large-v3-turbo', now], cleanup } });
   });
 
   it('keeps any other order exactly as it was', () => {

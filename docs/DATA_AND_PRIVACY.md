@@ -247,7 +247,7 @@ Groq, OpenAI, Google, AssemblyAI, xAI, and the OpenAI, Google, and xAI models on
 
 While you record, Verenu already opens the connection to your first transcription service and your first cleanup service, so a weak signal costs less waiting afterwards. That request is empty. It carries no audio, no text, and no API key, but the service can see that your device connected, even if you cancel the recording. It is not sent for local models, custom endpoints, or a recording shorter than 0.4 seconds, and not to a cleanup service when the current context group does not use one.
 
-With OpenAI's `gpt-transcribe`, Verenu also sends up to 100 vocabulary words from the current context group and Everywhere, so the model can recognize them. Other cloud transcription requests do not include vocabulary.
+With OpenAI's `gpt-transcribe`, Verenu also sends up to 100 vocabulary words from the current context group and Everywhere, so the model can recognize them. AssemblyAI gets the same kind of list, with up to 1,000 words for `assemblyai-stt-3-7` and up to 200 for `universal-2`. Other cloud transcription requests do not include vocabulary.
 
 ### Text sent to cleanup models
 
@@ -478,9 +478,9 @@ That said, once data is sent to a third-party AI provider, that provider's reten
 | Hold-to-record audio capture | audio before release, plus a local crash-recovery spool until the take is saved, dismissed, or 24 hours old | nothing until transcription starts |
 | Local transcription + Cleanup Off | audio, transcript, settings, and history | nothing after the model download |
 | Local transcription + cloud cleanup | audio, local model, local capture state | transcript text and cleanup context to selected cleanup provider |
-| Cloud transcription | local capture state | an empty request to the provider while you record, then audio to selected transcription provider, plus vocabulary words with OpenAI `gpt-transcribe` |
+| Cloud transcription | local capture state | an empty request to the provider while you record, then audio to selected transcription provider, plus vocabulary words with OpenAI `gpt-transcribe` and AssemblyAI |
 | Cleanup | local settings and local cache | raw transcription text and cleanup context to selected cleanup provider |
-| Context vocabulary and snippets | SQLite | vocabulary words to OpenAI when it transcribes with `gpt-transcribe`, and cleanup context to the selected cleanup provider |
+| Context vocabulary and snippets | SQLite | vocabulary words to OpenAI when it transcribes with `gpt-transcribe` and to AssemblyAI when it transcribes, and cleanup context to the selected cleanup provider |
 | Context website check | current app state stays local | the typed domain, via a plain DNS lookup, when you attach a website to a context group |
 | Auto-learn | local monitoring data and promoted entries | nothing by default |
 | Update check | current app state stays local | GitHub release metadata request |

@@ -226,7 +226,7 @@ async fn check_api_key(app: &AppHandle, provider: &str, key: &str) -> Result<Key
     Ok(classify_validation_response(status, &body))
 }
 
-const ASSEMBLYAI_MODELS: &[&str] = &["universal-3-5-pro", "universal-2"];
+const ASSEMBLYAI_MODELS: &[&str] = &[store::ASSEMBLYAI_STT_MODEL, "universal-2"];
 
 const GOOGLE_PAGE_SIZE: usize = 1000;
 const GOOGLE_MAX_PAGES: usize = 20;

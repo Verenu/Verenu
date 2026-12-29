@@ -52,7 +52,7 @@ const DEFAULT_MODELS: Record<string, Partial<Record<ReadinessIssue['task'], stri
   groq: { transcription: 'groq/whisper-large-v3-turbo', cleanup: 'groq/qwen/qwen3.8-27b' },
   openai: { transcription: 'openai/gpt-transcribe', cleanup: 'openai/gpt-6-luna' },
   google: { transcription: 'google/gemini-3.5-transcribe', cleanup: 'google/gemini-3.5-flash-lite' },
-  assemblyai: { transcription: 'assemblyai/universal-3-5-pro', cleanup: 'assemblyai/qwen/qwen3.8-27b' },
+  assemblyai: { transcription: 'assemblyai/assemblyai-stt-3-7', cleanup: 'assemblyai/qwen/qwen3.8-27b' },
   openrouter: { transcription: 'openrouter/openai/whisper-large-v3', cleanup: 'openrouter/openai/gpt-6-luna' },
   xai: { transcription: 'xai/grok-voice-transcribe-2.0', cleanup: 'xai/grok-4.3' },
 };

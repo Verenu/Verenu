@@ -136,7 +136,7 @@ You choose the providers. Verenu does not lock you into one stack.
 | Groq | `whisper-large-v3-turbo` | `qwen/qwen3.8-27b` |
 | OpenAI | `gpt-transcribe` | `gpt-6-luna` |
 | Google | `gemini-3.5-transcribe` | `gemini-3.5-flash-lite` |
-| AssemblyAI | `universal-3-5-pro` | not available |
+| AssemblyAI | `assemblyai-stt-3-7` | not available |
 | OpenRouter | `openai/whisper-large-v3` | `openai/gpt-6-luna` |
 | xAI | `grok-voice-transcribe-2.0` | `grok-4.3` |
 

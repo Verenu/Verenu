@@ -21,7 +21,9 @@ excluded. Listing and metadata establish compatibility, not dictation quality.
 
 AssemblyAI has no documented discovery API. Its models come from the versioned
 [exceptions catalog](../resources/model-catalog.json), also published from the
-repository's `master` branch through GitHub's raw endpoint. The catalog supplements
+repository's `master` branch through GitHub's raw endpoint. The online
+catalog can add AssemblyAI models, but never hides one that is bundled with the
+installed version. The catalog supplements
 Google's dedicated Interactions transcriber, which is absent from generateContent
 discovery. Routine AssemblyAI additions can be published by updating this JSON
 on `master`, without shipping another installer. The online file becomes available

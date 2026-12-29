@@ -6,7 +6,7 @@ use super::gemini_types::GeminiResp;
 use super::prompts::{gemini_generation_config, get_transcription_prompt};
 use super::upload::{self, Audio};
 use super::{Target, TranscriptionAdapter, Wire};
-use crate::data::store::{GPT_TRANSCRIBE_MODEL, OPENAI};
+use crate::data::store::{ASSEMBLYAI_STT_MODEL, GPT_TRANSCRIBE_MODEL, OPENAI};
 use crate::local_stt::vocabulary::Vocabulary;
 
 pub async fn transcribe(
@@ -57,7 +57,7 @@ async fn send(
     match provider.transcription_adapter() {
         TranscriptionAdapter::Gemini => transcribe_gemini(audio, api_key, language, model, gen).await,
         TranscriptionAdapter::AssemblyAi => {
-            transcribe_assemblyai(audio, api_key, language, model, gen).await
+            transcribe_assemblyai(audio, api_key, language, model, gen, vocabulary).await
         }
         TranscriptionAdapter::Unsupported => {
             anyhow::bail!(
@@ -419,20 +419,58 @@ struct AssemblyAiSubmitRequest {
     audio_url: String,
     speech_models: Vec<String>,
     language_code: String,
-    prompt: String,
+    disfluencies: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    keyterms_prompt: Vec<String>,
+}
+
+const ASSEMBLYAI_UNIVERSAL_2: &str = "universal-2";
+
+/// Languages of `assemblyai-stt-3-7`. Universal-2 does the rest.
+const ASSEMBLYAI_STT_LANGUAGES: &[&str] = &[
+    "af", "ar", "ca", "da", "de", "en", "es", "et", "fa", "fi", "fr", "gl", "he", "hi", "it",
+    "ja", "ko", "mr", "nl", "nn", "no", "pt", "ro", "ru", "sv", "tr", "ur", "vi", "xh", "yue",
+    "zh", "zu",
+];
+
+/// AssemblyAI takes phrases of up to six words, and every word counts towards the limit.
+fn assemblyai_keyterms(vocabulary: &Vocabulary, mut words_left: usize) -> Vec<String> {
+    vocabulary
+        .all_terms()
+        .iter()
+        .filter(|term| {
+            let words = term.split_whitespace().count();
+            let fits = words <= 6 && words <= words_left;
+            if fits {
+                words_left -= words;
+            }
+            fits
+        })
+        .cloned()
+        .collect()
 }
 
 fn build_assemblyai_submit_request(
     audio_url: String,
     model: &str,
     language: &str,
-    prompt: &str,
+    vocabulary: &Vocabulary,
 ) -> AssemblyAiSubmitRequest {
+    let stt = model == ASSEMBLYAI_STT_MODEL;
+    let mut speech_models = vec![model.to_owned()];
+    if stt {
+        speech_models.push(ASSEMBLYAI_UNIVERSAL_2.to_owned());
+    }
+    let keyterm_words = if stt && ASSEMBLYAI_STT_LANGUAGES.contains(&language) { 1000 } else { 200 };
     AssemblyAiSubmitRequest {
         audio_url,
-        speech_models: vec![model.to_owned()],
+        speech_models,
+        // Cannot be combined with `language_codes` or `language_detection`.
         language_code: language.to_owned(),
-        prompt: prompt.to_owned(),
+        // assemblyai-stt-3-7 keeps "um" and "uh" unless told not to.
+        disfluencies: false,
+        // Cannot be combined with `prompt`.
+        keyterms_prompt: assemblyai_keyterms(vocabulary, keyterm_words),
     }
 }
 
@@ -451,6 +489,7 @@ async fn transcribe_assemblyai(
     language: &str,
     model: &str,
     gen: u64,
+    vocabulary: &Vocabulary,
 ) -> Result<String> {
     #[derive(serde::Deserialize)]
     struct UploadResponse {
@@ -484,8 +523,6 @@ async fn transcribe_assemblyai(
         })
     }
 
-    let language_label = crate::data::store::transcription_language_label(language);
-    let prompt = get_transcription_prompt("assemblyai", model, language_label);
     log::debug!(
         "transcription: assemblyai upload gen={} audio_bytes={}",
         gen,
@@ -518,7 +555,7 @@ async fn transcribe_assemblyai(
 
     let submit_started = std::time::Instant::now();
     crate::legal_consent::require_network()?;
-    let submit_body = build_assemblyai_submit_request(upload.upload_url, model, language, &prompt);
+    let submit_body = build_assemblyai_submit_request(upload.upload_url, model, language, vocabulary);
     let submit_resp = super::client::get()
         .post("https://api.assemblyai.com/v2/transcript")
         .header("authorization", api_key)
@@ -980,19 +1017,46 @@ mod tests {
         }
     }
 
+    fn assemblyai_request(model: &str, language: &str, vocabulary: &Vocabulary) -> serde_json::Value {
+        let url = "https://cdn.assemblyai.com/upload/fake".to_string();
+        serde_json::to_value(build_assemblyai_submit_request(url, model, language, vocabulary)).unwrap()
+    }
+
     #[test]
-    fn assemblyai_submit_request_includes_model_and_prompt() {
-        let body = build_assemblyai_submit_request(
-            "https://cdn.assemblyai.com/upload/fake".to_string(),
-            "universal-3-5-pro",
-            "en",
-            "prompt text",
-        );
-        let json = serde_json::to_value(&body).unwrap();
-        assert_eq!(json["audio_url"], "https://cdn.assemblyai.com/upload/fake");
-        assert_eq!(json["speech_models"][0], "universal-3-5-pro");
-        assert_eq!(json["language_code"], "en");
-        assert_eq!(json["prompt"], "prompt text");
+    fn assemblyai_requests_hold_only_fields_that_go_together() {
+        let vocabulary = Vocabulary::from_terms(["Verenu", "Kelly Byrne-Donoghue"]);
+        assert_eq!(assemblyai_request("assemblyai-stt-3-7", "en", &vocabulary), serde_json::json!({
+            "audio_url": "https://cdn.assemblyai.com/upload/fake",
+            "speech_models": ["assemblyai-stt-3-7", "universal-2"],
+            "language_code": "en",
+            "disfluencies": false,
+            "keyterms_prompt": ["Verenu", "Kelly Byrne-Donoghue"],
+        }));
+        assert_eq!(assemblyai_request("universal-2", "pl", &Vocabulary::default()), serde_json::json!({
+            "audio_url": "https://cdn.assemblyai.com/upload/fake",
+            "speech_models": ["universal-2"],
+            "language_code": "pl",
+            "disfluencies": false,
+        }));
+    }
+
+    #[test]
+    fn assemblyai_gets_as_much_vocabulary_as_the_model_that_listens_takes() {
+        let mut terms = vec!["one two three four five six seven".to_string(), "New York".into()];
+        terms.extend((0..1200).map(|i| format!("Term{i}")));
+        let vocabulary = Vocabulary::from_terms(terms.iter().map(String::as_str));
+        for (model, language, words) in [
+            ("assemblyai-stt-3-7", "en", 1000),
+            // Universal-2 does Polish, also when the newer model is chosen.
+            ("assemblyai-stt-3-7", "pl", 200),
+            ("universal-2", "en", 200),
+        ] {
+            let request = assemblyai_request(model, language, &vocabulary);
+            let sent: Vec<&str> = request["keyterms_prompt"].as_array().unwrap().iter().map(|term| term.as_str().unwrap()).collect();
+            // `Vocabulary` holds 1000 terms, and the first one here is too long to send.
+            assert_eq!(sent.iter().flat_map(|term| term.split_whitespace()).count(), words, "{model} {language}");
+            assert_eq!(sent[..2], ["New York", "Term0"]);
+        }
     }
 
     #[test]
