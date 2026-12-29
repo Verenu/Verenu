@@ -63,6 +63,7 @@ struct Reader<'a> {
     conn: &'a Connection,
     limit: usize,
     started: Instant,
+    deadline: Duration,
     cut: Cell<bool>,
     joined: Cell<bool>,
     selected: RefCell<Option<String>>,
@@ -82,9 +83,13 @@ pub fn prewarm(pid: u32) {
             with_connection(|conn| {
                 for _ in 0..12 {
                     if app_roots_for_pid(conn, pid).is_empty()
-                        || focused_object(conn, pid).is_some_and(|obj| {
-                            states(conn, &obj).is_some_and(|s| has(s, STATE_EDITABLE))
-                        })
+                        || match focused_object(conn, pid) {
+                            Focus::On(obj) => {
+                                states(conn, &obj).is_some_and(|s| has(s, STATE_EDITABLE))
+                            }
+                            Focus::Unclear => true,
+                            Focus::Nowhere => false,
+                        }
                     {
                         break;
                     }
@@ -103,30 +108,33 @@ pub fn read_caret(pid: u32, limit: usize) -> CaretProbe {
     if pid == 0 {
         return CaretProbe::Hidden("no_process");
     }
-    with_connection(|conn| {
-        // Terminals such as foot are not on the accessibility bus at all, so
-        // there is nothing to wait for.
-        if app_roots_for_pid(conn, pid).is_empty() {
-            return Some(CaretProbe::Hidden("not_on_bus"));
-        }
-        let read = || match focused_object(conn, pid) {
-            Some(obj) => read_object(conn, &obj, limit),
-            None => CaretProbe::Hidden("no_focus"),
-        };
-        let probe = read();
-        if !matches!(
-            probe,
-            CaretProbe::Hidden("no_focus" | "not_editable" | "no_caret")
-        ) {
-            return Some(probe);
-        }
-        std::thread::sleep(Duration::from_millis(35));
-        Some(read())
-    })
-    .unwrap_or(CaretProbe::Hidden("no_bus"))
+    with_connection(|conn| Some(read_caret_from(conn, pid, limit, JOIN_DEADLINE)))
+        .unwrap_or(CaretProbe::Hidden("no_bus"))
 }
 
-fn read_object(conn: &Connection, obj: &ObjRef, limit: usize) -> CaretProbe {
+fn read_caret_from(conn: &Connection, pid: u32, limit: usize, deadline: Duration) -> CaretProbe {
+    // Terminals such as foot are not on the accessibility bus at all, so
+    // there is nothing to wait for.
+    if app_roots_for_pid(conn, pid).is_empty() {
+        return CaretProbe::Hidden("not_on_bus");
+    }
+    let read = || match focused_object(conn, pid) {
+        Focus::On(obj) => read_object(conn, &obj, limit, deadline),
+        Focus::Unclear => CaretProbe::Hidden("unclear_focus"),
+        Focus::Nowhere => CaretProbe::Hidden("no_focus"),
+    };
+    let probe = read();
+    if !matches!(
+        probe,
+        CaretProbe::Hidden("no_focus" | "not_editable" | "no_caret")
+    ) {
+        return probe;
+    }
+    std::thread::sleep(Duration::from_millis(35));
+    read()
+}
+
+fn read_object(conn: &Connection, obj: &ObjRef, limit: usize, deadline: Duration) -> CaretProbe {
     let Some(s) = states(conn, obj) else {
         return CaretProbe::Hidden("no_focus");
     };
@@ -160,6 +168,7 @@ fn read_object(conn: &Connection, obj: &ObjRef, limit: usize) -> CaretProbe {
         conn,
         limit,
         started: Instant::now(),
+        deadline,
         cut: Cell::new(false),
         joined: Cell::new(false),
         selected: RefCell::new(None),
@@ -177,11 +186,11 @@ fn read_object(conn: &Connection, obj: &ObjRef, limit: usize) -> CaretProbe {
         // Chromium reports no caret for a focused editor without any text node.
         // That is an empty editor, unless something in it can be edited.
         let body = reader.expand(obj, 0, count, limit, false, 0);
-        if body
-            .chars()
-            .any(|c| !c.is_whitespace() && !matches!(c, '\u{feff}' | '\u{200b}'))
-        {
+        if !blank(&body) || reader.cut.get() {
             return CaretProbe::Hidden("no_caret");
+        }
+        if reader.has_text_below(obj) {
+            return CaretProbe::Hidden("not_empty");
         }
         let empty = || Side {
             text: String::new(),
@@ -192,7 +201,15 @@ fn read_object(conn: &Connection, obj: &ObjRef, limit: usize) -> CaretProbe {
     let left = reader.side(obj, true);
     let right = reader.side(obj, false);
     let selected = reader.selected.borrow_mut().take();
+    if selected.is_none() && blank(&left.text) && blank(&right.text) && reader.has_text_below(obj) {
+        return CaretProbe::Hidden("not_empty");
+    }
     text(left, right, selected)
+}
+
+fn blank(text: &str) -> bool {
+    text.chars()
+        .all(|c| c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200b}'))
 }
 
 fn normalize_breaks(text: String) -> String {
@@ -239,7 +256,7 @@ impl Reader<'_> {
     }
 
     fn expired(&self) -> bool {
-        let expired = self.started.elapsed() > JOIN_DEADLINE;
+        let expired = self.started.elapsed() > self.deadline;
         if expired {
             self.cut.set(true);
         }
@@ -257,9 +274,37 @@ impl Reader<'_> {
     }
 
     fn count(&self, obj: &ObjRef) -> i32 {
-        get_property::<i32>(self.conn, obj, TEXT, "CharacterCount")
-            .unwrap_or(0)
-            .max(0)
+        let asked = Instant::now();
+        let count = get_property::<i32>(self.conn, obj, TEXT, "CharacterCount");
+        if count.is_none() && asked.elapsed() >= METHOD_TIMEOUT {
+            // An image has no text and says so at once. No answer is not proof that nothing is there.
+            self.cut.set(true);
+        }
+        count.unwrap_or(0).max(0)
+    }
+
+    /// Does an editor that looks empty contain text after all? What the app wrote itself, such as a placeholder, is
+    /// not editable. An editor that is really empty has at most a few objects in it, so this is quick.
+    fn has_text_below(&self, obj: &ObjRef) -> bool {
+        const MOST: usize = 12;
+        let mut queue = children(self.conn, obj);
+        let mut seen = 0;
+        while let Some(child) = queue.pop() {
+            seen += 1;
+            if seen > MOST || self.expired() {
+                return false;
+            }
+            if !states(self.conn, &child).is_some_and(|s| has(s, STATE_EDITABLE)) {
+                continue;
+            }
+            let count = get_property::<i32>(self.conn, &child, TEXT, "CharacterCount").unwrap_or(0);
+            let text = self.text(&child, 0, count.min(SELECTED_CHARS));
+            if !blank(&text.replace(OBJECT, "")) {
+                return true;
+            }
+            queue.extend(children(self.conn, &child));
+        }
+        false
     }
 
     /// The caret or selection inside this object. Chromium answers -1 for
@@ -356,10 +401,7 @@ impl Reader<'_> {
             }
             position += count;
         }
-        let only_app_text = rest
-            .chars()
-            .all(|c| c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200b}'));
-        if cut > 0 && !generated && !only_app_text {
+        if cut > 0 && !generated && !blank(&rest) {
             return 0; // Real text follows it: a chip, not a placeholder.
         }
         cut.min(upto)
@@ -461,6 +503,15 @@ impl Reader<'_> {
         out
     }
 
+    fn ends_in_written_block(&self, obj: &ObjRef, count: i32) -> bool {
+        count > 0
+            && self.text(obj, count - 1, count).starts_with(OBJECT)
+            && self.child_at(obj, count - 1).is_some_and(|child| {
+                let end = self.count(&child);
+                self.kind(&child) == Kind::Block && !blank(&self.text(&child, end - 1, end))
+            })
+    }
+
     /// Text between the caret and the start (`left`) or end of `obj`.
     fn edge(&self, obj: &ObjRef, left: bool, limit: usize, depth: usize) -> String {
         if depth > MAX_DEPTH || self.expired() {
@@ -484,14 +535,19 @@ impl Reader<'_> {
                     Some(self.text(obj, start, end.min(start + SELECTED_CHARS)));
             }
             return if left {
-                self.expand(
+                let mut text = self.expand(
                     obj,
                     self.app_written_prefix(obj, start),
                     start,
                     limit,
                     true,
                     depth,
-                )
+                );
+                if start == end && start == count && self.ends_in_written_block(obj, count) {
+                    // Behind the last paragraph is still its end: typed text goes on in it.
+                    text.truncate(text.trim_end_matches('\n').len());
+                }
+                text
             } else {
                 self.expand(obj, end, count, limit, false, depth)
             };
@@ -523,6 +579,7 @@ impl Reader<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::fake::Node;
     use super::*;
 
     #[test]
@@ -541,6 +598,182 @@ mod tests {
             CaretProbe::Hidden("no_process")
         ));
         assert!(started.elapsed() < Duration::from_millis(20));
+    }
+
+    /// What the paste code is told, for an app with these windows.
+    fn probe(apps: &[Node]) -> CaretProbe {
+        let app = fake::App::start(apps);
+        read_caret_from(&app.conn, app.pid(), 1000, fake::PATIENCE)
+    }
+
+    fn sides(apps: &[Node]) -> (String, String) {
+        match probe(apps) {
+            CaretProbe::Text(t) => (t.left.text, t.right.text),
+            other => panic!("expected text, got {other:?}"),
+        }
+    }
+
+    fn hidden(apps: &[Node]) -> &'static str {
+        match probe(apps) {
+            CaretProbe::Hidden(why) => why,
+            other => panic!("expected nothing, got {other:?}"),
+        }
+    }
+
+    fn paragraph(text: &str) -> Node {
+        fake::node("paragraph").editable().text(text).display("block")
+    }
+
+    /// A chat box as Chromium shows it: one embedded object per paragraph, and the text only inside them.
+    fn chat_box(paragraphs: &[&str]) -> Node {
+        let last = paragraphs.len() - 1;
+        let blocks = paragraphs.iter().enumerate().map(|(i, text)| {
+            if i < last {
+                paragraph(text)
+            } else if text.is_empty() {
+                paragraph("\n").caret(0)
+            } else {
+                paragraph(text).caret(text.chars().count() as i32)
+            }
+        });
+        fake::node("entry")
+            .editable()
+            .focused()
+            .caret(last as i32)
+            .objects(blocks)
+    }
+
+    fn window(field: Node) -> Node {
+        fake::node("frame").child(fake::node("document web").child(field))
+    }
+
+    fn app(windows: impl IntoIterator<Item = Node>) -> Node {
+        windows
+            .into_iter()
+            .fold(fake::node("application"), Node::child)
+    }
+
+    const LAMP: &str = "The lamp in the hallway is green.";
+
+    #[test]
+    fn text_in_paragraphs_is_read_from_the_field_around_them() {
+        assert_eq!(
+            sides(&[app([window(chat_box(&[LAMP])).active()])]),
+            (LAMP.into(), "".into())
+        );
+        assert_eq!(
+            sides(&[app([window(chat_box(&["One.", "Two."])).active()])]).0,
+            "One.\nTwo."
+        );
+        assert_eq!(
+            sides(&[app([window(chat_box(&["One.", ""])).active()])]).0,
+            "One.\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_box_in_another_window_or_tab_is_not_the_box_with_the_caret() {
+        // Every window and background tab keeps its own focused field.
+        let empty = || window(chat_box(&[""]));
+        let written = || window(chat_box(&[LAMP])).active();
+        for windows in [
+            vec![empty(), written()],
+            vec![written(), empty()],
+            vec![empty(), empty(), written()],
+        ] {
+            assert_eq!(sides(&[app(windows)]).0, LAMP);
+        }
+    }
+
+    #[test]
+    fn an_empty_box_in_the_active_window_is_empty_whatever_other_windows_hold() {
+        let windows = [
+            window(chat_box(&[LAMP])),
+            window(chat_box(&[""])).active(),
+        ];
+        let (left, right) = sides(&[app(windows)]);
+        assert_eq!((left.as_str(), right.trim()), ("", ""));
+    }
+
+    #[test]
+    fn a_native_shell_around_the_web_engine_does_not_hide_the_page() {
+        // One process, two apps on the bus. The shell marks its own window as focused while the page has the caret.
+        let shell = || {
+            app([fake::node("frame")
+                .active()
+                .focused()
+                .child(fake::node("entry").editable())])
+        };
+        let engine = || {
+            app([
+                window(chat_box(&[""])),
+                window(chat_box(&[LAMP])).active(),
+            ])
+        };
+        assert_eq!(sides(&[shell(), engine()]).0, LAMP);
+        assert_eq!(sides(&[engine(), shell()]).0, LAMP);
+    }
+
+    #[test]
+    fn several_focused_fields_without_an_active_window_are_unclear() {
+        let two = [window(chat_box(&[""])), window(chat_box(&[LAMP]))];
+        assert_eq!(hidden(&[app(two)]), "unclear_focus");
+        // One is enough to be sure, also when the app never says which window is active.
+        assert_eq!(sides(&[app([window(chat_box(&[LAMP]))])]).0, LAMP);
+    }
+
+    #[test]
+    fn a_field_of_another_window_is_not_used_when_the_active_one_has_none() {
+        let page = fake::node("frame")
+            .active()
+            .child(fake::node("document web").focused());
+        assert_eq!(
+            hidden(&[app([window(chat_box(&[""])), page])]),
+            "not_editable"
+        );
+    }
+
+    #[test]
+    fn a_field_that_reports_nothing_but_has_text_below_is_not_empty() {
+        let field = |child: Node| {
+            let field = fake::node("entry").editable().focused().text("");
+            app([window(field.child(child)).active()])
+        };
+        let lost = fake::node("section")
+            .editable()
+            .child(fake::node("static").editable().text(LAMP));
+        assert_eq!(hidden(&[field(lost)]), "not_empty");
+        let placeholder = fake::node("static").text("Write a message");
+        assert_eq!(sides(&[field(placeholder)]), ("".into(), "".into()));
+        // The same with a caret that is reported.
+        let caret = fake::node("entry").editable().focused().text("").caret(0);
+        let caret = caret.child(fake::node("static").editable().text(LAMP));
+        assert_eq!(hidden(&[app([window(caret).active()])]), "not_empty");
+    }
+
+    #[test]
+    fn a_caret_behind_the_last_paragraph_is_at_the_end_of_it() {
+        let field = |last: &str| {
+            let blocks = [paragraph("One."), paragraph(last)];
+            let field = fake::node("entry").editable().focused().caret(2);
+            sides(&[app([window(field.objects(blocks)).active()])]).0
+        };
+        assert_eq!(field("Two."), "One.\nTwo.");
+        assert_eq!(field("\n"), "One.\n");
+    }
+
+    #[test]
+    fn password_fields_stay_closed() {
+        let field = fake::node("password text")
+            .role(ROLE_PASSWORD_TEXT)
+            .editable()
+            .focused()
+            .text("****")
+            .caret(4);
+        assert!(matches!(
+            probe(&[app([window(field).active()])]),
+            CaretProbe::Password
+        ));
     }
 
     /// Prints one JSON line for the focused control of a disposable app. Used by

@@ -16,8 +16,8 @@ const FORGET: u64 = 2 * 3600;
 const DOUBT: u64 = 1800;
 /// After unread input in a place where Enter sends, a pause this long means a new message, not a next word.
 const NEW_MESSAGE: u64 = 20;
-/// A view without our last paste is only believed to be late, or about another control, for so long. After that the
-/// paste must have failed.
+/// A view with other text than our last paste is only believed to be late, or about another control, for so long.
+/// After that the text in it counts. An empty view has no text to count, see `resolve`.
 const LAG: u64 = 10;
 
 struct Window {
@@ -41,6 +41,10 @@ fn hash(t: &str) -> u64 {
 fn fingerprint(left: &str) -> u64 {
     hash(cut_front(left, 80)) ^ u64::from(left.is_empty())
 }
+fn blank(t: &str) -> bool {
+    t.chars()
+        .all(|c| c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200b}'))
+}
 fn cut_front(t: &str, n: usize) -> &str {
     let mut i = t.len().saturating_sub(n);
     while !t.is_char_boundary(i) {
@@ -61,6 +65,8 @@ pub struct Resolved {
     selected: String,
     open: bool,
     trust: Trust,
+    /// The app did not show its text, or what it showed was not believed.
+    pub hidden: bool,
 }
 impl Resolved {
     pub fn caret(&self) -> Caret<'_> {
@@ -130,6 +136,19 @@ impl Shadow {
         }
         // The app's word beats memory, except when it is provably old or about another control.
         let untouched = w.trust == Trust::Held && !w.pastes.is_empty() && w.idle <= LAG;
+        // Text does not leave a field by itself. If we pasted some and nobody touched anything since, an empty field
+        // is another field, or an app that does not tell. Time does not change that: `Held` ends with the first input,
+        // so a message that was sent or deleted never gets here.
+        let doubtful = !untouched
+            && w.trust == Trust::Held
+            && ctx.sight == InputSight::Activity
+            && !w.left.trim().is_empty()
+            && shown_left.is_some_and(blank)
+            && shown_right.is_none_or(blank);
+        if doubtful {
+            shown_left = None;
+            shown_right = None;
+        }
         let mut left = None;
         if let Some(v) = shown_left {
             let now = fingerprint(v);
@@ -158,7 +177,12 @@ impl Shadow {
             }
         }
         let hidden = left.is_none();
-        let (text, trust) = left.unwrap_or_else(|| (w.left.clone(), w.recalled(ctx, payload)));
+        let (text, mut trust) =
+            left.unwrap_or_else(|| (w.left.clone(), w.recalled(ctx, payload)));
+        if doubtful {
+            // The paste may have failed. A space too many is easy to overlook, a wrong letter is not.
+            trust = trust.min(Trust::Moved);
+        }
         w.before = (!hidden).then(|| fingerprint(&text));
         if trust < Trust::Assumed {
             w.left.clear();
@@ -170,6 +194,7 @@ impl Shadow {
             selected: view.selected.unwrap_or("").to_string(),
             open: hidden && w.open,
             trust,
+            hidden,
         }
     }
 

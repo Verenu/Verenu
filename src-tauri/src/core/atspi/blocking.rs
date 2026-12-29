@@ -21,6 +21,11 @@ fn runtime() -> &'static Runtime {
     })
 }
 
+#[cfg(test)]
+pub(super) fn spawn(work: impl Future<Output = ()> + Send + 'static) {
+    runtime().spawn(work);
+}
+
 /// Panics on a Tokio thread; see `with_connection`.
 fn block_on<T>(future: impl Future<Output = T>) -> T {
     runtime().block_on(future)
@@ -44,6 +49,19 @@ impl Connection {
             None => builder,
         };
         block_on(builder.build()).map(Self)
+    }
+
+    /// A connection and the other end of it, without a bus.
+    #[cfg(test)]
+    pub(super) fn pair(timeout: Duration) -> zbus::Result<(Self, zbus::Connection)> {
+        block_on(async {
+            let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
+            let guid = zbus::Guid::generate();
+            let client = Builder::unix_stream(ours).p2p().method_timeout(timeout).build();
+            let server = Builder::unix_stream(theirs).server(guid).p2p().build();
+            let (client, server) = tokio::try_join!(client, server)?;
+            Ok((Self(client), server))
+        })
     }
 
     pub(super) fn is_closed(&self) -> bool {

@@ -216,3 +216,7 @@ tauri-runtime-wry = { path = "vendor/tauri-runtime-wry-2.11.4" }
 tauri-utils = { git = "https://github.com/tauri-apps/tauri.git", rev = "5a882eccfda53a189ec076c79c4ad186f50db5ff" }
 # Lets Moonshine streaming skip end-of-text as its first token. See vendor/README.md.
 transcribe-rs = { path = "vendor/transcribe-rs-0.3.11" }
+
+# Lets the tests of the accessibility reader talk to a made-up app without a bus.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6.9", features = ["p2p"] }
