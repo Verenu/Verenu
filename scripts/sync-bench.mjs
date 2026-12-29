@@ -1,0 +1,381 @@
+#!/usr/bin/env node
+// Measures the real device sync over simulated links.
+//
+//   node scripts/sync-bench.mjs [--link perfect,onebar,quarter,rtt] [--scenario edits,...]
+//                               [--reps 10] [--history 2000] [--out file.json] [--label text]
+//                               [--binary file] [--other file]   test builds for the two devices
+//
+// Two devices run in separate network namespaces joined by a virtual cable. netem shapes
+// the cable, so nothing here touches the PC's own network. Data directories are temporary
+// and the text is a public-domain book. See docs/lan-sync.md for the scenarios.
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CORPUS = {
+  url: 'https://www.gutenberg.org/cache/epub/308/pg308.txt',
+  file: path.join(os.homedir(), '.cache/verenu/sync-bench/pg308.txt'),
+};
+// Delay is one way. `limit` is the bottleneck buffer in packets, a few seconds deep as on a
+// phone network.
+const LINKS = {
+  perfect: { netem: 'delay 0.2ms', rttMs: 0.4 },
+  rtt: { netem: 'delay 500ms limit 100000', rttMs: 1000 },
+  onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
+  quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
+};
+const SCENARIOS = ['edits', 'dictation', 'idle', 'few', 'lot', 'first', 'cut'];
+const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'];
+const ADDRESSES = ['100.64.0.1', '100.64.0.2'];
+
+const args = Object.fromEntries(process.argv.slice(2).join('\0').split(/(?:^|\0)--/).filter(Boolean)
+  .map((part) => { const [key, ...value] = part.split('\0'); return [key, value.join(' ') || 'true']; }));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sh = (command) => execFileSync('bash', ['-c', command], { encoding: 'utf8' });
+const log = (text) => console.error(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
+
+function quantile(values, q) {
+  const sorted = values.filter((v) => v !== null).sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] : null;
+}
+
+function testBinary() {
+  if (args.binary) return path.resolve(args.binary);
+  const build = spawnSync('node', ['scripts/cargo-jobs.mjs', 'test', '--manifest-path', 'src-tauri/Cargo.toml', '--lib', '--no-run', '--message-format=json',
+    // Compression and SQLite run at release speed. The app crate stays quick to build.
+    '--config', 'profile.dev.package."*".opt-level=2'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit'] });
+  if (build.status !== 0) throw new Error('the bench build failed');
+  const line = build.stdout.split('\n').filter((text) => text.includes('"executable":"') && text.includes('verenu')).map((text) => JSON.parse(text)).at(-1);
+  return line.executable;
+}
+
+async function corpus() {
+  if (!fs.existsSync(CORPUS.file)) {
+    const response = await fetch(CORPUS.url);
+    if (!response.ok) throw new Error(`could not download the bench text: ${response.status}`);
+    fs.mkdirSync(path.dirname(CORPUS.file), { recursive: true });
+    const text = await response.text();
+    const body = text.slice(text.indexOf('*** START'), text.indexOf('*** END'));
+    fs.writeFileSync(CORPUS.file, body.slice(body.indexOf('\n')));
+  }
+  log(`text ${createHash('sha256').update(fs.readFileSync(CORPUS.file)).digest('hex').slice(0, 12)}`);
+  return CORPUS.file;
+}
+
+class Device {
+  constructor(index, enter) {
+    this.index = index;
+    this.enter = enter;
+    this.next = 1;
+    this.waiting = new Map();
+  }
+
+  async start(binary, text, directory, seed) {
+    this.directory = directory;
+    fs.mkdirSync(directory, { recursive: true });
+    const pipe = path.join(directory, 'replies');
+    execFileSync('mkfifo', [pipe]);
+    const [command, ...prefix] = [...this.enter, binary, '--exact', 'sync::bench::device', '--ignored', '--nocapture'];
+    this.process = spawn(command, prefix, {
+      stdio: ['pipe', fs.openSync(path.join(directory, 'log'), 'w'), fs.openSync(path.join(directory, 'log'), 'a')],
+      env: {
+        PATH: process.env.PATH, HOME: directory, XDG_CONFIG_HOME: directory, XDG_RUNTIME_DIR: directory, TMPDIR: directory,
+        LANG: 'C.UTF-8', GDK_BACKEND: 'x11', DISPLAY: process.env.DISPLAY, NO_AT_BRIDGE: '1', RUST_LOG: args.log ?? 'warn',
+        VERENU_APP_DATA_DIR_OVERRIDE: path.join(directory, 'data'), VERENU_SYNC_BENCH_UUID: UUIDS[this.index], VERENU_SYNC_BENCH_SEED: String(seed * 10 + this.index + 1),
+        VERENU_SYNC_BENCH_CORPUS: text, VERENU_SYNC_BENCH_OUT: pipe,
+      },
+    });
+    this.process.on('exit', (code) => { this.exited = true; for (const { reject } of this.waiting.values()) reject(new Error(`device ${this.index} exited with ${code}; see ${directory}/log`)); });
+    this.process.stdin.on('error', () => {});
+    const ready = new Promise((resolve, reject) => this.waiting.set('ready', { resolve, reject }));
+    readline.createInterface({ input: fs.createReadStream(pipe) }).on('line', (line) => {
+      const reply = JSON.parse(line);
+      const id = reply.ready ? 'ready' : reply.id;
+      this.waiting.get(id)?.resolve(reply);
+      this.waiting.delete(id);
+    });
+    await ready;
+    Object.assign(this, await this.send('info'));
+  }
+
+  send(cmd, more = {}) {
+    if (this.exited) return Promise.reject(new Error(`device ${this.index} is gone`));
+    const id = this.next++;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, { resolve, reject });
+      this.process.stdin.write(`${JSON.stringify({ id, cmd, ...more })}\n`);
+    });
+  }
+
+  async query(sql) { return (await this.send('query', { sql })).value; }
+
+  /** Bytes and packets this device has put on the link, headers included. */
+  sent() {
+    const [command, ...prefix] = [...this.enter, 'nft', '-j', 'list', 'counters'];
+    const counter = JSON.parse(execFileSync(command, prefix, { encoding: 'utf8' })).nftables.find((entry) => entry.counter).counter;
+    return { bytes: counter.bytes, packets: counter.packets };
+  }
+
+  async stop() {
+    if (!this.exited) { this.process.stdin.write('{"cmd":"quit"}\n'); await sleep(200); }
+    if (!this.exited) this.process.kill('SIGKILL');
+  }
+}
+
+class Lab {
+  constructor(binary, text) { this.binaries = [binary, args.other ? path.resolve(args.other) : binary]; this.text = text; this.rows = []; }
+
+  prepareNetwork() {
+    this.peer = spawn('unshare', ['-n', 'sleep', 'infinity'], { stdio: 'ignore' });
+    const pid = this.peer.pid;
+    for (let attempt = 0; ; attempt++) {
+      const own = fs.readlinkSync('/proc/self/ns/net');
+      try { if (fs.readlinkSync(`/proc/${pid}/ns/net`) !== own) break; } catch { /* not started yet */ }
+      if (attempt > 200) throw new Error('the second namespace did not start');
+      sh('sleep 0.01');
+    }
+    this.enter = [[], ['nsenter', '-t', String(pid), '-n']];
+    const setup = (index) => `
+      ip link set lo up; ip addr add ${ADDRESSES[index]}/24 dev link${index}
+      ip link set link${index} mtu 1280 gso_max_segs 1 gso_max_size 1280 up
+      sysctl -qw net.ipv4.tcp_congestion_control=cubic net.ipv6.conf.all.disable_ipv6=1
+      nft add table inet bench; nft add counter inet bench sent
+      nft 'add chain inet bench out { type filter hook output priority 0; oifname "link${index}" counter name sent; }'`;
+    sh(`ip link add link0 type veth peer name link1 netns ${pid}`);
+    sh(setup(0));
+    execFileSync('nsenter', ['-t', String(pid), '-n', 'bash', '-c', setup(1)]);
+  }
+
+  shape(netem) {
+    [0, 1].forEach((index) => {
+      const [command, ...prefix] = [...this.enter[index], 'tc', 'qdisc', 'replace', 'dev', `link${index}`, 'root', 'netem', ...netem.split(' ')];
+      execFileSync(command, prefix);
+    });
+  }
+
+  cut() { this.shape('loss 100%'); }
+  restore() { this.shape(LINKS[this.link].netem); }
+
+  async devices(seed, { contexts = 8, terms = 300, history = 200, peerHistory = 40 } = {}) {
+    this.root = fs.mkdtempSync(path.join(os.tmpdir(), 'verenu-sync-bench-'));
+    this.pair = [0, 1].map((index) => new Device(index, this.enter[index]));
+    await Promise.all(this.pair.map((device, index) => device.start(this.binaries[index], this.text, path.join(this.root, String(index)), seed)));
+    await this.pair[0].send('seed', { contexts, terms, dictations: history });
+    await this.pair[1].send('seed', { contexts: 0, terms: 0, dictations: peerHistory });
+  }
+
+  /** Pairs the way a person does it: details from one device, code typed on the other. */
+  async connect() {
+    const [a, b] = this.pair;
+    const { code } = await a.send('pair', { details: `verenu-sync://${b.uuid}@${ADDRESSES[1]}:${b.port}` });
+    const accepted = await b.send('accept', { code });
+    if (accepted.error) throw new Error(accepted.error);
+    return accepted.at;
+  }
+
+  async settledPair(seed, sizes) {
+    this.shape(LINKS.perfect.netem);
+    await this.devices(seed, sizes);
+    await this.connect();
+    await this.converge(120_000);
+    await sleep(3000);
+  }
+
+  async converge(limit) {
+    const started = Date.now();
+    for (;;) {
+      const digests = await Promise.all(this.pair.map(async (device) => JSON.stringify((await device.send('digest')).digest)));
+      if (digests[0] === digests[1]) return true;
+      if (Date.now() - started > limit) { log(`not equal: ${digests.join(' ')}`); return false; }
+      await sleep(500);
+    }
+  }
+
+  async teardown() {
+    await Promise.all(this.pair.map((device) => device.stop()));
+    if (args.keep) log(`kept ${this.root}`); else fs.rmSync(this.root, { recursive: true, force: true });
+  }
+
+  counters() { return this.pair.map((device) => device.sent()); }
+
+  /** Waits until the link has been silent for `quiet` ms, for at most `limit` ms. */
+  async quiet(quiet, limit) {
+    const started = Date.now();
+    let last = JSON.stringify(this.counters());
+    let since = Date.now();
+    while (Date.now() - since < quiet && Date.now() - started < limit) {
+      await sleep(100);
+      const now = JSON.stringify(this.counters());
+      if (now !== last) { last = now; since = Date.now(); }
+    }
+  }
+
+  traffic(before, after = this.counters()) {
+    return { up: after[0].bytes - before[0].bytes, down: after[1].bytes - before[1].bytes, packets: after[0].packets + after[1].packets - before[0].packets - before[1].packets };
+  }
+
+  record(row) {
+    const full = { label: args.label ?? '', link: this.link, ...row };
+    this.rows.push(full);
+    log(JSON.stringify(full));
+    if (args.out) fs.writeFileSync(args.out, JSON.stringify(this.rows, null, 1));
+  }
+
+  /** One change at a time on either device, timed from its commit to its arrival. */
+  async changes(kinds, reps) {
+    const limit = 300_000;
+    for (const kind of kinds) {
+      const samples = [];
+      for (let rep = 0; rep < reps; rep++) {
+        const [from, to] = rep % 2 ? [1, 0] : [0, 1];
+        await this.quiet(2500, 45_000);
+        await sleep(Math.random() * 1500);
+        const before = this.counters();
+        const value = `${kind} ${rep} ${'sample draft notes review planning'.split(' ')[rep % 5]}`;
+        let change;
+        let sql;
+        if (kind === 'rename') { change = this.pair[from].send('rename', { name: value }); sql = 'SELECT EXISTS(SELECT 1 FROM contexts WHERE name=?1)'; }
+        if (kind === 'word') { change = this.pair[from].send('word', { term: value }); sql = 'SELECT EXISTS(SELECT 1 FROM dictionary d JOIN dictionary_contexts c ON c.dictionary_id=d.id WHERE d.term=?1)'; }
+        if (kind === 'dictation') { change = this.pair[from].send('dictate'); sql = 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)'; }
+        const made = await change;
+        const seen = await this.pair[to].send('wait', { sql, value: made.uuid ?? value, timeout_ms: limit });
+        await this.quiet(4000, 60_000);
+        const moved = this.traffic(before);
+        const [out, back] = from ? [moved.down, moved.up] : [moved.up, moved.down];
+        samples.push({ ms: seen.at ? (seen.at - made.at) / 1000 : null, out, back, packets: moved.packets });
+      }
+      const of = (key, q) => quantile(samples.map((sample) => sample[key]), q);
+      this.record({ scenario: kind, reps, ms: of('ms', 0.5), p90: of('ms', 0.9), out: of('out', 0.5), back: of('back', 0.5), total: quantile(samples.map((s) => s.out + s.back), 0.5), packets: of('packets', 0.5), missed: samples.filter((s) => s.ms === null).length,
+        rtts: this.link === 'rtt' ? of('ms', 0.5) / LINKS.rtt.rttMs : undefined });
+    }
+  }
+
+  async idle(seconds) {
+    await this.quiet(5000, 45_000);
+    const before = this.counters();
+    const started = Date.now();
+    await sleep(seconds * 1000);
+    const moved = this.traffic(before);
+    const scale = 3600_000 / (Date.now() - started);
+    this.record({ scenario: 'idle', seconds, total: Math.round((moved.up + moved.down) * scale), out: Math.round(moved.up * scale), back: Math.round(moved.down * scale), packets: Math.round(moved.packets * scale) });
+  }
+
+  /** The signal disappears, one device keeps working, then the signal returns. */
+  async offline(name, { dictations, words, seconds }, limit) {
+    const [a, b] = this.pair;
+    this.cut();
+    await sleep(2000);
+    if (dictations > 1) await a.send('dictate', { count: dictations - 1 });
+    for (let index = 0; index < words; index++) await a.send('word', { term: `${name} ${this.link} ${index}` });
+    const { uuid } = await a.send('dictate');
+    await sleep(seconds * 1000);
+    const total = await a.query('SELECT COUNT(*) FROM transcriptions');
+    const before = this.counters();
+    this.restore();
+    const restored = Date.now() * 1000;
+    const newest = b.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: limit });
+    const seen = await newest;
+    const everything = await b.send('wait', { sql: `SELECT COUNT(*)>=${total} FROM transcriptions WHERE ?1=?1`, value: '', timeout_ms: Math.max(1000, limit - (Date.now() - restored / 1000)) });
+    const equal = everything.at ? await this.converge(60_000) : false;
+    await this.quiet(4000, 60_000);
+    const moved = this.traffic(before);
+    this.record({ scenario: name, dictations, words, newest_ms: seen.at ? (seen.at - restored) / 1000 : null, ms: everything.at ? (everything.at - restored) / 1000 : null, out: moved.up, back: moved.down, total: moved.up + moved.down, packets: moved.packets, equal,
+      arrived: await b.query('SELECT COUNT(*) FROM transcriptions'), expected: total });
+  }
+
+  /** Pairs with a big history already there. `cut` drops the signal halfway through. */
+  async first(name, history, limit, cut) {
+    this.shape(LINKS[this.link].netem);
+    await this.devices(1, { history });
+    const before = this.counters();
+    let started;
+    for (let attempt = 1; ; attempt++) {
+      try { started = await this.connect(); break; } catch (error) {
+        log(`pairing attempt ${attempt} failed: ${error.message}`);
+        if (attempt === 5) { this.record({ scenario: name, history, failed: error.message }); return; }
+        await sleep(3000);
+      }
+    }
+    const [a, b] = this.pair;
+    const want = await a.query('SELECT COUNT(*) FROM transcriptions');
+    const count = (rows, ms) => b.send('wait', { sql: `SELECT COUNT(*)>=${rows} FROM transcriptions WHERE ?1=?1`, value: '', timeout_ms: ms });
+    const remaining = () => Math.max(1000, limit - (Date.now() - started / 1000));
+    const newest = b.send('wait', { sql: 'SELECT ?1 IN (SELECT uuid FROM transcriptions)', value: await a.query('SELECT uuid FROM transcriptions ORDER BY created_at DESC LIMIT 1'), timeout_ms: limit });
+    let lost = 0;
+    if (cut) {
+      const half = await count(Math.floor(want / 2), limit);
+      if (half.at) {
+        this.cut();
+        await sleep(20_000);
+        this.restore();
+        lost = 20_000;
+      }
+    }
+    const done = await count(want, remaining());
+    const equal = done.at ? await this.converge(120_000) : false;
+    await this.quiet(4000, 60_000);
+    const moved = this.traffic(before);
+    this.record({ scenario: name, history, newest_ms: done.at ? ((await newest).at - started) / 1000 : null, ms: done.at ? (done.at - started) / 1000 - lost : null, out: moved.up, back: moved.down, total: moved.up + moved.down, packets: moved.packets, equal,
+      arrived: await b.query('SELECT COUNT(*) FROM transcriptions'), expected: want, status: done.at ? undefined : (await a.send('status')).peers });
+  }
+
+  async run(link, scenarios) {
+    this.link = link;
+    const reps = Number(args.reps ?? 10);
+    const history = Number(args.history ?? 2000);
+    const limit = Number(args.limit ?? 1200) * 1000;
+    const steady = scenarios.filter((name) => !['first', 'cut'].includes(name));
+    if (steady.length) {
+      await this.settledPair(Number(args.seed ?? 1), {});
+      this.shape(LINKS[link].netem);
+      await sleep(2000);
+      if (steady.includes('edits')) await this.changes(['rename', 'word'], reps);
+      if (steady.includes('dictation')) await this.changes(['dictation'], reps);
+      if (steady.includes('idle')) await this.idle(Number(args.idle ?? 300));
+      if (steady.includes('few')) await this.offline('few', { dictations: 3, words: 2, seconds: Number(args.offline ?? 45) }, limit);
+      if (steady.includes('lot')) await this.offline('lot', { dictations: Number(args.lot ?? 500), words: 20, seconds: Number(args.offline ?? 45) }, limit);
+      this.shape(LINKS.perfect.netem);
+      if (!await this.converge(180_000)) this.record({ scenario: 'converge', failed: 'the devices hold different data' });
+      await this.teardown();
+    }
+    if (scenarios.includes('first')) { await this.first('first', history, limit, false); await this.teardown(); }
+    if (scenarios.includes('cut')) { await this.first('cut', history, limit, true); await this.teardown(); }
+  }
+}
+
+if (!process.env.VERENU_SYNC_BENCH_INSIDE) {
+  const binary = testBinary();
+  const text = await corpus();
+  const child = spawn('unshare', ['-Urnpf', '--mount-proc', '--kill-child', process.execPath, fileURLToPath(import.meta.url), ...process.argv.slice(2)],
+    { stdio: 'inherit', env: { ...process.env, VERENU_SYNC_BENCH_INSIDE: '1', VERENU_SYNC_BENCH_BINARY: binary, VERENU_SYNC_BENCH_TEXT: text } });
+  child.on('exit', (code) => { process.exitCode = code ?? 1; });
+} else {
+  // Everything started here lives in this PID namespace, so it ends with this process.
+  const lab = new Lab(process.env.VERENU_SYNC_BENCH_BINARY, process.env.VERENU_SYNC_BENCH_TEXT);
+  // Without a private socket folder, two runs at once can end up on the same screen, because
+  // neither sees the other's processes. The first to finish would then take the other down.
+  sh('mkdir -p /tmp/.X11-unix && mount -t tmpfs tmpfs /tmp/.X11-unix');
+  const screen = spawn('Xvfb', ['-displayfd', '1', '-nolock', '-nolisten', 'tcp', '-screen', '0', '64x64x24'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  process.env.DISPLAY = `:${String(await once(screen.stdout, 'data')).trim()}`;
+  try {
+    lab.prepareNetwork();
+    const links = (args.link ?? 'perfect,rtt,onebar,quarter').split(',');
+    const scenarios = (args.scenario ?? SCENARIOS.join(',')).split(',');
+    for (const link of links) await lab.run(link, scenarios);
+    console.log(JSON.stringify(lab.rows, null, 1));
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 1;
+    for (const device of lab.pair ?? []) if (!device.exited) device.process?.kill('SIGKILL');
+  } finally {
+    screen.kill();
+    lab.peer?.kill();
+  }
+  process.exit();
+}

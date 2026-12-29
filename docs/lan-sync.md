@@ -209,6 +209,37 @@ natural-key conflicts, deletion records, protocol identity checks, and
 premature completion messages. The incremental test preserves existing peer
 rows rather than re-pairing before each session.
 
+## Measuring sync
+
+`npm run bench:sync` runs the real `SyncManager` of two devices in two Linux
+network namespaces joined by a virtual cable, and counts every byte and packet
+on that cable, including IP, TCP, and TLS. netem shapes the cable, so the PC's
+own network is not touched. Data directories are temporary. The dictated text is
+a public-domain book, downloaded once to `~/.cache/verenu/sync-bench/`.
+
+| Link | Round trip | Rate | Loss each way |
+|---|---|---|---|
+| `perfect` | 0.4 ms | unlimited | 0 |
+| `rtt` | 1 s | unlimited | 0 |
+| `onebar` | 300 ms | 100 kbit/s | 3% |
+| `quarter` | 800 ms | 20 kbit/s | 10% |
+
+On `rtt` the time in seconds equals the number of round trips.
+
+| Scenario | What happens |
+|---|---|
+| `edits` | Renames a Context, then adds a word to it, alternating sides |
+| `dictation` | One new dictation, alternating sides |
+| `idle` | Nothing changes for five minutes, scaled to an hour |
+| `few`, `lot` | The signal is gone for 45 seconds while one device adds 3 dictations and 2 words, or 500 and 20 |
+| `first` | First pairing with 2,000 dictations |
+| `cut` | The same, with the signal gone for 20 seconds in the middle |
+
+Useful options are `--link onebar,quarter`, `--scenario edits,few`, `--reps 10`,
+`--history 2000`, `--out result.json`, and `--log debug`. It needs Linux with
+`unshare`, `tc`, `nft`, and `Xvfb`, and no root. A run fails if the two devices
+do not hold the same data at the end.
+
 ## Physical two-device check
 
 Use the same app build on both devices and a private network that permits
