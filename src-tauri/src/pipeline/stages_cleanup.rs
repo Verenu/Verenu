@@ -3,7 +3,7 @@ use super::*;
 
 const CLEANUP_FAST_ATTEMPT_TIMEOUT_SECS: u64 = 3;
 const CLEANUP_FAST_ATTEMPTS: u8 = 2;
-pub(super) const CLEANUP_PROMPT_VERSION: &str = "dictation-v11";
+pub(super) const CLEANUP_PROMPT_VERSION: &str = "dictation-v12";
 
 fn cleanup_failure_notice(is_dev_session: bool, in_app: impl FnOnce(), desktop: impl FnOnce()) {
     in_app();

@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Long dictations are split into paragraphs where you change topic, at every cleanup level. Before, Light told the model not to, so some models returned one block. Short ones stay whole, and you get a list only when you dictate one, also at Strong. Cleanup also drops more filler such as "like" and "you know", and keeps "like" where it means something. If you wrote your own cleanup prompt with the `{{ formatting_rules }}` tag, it gets the new rules too.
 - End a dictation with "okay, send it" and Verenu removes those words, pastes the rest, and presses Enter for you. You can change the phrase. Turn it on under **Settings → Text**, or for one context group under **More options**. It is off by default. Verenu presses Enter only after it has seen your text arrive in the same field you started in. If the paste fails, you move to another field, or the app does not show its text, as most terminals do not, nothing is pressed. Not available on Android, and dictation through the API never presses Enter.
 - Insights shows app names instead of IDs such as `com.discordapp.Discord` on desktop. An app that is no longer installed gets a name read from its ID.
 - Insights counts one app saved under two IDs, such as a Flatpak and a native install of Discord, as one row. This applies to your existing history too.
