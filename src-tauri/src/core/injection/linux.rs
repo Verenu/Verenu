@@ -230,7 +230,7 @@ mod chunk_native_tests {
         let sentinel = "Public synthetic clipboard sentinel";
         write_clipboard(sentinel.into(), true).await.unwrap();
         let text = "First public synthetic line about dictation.\nSecond public synthetic line about clipboard insertion.\nThird public synthetic line about preserving formatting.\nFourth public synthetic line about reviewing the prompt.\nFifth public synthetic line completing this fixture. Unicode: 👩🏽‍💻 café 尾.";
-        let result = inject_text(text, &target, &OFF, true, &super::super::Quiet(&|| false)).await;
+        let result = inject_text(text, &target, &OFF, true, false, &super::super::Quiet(&|| false)).await;
         let preserved = current_clipboard_text().await.as_deref() == Some(sentinel);
         restore_owned_clipboard(Some(original), Some(sentinel)).await;
         assert_eq!(result.unwrap().text, text);
@@ -243,6 +243,7 @@ pub(super) async fn inject_text(
     target: &crate::core::window_geometry::WindowTarget,
     options: &insertion::Options<'_>,
     paste_in_chunks: bool,
+    press_enter: bool,
     quiet: &super::Quiet<'_>,
 ) -> anyhow::Result<InjectionOutcome> {
     let _guard = super::injection_lock().lock().await;
@@ -257,7 +258,7 @@ pub(super) async fn inject_text(
         tokio::time::sleep(REFOCUS_SETTLE).await;
     }
     let place = Place::new(&linux_target.address, &linux_target.class_name, linux_target.pid as usize);
-    let mut probe = if options.contextual_caps || options.auto_spacing {
+    let mut probe = if options.contextual_caps || options.auto_spacing || press_enter {
         crate::core::context_probe::read_linux_injection_context_probe_async(linux_target.pid).await
     } else {
         unavailable_injection_probe()
@@ -298,7 +299,12 @@ pub(super) async fn inject_text(
             return Err(error);
         }
         insertion::pasted(&adjusted, options, &place, &probe);
-        return Ok(InjectionOutcome::new(plan, &probe));
+        let mut outcome = InjectionOutcome::new(plan, &probe);
+        if press_enter {
+            outcome.enter = enter::press_when_landed(target, target, active, &probe, &adjusted, quiet).await;
+            forget_sent(outcome.enter, &place);
+        }
+        return Ok(outcome);
     }
     quiet.check()?;
     write_clipboard(adjusted.clone(), true).await?;
@@ -309,8 +315,18 @@ pub(super) async fn inject_text(
     }
     crate::core::hyprland::dispatch_paste_for_target(&linux_target.class_name, &linux_target.tags)
         .map_err(anyhow::Error::msg)?;
-    tokio::time::sleep(PASTE_SETTLE).await;
+    let settled = tokio::time::Instant::now() + PASTE_SETTLE;
+    let enter = if press_enter {
+        enter::press_when_landed(target, target, active, &probe, &adjusted, quiet).await
+    } else {
+        Enter::NotAsked
+    };
+    if enter != Enter::Pressed {
+        // The app may still be reading the clipboard.
+        tokio::time::sleep_until(settled).await;
+    }
     insertion::pasted(&adjusted, options, &place, &probe);
+    forget_sent(enter, &place);
     let current = tokio::task::spawn_blocking(|| {
         let mut clipboard = Clipboard::new().ok()?;
         clipboard.get().clipboard(LinuxClipboardKind::Clipboard).text().ok()
@@ -326,5 +342,5 @@ pub(super) async fn inject_text(
             }
         }
     }
-    Ok(InjectionOutcome::new(plan, &probe))
+    Ok(InjectionOutcome { enter, ..InjectionOutcome::new(plan, &probe) })
 }

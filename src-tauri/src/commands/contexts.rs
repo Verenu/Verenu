@@ -94,7 +94,7 @@ pub async fn update_context_settings(
             if let Some(editor_patch) = editor_patch {
                 let fields = editor_patch.as_object().ok_or_else(|| anyhow::anyhow!("editorPatch must be an object"))?;
                 for (key, value) in fields {
-                    if !["color", "t3_skill_mentions_disabled"].contains(&key.as_str()) {
+                    if !["color", "t3_skill_mentions_disabled", "send_phrase_override"].contains(&key.as_str()) {
                         return Err(anyhow::anyhow!("Unknown editorPatch field"));
                     }
                     patch[key] = value.clone();

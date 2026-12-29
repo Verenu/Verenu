@@ -322,7 +322,7 @@ fn version_40_dictionary_and_expiration_variants_migrate_without_losing_data() {
             assert_eq!(entry.replacement_confidence, if confidence_variant { "high" } else { "default" });
             let conn = db.lock().unwrap();
             let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-            assert_eq!(version, 42);
+            assert_eq!(version, crate::data::db::SCHEMA_VERSION);
             let count: i64 = conn.query_row("SELECT COUNT(*) FROM vocabulary_expiration_settings", [], |row| row.get(0)).unwrap();
             assert_eq!(count, 1);
         }
@@ -345,7 +345,7 @@ fn agent_tables_migrate_from_master_version_36() {
         finish_agent_change(&db, id, true).unwrap();
         let conn = db.lock().unwrap();
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, 42);
+        assert_eq!(version, crate::data::db::SCHEMA_VERSION);
     }
     std::fs::remove_file(path).unwrap();
 }
@@ -379,7 +379,7 @@ fn agent_schema_upgrades_preserve_existing_usage_and_audit() {
             let row: (Option<i64>, Option<i64>) = conn.query_row("SELECT vocabulary_replacements, snippet_expansions FROM transcriptions", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
             assert_eq!(row, (None, None));
             let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-            assert_eq!(current, 42);
+            assert_eq!(current, crate::data::db::SCHEMA_VERSION);
         }
         std::fs::remove_file(path).unwrap();
     }
@@ -1151,7 +1151,7 @@ fn open_self_heals_database_stuck_at_v2_with_legacy_dictionary() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .expect("version");
-    assert_eq!(version, 42);
+    assert_eq!(version, crate::data::db::SCHEMA_VERSION);
     drop(conn);
     drop(db);
     let _ = std::fs::remove_file(&path);

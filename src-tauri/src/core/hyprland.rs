@@ -315,6 +315,26 @@ pub(crate) fn dispatch_paste_for_target(class_name: &str, tags: &[String]) -> Re
     Ok(())
 }
 
+/// Presses Enter in one window. The key names the window, so it cannot reach another one that
+/// takes the focus at the last moment.
+#[cfg(target_os = "linux")]
+pub(crate) fn dispatch_enter(address: &str) -> Result<(), String> {
+    for state in ["down", "up"] {
+        let expression = format!(
+            "hl.dsp.send_key_state({{ mods = '', key = 'RETURN', state = '{state}', window = 'address:{address}' }})"
+        );
+        dispatch(
+            &expression,
+            "Hyprland Enter IPC unavailable",
+            "Hyprland could not press Enter in the original target",
+        )?;
+        if state == "down" {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn move_window(address: &str, x: i32, y: i32) -> Result<(), String> {
     let selector = format!("address:{address}");
