@@ -139,20 +139,23 @@ mod tests {
         let socket = Socket::from(near.try_clone().unwrap());
         retry_within(&socket, Duration::from_secs(2));
         let before = look(&socket).expect("the system describes connections");
-        // More than the other side takes in without reading.
         near.set_nonblocking(true).unwrap();
-        let mut sent = 0;
-        let settle = || { let mut last = look(&socket).unwrap(); loop { std::thread::sleep(Duration::from_millis(100)); let now = look(&socket).unwrap(); if now == last { return now; } last = now; } };
-        while let Ok(more) = near.write(&[7; 65536]) { sent += more; }
-        let stuck = settle();
-        // Windows does not count bytes that a full receiver keeps it from sending.
-        assert!(stuck.waiting > 0 || cfg!(windows), "{before:?} {stuck:?}");
+        let settle = || { let mut last = look(&socket).unwrap(); loop { std::thread::sleep(Duration::from_millis(40)); let now = look(&socket).unwrap(); if (now.waiting, now.heard) == (last.waiting, last.heard) { return now; } last = now; } };
+        // Until the other side takes no more in without reading. Its buffer grows for a while.
+        let (mut sent, mut stuck) = (0, before);
+        for _ in 0..200 {
+            while let Ok(more) = near.write(&[7; 65536]) { sent += more; }
+            stuck = settle();
+            // Windows only counts what is on its way, which is nothing by then.
+            if stuck.waiting > 0 || cfg!(windows) { break; }
+        }
+        assert!(stuck.waiting > 0 || cfg!(windows), "{sent} bytes, {before:?} {stuck:?}");
         assert_ne!(stuck.heard, before.heard, "a part was confirmed");
         far.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         far.read_exact(&mut vec![0; sent]).unwrap();
         let after = settle();
         assert_eq!(after.waiting, 0);
-        assert_ne!(after.heard, stuck.heard, "the rest was confirmed: {stuck:?} {after:?}");
+        assert!(after.heard != stuck.heard || stuck.waiting == 0, "the rest was confirmed: {stuck:?} {after:?}");
         assert!(after.round_trip < Duration::from_secs(1));
     }
 }
