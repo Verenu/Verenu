@@ -29,8 +29,9 @@ This document is the practical release checklist for Verenu. For release note wo
   nightly has the same problem, and stops the release if this nightly would add it.
   PR Checks fails on both.
 - **Retries.** Only failed jobs run again. A job that got no runner, which happens
-  to Macs, can wait again up to 15 times. Any other job gets one second chance.
-  Nothing is published while a required check fails.
+  to Macs, can wait again up to 15 times. Any other job, including one that ran
+  out of time, gets one second chance. Nothing is published while a required
+  check fails.
 - **Failure issue.** When the retries are used up, one GitHub issue names the job
   and the test. Later failures update it, and the next published nightly closes it.
 
