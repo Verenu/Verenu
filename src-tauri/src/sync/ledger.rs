@@ -380,7 +380,7 @@ pub fn base(conn: &Connection, peer: &str, op: &SyncOp, connection: i64) -> Resu
     let found: Option<(u32, String)> = conn.query_row_cached(
         "SELECT hash, payload FROM sync_shapes WHERE device_uuid=?1 AND table_name=?2 AND row_uuid=?3 AND (sent_in IS NULL OR sent_in=?4) ORDER BY id DESC LIMIT 1",
         params![peer, op.table, op.row_uuid, connection], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-    Ok(found.map(|(hash, payload)| anyhow::Ok((hash, serde_json::from_str(&payload)?))).transpose()?)
+    found.map(|(hash, payload)| anyhow::Ok((hash, serde_json::from_str(&payload)?))).transpose()
 }
 
 pub fn shape(conn: &Connection, peer: &str, table: &str, row: &str, hash: u32) -> Result<Option<Value>> {

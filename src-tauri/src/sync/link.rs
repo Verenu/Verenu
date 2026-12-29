@@ -277,6 +277,7 @@ struct Session<'a> {
 
 /// Runs a link until either side ends it. `changed` moves whenever local data may have
 /// changed. `dialed` is true on the device that opened the connection.
+#[allow(clippy::too_many_arguments)]
 pub async fn run<S>(
     db: &DbHandle, host: &dyn SyncHost, stream: S, peer: &str, dialed: bool,
     mut changed: watch::Receiver<u64>, mut control: Control, mut event: impl FnMut(Event),

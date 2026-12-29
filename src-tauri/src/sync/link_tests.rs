@@ -52,7 +52,10 @@ impl Device {
             "SELECT 'dictation '||uuid||raw_text||clean_text||created_at||words FROM transcriptions",
             "SELECT 'call '||a.uuid||t.uuid||a.model||a.input_chars||a.output_chars FROM api_calls a JOIN transcriptions t ON t.id=a.transcription_id",
             "SELECT 'snippet '||uuid||trigger||expansion FROM snippets",
-            "SELECT 'stamp '||table_name||row_uuid||op||ts_ms||origin||origin_seq FROM sync_log l WHERE table_name IN ('dictionary','snippets','transcriptions','api_calls','user_deleted_transcription')
+            "SELECT DISTINCT 'deleted '||row_uuid FROM sync_log WHERE table_name='user_deleted_transcription'",
+            // A word both devices added is kept once. The copy that lost is gone on both, which one
+            // side records as a delete and the other as an entry without a row.
+            "SELECT 'stamp '||table_name||row_uuid||CASE WHEN table_name='dictionary' AND NOT EXISTS (SELECT 1 FROM dictionary WHERE uuid=l.row_uuid) THEN 'delete' ELSE op END||ts_ms||origin||origin_seq FROM sync_log l WHERE table_name IN ('dictionary','snippets','transcriptions','api_calls')
                AND seq=(SELECT MAX(seq) FROM sync_log n WHERE n.table_name=l.table_name AND n.row_uuid=l.row_uuid)
                AND NOT (table_name IN ('transcriptions','api_calls') AND NOT EXISTS (SELECT 1 FROM transcriptions WHERE uuid=l.row_uuid UNION SELECT 1 FROM api_calls WHERE uuid=l.row_uuid))",
         ] {
@@ -456,4 +459,104 @@ fn new_rows_are_named_by_time_and_place_and_never_twice() {
     for index in 0..50 { conn.execute("INSERT INTO dictionary(term) VALUES (?1)", [format!("quiet {index}")]).unwrap(); }
     let quiet = "SELECT COUNT(DISTINCT uuid) FROM dictionary WHERE term LIKE 'quiet %' AND uuid NOT LIKE '%1111111111'";
     assert_eq!(count(&conn, quiet), 50);
+}
+
+/// A repeatable stream of random numbers.
+struct Chance(u64);
+
+impl Chance {
+    fn below(&mut self, limit: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (z ^ (z >> 31)) % limit
+    }
+}
+
+/// Something a person does on one device. Returns the dictation it deleted.
+fn work(device: &Device, chance: &mut Chance, step: u64) -> Option<String> {
+    let pick = |chance: &mut Chance, sql: &str| {
+        let ids: Vec<i64> = device.db.lock().unwrap().prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        (!ids.is_empty()).then(|| ids[chance.below(ids.len() as u64) as usize])
+    };
+    let mut deleted = None;
+    match chance.below(10) {
+        0..=3 => { for part in 0..=chance.below(4) { device.dictate(&format!("step {step} part {part} {RAW}"), &format!("Step {step} part {part}. {CLEAN}")); } }
+        4 => { let _ = db::insert_dictionary_entry_returning(&device.db, &format!("Word{}", chance.below(40)), None, None); }
+        5 => { let _ = db::insert_context_returning(&device.db, &format!("Context {step}"), None, Some("formal"), None, Some("Write numbers as digits and never use bullet points."), false); }
+        6 => if let Some(id) = pick(chance, "SELECT id FROM contexts WHERE NOT is_everywhere") { let _ = db::update_context(&device.db, id, &format!("Renamed {step}")); }
+        7 => if let Some(id) = pick(chance, "SELECT id FROM contexts WHERE NOT is_everywhere") {
+            if chance.below(4) == 0 { db::delete_context(&device.db, id).unwrap(); } else { let _ = db::insert_dictionary_entry_returning(&device.db, &format!("Word{}", chance.below(40)), None, Some(id)); }
+        }
+        8 => if let Some(id) = pick(chance, "SELECT id FROM dictionary") { db::delete_dictionary_entry(&device.db, id).unwrap(); }
+        _ => if let Some(id) = pick(chance, "SELECT id FROM transcriptions") {
+            deleted = Some(device.db.lock().unwrap().query_row("SELECT raw_text FROM transcriptions WHERE id=?1", [id], |r| r.get(0)).unwrap());
+            device.delete_dictation(id);
+        }
+    }
+    device.poke();
+    deleted
+}
+
+/// One session of the older protocol, which a device falls back to, cut after `limit` bytes.
+async fn older_session(a: &Device, b: &Device, limit: u64) {
+    let (mut near, near_wire) = tokio::io::duplex(1 << 20);
+    let (mut far, far_wire) = tokio::io::duplex(1 << 20);
+    tokio::spawn(carry(near_wire, far_wire, limit, Arc::default(), Arc::default()));
+    let peer = |device: &Device, other: &Device| sync_store::get_peer(&device.db.lock().unwrap(), other.uuid).unwrap().unwrap();
+    let (to_b, to_a) = (peer(a, b), peer(b, a));
+    let (left, right) = tokio::join!(
+        async { let result = super::engine::run_session(&a.db, a.host.as_ref(), &mut near, true, &to_b).await; drop(near); result.is_ok() },
+        async { let result = super::engine::run_session(&b.db, b.host.as_ref(), &mut far, false, &to_a).await; drop(far); result.is_ok() },
+    );
+    if left || right { a.poke(); b.poke(); }
+}
+
+/// Three devices work, and links between them open, break anywhere, and fall back to the
+/// older protocol, all at random. `VERENU_SYNC_SEEDS=first..last` runs more of them.
+#[tokio::test]
+async fn three_devices_agree_after_random_work_and_random_cuts() {
+    let seeds = std::env::var("VERENU_SYNC_SEEDS").ok().and_then(|range| { let (first, last) = range.split_once("..")?; Some(first.parse().ok()?..last.parse().ok()?) }).unwrap_or(0..2u64);
+    for seed in seeds {
+        let mut chance = Chance(seed);
+        let devices = [Device::new(A), Device::new(B), Device::new(C)];
+        let pairs = [(0, 1), (1, 2), (0, 2)];
+        // Every other time, the first and the last device only know each other through the second.
+        let pairs = &pairs[..if seed % 2 == 0 { 2 } else { 3 }];
+        for &(a, b) in pairs { devices[a].pair(&devices[b]); }
+        let mut links: Vec<Option<Joined>> = pairs.iter().map(|_| None).collect();
+        let (mut made, mut deleted) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        for step in 0..60 {
+            for turn in 0..=chance.below(2) { deleted.extend(work(&devices[chance.below(3) as usize], &mut chance, step * 3 + turn)); }
+            for device in &devices {
+                let conn = device.db.lock().unwrap();
+                made.extend(conn.prepare("SELECT raw_text FROM transcriptions").unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap));
+            }
+            let chosen = chance.below(pairs.len() as u64) as usize;
+            let (a, b) = (&devices[pairs[chosen].0], &devices[pairs[chosen].1]);
+            match chance.below(5) {
+                0 | 1 => { if let Some(link) = links[chosen].take() { link.close().await; } links[chosen] = Some(join_until(a, b, 200 + chance.below(9000))); }
+                2 => { if let Some(link) = links[chosen].take() { link.close().await; } older_session(a, b, 500 + chance.below(60_000)).await; }
+                3 => tokio::time::sleep(Duration::from_millis(chance.below(12))).await,
+                _ => {}
+            }
+        }
+        for link in links.into_iter().flatten() { link.close().await; }
+        // Two rounds, so that what the last pair learns also reaches the first.
+        for &(a, b) in pairs.iter().chain(pairs) { let link = join(&devices[a], &devices[b]); link.flush().await; link.close().await; }
+        let expected: Vec<String> = made.difference(&deleted).cloned().collect();
+        let only = |x: &[String], y: &[String]| x.iter().filter(|row| !y.contains(row)).cloned().collect::<Vec<_>>();
+        for device in &devices {
+            let texts: Vec<String> = device.db.lock().unwrap().prepare("SELECT raw_text FROM transcriptions ORDER BY raw_text").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+            assert!(texts == expected, "seed {seed}: {} lacks {:#?}, has too much {:#?}, {} for {}", device.uuid, only(&expected, &texts), only(&texts, &expected), texts.len(), expected.len());
+            assert_eq!(device.count("SELECT COUNT(*) FROM api_calls"), expected.len() as i64 * device.count("SELECT COALESCE(MAX(n),0) FROM (SELECT COUNT(*) n FROM api_calls GROUP BY transcription_id)"), "seed {seed}");
+            // Two differences are older than the link and the same without it. A word that one device
+            // removed and another used at the same time waits for the person's review on some devices.
+            // A word that is gone may be remembered by its text alone.
+            let shared = |device: &Device| device.contents().into_iter().filter(|row| !row.starts_with("member ") && !(row.starts_with("stamp dictionary") && row.contains("delete"))).collect::<Vec<_>>();
+            let (mine, first) = (shared(device), shared(&devices[0]));
+            assert!(mine == first, "seed {seed}: {} has {:#?}, the first has {:#?}", device.uuid, only(&mine, &first), only(&first, &mine));
+        }
+    }
 }
