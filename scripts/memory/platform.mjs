@@ -40,12 +40,14 @@ function fullName(pid, name) {
   try { return path.basename(readlinkSync(`/proc/${pid}/exe`)); } catch { return name; }
 }
 
+export const hasMark = (environment, mark) => environment.split('\0').includes(`VERENU_MEMORY_MARK=${mark}`);
+
 function linux(mark) {
   const list = () => readdirSync('/proc').filter((name) => /^\d+$/.test(name)).flatMap((pid) => {
     try {
       const one = { pid: Number(pid), ...parseStat(readFileSync(`/proc/${pid}/stat`, 'utf8')) };
       let marked = false;
-      try { marked = readFileSync(`/proc/${pid}/environ`, 'utf8').includes(`VERENU_MEMORY_MARK=${mark}`); } catch {}
+      try { marked = hasMark(readFileSync(`/proc/${pid}/environ`, 'utf8'), mark); } catch {}
       return [{ ...one, marked }];
     } catch { return []; }
   });
@@ -97,6 +99,10 @@ function linux(mark) {
     },
     reopen: again,
     quit: (child) => child.kill('SIGTERM'),
+    // Listed now, not before the quit, so a number that another process has by then is never used.
+    endRest() {
+      for (const { pid, marked } of list()) { if (marked) { try { process.kill(pid, 'SIGKILL'); } catch {} } }
+    },
   };
 }
 
