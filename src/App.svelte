@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { appStore } from './lib/stores';
   import { cleanupPromptEditor } from './lib/stores.svelte';
-  import { isWindows, isLinuxDesktop } from './lib/platform';
+  import { isMac, isWindows, isLinuxDesktop } from './lib/platform';
   import Sidebar from './lib/components/layout/Sidebar.svelte';
   import Home from './lib/views/Home.svelte';
   import DeferredView from './lib/components/DeferredView.svelte';
@@ -84,6 +85,8 @@
     canMaximize?: boolean;
   };
 
+  /** In full screen macOS takes the traffic lights away, and the space for them goes too. */
+  let macFullscreen = $state(false);
   let titleBarMetrics = $state.raw<NativeTitleBarMetrics | null>(null);
   const showWindowControls = isLinuxDesktop && (isTauriRuntime() ||
     (import.meta.env.DEV && localStorage.getItem('verenu-dev-window-controls') === '1'));
@@ -365,6 +368,7 @@
     let stopProviderStatusChecks: (() => void) | undefined;
     let stopSyncListeners: (() => void) | undefined;
     let stopTitleBarMetricsListener: (() => void) | undefined;
+    let stopFullscreenListener: (() => void) | undefined;
     let stopModelNoticeListener: (() => void) | undefined;
     let stopConsentListener: (() => void) | undefined;
     let stopAgentContextsListener: (() => void) | undefined;
@@ -460,6 +464,18 @@
       listen<NativeTitleBarMetrics>('verenu:native-titlebar-metrics', (event) => applyNativeTitleBarMetrics(event.payload))
         .then((unlisten) => { stopTitleBarMetricsListener = unlisten; })
         .catch((error) => console.error('Failed to listen for native title bar metrics:', error));
+    }
+
+    if (isMac && isTauriRuntime()) {
+      const mainWindow = getCurrentWindow();
+      const readFullscreen = () => mainWindow.isFullscreen()
+        .then((fullscreen) => { macFullscreen = fullscreen; })
+        .catch((error) => console.error('Failed to read full screen state:', error));
+      void readFullscreen();
+      // Tauri also sends this when a full screen change has finished.
+      mainWindow.onResized(readFullscreen)
+        .then((unlisten) => { if (mounted) stopFullscreenListener = unlisten; else unlisten(); })
+        .catch((error) => console.error('Failed to listen for full screen changes:', error));
     }
 
     async function readSettingsWithRetry<T>(read: () => Promise<T>, attempts = 5): Promise<T> {
@@ -708,6 +724,7 @@
       if (stopProviderStatusChecks) stopProviderStatusChecks();
       if (stopSyncListeners) stopSyncListeners();
       if (stopTitleBarMetricsListener) stopTitleBarMetricsListener();
+      stopFullscreenListener?.();
       stopModelNoticeListener?.();
       stopConsentListener?.();
       stopAgentContextsListener?.();
@@ -734,6 +751,7 @@
   class="app"
   class:app-windows={isWindows}
   class:app-linux={isLinuxDesktop}
+  class:app-macos={isMac && !macFullscreen}
   data-android={isAndroid ? 'true' : 'false'}
   data-width-class={viewport.widthClass}
   data-compact-nav={compactNav ? 'true' : 'false'}
@@ -742,7 +760,7 @@
   {#if !compactNav && appStore.setupComplete !== false && !consentPrompt && !deletionPending}
     <button type="button" class="skip-link" onclick={skipToContent}>Skip to content</button>
   {/if}
-  {#if isLinuxDesktop}
+  {#if isLinuxDesktop || (isMac && !macFullscreen)}
     <div class="native-drag-region" data-tauri-drag-region aria-hidden="true"></div>
   {/if}
   {#if deletionPending}
@@ -894,6 +912,14 @@
     --native-chrome-inline-clearance: max(0px, calc(var(--native-caption-right-inset, 44px) - var(--page-pad-x) + 8px));
     --native-chrome-below-clearance: max(0px, calc(var(--native-titlebar-height, 36px) - var(--page-pad-y) + 8px));
   }
+
+  /* The traffic lights lie over the top of the sidebar, and what starts there moves down by this much. */
+  .app.app-macos {
+    --native-titlebar-height: 28px;
+    --native-caption-right-inset: 0px;
+    --traffic-lights: 22px;
+  }
+  .app.app-macos .skip-link { left: 84px; }
 
   :global(.app.app-linux .native-chrome-corner--inline) {
     margin-right: var(--native-chrome-inline-clearance);

@@ -40,11 +40,11 @@
 <style>
   /* Under the sidebar's rows and their highlight, and gone before the second row. */
   .nightly-art {
-    --fade: linear-gradient(#000 30px, rgb(0 0 0 / 0.86) 42px, rgb(0 0 0 / 0.58) 55px, rgb(0 0 0 / 0.28) 68px, rgb(0 0 0 / 0.08) 79px, transparent 88px);
+    --fade: linear-gradient(to top, transparent, rgb(0 0 0 / 0.08) 9px, rgb(0 0 0 / 0.28) 20px, rgb(0 0 0 / 0.58) 33px, rgb(0 0 0 / 0.86) 46px, #000 58px);
     position: absolute;
     z-index: -1;
     inset: 0 0 auto;
-    height: 88px;
+    height: calc(88px + var(--traffic-lights, 0px));
     overflow: hidden;
     pointer-events: none;
     -webkit-mask-image: var(--fade);
@@ -102,10 +102,11 @@
     --calm: oklch(from var(--night) 0.2 calc(c * 0.36) h);
   }
 
-  .layer { position: absolute; inset: 0; }
+  /* Moves down with the logo it reflects. The sky above it is part of the drawing. */
+  .layer { position: absolute; inset: var(--traffic-lights, 0px) 0 0; }
   /* Each on its own surface, so the detailed one under the ripples is painted once. */
   .moving .layer { will-change: transform; }
-  .layer > :global(svg) { display: block; }
+  .layer > :global(svg) { display: block; overflow: visible; }
 
   .nightly-art :global(:is(.star, .glint, .boat)) { transform-box: fill-box; transform-origin: center; }
   /* Plays through once and stops, so a window left open costs nothing. */

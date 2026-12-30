@@ -4,6 +4,8 @@
  */
 export const LAKE_WIDTH = 220;
 export const LAKE_HEIGHT = 88;
+/** Sky above the picture's top edge. Only macOS shows it, behind the traffic lights. */
+export const SKY_ABOVE = 22;
 
 type Point = [x: number, y: number];
 type Stop = [offset: number, color: string, opacity?: number];
@@ -115,6 +117,12 @@ const CASSIOPEIA: [x: number, y: number, size: number][] = [
   [116, 8.4, 0.62], [120.4, 12.6, 0.7], [125.2, 9.9, 0.78], [129.8, 13.8, 0.58], [134.2, 10.4, 0.55],
 ];
 
+/** Stars in the sky above the picture, clear of the traffic lights. */
+const HIGH_STARS: [x: number, y: number, r: number][] = [
+  [12, -3, 0.3], [84, -9, 0.4], [97, -15, 0.3], [109, -6, 0.45], [128, -17, 0.35], [139, -8, 0.3],
+  [160, -13, 0.55], [176, -6, 0.35], [188, -16, 0.3], [201, -10, 0.5], [213, -18, 0.3],
+];
+
 /** Bright stars above the peaks twinkle. The rest hold still behind the mountains. */
 function stars(): Picture {
   const random = seeded(77);
@@ -131,6 +139,7 @@ function stars(): Picture {
     if (bright > 0.12 && y < 17) moving += star(` class="star" style="--i:${i % 6}"`);
     else still += star('');
   }
+  for (const [x, y, r] of HIGH_STARS) still += `<circle cx="${x}" cy="${y}" r="${r}" opacity="${round(r * 1.2)}"/>`;
   CASSIOPEIA.forEach(([x, y, size], i) => {
     still += `<circle cx="${x}" cy="${y}" r="${round(size * 4)}" fill="${fill(`star${i}`)}"/>`;
     moving += `<circle cx="${x}" cy="${y}" r="${round(size * 0.8)}" opacity=".95" class="star" style="--i:${i}"/>`;
@@ -319,7 +328,7 @@ export function moonlitLake(): Picture {
   const boatAt = 'transform="translate(139 46.4)"';
 
   const still = `<defs>${definitions()}</defs>`
-    + `<path d="M0 0H${LAKE_WIDTH}V${y + 1}H0z" fill="${fill('sky')}"/>${sky.still}<path d="M0 0H${LAKE_WIDTH}V${y}H0z" fill="${fill('halo')}"/>${moon()}`
+    + `<path d="M0 ${-SKY_ABOVE}H${LAKE_WIDTH}V${y + 1}H0z" fill="${fill('sky')}"/>${sky.still}<path d="M0 ${-SKY_ABOVE}H${LAKE_WIDTH}V${y}H0z" fill="${fill('halo')}"/>${moon()}`
     + `<path d="${far.shape}" fill="${fill('far')}"/><path d="${far.lit}" fill="${fill('far-lit')}"/>`
     + `<path d="${lens(60, 33, 130, 3)}${lens(150, 34, 120, 3)}" fill="var(--mist)" filter="${fill('blur-mist')}" opacity=".7"/>`
     + `<path d="${hills.shape}" fill="${fill('hills')}"/><path d="${hills.lit}" fill="${fill('hills-lit')}"/>`
