@@ -87,10 +87,15 @@ function Family([int]$root, [string]$folder) {
     $all | Where-Object { $family.ContainsKey([int]$_.ProcessId) }
 }
 
-# Ends what is left of this run. A number that another process has by now does not count.
+# Ends what is left of this run. A number that another process has by now does not count, and cannot
+# change hands between the look and the end, because Windows keeps it while the handle is open.
 function End-Owned {
-    foreach ($one in Get-CimInstance Win32_Process -Property ProcessId, CreationDate) {
-        if ($one.CreationDate -and $script:owned[[int]$one.ProcessId] -eq $one.CreationDate) { Stop-Process -Id $one.ProcessId -Force -ErrorAction SilentlyContinue }
+    foreach ($id in $script:owned.Keys) {
+        try {
+            $process = [System.Diagnostics.Process]::GetProcessById($id)
+            $null = $process.Handle
+            if ([Math]::Abs(($process.StartTime - $script:owned[$id]).TotalMilliseconds) -lt 10) { $process.Kill() }
+        } catch { } finally { if ($process) { $process.Dispose(); $process = $null } }
     }
 }
 

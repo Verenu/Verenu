@@ -108,6 +108,22 @@ mod mute_tests {
 
     #[test]
     #[cfg(target_os = "linux")]
+    fn a_refused_promise_does_not_lock_up() {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let promise = super::promise_remote_mute();
+            assert!(promise.is_some() && !super::refuse_remote_mutes());
+            drop(promise);
+            assert!(super::refuse_remote_mutes());
+            let refused = super::promise_remote_mute().is_none();
+            super::allow_remote_mutes();
+            done.send(refused && super::promise_remote_mute().is_some()).unwrap();
+        });
+        assert!(finished.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn a_mute_that_was_promised_holds_a_restart_back_and_none_is_promised_during_one() {
         let mut owners = MuteOwners::default();
         assert!(owners.promise());
@@ -257,7 +273,8 @@ pub(crate) struct RemoteMutePromise(());
 /// None while Verenu restarts itself. The other device tries again.
 pub(crate) fn promise_remote_mute() -> Option<RemoteMutePromise> {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
-    owners.promise().then_some(RemoteMutePromise(()))
+    // Not `then_some`: a promise that is made and dropped here would wait for this very lock.
+    owners.promise().then(|| RemoteMutePromise(()))
 }
 
 impl Drop for RemoteMutePromise {

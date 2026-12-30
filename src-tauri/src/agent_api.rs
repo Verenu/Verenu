@@ -253,7 +253,8 @@ impl Client {
 impl Approvals {
     #[cfg(target_os = "linux")]
     fn stop(&mut self, now: Instant) -> bool {
-        self.stopped = !(self.pending.as_ref().is_some_and(|pending| pending.expires > now)
+        self.expire(now);
+        self.stopped = !(self.pending.is_some()
             || self.refusals.iter().any(|at| now.duration_since(*at) < DENIAL_WINDOW)
             || self.prompts.iter().any(|at| now.duration_since(*at) < PROMPT_WINDOW));
         self.stopped
@@ -1657,6 +1658,7 @@ mod tests {
         let mut approvals = Approvals::default();
         approvals.request([1; 32], false, None, now).unwrap();
         assert!(!approvals.stop(now));
+        assert!(!approvals.stop(now + APPROVAL_LIFETIME), "one that nobody answered counts as refused");
         let later = now + APPROVAL_LIFETIME + DENIAL_WINDOW + PROMPT_WINDOW;
         assert!(approvals.stop(later));
         assert!(matches!(approvals.request([2; 32], false, None, later), Err(ApprovalError::AnotherPending)));
