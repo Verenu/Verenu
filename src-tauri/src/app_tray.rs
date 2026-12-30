@@ -1161,13 +1161,14 @@ fn resolve_icon_theme(app: &AppHandle, theme_hint: Option<Theme>) -> IconTheme {
                 Some(cached_system_theme(None))
             }
             #[cfg(not(target_os = "linux"))]
-            // The pill is there when the main window is closed.
-            ["main", "pill"].iter().find_map(|label| app.get_webview_window(label)).and_then(|window| window.theme().ok()).or_else(|| {
+            {
+                // The pill is there when the main window is closed.
+                let window = ["main", "pill"].iter().find_map(|label| app.get_webview_window(label));
+                let theme = window.and_then(|window| window.theme().ok());
                 #[cfg(native_pill)]
-                return Some(if system_is_dark() { Theme::Dark } else { Theme::Light });
-                #[cfg(not(native_pill))]
-                None
-            })
+                let theme = theme.or_else(|| Some(if system_is_dark() { Theme::Dark } else { Theme::Light }));
+                theme
+            }
         }) {
             Some(Theme::Dark) => IconTheme::Dark,
             _ => IconTheme::Light,
