@@ -7,6 +7,7 @@ import './ui.css';
 import './mobile.css';
 import './phone.css';
 import { initializeDevSession, isBrowserDevSession } from './lib/devSession';
+import { startLocalTime } from './lib/localTime.svelte';
 import { installFrontendLogForwardingIfTauri } from './lib/frontendLog';
 import { watchAppBadges } from './lib/appBadges.svelte';
 
@@ -19,7 +20,7 @@ async function start() {
   let App: typeof import('./App.svelte').default;
   try {
     await initializeDevSession();
-    App = (await import('./App.svelte')).default;
+    [App] = await Promise.all([import('./App.svelte').then((module) => module.default), startLocalTime()]);
     await (await import('./lib/pageMemory.svelte')).restorePage();
   } catch (error) {
     const root = document.getElementById('app') as HTMLElement;

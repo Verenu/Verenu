@@ -9,6 +9,7 @@ import {
   type PipelineTrace,
   type StructuredLogEntry,
 } from './diagnostics';
+import { formatLocal } from './localTime.svelte';
 
 export type FindingSeverity = 'bad' | 'warn' | 'info';
 export type FindingView = 'dictations' | 'logs' | 'resources';
@@ -335,7 +336,7 @@ export function buildReport(snapshot: DiagnosticsSnapshot, frontend: readonly Fr
 }
 
 export function clockTime(ms: number | null | undefined): string {
-  return ms ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
+  return ms ? formatLocal(ms, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
 }
 
 export function ago(ms: number, now = Date.now()): string {

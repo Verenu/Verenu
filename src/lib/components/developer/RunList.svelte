@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
+  import { formatLocal } from '../../localTime.svelte';
   import { unfold } from '../../motion';
   import { formatDuration, type SpanRecord } from '../../diagnostics';
   import { stageLabel } from '../../diagnosticsInsights';
@@ -14,7 +15,7 @@
     oncopy?: (run: Run) => void;
   } = $props();
 
-  const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const clock = (ms: number) => formatLocal(ms, { hour: 'numeric', minute: '2-digit' });
   const longest = $derived(Math.max(1, ...runs.flatMap((run) => run.stages.map((stage) => stage.ms ?? 0))));
 
   function words(stage: RunStage): string {

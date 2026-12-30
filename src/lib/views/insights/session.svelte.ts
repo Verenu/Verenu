@@ -1,4 +1,5 @@
 import { listenForSyncCompletion } from '../../syncStore.svelte';
+import { localDay } from '../../localTime.svelte';
 import { listen } from '../../tauri';
 import type { PricingSnapshot } from './pricing';
 import type { ChartMetric, InsightsTab } from './story';
@@ -27,24 +28,21 @@ let pricing: PricingSnapshot | null = null;
 
 const keyOf = (range: InsightsRange, contextId: number | null) => `${range}:${contextId ?? 'all'}`;
 
-/** Local calendar day, so a result from yesterday is never shown as today. */
-function today(): string {
-  return new Date().toDateString();
-}
-let day = today();
+/** The day the results are from, so one from yesterday is never shown as today. */
+let day = '';
 
 export function cachedInsights(range: InsightsRange, contextId: number | null): InsightsPayload | null {
-  if (day !== today()) {
+  if (day !== localDay()) {
     results.clear();
-    day = today();
+    day = localDay();
   }
   return results.get(keyOf(range, contextId)) ?? null;
 }
 
 export function rememberInsights(range: InsightsRange, contextId: number | null, payload: InsightsPayload): void {
-  if (day !== today()) {
+  if (day !== localDay()) {
     results.clear();
-    day = today();
+    day = localDay();
   }
   const key = keyOf(range, contextId);
   results.delete(key);

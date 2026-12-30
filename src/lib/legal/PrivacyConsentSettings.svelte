@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { formatIpcError } from '../errors';
+  import { formatLocal } from '../localTime.svelte';
   import Dialog from '../components/Dialog.svelte';
   import Disclosure from '../components/Disclosure.svelte';
   import LegalLinks from './LegalLinks.svelte';
@@ -24,7 +25,7 @@
   const canAccept = $derived(status === 'skipped' || status === 'unanswered' || status === 'update_required');
   const acceptedOn = $derived(
     consentStore.state?.acceptedAt
-      ? new Date(consentStore.state.acceptedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+      ? formatLocal(new Date(consentStore.state.acceptedAt), { year: 'numeric', month: 'short', day: 'numeric' })
       : null,
   );
 

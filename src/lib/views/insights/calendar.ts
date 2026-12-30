@@ -1,3 +1,4 @@
+import { localDay } from '../../localTime.svelte';
 import { parseLocalDay } from './helpers';
 import type { InsightsDay } from './types';
 
@@ -30,7 +31,7 @@ export function levelEdges(words: number[]): [number, number, number] {
 }
 
 export function buildCalendar(daily: InsightsDay[], weeks: number, historyStartedOn: string | null): CalendarGrid {
-  const last = daily.length ? parseLocalDay(daily[daily.length - 1].day) : new Date();
+  const last = daily.length ? parseLocalDay(daily[daily.length - 1].day) : parseLocalDay(localDay());
   const lastKey = dayKey(last);
   const cursor = new Date(last.getFullYear(), last.getMonth(), last.getDate() + (6 - last.getDay()) - (weeks * 7 - 1), 12);
   const byDay = new Map(daily.map((entry) => [entry.day, entry]));

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { emit, invoke } from '../../tauri';
   import { formatIpcError } from '../../errors';
+  import { formatLocal } from '../../localTime.svelte';
   import { icons } from '../../icons';
   import Callout from '../../components/Callout.svelte';
 
@@ -10,7 +11,7 @@
   let version = 0;
 
   const icon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${icons.eyeOff}</svg>`;
-  const back = $derived(new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  const back = $derived(formatLocal(until, { hour: 'numeric', minute: '2-digit' }));
 
   async function refresh() {
     const started = ++version;

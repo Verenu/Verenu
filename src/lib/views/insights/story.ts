@@ -1,4 +1,5 @@
 import { pctDelta, fmtNumber, parseLocalDay } from './helpers';
+import { localDay } from '../../localTime.svelte';
 import { timeSavedMs } from './analytics';
 import type { InsightsDay, InsightsPayload } from './types';
 
@@ -167,7 +168,7 @@ export function nextMilestone(totalWords: number, recentDaily: InsightsDay[]): M
 }
 
 /** The date `days` from now, with the year once it is not this one. */
-export function fmtFutureDay(days: number, from = new Date()): string {
+export function fmtFutureDay(days: number, from = parseLocalDay(localDay())): string {
   const date = new Date(from.getFullYear(), from.getMonth(), from.getDate() + days);
   return date.toLocaleDateString([], {
     month: 'long', day: 'numeric', ...(date.getFullYear() !== from.getFullYear() ? { year: 'numeric' as const } : {}),
