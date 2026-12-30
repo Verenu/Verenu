@@ -65,6 +65,24 @@ pub fn apply_dock_icon(rgba: &[u8], width: u32, height: u32) -> bool {
     apply_dock_icon_bytes(&png)
 }
 
+/// macOS can move the traffic lights back to their default place when the window changes its look.
+/// They are only put where tauri.conf.json wants them when the content view draws. Call on the main thread.
+pub fn redraw_window_content(window: &tauri::WebviewWindow) {
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    let ns_window = ns_window as *mut AnyObject;
+    if ns_window.is_null() {
+        return;
+    }
+    unsafe {
+        let view: *mut AnyObject = msg_send![ns_window, contentView];
+        if !view.is_null() {
+            let _: () = msg_send![view, setNeedsDisplay: true];
+        }
+    }
+}
+
 fn apply_dock_icon_bytes(bytes: &[u8]) -> bool {
     autoreleasepool(|_| unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];

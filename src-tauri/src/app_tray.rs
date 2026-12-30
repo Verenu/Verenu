@@ -377,11 +377,9 @@ fn apply_native_main_window_chrome(app: &AppHandle, theme_hint: Option<Theme>) {
             IconTheme::Dark => tauri::utils::config::Color(20, 17, 14, 255),
             IconTheme::Light => tauri::utils::config::Color(249, 247, 243, 255),
         };
-        w.set_decorations(true).ok();
+        // The title bar style comes from tauri.conf.json. Setting another one here brings back a bar above the app.
         w.set_background_color(Some(bg)).ok();
-        w.set_title("").ok();
-        w.set_title_bar_style(tauri::TitleBarStyle::Transparent)
-            .ok();
+        crate::system::mac_app::redraw_window_content(&w);
     }
 }
 

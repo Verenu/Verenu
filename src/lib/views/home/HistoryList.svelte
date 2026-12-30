@@ -680,7 +680,7 @@
     background: var(--paper);
   }
   .history-head::after { content: ''; position: absolute; inset: auto 10px 0; height: 1px; background: var(--line); }
-  :global(:is(.app-linux, .app-windows)) .history-head { padding-top: var(--native-titlebar-height, 36px); margin-top: calc(2px - var(--native-titlebar-height, 36px)); }
+  :global(:is(.app-linux, .app-windows, .app-macos)) .history-head { padding-top: var(--native-titlebar-height, 36px); margin-top: calc(2px - var(--native-titlebar-height, 36px)); }
 
   .history-day { flex: 0 0 auto; margin: 0; color: var(--ink-strong); font-size: var(--fs-body); font-weight: 600; line-height: 30px; }
   .history-day span { display: inline-block; }

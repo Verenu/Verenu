@@ -67,6 +67,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Copying a dictation now shows it. A highlight sweeps over the text and the Verenu bars turn into a check. Before, a small green "Copied" appeared.
 - **Style** moved from the sidebar into Settings on desktop. Android keeps its own Style page.
 - Nightly versions on a computer show a moonlit lake behind the logo instead of the BETA tag. It takes your accent color, moves for a few seconds when you open Verenu, and stays still with reduced motion. **Nightly art** in Settings > Appearance turns it off. It is not available with a custom accent, a theme, or Omarchy colors.
+- On macOS, the separate bar across the top of the window is gone. The traffic lights sit in the sidebar above the logo, and in a nightly version the night sky runs up behind them. Drag the top of the window to move it, or double-click there to zoom. In full screen the space for the traffic lights goes too.
 - The line above **Settings** in the sidebar is gone. A long list of context groups now fades out there.
 - The sidebar no longer shows memory use, which Settings > Developer > Resources already has. Emoji icons line up with the other groups, and pinned groups no longer sit apart from the rest.
 - **Turn off theme** in Settings > Appearance goes back to the look you had before the theme, however many changes you made since. A **No theme** tile does the same.

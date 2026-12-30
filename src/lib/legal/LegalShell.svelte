@@ -1,11 +1,13 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { isMac } from '../platform';
 
   let { left, right, children }: { left?: Snippet; right?: Snippet; children: Snippet } = $props();
 </script>
 
 <!-- A full-window page over the app for terms and deletion, which nothing may be reached behind. -->
 <div class="legal-shell">
+  {#if isMac}<div class="drag" data-tauri-drag-region aria-hidden="true"></div>{/if}
   <div class="content scroll-styled"><div class="page">{@render children()}</div></div>
   <div class="actions">
     <div>{@render left?.()}</div>
@@ -18,6 +20,7 @@
     position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; overflow: hidden;
     padding: var(--safe-top) 0 var(--safe-bottom); background: var(--paper);
   }
+  .drag { position: absolute; z-index: 1; inset: 0 0 auto; height: 28px; }
   .content { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; overflow-y: auto; }
   .page { width: 100%; max-width: 676px; margin: auto; padding: 30px 28px 22px; box-sizing: border-box; }
   .actions {
