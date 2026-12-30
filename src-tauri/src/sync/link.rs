@@ -404,7 +404,7 @@ impl Kept {
 
     fn bytes(&self) -> usize {
         self.texts.iter().flatten().map(String::len).sum::<usize>()
-            + self.ops.iter().map(|change| text_bytes(&change.op) + change.patch.as_ref().map_or(0, |(_, patch)| patch.bytes())).sum::<usize>()
+            + self.ops.iter().map(change_bytes).sum::<usize>()
     }
 
     fn open(self) -> Result<Vec<Change>> {
@@ -414,6 +414,8 @@ impl Kept {
         }).collect()
     }
 }
+
+fn change_bytes(change: &Change) -> usize { text_bytes(&change.op) + change.patch.as_ref().map_or(0, |(_, patch)| patch.bytes()) }
 
 fn text_bytes(op: &SyncOp) -> usize { op.payload.as_ref().map_or(0, |payload| payload.to_string().len()) }
 
@@ -996,10 +998,12 @@ impl<'a> Session<'a> {
     /// in the order in which it was sent. Returns how many messages were saved, and false when
     /// the other device said goodbye.
     fn take(&mut self, mut frame: Frame, event: &mut impl FnMut(Event)) -> Result<(usize, bool)> {
-        let page = if frame.is_page() { frame.page.take().map(Kept::new) } else { None };
+        // A page that is too big to keep, from an older version, is saved the way it came.
+        let small = frame.page.as_ref().is_some_and(|page| page.ops.iter().map(change_bytes).sum::<usize>() <= HOLD_BYTES);
+        let page = if small && frame.is_page() { frame.page.take().map(Kept::new) } else { None };
         let (rows, bytes) = page.as_ref().map_or((0, 0), |page| (page.ops.len(), page.bytes()));
         let more = page.is_none() || self.held.rows + rows > HOLD_ROWS || self.held.bytes + bytes > HOLD_BYTES;
-        let mut saved = if more { self.save_held(event)? } else { 0 };
+        let saved = if more { self.save_held(event)? } else { 0 };
         let Some(page) = page else { return Ok((saved + 1, self.handle(frame, event)?)) };
         let now = Instant::now();
         self.held.since.get_or_insert(now);
@@ -1008,8 +1012,6 @@ impl<'a> Session<'a> {
         self.held.bytes += bytes;
         self.held.asked |= frame.want_ack || self.line.is_some();
         self.held.pages.push(page);
-        // Too big to keep anything with it.
-        if bytes > HOLD_BYTES { saved += self.save_held(event)?; }
         Ok((saved, true))
     }
 
