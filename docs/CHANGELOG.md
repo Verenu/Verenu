@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Apps that run inside Ardia can now reach Verenu, like those in Chrome, Chromium, Brave, Edge and Vivaldi. Add the app's ID under **Settings → Integrations → Browser apps**. Verenu finds Ardia's own profile folder.
 - Fixed settings under **Settings → Text** sometimes not being saved when you change one again right away, such as correcting the send phrase just after pressing Enter. Verenu showed an error and kept the older value.
 - On Linux, Verenu needs about 24 MB in the tray, down from about 320 MB. It loads the web engine only when a window opens. About 15 seconds after you close the window, with nothing left to do, Verenu quietly starts over in the tray to give the engine's memory back. Dictation shortcuts pause for about half a second then.
 - On Linux, Verenu also gives memory back after you dictate. Once you leave the computer alone for a few minutes, it goes back to those 24 MB by itself. Each linked device takes about 10 MB less while nothing is being synced.

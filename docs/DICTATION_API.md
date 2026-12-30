@@ -212,8 +212,9 @@ cancels the recordings your app started through it.
 Start a recording only after a real click in your app's own interface, or on a button
 you check with `event.isTrusted`. Never let a page's script start one.
 
-This works in Chrome, Chromium, Brave, Edge and Vivaldi. Browsers installed through
-Flatpak or Snap cannot start Verenu.
+This works in Chrome, Chromium, Brave, Edge, Vivaldi and Ardia. Open the browser once
+before you add your app's ID, so that Verenu can find its profile folder. Browsers
+installed through Flatpak or Snap cannot start Verenu.
 
 ## Websites
 
