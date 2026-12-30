@@ -19,7 +19,9 @@
   import { lookOf, planMoves, playMoves, type Box, type Look, type Order } from './rearrange';
   import { indexAt, offsets, viewFor, type VirtualView } from './virtualWindow';
   import type { InstalledApp } from '../../appMappings';
-  import { fmtTime, formatAppLabel, historyItems, itemOrder, type Entry, type RenderItem } from './helpers';
+  import { appBadges } from '../../appBadges.svelte';
+  import { readableAppName } from '../insights/appNames';
+  import { fmtTime, historyItems, itemOrder, type Entry, type RenderItem } from './helpers';
 
   type Props = {
     recents: Entry[];
@@ -103,10 +105,11 @@
   const labels = $derived.by(() => {
     const cache = new Map<string, string>();
     const inventory = installedApps;
+    void appBadges.names;
     return (app: string) => {
       let label = cache.get(app);
       if (label === undefined) {
-        label = formatAppLabel(app, inventory);
+        label = readableAppName(app, inventory);
         cache.set(app, label);
       }
       return label;

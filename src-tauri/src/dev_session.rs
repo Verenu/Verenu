@@ -573,6 +573,7 @@ fn allowed(command: &str) -> bool {
             | "get_app_icon"
             | "get_site_icon"
             | "get_cancelled_capture"
+            | "get_app_badge_names"
             | "set_storage_full_simulation"
             | "get_storage_full_simulation"
             | "get_diagnostics_snapshot"

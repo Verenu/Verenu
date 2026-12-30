@@ -17,7 +17,7 @@
   import PhoneInsights from '../phone/PhoneInsights.svelte';
   import PhoneStack from '../phone/PhoneStack.svelte';
   import Segmented from '../components/Segmented.svelte';
-  import { insightsAppName } from './insights/appNames';
+  import { readableAppName } from './insights/appNames';
   import HabitsTab from './insights/HabitsTab.svelte';
   import Overview from './insights/Overview.svelte';
   import PlacesTab from './insights/PlacesTab.svelte';
@@ -49,7 +49,7 @@
   const appNames = $derived(new Map(contextsStore.targets.map((target) => [normalizeExe(target.executable).replace(/\.exe$/, ''), target.app_name])));
   function placeName(name: string, kind: InsightsPlace['kind']): string {
     if (kind === 'site') return name;
-    return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || (phone.on ? phoneAppLabel(name, contextsStore.installedApps) : insightsAppName(name, contextsStore.installedApps));
+    return appNames.get(normalizeExe(name).replace(/\.exe$/, '')) || (phone.on ? phoneAppLabel(name, contextsStore.installedApps) : readableAppName(name, contextsStore.installedApps));
   }
 
   /** Zero stands for every group, since no group has that id. */
