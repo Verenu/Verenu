@@ -34,7 +34,6 @@ impl PillWindow {
         app.get_webview_window("pill").map(Self::Page)
     }
 
-    #[cfg(not(target_os = "linux"))]
     pub(super) fn page(&self) -> Option<&WebviewWindow> {
         match self {
             Self::Page(page) => Some(page),

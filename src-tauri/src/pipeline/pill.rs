@@ -360,6 +360,12 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
 /// The native pill has no window, so the page takes over what it was about to show.
 #[cfg(native_pill)]
 pub(super) fn fall_back_to_page(app: &AppHandle) {
+    // The page takes a moment to load. The pill can change or leave meanwhile, so what it
+    // shows is only read after that.
+    let created = create_pill_if_needed(app);
+    if let Some(pill) = PillWindow::find(app).filter(|_| created) {
+        wait_for_pill_frontend(app, &pill);
+    }
     let (state, message) = CURRENT_PILL_SNAPSHOT
         .lock()
         .map(|snapshot| (snapshot.state.clone(), snapshot.message.clone()))
@@ -369,9 +375,7 @@ pub(super) fn fall_back_to_page(app: &AppHandle) {
             state.pill_placement_stale = true;
         }
     }
-    if state.is_empty() || state == "idle" {
-        create_pill_if_needed(app);
-    } else {
+    if !state.is_empty() && state != "idle" {
         show_native_pill_msg(app, &state, message.as_deref());
     }
 }
@@ -603,6 +607,8 @@ pub(super) fn clickable_rect() -> Option<[i32; 4]> {
 /// `pill_pointer` flips this as the pointer crosses the capsule.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn set_native_click_through(pill: &PillWindow, click_through: bool) {
+    // Where the page is the only one, there is nothing to choose from.
+    #[allow(clippy::infallible_destructuring_match)]
     let pill = match pill {
         PillWindow::Page(pill) => pill,
         #[cfg(native_pill)]
@@ -815,6 +821,13 @@ pub(super) fn put_pill_at(app: &AppHandle, pill: &PillWindow, placement: PillPla
     place_linux_pill(app, false);
     #[cfg(not(target_os = "linux"))]
     let _ = app;
+}
+
+/// Where the pill belongs may be somewhere else now, also if it is not on screen.
+#[cfg(all(native_pill, not(target_os = "linux")))]
+pub(super) fn screens_changed(app: &AppHandle) {
+    with_state(app, (), |state| state.pill_placement_stale = true);
+    move_pill(app, false);
 }
 
 /// The page has noticed its new edge and starts moving, so the window does too.
@@ -1117,6 +1130,11 @@ pub(crate) fn hide_pill(app: &AppHandle) {
         }
     }
     let Some(pill) = PillWindow::find(app) else {
+        // The page that takes over from a native pill may be on its way. It must not show
+        // what is over by then.
+        PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
+        REVEAL_GEN.fetch_add(1, Ordering::SeqCst);
+        publish_to_pill(app, |snapshot| snapshot.set_state("idle", None));
         return;
     };
     PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
