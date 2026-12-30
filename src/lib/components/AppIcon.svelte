@@ -1,6 +1,7 @@
 <script lang="ts" module>
   import { invoke } from '../tauri';
   import { normalizeExe } from '../appMappings';
+  import { appBadges } from '../appBadges.svelte';
   import { createIconCache } from '../iconCache';
 
   const iconCache = createIconCache();
@@ -70,9 +71,16 @@
     }
   }
 
+  let shown = '';
+
   $effect(() => {
-    dataUri = null;
-    needsContrastBackdrop = false;
+    // Another device may have sent an icon that was missing. One that is there stays.
+    void appBadges.version;
+    if (exe !== shown) {
+      shown = exe;
+      dataUri = null;
+      needsContrastBackdrop = false;
+    }
     let cancelled = false;
     loadIcon(exe).then((uri) => {
       if (!cancelled) dataUri = uri;
