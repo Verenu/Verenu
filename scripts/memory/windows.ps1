@@ -94,7 +94,8 @@ function End-Owned {
         try {
             $process = [System.Diagnostics.Process]::GetProcessById($id)
             $null = $process.Handle
-            if ([Math]::Abs(($process.StartTime - $script:owned[$id]).TotalMilliseconds) -lt 10) { $process.Kill() }
+            # The list has whole microseconds, which are ten ticks.
+            if ([Math]::Abs($process.StartTime.Ticks - $script:owned[$id].Ticks) -lt 10) { $process.Kill() }
         } catch { } finally { if ($process) { $process.Dispose(); $process = $null } }
     }
 }
