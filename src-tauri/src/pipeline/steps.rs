@@ -78,7 +78,7 @@ impl serde::Serialize for Steps {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(native_pill)]
 impl Steps {
     pub(super) fn for_native(&self) -> Vec<super::native_pill::Step> {
         let ms = |time: Duration| time.as_secs_f64() * 1000.0;

@@ -202,6 +202,12 @@ fn differs(current: i32, desired: i32) -> bool {
 
 /// Puts the window at `placement` if it is not already there.
 pub(crate) fn apply_pill_placement(pill: &PillWindow, placement: PillPlacement) {
+    #[cfg(all(native_pill, target_os = "windows"))]
+    if let PillWindow::Native(native) = pill {
+        native.place(placement);
+        return;
+    }
+
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
@@ -217,8 +223,7 @@ pub(crate) fn apply_pill_placement(pill: &PillWindow, placement: PillPlacement) 
             if settled {
                 return;
             }
-            let PillWindow::Page(page) = pill;
-            let Ok(hwnd) = page.hwnd() else { return };
+            let Some(hwnd) = pill.page().and_then(|page| page.hwnd().ok()) else { return };
             unsafe {
                 let _ = SetWindowPos(
                     hwnd,

@@ -232,7 +232,7 @@ for (const folder of ['web', 'native']) {
 }
 const list = path.join(out, 'scripts.json');
 writeFileSync(list, JSON.stringify(scripts));
-const [command, ...rest] = args.native?.split(' ') ?? ['npm', 'run', 'cargo', '--', 'test', '--manifest-path', 'src-tauri/Cargo.toml', '--lib', 'native_pill::golden::gallery', '--', '--ignored', '--nocapture'];
+const [command, ...rest] = args.native?.split(' ') ?? [process.execPath, 'scripts/cargo-jobs.mjs', 'test', '--manifest-path', 'src-tauri/Cargo.toml', '--lib', 'native_pill::golden::gallery', '--', '--ignored', '--nocapture'];
 const native = spawnSync(command, rest, { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, PILL_GALLERY: list, PILL_GALLERY_OUT: path.join(out, 'native') } });
 if (native.status !== 0) throw new Error('The native pill could not be painted');
 await web(scripts, path.join(out, 'web'));

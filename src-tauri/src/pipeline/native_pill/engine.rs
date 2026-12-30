@@ -22,7 +22,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 const SLIDE: f64 = 10.0;
 /// How far a sign reaches from its middle.
 const MARK: f64 = 10.0;
-const HIDDEN: f64 = 0.04;
+pub(super) const HIDDEN: f64 = 0.04;
 /// Nothing new shows until what it replaces is this faint.
 const CLEAR: f64 = 0.1;
 /// Working states explain themselves after this long, or for a new user.

@@ -5,7 +5,14 @@ mod posthog;
 #[path = "build_support/speech.rs"]
 mod speech;
 
+/// Systems with a window for the native pill in `src/pipeline/native_pill/host`.
+const NATIVE_PILL: &[&str] = &["linux"];
+
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(native_pill)");
+    if NATIVE_PILL.contains(&std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default().as_str()) {
+        println!("cargo::rustc-cfg=native_pill");
+    }
     foundation_models::build();
     speech::build();
     println!("cargo:rerun-if-env-changed=VERENU_BUILD_FINGERPRINT");

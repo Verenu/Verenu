@@ -288,10 +288,12 @@ async function measure(app, template, name) {
       await sleep(counts['idle-ms']);
       await take('idle');
     }
-    const again = performance.now();
-    await tools.reopen(app, environment(home), data);
-    await until('the window to come back', 30000, () => tools.mainShown(root));
-    result.times.reopenMs = performance.now() - again;
+    if (tools.reopen) {
+      const again = performance.now();
+      await tools.reopen(app, environment(home), data);
+      await until('the window to come back', 30000, () => tools.mainShown(root));
+      result.times.reopenMs = performance.now() - again;
+    }
   } finally {
     await quit(tools, running);
   }

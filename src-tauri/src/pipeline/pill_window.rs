@@ -1,6 +1,6 @@
 //! The pill's window, whoever paints it: the system, or the web page that stays
-//! as the fallback. On Windows and macOS it is always the page for now.
-#[cfg(target_os = "linux")]
+//! as the fallback. `build.rs` says which systems have a native one.
+#[cfg(native_pill)]
 use super::native_pill;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Webview
 #[derive(Clone)]
 pub(crate) enum PillWindow {
     Page(WebviewWindow),
-    #[cfg(target_os = "linux")]
+    #[cfg(native_pill)]
     Native(native_pill::Window),
 }
 
@@ -19,7 +19,7 @@ macro_rules! either {
     ($self:ident, $page:ident => $web:expr, $native:ident => $own:expr) => {
         match $self {
             Self::Page($page) => $web,
-            #[cfg(target_os = "linux")]
+            #[cfg(native_pill)]
             Self::Native($native) => $own,
         }
     };
@@ -27,11 +27,20 @@ macro_rules! either {
 
 impl PillWindow {
     pub(crate) fn find(app: &AppHandle) -> Option<Self> {
-        #[cfg(target_os = "linux")]
+        #[cfg(native_pill)]
         if let Some(window) = native_pill::Window::find(app) {
             return Some(Self::Native(window));
         }
         app.get_webview_window("pill").map(Self::Page)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn page(&self) -> Option<&WebviewWindow> {
+        match self {
+            Self::Page(page) => Some(page),
+            #[cfg(native_pill)]
+            Self::Native(_) => None,
+        }
     }
 
     /// The events of `src/PillApp.svelte`, for a pill that is a page.
@@ -43,8 +52,7 @@ impl PillWindow {
         either!(self, page => { page.emit_to("pill", "pill-hover", on).ok(); }, native => native.hover(on));
     }
 
-    // Windows shows the pill without giving it the keyboard, which Tauri cannot do.
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     pub(super) fn show(&self) {
         either!(self, page => { page.show().ok(); }, native => native.show());
     }
@@ -98,7 +106,7 @@ impl PillWindow {
 #[cfg(not(target_os = "android"))]
 pub(super) fn hear(app: &AppHandle, update: super::session::VoiceUpdate) {
     match PillWindow::find(app) {
-        #[cfg(target_os = "linux")]
+        #[cfg(native_pill)]
         Some(PillWindow::Native(pill)) => pill.hear(update.levels.to_vec(), update.voice, update.raw),
         Some(page) => page.tell_page("audio-envelope", update),
         None => {}
@@ -108,7 +116,7 @@ pub(super) fn hear(app: &AppHandle, update: super::session::VoiceUpdate) {
 #[cfg(not(target_os = "android"))]
 pub(super) fn speech_detected(app: &AppHandle) {
     match PillWindow::find(app) {
-        #[cfg(target_os = "linux")]
+        #[cfg(native_pill)]
         Some(PillWindow::Native(pill)) => pill.speech_detected(),
         Some(page) => page.tell_page("pill-speech-detected", ()),
         None => {}

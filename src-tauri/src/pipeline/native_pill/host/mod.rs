@@ -1,26 +1,33 @@
-//! The native pill's window on Linux. GTK shows it, tells it about the pointer and
-//! says when to draw. Everything that belongs to the pill lives on GTK's thread, and
-//! the rest of Verenu reaches it through one queue, so nothing arrives out of order.
+//! The native pill's life outside of its picture: what reaches it from the rest of
+//! Verenu, and what it asks for in return. Everything that belongs to the pill lives on
+//! one thread, and the rest of Verenu reaches it through one queue, so nothing arrives
+//! out of order. The window itself is the only part that each system has its own of.
 use super::controller::{Command, Update};
+#[cfg(not(target_os = "linux"))]
+use super::engine::{HIDDEN, SHOWN};
 use super::engine::Rest;
 use super::layout::Button;
 use super::pill::{Effect, Memory, Pill};
-use super::raster::{Area, Canvas};
+use super::raster::Canvas;
 use super::scene::{Scene, Touch};
 use super::text::{Style, Writer};
 use super::theme::{Choice, Look, Palette};
 use crate::data::store;
 use crate::pipeline::pill_position::{PILL_CANVAS_HEIGHT, PILL_CANVAS_WIDTH};
-use gtk::cairo::{Format, ImageSurface, Operator};
-use gtk::gdk::EventMask;
-use gtk::glib;
-use gtk::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tauri::{AppHandle, Listener, Manager, PhysicalPosition, PhysicalSize};
+
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod system;
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) use system::system_is_dark;
+use system::{Shell, Surface};
 
 const WIDTH: i32 = PILL_CANVAS_WIDTH as i32;
 const HEIGHT: i32 = PILL_CANVAS_HEIGHT as i32;
@@ -29,15 +36,19 @@ const DOUBLE_CLICK_MS: f64 = 400.0;
 const EXPLAINED: u32 = 10;
 
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// The system refused a window, so the page is the pill until the next start.
+static REFUSED: AtomicBool = AtomicBool::new(false);
 static INBOX: Mutex<Vec<Message>> = Mutex::new(Vec::new());
-/// Device pixels per canvas unit, and where the window is in those, for other threads.
-static SCALE: AtomicU64 = AtomicU64::new(1);
+/// Device pixels per canvas unit, as the bits of an `f64`, for other threads.
+static SCALE: AtomicU64 = AtomicU64::new(0x3ff0_0000_0000_0000);
+/// Where the window is, in the units of `PillPlacement`.
 static PLACE: Mutex<(i32, i32)> = Mutex::new((0, 0));
 
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
 }
 
+#[cfg(target_os = "linux")]
 type Region = Box<dyn FnOnce() -> Option<[i32; 4]> + Send>;
 
 enum Message {
@@ -51,8 +62,16 @@ enum Message {
     Finished { command: Command, worked: bool },
     Press(Button),
     Show,
+    #[cfg(target_os = "linux")]
     Hide,
+    #[cfg(target_os = "linux")]
     Region(Region),
+    /// Whether the window takes the pointer.
+    #[cfg(not(target_os = "linux"))]
+    TakeClicks(bool),
+    /// The system switched between light and dark.
+    #[cfg(not(target_os = "linux"))]
+    Theme,
     Place([i32; 2]),
     Choose(Change),
     Scale,
@@ -75,6 +94,16 @@ pub(in crate::pipeline) fn now() -> f64 {
 
 /// The page is the fallback until the native pill has proven itself.
 pub(in crate::pipeline) fn is_replaced_by_page(app: &AppHandle) -> bool {
+    REFUSED.load(Ordering::SeqCst) || prefers_page(app)
+}
+
+fn refuse(why: &str) {
+    log::error!("the native pill has no window, the page takes over: {why}");
+    REFUSED.store(true, Ordering::SeqCst);
+    OPEN.store(false, Ordering::SeqCst);
+}
+
+fn prefers_page(app: &AppHandle) -> bool {
     std::env::var_os("VERENU_WEB_PILL").is_some_and(|value| value == "1")
         || store::settings_snapshot(app)
             .ok()
@@ -83,6 +112,7 @@ pub(in crate::pipeline) fn is_replaced_by_page(app: &AppHandle) -> bool {
 }
 
 /// The desktop or Omarchy switched to other colors.
+#[cfg(target_os = "linux")]
 pub(crate) fn theme_changed() {
     if OPEN.load(Ordering::SeqCst) {
         send(Message::Choose(Change::Everything));
@@ -93,11 +123,7 @@ fn send(message: Message) {
     let mut inbox = INBOX.lock().unwrap_or_else(|error| error.into_inner());
     inbox.push(message);
     if inbox.len() == 1 {
-        // Before GTK draws, so a frame never shows an older state than it could.
-        glib::idle_add_full(glib::Priority::DEFAULT, || {
-            read_inbox();
-            glib::ControlFlow::Break
-        });
+        system::wake();
     }
 }
 
@@ -113,26 +139,36 @@ fn read_inbox() {
                     host.close();
                 }
             }
+            #[cfg(target_os = "linux")]
             Message::Region(rect) => {
                 let rect = rect();
-                if let Some(window) = window() {
-                    crate::system::linux_webview::set_input_region(&window, rect);
+                if let Some(shell) = shell() {
+                    shell.set_input_region(rect);
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            Message::TakeClicks(on) => {
+                if let Some(shell) = shell() {
+                    shell.take_clicks(on);
                 }
             }
             Message::Show => {
-                if let Some(window) = window() {
-                    window.show_all();
+                if let Some(shell) = shell() {
+                    shell.show();
                 }
+                #[cfg(not(target_os = "linux"))]
+                with_host(|host| host.on_screen = true);
             }
+            #[cfg(target_os = "linux")]
             Message::Hide => {
-                if let Some(window) = window() {
-                    window.hide();
+                if let Some(shell) = shell() {
+                    shell.hide();
                 }
                 with_host(Host::rest_unseen);
             }
-            Message::Place([x, y]) => {
-                if let Some(window) = window() {
-                    window.move_(x, y);
+            Message::Place(to) => {
+                if let Some(shell) = shell() {
+                    shell.place(to);
                 }
             }
             message => with_host(|host| host.receive(message)),
@@ -140,14 +176,15 @@ fn read_inbox() {
     }
 }
 
-fn window() -> Option<gtk::Window> {
-    HOST.with(|host| Some(host.borrow().as_ref()?.window.clone()))
+/// The window by itself. Moving or showing it can call its handlers, so nothing is borrowed then.
+fn shell() -> Option<Shell> {
+    HOST.with(|host| Some(host.borrow().as_ref()?.surface.shell()))
 }
 
 /// Does something with the pill, and then everything the pill asks for in return.
 fn with_host(change: impl FnOnce(&mut Host)) {
     let effects = HOST.with(|host| {
-        // GTK can call a handler from inside one of its own functions.
+        // The system can call a handler from inside one of its own functions.
         let Ok(mut host) = host.try_borrow_mut() else { return Vec::new() };
         let Some(host) = host.as_mut() else { return Vec::new() };
         change(host);
@@ -203,34 +240,59 @@ impl Window {
         send(Message::Show);
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::pipeline) fn hide(&self) {
         send(Message::Hide);
     }
 
+    #[cfg(not(target_os = "linux"))]
+    pub(in crate::pipeline) fn take_clicks(&self, on: bool) {
+        send(Message::TakeClicks(on));
+    }
+
+    #[cfg(target_os = "linux")]
     pub(in crate::pipeline) fn set_input_region(&self, rect: impl FnOnce() -> Option<[i32; 4]> + Send + 'static) {
         send(Message::Region(Box::new(rect)));
     }
 
     pub(in crate::pipeline) fn scale_factor(&self) -> f64 {
-        SCALE.load(Ordering::Relaxed) as f64
+        f64::from_bits(SCALE.load(Ordering::Relaxed))
     }
 
     pub(in crate::pipeline) fn position(&self) -> PhysicalPosition<i32> {
         let (x, y) = *PLACE.lock().unwrap_or_else(|error| error.into_inner());
-        let scale = SCALE.load(Ordering::Relaxed) as i32;
-        PhysicalPosition::new(x * scale, y * scale)
+        if cfg!(target_os = "windows") {
+            return PhysicalPosition::new(x, y);
+        }
+        tauri::LogicalPosition::new(x, y).to_physical(self.scale_factor())
     }
 
     pub(in crate::pipeline) fn size(&self) -> PhysicalSize<u32> {
-        let scale = SCALE.load(Ordering::Relaxed) as u32;
-        PhysicalSize::new(WIDTH as u32 * scale, HEIGHT as u32 * scale)
+        tauri::LogicalSize::new(WIDTH, HEIGHT).to_physical(self.scale_factor())
     }
 
     pub(in crate::pipeline) fn set_position(&self, position: tauri::Position) {
-        let to = position.to_logical::<f64>(self.scale_factor());
-        let to = [to.x.round() as i32, to.y.round() as i32];
+        let to = if cfg!(target_os = "windows") {
+            let to = position.to_physical::<i32>(self.scale_factor());
+            [to.x, to.y]
+        } else {
+            let to = position.to_logical::<f64>(self.scale_factor());
+            [to.x.round() as i32, to.y.round() as i32]
+        };
         *PLACE.lock().unwrap_or_else(|error| error.into_inner()) = (to[0], to[1]);
         send(Message::Place(to));
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Window {
+    /// Puts the window there. How large it is says which scale that monitor has.
+    pub(in crate::pipeline) fn place(&self, to: crate::pipeline::pill_position::PillPlacement) {
+        let scale = f64::from(to.width) / f64::from(WIDTH);
+        self.set_position(PhysicalPosition::new(to.x, to.y).into());
+        if SCALE.swap(scale.to_bits(), Ordering::Relaxed) != scale.to_bits() {
+            send(Message::Scale);
+        }
     }
 }
 
@@ -257,6 +319,7 @@ fn follow(app: &AppHandle) {
     app.listen_any("verenu:custom-theme-changed", move |event| {
         tell(Message::Choose(Change::Custom(serde_json::from_str(event.payload()).unwrap_or_default())));
     });
+    #[cfg(target_os = "linux")]
     app.listen_any(crate::system::omarchy_theme::THEME_CHANGED_EVENT, move |_| tell(Message::Choose(Change::Everything)));
     app.listen_any("verenu:agent-settings-changed", move |_| tell(Message::Choose(Change::Everything)));
 }
@@ -345,13 +408,13 @@ type Wish = Box<dyn FnOnce()>;
 
 struct Host {
     app: AppHandle,
-    window: gtk::Window,
-    area: gtk::DrawingArea,
-    speaks: super::speech::Speech,
+    surface: Surface,
     pill: Pill,
     writer: Rc<RefCell<Writer>>,
     /// Only while the pill is on screen.
     canvas: Option<Canvas>,
+    #[cfg(not(target_os = "linux"))]
+    on_screen: bool,
     choice: Choice,
     look: Look,
     touch: Touch,
@@ -362,7 +425,8 @@ struct Host {
     follows: bool,
     reach: Reach,
     ticking: bool,
-    timer: Option<(f64, glib::SourceId)>,
+    /// When the system was asked to call `run_timers`.
+    due: Option<f64>,
     /// Something other than the engine changed what is on screen.
     stale: bool,
     /// Calls into the rest of Verenu, made once this is no longer borrowed.
@@ -370,71 +434,14 @@ struct Host {
 }
 
 fn open(app: AppHandle) {
-    let window = gtk::Window::new(gtk::WindowType::Toplevel);
-    window.set_title("Verenu Dictation Pill");
-    window.set_default_size(WIDTH, HEIGHT);
-    window.set_decorated(false);
-    window.set_app_paintable(true);
-    window.set_keep_above(true);
-    window.set_skip_taskbar_hint(true);
-    window.set_skip_pager_hint(true);
-    window.set_accept_focus(false);
-    if let Some(visual) = gtk::prelude::GtkWindowExt::screen(&window).and_then(|screen| screen.rgba_visual()) {
-        window.set_visual(Some(&visual));
-    }
-    crate::system::linux_webview::never_take_the_keyboard(&window);
-    // Closing it from outside would leave Verenu without a pill.
-    window.connect_delete_event(|_, _| glib::Propagation::Stop);
-
-    let area = gtk::DrawingArea::new();
-    area.set_size_request(WIDTH, HEIGHT);
-    window.add_events(
-        EventMask::POINTER_MOTION_MASK
-            | EventMask::BUTTON_PRESS_MASK
-            | EventMask::BUTTON_RELEASE_MASK
-            | EventMask::ENTER_NOTIFY_MASK
-            | EventMask::LEAVE_NOTIFY_MASK,
-    );
-    area.connect_draw(|_, context| {
-        HOST.with(|host| {
-            if let Ok(host) = host.try_borrow() {
-                if let Some(host) = host.as_ref() {
-                    host.draw(context);
-                }
-            }
-        });
-        glib::Propagation::Stop
-    });
-    window.connect_enter_notify_event(|_, event| {
-        with_host(|host| host.pointer = Some(event.position().into()));
-        glib::Propagation::Proceed
-    });
-    window.connect_motion_notify_event(|_, event| {
-        with_host(|host| host.moved(event.position().into()));
-        glib::Propagation::Proceed
-    });
-    window.connect_leave_notify_event(|_, _| {
-        with_host(Host::left);
-        glib::Propagation::Proceed
-    });
-    window.connect_button_press_event(|_, event| {
-        if event.button() == 1 && event.event_type() == gtk::gdk::EventType::ButtonPress {
-            with_host(|host| host.pressed(event.position().into()));
+    let surface = match Surface::open() {
+        Ok(surface) => surface,
+        Err(error) => {
+            refuse(&error);
+            tauri::async_runtime::spawn_blocking(move || crate::pipeline::pill::fall_back_to_page(&app));
+            return;
         }
-        glib::Propagation::Stop
-    });
-    window.connect_button_release_event(|_, event| {
-        if event.button() == 1 {
-            with_host(|host| host.released(event.position().into()));
-        }
-        glib::Propagation::Stop
-    });
-    window.connect_scale_factor_notify(|_| send(Message::Scale));
-    if let Some(settings) = gtk::Settings::default() {
-        settings.connect_gtk_enable_animations_notify(|_| send(Message::Motion));
-    }
-
-    let speaks = super::speech::Speech::new(&window, &area, |button| send(Message::Press(button)));
+    };
     let writer = Rc::new(RefCell::new(Writer::new(super::foreign::write)));
     let measure = writer.clone();
     let choice = choice(&app);
@@ -443,11 +450,11 @@ fn open(app: AppHandle) {
     let host = Host {
         pill: Pill::new(recall(&app), look.tones(), ruler),
         app,
-        window,
-        area,
-        speaks,
+        surface,
         writer,
         canvas: None,
+        #[cfg(not(target_os = "linux"))]
+        on_screen: false,
         choice,
         look,
         touch: Touch::default(),
@@ -456,30 +463,74 @@ fn open(app: AppHandle) {
         follows: false,
         reach: Reach::default(),
         ticking: false,
-        timer: None,
+        due: None,
         stale: false,
         wishes: Vec::new(),
     };
     HOST.with(|slot| *slot.borrow_mut() = Some(host));
     with_host(|host| {
         host.rescale();
-        host.pill.set_reduced(now(), is_reduced());
+        host.pill.set_reduced(now(), system::is_reduced());
         host.pill.start(now());
     });
 }
 
-/// WebKitGTK turned the same switch into `prefers-reduced-motion`.
-fn is_reduced() -> bool {
-    gtk::Settings::default().is_some_and(|settings| !settings.is_gtk_enable_animations())
+/* ---------- what the window calls ---------- */
+
+/// What the pointer did to the window, in units of the canvas.
+enum Pointer {
+    Entered([f64; 2]),
+    Moved([f64; 2]),
+    Left,
+    Pressed([f64; 2]),
+    Released([f64; 2]),
+}
+
+fn pointer(what: Pointer) {
+    with_host(|host| match what {
+        Pointer::Entered(at) => host.pointer = Some(at),
+        Pointer::Moved(at) => host.moved(at),
+        Pointer::Left => host.left(),
+        Pointer::Pressed(at) => host.pressed(at),
+        Pointer::Released(at) => host.released(at),
+    });
+}
+
+/// The screen refreshes. Returns whether the pill still moves.
+fn frame() -> bool {
+    with_host(Host::frame);
+    // Decided last, because what came of this frame can call for more of them.
+    HOST.with(|host| {
+        host.borrow_mut().as_mut().is_some_and(|host| {
+            host.ticking = host.moves(now());
+            host.ticking
+        })
+    })
+}
+
+/// The wait that `Surface::set_timer` was asked for is over.
+fn timer_fired() {
+    with_host(|host| {
+        host.due = None;
+        host.pill.run_timers(now());
+    });
+}
+
+/// The picture as it is now, for a window that is asked to draw itself again.
+#[cfg(target_os = "linux")]
+fn with_canvas(draw: impl FnOnce(Option<&Canvas>)) {
+    HOST.with(|host| {
+        if let Ok(host) = host.try_borrow() {
+            if let Some(host) = host.as_ref() {
+                draw(host.canvas.as_ref());
+            }
+        }
+    });
 }
 
 impl Host {
     fn close(self) {
-        if let Some((_, timer)) = self.timer {
-            timer.remove();
-        }
-        // The handlers find no pill any more.
-        unsafe { self.window.destroy() };
+        self.surface.close();
     }
 
     fn receive(&mut self, message: Message) {
@@ -501,18 +552,24 @@ impl Host {
                 }
             }
             Message::Choose(change) => self.choose(change),
+            #[cfg(not(target_os = "linux"))]
+            Message::Theme => {
+                self.choose(Change::Everything);
+                let app = self.app.clone();
+                self.wishes.push(Box::new(move || crate::app_tray::system_theme_changed(&app)));
+            }
             Message::Scale => self.rescale(),
-            Message::Motion => pill.set_reduced(now, is_reduced()),
+            Message::Motion => pill.set_reduced(now, system::is_reduced()),
             _ => {}
         }
     }
 
     fn rescale(&mut self) {
-        let scale = self.window.scale_factor().max(1);
-        SCALE.store(scale as u64, Ordering::Relaxed);
+        let scale = self.surface.scale();
+        SCALE.store(scale.to_bits(), Ordering::Relaxed);
         self.canvas = None;
-        self.writer.borrow_mut().set_ratio(f64::from(scale));
-        self.pill.set_ratio(now(), f64::from(scale));
+        self.writer.borrow_mut().set_ratio(scale);
+        self.pill.set_ratio(now(), scale);
         self.stale = true;
     }
 
@@ -581,7 +638,7 @@ impl Host {
             match effect {
                 Effect::Rest(Rest { rect, interactive, text }) => {
                     self.reach.latest = Some((rect, interactive));
-                    self.speaks.say(&text);
+                    self.surface.say(&text);
                 }
                 Effect::Command(command) => {
                     let app = self.app.clone();
@@ -590,6 +647,17 @@ impl Host {
                 Effect::Remember => remember(self.pill.memory()),
                 Effect::Hidden => {}
             }
+        }
+        // On Linux the pipeline hides the window, which takes a trip to the compositor.
+        #[cfg(not(target_os = "linux"))]
+        if self.on_screen && self.has_left() {
+            self.on_screen = false;
+            self.wishes.push(Box::new(|| {
+                if let Some(shell) = shell() {
+                    shell.hide();
+                }
+                with_host(Host::rest_unseen);
+            }));
         }
         if self.reach.pressed.is_some_and(|(_, until)| until <= now) {
             self.reach.pressed = None;
@@ -604,7 +672,7 @@ impl Host {
                 crate::pipeline::set_pill_interactive(&app, interactive, Some(&state));
             }));
         }
-        self.speaks.follow(&self.pill);
+        self.surface.follow(&self.pill);
         let over = self.pointer.filter(|_| self.near);
         self.stale |= self.touch.point(now, self.pill.engine(), over);
         self.set_timer(now);
@@ -613,21 +681,9 @@ impl Host {
 
     fn set_timer(&mut self, now: f64) {
         let due = [self.pill.next_timer(), self.reach.pressed.map(|(_, until)| until)].into_iter().flatten().reduce(f64::min);
-        if self.timer.as_ref().map(|(at, _)| *at) == due {
-            return;
-        }
-        if let Some((_, timer)) = self.timer.take() {
-            timer.remove();
-        }
-        if let Some(due) = due {
-            let wait = Duration::from_millis((due - now).max(0.0).ceil() as u64);
-            let timer = glib::timeout_add_local_once(wait, || {
-                with_host(|host| {
-                    host.timer = None;
-                    host.pill.run_timers(self::now());
-                });
-            });
-            self.timer = Some((due, timer));
+        if self.due != due {
+            self.due = due;
+            self.surface.set_timer(due.map(|due| std::time::Duration::from_millis((due - now).max(0.0).ceil() as u64)));
         }
     }
 
@@ -637,20 +693,14 @@ impl Host {
         self.stale || self.pill.engine().wants_frame() || self.touch.moves(now)
     }
 
-    /// GTK calls back once for every screen refresh, and never while the window is hidden.
     fn keep_ticking(&mut self, now: f64) {
-        if self.ticking || !self.moves(now) {
-            return;
+        if !self.ticking && self.moves(now) {
+            self.ticking = true;
+            self.surface.start_ticking();
         }
-        self.ticking = true;
-        self.area.add_tick_callback(|_, _| {
-            let mut goes_on = false;
-            with_host(|host| goes_on = host.frame());
-            if goes_on { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
-        });
     }
 
-    fn frame(&mut self) -> bool {
+    fn frame(&mut self) {
         let now = now();
         self.pill.run_timers(now);
         if self.pill.engine().wants_frame() {
@@ -660,46 +710,38 @@ impl Host {
         self.touch.point(now, self.pill.engine(), over);
         self.paint(now);
         self.stale = false;
-        self.ticking = self.moves(now);
-        self.ticking
     }
 
     fn paint(&mut self, now: f64) {
-        let scale = self.window.scale_factor().max(1);
-        let canvas = self.canvas.get_or_insert_with(|| Canvas::new((WIDTH * scale) as usize, (HEIGHT * scale) as usize));
+        let scale = self.surface.scale();
+        let canvas = self.canvas.get_or_insert_with(|| {
+            Canvas::new((f64::from(WIDTH) * scale).round() as usize, (f64::from(HEIGHT) * scale).round() as usize)
+        });
         let scene = Scene { engine: self.pill.engine(), look: &self.look, touch: &self.touch, now };
-        let Area { left, top, right, bottom } = scene.paint(canvas, &mut self.writer.borrow_mut(), f64::from(scale));
-        if left < right && top < bottom {
-            let (x, y) = (left.div_euclid(scale), top.div_euclid(scale));
-            self.area.queue_draw_area(x, y, (right + scale - 1).div_euclid(scale) - x, (bottom + scale - 1).div_euclid(scale) - y);
+        let changed = scene.paint(canvas, &mut self.writer.borrow_mut(), scale);
+        if !changed.is_empty() {
+            self.surface.present(canvas, changed);
         }
     }
 
-    fn draw(&self, context: &gtk::cairo::Context) {
-        context.set_operator(Operator::Source);
-        let Some(canvas) = &self.canvas else {
-            context.set_source_rgba(0.0, 0.0, 0.0, 0.0);
-            context.paint().ok();
-            return;
-        };
-        let (width, height) = (canvas.width as i32, canvas.height as i32);
-        // Cairo only reads the pixels, and it is done with them before this returns.
-        let surface = unsafe {
-            ImageSurface::create_for_data_unsafe(canvas.pixels.as_ptr().cast_mut(), Format::ARgb32, width, height, width * 4)
-        };
-        let Ok(surface) = surface else { return };
-        let scale = f64::from(width) / f64::from(WIDTH);
-        surface.set_device_scale(scale, scale);
-        if context.set_source_surface(&surface, 0.0, 0.0).is_ok() {
-            context.paint().ok();
-        }
-        context.set_source_rgba(0.0, 0.0, 0.0, 0.0);
-        surface.finish();
+    /// Nothing is painted, and nothing will be. A recording that has just begun is not
+    /// painted either: the pill waits a moment, in case it was only a tap of the shortcut.
+    #[cfg(not(target_os = "linux"))]
+    fn has_left(&self) -> bool {
+        let engine = self.pill.engine();
+        self.pill.backend_state() == "idle" && !engine.wants_frame() && engine.springs.position[SHOWN] < HIDDEN
     }
 
     /// The window is hidden, so nothing of the last picture may show when it returns.
     fn rest_unseen(&mut self) {
         self.canvas = None;
+        #[cfg(target_os = "windows")]
+        self.surface.forget_picture();
+        #[cfg(target_os = "macos")]
+        {
+            self.surface.stop_ticking();
+            self.ticking = false;
+        }
         self.pointer = None;
         self.near = false;
         self.stale = true;
