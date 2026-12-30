@@ -76,6 +76,9 @@ enum Message {
     Choose(Change),
     Scale,
     Motion,
+    /// A screen came, went or changed its size, or the taskbar moved.
+    #[cfg(not(target_os = "linux"))]
+    Screens,
 }
 
 /// What Settings said about colors.
@@ -560,6 +563,11 @@ impl Host {
             }
             Message::Scale => self.rescale(),
             Message::Motion => pill.set_reduced(now, system::is_reduced()),
+            #[cfg(not(target_os = "linux"))]
+            Message::Screens => {
+                let app = self.app.clone();
+                tauri::async_runtime::spawn_blocking(move || crate::pipeline::pill::screens_changed(&app));
+            }
             _ => {}
         }
     }

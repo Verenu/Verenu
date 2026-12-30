@@ -821,6 +821,13 @@ pub(super) fn put_pill_at(app: &AppHandle, pill: &PillWindow, placement: PillPla
     let _ = app;
 }
 
+/// Where the pill belongs may be somewhere else now, also if it is not on screen.
+#[cfg(all(native_pill, not(target_os = "linux")))]
+pub(super) fn screens_changed(app: &AppHandle) {
+    with_state(app, (), |state| state.pill_placement_stale = true);
+    move_pill(app, false);
+}
+
 /// The page has noticed its new edge and starts moving, so the window does too.
 pub(crate) fn move_pill(app: &AppHandle, animate: bool) {
     let Some(pill) = PillWindow::find(app).filter(|_| is_on_screen()) else {
