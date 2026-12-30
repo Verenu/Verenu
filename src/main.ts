@@ -20,7 +20,7 @@ async function start() {
   let App: typeof import('./App.svelte').default;
   try {
     await initializeDevSession();
-    [App] = await Promise.all([import('./App.svelte').then((module) => module.default), startLocalTime()]);
+    App = (await import('./App.svelte')).default;
     await (await import('./lib/pageMemory.svelte')).restorePage();
   } catch (error) {
     const root = document.getElementById('app') as HTMLElement;
@@ -40,6 +40,7 @@ async function start() {
     page.append(retry); root.replaceChildren(page);
     return;
   }
+  await startLocalTime();
   const app = mount(App, { target: document.getElementById('app') as HTMLElement });
   void invoke('frontend_ready').catch(() => {
     if (isBrowserDevSession()) window.dispatchEvent(new CustomEvent('verenu:dev-connection', { detail: 'The Rust backend startup handshake failed.' }));
