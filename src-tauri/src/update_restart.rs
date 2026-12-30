@@ -176,6 +176,12 @@ pub(crate) fn get_failed_update() -> Option<String> {
     failed
 }
 
+/// An installed update restarts Verenu by itself.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_pending() -> bool {
+    lock(&STATUS).phase != Phase::None || !lock(&STATUS).version.is_empty()
+}
+
 /// The user has read it, so the next page does not show it again.
 #[tauri::command]
 pub(crate) fn dismiss_failed_update() {

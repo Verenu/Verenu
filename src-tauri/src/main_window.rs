@@ -24,14 +24,32 @@ static DRAWN: AtomicBool = AtomicBool::new(false);
 static LISTENING: AtomicBool = AtomicBool::new(false);
 /// The page is doing something that ends with it, such as following an update.
 static BUSY: AtomicBool = AtomicBool::new(false);
-static WAITING: Mutex<Vec<(&'static str, serde_json::Value)>> = Mutex::new(Vec::new());
+static WAITING: Mutex<Vec<(String, serde_json::Value)>> = Mutex::new(Vec::new());
 static KEPT: Mutex<BTreeMap<String, serde_json::Value>> = Mutex::new(BTreeMap::new());
 static MISSED: Mutex<Missed> = Mutex::new(Missed { failure: None, transcribed: false, storage_full: false });
+static STAGE: Mutex<Stage> = Mutex::new(Stage { opening: false, leaving: false, wanted: false });
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 
+/// A window must not open in a process that is about to turn into its next copy.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct Stage {
+    opening: bool,
+    leaving: bool,
+    /// Someone asked for the window meanwhile. The next copy opens it.
+    wanted: bool,
+}
+
+impl Stage {
+    /// Whether the caller is the one that opens the window.
+    fn open(&mut self) -> bool {
+        self.wanted |= self.leaving;
+        !self.leaving && !std::mem::replace(&mut self.opening, true)
+    }
+}
+
 /// What happened to dictations while no page was listening.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
 pub(crate) struct Missed {
     failure: Option<String>,
     transcribed: bool,
@@ -43,6 +61,35 @@ struct Frame {
     size: [u32; 2],
     at: [i32; 2],
     maximized: bool,
+}
+
+/// What a fresh copy of the process needs so the next window is the same as without it.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct Kept {
+    waiting: Vec<(String, serde_json::Value)>,
+    memory: BTreeMap<String, serde_json::Value>,
+    missed: Missed,
+    frame: Option<Frame>,
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn kept() -> Kept {
+    Kept {
+        waiting: lock(&WAITING).iter().map(|(event, payload)| (event.to_string(), payload.clone())).collect(),
+        memory: lock(&KEPT).clone(),
+        missed: lock(&MISSED).clone(),
+        frame: *lock(&FRAME),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn restore_kept(kept: Kept) {
+    *lock(&WAITING) = kept.waiting;
+    *lock(&KEPT) = kept.memory;
+    *lock(&MISSED) = kept.missed;
+    *lock(&FRAME) = kept.frame;
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -66,8 +113,8 @@ pub(crate) fn tell(app: &AppHandle, event: &'static str, payload: impl Serialize
         drop(waiting);
         let _ = app.emit(event, payload);
     } else {
-        waiting.retain(|(name, _)| *name != event);
-        waiting.push((event, payload));
+        waiting.retain(|(name, _)| name != event);
+        waiting.push((event.to_string(), payload));
     }
 }
 
@@ -109,15 +156,14 @@ pub(crate) fn show(app: &AppHandle) {
         reveal(&window);
         return;
     }
-    static OPENING: AtomicBool = AtomicBool::new(false);
-    if OPENING.swap(true, Ordering::AcqRel) {
+    if !lock(&STAGE).open() {
         return;
     }
     let app = app.clone();
     // Windows cannot build a window from inside one of its own event handlers.
     std::thread::spawn(move || {
         let window = build(&app);
-        OPENING.store(false, Ordering::Release);
+        lock(&STAGE).opening = false;
         let window = match window {
             Ok(window) => window,
             Err(error) => {
@@ -131,6 +177,32 @@ pub(crate) fn show(app: &AppHandle) {
         }
         reveal(&window);
     });
+}
+
+/// Keeps the window closed until the next copy of this process, or `stay`. False if there
+/// is one, or one is opening.
+#[cfg(target_os = "linux")]
+pub(crate) fn leave(app: &AppHandle) -> bool {
+    let mut stage = lock(&STAGE);
+    stage.leaving = !stage.opening && page_is_gone(app);
+    stage.leaving
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn stay(app: &AppHandle) {
+    let wanted = {
+        let mut stage = lock(&STAGE);
+        stage.leaving = false;
+        std::mem::take(&mut stage.wanted)
+    };
+    if wanted {
+        show(app);
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn is_wanted() -> bool {
+    lock(&STAGE).wanted
 }
 
 fn reveal(window: &WebviewWindow) {
@@ -270,6 +342,8 @@ pub(crate) fn retire(app: &AppHandle) {
             }
             stop_what_the_page_started();
             log::info!("the main window and its page were closed");
+            #[cfg(target_os = "linux")]
+            crate::lean_tray::settle(&owner);
         });
     });
 }
@@ -323,7 +397,7 @@ pub(crate) fn page_listening(app: AppHandle) -> Missed {
         std::mem::take(&mut *waiting)
     };
     for (event, payload) in waiting {
-        let _ = app.emit(event, payload);
+        let _ = app.emit(&event, payload);
     }
     std::mem::take(&mut *lock(&MISSED))
 }
@@ -345,6 +419,17 @@ mod tests {
         stop_what_the_page_started();
         assert!(should_sample_resources());
         set_profiling_recording(false);
+    }
+
+    #[test]
+    fn a_window_asked_for_during_a_restart_waits_for_the_next_copy() {
+        let mut stage = Stage { opening: false, leaving: false, wanted: false };
+        assert!(stage.open());
+        assert!(!stage.open(), "it is opening already");
+        assert!(!stage.wanted);
+        let mut stage = Stage { opening: false, leaving: true, wanted: false };
+        assert!(!stage.open());
+        assert!(stage.wanted && !stage.opening);
     }
 
     #[test]

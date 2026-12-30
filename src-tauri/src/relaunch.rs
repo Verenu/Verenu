@@ -132,6 +132,12 @@ pub(crate) fn reap_previous_children() {
     linux::reap_previous_children();
 }
 
+/// For another way to `exec`: the next copy collects the children this one still has.
+#[cfg(target_os = "linux")]
+pub(crate) fn hand_over_children(command: &mut std::process::Command) {
+    linux::hand_over_children(command);
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::ffi::{OsStr, OsString};
@@ -197,6 +203,10 @@ mod linux {
                 Some((OsString::from_vec(name.to_vec()), OsString::from_vec(value)))
             })
             .collect()
+    }
+
+    pub(super) fn hand_over_children(command: &mut std::process::Command) {
+        command.env(CHILDREN, children().join(","));
     }
 
     fn children() -> Vec<String> {

@@ -166,7 +166,7 @@ use gates::{
     strip_hallucinated_suffix, strip_trailing_hallucination, MIN_RECORDING_MS, MIN_RECORDING_RMS,
 };
 #[cfg(target_os = "linux")]
-pub(crate) use pill::{initialize_pill, replace_pill};
+pub(crate) use pill::{initialize_pill, pill_is_page, replace_pill};
 #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
 pub(crate) use pill::native_test_pill;
 #[cfg(desktop)]

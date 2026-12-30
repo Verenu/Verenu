@@ -2886,7 +2886,8 @@ impl<T: UserEvent> Wry<T> {
       next_webview_id: Default::default(),
       next_window_event_id: Default::default(),
       next_webview_event_id: Default::default(),
-      webview_runtime_installed: wry::webview_version().is_ok(),
+      // Verenu patch: asking WebKitGTK would load it before a window needs it.
+      webview_runtime_installed: cfg!(target_os = "linux") || wry::webview_version().is_ok(),
     };
 
     Ok(Self {

@@ -32,11 +32,27 @@ struct MuteOwners {
     shutting_down: bool,
     local: bool,
     remote: std::collections::HashSet<u64>,
+    /// Other devices that were told yes, or are about to be.
+    promised: usize,
+    /// This process turns into its next copy, which would not know of a mute.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    leaving: bool,
 }
 
 impl MuteOwners {
     fn muted(&self) -> bool {
         self.local || !self.remote.is_empty()
+    }
+
+    fn promise(&mut self) -> bool {
+        self.promised += usize::from(!self.leaving);
+        !self.leaving
+    }
+
+    #[cfg(target_os = "linux")]
+    fn leave(&mut self) -> bool {
+        self.leaving = self.promised == 0 && self.remote.is_empty();
+        self.leaving
     }
 
     fn acquire_local(&mut self, active: bool, claim_is_current: bool) -> bool {
@@ -89,6 +105,37 @@ fn release_mute_owners_on_exit(owners: &mut MuteOwners, restore_audio: impl FnOn
 mod mute_tests {
     use super::{MuteOutcome, MuteOwners};
     use std::cell::Cell;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_refused_promise_does_not_lock_up() {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let promise = super::promise_remote_mute();
+            assert!(promise.is_some() && !super::refuse_remote_mutes());
+            drop(promise);
+            assert!(super::refuse_remote_mutes());
+            let refused = super::promise_remote_mute().is_none();
+            super::allow_remote_mutes();
+            done.send(refused && super::promise_remote_mute().is_some()).unwrap();
+        });
+        assert!(finished.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_mute_that_was_promised_holds_a_restart_back_and_none_is_promised_during_one() {
+        let mut owners = MuteOwners::default();
+        assert!(owners.promise());
+        assert!(!owners.leave());
+        owners.promised = 0;
+        owners.remote.insert(7);
+        assert!(!owners.leave());
+        owners.remote.clear();
+        assert!(owners.leave());
+        assert!(!owners.promise());
+        assert_eq!(owners.promised, 0);
+    }
 
     #[test]
     fn ending_one_dictation_preserves_other_mute_owners() {
@@ -218,6 +265,33 @@ pub fn set_remote_mute(owner: u64, muted: bool) {
             owners.remote.remove(&owner);
         }
     });
+}
+
+/// Lets another device mute this one for as long as it lives.
+pub(crate) struct RemoteMutePromise(());
+
+/// None while Verenu restarts itself. The other device tries again.
+pub(crate) fn promise_remote_mute() -> Option<RemoteMutePromise> {
+    let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+    // Not `then_some`: a promise that is made and dropped here would wait for this very lock.
+    owners.promise().then(|| RemoteMutePromise(()))
+}
+
+impl Drop for RemoteMutePromise {
+    fn drop(&mut self) {
+        MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).promised -= 1;
+    }
+}
+
+/// Promises nothing from now on. False while another device wants this one to be silent.
+#[cfg(target_os = "linux")]
+pub(crate) fn refuse_remote_mutes() -> bool {
+    MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).leave()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn allow_remote_mutes() {
+    MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).leaving = false;
 }
 
 pub fn release_all_mutes_on_exit() {

@@ -88,6 +88,47 @@ struct Identity {
     secret: String,
 }
 
+/// Lets apps that found this run find its fresh copy at the same place, with the same secret.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(serde::Deserialize, Serialize)]
+pub(crate) struct Kept {
+    port: u16,
+    instance: String,
+    secret: String,
+    denied: VecDeque<TokenDigest>,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct Port(u16);
+
+#[cfg(target_os = "linux")]
+pub(crate) fn kept(app: &AppHandle) -> Option<Kept> {
+    let identity = app.try_state::<Arc<Identity>>()?;
+    let approvals = app.try_state::<Arc<Mutex<Approvals>>>()?;
+    let approvals = approvals.lock().ok()?;
+    Some(Kept {
+        port: app.try_state::<Port>()?.0,
+        instance: identity.instance.clone(),
+        secret: identity.secret.clone(),
+        denied: approvals.denied.clone(),
+    })
+}
+
+/// Asks the user nothing new until `ask_again`, or for good if this process turns into its
+/// next copy. False while the user has a request to answer, or refused one a moment ago: the
+/// limits on new requests count from there and must not start over.
+#[cfg(target_os = "linux")]
+pub(crate) fn stop_asking(app: &AppHandle) -> bool {
+    app.try_state::<Arc<Mutex<Approvals>>>().is_none_or(|approvals| approvals.lock().is_ok_and(|mut approvals| approvals.stop(Instant::now())))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn ask_again(app: &AppHandle) {
+    if let Some(Ok(mut approvals)) = app.try_state::<Arc<Mutex<Approvals>>>().as_ref().map(|approvals| approvals.lock()) {
+        approvals.stopped = false;
+    }
+}
+
 impl Identity {
     fn new() -> Self {
         Self { instance: uuid::Uuid::new_v4().to_string(), secret: native_host::hex(&rand::random::<[u8; 32]>()) }
@@ -170,6 +211,8 @@ struct Approvals {
     /// When requests were denied, withdrawn or left to expire.
     refusals: VecDeque<Instant>,
     prompts: VecDeque<Instant>,
+    /// This process turns into its next copy, which would not know of a new request.
+    stopped: bool,
 }
 
 struct Pending {
@@ -208,6 +251,15 @@ impl Client {
 }
 
 impl Approvals {
+    #[cfg(target_os = "linux")]
+    fn stop(&mut self, now: Instant) -> bool {
+        self.expire(now);
+        self.stopped = !(self.pending.is_some()
+            || self.refusals.iter().any(|at| now.duration_since(*at) < DENIAL_WINDOW)
+            || self.prompts.iter().any(|at| now.duration_since(*at) < PROMPT_WINDOW));
+        self.stopped
+    }
+
     fn request(&mut self, digest: TokenDigest, persistent: bool, client: Option<Client>, now: Instant) -> Result<(), ApprovalError> {
         self.expire(now);
         self.refusals.retain(|at| now.duration_since(*at) < DENIAL_WINDOW);
@@ -215,7 +267,7 @@ impl Approvals {
         if self.refusals.len() >= MAX_RECENT_REFUSALS || self.denied.contains(&digest) {
             return Err(ApprovalError::RateLimited);
         }
-        if self.pending.is_some() {
+        if self.stopped || self.pending.is_some() {
             return Err(ApprovalError::AnotherPending);
         }
         if self.prompts.len() >= MAX_RECENT_PROMPTS {
@@ -398,13 +450,24 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     } else {
         0
     };
-    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
+    #[cfg(target_os = "linux")]
+    let kept = crate::lean_tray::agents();
+    #[cfg(not(target_os = "linux"))]
+    let kept: Option<Kept> = None;
+    let bind = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
+    // Another program can have taken the port meanwhile. Then this run gets a new secret too.
+    let kept = kept.and_then(|kept| bind(kept.port).ok().map(|listener| (listener, kept)));
+    let (listener, identity, denied) = match kept {
+        Some((listener, kept)) => (listener, Identity { instance: kept.instance, secret: kept.secret }, kept.denied),
+        None => (bind(port)?, Identity::new(), VecDeque::new()),
+    };
     listener.set_nonblocking(true)?;
     let actual_port = listener.local_addr()?.port();
-    let identity = Arc::new(Identity::new());
+    app.manage(Port(actual_port));
+    let identity = Arc::new(identity);
     publish_discovery(actual_port, &identity)?;
     app.manage(identity.clone());
-    let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, ..Default::default() }));
+    let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, denied, ..Default::default() }));
     app.manage(approvals.clone());
     let state = Agent {
         app,
@@ -1586,6 +1649,22 @@ mod tests {
     fn a_dictation_grant_cannot_invoke_anything() {
         assert!(is_dictation_only(&[DICTATION.into()]));
         assert!(!is_dictation_only(&[]) && !is_dictation_only(&["metadata".into(), DICTATION.into()]));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn no_request_is_taken_on_during_a_restart_and_an_open_one_holds_it_back() {
+        let now = Instant::now();
+        let mut approvals = Approvals::default();
+        approvals.request([1; 32], false, None, now).unwrap();
+        assert!(!approvals.stop(now));
+        assert!(!approvals.stop(now + APPROVAL_LIFETIME), "one that nobody answered counts as refused");
+        let later = now + APPROVAL_LIFETIME + DENIAL_WINDOW + PROMPT_WINDOW;
+        assert!(approvals.stop(later));
+        assert!(matches!(approvals.request([2; 32], false, None, later), Err(ApprovalError::AnotherPending)));
+        assert!(!approvals.pending.as_ref().is_some_and(|pending| pending.digest == [2; 32]));
+        approvals.stopped = false;
+        approvals.request([2; 32], false, None, later).unwrap();
     }
 
     #[test]

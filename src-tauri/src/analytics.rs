@@ -520,6 +520,10 @@ pub(crate) fn refresh(app: &tauri::AppHandle) {
 /// Reports this launch and the settings in effect. Safe to call more than once.
 pub(crate) fn announce_launch(app: &tauri::AppHandle) {
     use tauri::Manager;
+    #[cfg(target_os = "linux")]
+    if crate::lean_tray::is_continuation() {
+        return;
+    }
     let Some(analytics) = app.try_state::<Analytics>() else { return };
     let Ok(snapshot) = crate::data::store::settings_snapshot(app) else { return };
     analytics.app_launched(&snapshot, user_context_count(app));

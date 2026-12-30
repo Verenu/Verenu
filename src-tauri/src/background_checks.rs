@@ -19,6 +19,39 @@ static RECHECK: AtomicBool = AtomicBool::new(false);
 static UPDATES: Mutex<Option<Instant>> = Mutex::new(None);
 static SERVICES: Mutex<Option<Instant>> = Mutex::new(None);
 
+/// How long ago each look was, for a fresh copy of the process. Times do not compare across copies.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub(crate) struct Kept {
+    updates: Option<Duration>,
+    services: Option<Duration>,
+    dictated: bool,
+    recheck: bool,
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn kept() -> Kept {
+    let ago = |last: &Mutex<Option<Instant>>| last.lock().unwrap_or_else(|error| error.into_inner()).map(|at| at.elapsed());
+    Kept {
+        updates: ago(&UPDATES),
+        services: ago(&SERVICES),
+        dictated: DICTATED.load(Ordering::Acquire),
+        recheck: RECHECK.load(Ordering::Acquire),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn restore_kept(kept: Kept) {
+    let put = |last: &Mutex<Option<Instant>>, ago: Option<Duration>| {
+        *last.lock().unwrap_or_else(|error| error.into_inner()) = ago.and_then(|ago| Instant::now().checked_sub(ago));
+    };
+    put(&UPDATES, kept.updates);
+    put(&SERVICES, kept.services);
+    DICTATED.store(kept.dictated, Ordering::Release);
+    RECHECK.store(kept.recheck, Ordering::Release);
+}
+
 pub(crate) fn looked_for_updates() {
     note(&UPDATES);
 }

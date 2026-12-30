@@ -506,6 +506,72 @@ fn with_store<T>(f: impl FnOnce(&mut DiagnosticsStore) -> T) -> T {
     f(&mut guard)
 }
 
+/// What the Developer page has shown so far, for a fresh copy of the process.
+#[cfg(target_os = "linux")]
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct Kept {
+    next_id: u64,
+    logs: Vec<StructuredLogEntry>,
+    failures: Vec<FailureEvent>,
+    failure_groups: Vec<FailureGroup>,
+    traces: Vec<PipelineTrace>,
+    operations: Vec<(OperationMetric, VecDeque<u64>, VecDeque<u64>)>,
+    totals: [u64; 5],
+}
+
+/// The log files have the rest.
+#[cfg(target_os = "linux")]
+const KEPT_LOGS: usize = 500;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn kept() -> Kept {
+    with_store(|state| Kept {
+        next_id: NEXT_ID.load(Ordering::Relaxed),
+        logs: state.logs.iter().skip(state.logs.len().saturating_sub(KEPT_LOGS)).cloned().collect(),
+        failures: state.failures.iter().cloned().collect(),
+        failure_groups: state.failure_groups.clone(),
+        traces: state.traces.iter().filter(|trace| trace.ended_at_ms.is_some()).map(public_trace).collect(),
+        operations: state.operations.iter().map(|one| (one.metric.clone(), one.durations.clone(), one.call_times.clone())).collect(),
+        totals: [state.total_logs_recorded, state.total_failures_recorded, state.total_traces_started, state.total_traces_completed, state.total_operations_recorded],
+    })
+}
+
+/// Goes before what this copy has recorded already.
+#[cfg(target_os = "linux")]
+pub(crate) fn restore_kept(kept: Kept) {
+    NEXT_ID.fetch_max(kept.next_id, Ordering::Relaxed);
+    let started = Instant::now();
+    with_store(|state| {
+        kept.logs.into_iter().rev().for_each(|entry| state.logs.push_front(entry));
+        kept.failures.into_iter().rev().for_each(|event| state.failures.push_front(event));
+        state.failure_groups.splice(0..0, kept.failure_groups);
+        for trace in kept.traces.into_iter().rev() {
+            state.traces.push_front(TraceState {
+                trace_id: trace.trace_id,
+                session_id: trace.session_id,
+                root_operation: trace.root_operation,
+                started_at_ms: trace.started_at_ms,
+                started,
+                ended_at_ms: trace.ended_at_ms,
+                duration_ms: trace.duration_ms,
+                outcome: trace.outcome,
+                spans: trace.spans.into_iter().map(|span| SpanState { span, started }).collect(),
+            });
+        }
+        for (mut metric, durations, call_times) in kept.operations {
+            metric.currently_running = 0;
+            state.operations.push(OperationMetricState { metric, durations, call_times });
+        }
+        let [logs, failures, started, completed, operations] = kept.totals;
+        state.total_logs_recorded += logs;
+        state.total_failures_recorded += failures;
+        state.total_traces_started += started;
+        state.total_traces_completed += completed;
+        state.total_operations_recorded += operations;
+    });
+}
+
 pub fn init() {
     let _ = store();
 }

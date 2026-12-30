@@ -65,6 +65,8 @@ mod sync;
 mod system;
 #[cfg(desktop)]
 mod background_checks;
+#[cfg(target_os = "linux")]
+mod lean_tray;
 #[cfg(desktop)]
 mod main_window;
 #[cfg(desktop)]
@@ -220,6 +222,8 @@ fn is_shortcut_helper() -> bool {
 pub fn run() {
     #[cfg(target_os = "linux")]
     relaunch::reap_previous_children();
+    #[cfg(target_os = "linux")]
+    lean_tray::arrive();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     crate::system::memory::limit_allocator_arenas();
     #[cfg(target_os = "linux")]
@@ -228,7 +232,8 @@ pub fn run() {
     dev_session::prepare().expect("failed to prepare isolated dev session");
     #[cfg(target_os = "linux")]
     configure_hyprland_webkit_renderer();
-    #[cfg(target_os = "linux")]
+    // Where WebKit loads later, this happens then.
+    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
     crate::system::linux_webview::install_memory_release_policy();
 
     #[cfg(target_os = "windows")]
@@ -306,6 +311,8 @@ pub fn run() {
     if matches!(crate::legal_deletion::marker_path(&app_data_dir()).try_exists(), Ok(false)) {
         pipeline::failover::restore_into_state(&shared);
     }
+    #[cfg(target_os = "linux")]
+    lean_tray::unpack(&shared);
     let local_cleanup_manager = crate::local_llm::LocalLlmManager::new();
     let local_transcription_manager = crate::local_stt::LocalTranscriptionManager::new();
     let frontend_readiness = FrontendReadiness::default();
@@ -432,6 +439,14 @@ pub fn run() {
             } else {
                 "release"
             };
+            #[cfg(target_os = "linux")]
+            if lean_tray::is_continuation() {
+                log::info!("verenu continues in the tray as a fresh copy of itself, without a window");
+            }
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            if lean_tray::is_continuation() && crate::system::lazy_webkit::is_loaded() {
+                log::warn!("WebKit was loaded without a window. Verenu uses more memory in the tray than it has to");
+            }
             log::info!(
                 "verenu {} starting — {} {}, {} build — verbose logging {}",
                 env!("CARGO_PKG_VERSION"),
@@ -1131,6 +1146,13 @@ pub fn run() {
                     window.focus = false;
                 }
             }
+            // It has no window yet, and gets one when the user opens it.
+            #[cfg(target_os = "linux")]
+            if lean_tray::is_continuation() {
+                for window in &mut context.config_mut().app.windows {
+                    window.create = false;
+                }
+            }
             #[cfg(all(feature = "dev-session", debug_assertions, desktop))]
             dev_session::apply_config(context.config_mut())
                 .expect("failed to apply dev session config");
@@ -1154,13 +1176,21 @@ pub fn run() {
                 log::info!("app exit requested");
             }
             if let tauri::RunEvent::Exit = _event {
+                #[cfg(target_os = "linux")]
+                let continues = lean_tray::is_leaving();
+                #[cfg(not(target_os = "linux"))]
+                let continues = false;
                 #[cfg(desktop)]
-                agent_api::withdraw_discovery(_app);
+                if !continues {
+                    agent_api::withdraw_discovery(_app);
+                }
                 crate::media::sound::release_all_mutes_on_exit();
                 log::info!("app exiting; unloading local models");
                 crate::media::realtime_reuse::evict_if_idle("unload_immediately", true);
                 crate::pipeline::failover::flush_on_exit(_app);
-                crate::analytics::setup_closed(_app, "app_quit");
+                if !continues {
+                    crate::analytics::setup_closed(_app, "app_quit");
+                }
                 crate::analytics::with(_app, |analytics| analytics.finish_on_exit());
                 crate::system::shutdown_local_models(_app);
                 #[cfg(target_os = "windows")]
@@ -1169,6 +1199,11 @@ pub fn run() {
                 log::logger().flush();
                 #[cfg(desktop)]
                 {
+                    #[cfg(target_os = "linux")]
+                    if continues {
+                        _app.cleanup_before_exit();
+                        lean_tray::leave(_app);
+                    }
                     crate::data::db_upgrade::tidy_before_exit(&app_db_path());
                     relaunch::finish(_app);
                 }
