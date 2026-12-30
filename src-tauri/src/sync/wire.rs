@@ -208,6 +208,17 @@ impl Wire {
 
     pub fn byte(&mut self, value: u8) -> u8 { self.coder.plain(value.into(), 8) as u8 }
 
+    /// Bytes that are compressed already. Nothing is learned from them.
+    pub fn packed(&mut self, value: &[u8], limit: usize) -> Coded<Vec<u8>> {
+        let length = self.count("packed", value.len() as u64) as usize;
+        if length > limit || self.coder.overrun() { return Err(Damaged); }
+        let read = (0..length).map(|index| self.byte(value.get(index).copied().unwrap_or(0))).collect();
+        if self.coder.overrun() { Err(Damaged) } else { Ok(read) }
+    }
+
+    /// Leaves both ends as if this message had never been. For counts, flags, and `packed`.
+    pub fn forget(&mut self) -> Coded<()> { if self.coder.forget() { Ok(()) } else { Err(Damaged) } }
+
     /// A shared value. Pass `None` to read one.
     pub fn shared(&mut self, item: Option<&Item>) -> Coded<Item> {
         let key = self.string(place(8, "key"), item.map_or("", |item| item.key.as_str()), None, None)?;
@@ -224,7 +235,13 @@ impl Wire {
     }
 
     pub fn items(&mut self, name: &str, value: usize) -> Coded<usize> {
-        let count = self.count(name, value as u64) as usize;
+        let count = self.count(name, value as u64);
+        self.limited(count)
+    }
+
+    /// A count that was read already, if it is one that can be true.
+    pub fn limited(&self, count: u64) -> Coded<usize> {
+        let count = usize::try_from(count).map_err(|_| Damaged)?;
         if count > MAX_ITEMS || self.coder.overrun() { return Err(Damaged); }
         Ok(count)
     }

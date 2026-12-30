@@ -73,6 +73,9 @@ public static class Verenu {
 function Family([int]$root, [string]$folder) {
     $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate, CommandLine
     $start = ($all | Where-Object ProcessId -eq $root).CreationDate
+    # Without this, a process that got the number after a crash would pass as Verenu.
+    $known = $script:owned[$root]
+    if ($null -eq $start -or ($known -and $known -ne $start)) { throw 'Verenu is gone' }
     $script:owned = $family = @{ $root = $start }
     $data = '--user-data-dir="?' + [regex]::Escape($folder) + '\\'
     do {
@@ -81,7 +84,9 @@ function Family([int]$root, [string]$folder) {
             $id = [int]$one.ProcessId
             if ($family.ContainsKey($id) -or $one.CreationDate -lt $start) { continue }
             $webview = $one.Name -eq 'msedgewebview2.exe' -and $one.CommandLine -match $data
-            if ($webview -or $family.ContainsKey([int]$one.ParentProcessId)) { $family[$id] = $one.CreationDate; $grown = $true }
+            # A process keeps its parent's number after that ended, and a later one can get the number.
+            $parent = $family[[int]$one.ParentProcessId]
+            if ($webview -or ($parent -and $parent -le $one.CreationDate)) { $family[$id] = $one.CreationDate; $grown = $true }
         }
     } while ($grown)
     $all | Where-Object { $family.ContainsKey([int]$_.ProcessId) }
@@ -98,6 +103,7 @@ function End-Owned {
             if ([Math]::Abs($process.StartTime.Ticks - $script:owned[$id].Ticks) -lt 10) { $process.Kill() }
         } catch { } finally { if ($process) { $process.Dispose(); $process = $null } }
     }
+    $script:owned = @{}
 }
 
 while ($null -ne ($line = [Console]::In.ReadLine())) {

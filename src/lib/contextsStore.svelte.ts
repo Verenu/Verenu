@@ -1,4 +1,5 @@
 import { DEFAULT_SEND_PHRASE } from './sendPhrase';
+import { appBadges } from './appBadges.svelte';
 import { invoke } from './tauri';
 import { classifyIpcError } from './errors';
 import type { Context, ContextSubApp, ContextTarget, ContextWebsiteTarget, PageId } from './stores';
@@ -123,7 +124,7 @@ export function appLabel(executable: string, savedName?: string | null): string 
   if (executable.startsWith('?::')) return displayName(savedName || executable.slice(3));
   const exe = normalizeExe(executable);
   const installed = contextsStore.installedApps.find((app) => normalizeExe(app.exe) === exe);
-  return displayName(installed?.name || savedName || executable);
+  return displayName(installed?.name || savedName || appBadges.names[exe] || executable);
 }
 
 /** Saves run one at a time, so a quick second change starts from the result of the first. */

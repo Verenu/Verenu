@@ -5,6 +5,7 @@
 //                               [--reps 10] [--history 2000] [--out file.json] [--label text]
 //                               [--binary file] [--other file]   test builds for the two devices
 //                               [--wall udp|answers]             a firewall that stops packets
+//                               [--icon file.png]                the icon in the `app` scenario
 //
 // Two devices run in separate network namespaces joined by a virtual cable. netem shapes
 // the cable, so nothing here touches the PC's own network. Data directories are temporary
@@ -31,12 +32,15 @@ const LINKS = {
   onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
   quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
 };
-const SCENARIOS = ['edits', 'dictation', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut'];
+const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut'];
 const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'];
 const ADDRESSES = ['100.64.0.1', '100.64.0.2'];
 
 const args = Object.fromEntries(process.argv.slice(2).join('\0').split(/(?:^|\0)--/).filter(Boolean)
   .map((part) => { const [key, ...value] = part.split('\0'); return [key, value.join(' ') || 'true']; }));
+// Dictations come from these on both devices. Only the first device has the last one.
+const APPS = { firefox: 'Firefox', code: 'Code', slack: 'Slack', 'org.gnome.evolution': 'Evolution', 'sample-studio': 'Sample Studio' };
+const ONLY_ON_FIRST = 'sample-studio';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const sh = (command) => execFileSync('bash', ['-c', command], { encoding: 'utf8' });
 const log = (text) => console.error(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
@@ -82,6 +86,13 @@ class Device {
     fs.mkdirSync(directory, { recursive: true });
     this.exited = false;
     this.starting = [binary, text, directory, seed];
+    const applications = path.join(directory, '.local/share/applications');
+    fs.mkdirSync(applications, { recursive: true });
+    for (const [id, name] of Object.entries(APPS)) {
+      if (id === ONLY_ON_FIRST && this.index) continue;
+      const icon = path.resolve(args.icon ?? path.join(ROOT, 'src-tauri/icons/128x128.png'));
+      fs.writeFileSync(path.join(applications, `${id}.desktop`), `[Desktop Entry]\nType=Application\nName=${name}\nExec=${id}\nIcon=${icon}\n`);
+    }
     const pipe = path.join(directory, 'replies');
     fs.rmSync(pipe, { force: true });
     execFileSync('mkfifo', [pipe]);
@@ -282,6 +293,22 @@ class Lab {
     }
   }
 
+  /** An app only the first device has: its first dictation there, the name and icon that
+      follow, and the next dictations. An older second device never asks. */
+  async app(asks) {
+    const [a, b] = this.pair;
+    for (const step of ['first dictation from an unknown app', 'second', 'third']) {
+      await this.quiet(2500, 45_000);
+      const before = this.counters();
+      const { at, uuid } = await a.send('dictate', { app: ONLY_ON_FIRST });
+      const seen = await b.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: 300_000 });
+      const known = asks ? await b.send('app', { app: ONLY_ON_FIRST, timeout_ms: 300_000 }) : {};
+      await this.quiet(4000, 60_000);
+      const moved = this.traffic(before);
+      this.record({ scenario: 'app', step, ms: seen.at ? (seen.at - at) / 1000 : null, name_ms: known.at ? (known.at - at) / 1000 : undefined, name: known.name, icon: known.icon, out: moved.up, back: moved.down, total: moved.up + moved.down, packets: moved.packets, missed: seen.at && (!asks || known.name) ? 0 : 1 });
+    }
+  }
+
   /** Lets both ends learn how slow the link has become, as they would have on a real one. */
   async warm(link) {
     for (let turn = 0; turn < 12; turn++) { await Promise.all(this.pair.map((device) => device.send('dictate'))); await sleep(LINKS[link].rttMs * 1.3); }
@@ -416,6 +443,7 @@ class Lab {
       if (LINKS[link].rttMs > 1) await this.warm(link);
       if (steady.includes('edits')) await this.changes(['rename', 'word'], reps);
       if (steady.includes('dictation')) await this.changes(['dictation'], reps);
+      if (steady.includes('app')) await this.app(!args.other);
       if (steady.includes('idle')) await this.idle(Number(args.idle ?? 300));
       if (steady.includes('restart')) await this.restart('restart', { dictations: 3, words: 2, seconds: Number(args.offline ?? 20) }, limit);
       if (steady.includes('detour')) await this.detour();

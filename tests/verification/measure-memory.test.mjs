@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { familyOf, parseStat } from '../../scripts/memory/platform.mjs';
+import { familyOf, hasMark, parseStat } from '../../scripts/memory/platform.mjs';
 import { byName, spread, summarize, table } from '../../scripts/memory/report.mjs';
 
 test('reads a process name that contains spaces and brackets', () => {
@@ -14,6 +14,11 @@ test('counts descendants and marked processes that left the tree, but no zombies
     { pid: 21, parent: 20, state: 'S' }, { pid: 30, parent: 1, state: 'S' },
   ];
   assert.deepEqual(familyOf(10, all).map(({ pid }) => pid), [10, 11, 12, 20, 21]);
+});
+
+test('a mark that only starts like ours belongs to another run', () => {
+  assert.equal(hasMark('A=1\0VERENU_MEMORY_MARK=abc\0B=2\0', 'abc'), true);
+  assert.equal(hasMark('A=1\0VERENU_MEMORY_MARK=abcd\0', 'abc'), false);
 });
 
 test('spread gives the median and range, and ignores missing values', () => {
