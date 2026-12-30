@@ -17,6 +17,8 @@ pub(super) struct Speech {
     label: String,
     said: String,
     shown: Vec<Option<[i32; 2]>>,
+    /// Where they were in the picture before.
+    before: Vec<Option<[i32; 2]>>,
     all: Option<bool>,
 }
 
@@ -59,8 +61,8 @@ impl Speech {
             })
             .collect();
         window.add(&group);
-        let shown = vec![None; buttons.len()];
-        Self { group, buttons, label: String::new(), said: String::new(), shown, all: None }
+        let none = vec![None; buttons.len()];
+        Self { group, buttons, label: String::new(), said: String::new(), shown: none.clone(), before: none, all: None }
     }
 
     /// Puts the names and buttons where the pill has them now.
@@ -72,13 +74,15 @@ impl Speech {
             }
         }
         let engine = pill.engine();
-        for ((button, widget), shown) in self.buttons.iter().zip(&mut self.shown) {
+        for (((button, widget), shown), before) in self.buttons.iter().zip(&mut self.shown).zip(&mut self.before) {
             let at = engine.enabled[*button as usize].then(|| {
                 let [x, y, ..] = button_box(engine, *button);
                 [x.round() as i32, y.round() as i32]
             });
-            // On the way to its place it is only moved once it is there.
-            if at.is_some() == shown.is_some() && (at == *shown || engine.wants_frame()) {
+            // On the way to its place it is only moved once it is there. The voice bars go on
+            // moving, so frames alone say nothing about that.
+            let on_its_way = std::mem::replace(before, at) != at && engine.wants_frame();
+            if at.is_some() == shown.is_some() && (at == *shown || on_its_way) {
                 continue;
             }
             *shown = at;
