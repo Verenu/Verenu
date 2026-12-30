@@ -43,6 +43,8 @@ impl PillWindow {
         either!(self, page => { page.emit_to("pill", "pill-hover", on).ok(); }, native => native.hover(on));
     }
 
+    // Windows shows the pill without giving it the keyboard, which Tauri cannot do.
+    #[cfg(not(windows))]
     pub(super) fn show(&self) {
         either!(self, page => { page.show().ok(); }, native => native.show());
     }

@@ -368,7 +368,9 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
   }
   const appExecutable = await fs.realpath(path.resolve(root, cargoTargetDirectory(), 'debug', 'verenu'));
   let previousRenderer, originalApp, firstTermination;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  // The main window's renderer ends first, then the pill's three times.
+  for (let attempt = -1; attempt < 3; attempt++) {
+    const endsMain = attempt < 0;
     if (attempt >= 1) {
       // Select the pill before starting its ten-second dismissal timer.
       await browser.command('POST', '/window', { handle: 'pill' });
@@ -421,12 +423,8 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
     const origin = new URL(session.access.localAccessUrl).origin;
     const main = await rendererForPage(session.testDirectory, renderers, origin, 'main');
     const pill = await rendererForPage(session.testDirectory, renderers, origin, 'pill');
-    const renderer = pill;
-    if (attempt === 0) {
-      if (main.pid !== pill.pid) incomplete('WebKit did not place main and pill in a shared renderer; shared-crash recovery was not tested');
-    } else {
-      if (main.pid === pill.pid) incomplete('WebKit re-shared the renderer; pill-only crash and manual-reload recovery were not tested');
-    }
+    const renderer = endsMain ? main : pill;
+    assert.notEqual(main.pid, pill.pid, 'Main and pill share a renderer, so closing or losing one would take the other along');
     if (attempt === 2) {
       const logsDirectory = path.join(session.directory, 'data', 'logs');
       await waitUntil(async () => {
@@ -439,7 +437,7 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
       assert.notDeepEqual({ pid: renderer.pid, start: renderer.start }, previousRenderer, 'Recovery did not start a distinct renderer');
       assert.ok(performance.now() - firstTermination < 60000, 'Second renderer termination must occur within 60 seconds');
     }
-    previousRenderer = { pid: renderer.pid, start: renderer.start };
+    if (!endsMain) previousRenderer = { pid: renderer.pid, start: renderer.start };
     const rendererExecutable = await fs.readlink(`/proc/${renderer.pid}/exe`);
     assert.equal(path.basename(rendererExecutable), 'WebKitWebProcess', 'Unexpected renderer executable');
     const recoveryRead = await nativeNavigationReader(session);
@@ -448,9 +446,9 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
     if (attempt === 0) firstTermination = performance.now();
 
     const navigation = { port: Number(new URL(session.access.localAccessUrl).port), after: recoveryBefore.log.length };
-    if (attempt === 0) await waitForNativeNavigation(recoveryRead, { ...navigation, kind: 'main' }, { deadlineMs: 30000 });
+    if (endsMain) await waitForNativeNavigation(recoveryRead, { ...navigation, kind: 'main' }, { deadlineMs: 30000 });
     if (attempt === 2) await waitUntil(async () => /^VERENU_NATIVE_OBSERVE_END page=\d+ time=\d+$/m.test((await recoveryRead()).log.slice(navigation.after)), 'Native manual-reload observation');
-    await waitForNativeNavigation(recoveryRead, { ...navigation, kind: 'pill' }, { deadlineMs: 30000 });
+    if (!endsMain) await waitForNativeNavigation(recoveryRead, { ...navigation, kind: 'pill' }, { deadlineMs: 30000 });
 
     await waitUntil(async () => {
       await browser.command('POST', '/window', { handle: 'main' });
@@ -458,21 +456,21 @@ async function verifyLinuxRendererRecovery({ browser, invoke, session }) {
         ready: document.readyState === 'complete', app: !!document.querySelector('.app'),
         bridge: !!window.__TAURI_INTERNALS__, old: window[${JSON.stringify(mainMarker)}] === true
       };`);
-      const draft = attempt === 0 || await browser.execute(`return document.querySelector('input[aria-label="Search settings"]')?.value === 'Synthetic unsaved query';`);
-      return state.ready && state.app && state.bridge && (attempt === 0 ? !state.old : state.old) && draft &&
+      const draft = attempt < 1 || await browser.execute(`return document.querySelector('input[aria-label="Search settings"]')?.value === 'Synthetic unsaved query';`);
+      return state.ready && state.app && state.bridge && (endsMain ? !state.old : state.old) && draft &&
         await invoke('get_setting', { key: 'setup_complete' }) === true;
     }, `Main window after termination ${attempt + 1}`, 30000, true);
     await waitUntil(async () => {
       await browser.command('POST', '/window', { handle: 'pill' });
       const state = await pillReady();
       const old = await browser.execute(`return window[${JSON.stringify(pillMarker)}] === true;`);
-      const content = attempt === 0
+      const content = attempt < 1
         ? state.handsfree && state.context === context && state.controls.join(',') === 'Cancel,Confirm'
         : await browser.execute(`return document.querySelector('.stage[data-state="paste_failed"] .spoken')?.textContent?.trim().startsWith('Partly pasted');`);
-      return state.ready && state.bridge && !old && content &&
+      return state.ready && state.bridge && old === endsMain && content &&
         await invoke('get_setting', { key: 'setup_complete' }) === true;
     }, `Pill window after termination ${attempt + 1}`, 30000, true);
-    if (attempt === 0) report.checks.push({ name: 'Shared renderer crash restores main and pill', status: 'passed' });
+    if (endsMain) report.checks.push({ name: 'Main window crash restores it and leaves the pill alone', status: 'passed' });
     if (attempt === 1) report.checks.push({ name: 'Pill-only crash preserves unsaved main input', status: 'passed' });
   }
   const logName = (await fs.readdir(session.testDirectory)).find(name => /^startup-\d+\.log$/.test(name));
@@ -585,10 +583,10 @@ try {
     const origin = new URL(session.access.localAccessUrl).origin;
     const mainRenderer = await rendererForPage(directory, renderers, origin, 'main');
     const pillRenderer = await rendererForPage(directory, renderers, origin, 'pill');
-    if (mainRenderer.pid !== pillRenderer.pid) incomplete('WebKit did not place main and pill in a shared renderer; shared-renderer coverage was not tested');
+    assert.notEqual(mainRenderer.pid, pillRenderer.pid, 'Main and pill share a renderer, so closing or losing one would take the other along');
     report.artifacts.push(...pillScreenshots.map(artifact));
     report.checks.push({ name: 'Native Linux pill content fit, error growth, control input and stale state rejection', status: 'passed' });
-    report.checks.push({ name: 'Main and pill share a WebKit renderer', status: 'passed' });
+    report.checks.push({ name: 'Main and pill each have their own WebKit renderer', status: 'passed' });
   }
   const created = await invoke('create_context', { name: 'Synthetic native', contextualFormattingDisabled: false });
   report.checks.push({ name: 'Native IPC remains reachable after pill window cycles', status: 'passed' });
