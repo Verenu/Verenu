@@ -169,7 +169,8 @@ groups, because every save rewrites parts of the same indexes.
 A group has at most 800 rows and 512 KB of JSON, and is saved atomically
 together with the position it reaches. On a connection, the sender ends a group by
 asking for an answer. Older versions ask with every page. Without an ask, a group
-waits 250 ms for its next page and 700 ms in all. Pages that were not saved are
+waits 250 ms for its next page and 700 ms in all. Over packets, only pages that have
+arrived already are saved together. Pages that were not saved are
 not confirmed, so after a cut they are sent again. The database stays locked while
 a group is applied, and a dictation needs the same lock, so per-row work must stay
 small.

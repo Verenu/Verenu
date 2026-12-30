@@ -307,8 +307,6 @@ pub enum Departure {
     Message(Vec<u8>),
     /// The oldest message that arrived is saved.
     Saved,
-    /// A message that arrived waits to be saved together with the next ones.
-    Held,
     /// Something new waits for the other device to answer.
     Nudge,
 }
@@ -381,7 +379,8 @@ struct Held { pages: Vec<Kept>, rows: usize, bytes: usize, asked: bool, since: O
 
 impl Held {
     /// When to save at the latest. `None` while nothing is held. A page that asks for an answer
-    /// is the last of its group. Older versions ask with every page.
+    /// is the last of its group. Older versions ask with every page, and a line confirms what is
+    /// saved, so only pages that are here already join those.
     fn due(&self) -> Option<Instant> {
         let (since, last) = (self.since?, self.last?);
         Some(if self.asked || self.pages.last().is_some_and(|page| page.place.done()) { last } else { (last + NEXT_PAGE).min(since + LONGEST_HOLD) })
@@ -646,7 +645,6 @@ async fn work(
                     let frame = session.read(message)?;
                     let (saved, goes_on) = session.take(frame, &mut event)?;
                     for _ in 0..saved { depart(Departure::Saved); }
-                    if session.held.last.is_some() { depart(Departure::Held); }
                     if !goes_on { return Ok(true); }
                 }
                 Some(Arrival::Confirmed { messages, window, round_trip }) => {
@@ -1008,7 +1006,7 @@ impl<'a> Session<'a> {
         self.held.last = Some(now);
         self.held.rows += rows;
         self.held.bytes += bytes;
-        self.held.asked |= frame.want_ack;
+        self.held.asked |= frame.want_ack || self.line.is_some();
         self.held.pages.push(page);
         // Too big to keep anything with it.
         if bytes > HOLD_BYTES { saved += self.save_held(event)?; }
@@ -1039,7 +1037,7 @@ impl<'a> Session<'a> {
             summary
         };
         self.received += count as u64;
-        self.answer_now |= held.asked;
+        self.answer_now |= held.asked && self.line.is_none();
         if self.line.is_none() { self.owes.get_or_insert_with(Instant::now); }
         if summary.applied > 0 || summary.stats { event(Event::Applied(&summary)); }
         Ok(count)
