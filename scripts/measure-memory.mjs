@@ -6,7 +6,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { cpus, release, tmpdir, totalmem } from 'node:os';
 import path from 'node:path';
@@ -205,8 +205,10 @@ async function quit(tools, running) {
   for (const { pid } of members) { try { process.kill(pid, 'SIGKILL'); } catch {} }
 }
 
-const work = args.keep ? path.resolve(args.keep) : mkdtempSync(path.join(tmpdir(), 'verenu-memory-'));
-mkdirSync(work, { recursive: true });
+const chosen = args.keep ? path.resolve(args.keep) : mkdtempSync(path.join(tmpdir(), 'verenu-memory-'));
+mkdirSync(chosen, { recursive: true });
+// Windows can hand out a shortened name for the temporary folder, and other programs then report the full one.
+const work = realpathSync.native(chosen);
 const mark = `verenu-memory-${process.pid}`;
 const tools = await platformTools(path.join(here, 'memory'), work, mark);
 const provider = await startProvider();
