@@ -81,3 +81,25 @@ fn every_real_row_is_exact_and_small() {
     }
     eprintln!("history {history}");
 }
+
+/// Only one side may be at rest, so it must not change a single byte.
+#[test]
+fn a_compressor_that_rested_goes_on_as_if_it_had_not() {
+    let (mut steady, mut writer, mut reader) = (Wire::new(A, B), Wire::new(A, B), Wire::new(A, B));
+    let write = |wire: &mut Wire, op: &SyncOp| {
+        wire.start_writing();
+        wire.op(Some(op), None).unwrap();
+        wire.finish()
+    };
+    for index in 0..8 {
+        let text = format!("Dictation {index} says that the {} is better than the last one, number {}.", ["red bike", "old map", "blue door"][index % 3], index * 7919);
+        let sample = op("transcriptions", &format!("{index:08x}-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), Some(json!({"raw_text":text,"clean_text":text,"words":14})));
+        let bytes = write(&mut steady, &sample);
+        assert_eq!(write(&mut writer, &sample), bytes);
+        reader.start_reading(bytes);
+        assert_eq!(serde_json::to_value(reader.op(None, None).unwrap().0).unwrap(), serde_json::to_value(&sample).unwrap());
+        if index % 3 != 1 { writer.rest(); }
+        if index % 3 != 2 { reader.rest(); }
+        if index == 4 { for wire in [&mut writer, &mut reader] { wire.practice(std::slice::from_ref(&sample)); } steady.practice(std::slice::from_ref(&sample)); }
+    }
+}

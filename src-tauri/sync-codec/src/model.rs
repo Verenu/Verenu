@@ -79,7 +79,7 @@ impl Chance {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Slot { p: u16, seen: u8, check: u8 }
 
 const EMPTY: Slot = Slot { p: 32768, seen: 0, check: 0 };
@@ -130,6 +130,73 @@ impl Refine {
         let cell = &mut self.cells[self.index];
         let target = if bit { 65535 } else { 0 };
         *cell = (i32::from(*cell) + ((target - i32::from(*cell)) >> 7)) as u16;
+    }
+}
+
+/// What differs from the same table in another model, in the smaller of two forms.
+#[derive(Clone)]
+enum Changes<T> {
+    Few(Vec<(u32, T)>),
+    /// One bit for each cell says whether its value follows.
+    Many(Vec<u64>, Vec<T>),
+}
+
+impl<T: Copy + PartialEq> Changes<T> {
+    fn between(table: &[T], start: &[T]) -> Self {
+        let changed = || table.iter().zip(start).enumerate().filter(|(_, (now, then))| now != then);
+        let count = changed().count();
+        if count * size_of::<(u32, T)>() <= table.len() / 8 + count * size_of::<T>() {
+            let mut pairs = Vec::with_capacity(count);
+            pairs.extend(changed().map(|(at, (now, _))| (at as u32, *now)));
+            return Self::Few(pairs);
+        }
+        let mut marks = vec![0u64; table.len().div_ceil(64)];
+        let mut values = Vec::with_capacity(count);
+        for (at, (now, _)) in changed() {
+            marks[at / 64] |= 1 << (at % 64);
+            values.push(*now);
+        }
+        Self::Many(marks, values)
+    }
+
+    fn apply(&self, table: &mut [T]) {
+        match self {
+            Self::Few(pairs) => for (at, value) in pairs { table[*at as usize] = *value; },
+            Self::Many(marks, values) => {
+                let mut values = values.iter();
+                for (index, mark) in marks.iter().enumerate() {
+                    let mut left = *mark;
+                    while left != 0 {
+                        if let Some(value) = values.next() { table[index * 64 + left.trailing_zeros() as usize] = *value; }
+                        left &= left - 1;
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Few(pairs) => pairs.capacity() * size_of::<(u32, T)>(),
+            Self::Many(marks, values) => marks.len() * 8 + values.capacity() * size_of::<T>(),
+        }
+    }
+}
+
+/// The large tables of a model that is put away. The rest of it is small and stays as it is.
+#[derive(Clone)]
+pub(crate) struct Rest {
+    slots: Changes<Slot>,
+    history: Changes<u8>,
+    matches: [Changes<u32>; 2],
+    refine: [Changes<u16>; 2],
+}
+
+#[cfg(test)]
+impl Rest {
+    pub(crate) fn bytes(&self) -> usize {
+        self.slots.bytes() + self.history.bytes() + self.matches.iter().map(Changes::bytes).sum::<usize>() + self.refine.iter().map(Changes::bytes).sum::<usize>()
     }
 }
 
@@ -210,6 +277,32 @@ impl Model {
         for weight in &mut model.last.weights { *weight = 65536 / 3; }
         model.byte_done();
         model
+    }
+
+    /// Puts the large tables away. Until `wake`, the model cannot be used.
+    pub(crate) fn rest(&mut self, start: &Self) -> Rest {
+        let rest = Rest {
+            slots: Changes::between(&self.slots, &start.slots),
+            history: Changes::between(&self.history, &start.history),
+            matches: [Changes::between(&self.long_matches, &start.long_matches), Changes::between(&self.short_matches, &start.short_matches)],
+            refine: [0, 1].map(|index| Changes::between(&self.refine[index].cells, &start.refine[index].cells)),
+        };
+        (self.slots, self.history, self.long_matches, self.short_matches) = Default::default();
+        for refine in &mut self.refine { refine.cells = Vec::new(); }
+        rest
+    }
+
+    /// `start` has to be the same as for `rest`.
+    pub(crate) fn wake(&mut self, rest: &Rest, start: Self) {
+        (self.slots, self.history, self.long_matches, self.short_matches) = (start.slots, start.history, start.long_matches, start.short_matches);
+        rest.slots.apply(&mut self.slots);
+        rest.history.apply(&mut self.history);
+        rest.matches[0].apply(&mut self.long_matches);
+        rest.matches[1].apply(&mut self.short_matches);
+        for ((mine, theirs), changes) in self.refine.iter_mut().zip(start.refine).zip(&rest.refine) {
+            mine.cells = theirs.cells;
+            changes.apply(&mut mine.cells);
+        }
     }
 
     /// Tells the model what sort of text comes next.
