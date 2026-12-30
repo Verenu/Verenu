@@ -51,7 +51,7 @@ Helper processes are not always children of Verenu:
 - **Linux:** WebKit's web and network processes are descendants. Processes that
   left the tree are found by a marker in their environment.
 - **Windows:** WebView2's helpers are descendants of its browser process. That
-  one is matched by `--webview-exe-name=Verenu.exe` as well.
+  one is recognized by its data folder, which belongs to this run alone.
 - **macOS:** launchd starts WebKit's helpers. The script asks the system which
   app is responsible for each one.
 
