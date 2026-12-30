@@ -18,8 +18,10 @@ async function start() {
   if (import.meta.env.DEV && import.meta.env.VITE_VERENU_NATIVE_TEST === '1') await import('@wdio/tauri-plugin');
   if (import.meta.env.VITE_VERENU_SESSION === '1' && !isBrowserDevSession()) return;
   let App: typeof import('./App.svelte').default;
+  let clock: Promise<void>;
   try {
     await initializeDevSession();
+    clock = startLocalTime();
     App = (await import('./App.svelte')).default;
     await (await import('./lib/pageMemory.svelte')).restorePage();
   } catch (error) {
@@ -40,7 +42,7 @@ async function start() {
     page.append(retry); root.replaceChildren(page);
     return;
   }
-  await startLocalTime();
+  await clock;
   const app = mount(App, { target: document.getElementById('app') as HTMLElement });
   void invoke('frontend_ready').catch(() => {
     if (isBrowserDevSession()) window.dispatchEvent(new CustomEvent('verenu:dev-connection', { detail: 'The Rust backend startup handshake failed.' }));

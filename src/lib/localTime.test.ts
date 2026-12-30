@@ -16,8 +16,10 @@ afterEach(() => setLocalOffsets([]));
 describe('local time by the system rules', () => {
   it('shows the system clock, whatever the web view believes', () => {
     setLocalOffsets(VANCOUVER);
-    expect(fmtTime('2026-12-30 01:41:00')).toMatch(/6:41/);
-    expect(formatLocal(Date.UTC(2025, 11, 30, 1, 41), { hour: 'numeric', minute: '2-digit' })).toMatch(/5:41/);
+    const clock = { hour: 'numeric', minute: '2-digit' } as const;
+    const shown = (hour: number) => new Date(Date.UTC(2026, 0, 1, hour, 41)).toLocaleString([], { ...clock, timeZone: 'UTC' });
+    expect(fmtTime('2026-12-30 01:41:00')).toBe(shown(18));
+    expect(formatLocal(Date.UTC(2025, 11, 30, 1, 41), clock)).toBe(shown(17));
     expect(formatLocal(Date.UTC(2026, 11, 30, 1, 41), { month: 'short', day: 'numeric' })).toMatch(/29/);
   });
 
@@ -40,6 +42,17 @@ describe('local time by the system rules', () => {
       expect(localDay(start)).toBe(day);
       expect(localDay(start - 1)).not.toBe(day);
     }
+  });
+
+  it('starts a day where the clock skips or repeats midnight', () => {
+    // Santiago goes from 24:00 to 01:00 in September, and from 24:00 back to 23:00 in April.
+    const skipped = Date.UTC(2026, 8, 6, 4);
+    const repeated = Date.UTC(2026, 3, 5, 3);
+    setLocalOffsets([[Date.UTC(2025, 8, 7, 4), -3 * 3600], [repeated, -4 * 3600], [skipped, -3 * 3600]]);
+    expect(fromWallClock(Date.parse('2026-09-06'))).toBe(skipped);
+    expect(fromWallClock(Date.parse('2026-04-05'))).toBe(repeated + 3600_000);
+    // An hour that comes twice counts from its first time.
+    expect(fromWallClock(Date.UTC(2026, 3, 4, 23))).toBe(repeated - 3600_000);
   });
 
   it('falls back to the web view before the first known moment', () => {

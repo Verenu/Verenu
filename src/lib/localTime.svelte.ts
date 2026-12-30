@@ -17,7 +17,7 @@ export function setLocalOffsets(next: OffsetStep[]): void {
   if (JSON.stringify(next) !== JSON.stringify(steps)) steps = next;
 }
 
-/** Reads the system's rules again. Someone may have traveled, or the system was updated. */
+/** Reads the system's rules again. Someone may have traveled. */
 export async function loadLocalOffsets(): Promise<void> {
   try {
     const next = await invoke<OffsetStep[]>('get_local_offsets');
@@ -56,10 +56,15 @@ export function formatLocal(at: Date | number, options: Intl.DateTimeFormatOptio
   return wallClock(at).toLocaleString([], { ...options, timeZone: 'UTC' });
 }
 
-/** The moment when the local clock shows this, given as if it were UTC. */
+/**
+ * The first moment when the local clock shows this, given as if it were UTC. Where the clock
+ * skips it, as some countries do with midnight, the moment of the change.
+ */
 export function fromWallClock(shown: number): number {
-  // Twice, because the offset can change between the two moments.
-  return shown - offsetAt(shown - offsetAt(shown) * 1000) * 1000;
+  const [before, after] = [-86_400_000, 86_400_000].map((away) => offsetAt(shown + away));
+  const early = shown - before * 1000;
+  const late = shown - after * 1000;
+  return offsetAt(early) !== before && offsetAt(late) === after ? late : early;
 }
 
 /** The local calendar day, as in 2026-12-29. */
