@@ -449,6 +449,8 @@
     flex: 0 0 auto;
     padding: 8px var(--page-pad-x) 0;
   }
+  /* Below the strip that drags the window. */
+  :global(.app-macos) .setup-return-bar { padding-top: 28px; }
 
   .setup-return {
     display: inline-flex;

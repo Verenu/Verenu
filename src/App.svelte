@@ -920,6 +920,8 @@
     --traffic-lights: 22px;
   }
   .app.app-macos .skip-link { left: 84px; }
+  /* Over Settings too. The sidebar comes later on the same layer, and its own top drags the window. */
+  .app.app-macos .native-drag-region { z-index: 61; left: 0; }
 
   :global(.app.app-linux .native-chrome-corner--inline) {
     margin-right: var(--native-chrome-inline-clearance);

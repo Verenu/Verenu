@@ -15,4 +15,8 @@ test('the macOS sidebar leaves room for the traffic lights, and the top of the w
   // Only that strip drags. The first row below the logo is still a button.
   const home = await page.locator('[data-debug-id="nav.home"]').boundingBox();
   expect(await dragged(home.x + 20, home.y + 10)).toBe(false);
+  // Settings covers the page, and its top drags too.
+  await page.locator('[data-debug-id="nav.settings"]').click();
+  await expect(page.locator('.settings-page')).toBeVisible();
+  expect(await dragged(700, 10)).toBe(true);
 });
