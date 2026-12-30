@@ -14,10 +14,6 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Starts GTK with the empty theme. Runs before any thread starts.
 pub(crate) fn begin() {
-    // GTK would ignore the theme from the settings later on.
-    if std::env::var_os("GTK_THEME").is_some() {
-        return;
-    }
     match gio::Resource::from_data(&glib::Bytes::from_static(EMPTY)) {
         Ok(resource) => gio::resources_register(&resource),
         Err(error) => {
@@ -25,9 +21,15 @@ pub(crate) fn begin() {
             return;
         }
     }
+    // GTK reads the variable now and again in `end`. The start script of the AppImage and
+    // the Arch package sets it.
+    let wanted = std::env::var_os("GTK_THEME");
     std::env::set_var("GTK_THEME", NAME);
     let started = gtk::init();
-    std::env::remove_var("GTK_THEME");
+    match wanted {
+        Some(wanted) => std::env::set_var("GTK_THEME", wanted),
+        None => std::env::remove_var("GTK_THEME"),
+    }
     ACTIVE.store(started.is_ok(), Ordering::Release);
 }
 
