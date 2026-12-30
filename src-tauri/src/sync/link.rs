@@ -23,6 +23,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+use super::badges::{self, Badges};
 use super::compat::{self, Build};
 use super::engine::{self, ApplySummary, SyncHost};
 use super::ledger::{self, Backfill, Item, Position};
@@ -44,6 +45,14 @@ const HOUSEKEEPING: Duration = Duration::from_secs(6 * 3600);
 const CHORES: Duration = Duration::from_secs(10);
 /// The cleanup cache only saves a repeated request, so it never uses a slow link.
 const FAST: Duration = Duration::from_millis(30);
+/// Stands in for the number of shared values in a message about apps. Only devices that
+/// answer such messages ever get one.
+const APP_TALK: u64 = 1 << 40;
+/// The first data version that answers them.
+const ANSWERS_ABOUT_APPS: u32 = 2;
+/// Questions without an answer yet, in either direction. One at a time where nothing tells
+/// that the answers before it arrived.
+const MOST_QUESTIONS: usize = 24;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Hello {
@@ -92,6 +101,10 @@ struct Change {
     patch: Option<(u32, Patch)>,
 }
 
+/// Questions about apps, and answers in the order of the questions (see `badges`).
+#[derive(Debug, Default)]
+struct AppTalk { questions: Vec<String>, answers: Vec<Vec<u8>> }
+
 /// One message. Every part is optional and an absent part costs a fraction of a bit.
 #[derive(Debug, Default)]
 struct Frame {
@@ -100,11 +113,19 @@ struct Frame {
     bye: bool,
     hello: Option<Hello>,
     items: Vec<Item>,
+    /// Then the message holds nothing else.
+    apps: Option<AppTalk>,
     /// Rows (table and identifier) that are needed whole.
     wants: Vec<(String, String)>,
     live: Option<Batch>,
     page: Option<Page>,
     cache: Option<Batch>,
+}
+
+impl Frame {
+    fn has_content(&self) -> bool {
+        self.hello.is_some() || !self.items.is_empty() || self.apps.is_some() || !self.wants.is_empty() || self.live.is_some() || self.page.is_some() || self.cache.is_some()
+    }
 }
 
 /// Numbers in a frame are sent as steps from the previous one.
@@ -148,7 +169,15 @@ fn code(wire: &mut Wire, steps: &mut Steps, frame: Option<&Frame>) -> Coded<Fram
         read.hello = Some(Hello { card, data, position: Position { live, backfill, order: value.position.order }, cache: (cache > 0).then(|| cache - 1), head, items });
     }
     let items = frame.map_or(&[][..], |frame| &frame.items);
-    for index in 0..wire.items("items", items.len())? {
+    let apps = frame.and_then(|frame| frame.apps.as_ref());
+    let count = wire.count("items", if apps.is_some() { APP_TALK } else { items.len() as u64 });
+    if count == APP_TALK {
+        read.apps = Some(code_apps(wire, apps)?);
+        // A dictation costs the same number of bytes whether or not there was such a message.
+        wire.forget()?;
+        return Ok(read);
+    }
+    for index in 0..wire.limited(count)? {
         #[cfg(test)] let started = wire.written();
         let item = wire.shared(items.get(index))?;
         #[cfg(test)] if frame.is_some() && std::env::var_os("TRACE").is_some() { eprintln!("  item {} {:.1} bytes {}", item.key, (wire.written() - started) / 8.0, item.value); }
@@ -171,6 +200,18 @@ fn code(wire: &mut Wire, steps: &mut Steps, frame: Option<&Frame>) -> Coded<Fram
     }
     let cache = frame.and_then(|frame| frame.cache.as_ref());
     if wire.flag("cache batch", cache.is_some()) { read.cache = Some(code_batch(wire, &mut steps.cache, cache)?); }
+    Ok(read)
+}
+
+fn code_apps(wire: &mut Wire, apps: Option<&AppTalk>) -> Coded<AppTalk> {
+    let mut read = AppTalk::default();
+    for index in 0..wire.items("questions", apps.map_or(0, |apps| apps.questions.len()))? {
+        let question = apps.and_then(|apps| apps.questions.get(index)).map_or("", String::as_str);
+        read.questions.push(String::from_utf8(wire.packed(question.as_bytes(), badges::MAX_READ)?).map_err(|_| Damaged)?);
+    }
+    for index in 0..wire.items("answers", apps.map_or(0, |apps| apps.answers.len()))? {
+        read.answers.push(wire.packed(apps.and_then(|apps| apps.answers.get(index)).map_or(&[][..], Vec::as_slice), badges::MAX_READ)?);
+    }
     Ok(read)
 }
 
@@ -298,6 +339,8 @@ struct Sent {
     /// The log position the other device has once it has handled this message.
     reaches: Option<i64>,
     items: Vec<Item>, contexts: Vec<String>,
+    /// Only about apps, which is nobody's reason to wait.
+    aside: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -352,6 +395,14 @@ struct Session<'a> {
     confirmed: u64,
     owes: Option<Instant>,
     answer_now: bool,
+
+    badges: Option<Arc<Badges>>,
+    /// Apps this device asked about, oldest first.
+    asked: VecDeque<String>,
+    /// Questions of the other device.
+    questions: VecDeque<String>,
+    looking_up: Option<oneshot::Receiver<Vec<u8>>>,
+    answer: Option<Vec<u8>>,
 
     asks: Vec<(u64, oneshot::Sender<()>)>,
     settled: bool,
@@ -460,6 +511,10 @@ async fn work(
                 session.look = true;
                 if session.their.is_none() || session.line.is_some_and(|line| line.trouble) { depart(Departure::Nudge); }
             }
+            answer = async { match &mut session.looking_up { Some(found) => found.await, None => std::future::pending().await } } => {
+                session.looking_up = None;
+                session.answer = Some(answer.unwrap_or_default());
+            }
             ask = control.asks.recv() => if let Some(ask) = ask { session.look = true; session.asks.push((u64::MAX, ask)); },
             () = tokio::time::sleep_until(deadline) => session.wake()?,
         }
@@ -523,6 +578,7 @@ impl<'a> Session<'a> {
             look: early.is_some(),
             sent: 0, unanswered: VecDeque::new(), window: Window { limit: 12 << 10, fastest: None }, round_trip, row_bytes: 60.0,
             position, received: 0, confirmed: 0, owes: None, answer_now: false,
+            badges: host.badges(), asked: VecDeque::new(), questions: VecDeque::new(), looking_up: None, answer: None,
             asks: Vec::new(), settled: false, kept_house: Instant::now(),
         })
     }
@@ -570,11 +626,31 @@ impl<'a> Session<'a> {
         frame.want_ack = self.line.is_none() && (asking || frame.page.is_some()
             || frame.live.is_some() && self.look
             || (frame.live.is_some() || frame.cache.is_some()) && unasked > 8 << 10);
-        let content = frame.hello.is_some() || !frame.items.is_empty() || !frame.wants.is_empty() || frame.live.is_some() || frame.page.is_some() || frame.cache.is_some() || asking;
+        if !frame.has_content() && !asking { self.add_app_talk(&mut frame); }
+        let content = frame.has_content() || asking;
         let ack_due = self.answer_now || self.owes.is_some_and(|at| at.elapsed() >= LAZY_ACK);
         if !content && !ack_due { return Ok(None); }
         if asking { for (number, _) in &mut self.asks { if *number == u64::MAX { *number = self.sent + 1; } } }
         self.write(frame).map(Some)
+    }
+
+    /// Questions and answers about apps go out one message at a time, and only when both
+    /// devices have everything else.
+    fn add_app_talk(&mut self, frame: &mut Frame) {
+        let idle = !self.look && self.backfill.is_none() && self.position.backfill.is_none()
+            && self.line.map_or(self.in_flight().0 == 0, |line| !line.trouble && self.unanswered.is_empty());
+        let Some(badges) = self.badges.as_ref().filter(|_| idle && self.their.is_some_and(|their| their.data.0 >= ANSWERS_ABOUT_APPS)) else { return };
+        let answers: Vec<_> = self.answer.take().into_iter().collect();
+        if answers.is_empty() && self.looking_up.is_none() {
+            self.looking_up = self.questions.pop_front().map(|question| badges.answer(question));
+        }
+        let most = if self.line.is_some() { MOST_QUESTIONS } else { 1 };
+        let mut questions = Vec::new();
+        for (id, question) in badges.questions(&self.peer, self.connection, most.saturating_sub(self.asked.len())) {
+            questions.push(question);
+            self.asked.push_back(id);
+        }
+        if !questions.is_empty() || !answers.is_empty() { frame.apps = Some(AppTalk { questions, answers }); }
     }
 
     /// Everything that changed since the last look: shared values first, then rows.
@@ -686,6 +762,13 @@ impl<'a> Session<'a> {
     }
 
     fn write(&mut self, mut frame: Frame) -> Result<Vec<u8>> {
+        // A line confirms every packet. A stream counts messages, and does not count these.
+        if frame.apps.is_some() && self.line.is_none() {
+            self.out.start_writing();
+            code_lesson(&mut self.out, None)?;
+            code(&mut self.out, &mut self.out_steps, Some(&frame))?;
+            return Ok(self.out.finish());
+        }
         let lesson = self.lesson(&frame)?;
         frame.want_ack |= lesson.is_some() && self.line.is_none();
         // How many more messages arrived since this was last said.
@@ -710,10 +793,21 @@ impl<'a> Session<'a> {
         self.unanswered.push_back(Sent {
             number: self.sent, bytes: message.len(), at: Instant::now(), asked: frame.want_ack,
             reaches: (self.backfill.is_none() && (self.their.is_some() || self.early.is_some())).then_some(self.told),
+            aside: frame.apps.is_some(),
             contexts: ops().map(|change| &change.op).filter(|op| op.table == "contexts" && !op.is_delete()).map(|op| op.row_uuid.clone()).collect(),
             items: frame.items,
         });
         Ok(message)
+    }
+
+    fn hear_about_apps(&mut self, apps: AppTalk) -> Result<()> {
+        ensure!(self.questions.len() + apps.questions.len() <= MOST_QUESTIONS, "the other device asks too much");
+        self.questions.extend(apps.questions);
+        let Some(badges) = &self.badges else { return Ok(()) };
+        for answer in apps.answers {
+            if let Some(id) = self.asked.pop_front() { badges.learn(&self.peer, &id, answer); }
+        }
+        Ok(())
     }
 
     /// Returns false when the other device said goodbye.
@@ -725,11 +819,22 @@ impl<'a> Session<'a> {
             self.inn.practice(&same.ok_or(OtherHistory)?.0);
         }
         let frame = code(&mut self.inn, &mut self.in_steps, None)?;
+        if let Some(apps) = frame.apps {
+            if self.line.is_some() { self.received += 1; }
+            self.hear_about_apps(apps)?;
+            return Ok(true);
+        }
         self.received += 1;
         if frame.bye { return Ok(false); }
         if frame.acked > 0 { self.answered(frame.acked)?; }
         if let Some(hello) = frame.hello { self.greet(hello, event)?; }
         self.wanted.extend(frame.wants);
+        if let Some(badges) = &self.badges {
+            // Old history can wait until somebody looks at it.
+            for change in frame.live.iter().flat_map(|batch| &batch.ops).filter(|change| change.op.table == "transcriptions") {
+                if let Some(app) = change.op.payload.as_ref().and_then(|payload| payload.get("app_name")).and_then(Value::as_str) { badges.note(app); }
+            }
+        }
         if frame.items.is_empty() && frame.live.is_none() && frame.page.is_none() && frame.cache.is_none() && frame.hello.is_none() {
             self.answer_now |= frame.want_ack;
             return Ok(true);
@@ -864,12 +969,16 @@ impl<'a> Session<'a> {
     }
 
     fn report(&mut self, event: &mut impl FnMut(Event)) {
-        let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none() && (self.line.is_none() || self.unanswered.is_empty());
+        let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none() && (self.line.is_none() || self.unanswered.iter().all(|sent| sent.aside));
         if settled != self.settled && self.their.is_some() {
             self.settled = settled;
             event(if settled { Event::Settled } else { Event::Busy });
         }
     }
+}
+
+impl Drop for Session<'_> {
+    fn drop(&mut self) { if let Some(badges) = &self.badges { badges.hang_up(self.connection); } }
 }
 
 #[cfg(test)]
@@ -923,5 +1032,26 @@ mod format {
         }
         let found = format!("{:x}", hash.finalize());
         assert_eq!((super::super::transport::LINK, &found[..16]), (b"s2".as_slice(), "3c8e29a48a79e585"), "the format changed: raise `transport::LINK` and update this hash");
+    }
+    /// A question about an app and its answer must not make any later message bigger.
+    #[test]
+    fn dictations_stay_as_small_after_an_exchange_about_an_app() {
+        let sizes = |exchange: bool| {
+            let mut wire = Wire::new("11111111-1111-4111-8111-111111111111", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+            let mut steps = Steps::default();
+            let mut send = |frame: Frame| { wire.start_writing(); code_lesson(&mut wire, None).unwrap(); code(&mut wire, &mut steps, Some(&frame)).unwrap(); wire.finish().len() };
+            (0..12i64).map(|index| {
+                if exchange && index == 3 {
+                    send(Frame { apps: Some(AppTalk { questions: vec!["com.example.clips".into(); 24], answers: Vec::new() }), ..Frame::default() });
+                    send(Frame { apps: Some(AppTalk { questions: Vec::new(), answers: vec![(0..1170u32).map(|at| ((at * at) >> 3) as u8).collect()] }), ..Frame::default() });
+                }
+                let op = SyncOp { table: "transcriptions".into(), row_uuid: format!("{index:08x}-1111-4111-8111-1234567890ab"), op: "upsert".into(), ts_ms: 1_766_966_000_123 + index * 60_000, origin: "11111111-1111-4111-8111-111111111111".into(), origin_seq: 40 + index,
+                    payload: Some(serde_json::json!({ "raw_text": format!("um, sample note {index} about the garden"), "clean_text": format!("Sample note {index} about the garden."), "app_name": if index % 2 == 0 { "slack" } else { "com.example.clips" }, "words": 7, "duration_ms": 3000 + index, "created_at": format!("2026-12-28 20:{:02}:09", 10 + index) })) };
+                send(Frame { live: Some(Batch { from: Some(900 + index), to: 901 + index, ops: vec![Change { op, base: None, patch: None }] }), ..Frame::default() })
+            }).collect::<Vec<_>>()
+        };
+        let (without, with) = (sizes(false), sizes(true));
+        eprintln!("without {without:?}, with {with:?}");
+        assert_eq!(without, with);
     }
 }
