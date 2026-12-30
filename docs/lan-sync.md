@@ -172,6 +172,34 @@ A commit hook notices local changes. A check every 750 ms remains as a safety
 net. History retention remains device-local. Manual **Sync now** waits until both
 devices have everything and reports offline devices or errors.
 
+### Names and icons of apps
+
+A dictation names its app by ID and carries nothing else about it. A device that
+does not have that app asks the other one for its name and icon (`badges.rs`).
+
+- It asks when a new dictation arrives from an app it does not know, and when a
+  page shows such an app. Older history is not asked about before somebody
+  looks at it, so a big first sync does not bring a burst of icons.
+- Questions and answers do not touch what the compressor has learned, so a dictation
+  costs the same number of bytes whether or not there were any.
+- Questions and answers only leave while nothing else is waiting or
+  unconfirmed, one answer at a time. A dictation never waits for one.
+- An answer is at most 1,170 bytes, so it fits into one packet. It holds the
+  name, up to 64 colors, and one compressed color number for each of 48 by 48
+  pixels. There is no image file in it, so nothing has to parse one. An icon
+  that does not fit gets fewer colors.
+- The answer is kept in `app-badges/` in the data directory, one small file per
+  app and at most 300 of them. The database and the dictations do not change.
+- "I do not have it" is kept too. The same device is asked again after 1 day,
+  then 2, 4, 8, 16, and 32.
+- After 30 days, a page that shows the app asks again and sends the first four
+  bytes of the hash of what it has. If the icon is still the same, the answer is
+  one byte.
+- A device that only heard of an app passes on what it heard. This is how a
+  third device learns about it.
+
+Devices with data version 1 are never asked, and nothing else changes for them.
+
 ### Devices without the link
 
 A device on an older build, or on one with another version of the link format,
@@ -344,6 +372,7 @@ On `rtt` the time in seconds equals the number of round trips.
 |---|---|
 | `edits` | Renames a Context, then adds a word to it, alternating sides |
 | `dictation` | One new dictation, alternating sides |
+| `app` | Three dictations from an app that only the first device has, with its name and icon after the first one |
 | `idle` | Nothing changes for five minutes, scaled to an hour |
 | `few`, `lot` | The signal is gone for 45 seconds while one device adds 3 dictations and 2 words, or 500 and 20 |
 | `first` | First pairing with 2,000 dictations |

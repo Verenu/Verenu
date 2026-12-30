@@ -8,7 +8,7 @@
   import { fly, scale } from 'svelte/transition';
   import { quartOut } from 'svelte/easing';
   import { MOTION_MS, MOTION_PX, menuPop, motionMs, motionPx } from '../../motion';
-  import { formatAppLabel } from './helpers';
+  import { readableAppName } from '../insights/appNames';
   import type { InstalledApp } from '../../appMappings';
 
   type Props = {
@@ -79,7 +79,7 @@
           aria-controls="history-app-menu"
           onclick={() => (open = !open)}
         >
-          <span class="app-trigger-label">{#key appFilter}<span in:fly={{ y: motionPx(MOTION_PX.lift), duration: motionMs(MOTION_MS.base), easing: quartOut }}>{appFilter ? formatAppLabel(appFilter, installedApps) : 'All apps'}</span>{/key}</span>
+          <span class="app-trigger-label">{#key appFilter}<span in:fly={{ y: motionPx(MOTION_PX.lift), duration: motionMs(MOTION_MS.base), easing: quartOut }}>{appFilter ? readableAppName(appFilter, installedApps) : 'All apps'}</span>{/key}</span>
           <Icon name="chevronDown" size={12} stroke={2} />
         </button>
         {#if open}
@@ -87,8 +87,8 @@
             <button type="button" class="ui-dropdown-option" class:active={!appFilter} role="option" aria-selected={!appFilter} onclick={() => selectApp(null)}>All apps</button>
             {#each apps as app}
               <button type="button" class="ui-dropdown-option app-option" class:active={appFilter === app} role="option" aria-selected={appFilter === app} onclick={() => selectApp(app)}>
-                <AppIcon exe={app} label={formatAppLabel(app, installedApps)} size={16} />
-                <span>{formatAppLabel(app, installedApps)}</span>
+                <AppIcon exe={app} label={readableAppName(app, installedApps)} size={16} />
+                <span>{readableAppName(app, installedApps)}</span>
               </button>
             {/each}
           </div>

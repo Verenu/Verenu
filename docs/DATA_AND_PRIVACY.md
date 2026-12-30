@@ -32,6 +32,7 @@ Stored locally in app storage and SQLite:
 - Context groups, their app/website targets, per-context tone/cleanup overrides, vocabulary, and snippets
 - Transcription history
 - For each paired device: its name, certificate fingerprint, public keys, and the network address where it was last reached. Your dictations and Contexts travel directly between your devices, encrypted, and never through a Verenu server.
+- The names and icons of apps that only another paired device has (`app-badges/` under the app data directory), at most 300 small files. Your devices ask each other for them directly, by the ID that a dictation, Context, or synced app already carries. A paired device can ask whether an app is installed on this one. They are not in the database or in backups.
 - When available, the hostname of the browser page active at the start of a dictation is stored with that history entry. Full URLs, paths and query strings are not stored as website metadata. Detection can be unavailable; older entries are not inferred. This hostname follows history retention, backup and device sync.
 - An optional metadata-only agent failure journal. It is off by default and
   stores daily UTC counts, fixed subsystem/category labels, and diagnostic

@@ -1,5 +1,5 @@
 import type { InstalledApp } from '../appMappings';
-import { formatAppLabel } from '../views/home/helpers';
+import { formatAppLabel, knownAppName } from '../views/home/helpers';
 import type { Snippet } from 'svelte';
 import type { icons } from '../icons';
 import { EVERYWHERE_ID } from '../contextsStore.svelte';
@@ -99,6 +99,8 @@ function packageLabel(name: string): string | null {
 }
 
 export function phoneAppLabel(app: string, installed: InstalledApp[]): string {
-  const label = formatAppLabel(app, installed);
+  const known = knownAppName(app, installed);
+  if (known) return known;
+  const label = formatAppLabel(app);
   return label.toLowerCase() === app.toLowerCase() ? packageLabel(app) ?? label : label;
 }

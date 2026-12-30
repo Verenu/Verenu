@@ -10,16 +10,26 @@ pub(crate) fn friendly(process: &str) -> String {
     if let Some(name) = KNOWN.lock().ok().and_then(|known| known.as_ref()?.get(&id).cloned()) {
         return name;
     }
-    let (apps, _) = super::apps::list_installed_apps_cached_with_status();
-    let name = apps
-        .iter()
-        .find(|app| app.exe == id)
-        .map(|app| app.name.clone())
-        .unwrap_or_else(|| tidy(&id));
+    let name = listed(&id).unwrap_or_else(|| tidy(&id));
     if let Ok(mut known) = KNOWN.lock() {
         known.get_or_insert_default().insert(id, name.clone());
     }
     name
+}
+
+fn listed(id: &str) -> Option<String> {
+    let (apps, _) = super::apps::list_installed_apps_cached_with_status();
+    apps.iter().find(|app| app.exe == id).map(|app| app.name.clone())
+}
+
+/// The name of an app that is installed here, and no guess for any other.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn installed(id: &str) -> Option<String> {
+    let id = id.trim().to_lowercase();
+    #[cfg(target_os = "linux")]
+    return listed(&id).or_else(|| super::icons::linux_app_display_name(&id));
+    #[cfg(not(target_os = "linux"))]
+    listed(&id)
 }
 
 /// A readable guess for an app that is not listed anywhere.
