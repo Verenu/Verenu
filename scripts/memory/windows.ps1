@@ -68,15 +68,21 @@ public static class Verenu {
 }
 '@
 
-function Family([int]$root) {
+# Fills $script:owned with those that certainly belong to this run, by their parents or by its own folder.
+# WebView2 only names the program that uses it, and an installed Verenu has the same name.
+function Family([int]$root, [string]$folder) {
     $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate, CommandLine
     $start = ($all | Where-Object ProcessId -eq $root).CreationDate
     $family = @{ $root = $true }
+    $script:owned = $owned = @{ $root = $start }
     do {
         $grown = $false
         foreach ($one in $all) {
             $id = [int]$one.ProcessId
-            if ($family.ContainsKey($id) -or $one.CreationDate -lt $start) { continue }
+            if ($one.CreationDate -lt $start) { continue }
+            $named = $folder -and $one.CommandLine -and $one.CommandLine.Contains($folder)
+            if (-not $owned.ContainsKey($id) -and ($named -or $owned.ContainsKey([int]$one.ParentProcessId))) { $owned[$id] = $one.CreationDate; $grown = $true }
+            if ($family.ContainsKey($id)) { continue }
             # WebView2 starts its helpers itself, and names the app that asked for them.
             if ($family.ContainsKey([int]$one.ParentProcessId) -or $one.CommandLine -match '--webview-exe-name=Verenu\.exe') {
                 $family[$id] = $true; $grown = $true
@@ -86,16 +92,23 @@ function Family([int]$root) {
     $all | Where-Object { $family.ContainsKey([int]$_.ProcessId) }
 }
 
+# Ends what is left of this run. A number that another process has by now does not count.
+function End-Owned {
+    foreach ($one in Get-CimInstance Win32_Process -Property ProcessId, CreationDate) {
+        if ($one.CreationDate -and $script:owned[[int]$one.ProcessId] -eq $one.CreationDate) { Stop-Process -Id $one.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 while ($null -ne ($line = [Console]::In.ReadLine())) {
     $words = $line.Split(' ')
     try {
         switch ($words[0]) {
-            'hello' { $answer = 'true' }
+            'hello' { $script:folder = $line.Substring(6); $script:owned = @{}; $answer = 'true' }
             'shown' { $answer = if ([Verenu]::MainWindow([int]$words[1]) -ne [IntPtr]::Zero) { 'true' } else { 'false' } }
             'close' { [Verenu]::Close([Verenu]::MainWindow([int]$words[1])); $answer = 'true' }
             'processes' {
                 $root = [int]$words[1]
-                $rows = foreach ($one in Family $root) {
+                $rows = foreach ($one in Family $root $script:folder) {
                     $memory = [Verenu]::Memory([int]$one.ProcessId)
                     if ($null -eq $memory) { continue }
                     $kind = if ($one.CommandLine -match '--type=([\w-]+)') { " $($Matches[1])" } elseif ($one.Name -like 'msedgewebview2*') { ' browser' } else { '' }
@@ -109,6 +122,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
                 }
                 $answer = ConvertTo-Json -Compress -Depth 4 -InputObject @($rows)
             }
+            'end' { End-Owned; $answer = 'true' }
             default { throw "Unknown question $line" }
         }
     } catch { $answer = ConvertTo-Json -Compress @{ error = "$_" } }
