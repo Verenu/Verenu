@@ -221,7 +221,7 @@ impl SyncManager {
             }
             News::Silent { peer, id, silent } => {
                 if !links.note_silence(&peer, id, silent) { return; }
-                self.set_status(&peer, if silent { PeerState::Offline } else { PeerState::Syncing }, None);
+                self.set_status(&peer, if silent { PeerState::Offline } else { PeerState::Syncing });
                 if silent { if let Ok(addresses) = self.addr_candidates_for_peer(&peer) { links.lines.learn(&peer, addresses); } }
             }
             News::Unreachable { peer, id } => {

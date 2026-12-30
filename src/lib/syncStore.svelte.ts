@@ -19,6 +19,10 @@ export interface DiscoveredDevice {
   last_seen_ms: number;
 }
 
+/** Why a sync did not happen. Decided in Rust, see `src-tauri/src/sync/failure.rs`. */
+export type SyncReason = 'offline' | 'not_open' | 'no_answer' | 'blocked' | 'local_network' | 'interrupted' | 'not_recognized' | 'key_changed'
+  | 'key_unreadable' | 'key_missing' | 'update_here' | 'update_there' | 'update_both' | 'storage_full' | 'other';
+
 export interface PairedDevice {
   uuid: string;
   name: string;
@@ -26,6 +30,7 @@ export interface PairedDevice {
   last_sync_at: string | null;
   state: string;
   error: string | null;
+  reason?: SyncReason | null;
   online: boolean;
   connection_address?: string | null;
 }
@@ -45,6 +50,8 @@ export interface SyncStatus {
   pairing: PairingState | null;
   discovered: DiscoveredDevice[];
   peers: PairedDevice[];
+  /** Why sync is not running on this device. */
+  problem?: SyncReason | null;
   last_error_hint: string | null;
 }
 

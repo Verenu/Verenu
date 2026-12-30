@@ -218,6 +218,10 @@ impl Bench {
                 let code = tauri::async_runtime::block_on(self.sync.pair_connection(&text("details"))).unwrap();
                 json!({ "code": code })
             }
+            "pair again" => match tauri::async_runtime::block_on(self.sync.pair_again(&text("uuid"))) {
+                Ok(code) => json!({ "code": code }),
+                Err(error) => json!({ "error": format!("{error:#}") }),
+            },
             "accept" => {
                 let deadline = Instant::now() + Duration::from_secs(60);
                 loop {
@@ -291,10 +295,12 @@ impl Bench {
                 Err(error) => json!({ "error": format!("{error:#}") }),
             },
             "status" => {
-                let peers = self.sync.snapshot().peers.into_iter()
-                    .map(|peer| json!({ "state": peer.state, "error": peer.error, "last_sync_at": peer.last_sync_at }))
+                let snapshot = self.sync.snapshot();
+                let problem = snapshot.start_trouble.map(super::failure::Reason::as_str);
+                let peers = snapshot.peers.into_iter()
+                    .map(|peer| json!({ "state": peer.state, "reason": peer.reason, "error": peer.error, "last_sync_at": peer.last_sync_at }))
                     .collect::<Vec<_>>();
-                json!({ "peers": peers })
+                json!({ "problem": problem, "peers": peers })
             }
             "digest" => json!({ "digest": digest(&self.reader()) }),
             other => panic!("unknown bench command {other}"),
@@ -369,7 +375,7 @@ fn device() {
     let sync = SyncManager::start(app.handle().clone(), db.clone());
     app.manage(sync.clone());
     let deadline = Instant::now() + Duration::from_secs(20);
-    while sync.device_info().port == 0 && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
+    while sync.device_info().port == 0 && sync.snapshot().start_trouble.is_none() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
     let mut bench = Bench { db, db_path, sync, corpus, random: Random(seed), terms: seed as usize * 400, retries: 0 };
 
     let mut output = std::fs::File::create(std::env::var("VERENU_SYNC_BENCH_OUT").unwrap()).unwrap();

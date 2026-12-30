@@ -44,6 +44,9 @@ const TURN: Duration = Duration::from_secs(5);
 /// Longest pause between two rounds of [`PATIENTLY`] dialing.
 pub(super) const URGENT_RETRY: Duration = Duration::from_secs(4);
 
+/// How often to check a claim that a paired device has a new key.
+const CLAIM_EVERY: Duration = Duration::from_secs(30);
+
 type Dialed = tokio_rustls::client::TlsStream<TcpStream>;
 
 pub(super) struct Running { id: u64, since: Instant, settled: bool, handle: link::Handle, carrier: Carrier }
@@ -123,11 +126,13 @@ pub(crate) struct Links {
     reached: Mutex<HashMap<String, SocketAddr>>,
     /// This device's network addresses.
     addresses: Mutex<HashSet<IpAddr>>,
+    /// When a refused device last claimed to be a paired one.
+    claims: Mutex<HashMap<String, Instant>>,
 }
 
 impl Default for Links {
     fn default() -> Self {
-        Self { running: Mutex::default(), next_id: Arc::new(AtomicU64::new(1)), lines: Lines::default(), changed: watch::channel(0).0, committed: Arc::default(), client: Mutex::default(), news: Mutex::default(), reached: Mutex::default(), addresses: Mutex::default() }
+        Self { running: Mutex::default(), next_id: Arc::new(AtomicU64::new(1)), lines: Lines::default(), changed: watch::channel(0).0, committed: Arc::default(), client: Mutex::default(), news: Mutex::default(), reached: Mutex::default(), addresses: Mutex::default(), claims: Mutex::default() }
     }
 }
 
@@ -276,14 +281,14 @@ impl SyncManager {
             let (connector, turn) = (connector.clone(), turn.clone());
             async move {
                 let tcp = tokio::time::timeout(ATTEMPT_TIMEOUT, TcpStream::connect(address)).await
-                    .map_err(|_| connection_error(&peer.name, address, "connection timed out"))?
-                    .map_err(|error| connection_error(&peer.name, address, &error.to_string()))?;
+                    .map_err(|_| connection_error(Reason::NoAnswer, &peer.name, address, "connection timed out"))?
+                    .map_err(|error| connection_error(Reason::of_connect(&error, address, local_network_is_off), &peer.name, address, &error.to_string()))?;
                 let _turn = tokio::time::timeout(TURN, turn.acquire()).await;
                 transport::keep_open(&tcp);
                 path::retry_within(&SockRef::from(&tcp), RETRY);
                 let tls = tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, connector.connect(transport::server_name_for(&peer.device_uuid), tcp)).await
-                    .map_err(|_| connection_error(&peer.name, address, "TLS handshake timed out"))?
-                    .map_err(|error| connection_error(&peer.name, address, &format!("TLS handshake failed: {error}")))?;
+                    .map_err(|_| connection_error(Reason::NoAnswer, &peer.name, address, "TLS handshake timed out"))?
+                    .map_err(|error| connection_error(Reason::Interrupted, &peer.name, address, &format!("TLS handshake failed: {error}")))?;
                 Ok((tls, address))
             }
         };
@@ -297,6 +302,7 @@ impl SyncManager {
         let started = tokio::time::Instant::now();
         let mut attempts = FuturesUnordered::new();
         let mut launched = 0;
+        let mut told: Option<anyhow::Error> = None;
         let racing = async {
             loop {
                 let next = starts.front().map(|(after, _)| started + *after).filter(|_| turn.available_permits() > 0);
@@ -305,7 +311,9 @@ impl SyncManager {
                         Ok(connected) => return Ok(connected),
                         Err(error) => {
                             // Nothing is left to wait for once every address has turned this device away.
-                            if !should_try_next_address(&error) || (attempts.is_empty() && (launched == order.len() || starts.is_empty())) { return Err(error); }
+                            if !should_try_next_address(&error) { return Err(error); }
+                            if told.as_ref().is_none_or(|told| Reason::of(&error).weight() >= Reason::of(told).weight()) { told = Some(error); }
+                            if attempts.is_empty() && (launched == order.len() || starts.is_empty()) { return Err(told.take().expect("set above")); }
                         }
                     },
                     () = tokio::time::sleep_until(next.unwrap_or(started)), if next.is_some() => {
@@ -318,7 +326,7 @@ impl SyncManager {
         drop(consent);
         let presented = transport::peer_fingerprint(tls.get_ref().1.peer_certificates().ok_or_else(|| anyhow!("peer presented no certificate"))?)?;
         if presented != peer.cert_fp {
-            return Err(anyhow!("{}'s identity changed since pairing - remove and re-pair the device", peer.name));
+            return Err(Failure::new(Reason::KeyChanged, format!("{}'s identity changed since pairing - pair the two devices again", peer.name)).into());
         }
         self.inner.links.remember(&peer.device_uuid, address);
         Ok(tls)
@@ -371,7 +379,7 @@ impl SyncManager {
         let mut note = |state: PeerState| {
             *settled = state == PeerState::Synced;
             if let Some(link) = self.inner.links.lock().get_mut(peer) { link.settled = *settled; }
-            self.set_status(peer, state, None);
+            self.set_status(peer, state);
         };
         match event {
             Event::Ready => {
@@ -383,6 +391,8 @@ impl SyncManager {
                 if let Ok(conn) = self.lock_db() { let _ = sync_store::mark_peer_synced(&conn, peer, 0); }
                 note(PeerState::Synced);
             }
+            // What waits here cannot leave. The first answer changes this.
+            Event::Busy if self.inner.links.is_silent(peer) => {}
             Event::Busy => note(PeerState::Syncing),
             Event::Applied(summary) => self.announce(summary),
         }
@@ -396,20 +406,17 @@ impl SyncManager {
             return;
         }
         if let Err(error) = &result { self.link_failed(uuid, error, tell.is_none(), settled); }
-        if let Some(tell) = tell { let _ = tell.send(result.and_then(|()| Err(anyhow!("the other device closed the connection")))); }
+        if let Some(tell) = tell { let _ = tell.send(result.and_then(|()| Err(Failure::new(Reason::Interrupted, "the other device closed the connection").into()))); }
         self.inner.emit_devices_changed();
     }
 
     pub(super) fn link_failed(&self, peer: &str, error: &anyhow::Error, greeted: bool, settled: bool) {
         if !greeted {
-            log::warn!("sync: could not start a link with {peer}: {error:#}");
-            let message = format!("{error:#}");
-            if let Ok(conn) = self.lock_db() { let _ = sync_store::mark_peer_error(&conn, peer, &message); }
-            return self.set_status(peer, PeerState::Error, Some(&message));
+            return self.note_failure(peer, "could not start a link", error);
         }
         log::info!("sync: the link with {peer} ended: {error:#}");
         if !settled {
-            self.set_status(peer, PeerState::Offline, None);
+            self.set_status(peer, PeerState::Offline);
             self.inner.pending_changes.lock().expect("pending changes lock").insert(peer.to_string());
         }
         // Try again right away. Backoff starts if that fails.
@@ -420,15 +427,15 @@ impl SyncManager {
     pub(super) async fn await_link(&self, peer: &str, told: Option<oneshot::Receiver<Result<()>>>, finish: bool) -> Result<()> {
         if let Some(told) = told {
             tokio::time::timeout(GREETING_TIMEOUT, told).await
-                .map_err(|_| { self.inner.links.close(peer); anyhow!("the other device did not answer") })?
-                .map_err(|_| anyhow!("the connection ended"))??;
+                .map_err(|_| { self.inner.links.close(peer); Failure::new(Reason::NoAnswer, "the other device did not answer") })?
+                .map_err(|_| Failure::new(Reason::Interrupted, "the connection ended"))??;
         }
         if finish {
             if let Some(handle) = self.inner.links.handle(peer) {
                 let silence = async { while !self.inner.links.is_silent(peer) { tokio::time::sleep(Duration::from_millis(100)).await; } };
                 tokio::select! {
                     result = handle.flush() => result?,
-                    () = silence => return Err(anyhow!("The other device does not answer. Changes will sync once it does")),
+                    () = silence => return Err(Failure::new(Reason::NoAnswer, "The other device does not answer. Changes will sync once it does").into()),
                 }
             }
         }
@@ -464,9 +471,29 @@ pub(super) async fn accept(inner: Arc<Inner>, mut tls: TlsStream<TcpStream>, fin
     let peer = inner.db.lock().ok().and_then(|conn| sync_store::list_peers(&conn).ok())
         .and_then(|peers| peers.into_iter().find(|peer| peer.cert_fp == fingerprint));
     let Some(peer) = peer else {
+        look_after(&inner, tls.get_ref().1.peer_certificates().and_then(|certs| certs.first()));
         let _ = tokio::time::timeout(CONNECT_TIMEOUT, link::refuse(&mut tls)).await;
         return;
     };
     let Ok(socket) = SockRef::from(tls.get_ref().0).try_clone() else { return };
     let _ = SyncManager { inner }.start_link(peer, tls, socket, false);
+}
+
+/// A device that is refused may be a paired one with a new key. Its certificate only claims
+/// a name, so this device connects to the real one and sees for itself who answers there.
+fn look_after(inner: &Arc<Inner>, certificate: Option<&rustls::pki_types::CertificateDer<'_>>) {
+    let Some(certificate) = certificate else { return };
+    for peer in conn_peers(&inner.db) {
+        let uuid = peer.device_uuid;
+        if !certificate.windows(uuid.len()).any(|part| part == uuid.as_bytes()) { continue; }
+        {
+            // Anyone can make this claim, so it costs at most one connection in a while.
+            let mut claims = inner.links.claims.lock().expect("claims lock");
+            if claims.get(&uuid).is_some_and(|last| last.elapsed() < CLAIM_EVERY) { continue; }
+            claims.insert(uuid.clone(), Instant::now());
+        }
+        let trigger = if inner.links.has(&uuid) { CONNECT } else { "automatic" };
+        let manager = SyncManager { inner: inner.clone() };
+        tauri::async_runtime::spawn(async move { let _ = manager.sync_to_peer(&uuid, trigger).await; });
+    }
 }

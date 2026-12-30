@@ -2770,7 +2770,7 @@ fn apply_with_natural_key_resolution(
                             "DELETE FROM dictionary WHERE uuid = ?1",
                             params![conflict_uuid],
                         )?;
-                        insert(conn).map_err(|e| anyhow!("sync: retry insert failed: {e}"))?;
+                        insert(conn).context("sync: retry insert failed")?;
                         let winner_id: i64 = conn.query_row(
                             "SELECT id FROM dictionary WHERE uuid = ?1",
                             params![op.row_uuid],
@@ -2790,7 +2790,7 @@ fn apply_with_natural_key_resolution(
                     &format!("DELETE FROM {table} WHERE uuid = ?1"),
                     params![conflict_uuid],
                 )?;
-                insert(conn).map_err(|e| anyhow!("sync: retry insert failed: {e}"))?;
+                insert(conn).context("sync: retry insert failed")?;
                 log_applied(conn, op)?;
                 Ok(Applied::Yes)
             } else {
@@ -2806,7 +2806,7 @@ fn apply_with_natural_key_resolution(
                 Ok(Applied::Skipped)
             }
         }
-        Err(err) => Err(anyhow!("sync: {table} upsert failed: {err}")),
+        Err(err) => Err(anyhow::Error::from(err).context(format!("sync: {table} upsert failed"))),
     }
 }
 
@@ -3047,14 +3047,14 @@ fn apply_context_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
                 return Ok(Applied::Yes);
             } else if op.newer_than(&conflict_stamp) {
                 delete_context_by_uuid(conn, &conflict_uuid)?;
-                insert(conn).map_err(|e| anyhow!("sync: context retry insert failed: {e}"))?;
+                insert(conn).context("sync: context retry insert failed")?;
             } else {
                 delete_context_by_uuid(conn, &op.row_uuid)?;
                 log_anti_entropy_delete(conn, "contexts", &op.row_uuid)?;
                 return Ok(Applied::Yes);
             }
         }
-        Err(err) => return Err(anyhow!("sync: context upsert failed: {err}")),
+        Err(err) => return Err(anyhow::Error::from(err).context("sync: context upsert failed")),
     }
 
     let context_id: i64 = conn.query_row(
@@ -4062,7 +4062,7 @@ where
         .await?;
         match read_message(stream).await? {
             Message::HelloAck(remote) => { check_hello(&remote, &peer.device_uuid, host)?; remote },
-            Message::Error { message } => return Err(anyhow!("peer error: {message}")),
+            Message::Error { message } => return Err(super::failure::peer_error(&message)),
             _ => return Err(anyhow!("expected HelloAck")),
         }
     } else {
@@ -4071,7 +4071,7 @@ where
         } else {
             match read_message(stream).await? {
                 Message::Hello(remote) => remote,
-                Message::Error { message } => return Err(anyhow!("peer error: {message}")),
+                Message::Error { message } => return Err(super::failure::peer_error(&message)),
                 _ => return Err(anyhow!("expected Hello")),
             }
         };
@@ -4112,7 +4112,7 @@ where
     }
     let remote_meta = match read_message(stream).await? {
         Message::Meta { stats, settings } => (stats, settings),
-        Message::Error { message } => return Err(anyhow!("peer error: {message}")),
+        Message::Error { message } => return Err(super::failure::peer_error(&message)),
         _ => return Err(anyhow!("expected Meta")),
     };
     if !initiator {
@@ -4235,7 +4235,7 @@ where
                 }
             }
             Message::SyncDone => return Err(anyhow!("peer ended sync before completing the pull")),
-            Message::Error { message } => return Err(anyhow!("peer error: {message}")),
+            Message::Error { message } => return Err(super::failure::peer_error(&message)),
             _ => return Err(anyhow!("unexpected message during pull")),
         }
     }
@@ -4258,7 +4258,7 @@ where
             serve_one_pull(db, stream, peer, request.since_seq, request.snapshot, capabilities).await
         }
         Message::SyncDone => Err(anyhow!("peer ended sync before requesting its pull")),
-        Message::Error { message } => Err(anyhow!("peer error: {message}")),
+        Message::Error { message } => Err(super::failure::peer_error(&message)),
         _ => Err(anyhow!("expected PullRequest")),
     }
 }
@@ -4325,7 +4325,7 @@ where
                     snapshot && !done,
                 )?;
             }
-            Message::Error { message } => return Err(anyhow!("peer error: {message}")),
+            Message::Error { message } => return Err(super::failure::peer_error(&message)),
             _ => return Err(anyhow!("unexpected message during serve")),
         }
         if !snapshot && !done {

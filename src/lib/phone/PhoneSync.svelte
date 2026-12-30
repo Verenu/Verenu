@@ -13,7 +13,7 @@
   import { currentTab } from './phone.svelte';
 
   /** Sync on a phone: does it work, which devices, and one way to add another. The rest waits in sheets. */
-  let { status, summary, peers, nearby, now, name, startingUuid, syncingUuid, pairing, freshUuid, returnDetails, confirming, notices, muting,
+  let { status, summary, peers, nearby, now, name, startingUuid, syncingUuid, restarting, onrestart, pairing, freshUuid, returnDetails, confirming, notices, muting,
     onlook, onname, onpair, onpaired, onsync, onstep, onsaved, ondone, oncopy }: {
     status: SyncStatus | null;
     summary: SyncSummary | null;
@@ -24,6 +24,9 @@
     name: string;
     startingUuid: string;
     syncingUuid: string;
+    restarting: boolean;
+    /** Starts sync on this phone again. */
+    onrestart: () => void;
     /** A pairing code is on screen. */
     pairing: boolean;
     /** The device that was paired last, until its page has been seen. */
@@ -99,6 +102,7 @@
 
 <div class="sync">
   <p class="ph-say" class:bad={summary?.tone === 'bad'} role="status">{summary?.title ?? 'Checking sync…'}{#if detail}<small>{detail}</small>{/if}</p>
+  {#if summary?.retry}<button type="button" class="ph-btn main first" disabled={restarting} onclick={() => { haptic('light'); onrestart(); }}>{restarting ? 'Trying…' : summary.retry}</button>{/if}
   {#if !sheet && !device}<div class="notices">{@render notices()}</div>{/if}
 
   <div data-setting-target="sync-paired">
@@ -186,8 +190,9 @@
       {#if view.problem}
         {@const problem = view.problem}
         <p class="problem">{problem.cause} {problem.next}</p>
-        {#if problem.step !== 'retry'}<button type="button" class="ph-btn main wide" onclick={() => { if (problem.step === 'update') openUuid = ''; onstep(device, problem.step); }}>{problem.stepLabel}</button>{/if}
+        {#if problem.step !== 'retry'}<button type="button" class="ph-btn main wide" disabled={!!startingUuid} onclick={() => { if (problem.step === 'update' || problem.step === 'pair') openUuid = ''; onstep(device, problem.step); }}>{problem.stepLabel}</button>{/if}
       {/if}
+      {#if view.note}<p class="problem">{view.note}</p>{/if}
       {#if !view.problem || view.problem.step === 'retry'}
         <button type="button" class="ph-btn main wide" disabled={working || !!syncingUuid} onclick={() => { haptic('light'); onsync(device); }}>{working ? 'Syncing…' : view.problem ? view.problem.stepLabel : 'Sync now'}</button>
       {/if}
@@ -207,7 +212,7 @@
   small.bad { color: var(--danger); }
   .notices > :global(*) { margin-bottom: 14px; }
   .device { min-height: 68px; }
-  .first { width: 100%; }
+  .first { width: 100%; margin-bottom: 8px; }
   .own { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
   b { color: var(--ink); font-size: 15px; font-weight: 600; }
   .looking { display: flex; align-items: center; gap: 14px; min-height: 56px; margin: 0; color: var(--ink-mute); font-size: 16px; }
