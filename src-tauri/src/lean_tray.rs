@@ -227,24 +227,22 @@ pub(crate) fn settle(app: &AppHandle, occasion: Occasion) {
 /// Ends this copy, unless something began in the meantime. From here on nothing that the
 /// user or another program starts is taken on and then forgotten: it waits for the next copy.
 fn depart(app: &AppHandle) -> std::io::Result<bool> {
-    let launches = crate::instance_handoff::pause(app);
-    let window = launches && crate::main_window::leave(app);
-    let dictations = window && nothing_would_be_lost(app) && crate::pipeline::hold_new_dictations(app);
-    let packed = if dictations { pack(app).map(Some) } else { Ok(None) };
+    type Hold = (fn(&AppHandle) -> bool, fn(&AppHandle));
+    let holds: [Hold; 5] = [
+        (crate::instance_handoff::pause, crate::instance_handoff::resume),
+        (crate::main_window::leave, crate::main_window::stay),
+        (|_| crate::media::sound::refuse_remote_mutes(), |_| crate::media::sound::allow_remote_mutes()),
+        (crate::agent_api::stop_asking, crate::agent_api::ask_again),
+        (|app| nothing_would_be_lost(app) && crate::pipeline::hold_new_dictations(app), crate::pipeline::allow_new_dictations),
+    ];
+    let held = holds.iter().take_while(|(hold, _)| hold(app)).count();
+    let packed = if held == holds.len() { pack(app).map(Some) } else { Ok(None) };
     if let Ok(Some(file)) = packed {
         PACKED.store(file.into_raw_fd(), Ordering::Release);
         app.exit(0);
         return Ok(true);
     }
-    if dictations {
-        crate::pipeline::allow_new_dictations(app);
-    }
-    if launches {
-        crate::instance_handoff::resume(app);
-    }
-    if window {
-        crate::main_window::stay(app);
-    }
+    holds[..held].iter().rev().for_each(|(_, release)| release(app));
     packed.map(|_| false)
 }
 
@@ -262,9 +260,7 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
         && !crate::system::local_model_download_running(app)
         && !crate::system::local_model_loaded(app)
         && !crate::app_dictation::has_sessions(app)
-        && !crate::agent_api::is_asking(app)
         && !crate::app_access::store(app).is_ok_and(|access| access.has_undeleted())
-        && !crate::media::sound::is_muted_from_afar()
         && !crate::api::auto_learn::is_watching()
         // The next dictation may continue the text of the last one.
         && crate::core::input_activity::since_last_paste() != crate::core::input_activity::SinceLastPaste::Quiet

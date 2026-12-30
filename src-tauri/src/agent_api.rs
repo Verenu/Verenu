@@ -114,17 +114,19 @@ pub(crate) fn kept(app: &AppHandle) -> Option<Kept> {
     })
 }
 
-/// Whether the user has a request to answer, or refused one a moment ago. The limits on new
-/// requests count from there and must not start over.
+/// Asks the user nothing new until `ask_again`, or for good if this process turns into its
+/// next copy. False while the user has a request to answer, or refused one a moment ago: the
+/// limits on new requests count from there and must not start over.
 #[cfg(target_os = "linux")]
-pub(crate) fn is_asking(app: &AppHandle) -> bool {
-    app.try_state::<Arc<Mutex<Approvals>>>().is_some_and(|approvals| {
-        approvals.lock().is_ok_and(|approvals| {
-            approvals.pending.as_ref().is_some_and(|pending| pending.expires > Instant::now())
-                || approvals.refusals.iter().any(|at| at.elapsed() < DENIAL_WINDOW)
-                || approvals.prompts.iter().any(|at| at.elapsed() < PROMPT_WINDOW)
-        })
-    })
+pub(crate) fn stop_asking(app: &AppHandle) -> bool {
+    app.try_state::<Arc<Mutex<Approvals>>>().is_none_or(|approvals| approvals.lock().is_ok_and(|mut approvals| approvals.stop(Instant::now())))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn ask_again(app: &AppHandle) {
+    if let Some(Ok(mut approvals)) = app.try_state::<Arc<Mutex<Approvals>>>().as_ref().map(|approvals| approvals.lock()) {
+        approvals.stopped = false;
+    }
 }
 
 impl Identity {
@@ -209,6 +211,8 @@ struct Approvals {
     /// When requests were denied, withdrawn or left to expire.
     refusals: VecDeque<Instant>,
     prompts: VecDeque<Instant>,
+    /// This process turns into its next copy, which would not know of a new request.
+    stopped: bool,
 }
 
 struct Pending {
@@ -247,6 +251,14 @@ impl Client {
 }
 
 impl Approvals {
+    #[cfg(target_os = "linux")]
+    fn stop(&mut self, now: Instant) -> bool {
+        self.stopped = !(self.pending.as_ref().is_some_and(|pending| pending.expires > now)
+            || self.refusals.iter().any(|at| now.duration_since(*at) < DENIAL_WINDOW)
+            || self.prompts.iter().any(|at| now.duration_since(*at) < PROMPT_WINDOW));
+        self.stopped
+    }
+
     fn request(&mut self, digest: TokenDigest, persistent: bool, client: Option<Client>, now: Instant) -> Result<(), ApprovalError> {
         self.expire(now);
         self.refusals.retain(|at| now.duration_since(*at) < DENIAL_WINDOW);
@@ -254,7 +266,7 @@ impl Approvals {
         if self.refusals.len() >= MAX_RECENT_REFUSALS || self.denied.contains(&digest) {
             return Err(ApprovalError::RateLimited);
         }
-        if self.pending.is_some() {
+        if self.stopped || self.pending.is_some() {
             return Err(ApprovalError::AnotherPending);
         }
         if self.prompts.len() >= MAX_RECENT_PROMPTS {
@@ -1636,6 +1648,21 @@ mod tests {
     fn a_dictation_grant_cannot_invoke_anything() {
         assert!(is_dictation_only(&[DICTATION.into()]));
         assert!(!is_dictation_only(&[]) && !is_dictation_only(&["metadata".into(), DICTATION.into()]));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn no_request_is_taken_on_during_a_restart_and_an_open_one_holds_it_back() {
+        let now = Instant::now();
+        let mut approvals = Approvals::default();
+        approvals.request([1; 32], false, None, now).unwrap();
+        assert!(!approvals.stop(now));
+        let later = now + APPROVAL_LIFETIME + DENIAL_WINDOW + PROMPT_WINDOW;
+        assert!(approvals.stop(later));
+        assert!(matches!(approvals.request([2; 32], false, None, later), Err(ApprovalError::AnotherPending)));
+        assert!(!approvals.pending.as_ref().is_some_and(|pending| pending.digest == [2; 32]));
+        approvals.stopped = false;
+        approvals.request([2; 32], false, None, later).unwrap();
     }
 
     #[test]

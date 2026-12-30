@@ -68,25 +68,20 @@ public static class Verenu {
 }
 '@
 
-# Fills $script:owned with those that certainly belong to this run, by their parents or by its own folder.
-# WebView2 only names the program that uses it, and an installed Verenu has the same name.
+# Everything below this run's Verenu. WebView2 can start its own first process outside of that tree. It
+# keeps its data in this run's folder, which tells it apart from the one of an installed Verenu.
 function Family([int]$root, [string]$folder) {
     $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate, CommandLine
     $start = ($all | Where-Object ProcessId -eq $root).CreationDate
-    $family = @{ $root = $true }
-    $script:owned = $owned = @{ $root = $start }
+    $script:owned = $family = @{ $root = $start }
+    $data = '--user-data-dir="?' + [regex]::Escape($folder) + '\\'
     do {
         $grown = $false
         foreach ($one in $all) {
             $id = [int]$one.ProcessId
-            if ($one.CreationDate -lt $start) { continue }
-            $named = $folder -and $one.CommandLine -and $one.CommandLine.Contains($folder)
-            if (-not $owned.ContainsKey($id) -and ($named -or $owned.ContainsKey([int]$one.ParentProcessId))) { $owned[$id] = $one.CreationDate; $grown = $true }
-            if ($family.ContainsKey($id)) { continue }
-            # WebView2 starts its helpers itself, and names the app that asked for them.
-            if ($family.ContainsKey([int]$one.ParentProcessId) -or $one.CommandLine -match '--webview-exe-name=Verenu\.exe') {
-                $family[$id] = $true; $grown = $true
-            }
+            if ($family.ContainsKey($id) -or $one.CreationDate -lt $start) { continue }
+            $webview = $one.Name -eq 'msedgewebview2.exe' -and $one.CommandLine -match $data
+            if ($webview -or $family.ContainsKey([int]$one.ParentProcessId)) { $family[$id] = $one.CreationDate; $grown = $true }
         }
     } while ($grown)
     $all | Where-Object { $family.ContainsKey([int]$_.ProcessId) }

@@ -509,6 +509,11 @@ pub(super) async fn receive(
         .await;
         return;
     };
+    // Dropped last, after the mute itself has ended.
+    let Some(_promise) = crate::media::sound::promise_remote_mute() else {
+        let _ = send_message(&mut tls, Message::DictationMuteAck { enabled: false, busy: true }).await;
+        return;
+    };
     if !trusted(&inner, &uuid, &fingerprint) || !enabled(&inner.app) {
         let _ = send_message(
             &mut tls,
