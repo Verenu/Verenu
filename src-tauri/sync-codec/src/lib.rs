@@ -7,6 +7,8 @@ pub use model::Model;
 use model::Chance;
 
 const SMALL: usize = 1 << 14;
+/// Changes that [`Coder::forget`] can undo.
+const TRAIL: usize = 1024;
 
 /// Turns predictions into bytes. Well-predicted bits cost almost nothing.
 enum Tape { Write(Vec<u8>), Read { bytes: Vec<u8>, at: usize, code: u32 }, Practice }
@@ -18,6 +20,8 @@ pub struct Paused(Tape);
 pub struct Coder {
     model: Model,
     small: Vec<Chance>,
+    /// What this message changed in `small`, oldest first, while it is short.
+    trail: Vec<(u16, Chance)>,
     tape: Tape,
     low: u32,
     high: u32,
@@ -26,7 +30,7 @@ pub struct Coder {
 
 impl Clone for Coder {
     fn clone(&self) -> Self {
-        Self { model: self.model.clone(), small: self.small.clone(), tape: Tape::Write(Vec::new()), low: 0, high: u32::MAX, rest: self.rest.clone() }
+        Self { model: self.model.clone(), small: self.small.clone(), trail: Vec::new(), tape: Tape::Write(Vec::new()), low: 0, high: u32::MAX, rest: self.rest.clone() }
     }
 }
 
@@ -36,7 +40,7 @@ impl Default for Coder {
 
 impl Coder {
     pub fn new() -> Self {
-        Self { model: Model::new(), small: vec![Chance::EVEN; SMALL], tape: Tape::Write(Vec::new()), low: 0, high: u32::MAX, rest: None }
+        Self { model: Model::new(), small: vec![Chance::EVEN; SMALL], trail: Vec::new(), tape: Tape::Write(Vec::new()), low: 0, high: u32::MAX, rest: None }
     }
 
     /// Between messages, gives back most of the memory: only what this model has learned since
@@ -52,6 +56,7 @@ impl Coder {
     }
 
     pub fn start_writing(&mut self) {
+        self.trail.clear();
         self.tape = Tape::Write(Vec::new());
         self.low = 0;
         self.high = u32::MAX;
@@ -59,6 +64,7 @@ impl Coder {
 
     pub fn start_reading(&mut self, bytes: Vec<u8>) {
         let code = (0..4).fold(0, |code, index| code << 8 | u32::from(bytes.get(index).copied().unwrap_or(0)));
+        self.trail.clear();
         self.tape = Tape::Read { bytes, at: 4, code };
         self.low = 0;
         self.high = u32::MAX;
@@ -69,6 +75,16 @@ impl Coder {
 
     /// Continues the message that was being written or read.
     pub fn resume(&mut self, paused: Paused) { self.tape = paused.0; }
+
+    /// Undoes everything this message taught, so later ones cost what they would have cost
+    /// without it. Works for short messages of flags, numbers, and plain bits, not for text.
+    /// Returns false if the message was too long.
+    #[must_use]
+    pub fn forget(&mut self) -> bool {
+        if self.trail.len() >= TRAIL { return false; }
+        while let Some((index, chance)) = self.trail.pop() { self.small[usize::from(index)] = chance; }
+        true
+    }
 
     pub fn reading(&self) -> bool { matches!(self.tape, Tape::Read { .. }) }
 
@@ -116,6 +132,7 @@ impl Coder {
     /// A yes or no that is usually the same in the same `place`.
     pub fn flag(&mut self, place: u32, value: bool) -> bool {
         let index = (place.wrapping_mul(0x9e37_79b1) >> 18) as usize & (SMALL - 1);
+        if self.trail.len() < TRAIL { self.trail.push((index as u16, self.small[index])); }
         let bit = self.step(self.small[index].p12(), value);
         self.small[index].update(bit, 40);
         bit

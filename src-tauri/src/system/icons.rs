@@ -60,6 +60,31 @@ pub fn get_icon_data_uri(app: &tauri::AppHandle, exe: &str) -> Option<String> {
     png_bytes_to_data_uri(&bytes)
 }
 
+/// An icon as pixels, at any size.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn icon_image(app: &tauri::AppHandle, exe: &str) -> Option<image::RgbaImage> {
+    let uri = get_icon_data_uri(app, exe)?;
+    #[cfg(target_os = "linux")]
+    if uri.starts_with("data:image/svg") {
+        let path = linux::resolve_icon_path(&linux::desktop_icon_name(&exe.trim().to_lowercase())?)?;
+        return decode_png(&linux::theme_icon_png(path.to_str()?)?);
+    }
+    decode_data_uri(&uri)
+}
+
+pub(crate) fn decode_data_uri(uri: &str) -> Option<image::RgbaImage> {
+    use base64::Engine;
+    decode_png(&base64::engine::general_purpose::STANDARD.decode(uri.strip_prefix("data:image/png;base64,")?).ok()?)
+}
+
+fn decode_png(bytes: &[u8]) -> Option<image::RgbaImage> {
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    (limits.max_image_width, limits.max_image_height) = (Some(2048), Some(2048));
+    reader.limits(limits);
+    Some(reader.decode().ok()?.into_rgba8())
+}
+
 #[cfg(target_os = "linux")]
 fn run_icon_work<T: Send + 'static>(
     gtk_initialized: bool,
@@ -383,7 +408,7 @@ pub fn get_icon_data_uri(_app: &tauri::AppHandle, _exe: &str) -> Option<String> 
     None
 }
 
-fn png_bytes_to_data_uri(bytes: &[u8]) -> Option<String> {
+pub(crate) fn png_bytes_to_data_uri(bytes: &[u8]) -> Option<String> {
     use base64::Engine;
     if bytes.len() < 8 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return None;

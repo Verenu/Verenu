@@ -105,7 +105,7 @@ struct Bench {
 
 impl Bench {
     /// The writes one dictation makes in the pipeline, in the pipeline's order.
-    fn dictate(&mut self, age_seconds: i64) -> String {
+    fn dictate(&mut self, age_seconds: i64, app: Option<&str>) -> String {
         let (raw, clean) = self.corpus.dictation(&mut self.random);
         let words = raw.split_whitespace().count() as i64;
         let duration = words * 380 + self.random.below(900) as i64;
@@ -125,8 +125,9 @@ impl Bench {
             CREATE TEMP TRIGGER IF NOT EXISTS backdate AFTER INSERT ON main.transcriptions WHEN EXISTS(SELECT 1 FROM backdated WHERE raw_text=NEW.raw_text)
             BEGIN UPDATE transcriptions SET created_at=(SELECT created_at FROM backdated) WHERE id=NEW.id; END; DELETE FROM backdated;").unwrap();
         if let Some(created) = &created { self.db.lock().unwrap().execute("INSERT INTO backdated VALUES (?1,?2)", [&raw, created]).unwrap(); }
+        let usual = ["firefox", "code", "slack", "org.gnome.Evolution"][self.random.below(4)];
         let mut entry = db::insert_transcription_with_metrics(&self.db, &raw, &clean, 0, duration, &api_used,
-            Some(["firefox", "code", "slack", "org.gnome.Evolution"][self.random.below(4)]), Some(context), None, Some((0, 0))).unwrap();
+            Some(app.unwrap_or(usual)), Some(context), None, Some((0, 0))).unwrap();
         if let Some(created) = created { entry.created_at = created; }
         let calls = db::build_api_calls(entry.id, &entry.created_at, &api_used, duration, &raw, &clean);
         db::insert_api_calls(&self.db, &calls).unwrap();
@@ -157,7 +158,7 @@ impl Bench {
         }
         let span = 24 * 86_400_i64;
         for index in 0..dictations {
-            self.dictate(span - span * index as i64 / dictations.max(1) as i64 + 60);
+            self.dictate(span - span * index as i64 / dictations.max(1) as i64 + 60, None);
         }
     }
 
@@ -216,8 +217,18 @@ impl Bench {
                 let count = number("count").max(1);
                 let at = now_us();
                 let mut last = String::new();
-                for index in 0..count { last = self.dictate(if count > 1 { (count - index) as i64 } else { 0 }); }
+                for index in 0..count { last = self.dictate(if count > 1 { (count - index) as i64 } else { 0 }, command["app"].as_str()); }
                 json!({ "at": at, "uuid": last })
+            }
+            // Opens a page that shows this app, and waits until its name and icon are there.
+            "app" => {
+                let started = Instant::now();
+                loop {
+                    let icon = self.sync.badges().show(&text("app"));
+                    if let Some(name) = self.sync.badges().names().get(&text("app")) { return json!({ "at": now_us(), "name": name, "icon": icon.map(|png| png.len()) }); }
+                    if started.elapsed() > Duration::from_millis(number("timeout_ms") as u64) { return json!({ "timeout": true }); }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
             }
             "delete" => {
                 let conn = self.db.lock().unwrap();

@@ -1,9 +1,11 @@
+pub(crate) mod badges;
 pub(crate) mod compat;
 pub(crate) mod engine;
 pub(crate) mod identity;
 pub(crate) mod ledger;
 pub(crate) mod line;
 pub(crate) mod link;
+pub(crate) mod local_apps;
 pub(crate) mod manager;
 pub(crate) mod office;
 pub(crate) mod pairing;
@@ -21,6 +23,8 @@ mod bench;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod badge_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]
