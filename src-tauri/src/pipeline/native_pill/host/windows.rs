@@ -24,8 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowLongPtrW, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW,
     RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, UpdateLayeredWindowIndirect,
     GWL_EXSTYLE, HTCLIENT, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT,
-    SPI_GETCLIENTAREAANIMATION, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, ULW_ALPHA, UPDATELAYEREDWINDOWINFO, WM_CLOSE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    SPI_GETCLIENTAREAANIMATION, SPI_SETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, ULW_ALPHA, UPDATELAYEREDWINDOWINFO, USER_DEFAULT_SCREEN_DPI, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -277,6 +277,8 @@ impl Surface {
             ..UPDATELAYEREDWINDOWINFO::default()
         };
         if let Err(error) = unsafe { UpdateLayeredWindowIndirect(self.window, &update) }.ok() {
+            // Windows still has an older picture, so it needs all of the next one.
+            self.picture = None;
             // Every frame would say so.
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
@@ -363,7 +365,18 @@ unsafe extern "system" fn handle(window: HWND, message: u32, wide: WPARAM, long:
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
         // Closing it from outside would leave Verenu without a pill, and its place says how large it is.
-        WM_CLOSE | WM_DPICHANGED => return LRESULT(0),
+        WM_CLOSE => return LRESULT(0),
+        WM_DPICHANGED => {
+            // Verenu brought it to this monitor and knows, unless the monitor itself changed.
+            let scale = f64::from(wide.0 as u16) / f64::from(USER_DEFAULT_SCREEN_DPI);
+            if scale.to_bits() != SCALE.load(Ordering::Relaxed) {
+                send(Message::Screens);
+            }
+            return LRESULT(0);
+        }
+        WM_DISPLAYCHANGE => send(Message::Screens),
+        // The taskbar moved or changed its size.
+        WM_SETTINGCHANGE if wide.0 as u32 == SPI_SETWORKAREA.0 => send(Message::Screens),
         WM_MOUSEMOVE => {
             if OVER.replace(true) {
                 pointer(Pointer::Moved(spot(long)));
