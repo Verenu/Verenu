@@ -607,6 +607,8 @@ pub(super) fn clickable_rect() -> Option<[i32; 4]> {
 /// `pill_pointer` flips this as the pointer crosses the capsule.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn set_native_click_through(pill: &PillWindow, click_through: bool) {
+    // Where the page is the only one, there is nothing to choose from.
+    #[allow(clippy::infallible_destructuring_match)]
     let pill = match pill {
         PillWindow::Page(pill) => pill,
         #[cfg(native_pill)]
