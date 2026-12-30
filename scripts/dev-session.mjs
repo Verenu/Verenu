@@ -191,7 +191,7 @@ async function start() {
       if (closing) return;
       env.VERENU_DEV_SEED_DIR = seed;
     }
-    if (args.includes('--native-test')) { delete env.VITE_VERENU_SESSION; env.VITE_VERENU_NATIVE_TEST = '1'; }
+    if (args.includes('--native-test')) { delete env.VITE_VERENU_SESSION; env.VITE_VERENU_NATIVE_TEST = '1'; env.VERENU_WEB_PILL = '1'; }
     if (seedDirectory) env.VERENU_DEV_SEED_DIR = path.resolve(seedDirectory);
     env.VITE_VERENU_SESSION_ID = id;
     Object.assign(env, cargoJobsEnvironment(env));

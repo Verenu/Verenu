@@ -5,6 +5,7 @@
   import Row from '../Row.svelte';
   import Toggle from '../Toggle.svelte';
   import DictationArchive from './DictationArchive.svelte';
+  import { isAndroid, isLinux } from '../../platform';
   import { appStore } from '../../stores';
   import { checkStatus } from '../../serviceStatus';
   import { ensureNotificationPermission } from '../../notifications';
@@ -23,6 +24,7 @@
   let ruin = $state(false);
   let devStartup = $state(false);
   let forceSetup = $state(false);
+  let webPill = $state(false);
   let storageFull = $state(false);
   let provider = $state<ProviderId>('groq');
   let message = $state('');
@@ -45,6 +47,10 @@
   async function setForceSetup(value: boolean) {
     forceSetup = value;
     await saveSetting('force_setup_on_launch', value).catch(() => { forceSetup = !value; });
+  }
+  async function setWebPill(value: boolean) {
+    webPill = value;
+    await saveSetting('web_pill', value).catch(() => { webPill = !value; });
   }
   function providerDown() {
     appStore.providerStatusSimulation = true;
@@ -80,7 +86,8 @@
       invoke<boolean | null>('get_setting', { key: 'dev_mode_on_startup' }),
       invoke<boolean | null>('get_setting', { key: 'force_setup_on_launch' }),
       invoke<boolean>('get_storage_full_simulation'),
-    ]).then(([v, r, d, f, st]) => { verbose = v; ruin = r ?? false; devStartup = d ?? false; forceSetup = f ?? false; storageFull = st; }).catch(() => {});
+      invoke<boolean | null>('get_setting', { key: 'web_pill' }),
+    ]).then(([v, r, d, f, st, w]) => { verbose = v; ruin = r ?? false; devStartup = d ?? false; forceSetup = f ?? false; storageFull = st; webPill = w ?? false; }).catch(() => {});
   });
 </script>
 
@@ -89,6 +96,9 @@
     <Row label="Verbose logging" description="Can include dictated text and prompts. Turn it off when you are done." target="developer-logs"><Toggle checked={verbose} onchange={setVerbose} label="Verbose logging" /></Row>
     <Row label="Dev mode on startup" description="Keep the Developer page after a restart." target="developer-dev-mode-startup"><Toggle checked={devStartup} onchange={setDevStartup} label="Enable dev mode on startup" /></Row>
     <Row label="Force setup on launch" description="Show setup every time, without erasing settings." target="developer-setup"><Toggle checked={forceSetup} onchange={setForceSetup} label="Force setup" /></Row>
+    {#if isLinux && !isAndroid}
+      <Row label="Web pill" description="Shows the dictation pill as a web page, like before. That keeps a web renderer in memory." target="developer-web-pill"><Toggle checked={webPill} onchange={setWebPill} label="Web pill" /></Row>
+    {/if}
     <Row label="Ruin accessibility" description="Puts a filtered dump of the app's state where screen readers read, so coding agents can see it. Screen readers become hard to use." target="developer-ruin-accessibility"><Toggle checked={ruin} onchange={setRuin} label="Ruin accessibility" /></Row>
   </Group>
 

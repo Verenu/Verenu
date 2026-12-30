@@ -102,12 +102,16 @@ mod pill {
     pub(crate) fn show_paste_failed_pill(_app: &AppHandle) {}
     pub(crate) fn show_partial_paste_pill(_app: &AppHandle) {}
 }
+#[cfg(target_os = "linux")]
+pub(crate) mod native_pill;
 #[cfg(not(target_os = "android"))]
 mod pill_flight;
 #[cfg(not(target_os = "android"))]
 mod pill_pointer;
 #[cfg(not(target_os = "android"))]
 mod pill_position;
+#[cfg(not(target_os = "android"))]
+mod pill_window;
 mod queue;
 mod session;
 mod stages_cleanup;
@@ -162,9 +166,11 @@ use gates::{
     strip_hallucinated_suffix, strip_trailing_hallucination, MIN_RECORDING_MS, MIN_RECORDING_RMS,
 };
 #[cfg(target_os = "linux")]
-pub(crate) use pill::initialize_pill;
+pub(crate) use pill::{initialize_pill, replace_pill};
 #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
 pub(crate) use pill::native_test_pill;
+#[cfg(desktop)]
+pub(crate) use pill::has_pill;
 pub(crate) use pill::{
     current_pill_state, dismiss_pill, emit_pill_cleanup, emit_pill_context, emit_pill_stage,
     hide_pill, keep_app_pill, move_pill, pill_model_loading, pill_model_ready, preview_pill_edge, replay_pill_state,

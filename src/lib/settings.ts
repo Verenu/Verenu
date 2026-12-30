@@ -175,6 +175,8 @@ export type SettingsValueMap = {
   interface_font: InterfaceFont;
   nightly_art_enabled: boolean;
   pill_edge: PillEdge;
+  /** Linux: shows the pill in a web page instead of drawing it natively. */
+  web_pill: boolean;
   android_pill_position: AndroidPillPosition;
   android_pill_dock_position: AndroidPillScreenPosition;
   android_pill_cover_keyboard_mic: boolean;

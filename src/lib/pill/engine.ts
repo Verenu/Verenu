@@ -981,6 +981,8 @@ export function createPillEngine(
 
   return {
     stats,
+    /** For the test that holds the native pill to this one. */
+    springs,
     get resting() { return raf === 0; },
     /** Applies the newest view. Call it as often as it changes. */
     show(next: Readonly<PillView>) {

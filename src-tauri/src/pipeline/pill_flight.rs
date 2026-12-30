@@ -3,10 +3,11 @@
 //! The window is one more spring, with the same feel as the page's `fly`. A new
 //! destination in mid air only changes where it is heading.
 use super::pill_position::{PillEdge, PillPlacement};
+use super::pill_window::PillWindow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, WebviewWindow};
+use tauri::AppHandle;
 
 /// Mirrors `FEELS.fly` in `src/lib/pill/springs.ts`.
 const OMEGA: f64 = 13.0;
@@ -71,7 +72,7 @@ pub(super) fn head_for(to: PillPlacement) -> bool {
     })
 }
 
-pub(super) fn fly(app: &AppHandle, pill: &WebviewWindow, to: PillPlacement) {
+pub(super) fn fly(app: &AppHandle, pill: &PillWindow, to: PillPlacement) {
     let Some(from) = current_position(pill) else {
         super::pill::put_pill_at(app, pill, to);
         return;
@@ -159,7 +160,7 @@ impl FrameClock {
 }
 
 #[cfg(target_os = "linux")]
-fn current_position(pill: &WebviewWindow) -> Option<[i32; 2]> {
+fn current_position(pill: &PillWindow) -> Option<[i32; 2]> {
     use super::pill_position::{placement_backend, PlacementBackend};
     match placement_backend() {
         PlacementBackend::Hyprland => super::pill_pointer::window().map(|(_, at)| at),
@@ -169,12 +170,12 @@ fn current_position(pill: &WebviewWindow) -> Option<[i32; 2]> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn current_position(pill: &WebviewWindow) -> Option<[i32; 2]> {
+fn current_position(pill: &PillWindow) -> Option<[i32; 2]> {
     native_position(pill)
 }
 
 /// In the units that `PillPlacement` uses on this platform.
-fn native_position(pill: &WebviewWindow) -> Option<[i32; 2]> {
+fn native_position(pill: &PillWindow) -> Option<[i32; 2]> {
     let at = pill.outer_position().ok()?;
     if cfg!(target_os = "windows") {
         return Some([at.x, at.y]);
@@ -183,7 +184,7 @@ fn native_position(pill: &WebviewWindow) -> Option<[i32; 2]> {
     Some([at.x.round() as i32, at.y.round() as i32])
 }
 
-fn move_to(pill: &WebviewWindow, [x, y]: [i32; 2]) {
+fn move_to(pill: &PillWindow, [x, y]: [i32; 2]) {
     #[cfg(target_os = "linux")]
     if super::pill_position::placement_backend() == super::pill_position::PlacementBackend::Hyprland {
         if let Some((address, _)) = super::pill_pointer::window() {
@@ -193,9 +194,9 @@ fn move_to(pill: &WebviewWindow, [x, y]: [i32; 2]) {
         return;
     }
     if cfg!(target_os = "windows") {
-        pill.set_position(tauri::PhysicalPosition::new(x, y)).ok();
+        pill.set_position(tauri::PhysicalPosition::new(x, y));
     } else {
-        pill.set_position(tauri::LogicalPosition::new(x, y)).ok();
+        pill.set_position(tauri::LogicalPosition::new(x, y));
     }
 }
 

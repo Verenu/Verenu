@@ -233,7 +233,7 @@ fn open(app: &AppHandle, session: &AppSession) -> Result<(), StartError> {
         }
     }
     #[cfg(desktop)]
-    if started.is_ok() && !crate::is_dev_session() && app.get_webview_window("pill").is_none() {
+    if started.is_ok() && !crate::is_dev_session() && !pipeline::has_pill(app) {
         log::error!("app dictation: stopped because the pill cannot be shown");
         cancel(app, session, CancelReason::ByApp);
         return Err(StartError::Internal);

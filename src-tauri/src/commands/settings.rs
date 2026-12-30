@@ -181,6 +181,7 @@ setting_specs! {
     INTERFACE_FONT: InterfaceFont = true,
     NIGHTLY_ART_ENABLED: Bool = true,
     PILL_EDGE: PillEdge = true,
+    WEB_PILL: Bool = true,
     ANDROID_PILL_POSITION: AndroidPillPosition = true,
     ANDROID_PILL_DOCK_POSITION: AndroidPillDockPosition = true,
     ANDROID_PILL_COVER_KEYBOARD_MIC: Bool = true,
@@ -1352,6 +1353,15 @@ async fn save_setting_inner(
         })
         .await?;
     }
+    #[cfg(target_os = "linux")]
+    if key == store::WEB_PILL {
+        let app = app.clone();
+        run_blocking("replace_pill", move || {
+            crate::pipeline::replace_pill(&app);
+            Ok(())
+        })
+        .await?;
+    }
     if disable_cleanup_cache || enable_cleanup_cache {
         let db = db_state(&app);
         run_blocking("set_cleanup_cache_enabled", move || {
@@ -1569,6 +1579,7 @@ pub struct AllSettings {
     pub interface_font: Option<String>,
     pub nightly_art_enabled: Option<bool>,
     pub pill_edge: Option<String>,
+    pub web_pill: Option<bool>,
     pub android_pill_position: Option<String>,
     pub android_pill_dock_position: Option<String>,
     pub android_pill_cover_keyboard_mic: Option<bool>,
@@ -1683,6 +1694,7 @@ all_settings! {
     interface_font = str_val(store::INTERFACE_FONT),
     nightly_art_enabled = bool_val(store::NIGHTLY_ART_ENABLED),
     pill_edge = str_val(store::PILL_EDGE),
+    web_pill = bool_val(store::WEB_PILL),
     android_pill_position = str_val(store::ANDROID_PILL_POSITION),
     android_pill_dock_position = str_val(store::ANDROID_PILL_DOCK_POSITION),
     android_pill_cover_keyboard_mic = bool_val(store::ANDROID_PILL_COVER_KEYBOARD_MIC),

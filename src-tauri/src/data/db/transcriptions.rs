@@ -48,6 +48,13 @@ pub fn get_dictation_log(db: &Db, id: i64) -> Result<Option<serde_json::Value>> 
     payload.map(|s| serde_json::from_str(&s).map_err(Into::into)).transpose()
 }
 
+/// Whether there are at least this many.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn has_dictations(db: &Db, count: u32) -> Result<bool> {
+    let conn = lock_conn(db)?;
+    Ok(conn.query_row("SELECT COUNT(*) >= ?1 FROM (SELECT 1 FROM transcriptions LIMIT ?1)", [count], |row| row.get(0))?)
+}
+
 pub fn transcription_uuid(db: &Db, id: i64) -> Result<Option<String>> {
     let conn = lock_conn(db)?;
     Ok(conn.query_row("SELECT uuid FROM transcriptions WHERE id = ?1", [id], |r| r.get(0)).optional()?)

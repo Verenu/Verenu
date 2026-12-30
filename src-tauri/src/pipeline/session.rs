@@ -1209,13 +1209,13 @@ fn spawn_capture_end_watcher(
 
 /// What the pill hears about the microphone, in one message.
 #[derive(Clone, serde::Serialize)]
-struct VoiceUpdate<'a> {
+pub(super) struct VoiceUpdate<'a> {
     /// One loudness value per `ENVELOPE_WINDOW_MS`.
-    levels: &'a [f32],
+    pub(super) levels: &'a [f32],
     /// Whether the speech detector hears a voice, or null without one.
-    voice: Option<bool>,
+    pub(super) voice: Option<bool>,
     /// The unprocessed microphone level, which tells a muted microphone from a quiet one.
-    raw: f32,
+    pub(super) raw: f32,
 }
 
 /// Short enough that the first word shows at once, and no faster than audio arrives.
@@ -1245,8 +1245,9 @@ pub fn spawn_level_emitter(
             speech_emitted = true;
             if emit_globally {
                 let _ = app.emit("pill-speech-detected", ());
-            } else if let Some(pill) = app.get_webview_window("pill") {
-                pill.emit("pill-speech-detected", ()).ok();
+            } else {
+                #[cfg(not(target_os = "android"))]
+                super::pill_window::speech_detected(&app);
             }
         };
 
@@ -1255,9 +1256,10 @@ pub fn spawn_level_emitter(
             if !levels.is_empty() {
                 crate::android::bridge::note_audio_envelope(levels);
             }
-            if let Some(pill) = app.get_webview_window("pill") {
-                pill.emit("audio-envelope", VoiceUpdate { levels, voice: envelope.voice(), raw }).ok();
-            }
+            #[cfg(target_os = "android")]
+            let _ = raw;
+            #[cfg(not(target_os = "android"))]
+            super::pill_window::hear(&app, VoiceUpdate { levels, voice: envelope.voice(), raw });
         };
 
         let mut levels = Vec::with_capacity(8);
