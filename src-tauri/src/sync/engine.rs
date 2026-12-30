@@ -7,6 +7,9 @@ use crate::data::db::{self, CachedStatements as _};
 use crate::data::store;
 use crate::DbHandle;
 
+use std::sync::Arc;
+
+use super::badges::Badges;
 use super::compat::{self, Build};
 use super::ledger::Item;
 use super::protocol::{
@@ -201,6 +204,8 @@ pub trait SyncHost: Send + Sync {
     fn data_versions(&self) -> (u32, u32) { (compat::DATA_VERSION, compat::OLDEST_DATA_VERSION) }
     fn history_retention_days(&self) -> Option<i64> { None }
     fn settings_payload(&self) -> Result<Vec<SettingRecord>>;
+    /// Names and icons of apps, if this device exchanges them.
+    fn badges(&self) -> Option<Arc<Badges>> { None }
     /// Whether this version accepts the value. A newer one may offer more choices.
     fn check_setting(&self, _key: &str, _value: &serde_json::Value) -> Result<(), String> { Ok(()) }
     fn apply_remote_setting(&self, key: &str, value: &serde_json::Value) -> Result<(), String>;

@@ -1,5 +1,6 @@
 import type { UpdateInfo } from '../../stores';
 import { updateActionLabel } from '../../updateActions';
+import { appBadges } from '../../appBadges.svelte';
 import { normalizeExe, type InstalledApp } from '../../appMappings';
 
 export interface Entry {
@@ -20,7 +21,8 @@ export type RenderItem =
 
 export const HISTORY_PAGE_SIZE = 100;
 
-export function formatAppLabel(value: string, installedApps: InstalledApp[] = []): string {
+/** What an app is called here, or on the device it was used on. */
+export function knownAppName(value: string, installedApps: InstalledApp[] = []): string | null {
   const identity = normalizeExe(value);
   const installed = installedApps.find((app) => normalizeExe(app.exe) === identity);
   if (installed?.name.trim()) return installed.name.trim();
@@ -30,8 +32,11 @@ export function formatAppLabel(value: string, installedApps: InstalledApp[] = []
     const matches = installedApps.filter((app) => normalizeExe(app.exe) === shortIdentity);
     if (matches.length === 1 && matches[0].name.trim()) return matches[0].name.trim();
   }
+  return appBadges.names[identity] ?? null;
+}
 
-  return value
+export function formatAppLabel(value: string, installedApps: InstalledApp[] = []): string {
+  return knownAppName(value, installedApps) ?? value
     .replace(/\.exe$/i, '')
     .replace(/[-_]+/g, ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase());

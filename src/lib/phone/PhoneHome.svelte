@@ -14,6 +14,7 @@
   import { fmtDuration } from '../views/insights/helpers';
   import { flip } from './flip';
   import { haptic, shareText } from './native';
+  import { appBadges } from '../appBadges.svelte';
   import { goTab, phoneAppLabel } from './phone.svelte';
   import PhoneEntry from './PhoneEntry.svelte';
   import PhoneStack from './PhoneStack.svelte';
@@ -53,6 +54,7 @@
   const labels = $derived.by(() => {
     const known = new Map<string, string>();
     const inventory = installedApps;
+    void appBadges.names;
     return (app: string) => {
       let label = known.get(app);
       if (label === undefined) {

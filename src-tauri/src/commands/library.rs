@@ -75,6 +75,25 @@ pub async fn get_installed_apps(app: AppHandle) -> Vec<InstalledApp> {
 
 #[tauri::command]
 pub async fn get_app_icon(app: AppHandle, exe: String) -> Option<String> {
+    if let Some(icon) = local_app_icon(&app, &exe).await { return Some(icon); }
+    run_blocking("get_app_icon", move || {
+        Ok(app.try_state::<crate::sync::SyncManager>().and_then(|sync| sync.badges().show(&exe))
+            .and_then(|png| crate::system::icons::png_bytes_to_data_uri(&png)))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Names of apps that only another device has, by ID.
+#[tauri::command]
+pub async fn get_app_badge_names(app: AppHandle) -> std::collections::BTreeMap<String, String> {
+    run_blocking("get_app_badge_names", move || Ok(app.try_state::<crate::sync::SyncManager>().map(|sync| sync.badges().names()).unwrap_or_default()))
+        .await
+        .unwrap_or_default()
+}
+
+async fn local_app_icon(app: &AppHandle, exe: &str) -> Option<String> {
     #[cfg(target_os = "android")]
     {
         #[derive(serde::Deserialize)]
@@ -82,7 +101,7 @@ pub async fn get_app_icon(app: AppHandle, exe: String) -> Option<String> {
             icon: Option<String>,
         }
         crate::android::permissions_plugin::run::<_, Icon>(
-            &app,
+            app,
             "appIcon",
             serde_json::json!({ "packageName": exe.trim() }),
         )
@@ -92,6 +111,7 @@ pub async fn get_app_icon(app: AppHandle, exe: String) -> Option<String> {
     }
     #[cfg(not(target_os = "android"))]
     {
+        let (app, exe) = (app.clone(), exe.to_string());
         run_blocking("get_app_icon", move || {
             Ok(crate::system::icons::get_icon_data_uri(&app, &exe))
         })

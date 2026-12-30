@@ -24,6 +24,7 @@ mod linking;
 mod muting;
 
 use super::compat;
+use super::badges::Badges;
 use super::engine::{self, SyncHost};
 use super::identity::{self, DeviceIdentity};
 use super::pairing::{self, IdentityExchange};
@@ -131,6 +132,7 @@ pub(crate) struct Inner {
     pub db: DbHandle,
     pub app: AppHandle,
     pub data_dir: PathBuf,
+    pub badges: Arc<Badges>,
     pub identity: RwLock<Option<Arc<DeviceIdentity>>>,
     pub pending: tokio::sync::Mutex<Option<PendingPairing>>,
     pub pairing_status: Mutex<Option<PairingStatus>>,
@@ -348,11 +350,21 @@ pub struct SyncStatusSnapshot {
     pub peers: Vec<PeerDto>,
 }
 
+fn app_badges(app: &AppHandle, data_dir: &std::path::Path) -> Arc<Badges> {
+    let (links, page) = (app.clone(), app.clone());
+    Arc::new(Badges::new(data_dir.join("app-badges"), super::local_apps::LocalApps(app.clone()),
+        move || if let Some(sync) = links.try_state::<SyncManager>() { sync.inner.links.look(); },
+        move || { let _ = page.emit("verenu:app-badges-changed", ()); }))
+}
+
 impl SyncManager {
+    pub(crate) fn badges(&self) -> &Badges { &self.inner.badges }
+
     #[cfg(test)]
     pub(crate) fn isolated_for_test(app: AppHandle, db: DbHandle, data_dir: PathBuf) -> Self {
+        let badges = app_badges(&app, &data_dir);
         Self { inner: Arc::new(Inner {
-            db, app, data_dir,
+            db, app, data_dir, badges,
             identity: RwLock::new(None),
             pending: tokio::sync::Mutex::new(None),
             pairing_status: Mutex::new(None),
@@ -424,6 +436,7 @@ impl SyncManager {
         let inner = Arc::new(Inner {
             db,
             app: app.clone(),
+            badges: app_badges(&app, &data_dir),
             data_dir: data_dir.clone(),
             identity: RwLock::new(None),
             pending: tokio::sync::Mutex::new(None),
@@ -2491,6 +2504,7 @@ pub(crate) struct ManagerHost {
     app: AppHandle,
     uuid: String,
     installed_apps: OnceLock<Vec<crate::system::apps::InstalledApp>>,
+    badges: Arc<Badges>,
 }
 
 impl ManagerHost {
@@ -2509,11 +2523,14 @@ impl ManagerHost {
             app: inner.app.clone(),
             uuid,
             installed_apps: OnceLock::new(),
+            badges: inner.badges.clone(),
         }
     }
 }
 
 impl SyncHost for ManagerHost {
+    fn badges(&self) -> Option<Arc<Badges>> { Some(self.badges.clone()) }
+
     fn device_uuid(&self) -> String {
         self.uuid.clone()
     }

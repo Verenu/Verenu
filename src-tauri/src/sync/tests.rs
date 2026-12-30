@@ -553,6 +553,7 @@ pub(super) struct TestHost {
     uuid: String,
     version: String,
     data_versions: (u32, u32),
+    badges: Option<std::sync::Arc<super::badges::Badges>>,
     refused_setting: Option<String>,
     db_probe: Option<DbHandle>,
     settings: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
@@ -567,6 +568,7 @@ impl TestHost {
             uuid: uuid.to_string(),
             version: "test".to_string(),
             data_versions: (super::compat::DATA_VERSION, super::compat::OLDEST_DATA_VERSION),
+            badges: None,
             refused_setting: None,
             db_probe: None,
             settings: Default::default(),
@@ -576,6 +578,8 @@ impl TestHost {
         }
     }
 
+    pub(super) fn set_badges(&mut self, badges: std::sync::Arc<super::badges::Badges>) { self.badges = Some(badges); }
+    pub(super) fn clear_badges(&mut self) { self.badges = None; }
     pub(super) fn set_data_versions(&mut self, versions: (u32, u32)) { self.data_versions = versions; }
 
     fn with_db_probe(mut self, db: &DbHandle) -> Self {
@@ -605,6 +609,8 @@ impl SyncHost for TestHost {
     fn data_versions(&self) -> (u32, u32) {
         self.data_versions
     }
+
+    fn badges(&self) -> Option<std::sync::Arc<super::badges::Badges>> { self.badges.clone() }
 
     fn check_setting(&self, key: &str, _value: &serde_json::Value) -> Result<(), String> {
         if self.refused_setting.as_deref() == Some(key) { return Err("unknown choice".into()); }

@@ -7,6 +7,7 @@ import './ui.css';
 import './mobile.css';
 import './phone.css';
 import { initializeDevSession, isBrowserDevSession } from './lib/devSession';
+import { watchAppBadges } from './lib/appBadges.svelte';
 import { installFrontendLogForwardingIfTauri } from './lib/frontendLog';
 
 disableBrowserContextMenu();
@@ -37,6 +38,7 @@ async function start() {
     page.append(retry); root.replaceChildren(page);
     return;
   }
+  watchAppBadges();
   const app = mount(App, { target: document.getElementById('app') as HTMLElement });
   void invoke('frontend_ready').catch(() => {
     if (isBrowserDevSession()) window.dispatchEvent(new CustomEvent('verenu:dev-connection', { detail: 'The Rust backend startup handshake failed.' }));
