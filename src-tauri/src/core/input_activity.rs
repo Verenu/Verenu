@@ -5,7 +5,8 @@
 //! nothing was touched since the last paste, the caret is still right after it
 //! and Verenu can rely on what it inserted. This module knows only *when* input
 //! happened. It never learns which key or where the pointer was, and it watches
-//! only between a paste and the next one, for at most ten minutes.
+//! only between a paste and the next one, for at most ten minutes. After a window
+//! closed or a dictation ended, `lean_tray` also asks once for the next pause.
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -132,6 +133,13 @@ pub fn since_last_paste() -> SinceLastPaste {
     with_watch(|w| w.answer(Instant::now()))
 }
 
+/// Returns once nobody has used the keyboard or mouse for `pause`. False when this system
+/// cannot tell. Blocks, and learns nothing but that moment.
+#[cfg(target_os = "linux")]
+pub fn wait_for_pause(pause: Duration) -> bool {
+    system::wait_for_pause(pause)
+}
+
 /// Hyprland and other compositors tell clients when the seat goes idle and when
 /// it is used again (ext-idle-notify-v1). No key or pointer data is included.
 #[cfg(target_os = "linux")]
@@ -206,6 +214,53 @@ mod system {
     }
     wayland_client::delegate_noop!(State: ignore WlSeat);
     wayland_client::delegate_noop!(State: ignore ExtIdleNotifierV1);
+
+    struct Pause(bool);
+
+    impl Dispatch<ExtIdleNotificationV1, ()> for Pause {
+        fn event(
+            state: &mut Self,
+            _: &ExtIdleNotificationV1,
+            event: ext_idle_notification_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            state.0 = matches!(event, ext_idle_notification_v1::Event::Idled);
+        }
+    }
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Pause {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+    wayland_client::delegate_noop!(Pause: ignore WlSeat);
+    wayland_client::delegate_noop!(Pause: ignore ExtIdleNotifierV1);
+
+    /// A connection of its own, which ends with the answer.
+    pub(super) fn wait_for_pause(pause: Duration) -> bool {
+        let wait = || {
+            let conn = Connection::connect_to_env().ok()?;
+            let (globals, mut queue) = registry_queue_init::<Pause>(&conn).ok()?;
+            let handle = queue.handle();
+            let seat: WlSeat = globals.bind(&handle, 1..=1, ()).ok()?;
+            // Older versions count a playing video as use, and would wait for its end.
+            let notifier: ExtIdleNotifierV1 = globals.bind(&handle, 2..=2, ()).ok()?;
+            notifier.get_input_idle_notification(pause.as_millis() as u32, &seat, &handle, ());
+            let mut state = Pause(false);
+            while !state.0 {
+                queue.blocking_dispatch(&mut state).ok()?;
+            }
+            Some(())
+        };
+        wait().is_some()
+    }
 
     fn connect() -> Option<Client> {
         let conn = Connection::connect_to_env().ok()?;

@@ -844,6 +844,8 @@ impl RecordingSession {
         echo_cancellation: bool,
         realtime_sender: Option<crate::media::realtime_reuse::AudioSender>,
     ) -> Result<Self> {
+        #[cfg(target_os = "linux")]
+        crate::lean_tray::recorded();
         // Started before the microphone, so the reference covers its first samples.
         #[cfg(target_os = "linux")]
         let speakers = echo_cancellation.then(|| {
