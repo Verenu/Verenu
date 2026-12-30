@@ -643,6 +643,16 @@ enum Change {
 pub struct Patch(Vec<(String, Change)>);
 
 impl Patch {
+    /// About as many as its values have as text.
+    pub fn bytes(&self) -> usize {
+        self.0.iter().map(|(key, change)| key.len() + match change {
+            Change::Set(value) => value.to_string().len(),
+            Change::Remove => 0,
+            Change::Text { insert, .. } => insert.len(),
+            Change::Items { insert, .. } => insert.iter().map(|value| value.to_string().len()).sum(),
+        }).sum()
+    }
+
     /// `None` means the patch does not fit this version of the row.
     pub fn apply(&self, old: &Map<String, Value>) -> Option<Value> {
         let mut result = old.clone();

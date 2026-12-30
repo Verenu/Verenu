@@ -50,6 +50,7 @@ fn devices(dictations: usize, words: usize) -> (Device, Device) {
 fn a_cut_between_arriving_and_saving_loses_and_repeats_nothing() {
     let (a, b) = devices(2400, 0);
     let (mut cuts, mut most) = (0, 0);
+    let usual = b.count("PRAGMA cache_size");
     loop {
         let (mut left, mut right) = (session(&a, B), session(&b, A));
         pass(&mut right, &mut left, 1);
@@ -66,11 +67,11 @@ fn a_cut_between_arriving_and_saving_loses_and_repeats_nothing() {
         pass(&mut right, &mut left, 1);
         pass(&mut left, &mut right, 1);
         let saved = right.save_held(&mut |_| {}).unwrap();
+        assert_eq!(b.count("PRAGMA cache_size"), usual, "other sessions share the cache");
         left.answered(saved as u64).unwrap();
         if kept == 0 || cuts > 40 { break; }
     }
     assert!(cuts > 8 && most > MAX_ROWS, "{cuts} cuts, at most {most} rows unsaved");
-    let usual = b.count("PRAGMA cache_size");
     let (mut left, mut right) = (session(&a, B), session(&b, A));
     finish(&mut left, &mut right);
     drop((left, right));
@@ -85,6 +86,8 @@ fn unsaved_pages_have_a_limit_in_bytes() {
     // About 6 KB of text each, so that the bytes run out long before the rows do.
     let (a, b) = devices(300, 1000);
     let (mut left, mut right) = (session(&a, B), session(&b, A));
+    // They pack so well that a page could have the most rows.
+    left.line = Some(Line { trouble: false, window: 4 << 20, round_trip: None });
     finish(&mut left, &mut right);
     drop((left, right));
     assert_eq!(a.contents(), b.contents());
@@ -99,6 +102,9 @@ fn a_device_that_is_slow_to_save_is_no_slow_network() {
     assert_eq!(window.limit, (12 << 10) + 11 * 5000, "saving slowed the sender down");
     for _ in 0..10 { window.answered(5000, Duration::from_secs(3), quick); }
     assert_eq!(window.limit, (12 << 10) + 11 * 5000, "the queue at a slow device grows without end");
+    for _ in 0..10 { window.answered(5000, Duration::from_secs(4), quick); }
+    assert!(window.limit < 12 << 10, "a device that became slow keeps a long queue");
+    window.limit = (12 << 10) + 11 * 5000;
     window.answered(5000, Duration::from_secs(3), Some(Duration::from_millis(700)));
     assert!(window.limit < (12 << 10) + 11 * 5000, "a slow network has to shrink the window");
 }
@@ -126,6 +132,20 @@ fn a_kept_change_comes_back_exactly() {
     }
 }
 
+#[tokio::test]
+async fn a_link_that_is_closed_saves_nothing_more() {
+    let (a, b) = devices(300, 0);
+    let (mut left, mut right) = (session(&a, B), session(&b, A));
+    pass(&mut right, &mut left, 1);
+    assert_eq!(pass(&mut left, &mut right, 1), 1);
+    let saved = b.count("SELECT COUNT(*) FROM sync_log");
+    let (handle, control) = control(Box::new(|| None), Setup::default());
+    handle.close();
+    let (_changes, changed) = watch::channel(0);
+    assert!(work(right, futures_util::stream::pending(), |_| {}, changed, control, |_| {}).await.unwrap());
+    assert_eq!(b.count("SELECT COUNT(*) FROM sync_log"), saved);
+}
+
 /// A pair moves from its first connection to a line as soon as nothing is left to do.
 #[test]
 fn a_connection_is_done_only_when_the_other_device_has_saved_everything() {
@@ -140,6 +160,7 @@ fn a_connection_is_done_only_when_the_other_device_has_saved_everything() {
             quiet = false;
             let frame = right.read(message).unwrap();
             right.take(frame, &mut |_| {}).unwrap();
+            if !right.held.pages.is_empty() { assert!(!settled(&mut right), "done before everything was saved"); }
         }
         if left.unanswered.iter().any(|sent| sent.asked) { assert!(!settled(&mut left), "done before the other device was"); waited += 1; }
         right.save_held(&mut |_| {}).unwrap();

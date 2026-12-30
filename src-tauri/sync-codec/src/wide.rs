@@ -6,6 +6,7 @@
 
 /// The sum of all inputs times their weights.
 pub fn dot<const N: usize>(inputs: &[i32; N], weights: &[i32; N]) -> i64 {
+    const { assert!(N <= 32) };
     let (inputs_4, inputs) = inputs.as_chunks::<4>();
     let (weights_4, weights) = weights.as_chunks::<4>();
     four::dot(inputs_4, weights_4) + plain::dot(inputs, weights)
@@ -40,7 +41,7 @@ mod four {
 
     /// SSE2 has no signed 32-bit product, so each weight is `high * 65536 + low`, both signed.
     pub fn dot(inputs: &[[i32; 4]], weights: &[[i32; 4]]) -> i64 {
-        // SAFETY: SSE2 is part of x86-64. The sums stay below 32 bits for up to 128 inputs.
+        // SAFETY: SSE2 is part of x86-64. The sums stay below 32 bits for up to 32 inputs.
         unsafe {
             let (mut high, mut low) = (_mm_setzero_si128(), _mm_setzero_si128());
             for (input, weight) in inputs.iter().zip(weights) {

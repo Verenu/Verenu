@@ -137,8 +137,9 @@ struct Frame {
 }
 
 impl Frame {
-    fn rows(&self) -> usize {
-        self.live.iter().chain(&self.cache).map(|batch| batch.ops.len()).sum::<usize>() + self.page.as_ref().map_or(0, |page| page.ops.len())
+    /// Changes to rows, and shared values such as settings.
+    fn records(&self) -> usize {
+        self.items.len() + self.live.iter().chain(&self.cache).map(|batch| batch.ops.len()).sum::<usize>() + self.page.as_ref().map_or(0, |page| page.ops.len())
     }
 
     /// Nothing but a page of old history.
@@ -358,9 +359,10 @@ impl Window {
         let way = round_trip.unwrap_or(took);
         let fastest = self.fastest.map_or(way, |fastest| fastest.min(way));
         self.fastest = Some(fastest);
-        // A slow device gets no longer queue, because something new may have to wait behind it.
-        if way < fastest * 3 / 2 + Duration::from_millis(50) { if round_trip.is_none() || took < LONGEST_QUEUE { self.limit = (self.limit + bytes).min(4 << 20); } }
-        else if way > fastest * 3 + Duration::from_millis(200) { self.limit = (self.limit * 7 / 10).max(3 << 10); }
+        // A slow device gets no long queue, because something new may have to wait behind it.
+        let queue = if round_trip.is_some() { took } else { Duration::ZERO };
+        if way < fastest * 3 / 2 + Duration::from_millis(50) && queue < LONGEST_QUEUE { self.limit = (self.limit + bytes).min(4 << 20); }
+        else if way > fastest * 3 + Duration::from_millis(200) || queue > LONGEST_QUEUE * 2 { self.limit = (self.limit * 7 / 10).max(3 << 10); }
     }
 }
 
@@ -402,7 +404,8 @@ impl Kept {
     }
 
     fn bytes(&self) -> usize {
-        self.texts.iter().flatten().map(String::len).sum::<usize>() + self.ops.iter().filter_map(|change| change.op.payload.as_ref()).map(|payload| payload.to_string().len()).sum::<usize>()
+        self.texts.iter().flatten().map(String::len).sum::<usize>()
+            + self.ops.iter().map(|change| text_bytes(&change.op) + change.patch.as_ref().map_or(0, |(_, patch)| patch.bytes())).sum::<usize>()
     }
 
     fn open(self) -> Result<Vec<Change>> {
@@ -412,6 +415,8 @@ impl Kept {
         }).collect()
     }
 }
+
+fn text_bytes(op: &SyncOp) -> usize { op.payload.as_ref().map_or(0, |payload| payload.to_string().len()) }
 
 /// Fractions may come back from text with another last digit, and everything else comes back
 /// exactly. No synced table has fractions today.
@@ -424,23 +429,22 @@ fn reads_back(value: &Value) -> bool {
     }
 }
 
-/// Lets SQLite keep less of the database in memory while old history arrives. Saving many rows
-/// would fill its cache, and hardly any of those pages are read again.
-struct SmallCache { db: DbHandle, usual: i64 }
+/// Lets SQLite keep less of the database in memory during one save. Many rows would fill its
+/// cache, and hardly any of those pages are read again. Lasts no longer than the lock on the
+/// database, because other sessions use the same connection.
+struct SmallCache<'a> { conn: &'a rusqlite::Connection, usual: i64 }
 
-impl SmallCache {
-    fn new(db: &DbHandle) -> Result<Self> {
-        let conn = lock(db)?;
+impl<'a> SmallCache<'a> {
+    fn new(conn: &'a rusqlite::Connection) -> Result<Self> {
         let usual = conn.query_row("PRAGMA cache_size", [], |row| row.get(0))?;
         conn.pragma_update(None, "cache_size", -500)?;
-        Ok(Self { db: db.clone(), usual })
+        Ok(Self { conn, usual })
     }
 }
 
-impl Drop for SmallCache {
+impl Drop for SmallCache<'_> {
     fn drop(&mut self) {
-        let restored = lock(&self.db).and_then(|conn| Ok(conn.pragma_update(None, "cache_size", self.usual)?));
-        if let Err(error) = restored { log::warn!("sync: could not restore the cache size: {error:#}"); }
+        if let Err(error) = self.conn.pragma_update(None, "cache_size", self.usual) { log::warn!("sync: could not restore the cache size: {error:#}"); }
     }
 }
 
@@ -514,7 +518,6 @@ struct Session<'a> {
     received: u64,
     confirmed: u64,
     held: Held,
-    small_cache: Option<SmallCache>,
     tally: Tally,
     owes: Option<Instant>,
     answer_now: bool,
@@ -631,7 +634,8 @@ async fn work(
         tokio::select! {
             biased;
             _ = control.stop.wait_for(|stop| *stop) => {
-                for _ in 0..session.save_held(&mut event)? { depart(Departure::Saved); }
+                // Held pages are dropped and come again. The pair may be linked anew already, and
+                // an old position must not replace the new one.
                 depart(Departure::Message(session.write(Frame { bye: true, ..Frame::default() })?));
                 return Ok(true);
             }
@@ -723,7 +727,7 @@ impl<'a> Session<'a> {
             live: early.unwrap_or(0), told: early.unwrap_or(0), live_from: early, early, backfill: None, unopened: false, cache: None, cache_from: None,
             look: early.is_some(),
             sent: 0, unanswered: VecDeque::new(), window: Window { limit: 12 << 10, fastest: None }, round_trip, row_bytes: 60.0,
-            position, received: 0, confirmed: 0, held: Held::default(), small_cache: None, tally: Tally::new(), owes: None, answer_now: false,
+            position, received: 0, confirmed: 0, held: Held::default(), tally: Tally::new(), owes: None, answer_now: false,
             badges: host.badges(), asked: VecDeque::new(), questions: VecDeque::new(), looking_up: None, answer: None,
             asks: Vec::new(), settled: false, kept_house: Instant::now(),
         })
@@ -848,7 +852,17 @@ impl<'a> Session<'a> {
     fn add_page(&mut self, frame: &mut Frame) -> Result<()> {
         let limit = self.rows();
         let Some(mut place) = self.backfill else { return Ok(()) };
-        let ops = { let conn = self.conn()?; let ops = place.next(&conn, &self.peer, limit)?; self.shaped(&conn, ops)? };
+        let ops = {
+            let conn = self.conn()?;
+            let (start, mut limit) = (place, limit);
+            // Long dictations: fewer of them, so that both devices can hold and save the page.
+            let ops = loop {
+                let ops = place.next(&conn, &self.peer, limit)?;
+                if limit == 1 || ops.iter().map(text_bytes).sum::<usize>() <= HOLD_BYTES { break ops; }
+                (place, limit) = (start, limit / 2);
+            };
+            self.shaped(&conn, ops)?
+        };
         self.backfill = (!place.done()).then_some(place);
         self.told = self.told.max(place.high);
         self.unopened = false;
@@ -943,7 +957,7 @@ impl<'a> Session<'a> {
                 frame.items.iter().map(|item| &item.key).collect::<Vec<_>>(), frame.live.as_ref().map(|batch| batch.ops.len()), frame.page.as_ref().map(|page| page.ops.len()), frame.cache.as_ref().map(|batch| batch.ops.len()), (self.round_trip)());
         }
         self.tally.sent += message.len() as u64;
-        self.tally.sent_rows += rows;
+        self.tally.sent_rows += frame.records();
         if rows > 4 { self.row_bytes = self.row_bytes * 0.5 + message.len() as f64 / rows as f64 * 0.5; }
         self.sent += 1;
         self.unanswered.push_back(Sent {
@@ -976,7 +990,7 @@ impl<'a> Session<'a> {
             self.inn.practice(&same.ok_or(OtherHistory)?.0);
         }
         let frame = code(&mut self.inn, &mut self.in_steps, None)?;
-        self.tally.received_rows += frame.rows();
+        self.tally.received_rows += frame.records();
         Ok(frame)
     }
 
@@ -1006,9 +1020,9 @@ impl<'a> Session<'a> {
         let held = std::mem::take(&mut self.held);
         let count = held.pages.len();
         if count == 0 { return Ok(0); }
-        if self.small_cache.is_none() { self.small_cache = Some(SmallCache::new(self.db)?); }
         let summary = {
             let conn = self.conn()?;
+            let _small = SmallCache::new(&conn)?;
             let tx = conn.unchecked_transaction()?;
             let mut position = self.position;
             let mut summary = ApplySummary::default();
@@ -1024,7 +1038,6 @@ impl<'a> Session<'a> {
             self.position = position;
             summary
         };
-        if self.position.backfill.is_none() { self.small_cache = None; }
         self.received += count as u64;
         self.answer_now |= held.asked;
         if self.line.is_none() { self.owes.get_or_insert_with(Instant::now); }
@@ -1190,7 +1203,7 @@ impl<'a> Session<'a> {
         // to get everything again that it has not saved. A connection confirms small changes
         // only later, so those do not count.
         let waits = |sent: &Sent| if self.line.is_some() { !sent.aside } else { sent.asked };
-        let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none() && !self.unanswered.iter().any(waits);
+        let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none() && self.held.pages.is_empty() && !self.unanswered.iter().any(waits);
         if settled != self.settled && self.their.is_some() {
             self.settled = settled;
             event(if settled { Event::Settled } else { Event::Busy });

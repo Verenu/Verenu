@@ -163,8 +163,9 @@ knows, so an identifier costs nothing. The format has a name, `transport::LINK`,
 that the devices compare during the TLS handshake. A test fails when the bytes
 change without a new name.
 
-A message holds at most 200 rows. Pages of old history, which is most of a first
-sync, are saved in groups, because every save rewrites parts of the same indexes.
+A message holds at most 200 rows, and a page of old history at most 512 KB of JSON
+unless one row is larger. These pages, which are most of a first sync, are saved in
+groups, because every save rewrites parts of the same indexes.
 A group has at most 800 rows and 512 KB of JSON, and is saved atomically
 together with the position it reaches. On a connection, the sender ends a group by
 asking for an answer. Older versions ask with every page. Without an ask, a group
@@ -174,9 +175,10 @@ a group is applied, and a dictation needs the same lock, so per-row work must st
 small.
 
 A connection sends more at once while its network round trip stays short. The time
-that the other device takes to unpack and save does not count as a slow network. The
-pair moves on to packets only when everything sent over the connection is saved, or
-the rest would be sent twice.
+that the other device takes to unpack and save does not count as a slow network, but
+above 3 seconds the sender sends less at once, because something new would wait behind
+it. The pair moves on to packets only when all history is saved, or the rest would be
+sent twice.
 
 When both devices have everything, or the link ends before that, each logs one line
 with the duration, the records, and the bytes in both directions. It never has
