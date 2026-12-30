@@ -59,3 +59,24 @@ Helper processes are not always children of Verenu:
 The totals on Developer > Resources and in [LINUX_MEMORY.md](LINUX_MEMORY.md)
 are measured in other ways. That document's 41 to 63 MiB are anonymous memory
 only and leave out libraries and other file pages.
+
+## Keep the program itself small
+
+The Linux release holds about 35 MB of code. The tray uses about 3 MB of it and a
+dictation another 5 MB, but the linker spreads those over the whole file. Linux
+reads and maps code in blocks of 64 KB around each function, so a few thousand
+small functions used to keep 20 to 30 MB in memory.
+
+`src-tauri/linux/first-code.txt` lists those functions, and `build.rs` tells the
+linker to put them next to each other in x86-64 release builds. The list is
+allowed to age: a name that no longer exists is ignored, and a missing function
+costs at most 64 KB. Write it again when the tray has grown by a few MB for no
+other reason, for example after a large dependency update:
+
+```bash
+CARGO_PROFILE_RELEASE_STRIP=false npm run tauri -- build --no-bundle
+node scripts/first-code.mjs prepare src-tauri/target/release/Verenu /tmp/first-code
+```
+
+The script prints what to do next. Run Verenu with its own data folder, away from
+your desktop, as for the measurements above.

@@ -231,6 +231,8 @@ fn build(app: &AppHandle) -> Result<WebviewWindow, String> {
     config.focus = true;
     config.visible = false;
     DRAWN.store(false, Ordering::Release);
+    #[cfg(target_os = "linux")]
+    app.run_on_main_thread(crate::system::plain_theme::end).map_err(|error| error.to_string())?;
     let window = tauri::WebviewWindowBuilder::from_config(app, &config)
         .and_then(|builder| builder.build())
         .map_err(|error| error.to_string())?;
@@ -343,7 +345,7 @@ pub(crate) fn retire(app: &AppHandle) {
             stop_what_the_page_started();
             log::info!("the main window and its page were closed");
             #[cfg(target_os = "linux")]
-            crate::lean_tray::settle(&owner);
+            crate::lean_tray::settle(&owner, crate::lean_tray::Occasion::Window);
         });
     });
 }

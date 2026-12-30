@@ -10,6 +10,7 @@
 //! names. Only the rest, mostly dictated words, is really sent.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use serde_json::{Map, Value};
@@ -84,7 +85,12 @@ impl Memory {
 
 /// One direction of one lane. Changes must be read in the order they were written.
 #[derive(Clone)]
-pub struct Wire { coder: Coder, memory: Memory }
+pub struct Wire {
+    coder: Coder,
+    memory: Memory,
+    /// What the compressor knew before the first message, packed. Both directions share it.
+    start: Arc<Coder>,
+}
 
 /// Damaged or foreign bytes. The connection cannot continue after it.
 #[derive(Debug)]
@@ -179,16 +185,27 @@ impl Wire {
         self
     }
 
+    /// Gives back most of the memory while nothing is sent. The next message takes a few
+    /// milliseconds longer. The other device sees no difference.
+    pub fn rest(&mut self) {
+        if !self.coder.resting() { self.coder.rest(&unpacked(&self.start)); }
+    }
+
+    fn wake(&mut self) {
+        if self.coder.resting() { self.coder.wake(unpacked(&self.start)); }
+    }
+
     /// Trains on changes that both devices already have, as if they had just been sent.
     pub fn practice(&mut self, ops: &[SyncOp]) {
+        self.wake();
         let paused = self.coder.practice();
         for op in ops { let _ = self.op(Some(op), None); }
         self.coder.resume(paused);
     }
 
-    pub fn start_writing(&mut self) { self.coder.start_writing(); }
+    pub fn start_writing(&mut self) { self.wake(); self.coder.start_writing(); }
     pub fn finish(&mut self) -> Vec<u8> { self.coder.finish() }
-    pub fn start_reading(&mut self, bytes: Vec<u8>) { self.coder.start_reading(bytes); }
+    pub fn start_reading(&mut self, bytes: Vec<u8>) { self.wake(); self.coder.start_reading(bytes); }
 
     pub fn count(&mut self, name: &str, value: u64) -> u64 { self.coder.number(place(1, name), value) }
     pub fn signed(&mut self, name: &str, value: i64) -> i64 { self.coder.signed(place(1, name), value) }
@@ -654,7 +671,7 @@ impl Patch {
 /// first message on a connection is small.
 fn primed() -> Wire {
     let (writer, reader) = ("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "f0e1d2c3-b4a5-4968-8776-655443322110");
-    let mut wire = Wire { coder: Coder::new(), memory: Memory::default() };
+    let mut wire = Wire { coder: Coder::new(), memory: Memory::default(), start: Arc::new(Coder::new()) };
     for device in [writer, reader] { wire.memory.origins.push((device.to_string(), 0)); wire.memory.learn_id(device); }
     wire.start_writing();
     for line in PRIME.lines() { let _ = wire.coder.text(0, line.as_bytes(), MAX_TEXT); }
@@ -674,7 +691,16 @@ fn primed() -> Wire {
         wire.count("batch", 1);
     }
     wire.start_writing();
+    let mut start = wire.coder.clone();
+    start.rest(&Coder::new());
+    wire.start = Arc::new(start);
     wire
+}
+
+fn unpacked(start: &Coder) -> Coder {
+    let mut start = start.clone();
+    start.wake(Coder::new());
+    start
 }
 
 fn prime_ops(origin: &str) -> Vec<SyncOp> {

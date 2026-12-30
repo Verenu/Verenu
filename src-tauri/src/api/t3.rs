@@ -130,7 +130,7 @@ pub fn validate_base_url(url: &Url) -> Result<(), String> {
 }
 
 fn client() -> Result<Client, String> {
-    Client::builder()
+    super::client::builder()
         .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()

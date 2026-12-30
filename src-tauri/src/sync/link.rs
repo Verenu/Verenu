@@ -40,6 +40,8 @@ const EARLY: usize = 20;
 /// Rows applied under one database lock. A dictation may be waiting for it.
 const MAX_ROWS: usize = 200;
 const LAZY_ACK: Duration = Duration::from_secs(300);
+/// A compressor takes more than 5 MB. One that has nothing to do for this long gives most of it back.
+const REST_AFTER: Duration = Duration::from_secs(5);
 const HOUSEKEEPING: Duration = Duration::from_secs(6 * 3600);
 /// The shortest time between two rounds of small jobs.
 const CHORES: Duration = Duration::from_secs(10);
@@ -480,13 +482,24 @@ async fn work(
     mut session: Session<'_>, mut arrivals: impl Stream<Item = Arrival> + Unpin, depart: impl Fn(Departure),
     mut changed: watch::Receiver<u64>, mut control: Control, mut event: impl FnMut(Event),
 ) -> Result<bool> {
+    let mut used = Some(Instant::now());
     loop {
-        if !*control.stop.borrow() { while let Some(frame) = session.next_frame()? { depart(Departure::Message(frame)); } }
+        if !*control.stop.borrow() {
+            while let Some(frame) = session.next_frame()? {
+                used = Some(Instant::now());
+                depart(Departure::Message(frame));
+            }
+        }
+        if used.is_some_and(|at| at.elapsed() >= REST_AFTER) {
+            session.out.rest();
+            session.inn.rest();
+            used = None;
+        }
         session.answer_asks();
         session.report(&mut event);
         let owed = session.owes.map(|at| at + LAZY_ACK);
         let chores = session.kept_house + if session.waits_for_history() { CHORES } else { HOUSEKEEPING };
-        let deadline = owed.map_or(chores, |owed| owed.min(chores));
+        let deadline = [owed, used.map(|at| at + REST_AFTER)].into_iter().flatten().fold(chores, Instant::min);
         tokio::select! {
             biased;
             _ = control.stop.wait_for(|stop| *stop) => {
@@ -496,6 +509,7 @@ async fn work(
             arrival = arrivals.next() => match arrival {
                 None => return Ok(false),
                 Some(Arrival::Message(frame)) => {
+                    used = Some(Instant::now());
                     let goes_on = session.handle(frame, &mut event)?;
                     depart(Departure::Saved);
                     if !goes_on { return Ok(true); }
@@ -516,7 +530,7 @@ async fn work(
                 session.answer = Some(answer.unwrap_or_default());
             }
             ask = control.asks.recv() => if let Some(ask) = ask { session.look = true; session.asks.push((u64::MAX, ask)); },
-            () = tokio::time::sleep_until(deadline) => session.wake()?,
+            () = tokio::time::sleep_until(deadline) => if deadline == chores || Some(deadline) == owed { session.wake()?; },
         }
     }
 }

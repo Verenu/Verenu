@@ -6,20 +6,47 @@
 //! into a fresh copy of itself (`exec`) that goes straight to the tray and never loads
 //! the engine. The next window loads it, as at any start.
 //!
+//! The same happens after dictations, once the user has left the computer alone for a
+//! while. The engine that detects speech leaves thousands of small blocks all over the
+//! heap, which keep the memory between them from going back to the system.
+//!
 //! What only lives in memory travels along in an unnamed file that is never on disk.
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::AppHandle;
 
 const VARIABLE: &str = "VERENU_LEAN_TRAY";
-/// Nothing may happen for this long. A window that opens again soon keeps its engine.
-const QUIET: Duration = Duration::from_secs(12);
+/// What left memory behind.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Occasion {
+    /// A page and its engine, close to 200 MB.
+    Window,
+    /// The speech detector's engine and the audio, about 15 MB in many small gaps.
+    Dictation,
+}
+
+impl Occasion {
+    /// Nothing may happen for this long. A window that opens again soon keeps its engine,
+    /// and dictations often come in groups.
+    fn quiet(self) -> Duration {
+        Duration::from_secs(if self == Self::Window { 12 } else { 120 })
+    }
+
+    /// The shortcuts do not work while the next copy starts, for about half a second. So
+    /// it starts when nobody has used the keyboard or mouse for this long. After every
+    /// group of dictations that has to be a real break, or a shortcut would get lost now
+    /// and then.
+    fn pause(self) -> Duration {
+        Duration::from_secs(if self == Self::Window { 5 } else { 60 })
+    }
+}
+
 const CHECK_EVERY: Duration = Duration::from_secs(2);
 
 /// What the next copy continues with.
@@ -79,6 +106,20 @@ pub(crate) fn is_continuation() -> bool {
 /// Whether the process is about to turn into its next copy.
 pub(crate) fn is_leaving() -> bool {
     PACKED.load(Ordering::Acquire) >= 0
+}
+
+/// Whether a recording ran in this copy.
+static RECORDED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn recorded() {
+    RECORDED.store(true, Ordering::Release);
+}
+
+/// Called regularly while nothing goes on.
+pub(crate) fn after_dictations(app: &AppHandle) {
+    if RECORDED.load(Ordering::Acquire) && crate::main_window::page_is_gone(app) {
+        settle(app, Occasion::Dictation);
+    }
 }
 
 /// Reads what the copy before left. Runs before any thread starts.
@@ -154,23 +195,48 @@ pub(crate) fn instance() -> Option<[OwnedFd; 2]> {
     INSTANCE.lock().unwrap_or_else(|error| error.into_inner()).take()
 }
 
-/// Called when a window and its page are gone.
-pub(crate) fn settle(app: &AppHandle) {
+/// Called when a window and its page are gone, and now and then after a dictation.
+pub(crate) fn settle(app: &AppHandle, occasion: Occasion) {
+    /// The newest wait, and whether it still goes on.
+    static TURN: AtomicU64 = AtomicU64::new(0);
     static WAITING: AtomicBool = AtomicBool::new(false);
-    if crate::is_dev_session() || WAITING.swap(true, Ordering::AcqRel) {
+    if crate::is_dev_session() {
         return;
     }
+    // A closed window does not wait for the long break after a dictation.
+    if WAITING.swap(true, Ordering::AcqRel) && occasion == Occasion::Dictation {
+        return;
+    }
+    let turn = TURN.fetch_add(1, Ordering::AcqRel) + 1;
+    let is_newest = move || TURN.load(Ordering::Acquire) == turn;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut quiet = Duration::ZERO;
         loop {
             tokio::time::sleep(CHECK_EVERY).await;
+            if !is_newest() {
+                return;
+            }
             // The next window starts this again when it closes.
             if !crate::main_window::page_is_gone(&app) || executable().is_none() {
                 break;
             }
             quiet = if nothing_would_be_lost(&app) { quiet + CHECK_EVERY } else { Duration::ZERO };
-            if quiet < QUIET {
+            if quiet < occasion.quiet() {
+                continue;
+            }
+            let owner = app.clone();
+            let paused = tokio::task::spawn_blocking(move || {
+                let goes_on = || is_newest() && crate::main_window::page_is_gone(&owner);
+                crate::core::input_activity::wait_for_pause(occasion.pause(), goes_on)
+            });
+            let paused = paused.await.unwrap_or(false);
+            if !is_newest() {
+                return;
+            }
+            // Where nobody can tell, only the memory of a window is worth the risk.
+            if occasion == Occasion::Dictation && !paused {
+                quiet = Duration::ZERO;
                 continue;
             }
             match depart(&app) {
@@ -182,7 +248,10 @@ pub(crate) fn settle(app: &AppHandle) {
                 }
             }
         }
-        WAITING.store(false, Ordering::Release);
+        // A newer wait may have begun just now.
+        if is_newest() {
+            WAITING.store(false, Ordering::Release);
+        }
     });
 }
 
@@ -286,6 +355,7 @@ fn become_next(program: Option<PathBuf>, files: &[RawFd]) -> std::io::Error {
         }
         command.args(arguments).env(VARIABLE, files.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
         crate::relaunch::hand_over_children(&mut command);
+        crate::system::plain_theme::ask_for(&mut command);
         command.exec()
     };
     if let Some(program) = program {

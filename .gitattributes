@@ -6,3 +6,4 @@ installers/0.21.0-beta.1/*.dmg filter=lfs diff=lfs merge=lfs -text
 installers/0.21.0-beta.1/*.AppImage filter=lfs diff=lfs merge=lfs -text
 installers/0.21.0-beta.1/*.pkg.tar.zst filter=lfs diff=lfs merge=lfs -text
 installers/0.20.0/verenu-0.20.0-1-x86_64.pkg.tar.zst filter=lfs diff=lfs merge=lfs -text
+/src-tauri/linux/first-code.txt linguist-generated

@@ -25,11 +25,12 @@ pub struct Coder {
     tape: Tape,
     low: u32,
     high: u32,
+    rest: Option<model::Rest>,
 }
 
 impl Clone for Coder {
     fn clone(&self) -> Self {
-        Self { model: self.model.clone(), small: self.small.clone(), trail: Vec::new(), tape: Tape::Write(Vec::new()), low: 0, high: u32::MAX }
+        Self { model: self.model.clone(), small: self.small.clone(), trail: Vec::new(), tape: Tape::Write(Vec::new()), low: 0, high: u32::MAX, rest: self.rest.clone() }
     }
 }
 
@@ -39,7 +40,19 @@ impl Default for Coder {
 
 impl Coder {
     pub fn new() -> Self {
-        Self { model: Model::new(), small: vec![Chance::EVEN; SMALL], trail: Vec::new(), tape: Tape::Write(Vec::new()), low: 0, high: u32::MAX }
+        Self { model: Model::new(), small: vec![Chance::EVEN; SMALL], trail: Vec::new(), tape: Tape::Write(Vec::new()), low: 0, high: u32::MAX, rest: None }
+    }
+
+    /// Between messages, gives back most of the memory: only what this model has learned since
+    /// `start` stays. It has to [`wake`](Self::wake) with an equal `start` before the next one.
+    pub fn rest(&mut self, start: &Self) {
+        if self.rest.is_none() { self.rest = Some(self.model.rest(&start.model)); }
+    }
+
+    pub fn resting(&self) -> bool { self.rest.is_some() }
+
+    pub fn wake(&mut self, start: Self) {
+        if let Some(rest) = self.rest.take() { self.model.wake(&rest, start.model); }
     }
 
     pub fn start_writing(&mut self) {
@@ -176,6 +189,34 @@ impl Coder {
             if read == 0 { return Some(result); }
             result.push(read);
             if result.len() > limit || self.overrun() { return None; }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resting_model_is_small_and_wakes_up_the_same() {
+        let start = || { let mut coder = Coder::new(); coder.text(0, include_bytes!("prime.txt"), usize::MAX); coder };
+        let size = |coder: &Coder| coder.rest.as_ref().map_or(0, model::Rest::bytes);
+        let mut packed = start();
+        packed.rest(&Coder::new());
+        assert!(size(&packed) < 1_900_000, "{} bytes", size(&packed));
+        // Packed and opened again, it is still the same start.
+        let start = || { let mut coder = packed.clone(); coder.wake(Coder::new()); coder };
+        let (mut steady, mut rested) = (start(), start());
+        for text in ["A first message about the weather in the mountains.", "A second one, which is about lunch."] {
+            rested.rest(&start());
+            assert!(size(&rested) < 200_000, "{} bytes", size(&rested));
+            rested.wake(start());
+            let [one, other] = [&mut steady, &mut rested].map(|coder| {
+                coder.start_writing();
+                coder.text(0, text.as_bytes(), usize::MAX);
+                coder.finish()
+            });
+            assert_eq!(one, other);
         }
     }
 }

@@ -221,8 +221,6 @@ fn is_shortcut_helper() -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
-    relaunch::reap_previous_children();
-    #[cfg(target_os = "linux")]
     lean_tray::arrive();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     crate::system::memory::limit_allocator_arenas();
@@ -232,6 +230,13 @@ pub fn run() {
     dev_session::prepare().expect("failed to prepare isolated dev session");
     #[cfg(target_os = "linux")]
     configure_hyprland_webkit_renderer();
+    // From here on there are threads, so nothing changes the environment after this.
+    #[cfg(target_os = "linux")]
+    relaunch::reap_previous_children();
+    #[cfg(target_os = "linux")]
+    if lean_tray::is_continuation() {
+        crate::system::plain_theme::begin();
+    }
     // Where WebKit loads later, this happens then.
     #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
     crate::system::linux_webview::install_memory_release_policy();
@@ -719,6 +724,8 @@ pub fn run() {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                     pipeline::release_expired_capture_audio(&capture_state);
+                    #[cfg(target_os = "linux")]
+                    lean_tray::after_dictations(&app_handle);
                     if local_stt_manager
                         .shutdown_signal
                         .load(std::sync::atomic::Ordering::Relaxed)

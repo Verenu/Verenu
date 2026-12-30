@@ -69,6 +69,11 @@ fn main() {
         println!("cargo:rustc-link-arg=-lc++abi");
     }
 
+    let is = |name: &str, value: &str| std::env::var(name).as_deref() == Ok(value);
+    if target_os == "linux" && is("CARGO_CFG_TARGET_ARCH", "x86_64") && is("PROFILE", "release") {
+        keep_memory_low();
+    }
+
     println!("cargo:rerun-if-changed=Info.plist");
     println!("cargo:rerun-if-changed=tauri.dev.conf.json");
     println!("cargo:rerun-if-changed=tauri.dev.windows.conf.json");
@@ -269,4 +274,28 @@ fn build_windows_titlebar() {
     println!("cargo:rerun-if-changed=native/windows/extended_titlebar.cpp");
     println!("cargo:rerun-if-changed=native/windows/extended_titlebar.h");
     println!("cargo:rerun-if-changed=native/windows/Verenu.WindowsChrome.vcxproj");
+}
+
+/// Linker options that cost nothing while Verenu runs. docs/MEMORY.md has the numbers.
+fn keep_memory_low() {
+    // Packs the list of addresses to correct at every start from 1.7 MB to a few kilobytes.
+    // Needs glibc 2.36, and a build on Ubuntu 24.04 needs 2.39 anyway.
+    println!("cargo:rustc-link-arg-bins=-Wl,-z,pack-relative-relocs");
+
+    // Puts the functions that Verenu needs in the tray and for a dictation next to each
+    // other. A name that no longer exists does no harm.
+    let list = "linux/first-code.txt";
+    println!("cargo:rerun-if-changed={list}");
+    let names = std::fs::read_to_string(list).expect("linux/first-code.txt is part of the repository");
+    let mut script = String::from("SECTIONS {\n  .text.first : {\n");
+    // C++ sets itself up at every start. The assembly of `ring` has no section per function.
+    script.push_str("    *(.text.startup .text.startup.*)\n    *p256-x86_64*(.text) *sha256-x86_64*(.text)\n");
+    for name in names.lines() {
+        // The compiler puts some in `.text.unlikely.` or `.text.hot.`.
+        script.push_str(&format!("    *(.text*.{name})\n"));
+    }
+    script.push_str("  }\n}\nINSERT BEFORE .text;\n");
+    let path = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("first-code.ld");
+    std::fs::write(&path, script).unwrap();
+    println!("cargo:rustc-link-arg-bins=-Wl,-T,{}", path.display());
 }

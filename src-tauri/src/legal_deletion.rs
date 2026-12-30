@@ -14,7 +14,7 @@ pub(crate) enum RemoteDelete {
 }
 
 pub(crate) async fn delete_remote(endpoint: &str, id: &str, secret: &str) -> RemoteDelete {
-    let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build() else {
+    let Ok(client) = crate::api::client::builder().timeout(std::time::Duration::from_secs(5)).build() else {
         return RemoteDelete::Retry;
     };
     match client.post(endpoint).bearer_auth(secret).json(&serde_json::json!({ "userId": id })).send().await {
