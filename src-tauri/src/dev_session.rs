@@ -446,6 +446,7 @@ fn allowed(command: &str) -> bool {
             | "get_install_id"
             | "get_update_restart"
             | "get_failed_update"
+            | "dismiss_failed_update"
             | "set_unsaved_text"
             | "check_hotkey"
             | "set_hotkey_capture"
