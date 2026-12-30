@@ -6,6 +6,7 @@
 //                               [--binary file] [--other file]   test builds for the two devices
 //                               [--wall udp|answers]             a firewall that stops packets
 //                               [--icon file.png]                the icon in the `app` scenario
+//                               [--retries 41] [--receipts 2352]   more records in `first` and `cut`
 //
 // Two devices run in separate network namespaces joined by a virtual cable. netem shapes
 // the cable, so nothing here touches the PC's own network. Data directories are temporary
@@ -103,6 +104,8 @@ class Device {
         PATH: process.env.PATH, HOME: directory, XDG_CONFIG_HOME: directory, XDG_RUNTIME_DIR: directory, TMPDIR: directory,
         LANG: 'C.UTF-8', GDK_BACKEND: 'x11', DISPLAY: process.env.DISPLAY, NO_AT_BRIDGE: '1', RUST_LOG: args.log ?? 'warn',
         VERENU_APP_DATA_DIR_OVERRIDE: path.join(directory, 'data'), VERENU_SYNC_BENCH_UUID: UUIDS[this.index], VERENU_SYNC_BENCH_SEED: String(seed * 10 + this.index + 1),
+        // The app limits itself to two of these on Linux when it starts.
+        MALLOC_ARENA_MAX: '2',
         VERENU_SYNC_BENCH_CORPUS: text, VERENU_SYNC_BENCH_OUT: pipe, ...(args.trace ? { TRACE: '1' } : {}),
       },
     });
@@ -194,11 +197,11 @@ class Lab {
   cut() { this.shape('loss 100%'); }
   restore() { this.shape(LINKS[this.link].netem); }
 
-  async devices(seed, { contexts = 8, terms = 300, history = 200, peerHistory = 40 } = {}) {
+  async devices(seed, { contexts = 8, terms = 300, history = 200, peerHistory = 40, retries = 0, receipts = 0 } = {}) {
     this.root = fs.mkdtempSync(path.join(os.tmpdir(), 'verenu-sync-bench-'));
     this.pair = [0, 1].map((index) => new Device(index, this.enter[index]));
     await Promise.all(this.pair.map((device, index) => device.start(this.binaries[index], this.text, path.join(this.root, String(index)), seed)));
-    await this.pair[0].send('seed', { contexts, terms, dictations: history });
+    await this.pair[0].send('seed', { contexts, terms, dictations: history, retries, receipts });
     await this.pair[1].send('seed', { contexts: 0, terms: 0, dictations: peerHistory });
   }
 
@@ -234,6 +237,8 @@ class Lab {
     await Promise.all(this.pair.map((device) => device.stop()));
     if (args.keep) log(`kept ${this.root}`); else fs.rmSync(this.root, { recursive: true, force: true });
   }
+
+  usage(cmd) { return Promise.all(this.pair.map((device) => device.send(cmd))); }
 
   counters() { return this.pair.map((device) => device.sent()); }
 
@@ -397,7 +402,11 @@ class Lab {
   /** Pairs with a big history already there. `cut` drops the signal halfway through. */
   async first(name, history, limit, cut) {
     this.shape(LINKS[this.link].netem);
-    await this.devices(1, { history });
+    await this.devices(Number(args.seed ?? 1), { history, retries: Number(args.retries ?? 0), receipts: Number(args.receipts ?? 0) });
+    const records = '(SELECT COUNT(*) FROM transcriptions)+(SELECT COUNT(*) FROM api_calls)+(SELECT COUNT(*) FROM transcription_receipts)';
+    // Both devices end with everything from both.
+    const want = (await Promise.all(this.pair.map((device) => device.query(`SELECT ${records}`)))).reduce((sum, rows) => sum + rows);
+    const start = await this.usage('measure');
     const before = this.counters();
     let started;
     for (let attempt = 1; ; attempt++) {
@@ -408,8 +417,7 @@ class Lab {
       }
     }
     const [a, b] = this.pair;
-    const want = await a.query('SELECT COUNT(*) FROM transcriptions');
-    const count = (rows, ms) => b.send('wait', { sql: `SELECT COUNT(*)>=${rows} FROM transcriptions WHERE ?1=?1`, value: '', timeout_ms: ms });
+    const count = (rows, ms) => b.send('wait', { sql: `SELECT ${records}>=${rows} WHERE ?1=?1`, value: '', timeout_ms: ms });
     const remaining = () => Math.max(1000, Math.round(limit - (Date.now() - started / 1000)));
     const newest = b.send('wait', { sql: 'SELECT ?1 IN (SELECT uuid FROM transcriptions)', value: await a.query('SELECT uuid FROM transcriptions ORDER BY created_at DESC LIMIT 1'), timeout_ms: limit });
     let lost = 0;
@@ -423,11 +431,14 @@ class Lab {
       }
     }
     const done = await count(want, remaining());
+    // Comparing the devices takes memory of its own.
+    const peak = await this.usage('usage');
     const equal = done.at ? await this.converge(120_000) : false;
     await this.quiet(4000, 60_000);
     const moved = this.traffic(before);
+    const end = await this.usage('usage');
     this.record({ scenario: name, history, newest_ms: done.at ? ((await newest).at - started) / 1000 : null, ms: done.at ? (done.at - started) / 1000 - lost : null, out: moved.up, back: moved.down, total: moved.up + moved.down, packets: moved.packets, equal,
-      arrived: await b.query('SELECT COUNT(*) FROM transcriptions'), expected: want, status: done.at ? undefined : (await a.send('status')).peers });
+      arrived: await b.query(`SELECT ${records}`), expected: want, devices: end.map((now, index) => ({ written: now.written - start[index].written, cpu_ms: now.cpu_ms - start[index].cpu_ms, memory_kb: start[index].memory_kb, peak_kb: peak[index].peak_kb, database: now.database })), status: done.at ? undefined : (await a.send('status')).peers });
   }
 
   async run(link, scenarios) {

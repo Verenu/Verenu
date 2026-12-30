@@ -101,6 +101,8 @@ struct Bench {
     corpus: Corpus,
     random: Random,
     terms: usize,
+    /// Percent of dictations with a second cleanup request.
+    retries: usize,
 }
 
 impl Bench {
@@ -129,7 +131,9 @@ impl Bench {
         let mut entry = db::insert_transcription_with_metrics(&self.db, &raw, &clean, 0, duration, &api_used,
             Some(app.unwrap_or(usual)), Some(context), None, Some((0, 0))).unwrap();
         if let Some(created) = created { entry.created_at = created; }
-        let calls = db::build_api_calls(entry.id, &entry.created_at, &api_used, duration, &raw, &clean);
+        let mut calls = db::build_api_calls(entry.id, &entry.created_at, &api_used, duration, &raw, &clean);
+        // Some cleanups needed a second try with another model.
+        if self.random.below(100) < self.retries { calls.extend(calls.last().cloned().map(|call| db::ApiCall { model: "openai/gpt-oss-20b".into(), ..call })); }
         db::insert_api_calls(&self.db, &calls).unwrap();
         db::transcription_uuid(&self.db, entry.id).unwrap().unwrap()
     }
@@ -162,6 +166,29 @@ impl Bench {
         }
     }
 
+    /// What stays of dictations that were deleted long ago: their numbers, without any text.
+    fn old_receipts(&mut self, count: usize) {
+        let conn = self.db.lock().unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        for index in 0..count {
+            let words = 12 + self.random.below(60) as i64;
+            tx.execute("INSERT INTO transcription_receipts(uuid, day, hour, context_uuid, words, spoken_words, duration_ms, counted) VALUES (?1, date('now', ?2), ?3, NULL, ?4, ?4, ?5, 1)",
+                rusqlite::params![uuid::Uuid::new_v4().to_string(), format!("-{} days", 40 + index % 200), 8 + index as i64 % 12, words, words * 380]).unwrap();
+        }
+        tx.commit().unwrap();
+    }
+
+    /// Bytes this process has caused to be written to the disk, processor time, and memory.
+    fn usage(&self) -> Value {
+        let field = |file: &str, name: &str| std::fs::read_to_string(file).unwrap_or_default().lines()
+            .find_map(|line| line.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0);
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+        let ticks: u64 = stat.rsplit(')').next().unwrap_or("").split_whitespace().skip(11).take(2).filter_map(|part| part.parse::<u64>().ok()).sum();
+        json!({ "written": field("/proc/self/io", "write_bytes:"), "cpu_ms": ticks * 10,
+            "memory_kb": field("/proc/self/status", "VmRSS:"), "peak_kb": field("/proc/self/status", "VmHWM:"),
+            "database": std::fs::metadata(&self.db_path).map_or(0, |file| file.len()) })
+    }
+
     fn reader(&self) -> Connection {
         Connection::open_with_flags(&self.db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).unwrap()
     }
@@ -175,9 +202,18 @@ impl Bench {
                 json!({ "uuid": info.uuid, "port": info.port })
             }
             "seed" => {
+                self.retries = number("retries");
                 self.seed(number("contexts"), number("terms"), number("dictations"));
+                self.old_receipts(number("receipts"));
                 json!({})
             }
+            // From here on, commits reach the disk as they do in the app. Test databases skip that.
+            "measure" => {
+                self.db.lock().unwrap().execute_batch("PRAGMA synchronous = FULL; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+                let _ = std::fs::write("/proc/self/clear_refs", "5");
+                self.usage()
+            }
+            "usage" => self.usage(),
             "pair" => {
                 let code = tauri::async_runtime::block_on(self.sync.pair_connection(&text("details"))).unwrap();
                 json!({ "code": code })
@@ -310,6 +346,8 @@ fn digest(conn: &Connection) -> Value {
 fn device() {
     let root = PathBuf::from(std::env::var_os("VERENU_APP_DATA_DIR_OVERRIDE").expect("bench data directory"));
     std::fs::create_dir_all(&root).unwrap();
+    // The log would count as written to disk, so it is only there when asked for.
+    if std::env::var("RUST_LOG").is_ok_and(|level| level != "warn") { crate::system::logger::init_early(); }
     let settings = crate::data::store::SettingsHandle::empty_for_test(root.join("settings.json"));
     settings.set(crate::legal_consent::ACCEPTED_TERMS, json!(crate::legal_consent::TERMS_VERSION)).unwrap();
     settings.set(crate::legal_consent::ACCEPTED_PRIVACY, json!(crate::legal_consent::PRIVACY_VERSION)).unwrap();
@@ -332,7 +370,7 @@ fn device() {
     app.manage(sync.clone());
     let deadline = Instant::now() + Duration::from_secs(20);
     while sync.device_info().port == 0 && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
-    let mut bench = Bench { db, db_path, sync, corpus, random: Random(seed), terms: seed as usize * 400 };
+    let mut bench = Bench { db, db_path, sync, corpus, random: Random(seed), terms: seed as usize * 400, retries: 0 };
 
     let mut output = std::fs::File::create(std::env::var("VERENU_SYNC_BENCH_OUT").unwrap()).unwrap();
     writeln!(output, "{}", json!({ "ready": true })).unwrap();
