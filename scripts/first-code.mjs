@@ -4,7 +4,10 @@
 // never have to be read from disk or stay in memory. docs/MEMORY.md explains when to run it.
 //
 //   node scripts/first-code.mjs prepare APP FOLDER     APP: a release build with symbols
-//   node scripts/first-code.mjs write APP TRACE...     one or more traces of that build
+//   node scripts/first-code.mjs write APP TRACE... [--tests PROGRAM TRACE]
+//                                                      one or more traces of that build, and
+//                                                      one of Rust tests, for code that is
+//                                                      hard to reach by hand, such as sync
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -51,26 +54,35 @@ Close its window, wait until it has restarted into the tray, dictate a few times
   node scripts/first-code.mjs write ${app} ${join(resolve(folder), "ran")}.<process number>`);
 }
 
-function write(app, traces) {
-  const known = symbols(app);
-  const names = new Set();
-  for (const trace of traces) {
-    const bytes = readFileSync(trace);
-    for (let at = 0; at + 4 <= bytes.length; at += 4) {
-      for (const name of known.get(bytes.readUInt32LE(at)) ?? []) names.add(pattern(name));
-    }
+/** The names of the functions in a trace, in the order they ran. */
+function* names(known, trace) {
+  const bytes = readFileSync(trace);
+  for (let at = 0; at + 4 <= bytes.length; at += 4) {
+    for (const name of known.get(bytes.readUInt32LE(at)) ?? []) yield pattern(name);
   }
-  if (names.size < 1000) throw new Error(`Only ${names.size} functions ran. The trace does not belong to this build.`);
-  writeFileSync(target, `${[...names].join("\n")}\n`);
-  console.log(`${names.size} functions in ${target}`);
+}
+
+function write(app, traces, tests) {
+  const known = symbols(app);
+  const found = new Set(traces.flatMap((trace) => [...names(known, trace)]));
+  if (found.size < 1000) throw new Error(`Only ${found.size} functions ran. The trace does not belong to this build.`);
+  if (tests) {
+    const released = new Set([...known.values()].flat().map(pattern));
+    for (const name of names(symbols(tests[0]), tests[1])) if (released.has(name)) found.add(name);
+  }
+  writeFileSync(target, `${[...found].join("\n")}\n`);
+  console.log(`${found.size} functions in ${target}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, app, ...rest] = process.argv.slice(2);
   if (command === "prepare" && app && rest.length === 1) prepare(resolve(app), rest[0]);
-  else if (command === "write" && app && rest.length) write(resolve(app), rest);
+  else if (command === "write" && app && rest.length) {
+    const at = rest.indexOf("--tests");
+    write(resolve(app), at < 0 ? rest : rest.slice(0, at), at < 0 ? undefined : rest.slice(at + 1, at + 3));
+  }
   else {
-    console.error("Usage: first-code.mjs prepare APP FOLDER | write APP TRACE...");
+    console.error("Usage: first-code.mjs prepare APP FOLDER | write APP TRACE... [--tests PROGRAM TRACE]");
     process.exitCode = 2;
   }
 }

@@ -4,7 +4,7 @@
 //
 // FIRST_CODE_LIST: file with the 32-bit addresses of all functions, sorted.
 // FIRST_CODE_OUT: where the addresses go, in the order they ran. The process number is
-// added to the name. SIGUSR1 writes the file.
+// added to the name. SIGUSR1 writes the file, and so does a normal end.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <link.h>
@@ -47,6 +47,10 @@ static void write_down(int number) {
     close(file);
 }
 
+__attribute__((destructor)) static void end(void) {
+    if (used) write_down(0);
+}
+
 static void hit(int number, siginfo_t *info, void *context) {
     greg_t *registers = ((ucontext_t *)context)->uc_mcontext.gregs;
     uintptr_t at = registers[REG_RIP] - 1;
@@ -70,7 +74,7 @@ static void hit(int number, siginfo_t *info, void *context) {
 
 __attribute__((constructor)) static void begin(void) {
     char *path = getenv("FIRST_CODE_LIST"), program[300] = {0};
-    if (!path || readlink("/proc/self/exe", program, sizeof program - 1) < 0 || !strstr(program, "Verenu")) return;
+    if (!path || readlink("/proc/self/exe", program, sizeof program - 1) < 0 || !strcasestr(program, "verenu")) return;
     // The copy that shows the window. The one it turns into for the tray counts.
     if (getenv("FIRST_CODE_NEXT")) {
         unsetenv("FIRST_CODE_NEXT");
