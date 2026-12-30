@@ -3,11 +3,26 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+/// Every client starts here. On Linux, each one would otherwise read all root certificates of
+/// the system for itself, which takes more than half a megabyte and a few milliseconds.
+pub(crate) fn builder() -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    #[cfg(target_os = "linux")]
+    {
+        // The same settings that reqwest uses for its own.
+        static TLS: OnceLock<Option<native_tls::TlsConnector>> = OnceLock::new();
+        if let Some(tls) = TLS.get_or_init(|| native_tls::TlsConnector::new().ok()) {
+            return builder.use_preconfigured_tls(tls.clone());
+        }
+    }
+    builder
+}
+
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub fn get() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        builder()
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(120))
             // Some services hang up after 60 seconds. Going first avoids a request that crosses it.
@@ -65,7 +80,7 @@ static HARDENED: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub fn hardened() -> &'static reqwest::Client {
     HARDENED.get_or_init(|| {
-        reqwest::Client::builder()
+        builder()
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(120))
             .redirect(reqwest::redirect::Policy::none())
@@ -79,7 +94,7 @@ static DOWNLOAD: OnceLock<reqwest::Client> = OnceLock::new();
 /// For files and lists of any size. There is no limit for the whole request, only for silence.
 pub fn download() -> &'static reqwest::Client {
     DOWNLOAD.get_or_init(|| {
-        reqwest::Client::builder()
+        builder()
             .connect_timeout(std::time::Duration::from_secs(20))
             .read_timeout(std::time::Duration::from_secs(30))
             .user_agent("Verenu/0.15.0")

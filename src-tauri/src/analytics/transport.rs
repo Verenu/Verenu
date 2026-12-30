@@ -322,7 +322,7 @@ pub(crate) async fn deliver_analytics(
     Some(
         DELIVERY_CLIENT
             .get_or_init(|| {
-                reqwest::Client::builder()
+                crate::api::client::builder()
                     .timeout(Duration::from_secs(30))
                     .build()
                     .expect("analytics client")

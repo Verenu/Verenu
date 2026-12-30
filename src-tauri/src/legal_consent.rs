@@ -606,7 +606,7 @@ async fn sync_acceptance_to(
 enum AcceptanceResult { Synced, Pending, Conflict }
 
 async fn post_acceptance(endpoint: &str, id: &str, secret: &str, versions: &Versions, accepted_at: i64) -> AcceptanceResult {
-    let client = match reqwest::Client::builder()
+    let client = match crate::api::client::builder()
         .timeout(std::time::Duration::from_secs(5))
         .build()
     {
