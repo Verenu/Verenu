@@ -140,6 +140,11 @@ pub fn unsubscribe_log_stream() {
     });
 }
 
+/// Nobody listens any more, whether they said so or not.
+pub(crate) fn end_log_streams() {
+    LOG_SUBSCRIBERS.store(0, Ordering::Relaxed);
+}
+
 /// Panic-path logging. It writes straight to the session-log channel, which is a
 /// non-blocking send. It takes neither the buffer lock nor the diagnostics store, so a
 /// panic raised while either is held cannot deadlock the panic hook.
