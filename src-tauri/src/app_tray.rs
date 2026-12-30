@@ -33,28 +33,51 @@ impl LinuxSystemTheme {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
-    use gtk::prelude::{GtkSettingsExt, GtkWindowExt};
-    if let Some((display, settings)) = independent_gtk_settings() {
-        let probe = gtk::Window::new(gtk::WindowType::Toplevel);
-        probe.set_screen(&display.default_screen());
-        update_gtk_system_theme(app.handle(), gtk_theme_is_dark(&probe, &settings));
-        let owner = app.handle().clone();
-        let theme_probe = probe.clone();
-        settings.connect_gtk_application_prefer_dark_theme_notify(move |settings| {
-            update_gtk_system_theme(&owner, gtk_theme_is_dark(&theme_probe, settings));
-        });
-        let owner = app.handle().clone();
-        settings.connect_gtk_theme_name_notify(move |settings| {
-            let _keep_display_open = &display;
-            update_gtk_system_theme(&owner, gtk_theme_is_dark(&probe, settings));
-        });
-    } else {
-        log::warn!("Could not open an independent GTK settings display");
+    use gtk::prelude::GtkSettingsExt;
+    // Good enough for the moment until the portal answers.
+    if let (Some(settings), Ok(mut theme)) = (gtk::Settings::default(), SYSTEM_THEME.lock()) {
+        theme.gtk_dark = settings.is_gtk_application_prefer_dark_theme()
+            || settings.gtk_theme_name().is_some_and(|name| name.to_lowercase().ends_with("dark"));
     }
     linux::setup(app)?;
     watch_system_theme(app.handle().clone());
     apply_runtime_icons(app.handle(), None);
     Ok(())
+}
+
+/// Follows the GTK theme, for desktops whose portal does not say light or dark. It costs
+/// a second connection to the display and a second copy of the theme, so it only starts
+/// when the portal has nothing to say.
+#[cfg(target_os = "linux")]
+fn watch_gtk_theme(app: &AppHandle) {
+    static WATCHING: std::sync::Once = std::sync::Once::new();
+    let owner = app.clone();
+    WATCHING.call_once(|| {
+        if let Err(error) = app.run_on_main_thread(move || start_watching_gtk_theme(owner)) {
+            log::warn!("Could not follow the GTK theme: {error}");
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn start_watching_gtk_theme(app: AppHandle) {
+    use gtk::prelude::{GtkSettingsExt, GtkWindowExt};
+    let Some((display, settings)) = independent_gtk_settings() else {
+        log::warn!("Could not open an independent GTK settings display");
+        return;
+    };
+    let probe = gtk::Window::new(gtk::WindowType::Toplevel);
+    probe.set_screen(&display.default_screen());
+    update_gtk_system_theme(&app, gtk_theme_is_dark(&probe, &settings));
+    let owner = app.clone();
+    let theme_probe = probe.clone();
+    settings.connect_gtk_application_prefer_dark_theme_notify(move |settings| {
+        update_gtk_system_theme(&owner, gtk_theme_is_dark(&theme_probe, settings));
+    });
+    settings.connect_gtk_theme_name_notify(move |settings| {
+        let _keep_display_open = &display;
+        update_gtk_system_theme(&app, gtk_theme_is_dark(&probe, settings));
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -1231,6 +1254,9 @@ fn update_gtk_system_theme(app: &AppHandle, dark: bool) {
 
 #[cfg(target_os = "linux")]
 fn set_portal_system_theme(app: &AppHandle, dark: Option<bool>) {
+    if dark.is_none() {
+        watch_gtk_theme(app);
+    }
     if let Ok(mut theme) = SYSTEM_THEME.lock() {
         theme.portal_dark = dark;
     }

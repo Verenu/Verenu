@@ -30,6 +30,8 @@ pub mod media_control;
 pub mod memory;
 pub mod notify;
 pub mod omarchy_theme;
+#[cfg(target_os = "linux")]
+pub(crate) mod plain_theme;
 pub mod platform;
 pub mod public_log;
 pub mod session;
