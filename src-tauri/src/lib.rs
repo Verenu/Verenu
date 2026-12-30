@@ -925,6 +925,7 @@ pub fn run() {
             commands::analytics_setup_event,
             commands::analytics_frontend_exception,
             commands::get_setting,
+            commands::get_local_offsets,
             commands::set_storage_full_simulation,
             commands::get_storage_full_simulation,
             commands::get_all_settings,

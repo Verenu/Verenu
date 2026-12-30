@@ -571,6 +571,7 @@ fn allowed(command: &str) -> bool {
             | "save_app_mappings"
             | "get_installed_apps"
             | "get_app_icon"
+            | "get_local_offsets"
             | "get_site_icon"
             | "get_cancelled_capture"
             | "get_app_badge_names"

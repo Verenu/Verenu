@@ -3,6 +3,7 @@
   import { fmtPercent } from './analytics';
   import { fmtDay, fmtNumber, parseLocalDay } from './helpers';
   import { fmtFutureDay, nextMilestone, paceOf } from './story';
+  import { localDay } from '../../localTime.svelte';
   import { MOTION_MS, motionMs, reducedMotionEnabled } from '../../motion';
   import { insightsSession } from './session.svelte';
   import type { InsightsPayload } from './types';
@@ -16,7 +17,7 @@
     if (!day) return '';
     const date = parseLocalDay(day);
     if (Number.isNaN(date.getTime())) return '';
-    return date.getFullYear() === new Date().getFullYear() ? fmtDay(day) : date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+    return day.slice(0, 4) === localDay().slice(0, 4) ? fmtDay(day) : date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
   const bests = $derived.by(() => {

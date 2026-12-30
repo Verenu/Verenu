@@ -1,3 +1,5 @@
+import { formatLocal } from '../localTime.svelte';
+
 export function fmtDate(iso: string): string {
   try {
     const MS_PER_DAY = 86_400_000;
@@ -6,7 +8,7 @@ export function fmtDate(iso: string): string {
     if (diffDays === 0) return 'Today';
     if (diffDays === 1) return 'Yesterday';
     if (diffDays < 7) return `${diffDays}d ago`;
-    return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return formatLocal(d, { month: 'short', day: 'numeric' });
   } catch {
     return iso.slice(0, 10);
   }

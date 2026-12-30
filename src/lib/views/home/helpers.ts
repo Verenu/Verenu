@@ -1,5 +1,6 @@
 import type { UpdateInfo } from '../../stores';
 import { updateActionLabel } from '../../updateActions';
+import { formatLocal, fromWallClock, localDay } from '../../localTime.svelte';
 import { normalizeExe, type InstalledApp } from '../../appMappings';
 import { appBadges } from '../../appBadges.svelte';
 
@@ -51,27 +52,22 @@ function parseTimestamp(value: string): Date {
 
 export function localDayKey(iso: string): string {
   const d = parseTimestamp(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : localDay(d);
 }
 
 export function fmtTime(iso: string) {
   try {
-    return parseTimestamp(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return formatLocal(parseTimestamp(iso), { hour: 'numeric', minute: '2-digit' });
   } catch { return iso; }
 }
 
 export function fmtDate(iso: string) {
   try {
     const d = parseTimestamp(iso);
-    const today = new Date();
-    const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
-    if (d.toDateString() === today.toDateString()) return 'Today';
-    if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
-    return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+    const daysAgo = Math.round((Date.parse(localDay()) - Date.parse(localDay(d))) / 86_400_000);
+    if (daysAgo === 0) return 'Today';
+    if (daysAgo === 1) return 'Yesterday';
+    return formatLocal(d, { weekday: 'short', month: 'short', day: 'numeric' });
   } catch { return iso.slice(0, 10); }
 }
 
@@ -83,7 +79,7 @@ export function installActionLabel(update: UpdateInfo): string {
 export function itemOrder(item: RenderItem): [time: number, id: number] {
   if (item.type === 'row') return [parseTimestamp(item.entry.created_at).getTime() || 0, item.entry.id];
   const [, year, month, day] = item.key.split('-').map(Number);
-  return [(new Date(year, month - 1, day + 1).getTime() || 0) - 0.5, 0];
+  return [(fromWallClock(Date.UTC(year, month - 1, day + 1)) || 0) - 0.5, 0];
 }
 
 /** Rows with a heading before each new day. The first day has none, because the sticky heading shows it. */

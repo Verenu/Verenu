@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatLocal } from '../../localTime.svelte';
   import { buildSegments, segmentsToPath } from '../../views/insights/chartCurve';
 
   interface Props {
@@ -61,7 +62,7 @@
       {/if}
     </svg>
     {#if active}
-      <div class="tip"><strong>{format(active.value)}</strong><span>{new Date(active.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span></div>
+      <div class="tip"><strong>{format(active.value)}</strong><span>{formatLocal(active.at, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span></div>
     {/if}
   {:else}
     <span class="empty">No samples yet</span>

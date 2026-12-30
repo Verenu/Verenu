@@ -1,4 +1,5 @@
 import { timeAgo } from './components/settings/t3SkillNames';
+import { formatLocal } from './localTime.svelte';
 
 export type AccessKind = 'agent' | 'app' | 'browser_app' | 'android_app';
 
@@ -67,7 +68,7 @@ export function lastUsedText(lastUsedAt: number | null, now: number): string {
 export function expiryText(grant: AccessGrant): string {
   if (grant.persistent) return '';
   if (grant.expires_at === null) return 'Temporary';
-  const time = new Date(grant.expires_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const time = formatLocal(grant.expires_at, { hour: 'numeric', minute: '2-digit' });
   return `Temporary, until ${time}`;
 }
 

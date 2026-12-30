@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { cancelT3Connect, connectT3, t3State, updateT3 } from '../../t3Store.svelte';
+  import { formatLocal } from '../../localTime.svelte';
   import { isAndroid } from '../../platform';
   import { icons } from '../../icons';
   import IntegrationRow, { type IntegrationProblem, type IntegrationState } from './IntegrationRow.svelte';
@@ -160,7 +161,7 @@
   <dl class="int-facts">
     <dt>Dictionary</dt><dd data-testid="t3-dictionary-status">{dictionary?.text}</dd>
     <dt>Paired with</dt><dd>{connection?.label}, T3 Code {connection?.version}</dd>
-    <dt>{expired ? 'Expired' : 'Pairing ends'}</dt><dd>{new Date((connection?.expiresAt ?? 0) * 1000).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })}</dd>
+    <dt>{expired ? 'Expired' : 'Pairing ends'}</dt><dd>{formatLocal((connection?.expiresAt ?? 0) * 1000, { day: 'numeric', month: 'long', year: 'numeric' })}</dd>
     <dt>Privacy</dt><dd>Your cleanup provider sees skill names, nothing else about them. The pairing is kept with your keys.</dd>
   </dl>
 {/snippet}
