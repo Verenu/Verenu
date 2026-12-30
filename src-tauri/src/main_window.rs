@@ -297,11 +297,19 @@ pub(crate) fn retire(app: &AppHandle) {
                 log::warn!("could not destroy the hidden main window: {error}");
                 return;
             }
+            stop_what_the_page_started();
             log::info!("the main window and its page were closed");
             #[cfg(target_os = "linux")]
             crate::lean_tray::settle(&owner);
         });
     });
+}
+
+/// A page that goes with its window cannot stop these itself. "Keep measuring" has its
+/// own switch and goes on.
+fn stop_what_the_page_started() {
+    crate::system::logger::end_log_streams();
+    crate::system::diagnostics::set_profiler_enabled(false);
 }
 
 /// Whether the hidden page still has to live.
@@ -354,6 +362,21 @@ pub(crate) fn page_listening(app: AppHandle) -> Missed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measuring_ends_with_the_page_unless_it_was_told_to_go_on() {
+        use crate::system::diagnostics::{set_profiler_enabled, set_profiling_recording, should_sample_resources, TEST_LOCK};
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        set_profiler_enabled(true);
+        stop_what_the_page_started();
+        assert!(!should_sample_resources());
+
+        set_profiler_enabled(true);
+        set_profiling_recording(true);
+        stop_what_the_page_started();
+        assert!(should_sample_resources());
+        set_profiling_recording(false);
+    }
 
     #[test]
     fn a_window_returns_only_to_a_monitor_that_still_shows_it() {
