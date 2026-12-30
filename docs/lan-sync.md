@@ -163,9 +163,24 @@ knows, so an identifier costs nothing. The format has a name, `transport::LINK`,
 that the devices compare during the TLS handshake. A test fails when the bytes
 change without a new name.
 
-A batch commits atomically, at most 200 rows at a time. The database stays locked
-while a batch is applied, and a dictation needs the same lock, so per-row work
-must stay small. Change log compaction runs in the background and removes
+A message holds at most 200 rows. Pages of old history, which is most of a first
+sync, are saved in groups, because every save rewrites parts of the same indexes.
+A group has at most 800 rows and 512 KB of JSON, and is saved atomically
+together with the position it reaches. On a connection, the sender ends a group by
+asking for an answer. Older versions ask with every page. Without an ask, a group
+waits 250 ms for its next page and 700 ms in all. Pages that were not saved are
+not confirmed, so after a cut they are sent again. The database stays locked while
+a group is applied, and a dictation needs the same lock, so per-row work must stay
+small.
+
+A connection sends more at once while its network round trip stays short. The time
+that the other device takes to unpack and save does not count as a slow network. The
+pair moves on to packets only when everything sent over the connection is saved, or
+the rest would be sent twice.
+
+When both devices have everything, or the link ends before that, each logs one line
+with the duration, the records, and the bytes in both directions. It never has
+names, addresses, or content. Change log compaction runs in the background and removes
 entries that a newer one replaces.
 
 A commit hook notices local changes. A check every 750 ms remains as a safety
@@ -382,7 +397,9 @@ On `rtt` the time in seconds equals the number of round trips.
 
 `--wall udp` blocks UDP, and `--wall answers` only lets replies in, like most
 home routers. Other useful options are `--link onebar,quarter`, `--scenario edits,few`, `--reps 10`,
-`--history 2000`, `--out result.json`, and `--log debug`. It needs Linux with
+`--history 2000`, `--retries 41` and `--receipts 2352` for more usage records in
+`first` and `cut`, `--out result.json`, and `--log debug`. With `--log`
+and `--keep`, each device leaves its log in `data/logs`. It needs Linux with
 `unshare`, `tc`, `nft`, and `Xvfb`, and no root. A run fails if the two devices
 do not hold the same data at the end.
 

@@ -39,6 +39,18 @@ const BURST: usize = 48;
 const EARLY: usize = 20;
 /// Rows applied under one database lock. A dictation may be waiting for it.
 const MAX_ROWS: usize = 200;
+/// Pages of old history that arrive close together are saved in one transaction. Each save
+/// rewrites pages of the same indexes, so many small ones write several times as much. The
+/// limits are in changes, for a dictation that waits for the database, and in unpacked bytes,
+/// for the memory that unsaved pages take.
+const HOLD_ROWS: usize = 800;
+const HOLD_BYTES: usize = 512 << 10;
+/// How long a page waits for the next one, and how long the first may wait for all others.
+/// The other device sends again when nothing is confirmed for two seconds.
+const NEXT_PAGE: Duration = Duration::from_millis(250);
+const LONGEST_HOLD: Duration = Duration::from_millis(700);
+/// How far a connection may run ahead of a device that is slow to save.
+const LONGEST_QUEUE: Duration = Duration::from_millis(1500);
 const LAZY_ACK: Duration = Duration::from_secs(300);
 /// A compressor takes more than 5 MB. One that has nothing to do for this long gives most of it back.
 const REST_AFTER: Duration = Duration::from_secs(5);
@@ -125,6 +137,15 @@ struct Frame {
 }
 
 impl Frame {
+    fn rows(&self) -> usize {
+        self.live.iter().chain(&self.cache).map(|batch| batch.ops.len()).sum::<usize>() + self.page.as_ref().map_or(0, |page| page.ops.len())
+    }
+
+    /// Nothing but a page of old history.
+    fn is_page(&self) -> bool {
+        self.page.is_some() && self.hello.is_none() && !self.bye && self.acked == 0 && self.items.is_empty() && self.live.is_none() && self.cache.is_none() && self.wants.is_empty() && self.apps.is_none()
+    }
+
     fn has_content(&self) -> bool {
         self.hello.is_some() || !self.items.is_empty() || self.apps.is_some() || !self.wants.is_empty() || self.live.is_some() || self.page.is_some() || self.cache.is_some()
     }
@@ -285,6 +306,8 @@ pub enum Departure {
     Message(Vec<u8>),
     /// The oldest message that arrived is saved.
     Saved,
+    /// A message that arrived waits to be saved together with the next ones.
+    Held,
     /// Something new waits for the other device to answer.
     Nudge,
 }
@@ -324,25 +347,120 @@ impl Handle {
     }
 }
 
-/// Bytes on their way. Grows while answers come back quickly.
+/// Bytes on their way. Grows while the way is quick.
 struct Window { limit: usize, fastest: Option<Duration> }
 
 impl Window {
-    fn answered(&mut self, bytes: usize, took: Duration) {
-        let fastest = self.fastest.map_or(took, |fastest| fastest.min(took));
+    /// `took` runs until the answer is here, so it includes the time the other device needed for
+    /// unpacking and saving. That says nothing about the network. `round_trip` does, where the
+    /// system knows it.
+    fn answered(&mut self, bytes: usize, took: Duration, round_trip: Option<Duration>) {
+        let way = round_trip.unwrap_or(took);
+        let fastest = self.fastest.map_or(way, |fastest| fastest.min(way));
         self.fastest = Some(fastest);
-        if took < fastest * 3 / 2 + Duration::from_millis(50) { self.limit = (self.limit + bytes).min(4 << 20); }
-        else if took > fastest * 3 + Duration::from_millis(200) { self.limit = (self.limit * 7 / 10).max(3 << 10); }
+        // A slow device gets no longer queue, because something new may have to wait behind it.
+        if way < fastest * 3 / 2 + Duration::from_millis(50) { if round_trip.is_none() || took < LONGEST_QUEUE { self.limit = (self.limit + bytes).min(4 << 20); } }
+        else if way > fastest * 3 + Duration::from_millis(200) { self.limit = (self.limit * 7 / 10).max(3 << 10); }
     }
 }
 
 struct Sent {
-    number: u64, bytes: usize, at: Instant, asked: bool,
+    number: u64, bytes: usize, rows: usize, at: Instant, asked: bool,
     /// The log position the other device has once it has handled this message.
     reaches: Option<i64>,
     items: Vec<Item>, contexts: Vec<String>,
     /// Only about apps, which is nobody's reason to wait.
     aside: bool,
+}
+
+/// Pages that have arrived and are not saved or confirmed yet.
+#[derive(Default)]
+struct Held { pages: Vec<Kept>, rows: usize, bytes: usize, asked: bool, since: Option<Instant>, last: Option<Instant> }
+
+impl Held {
+    /// When to save at the latest. `None` while nothing is held. A page that asks for an answer
+    /// is the last of its group. Older versions ask with every page.
+    fn due(&self) -> Option<Instant> {
+        let (since, last) = (self.since?, self.last?);
+        Some(if self.asked || self.pages.last().is_some_and(|page| page.place.done()) { last } else { (last + NEXT_PAGE).min(since + LONGEST_HOLD) })
+    }
+}
+
+/// A page that waits. An unpacked row takes several times the memory of its text, so the rows
+/// are text again until their turn comes. `texts` has one for each change that could be written.
+struct Kept { place: Backfill, ops: Vec<Change>, texts: Vec<Option<String>> }
+
+impl Kept {
+    fn new(page: Page) -> Self {
+        let Page { place, mut ops } = page;
+        let texts = ops.iter_mut().map(|change| {
+            let text = change.op.payload.as_ref().filter(|payload| reads_back(payload)).and_then(|payload| serde_json::to_string(payload).ok())?;
+            change.op.payload = None;
+            Some(text)
+        }).collect();
+        Self { place, ops, texts }
+    }
+
+    fn bytes(&self) -> usize {
+        self.texts.iter().flatten().map(String::len).sum::<usize>() + self.ops.iter().filter_map(|change| change.op.payload.as_ref()).map(|payload| payload.to_string().len()).sum::<usize>()
+    }
+
+    fn open(self) -> Result<Vec<Change>> {
+        self.ops.into_iter().zip(self.texts).map(|(mut change, text)| {
+            if let Some(text) = text { change.op.payload = Some(serde_json::from_str(&text)?); }
+            Ok(change)
+        }).collect()
+    }
+}
+
+/// Fractions may come back from text with another last digit, and everything else comes back
+/// exactly. No synced table has fractions today.
+fn reads_back(value: &Value) -> bool {
+    match value {
+        Value::Number(number) => !number.is_f64(),
+        Value::Array(values) => values.iter().all(reads_back),
+        Value::Object(fields) => fields.values().all(reads_back),
+        _ => true,
+    }
+}
+
+/// Lets SQLite keep less of the database in memory while old history arrives. Saving many rows
+/// would fill its cache, and hardly any of those pages are read again.
+struct SmallCache { db: DbHandle, usual: i64 }
+
+impl SmallCache {
+    fn new(db: &DbHandle) -> Result<Self> {
+        let conn = lock(db)?;
+        let usual = conn.query_row("PRAGMA cache_size", [], |row| row.get(0))?;
+        conn.pragma_update(None, "cache_size", -500)?;
+        Ok(Self { db: db.clone(), usual })
+    }
+}
+
+impl Drop for SmallCache {
+    fn drop(&mut self) {
+        let restored = lock(&self.db).and_then(|conn| Ok(conn.pragma_update(None, "cache_size", self.usual)?));
+        if let Err(error) = restored { log::warn!("sync: could not restore the cache size: {error:#}"); }
+    }
+}
+
+/// What went over a link since both devices last had everything.
+struct Tally { since: Instant, sent: u64, sent_rows: usize, received: u64, received_rows: usize }
+
+impl Tally {
+    fn new() -> Self { Self { since: Instant::now(), sent: 0, sent_rows: 0, received: 0, received_rows: 0 } }
+
+    /// Called before anything is counted, so that idle time stays out.
+    fn start(&mut self) { if self.sent_rows + self.received_rows == 0 { *self = Self::new(); } }
+
+    /// Numbers only. Nothing here says what was synced or with whom.
+    fn report(&self, outcome: &str) -> Option<String> {
+        if self.sent_rows + self.received_rows == 0 { return None; }
+        Some(format!("sync: {outcome} after {} ms, sent {} records in {} bytes, received {} records in {} bytes",
+            self.since.elapsed().as_millis(), self.sent_rows, self.sent, self.received_rows, self.received))
+    }
+
+    fn log(&self, outcome: &str) { if let Some(report) = self.report(outcome) { log::info!("{report}"); } }
 }
 
 #[derive(Clone, Copy)]
@@ -395,6 +513,9 @@ struct Session<'a> {
     position: Position,
     received: u64,
     confirmed: u64,
+    held: Held,
+    small_cache: Option<SmallCache>,
+    tally: Tally,
     owes: Option<Instant>,
     answer_now: bool,
 
@@ -472,7 +593,7 @@ pub async fn converse(
     let line = Some(Line { trouble: false, window: 12 << 10, round_trip: None });
     // A call has no fresh keys yet. It only greets, and everything personal waits for the answer.
     let mut session = Session::new(db, host, peer, None, line, Box::new(|| None), std::mem::take(&mut control.setup))?;
-    if let Some(first) = first { if !session.handle(first, &mut event)? { return Ok(()); } }
+    if let Some(first) = first { let first = session.read(first)?; if !session.handle(first, &mut event)? { return Ok(()); } }
     let mut arrivals = arrivals;
     work(session, futures_util::stream::poll_fn(move |context| arrivals.poll_recv(context)), depart, changed, control, event).await.map(|_| ())
 }
@@ -484,10 +605,16 @@ async fn work(
 ) -> Result<bool> {
     let mut used = Some(Instant::now());
     loop {
-        if !*control.stop.borrow() {
+        // Packing takes a while and never waits for anything. Whoever passes messages on usually
+        // shares this thread and needs a turn after each one. Otherwise they leave only when all
+        // are packed. A device that receives works faster and in less memory without this.
+        if session.backfill.is_some() { tokio::task::yield_now().await; }
+        let stopping = *control.stop.borrow();
+        if !stopping {
             while let Some(frame) = session.next_frame()? {
                 used = Some(Instant::now());
                 depart(Departure::Message(frame));
+                tokio::task::yield_now().await;
             }
         }
         if used.is_some_and(|at| at.elapsed() >= REST_AFTER) {
@@ -497,21 +624,25 @@ async fn work(
         }
         session.answer_asks();
         session.report(&mut event);
+        let held = session.held.due();
         let owed = session.owes.map(|at| at + LAZY_ACK);
         let chores = session.kept_house + if session.waits_for_history() { CHORES } else { HOUSEKEEPING };
         let deadline = [owed, used.map(|at| at + REST_AFTER)].into_iter().flatten().fold(chores, Instant::min);
         tokio::select! {
             biased;
             _ = control.stop.wait_for(|stop| *stop) => {
+                for _ in 0..session.save_held(&mut event)? { depart(Departure::Saved); }
                 depart(Departure::Message(session.write(Frame { bye: true, ..Frame::default() })?));
                 return Ok(true);
             }
             arrival = arrivals.next() => match arrival {
-                None => return Ok(false),
-                Some(Arrival::Message(frame)) => {
+                None => { session.save_held(&mut event)?; return Ok(false); }
+                Some(Arrival::Message(message)) => {
                     used = Some(Instant::now());
-                    let goes_on = session.handle(frame, &mut event)?;
-                    depart(Departure::Saved);
+                    let frame = session.read(message)?;
+                    let (saved, goes_on) = session.take(frame, &mut event)?;
+                    for _ in 0..saved { depart(Departure::Saved); }
+                    if session.held.last.is_some() { depart(Departure::Held); }
                     if !goes_on { return Ok(true); }
                 }
                 Some(Arrival::Confirmed { messages, window, round_trip }) => {
@@ -530,6 +661,7 @@ async fn work(
                 session.answer = Some(answer.unwrap_or_default());
             }
             ask = control.asks.recv() => if let Some(ask) = ask { session.look = true; session.asks.push((u64::MAX, ask)); },
+            () = tokio::time::sleep_until(held.unwrap_or(deadline)), if held.is_some() => for _ in 0..session.save_held(&mut event)? { depart(Departure::Saved); },
             () = tokio::time::sleep_until(deadline) => if deadline == chores || Some(deadline) == owed { session.wake()?; },
         }
     }
@@ -591,7 +723,7 @@ impl<'a> Session<'a> {
             live: early.unwrap_or(0), told: early.unwrap_or(0), live_from: early, early, backfill: None, unopened: false, cache: None, cache_from: None,
             look: early.is_some(),
             sent: 0, unanswered: VecDeque::new(), window: Window { limit: 12 << 10, fastest: None }, round_trip, row_bytes: 60.0,
-            position, received: 0, confirmed: 0, owes: None, answer_now: false,
+            position, received: 0, confirmed: 0, held: Held::default(), small_cache: None, tally: Tally::new(), owes: None, answer_now: false,
             badges: host.badges(), asked: VecDeque::new(), questions: VecDeque::new(), looking_up: None, answer: None,
             asks: Vec::new(), settled: false, kept_house: Instant::now(),
         })
@@ -637,7 +769,7 @@ impl<'a> Session<'a> {
         // An ask is answered once everything sent up to here is confirmed.
         let complete = !self.look && self.backfill.is_none() && self.their.is_some() && (room || self.line.is_none());
         let asking = complete && self.asks.iter().any(|(number, _)| *number == u64::MAX);
-        frame.want_ack = self.line.is_none() && (asking || frame.page.is_some()
+        frame.want_ack = self.line.is_none() && (asking || frame.page.as_ref().is_some_and(|page| self.ends_group(page, unasked))
             || frame.live.is_some() && self.look
             || (frame.live.is_some() || frame.cache.is_some()) && unasked > 8 << 10);
         if !frame.has_content() && !asking { self.add_app_talk(&mut frame); }
@@ -705,6 +837,13 @@ impl<'a> Session<'a> {
     /// Rows for one message: a quarter of the window, so that messages keep flowing, but
     /// enough to fill a packet.
     fn rows(&self) -> usize { (self.line.map_or(self.window.limit / 4, |line| (line.window / 4).max(super::line::PACKET)) as f64 / self.row_bytes).clamp(8.0, MAX_ROWS as f64) as usize }
+
+    /// The other device saves the pages up to one that asks for an answer together. The first page
+    /// brings the newest dictations, so nothing holds it up.
+    fn ends_group(&self, page: &Page, unasked: usize) -> bool {
+        let rows: usize = self.unanswered.iter().rev().take_while(|sent| !sent.asked).map(|sent| sent.rows).sum();
+        self.window.fastest.is_none() || page.place.done() || unasked >= self.window.limit / 4 || rows + page.ops.len() + MAX_ROWS > HOLD_ROWS
+    }
 
     fn add_page(&mut self, frame: &mut Frame) -> Result<()> {
         let limit = self.rows();
@@ -783,6 +922,7 @@ impl<'a> Session<'a> {
             code(&mut self.out, &mut self.out_steps, Some(&frame))?;
             return Ok(self.out.finish());
         }
+        self.tally.start();
         let lesson = self.lesson(&frame)?;
         frame.want_ack |= lesson.is_some() && self.line.is_none();
         // How many more messages arrived since this was last said.
@@ -802,10 +942,12 @@ impl<'a> Session<'a> {
             eprintln!("message {} bytes: acked {}, want {}, hello {}, items {:?}, live {:?}, page {:?}, cache {:?}, round trip {:?}", message.len(), frame.acked, frame.want_ack, frame.hello.is_some(),
                 frame.items.iter().map(|item| &item.key).collect::<Vec<_>>(), frame.live.as_ref().map(|batch| batch.ops.len()), frame.page.as_ref().map(|page| page.ops.len()), frame.cache.as_ref().map(|batch| batch.ops.len()), (self.round_trip)());
         }
+        self.tally.sent += message.len() as u64;
+        self.tally.sent_rows += rows;
         if rows > 4 { self.row_bytes = self.row_bytes * 0.5 + message.len() as f64 / rows as f64 * 0.5; }
         self.sent += 1;
         self.unanswered.push_back(Sent {
-            number: self.sent, bytes: message.len(), at: Instant::now(), asked: frame.want_ack,
+            number: self.sent, bytes: message.len(), rows, at: Instant::now(), asked: frame.want_ack,
             reaches: (self.backfill.is_none() && (self.their.is_some() || self.early.is_some())).then_some(self.told),
             aside: frame.apps.is_some(),
             contexts: ops().map(|change| &change.op).filter(|op| op.table == "contexts" && !op.is_delete()).map(|op| op.row_uuid.clone()).collect(),
@@ -824,8 +966,9 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Returns false when the other device said goodbye.
-    fn handle(&mut self, bytes: Vec<u8>, event: &mut impl FnMut(Event)) -> Result<bool> {
+    fn read(&mut self, bytes: Vec<u8>) -> Result<Frame> {
+        self.tally.start();
+        self.tally.received += bytes.len() as u64;
         ensure!(self.line.is_some() || !bytes.is_empty(), "not paired with this device");
         self.inn.start_reading(bytes);
         if let Some(lesson) = code_lesson(&mut self.inn, None)? {
@@ -833,6 +976,64 @@ impl<'a> Session<'a> {
             self.inn.practice(&same.ok_or(OtherHistory)?.0);
         }
         let frame = code(&mut self.inn, &mut self.in_steps, None)?;
+        self.tally.received_rows += frame.rows();
+        Ok(frame)
+    }
+
+    /// Handles a message, or keeps it if it is only a page of old history. Everything is saved
+    /// in the order in which it was sent. Returns how many messages were saved, and false when
+    /// the other device said goodbye.
+    fn take(&mut self, mut frame: Frame, event: &mut impl FnMut(Event)) -> Result<(usize, bool)> {
+        let page = if frame.is_page() { frame.page.take().map(Kept::new) } else { None };
+        let (rows, bytes) = page.as_ref().map_or((0, 0), |page| (page.ops.len(), page.bytes()));
+        let more = page.is_none() || self.held.rows + rows > HOLD_ROWS || self.held.bytes + bytes > HOLD_BYTES;
+        let mut saved = if more { self.save_held(event)? } else { 0 };
+        let Some(page) = page else { return Ok((saved + 1, self.handle(frame, event)?)) };
+        let now = Instant::now();
+        self.held.since.get_or_insert(now);
+        self.held.last = Some(now);
+        self.held.rows += rows;
+        self.held.bytes += bytes;
+        self.held.asked |= frame.want_ack;
+        self.held.pages.push(page);
+        // Too big to keep anything with it.
+        if bytes > HOLD_BYTES { saved += self.save_held(event)?; }
+        Ok((saved, true))
+    }
+
+    /// Saves the pages kept by [`Self::take`] and returns how many there were.
+    fn save_held(&mut self, event: &mut impl FnMut(Event)) -> Result<usize> {
+        let held = std::mem::take(&mut self.held);
+        let count = held.pages.len();
+        if count == 0 { return Ok(0); }
+        if self.small_cache.is_none() { self.small_cache = Some(SmallCache::new(self.db)?); }
+        let summary = {
+            let conn = self.conn()?;
+            let tx = conn.unchecked_transaction()?;
+            let mut position = self.position;
+            let mut summary = ApplySummary::default();
+            for page in held.pages {
+                let place = page.place;
+                let ops = self.whole(&tx, page.open()?)?;
+                summary.merge(ledger::apply(&tx, self.host, &self.peer, ops)?);
+                position.live = position.live.max(place.high);
+                position.backfill = (!place.done()).then_some(place);
+            }
+            ledger::save_position(&tx, &self.peer, &position)?;
+            tx.commit()?;
+            self.position = position;
+            summary
+        };
+        if self.position.backfill.is_none() { self.small_cache = None; }
+        self.received += count as u64;
+        self.answer_now |= held.asked;
+        if self.line.is_none() { self.owes.get_or_insert_with(Instant::now); }
+        if summary.applied > 0 || summary.stats { event(Event::Applied(&summary)); }
+        Ok(count)
+    }
+
+    /// Returns false when the other device said goodbye.
+    fn handle(&mut self, frame: Frame, event: &mut impl FnMut(Event)) -> Result<bool> {
         if let Some(apps) = frame.apps {
             if self.line.is_some() { self.received += 1; }
             self.hear_about_apps(apps)?;
@@ -938,8 +1139,10 @@ impl<'a> Session<'a> {
     fn answered(&mut self, count: u64) -> Result<()> {
         let up_to = self.unanswered.front().map_or(0, |sent| sent.number - 1) + count;
         let (mut reached, mut items, mut contexts) = (None, Vec::new(), Vec::new());
+        let mut bytes = 0;
         while let Some(sent) = self.unanswered.pop_front_if(|sent| sent.number <= up_to) {
-            if sent.asked { self.window.answered(sent.bytes, sent.at.elapsed()); }
+            bytes += sent.bytes;
+            if sent.asked { self.window.answered(std::mem::take(&mut bytes), sent.at.elapsed(), (self.round_trip)()); }
             items.extend(sent.items);
             contexts.extend(sent.contexts);
             reached = sent.reaches.or(reached);
@@ -983,17 +1186,29 @@ impl<'a> Session<'a> {
     }
 
     fn report(&mut self, event: &mut impl FnMut(Event)) {
-        let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none() && (self.line.is_none() || self.unanswered.iter().all(|sent| sent.aside));
+        // Whoever hears this may close the connection for a line, and the other device would have
+        // to get everything again that it has not saved. A connection confirms small changes
+        // only later, so those do not count.
+        let waits = |sent: &Sent| if self.line.is_some() { !sent.aside } else { sent.asked };
+        let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none() && !self.unanswered.iter().any(waits);
         if settled != self.settled && self.their.is_some() {
             self.settled = settled;
             event(if settled { Event::Settled } else { Event::Busy });
         }
+        if settled { self.tally.log("complete"); self.tally = Tally::new(); }
     }
 }
 
 impl Drop for Session<'_> {
-    fn drop(&mut self) { if let Some(badges) = &self.badges { badges.hang_up(self.connection); } }
+    fn drop(&mut self) {
+        self.tally.log("stopped");
+        if let Some(badges) = &self.badges { badges.hang_up(self.connection); }
+    }
 }
+
+#[cfg(test)]
+#[path = "hold_tests.rs"]
+mod hold_tests;
 
 #[cfg(test)]
 mod format {

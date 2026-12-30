@@ -212,6 +212,7 @@ impl Office {
                 return;
             }
             Departure::Saved => { if let Phase::Talking { line, .. } = &mut contact.phase { line.handled(now); } return; }
+            Departure::Held => { if let Phase::Talking { line, .. } = &mut contact.phase { line.held(now); } return; }
             Departure::Message(message) => message,
         };
         let mut talking = None;

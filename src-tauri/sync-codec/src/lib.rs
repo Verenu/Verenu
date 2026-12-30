@@ -2,6 +2,7 @@
 //! describes both directions of a format and the two cannot drift apart.
 
 mod model;
+mod wide;
 
 pub use model::Model;
 use model::Chance;

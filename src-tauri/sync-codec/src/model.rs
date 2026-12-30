@@ -3,9 +3,13 @@
 //! weights that learn as they go. Integer arithmetic only: the two devices must reach
 //! exactly the same prediction, whatever their processor.
 
+use crate::wide;
+
 /// Guesses per bit: one per context, taken two ways, plus the match model and a constant.
 const CONTEXTS: usize = 12;
 const INPUTS: usize = CONTEXTS * 2 + 3;
+/// Room for the inputs in whole vector registers. The rest stays zero and changes nothing.
+const WIDE: usize = INPUTS.next_multiple_of(4);
 const TABLE_BITS: u32 = 20;
 const HISTORY_BITS: u32 = 20;
 const MATCH_BITS: u32 = 16;
@@ -72,10 +76,12 @@ impl Chance {
     pub(crate) fn p12(self) -> i32 { (i32::from(self.p) >> 4).clamp(1, 4095) }
 
     pub(crate) fn update(&mut self, bit: bool, limit: u8) {
-        let target = if bit { 65535 } else { 0 };
+        // Without branches: which way they go is close to random, and a wrong guess of the
+        // processor costs more than all the arithmetic here.
+        let target = -i32::from(bit) & 65535;
         let p = i32::from(self.p);
         self.p = (p + (((target - p) as i64 * i64::from(RATE[self.seen as usize])) >> 16) as i32).clamp(16, 65519) as u16;
-        if self.seen < limit { self.seen += 1; }
+        self.seen += u8::from(self.seen < limit);
     }
 }
 
@@ -85,26 +91,21 @@ struct Slot { p: u16, seen: u8, check: u8 }
 const EMPTY: Slot = Slot { p: 32768, seen: 0, check: 0 };
 
 #[derive(Clone)]
-struct Mixer { weights: Vec<i32>, width: usize, chosen: usize, output: i32 }
+struct Mixer<const N: usize> { weights: Vec<[i32; N]>, chosen: usize, output: i32 }
 
-impl Mixer {
-    fn new(width: usize, sets: usize, weight: i32) -> Self {
-        Self { weights: vec![weight; width * sets], width, chosen: 0, output: 2048 }
-    }
+impl<const N: usize> Mixer<N> {
+    fn new(sets: usize, weight: i32) -> Self { Self { weights: vec![[weight; N]; sets], chosen: 0, output: 2048 } }
 
-    fn mix(&mut self, inputs: &[i32], set: usize) -> i32 {
-        self.chosen = set * self.width;
-        let sum: i64 = inputs.iter().zip(&self.weights[self.chosen..self.chosen + self.width]).map(|(input, weight)| i64::from(*input) * i64::from(*weight)).sum();
-        let stretched = (sum >> 16).clamp(-2047, 2047) as i32;
+    fn mix(&mut self, inputs: &[i32; N], set: usize) -> i32 {
+        self.chosen = set;
+        let stretched = (wide::dot(inputs, &self.weights[set]) >> 16).clamp(-2047, 2047) as i32;
         self.output = squash(stretched);
         stretched
     }
 
-    fn update(&mut self, inputs: &[i32], bit: bool, rate: i32) {
+    fn update(&mut self, inputs: &[i32; N], bit: bool, rate: i32) {
         let error = ((i32::from(bit) << 12) - self.output) * rate;
-        for (input, weight) in inputs.iter().zip(&mut self.weights[self.chosen..self.chosen + self.width]) {
-            *weight += (input * error + 0x2000) >> 14;
-        }
+        wide::learn(inputs, error, &mut self.weights[self.chosen]);
     }
 }
 
@@ -204,13 +205,15 @@ impl Rest {
 pub struct Model {
     slots: Vec<Slot>,
     trust: Vec<Chance>,
-    first: [Mixer; 3],
-    last: Mixer,
+    first: [Mixer<WIDE>; 3],
+    last: Mixer<3>,
     refine: [Refine; 2],
-    inputs: [i32; INPUTS],
+    inputs: [i32; WIDE],
     middle: [i32; 3],
     hashes: [u32; CONTEXTS],
+    /// Where the next bit's guesses are, and which text they must belong to.
     index: [usize; CONTEXTS],
+    check: [u8; CONTEXTS],
     trust_index: [usize; CONTEXTS],
     partial: usize,
     prediction: i32,
@@ -246,13 +249,14 @@ impl Model {
         let mut model = Self {
             slots: vec![EMPTY; 1 << TABLE_BITS],
             trust,
-            first: [Mixer::new(INPUTS, 256, 1 << 14), Mixer::new(INPUTS, 16 * 8, 1 << 14), Mixer::new(INPUTS, (CONTEXTS + 1) * 8, 1 << 14)],
-            last: Mixer::new(3, 1, 1 << 16),
+            first: [Mixer::new(256, 1 << 14), Mixer::new(16 * 8, 1 << 14), Mixer::new((CONTEXTS + 1) * 8, 1 << 14)],
+            last: Mixer::new(1, 65536 / 3),
             refine: [Refine::new(256), Refine::new(1 << 12)],
-            inputs: [0; INPUTS],
+            inputs: [0; WIDE],
             middle: [0; 3],
             hashes: [0; CONTEXTS],
             index: [0; CONTEXTS],
+            check: [0; CONTEXTS],
             trust_index: [0; CONTEXTS],
             partial: 1,
             prediction: 2048,
@@ -274,7 +278,6 @@ impl Model {
             match_index: 0,
             expected: None,
         };
-        for weight in &mut model.last.weights { *weight = 65536 / 3; }
         model.byte_done();
         model
     }
@@ -315,25 +318,35 @@ impl Model {
 
     pub(crate) fn p(&self) -> i32 { self.prediction }
 
+    /// Works out where the guesses for the next bit are. The table is bigger than most
+    /// processor caches, so asking for all of them early saves most of the waiting.
+    fn look_ahead(&mut self) {
+        for context in 0..CONTEXTS {
+            let hash = mix_hash(self.hashes[context], self.partial as u32);
+            self.index[context] = (hash >> (32 - TABLE_BITS)) as usize;
+            self.check[context] = (hash & 0xff) as u8;
+            wide::prefetch(&self.slots[self.index[context]]);
+        }
+    }
+
     fn predict(&mut self) {
         let mut informed = 0;
         for context in 0..CONTEXTS {
-            let hash = mix_hash(self.hashes[context], self.partial as u32);
-            let index = (hash >> (32 - TABLE_BITS)) as usize;
-            let check = (hash & 0xff) as u8;
-            let slot = &mut self.slots[index];
-            if slot.check != check || slot.seen == 0 { *slot = Slot { check, ..EMPTY }; }
-            self.index[context] = index;
+            let slot = &mut self.slots[self.index[context]];
+            let check = self.check[context];
+            // Another text used this place, so start again.
+            let same = -i32::from(slot.check == check);
+            slot.p = ((i32::from(slot.p) - 32768 & same) + 32768) as u16;
+            slot.seen &= same as u8;
+            slot.check = check;
             let trust = context * 1024 + usize::from(slot.seen.min(15)) * 64 + usize::from(slot.p >> 10);
             self.trust_index[context] = trust;
-            if slot.seen == 0 {
-                self.inputs[context * 2] = 0;
-                self.inputs[context * 2 + 1] = 0;
-            } else {
-                informed += 1;
-                self.inputs[context * 2] = stretch(self.trust[trust].p12());
-                self.inputs[context * 2 + 1] = (i32::from(slot.p) - 32768) >> 7;
-            }
+            // Nothing seen yet means no guess.
+            let known = slot.seen != 0;
+            informed += usize::from(known);
+            let mask = -i32::from(known);
+            self.inputs[context * 2] = stretch(self.trust[trust].p12()) & mask;
+            self.inputs[context * 2 + 1] = (i32::from(slot.p) - 32768) >> 7 & mask;
         }
         self.predict_match();
         self.inputs[INPUTS - 1] = 256;
@@ -373,12 +386,19 @@ impl Model {
     }
 
     pub(crate) fn update(&mut self, bit: bool) {
+        let learned = self.index;
+        self.partial = self.partial << 1 | usize::from(bit);
+        let byte = self.partial;
+        if byte < 256 { self.look_ahead(); }
         self.last.update(&self.middle, bit, 2);
         for mixer in &mut self.first { mixer.update(&self.inputs, bit, 6); }
         for refine in &mut self.refine { refine.update(bit); }
-        for context in 0..CONTEXTS {
-            let slot = &mut self.slots[self.index[context]];
-            if slot.seen > 0 { self.trust[self.trust_index[context]].update(bit, 250); }
+        for (slot, trust) in learned.into_iter().zip(self.trust_index) {
+            let slot = &mut self.slots[slot];
+            let trust = &mut self.trust[trust];
+            let mut trusted = *trust;
+            trusted.update(bit, 250);
+            *trust = if slot.seen > 0 { trusted } else { *trust };
             let mut chance = Chance { p: slot.p, seen: slot.seen };
             chance.update(bit, 60);
             slot.p = chance.p;
@@ -388,13 +408,9 @@ impl Model {
             self.match_trust[self.match_index].update(expected == bit, 250);
             if expected != bit { self.lose_match(); }
         }
-        self.partial = self.partial << 1 | usize::from(bit);
-        if self.partial >= 256 {
-            let byte = self.partial as u8;
+        if byte < 256 { self.predict(); } else {
             self.partial = 1;
-            self.push(byte);
-        } else {
-            self.predict();
+            self.push(byte as u8);
         }
     }
 
@@ -479,6 +495,7 @@ impl Model {
             mix_hash(self.shape & 0x3f_ffff, recent as u32 & 0xff).wrapping_add(905),
         ];
         for (context, hash) in self.hashes.iter_mut().enumerate() { *hash = mix_hash(*hash, context as u32 * 0x101 + 7); }
+        self.look_ahead();
         self.predict();
     }
 }

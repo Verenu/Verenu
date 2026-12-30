@@ -319,6 +319,13 @@ impl Line {
         self.confirm = Some(now);
     }
 
+    /// A message is kept for a moment to save it together with the next ones. The other device
+    /// hears that it arrived, or it would take the wait for a slow network and send less at once.
+    pub fn held(&mut self, now: Instant) {
+        let soon = now + Duration::from_millis(40);
+        self.confirm = Some(self.confirm.map_or(soon, |due| due.min(soon)));
+    }
+
     /// The other device repeats its call, so it has not received the answer.
     pub fn answer_again(&mut self) { if self.base == 0 { self.queue[0].lost = true; } }
 
@@ -385,6 +392,9 @@ impl Line {
             self.unconfirmed += 1;
             let soon = if self.unconfirmed > 1 || !self.parts.is_empty() { now } else { now + Duration::from_millis(40) };
             self.confirm = Some(self.confirm.map_or(soon, |due| due.min(soon)));
+        } else if self.handed.len() > 1 {
+            // More arrives than is saved.
+            self.held(now);
         }
         Some(Heard { messages, fresh: true, ..Heard::default() })
     }

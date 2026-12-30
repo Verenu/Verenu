@@ -171,7 +171,8 @@ impl Backfill {
             let mut found = match self.rank {
                 HISTORY_ROWS => {
                     let from = if first { self.high } else { self.seq - 1 };
-                    let filter = format!("op='upsert' AND table_name IN {HISTORY}");
+                    // `+` keeps SQLite from collecting and sorting the whole history for every page.
+                    let filter = format!("op='upsert' AND +table_name IN {HISTORY}");
                     let mut found = entries(conn, peer, &filter, "seq DESC", self.low, from, limit)?;
                     // A dictation is logged just before its provider calls. Keep them together.
                     while found.len() >= limit && found.last().is_some_and(|entry| !entry.table_name.ends_with("transcriptions")) {
