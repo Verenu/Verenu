@@ -52,6 +52,9 @@ as the app counter does. Compare startup, repeated navigation, and idle memory
 after dictation or model unload. The native allocator trim runs at most once
 every 30 seconds while dictation is idle and does not unload active models.
 
+[MEMORY.md](MEMORY.md) describes `scripts/measure-memory.mjs`, which measures
+release builds the same way on Linux, Windows and macOS.
+
 To sample a running Linux app and its child processes, pass the app's PID:
 
 ```bash
