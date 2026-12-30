@@ -55,6 +55,9 @@ struct Running {
     socket: PathBuf,
     lock: Mutex<Option<File>>,
     stopped: Arc<AtomicBool>,
+    /// Held from the moment a launch is read until Verenu has acted on it. Says whether
+    /// launches are turned away for now, which makes them try again.
+    paused: Arc<Mutex<bool>>,
     /// For `keep`. Weak, so a launch is refused and not left waiting once nobody answers.
     #[cfg(target_os = "linux")]
     listener: std::sync::Weak<UnixListener>,
@@ -70,14 +73,42 @@ impl Running {
         }
     }
 
-    /// Stops answering but gives nothing up. A launch from now on waits at the socket for
-    /// whoever continues with these two files.
+    /// False while a launch is still being worked on.
+    #[cfg(target_os = "linux")]
+    fn pause(&self, pause: bool) -> bool {
+        match self.paused.try_lock() {
+            Ok(mut paused) => {
+                *paused = pause;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Gives nothing up. A launch from now on waits at the socket for whoever continues
+    /// with these two files.
     #[cfg(target_os = "linux")]
     fn keep(&self) -> io::Result<[OwnedFd; 2]> {
         let listener = self.listener.upgrade().ok_or(io::ErrorKind::NotConnected)?.try_clone()?;
         let lock = self.lock.lock().unwrap_or_else(|err| err.into_inner()).take().ok_or(io::ErrorKind::NotFound)?;
-        self.stopped.store(true, Ordering::SeqCst);
         Ok([lock.into(), listener.into()])
+    }
+}
+
+/// Turns launches away until the next copy of this process answers. They try again by
+/// themselves. False if one is still being worked on.
+#[cfg(target_os = "linux")]
+pub(crate) fn pause(app: &AppHandle) -> bool {
+    app.try_state::<Running>().is_none_or(|running| running.pause(true))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn resume(app: &AppHandle) {
+    if let Some(running) = app.try_state::<Running>() {
+        // Only `serve` can hold it, for as long as it takes to turn one launch away.
+        while !running.pause(false) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 
@@ -216,10 +247,12 @@ fn serve(primary: Primary, uid: u32, on_launch: impl Fn(Vec<String>) + Send + 's
     let Primary { listener, socket, lock } = primary;
     let listener = Arc::new(listener);
     let stopped = Arc::new(AtomicBool::new(false));
+    let paused = Arc::new(Mutex::new(false));
     let running = Running {
         socket,
         lock: Mutex::new(Some(lock)),
         stopped: stopped.clone(),
+        paused: paused.clone(),
         #[cfg(target_os = "linux")]
         listener: Arc::downgrade(&listener),
     };
@@ -228,6 +261,10 @@ fn serve(primary: Primary, uid: u32, on_launch: impl Fn(Vec<String>) + Send + 's
             // Without a reply the other process tries for the lock instead.
             if stopped.load(Ordering::SeqCst) {
                 break;
+            }
+            let paused = paused.lock().unwrap_or_else(|err| err.into_inner());
+            if *paused {
+                continue;
             }
             let result = stream.and_then(|mut stream| {
                 let arguments = receive(&stream, uid)?;
@@ -438,6 +475,35 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn a_restart_waits_for_the_launch_that_was_accepted() {
+        let directory = TestDir::new("pause");
+        let (entered, inside) = channel();
+        let (finish, finished) = channel::<()>();
+        let running = serve(primary(&directory.0), effective_uid(), move |_| {
+            entered.send(()).unwrap();
+            let _ = finished.recv();
+        })
+        .unwrap();
+        assert!(matches!(launch(&directory.0, &arguments(&["first"]), DEADLINE).unwrap(), Launch::HandedOver));
+        inside.recv_timeout(DEADLINE).unwrap();
+        assert!(!running.pause(true), "it is still being worked on");
+        finish.send(()).unwrap();
+        while !running.pause(true) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // The restart did not happen after all.
+        let path = directory.0.clone();
+        let second = std::thread::spawn(move || launch(&path, &arguments(&["second"]), DEADLINE).unwrap());
+        std::thread::sleep(RETRY_INTERVAL * 4);
+        assert!(!second.is_finished() && inside.try_recv().is_err());
+        while !running.pause(false) {}
+        assert!(matches!(second.join().unwrap(), Launch::HandedOver));
+        inside.recv_timeout(DEADLINE).unwrap();
+        finish.send(()).unwrap();
+    }
+
+    #[test]
     fn simultaneous_launches_leave_exactly_one_running() {
         const LAUNCHES: usize = 12;
         for round in 0..20 {
@@ -491,6 +557,7 @@ mod tests {
     fn launch_during_a_restart_in_place_reaches_the_next_copy() {
         let directory = TestDir::new("keep");
         let (running, received) = start(&directory.0);
+        assert!(running.pause(true));
         let files = running.keep().unwrap();
         let path = directory.0.clone();
         let next = std::thread::spawn(move || launch(&path, &arguments(&["next"]), DEADLINE).unwrap());

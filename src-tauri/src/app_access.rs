@@ -48,6 +48,21 @@ impl Grant {
     }
 }
 
+/// Access until a certain time is never on disk. This is for the next copy of the same process.
+#[cfg(target_os = "linux")]
+#[derive(Debug, serde::Deserialize, Serialize)]
+pub(crate) struct Kept {
+    digest: Digest,
+    id: String,
+    name: String,
+    kind: String,
+    scopes: Vec<String>,
+    created_at: Option<i64>,
+    last_used_at: Option<i64>,
+    expires_at: i64,
+    left_ms: u64,
+}
+
 pub(crate) struct NewGrant {
     pub(crate) digest: Digest,
     pub(crate) name: String,
@@ -193,6 +208,47 @@ impl AppAccess {
         Ok(Self(Arc::new(Mutex::new(Store { grants, undeleted: HashMap::new(), recording: None, database }))))
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn kept(&self) -> Vec<Kept> {
+        self.lock().grants.iter().filter_map(|(digest, grant)| Some(Kept {
+            digest: *digest,
+            id: grant.id.clone(),
+            name: grant.name.clone(),
+            kind: grant.kind.clone(),
+            scopes: grant.scopes.clone(),
+            created_at: grant.created_at,
+            last_used_at: grant.last_used_at,
+            expires_at: grant.expires_at?,
+            left_ms: grant.expires?.saturating_duration_since(Instant::now()).as_millis() as u64,
+        })).collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn restore(&self, kept: Vec<Kept>) {
+        let mut store = self.lock();
+        for grant in kept {
+            // The clock counts the time in between, unless someone set it back.
+            let left = grant.left_ms.min((grant.expires_at - now_ms()).max(0) as u64);
+            store.grants.insert(grant.digest, Grant {
+                id: grant.id,
+                name: grant.name,
+                kind: grant.kind,
+                scopes: grant.scopes,
+                persistent: false,
+                created_at: grant.created_at,
+                last_used_at: grant.last_used_at,
+                expires_at: Some(grant.expires_at),
+                expires: Some(Instant::now() + Duration::from_millis(left)),
+            });
+        }
+    }
+
+    /// Whether ended access is still on disk. It would come back with the next copy.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn has_undeleted(&self) -> bool {
+        !self.lock().undeleted.is_empty()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Store> {
         let mut store = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         store.grants.retain(|_, grant| grant.expires.is_none_or(|expiry| expiry > Instant::now()));
@@ -336,7 +392,10 @@ impl AppAccess {
 }
 
 pub(crate) fn manage(app: &AppHandle) -> anyhow::Result<()> {
-    app.manage(AppAccess::open(&crate::app_data_dir().join("agent-grants.db"))?);
+    let access = AppAccess::open(&crate::app_data_dir().join("agent-grants.db"))?;
+    #[cfg(target_os = "linux")]
+    access.restore(crate::lean_tray::access());
+    app.manage(access);
     Ok(())
 }
 
@@ -422,6 +481,34 @@ mod tests {
         assert!(access.get(&[4; 32]).is_some_and(|grant| !grant.persistent));
         assert!(access.get(&[5; 32]).is_none());
         assert!(AppAccess::open(&path.0).unwrap().list().is_empty());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn temporary_grants_reach_the_next_copy_and_still_expire() {
+        let path = TempDatabase::new();
+        let mut access = AppAccess::open(&path.0).unwrap();
+        access.insert(dictation_grant([6; 32], None)).unwrap();
+        let granted = access.insert(dictation_grant([7; 32], Some(Duration::from_secs(60)))).unwrap();
+        access.insert(dictation_grant([8; 32], Some(Duration::from_millis(300)))).unwrap();
+        access.touch(&[7; 32]);
+        for _ in 0..3 {
+            let luggage = serde_json::to_string(&access.kept()).unwrap();
+            access = AppAccess::open(&path.0).unwrap();
+            access.restore(serde_json::from_str(&luggage).unwrap());
+            let kept = access.get(&[7; 32]).unwrap();
+            assert_eq!((kept.id, kept.scopes, kept.expires_at), (granted.id.clone(), granted.scopes.clone(), granted.expires_at));
+            assert!(!kept.persistent && kept.last_used_at.is_some());
+            assert!(kept.expires <= granted.expires, "a restart must not give more time");
+        }
+        assert_eq!(access.list().len(), 3);
+        std::thread::sleep(Duration::from_millis(320));
+        assert!(access.get(&[8; 32]).is_none());
+        let mut late = access.kept();
+        late[0].expires_at = now_ms() - 1;
+        let access = AppAccess::open(&path.0).unwrap();
+        access.restore(late);
+        assert_eq!(access.list().len(), 1, "only the saved one is left");
     }
 
     #[test]

@@ -7,7 +7,7 @@ counting every process it starts.
 
 ```bash
 npm run tauri -- build --no-bundle
-node scripts/measure-memory.mjs --app src-tauri/target/release/verenu
+node scripts/measure-memory.mjs --app src-tauri/target/release/Verenu
 ```
 
 Pass `--app` twice to compare two builds. They take turns, so a slow change in

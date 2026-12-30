@@ -53,7 +53,10 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 #[serde(default)]
 struct Luggage {
     window: crate::main_window::Kept,
+    /// The user asked for the window while the copy before was ending.
+    open_window: bool,
     checks: crate::background_checks::Kept,
+    access: Vec<crate::app_access::Kept>,
     agents: Option<crate::agent_api::Kept>,
     diagnostics: crate::system::diagnostics::Kept,
     dictations: Vec<crate::system::dictation_records::DictationRecord>,
@@ -142,6 +145,16 @@ pub(crate) fn unpack(state: &crate::pipeline::SharedState) {
     }
 }
 
+/// Whether the user is waiting for the window. Only true once.
+pub(crate) fn opens_window() -> bool {
+    take(|luggage| &mut luggage.open_window)
+}
+
+/// Apps that may use Verenu for a while only.
+pub(crate) fn access() -> Vec<crate::app_access::Kept> {
+    take(|luggage| &mut luggage.access)
+}
+
 /// The same address and secret as before, so apps that dictate through Verenu see no change.
 pub(crate) fn agents() -> Option<crate::agent_api::Kept> {
     take(|luggage| &mut luggage.agents)
@@ -174,45 +187,65 @@ pub(crate) fn settle(app: &AppHandle, occasion: Occasion) {
                 return;
             }
             // The next window starts this again when it closes.
-            if !crate::main_window::page_is_gone(&app) {
-                WAITING.store(false, Ordering::Release);
-                return;
+            if !crate::main_window::page_is_gone(&app) || executable().is_none() {
+                break;
             }
             quiet = if nothing_would_be_lost(&app) { quiet + CHECK_EVERY } else { Duration::ZERO };
             if quiet < occasion.quiet() {
                 continue;
             }
-            let paused = tokio::task::spawn_blocking(move || crate::core::input_activity::wait_for_pause(occasion.pause())).await;
+            let owner = app.clone();
+            let paused = tokio::task::spawn_blocking(move || {
+                let goes_on = || is_newest() && crate::main_window::page_is_gone(&owner);
+                crate::core::input_activity::wait_for_pause(occasion.pause(), goes_on)
+            });
+            let paused = paused.await.unwrap_or(false);
             if !is_newest() {
                 return;
             }
             // Where nobody can tell, only the memory of a window is worth the risk.
-            if occasion == Occasion::Dictation && !paused.unwrap_or(false) {
+            if occasion == Occasion::Dictation && !paused {
                 quiet = Duration::ZERO;
                 continue;
             }
-            // That can have taken long.
-            if crate::main_window::page_is_gone(&app) && nothing_would_be_lost(&app) {
-                break;
+            match depart(&app) {
+                Ok(true) => return,
+                Ok(false) => quiet = Duration::ZERO,
+                Err(error) => {
+                    log::warn!("Verenu stays as it is, with the memory of its window: {error}");
+                    break;
+                }
             }
-            quiet = Duration::ZERO;
         }
-        if executable().is_none() || !crate::pipeline::hold_new_dictations(&app) {
+        // A newer wait may have begun just now.
+        if is_newest() {
             WAITING.store(false, Ordering::Release);
-            return;
-        }
-        match pack(&app) {
-            Ok(file) => {
-                PACKED.store(file.into_raw_fd(), Ordering::Release);
-                app.exit(0);
-            }
-            Err(error) => {
-                log::warn!("Verenu stays as it is, with the memory of its window: {error}");
-                crate::pipeline::allow_new_dictations(&app);
-                WAITING.store(false, Ordering::Release);
-            }
         }
     });
+}
+
+/// Ends this copy, unless something began in the meantime. From here on nothing that the
+/// user or another program starts is taken on and then forgotten: it waits for the next copy.
+fn depart(app: &AppHandle) -> std::io::Result<bool> {
+    let launches = crate::instance_handoff::pause(app);
+    let window = launches && crate::main_window::leave(app);
+    let dictations = window && nothing_would_be_lost(app) && crate::pipeline::hold_new_dictations(app);
+    let packed = if dictations { pack(app).map(Some) } else { Ok(None) };
+    if let Ok(Some(file)) = packed {
+        PACKED.store(file.into_raw_fd(), Ordering::Release);
+        app.exit(0);
+        return Ok(true);
+    }
+    if dictations {
+        crate::pipeline::allow_new_dictations(app);
+    }
+    if launches {
+        crate::instance_handoff::resume(app);
+    }
+    if window {
+        crate::main_window::stay(app);
+    }
+    packed.map(|_| false)
 }
 
 /// The running program. None if an update has replaced it on disk: that must not start
@@ -230,6 +263,8 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
         && !crate::system::local_model_loaded(app)
         && !crate::app_dictation::has_sessions(app)
         && !crate::agent_api::is_asking(app)
+        && !crate::app_access::store(app).is_ok_and(|access| access.has_undeleted())
+        && !crate::media::sound::is_muted_from_afar()
         && !crate::api::auto_learn::is_watching()
         // The next dictation may continue the text of the last one.
         && crate::core::input_activity::since_last_paste() != crate::core::input_activity::SinceLastPaste::Quiet
@@ -240,7 +275,9 @@ fn pack(app: &AppHandle) -> std::io::Result<OwnedFd> {
     use tauri::Manager;
     let luggage = Luggage {
         window: crate::main_window::kept(),
+        open_window: crate::main_window::is_wanted(),
         checks: crate::background_checks::kept(),
+        access: crate::app_access::store(app).map(|access| access.kept()).unwrap_or_default(),
         agents: crate::agent_api::kept(app),
         diagnostics: crate::system::diagnostics::kept(),
         dictations: crate::system::dictation_records::recent().into_iter().rev().collect(),
@@ -260,32 +297,70 @@ fn pack(app: &AppHandle) -> std::io::Result<OwnedFd> {
 
 /// The last thing the exit handler does. Returns only if it did not work.
 pub(crate) fn leave(app: &AppHandle) {
-    use std::os::unix::process::CommandExt;
-    let number = PACKED.load(Ordering::Acquire);
-    let Some(executable) = executable().filter(|_| number >= 0) else { return };
-    let mut arguments = std::env::args_os();
-    let mut command = std::process::Command::new(executable);
-    if let Some(name) = arguments.next() {
-        command.arg0(name);
+    let packed = PACKED.load(Ordering::Acquire);
+    if packed < 0 {
+        return;
     }
-    let mut files = vec![number];
+    // Something may have changed since, such as a wish for the window.
+    let mut files = vec![pack(app).map_or(packed, IntoRawFd::into_raw_fd)];
     files.extend(crate::instance_handoff::keep(app).into_iter().flatten().map(IntoRawFd::into_raw_fd));
-    command.args(arguments).env(VARIABLE, files.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
-    crate::relaunch::hand_over_children(&mut command);
     unsafe {
         // Everything else closes with this copy, as libraries do not mark all their files.
         libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC);
-        for file in files {
-            libc::fcntl(file, libc::F_SETFD, 0);
+        for file in &files {
+            libc::fcntl(*file, libc::F_SETFD, 0);
         }
     }
-    let error = command.exec();
+    let error = become_next(executable(), &files);
     log::error!("could not turn into a fresh copy: {error}");
+}
+
+/// An update can take the program away at the last moment. The one that runs can always
+/// start again, only its name in the process list is then a different one.
+fn become_next(program: Option<std::path::PathBuf>, files: &[RawFd]) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    let start = |program: std::path::PathBuf| {
+        let mut arguments = std::env::args_os();
+        let mut command = std::process::Command::new(program);
+        if let Some(name) = arguments.next() {
+            command.arg0(name);
+        }
+        command.args(arguments).env(VARIABLE, files.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
+        crate::relaunch::hand_over_children(&mut command);
+        crate::system::plain_theme::ask_for(&mut command);
+        command.exec()
+    };
+    if let Some(program) = program {
+        let error = start(program);
+        log::warn!("could not start the program on disk again: {error}");
+    }
+    start("/proc/self/exe".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs in a process of its own, started by the test below.
+    #[test]
+    fn child_process() {
+        match std::env::var_os("VERENU_LEAN_TEST") {
+            Some(_) if std::env::var_os(VARIABLE).is_some() => println!("\nchild: arrived with {}", std::env::var(VARIABLE).unwrap()),
+            Some(_) => panic!("{}", become_next(Some("/nonexistent/verenu".into()), &[7, 8])),
+            None => {}
+        }
+    }
+
+    #[test]
+    fn a_program_that_is_gone_from_disk_still_starts_again() {
+        let name = format!("{}::child_process", module_path!().split_once("::").unwrap().1);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env("VERENU_LEAN_TEST", "1")
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&output.stdout).contains("child: arrived with 7,8"), "{output:?}");
+    }
 
     #[test]
     fn missing_parts_do_not_cost_the_others() {

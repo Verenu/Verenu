@@ -150,6 +150,9 @@ pub(crate) fn start_frontend_watchdog(app: &AppHandle, _readiness: FrontendReadi
     }
     #[cfg(target_os = "linux")]
     if crate::lean_tray::is_continuation() {
+        if crate::lean_tray::opens_window() {
+            show_main_window(app);
+        }
         return;
     }
     #[cfg(desktop)]

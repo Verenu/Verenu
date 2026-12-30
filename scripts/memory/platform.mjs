@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 export async function platformTools(folder, work, mark) {
   switch (process.platform) {
     case 'linux': return linux(mark);
-    case 'win32': return windows(folder);
+    case 'win32': return windows(folder, work);
     case 'darwin': return macos(folder, work);
     default: throw new Error(`No memory measurement for ${process.platform}`);
   }
@@ -122,9 +122,9 @@ function helper(command, args) {
   return { ask, stop: () => child.stdin.end() };
 }
 
-async function windows(folder) {
+async function windows(folder, work) {
   const { ask, stop } = helper('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(folder, 'windows.ps1')]);
-  await ask('hello');
+  await ask('hello', work);
   return {
     metric: 'Resident memory with shared pages divided by the processes that share them (QueryWorkingSet)',
     environment: (home) => ({ WEBVIEW2_USER_DATA_FOLDER: path.join(home, 'webview') }),
@@ -134,6 +134,7 @@ async function windows(folder) {
     reopen: again,
     // Not a clean exit. There is no console to interrupt, and closing the window only hides it.
     quit: (child) => child.kill(),
+    endRest: () => ask('end'),
     dispose: stop,
   };
 }

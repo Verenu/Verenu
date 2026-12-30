@@ -134,10 +134,10 @@ pub fn since_last_paste() -> SinceLastPaste {
 }
 
 /// Returns once nobody has used the keyboard or mouse for `pause`. False when this system
-/// cannot tell. Blocks, and learns nothing but that moment.
+/// cannot tell, or soon after `goes_on` says no. Blocks, and learns nothing but that moment.
 #[cfg(target_os = "linux")]
-pub fn wait_for_pause(pause: Duration) -> bool {
-    system::wait_for_pause(pause)
+pub fn wait_for_pause(pause: Duration, goes_on: impl Fn() -> bool) -> bool {
+    system::wait_for_pause(pause, goes_on).unwrap_or(false)
 }
 
 /// Hyprland and other compositors tell clients when the seat goes idle and when
@@ -145,6 +145,7 @@ pub fn wait_for_pause(pause: Duration) -> bool {
 #[cfg(target_os = "linux")]
 mod system {
     use super::*;
+    use std::os::fd::AsRawFd;
     use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
     use wayland_client::{
         globals::{registry_queue_init, GlobalListContents},
@@ -215,6 +216,9 @@ mod system {
     wayland_client::delegate_noop!(State: ignore WlSeat);
     wayland_client::delegate_noop!(State: ignore ExtIdleNotifierV1);
 
+    /// How soon a wait that nobody needs any more ends.
+    const ASK_EVERY: Duration = Duration::from_secs(1);
+
     struct Pause(bool);
 
     impl Dispatch<ExtIdleNotificationV1, ()> for Pause {
@@ -244,22 +248,31 @@ mod system {
     wayland_client::delegate_noop!(Pause: ignore ExtIdleNotifierV1);
 
     /// A connection of its own, which ends with the answer.
-    pub(super) fn wait_for_pause(pause: Duration) -> bool {
-        let wait = || {
-            let conn = Connection::connect_to_env().ok()?;
-            let (globals, mut queue) = registry_queue_init::<Pause>(&conn).ok()?;
-            let handle = queue.handle();
-            let seat: WlSeat = globals.bind(&handle, 1..=1, ()).ok()?;
-            // Older versions count a playing video as use, and would wait for its end.
-            let notifier: ExtIdleNotifierV1 = globals.bind(&handle, 2..=2, ()).ok()?;
-            notifier.get_input_idle_notification(pause.as_millis() as u32, &seat, &handle, ());
-            let mut state = Pause(false);
-            while !state.0 {
-                queue.blocking_dispatch(&mut state).ok()?;
+    pub(super) fn wait_for_pause(pause: Duration, goes_on: impl Fn() -> bool) -> Option<bool> {
+        let conn = Connection::connect_to_env().ok()?;
+        let (globals, mut queue) = registry_queue_init::<Pause>(&conn).ok()?;
+        let handle = queue.handle();
+        let seat: WlSeat = globals.bind(&handle, 1..=1, ()).ok()?;
+        // Older versions count a playing video as use, and would wait for its end.
+        let notifier: ExtIdleNotifierV1 = globals.bind(&handle, 2..=2, ()).ok()?;
+        notifier.get_input_idle_notification(pause.as_millis() as u32, &seat, &handle, ());
+        let mut state = Pause(false);
+        loop {
+            queue.dispatch_pending(&mut state).ok()?;
+            if state.0 || !goes_on() {
+                return Some(state.0);
             }
-            Some(())
-        };
-        wait().is_some()
+            queue.flush().ok()?;
+            let Some(guard) = queue.prepare_read() else { continue };
+            let mut ready = libc::pollfd { fd: guard.connection_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: one valid entry, and its descriptor lives as long as `guard`.
+            if unsafe { libc::poll(&mut ready, 1, ASK_EVERY.as_millis() as i32) } > 0 {
+                match guard.read() {
+                    Err(wayland_client::backend::WaylandError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                    read => drop(read.ok()?),
+                }
+            }
+        }
     }
 
     fn connect() -> Option<Client> {
@@ -508,6 +521,12 @@ mod tests {
     #[test]
     #[ignore = "needs a Wayland session"]
     fn input_activity_live() {
+        #[cfg(target_os = "linux")]
+        {
+            let begun = Instant::now();
+            assert!(!wait_for_pause(Duration::from_secs(3600), || begun.elapsed() < Duration::from_millis(1500)));
+            assert!((ms(1500)..ms(4000)).contains(&begun.elapsed()), "{:?}", begun.elapsed());
+        }
         paste_finished();
         for _ in 0..std::env::var("VERENU_ACTIVITY_SECONDS")
             .ok()
