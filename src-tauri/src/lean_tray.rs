@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd, RawFd};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -43,6 +44,33 @@ static INSTANCE: Mutex<Option<[OwnedFd; 2]>> = Mutex::new(None);
 static ARRIVED: OnceLock<Mutex<Luggage>> = OnceLock::new();
 static PACKED: AtomicI32 = AtomicI32::new(-1);
 
+/// The pipe and the folder that an AppImage's launcher left open in this process. It takes
+/// the program away again as soon as they are closed.
+static MOUNT: OnceLock<Vec<(RawFd, PathBuf)>> = OnceLock::new();
+
+/// What this process was started with and holds the folder of the AppImage in place.
+fn mount(folder: &Path) -> Vec<(RawFd, PathBuf)> {
+    let Ok(files) = std::fs::read_dir("/proc/self/fd") else { return Vec::new() };
+    files
+        .flatten()
+        .filter_map(|file| {
+            let number: RawFd = file.file_name().to_str()?.parse().ok()?;
+            let target = std::fs::read_link(file.path()).ok()?;
+            let given = number > 2 && unsafe { libc::fcntl(number, libc::F_GETFD) } == 0;
+            (given && (target.starts_with(folder) || target.to_string_lossy().starts_with("pipe:"))).then_some((number, target))
+        })
+        .collect()
+}
+
+/// Lets the next copy have them too, unless a number belongs to something else by now.
+fn pass_on(mount: &[(RawFd, PathBuf)]) {
+    for (number, target) in mount {
+        if std::fs::read_link(format!("/proc/self/fd/{number}")).is_ok_and(|now| now == *target) {
+            unsafe { libc::fcntl(*number, libc::F_SETFD, 0) };
+        }
+    }
+}
+
 /// Whether this copy continues an earlier one, so it is not a launch.
 pub(crate) fn is_continuation() -> bool {
     ARRIVED.get().is_some()
@@ -55,6 +83,9 @@ pub(crate) fn is_leaving() -> bool {
 
 /// Reads what the copy before left. Runs before any thread starts.
 pub(crate) fn arrive() {
+    if let Some(folder) = std::env::var_os("APPDIR").filter(|folder| !folder.is_empty()) {
+        let _ = MOUNT.set(mount(Path::new(&folder)));
+    }
     let Some(value) = std::env::var_os(VARIABLE) else { return };
     std::env::remove_var(VARIABLE);
     let mut numbers = value.to_str().unwrap_or_default().split(',').map_while(|value| value.parse::<RawFd>().ok()).filter(|number| *number > 2);
@@ -179,7 +210,7 @@ fn depart(app: &AppHandle) -> std::io::Result<bool> {
 
 /// The running program. None if an update has replaced it on disk: that must not start
 /// behind the user's back.
-fn executable() -> Option<std::path::PathBuf> {
+fn executable() -> Option<PathBuf> {
     std::fs::read_link("/proc/self/exe").ok().filter(|path| path.is_file())
 }
 
@@ -238,15 +269,16 @@ pub(crate) fn leave(app: &AppHandle) {
             libc::fcntl(*file, libc::F_SETFD, 0);
         }
     }
+    pass_on(MOUNT.get().map(Vec::as_slice).unwrap_or_default());
     let error = become_next(executable(), &files);
     log::error!("could not turn into a fresh copy: {error}");
 }
 
 /// An update can take the program away at the last moment. The one that runs can always
 /// start again, only its name in the process list is then a different one.
-fn become_next(program: Option<std::path::PathBuf>, files: &[RawFd]) -> std::io::Error {
+fn become_next(program: Option<PathBuf>, files: &[RawFd]) -> std::io::Error {
     use std::os::unix::process::CommandExt;
-    let start = |program: std::path::PathBuf| {
+    let start = |program: PathBuf| {
         let mut arguments = std::env::args_os();
         let mut command = std::process::Command::new(program);
         if let Some(name) = arguments.next() {
@@ -286,6 +318,25 @@ mod tests {
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&output.stdout).contains("child: arrived with 7,8"), "{output:?}");
+    }
+
+    #[test]
+    fn what_keeps_an_appimage_mounted_is_passed_on() {
+        use std::os::fd::AsRawFd;
+        let flags = |number| unsafe { libc::fcntl(number, libc::F_GETFD) };
+        let folder = std::env::temp_dir().join(format!("verenu-mount-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (given, own) = (File::open(&folder).unwrap(), File::open(&folder).unwrap());
+        // As the launcher of an AppImage leaves it. Rust closes its own files on `exec`.
+        unsafe { libc::fcntl(given.as_raw_fd(), libc::F_SETFD, 0) };
+        let mut found = mount(&folder);
+        found.retain(|(_, target)| *target == folder);
+        assert_eq!(found, [(given.as_raw_fd(), folder.clone())]);
+
+        unsafe { libc::fcntl(given.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+        pass_on(&[found[0].clone(), (own.as_raw_fd(), "/somewhere/else".into())]);
+        assert_eq!((flags(given.as_raw_fd()), flags(own.as_raw_fd())), (0, libc::FD_CLOEXEC));
+        std::fs::remove_dir(&folder).unwrap();
     }
 
     #[test]
