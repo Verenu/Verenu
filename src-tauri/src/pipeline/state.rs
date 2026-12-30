@@ -409,6 +409,21 @@ pub(crate) fn is_dictating(app: &AppHandle) -> bool {
     app.state::<SharedState>().lock().is_ok_and(|st| !st.lifecycle.is_idle())
 }
 
+/// Whether nothing of a dictation is left to do or to offer: none runs, the pill has left,
+/// and no recording waits for Undo or Retry.
+#[cfg(target_os = "linux")]
+pub(crate) fn rests(app: &AppHandle) -> bool {
+    let fresh = |at: std::time::Instant, window| at.elapsed() < window;
+    !super::pill::is_on_screen()
+        && app.state::<SharedState>().lock().is_ok_and(|st| {
+            st.lifecycle.is_idle()
+                && !st.restarting
+                && !st.cancelled_capture.as_ref().is_some_and(|kept| fresh(kept.captured_at, CANCEL_RESUME_WINDOW))
+                && !st.retry_capture.as_ref().is_some_and(|kept| fresh(kept.captured_at, RETRY_WINDOW))
+                && !st.paste_failure.as_ref().is_some_and(|kept| fresh(kept.captured_at, RETRY_WINDOW))
+        })
+}
+
 /// Refuses new dictations from now on. False when one is running, which then goes on.
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub(crate) fn hold_new_dictations(app: &AppHandle) -> bool {

@@ -24,14 +24,14 @@ static DRAWN: AtomicBool = AtomicBool::new(false);
 static LISTENING: AtomicBool = AtomicBool::new(false);
 /// The page is doing something that ends with it, such as following an update.
 static BUSY: AtomicBool = AtomicBool::new(false);
-static WAITING: Mutex<Vec<(&'static str, serde_json::Value)>> = Mutex::new(Vec::new());
+static WAITING: Mutex<Vec<(String, serde_json::Value)>> = Mutex::new(Vec::new());
 static KEPT: Mutex<BTreeMap<String, serde_json::Value>> = Mutex::new(BTreeMap::new());
 static MISSED: Mutex<Missed> = Mutex::new(Missed { failure: None, transcribed: false, storage_full: false });
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 
 /// What happened to dictations while no page was listening.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
 pub(crate) struct Missed {
     failure: Option<String>,
     transcribed: bool,
@@ -43,6 +43,35 @@ struct Frame {
     size: [u32; 2],
     at: [i32; 2],
     maximized: bool,
+}
+
+/// What a fresh copy of the process needs so the next window is the same as without it.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct Kept {
+    waiting: Vec<(String, serde_json::Value)>,
+    memory: BTreeMap<String, serde_json::Value>,
+    missed: Missed,
+    frame: Option<Frame>,
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn kept() -> Kept {
+    Kept {
+        waiting: lock(&WAITING).iter().map(|(event, payload)| (event.to_string(), payload.clone())).collect(),
+        memory: lock(&KEPT).clone(),
+        missed: lock(&MISSED).clone(),
+        frame: *lock(&FRAME),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn restore_kept(kept: Kept) {
+    *lock(&WAITING) = kept.waiting;
+    *lock(&KEPT) = kept.memory;
+    *lock(&MISSED) = kept.missed;
+    *lock(&FRAME) = kept.frame;
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -66,8 +95,8 @@ pub(crate) fn tell(app: &AppHandle, event: &'static str, payload: impl Serialize
         drop(waiting);
         let _ = app.emit(event, payload);
     } else {
-        waiting.retain(|(name, _)| *name != event);
-        waiting.push((event, payload));
+        waiting.retain(|(name, _)| name != event);
+        waiting.push((event.to_string(), payload));
     }
 }
 
@@ -269,6 +298,8 @@ pub(crate) fn retire(app: &AppHandle) {
                 return;
             }
             log::info!("the main window and its page were closed");
+            #[cfg(target_os = "linux")]
+            crate::lean_tray::settle(&owner);
         });
     });
 }
@@ -315,7 +346,7 @@ pub(crate) fn page_listening(app: AppHandle) -> Missed {
         std::mem::take(&mut *waiting)
     };
     for (event, payload) in waiting {
-        let _ = app.emit(event, payload);
+        let _ = app.emit(&event, payload);
     }
     std::mem::take(&mut *lock(&MISSED))
 }

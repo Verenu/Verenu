@@ -88,6 +88,45 @@ struct Identity {
     secret: String,
 }
 
+/// Lets apps that found this run find its fresh copy at the same place, with the same secret.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(serde::Deserialize, Serialize)]
+pub(crate) struct Kept {
+    port: u16,
+    instance: String,
+    secret: String,
+    denied: VecDeque<TokenDigest>,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct Port(u16);
+
+#[cfg(target_os = "linux")]
+pub(crate) fn kept(app: &AppHandle) -> Option<Kept> {
+    let identity = app.try_state::<Arc<Identity>>()?;
+    let approvals = app.try_state::<Arc<Mutex<Approvals>>>()?;
+    let approvals = approvals.lock().ok()?;
+    Some(Kept {
+        port: app.try_state::<Port>()?.0,
+        instance: identity.instance.clone(),
+        secret: identity.secret.clone(),
+        denied: approvals.denied.clone(),
+    })
+}
+
+/// Whether the user has a request to answer, or refused one a moment ago. The limits on new
+/// requests count from there and must not start over.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_asking(app: &AppHandle) -> bool {
+    app.try_state::<Arc<Mutex<Approvals>>>().is_some_and(|approvals| {
+        approvals.lock().is_ok_and(|approvals| {
+            approvals.pending.as_ref().is_some_and(|pending| pending.expires > Instant::now())
+                || approvals.refusals.iter().any(|at| at.elapsed() < DENIAL_WINDOW)
+                || approvals.prompts.iter().any(|at| at.elapsed() < PROMPT_WINDOW)
+        })
+    })
+}
+
 impl Identity {
     fn new() -> Self {
         Self { instance: uuid::Uuid::new_v4().to_string(), secret: native_host::hex(&rand::random::<[u8; 32]>()) }
@@ -398,13 +437,24 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     } else {
         0
     };
-    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
+    #[cfg(target_os = "linux")]
+    let kept = crate::lean_tray::agents();
+    #[cfg(not(target_os = "linux"))]
+    let kept: Option<Kept> = None;
+    let bind = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
+    // Another program can have taken the port meanwhile. Then this run gets a new secret too.
+    let kept = kept.and_then(|kept| bind(kept.port).ok().map(|listener| (listener, kept)));
+    let (listener, identity, denied) = match kept {
+        Some((listener, kept)) => (listener, Identity { instance: kept.instance, secret: kept.secret }, kept.denied),
+        None => (bind(port)?, Identity::new(), VecDeque::new()),
+    };
     listener.set_nonblocking(true)?;
     let actual_port = listener.local_addr()?.port();
-    let identity = Arc::new(Identity::new());
+    app.manage(Port(actual_port));
+    let identity = Arc::new(identity);
     publish_discovery(actual_port, &identity)?;
     app.manage(identity.clone());
-    let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, ..Default::default() }));
+    let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, denied, ..Default::default() }));
     app.manage(approvals.clone());
     let state = Agent {
         app,

@@ -5,6 +5,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 ## Unreleased
 
 - Fixed settings under **Settings → Text** sometimes not being saved when you change one again right away, such as correcting the send phrase just after pressing Enter. Verenu showed an error and kept the older value.
+- On Linux, Verenu needs about 41 MB in the tray, down from about 320 MB. It loads the web engine only when a window opens. About 15 seconds after you close the window, with nothing left to do, Verenu quietly starts over in the tray to give the engine's memory back. Dictation shortcuts pause for about half a second then.
 - On Linux, Verenu draws the dictation pill itself instead of keeping a web page open for it. It looks and moves the same, and no web renderer runs any more while Verenu is in the tray. If something about it is wrong for you, **Settings > Developer > Developer Settings > Web pill** brings the old one back.
 - Closing the main window frees the memory its page used. Before, the page kept running in the background. Opening Verenu again brings you back to the same page. If something you typed is not saved, or a model is still downloading, the page stays until that is done.
 - **Settings > Developer > Resources** lists Verenu's own main process, so the rows add up to the total. Windows and macOS now show a size for each process too.

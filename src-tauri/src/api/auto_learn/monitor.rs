@@ -76,6 +76,12 @@ pub(super) fn active_monitors() -> &'static Mutex<HashSet<String>> {
     ACTIVE_MONITORS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+/// Whether it still looks at a text field for corrections.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_watching() -> bool {
+    active_monitors().lock().is_ok_and(|active| !active.is_empty())
+}
+
 pub(super) struct MonitorKeyGuard {
     key: String,
 }

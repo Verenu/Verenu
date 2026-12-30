@@ -148,6 +148,10 @@ pub(crate) fn start_frontend_watchdog(app: &AppHandle, _readiness: FrontendReadi
     if !crate::pipeline::failover::offer_restored_capture_pill(app) {
         crate::pipeline::show_pill(app, "idle");
     }
+    #[cfg(target_os = "linux")]
+    if crate::lean_tray::is_continuation() {
+        return;
+    }
     #[cfg(desktop)]
     crate::update_restart::show_after_start(app);
     #[cfg(not(desktop))]

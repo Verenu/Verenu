@@ -90,7 +90,7 @@ const rules = [
   [/^src-tauri\/icons\//, ['rust', 'frontend']],
   [/^src-tauri\/android\//, ['android']],
   [/^src-tauri\/src\/local_(stt|llm)\//, ['rust', 'arm64']],
-  [/^src-tauri\/src\/(lib|api\/updater|media\/nvidia_reuse|system\/platform)\.rs$/, ['rust', 'arm64']],
+  [/^src-tauri\/src\/(lib|api\/updater|media\/nvidia_reuse|system\/(mod|lazy_webkit|platform))\.rs$/, ['rust', 'arm64']],
   [/^(src-tauri\/(src|testdata|examples)\/|resources\/|tests\/fixtures\/)/, ['rust']],
   [/^tests\/(browser|dev-session)\//, ['session tests']],
   [/^tests\/(integration|smoke|baselines)\//, ['renderer tests']],

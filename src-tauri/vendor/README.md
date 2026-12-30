@@ -15,6 +15,9 @@ dropped concurrently. Sharing the whole main-thread context avoids cloning its
 non-atomic internals. Native access still follows the existing main-thread
 dispatch checks, and the event loop retains an owner through shutdown.
 
+A second patch leaves out the version check of WebKitGTK at start. It would load the
+engine in a Verenu that only sits in the tray (`src-tauri/src/system/lazy_webkit.rs`).
+
 The original runtime aborts during the following display-dependent reproducer:
 
 ```sh

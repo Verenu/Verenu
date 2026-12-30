@@ -383,6 +383,11 @@ pub(crate) fn initialize_pill(app: &AppHandle) {
     create_pill_if_needed(app);
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn pill_is_page(app: &AppHandle) -> bool {
+    matches!(PillWindow::find(app), Some(PillWindow::Page(_)))
+}
+
 /// Follows a choice between the native pill and the page. One on screen stays until it has left.
 #[cfg(target_os = "linux")]
 pub(crate) fn replace_pill(app: &AppHandle) {

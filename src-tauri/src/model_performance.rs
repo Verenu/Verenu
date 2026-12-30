@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ModelPerformance {
     pub task: String,
     pub id: String,
@@ -49,6 +49,13 @@ pub fn snapshot() -> Vec<ModelPerformance> {
         .lock()
         .map(|samples| samples.values().cloned().collect())
         .unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+pub fn restore(samples: Vec<ModelPerformance>) {
+    if let Ok(mut known) = SAMPLES.get_or_init(Default::default).lock() {
+        known.extend(samples.into_iter().map(|sample| (format!("{}/{}", sample.task, sample.id), sample)));
+    }
 }
 
 pub fn prioritize(chain: &mut [(String, String)], task: &str, samples: &[ModelPerformance]) {

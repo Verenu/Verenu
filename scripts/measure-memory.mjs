@@ -21,7 +21,7 @@ const usage = `Usage: node scripts/measure-memory.mjs --app PATH [--app PATH ...
   --app PATH        release executable. Several are measured in turns, run by run
   --runs N          launches per app (default 5)
   --open-ms N       wait with the window open before measuring (default 20000)
-  --tray-ms N       wait after closing the window (default 20000)
+  --tray-ms N       wait after closing the window (default 30000)
   --idle-ms N       wait after the dictation for the last state (default 180000)
   --dictations N    dictations before the third state (default 1)
   --speak-ms N      length of each dictation (default 3000)
@@ -36,7 +36,7 @@ const usage = `Usage: node scripts/measure-memory.mjs --app PATH [--app PATH ...
 const { values: args } = parseArgs({
   options: {
     app: { type: 'string', multiple: true }, runs: { type: 'string', default: '5' },
-    'open-ms': { type: 'string', default: '20000' }, 'tray-ms': { type: 'string', default: '20000' },
+    'open-ms': { type: 'string', default: '20000' }, 'tray-ms': { type: 'string', default: '30000' },
     'idle-ms': { type: 'string', default: '180000' }, dictations: { type: 'string', default: '1' },
     'speak-ms': { type: 'string', default: '3000' }, history: { type: 'string', default: '2000' },
     setting: { type: 'string', multiple: true, default: [] }, play: { type: 'string' },

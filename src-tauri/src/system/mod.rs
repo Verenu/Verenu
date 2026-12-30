@@ -5,6 +5,7 @@ pub mod connectivity;
 pub mod diagnostics;
 pub mod diagnostic_journal;
 pub mod dictation_records;
+mod fixed_word;
 pub mod icons;
 pub mod logger;
 #[cfg(target_os = "linux")]
@@ -13,6 +14,8 @@ pub(crate) mod output_duck;
 pub mod mac_app;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod linux_proc;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(crate) mod lazy_webkit;
 #[cfg(target_os = "linux")]
 pub mod linux_titlebar;
 #[cfg(target_os = "linux")]
@@ -80,6 +83,16 @@ pub(crate) fn local_model_download_running(app: &tauri::AppHandle) -> bool {
 
     app.state::<crate::local_stt::LocalTranscriptionManager>().is_downloading()
         || app.state::<crate::local_llm::LocalLlmManager>().is_downloading()
+}
+
+/// A model in memory answers at once. Loading it again would slow down the next dictation.
+#[cfg(target_os = "linux")]
+pub(crate) fn local_model_loaded(app: &tauri::AppHandle) -> bool {
+    use tauri::Manager;
+
+    let stt = app.state::<crate::local_stt::LocalTranscriptionManager>().state();
+    let llm = app.state::<crate::local_llm::LocalLlmManager>().state();
+    stt.is_loaded || stt.is_loading || llm.is_loaded || llm.is_loading
 }
 
 pub(crate) fn shutdown_local_models(app: &tauri::AppHandle) {

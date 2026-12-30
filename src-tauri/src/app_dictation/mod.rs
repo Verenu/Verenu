@@ -105,6 +105,11 @@ pub(crate) fn manage(app: &AppHandle) {
     app.manage(AppDictations::default());
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn has_sessions(app: &AppHandle) -> bool {
+    app.try_state::<AppDictations>().is_some_and(|sessions| sessions.lock().iter().any(|session| !session.expired(Instant::now())))
+}
+
 pub(crate) fn find(app: &AppHandle, owner: &str, id: uuid::Uuid) -> Option<AppSession> {
     app.state::<AppDictations>().find(owner, id, Instant::now())
 }
