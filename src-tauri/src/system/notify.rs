@@ -1,6 +1,4 @@
 use tauri::AppHandle;
-#[cfg(windows)]
-use tauri::Emitter;
 #[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
 
