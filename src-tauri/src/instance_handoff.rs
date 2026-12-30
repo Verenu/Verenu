@@ -57,6 +57,7 @@ struct Running {
     stopped: Arc<AtomicBool>,
     /// Held from the moment a launch is read until Verenu has acted on it. Says whether
     /// launches are turned away for now, which makes them try again.
+    #[cfg(target_os = "linux")]
     paused: Arc<Mutex<bool>>,
     /// For `keep`. Weak, so a launch is refused and not left waiting once nobody answers.
     #[cfg(target_os = "linux")]
@@ -252,6 +253,7 @@ fn serve(primary: Primary, uid: u32, on_launch: impl Fn(Vec<String>) + Send + 's
         socket,
         lock: Mutex::new(Some(lock)),
         stopped: stopped.clone(),
+        #[cfg(target_os = "linux")]
         paused: paused.clone(),
         #[cfg(target_os = "linux")]
         listener: Arc::downgrade(&listener),
