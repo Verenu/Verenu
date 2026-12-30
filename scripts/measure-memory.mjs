@@ -6,7 +6,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { cpus, release, tmpdir, totalmem } from 'node:os';
 import path from 'node:path';
@@ -27,10 +27,11 @@ const usage = `Usage: node scripts/measure-memory.mjs --app PATH [--app PATH ...
   --speak-ms N      length of each dictation (default 3000)
   --history N       made-up history entries in the profile (default 2000)
   --setting K=JSON  extra setting for the profile, can be repeated
-  --play COMMAND    shell command that feeds a virtual microphone during the run
+  --play COMMAND    shell command that feeds a virtual microphone during the run.
+                    It has to stay in the foreground, or it is left running afterwards
   --skip-dictation  for machines without any microphone. States 3 and 4 are left out
   --out FILE        write every sample as JSON
-  --keep DIR        keep profiles and logs here
+  --keep DIR        keep profiles and logs in a new folder in here
 `;
 
 const { values: args } = parseArgs({
@@ -195,20 +196,28 @@ async function launch(app, data, env, log) {
   return { child, begun, alive };
 }
 
+/** From then on, its number can belong to another process. */
+function ended(child) { return child.exitCode !== null || child.signalCode !== null; }
+
 async function quit(tools, running) {
-  const members = await tools.processes(running.child.pid).catch(() => []);
+  // Windows remembers from this whose processes they are.
+  if (!ended(running.child)) await tools.processes(running.child.pid).catch(() => {});
   tools.quit(running.child);
-  await until('Verenu to quit', 15000, () => running.child.exitCode !== null || running.child.signalCode !== null, 50).catch(() => running.child.kill('SIGKILL'));
+  await until('Verenu to quit', 15000, () => ended(running.child), 50).catch(() => running.child.kill('SIGKILL'));
   await sleep(500);
-  for (const { pid } of members) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+  // Helpers that a crash left behind. macOS ends them itself.
+  await tools.endRest?.();
 }
 
-const work = args.keep ? path.resolve(args.keep) : mkdtempSync(path.join(tmpdir(), 'verenu-memory-'));
-mkdirSync(work, { recursive: true });
-const mark = `verenu-memory-${process.pid}`;
+const parent = args.keep ? path.resolve(args.keep) : tmpdir();
+mkdirSync(parent, { recursive: true });
+// Always a new folder, because on Windows it also tells which WebView2 belongs to this run.
+// Windows can hand out a shortened name for the temporary folder, and other programs then report the full one.
+const work = realpathSync.native(mkdtempSync(path.join(parent, 'verenu-memory-')));
+const mark = randomBytes(16).toString('hex');
 const tools = await platformTools(path.join(here, 'memory'), work, mark);
 const provider = await startProvider();
-const speaker = args.play ? spawn(args.play, { shell: true, stdio: 'ignore', detached: process.platform !== 'win32' }) : null;
+let speaker;
 
 function environment(home) {
   const data = path.join(home, 'data');
@@ -298,6 +307,7 @@ const report = {
 };
 const save = () => args.out && writeFileSync(args.out, JSON.stringify(report, null, 1));
 try {
+  if (args.play) speaker = spawn(args.play, { shell: true, stdio: 'ignore', detached: process.platform !== 'win32' });
   const templates = [];
   for (const [index, { app }] of report.apps.entries()) templates.push(await prepare(app, index));
   for (let run = 0; run < counts.runs; run++) {
@@ -318,7 +328,13 @@ try {
   }
 } finally {
   provider.close();
-  if (speaker?.pid) { try { process.platform === 'win32' ? speaker.kill() : process.kill(-speaker.pid); } catch {} }
+  if (speaker?.pid && !ended(speaker)) {
+    try {
+      // The player runs below a shell. Windows has no group to end both with.
+      if (process.platform === 'win32') { await tools.processes(speaker.pid); await tools.endRest(); }
+      else process.kill(-speaker.pid);
+    } catch {}
+  }
   tools.dispose?.();
 }
 report.summary = summarize(report);
