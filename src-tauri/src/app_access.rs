@@ -499,7 +499,9 @@ mod tests {
             let kept = access.get(&[7; 32]).unwrap();
             assert_eq!((kept.id, kept.scopes, kept.expires_at), (granted.id.clone(), granted.scopes.clone(), granted.expires_at));
             assert!(!kept.persistent && kept.last_used_at.is_some());
-            assert!(kept.expires <= granted.expires, "a restart must not give more time");
+            // What is left is counted in whole milliseconds of the wall clock.
+            let rounding = Duration::from_millis(1);
+            assert!(kept.expires <= granted.expires.map(|at| at + rounding), "a restart must not give more time");
         }
         assert_eq!(access.list().len(), 3);
         std::thread::sleep(Duration::from_millis(320));
