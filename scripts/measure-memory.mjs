@@ -196,20 +196,20 @@ async function launch(app, data, env, log) {
 }
 
 async function quit(tools, running) {
-  const members = await tools.processes(running.child.pid).catch(() => []);
+  // Windows remembers from this whose processes they are.
+  await tools.processes(running.child.pid).catch(() => {});
   tools.quit(running.child);
   await until('Verenu to quit', 15000, () => running.child.exitCode !== null || running.child.signalCode !== null, 50).catch(() => running.child.kill('SIGKILL'));
   await sleep(500);
-  // Windows cannot tell every helper from those of a Verenu someone uses on this computer.
-  if (tools.endRest) return tools.endRest();
-  for (const { pid } of members) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+  // Helpers that a crash left behind. macOS ends them itself.
+  await tools.endRest?.();
 }
 
 const chosen = args.keep ? path.resolve(args.keep) : mkdtempSync(path.join(tmpdir(), 'verenu-memory-'));
 mkdirSync(chosen, { recursive: true });
 // Windows can hand out a shortened name for the temporary folder, and other programs then report the full one.
 const work = realpathSync.native(chosen);
-const mark = `verenu-memory-${process.pid}`;
+const mark = randomBytes(16).toString('hex');
 const tools = await platformTools(path.join(here, 'memory'), work, mark);
 const provider = await startProvider();
 const speaker = args.play ? spawn(args.play, { shell: true, stdio: 'ignore', detached: process.platform !== 'win32' }) : null;
