@@ -18,7 +18,9 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// GTK reads its variable when it starts and again in `end`, and programs that Verenu opens
 /// get it too. So it may name the empty theme only while GTK starts. By then GTK has threads,
 /// and `setenv` could pull the list away from under one of them. That is why the copy before
-/// puts both values in, and only the first letters change here.
+/// puts both values in, and only the first letters change here. A single byte cannot be read
+/// half written, so a thread that looks for a variable meanwhile finds the old name or the new
+/// one, and no string moves or ends.
 const THEME: &[u8] = b"GTK_THEME=";
 /// What the start script of the AppImage or the Arch package, or the user, had set.
 const SET_ASIDE: &[u8] = b"gTK_THEME=";
