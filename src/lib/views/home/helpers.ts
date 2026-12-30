@@ -1,7 +1,7 @@
 import type { UpdateInfo } from '../../stores';
 import { updateActionLabel } from '../../updateActions';
-import { appBadges } from '../../appBadges.svelte';
 import { normalizeExe, type InstalledApp } from '../../appMappings';
+import { appBadges } from '../../appBadges.svelte';
 
 export interface Entry {
   id: number;

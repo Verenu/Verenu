@@ -1141,11 +1141,11 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       );
       return undefined as T;
     }
-    case 'get_app_badge_names':
-      return {} as T;
     case 'get_app_icon':
     case 'get_site_icon':
       return null as T;
+    case 'get_app_badge_names':
+      return {} as T;
     case 'get_context_dictionary': {
       const contextId = Number(args?.contextId ?? args?.context_id);
       return devEffectiveContextDictionaryRows(contextId) as T;
