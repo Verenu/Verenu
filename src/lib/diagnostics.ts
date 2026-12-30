@@ -54,6 +54,7 @@ export interface ChildProcessSnapshot {
 export interface ResourceSnapshot {
   observed_at_ms: number; cpu_percent?: number | null; resident_bytes?: number | null;
   private_bytes?: number | null; peak_resident_bytes?: number | null; process_count?: number | null;
+  main_process?: ChildProcessSnapshot | null;
   child_processes: ChildProcessSnapshot[]; read_bytes_total?: number | null; write_bytes_total?: number | null;
   read_bytes_per_sec?: number | null; write_bytes_per_sec?: number | null; thread_count?: number | null;
   handle_count?: number | null; gpu_memory_bytes?: number | null; uptime_ms?: number | null;
@@ -150,6 +151,22 @@ export function formatBytes(bytes: number | null | undefined): string {
   const units = ['KiB', 'MiB', 'GiB', 'TiB']; let value = bytes; let unit = 'B';
   for (const next of units) { value /= 1_024; unit = next; if (value < 1_024) break; }
   return `${value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2)} ${unit}`;
+}
+
+export interface ProcessRow { label: string; key: string; bytes: number | null; cpu: number | null; }
+
+/** Verenu, its helpers, and whatever the list left out, so the rows add up to the total. */
+export function processRows(resource: ResourceSnapshot | null): ProcessRow[] {
+  if (!resource) return [];
+  const row = (one: ChildProcessSnapshot, key: string, label = one.label): ProcessRow =>
+    ({ label, key, bytes: one.resident_bytes ?? null, cpu: one.cpu_percent ?? null });
+  const rows = resource.child_processes.map((child, i) => row(child, `${child.label}-${child.pid ?? i}`));
+  if (resource.main_process) rows.push(row(resource.main_process, 'main', 'Verenu (main process)'));
+  rows.sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
+  const rest = (resource.resident_bytes ?? 0) - rows.reduce((sum, one) => sum + (one.bytes ?? 0), 0);
+  // An older snapshot has no main process, so what is missing cannot be named.
+  if (resource.main_process && rest >= 1_048_576) rows.push({ label: 'Other processes', key: 'rest', bytes: rest, cpu: null });
+  return rows;
 }
 
 export function unknown(value: unknown): string { if (value == null || value === '') return 'Unavailable'; if (typeof value === 'boolean') return value ? 'Yes' : 'No'; return String(value); }

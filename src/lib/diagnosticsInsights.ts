@@ -2,6 +2,7 @@ import {
   formatBytes,
   formatDuration,
   p95,
+  processRows,
   type DiagnosticsSnapshot,
   type FrontendIpcMetric,
   type OperationMetric,
@@ -302,8 +303,8 @@ export function buildReport(snapshot: DiagnosticsSnapshot, frontend: readonly Fr
   if (resource) {
     out.push('', '## Resources');
     out.push(`cpu ${resource.cpu_percent?.toFixed(1) ?? '?'}% · rss ${formatBytes(resource.resident_bytes)} (peak ${formatBytes(resource.peak_resident_bytes)}) · procs ${resource.process_count ?? '?'} · threads ${resource.thread_count ?? '?'}`);
-    for (const child of [...resource.child_processes].sort((a, b) => (b.resident_bytes ?? 0) - (a.resident_bytes ?? 0)).slice(0, 5)) {
-      out.push(`  ${child.label}: ${formatBytes(child.resident_bytes)} cpu ${child.cpu_percent?.toFixed(1) ?? '?'}%`);
+    for (const one of processRows(resource).slice(0, 6)) {
+      out.push(`  ${one.label}: ${formatBytes(one.bytes)} cpu ${one.cpu?.toFixed(1) ?? '?'}%`);
     }
   }
 

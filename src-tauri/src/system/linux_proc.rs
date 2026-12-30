@@ -193,19 +193,21 @@ pub(crate) fn fill_resource_snapshot(
             read_total = read_total.saturating_add(io.read_bytes);
             write_total = write_total.saturating_add(io.write_bytes);
         }
-        if *pid != root && children.len() < 16 {
-            children.push(crate::system::diagnostics::ChildProcessSnapshot {
-                label: stat.comm,
-                pid: Some(*pid),
-                resident_bytes,
-                thread_count: Some(stat.num_threads.max(1)),
-                ..Default::default()
-            });
+        let process = crate::system::diagnostics::ChildProcessSnapshot {
+            label: stat.comm,
+            pid: Some(*pid),
+            resident_bytes,
+            thread_count: Some(stat.num_threads.max(1)),
+            ..Default::default()
+        };
+        if *pid == root {
+            sample.main_process = Some(process);
+        } else if children.len() < 16 {
+            children.push(process);
         }
     }
 
-    let resident_mb = resident_total / (1024 * 1024);
-    sample.resident_bytes = (resident_mb > 0).then_some(resident_mb.saturating_mul(1024 * 1024));
+    sample.resident_bytes = (resident_total > 0).then_some(resident_total);
     sample.thread_count = (thread_count > 0).then_some(thread_count);
     sample.child_processes = children;
     sample.read_bytes_total = Some(read_total);
@@ -301,7 +303,11 @@ mod tests {
         fill_resource_snapshot(&mut sample, std::process::id());
         let resident = sample.resident_bytes.expect("root memory");
         assert!(resident > 0);
-        assert_eq!(resident % (1024 * 1024), 0);
+        let main = sample.main_process.expect("main process");
+        assert_eq!(main.pid, Some(std::process::id()));
+        assert!(sample.child_processes.iter().all(|child| child.pid != main.pid));
+        let listed = std::iter::once(&main).chain(&sample.child_processes).filter_map(|one| one.resident_bytes);
+        assert_eq!(listed.sum::<u64>(), resident);
         assert!(sample.process_count.unwrap() >= 1);
         assert!(sample.thread_count.unwrap() >= 1);
         assert!(sample.read_bytes_total.is_some());
