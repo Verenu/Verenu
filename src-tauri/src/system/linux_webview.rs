@@ -154,6 +154,10 @@ pub fn configure_window(window: &tauri::WebviewWindow) {
         let on_destroy = recovery.clone();
         webview.connect_destroy(move |_| on_destroy.borrow_mut().destroy());
         webview.connect_web_process_terminated(move |_, reason| {
+            // Verenu ended it itself.
+            if reason == webkit2gtk::WebProcessTerminationReason::TerminatedByApi {
+                return;
+            }
             log::warn!("Linux webview {label} renderer terminated ({reason:?})");
             let now = std::time::Instant::now();
             let Some((generation, delay)) = recovery.borrow_mut().schedule(now) else {
@@ -182,6 +186,41 @@ pub fn configure_window(window: &tauri::WebviewWindow) {
     }
 }
 
+/// Ends the page's renderer. Call it right before the window is destroyed.
+///
+/// Wry's message handler holds the web view, and the web view holds the handler. So
+/// destroying the window alone frees neither, and the renderer would run on for good.
+///
+/// Must run on the GTK main thread.
+pub fn end_page(window: &tauri::WebviewWindow) {
+    use gtk::glib::prelude::Cast;
+    use webkit2gtk::UserContentManagerExt;
+
+    if let Err(error) = window.with_webview(|platform| {
+        let webview = platform.inner();
+        webview.terminate_web_process();
+        if let Some(manager) = webview.user_content_manager() {
+            manager.unregister_script_message_handler("ipc");
+            disconnect_all(manager.upcast_ref(), c"script-message-received");
+        }
+    }) {
+        log::warn!("could not end the page's renderer: {error}");
+    }
+}
+
+/// Drops every handler of a signal, and what those handlers hold.
+fn disconnect_all(object: &gtk::glib::Object, signal: &std::ffi::CStr) {
+    use gtk::glib::{gobject_ffi, prelude::ObjectExt, translate::{IntoGlib, ToGlibPtr}};
+
+    unsafe {
+        let signal = gobject_ffi::g_signal_lookup(signal.as_ptr(), object.type_().into_glib());
+        if signal != 0 {
+            let (any_closure, any) = (std::ptr::null_mut(), std::ptr::null_mut());
+            gobject_ffi::g_signal_handlers_disconnect_matched(object.to_glib_none().0, gobject_ffi::G_SIGNAL_MATCH_ID, signal, 0, any_closure, any, any);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -204,6 +243,24 @@ mod tests {
         };
         assert_eq!(installed, set_web_context_property as *const () as usize);
         assert_ne!(*WEB_CONTEXT_SET_PROPERTY.get().unwrap() as usize, installed);
+    }
+
+    #[test]
+    fn a_signal_without_handlers_holds_nothing_any_more() {
+        use gtk::{gio, glib::prelude::Cast};
+
+        // The content manager itself needs a display.
+        let action = gio::SimpleAction::new("test", None);
+        let held = std::rc::Rc::new(());
+        let handler = held.clone();
+        action.connect_activate(move |_, _| {
+            let _ = &handler;
+        });
+        assert_eq!(std::rc::Rc::strong_count(&held), 2);
+        super::disconnect_all(action.upcast_ref(), c"no-such-signal");
+        assert_eq!(std::rc::Rc::strong_count(&held), 2);
+        super::disconnect_all(action.upcast_ref(), c"activate");
+        assert_eq!(std::rc::Rc::strong_count(&held), 1);
     }
 
     #[test]

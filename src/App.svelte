@@ -22,6 +22,7 @@
   import { needsConsentPrompt } from './lib/legal/consent';
   import { contextsStore, loadContexts } from './lib/contextsStore.svelte';
   import { SUB_APP_CAPTURED_EVENT, SUB_APP_CAPTURE_FAILED_EVENT, type SubAppCapture } from './lib/subApps';
+  import { hearWhatWaited, keepPage } from './lib/pageMemory.svelte';
   import { startSyncListeners, syncStore } from './lib/syncStore.svelte';
   import { getVersion, invoke, isTauriRuntime, listen } from './lib/tauri';
   import { startAutomaticUpdateChecks } from './lib/updates';
@@ -345,6 +346,8 @@
   }
 
 
+  keepPage();
+
   onMount(() => {
     const stopGithubRefresh = startGithubRefresh();
     const stopT3Refresh = startT3Refresh();
@@ -526,6 +529,7 @@
         if (!setupTest.active) showErrorToast(ev.payload ?? '');
       });
       cleanupFn = unlisten;
+      await hearWhatWaited();
     })();
 
     listen('verenu:settings-imported', () => {

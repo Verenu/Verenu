@@ -27,6 +27,8 @@ pub async fn check_for_update(
 ) -> Result<Option<crate::api::updater::UpdateInfo>, String> {
     crate::legal_consent::require_network().map_err(|e| e.to_string())?;
     let channel = selected_update_channel(&app)?;
+    #[cfg(desktop)]
+    crate::background_checks::looked_for_updates();
 
     match crate::api::updater::check(channel).await {
         Ok(update) => {

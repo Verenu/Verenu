@@ -1,5 +1,7 @@
 use std::sync::{atomic::AtomicBool, Arc};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(any(windows, not(desktop)))]
+use tauri::Manager;
 
 #[cfg(target_os = "windows")]
 use std::sync::atomic::Ordering;
@@ -29,28 +31,12 @@ pub(crate) fn show_main_window(app: &AppHandle) {
     if crate::is_dev_session() {
         return;
     }
+    #[cfg(desktop)]
+    crate::main_window::show(app);
+    #[cfg(not(desktop))]
     if let Some(w) = app.get_webview_window("main") {
-        #[cfg(desktop)]
-        if w.is_minimized().unwrap_or(false) {
-            w.unminimize().ok();
-        }
-        #[cfg(target_os = "macos")]
-        {
-            crate::system::mac_app::set_regular_activation_policy_on_main_thread(app);
-            crate::system::mac_app::activate_current_app_on_main_thread(app);
-        }
-        #[cfg(target_os = "windows")]
-        log::info!("Windows main HWND first show requested");
         w.show().ok();
         w.set_focus().ok();
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn hide_main_window(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        crate::system::mac_app::set_accessory_activation_policy_on_main_thread(app);
-        w.hide().ok();
     }
 }
 

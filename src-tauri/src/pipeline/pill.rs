@@ -295,24 +295,7 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
     if app.get_webview_window("pill").is_some() {
         return false;
     }
-    #[cfg(target_os = "linux")]
-    let result = if let Some(main) = app.get_webview_window("main") {
-        // A related view shares WebKit's renderer while keeping a separate
-        // user content manager and Tauri window for the pill.
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        let app = app.clone();
-        match main.with_webview(move |platform| {
-            let _ = sender.send(build_pill(&app, Some(platform.inner())));
-        }) {
-            Ok(()) => receiver
-                .recv()
-                .unwrap_or(Err(tauri::Error::FailedToReceiveMessage)),
-            Err(error) => Err(error),
-        }
-    } else {
-        build_pill(app, None)
-    };
-    #[cfg(not(target_os = "linux"))]
+    // Its own renderer, so it survives the main window.
     let result = build_pill(app);
 
     match result {
@@ -336,11 +319,8 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
     }
 }
 
-fn build_pill(
-    app: &AppHandle,
-    #[cfg(target_os = "linux")] related: Option<webkit2gtk::WebView>,
-) -> tauri::Result<WebviewWindow> {
-    let builder = tauri::WebviewWindowBuilder::new(
+fn build_pill(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    tauri::WebviewWindowBuilder::new(
         app,
         "pill",
         tauri::WebviewUrl::App("/pill.html".into()),
@@ -357,13 +337,8 @@ fn build_pill(
         // the user still cannot resize it.
         .resizable(cfg!(target_os = "linux"))
         .shadow(false)
-        .focused(false);
-    #[cfg(target_os = "linux")]
-    let builder = match related {
-        Some(view) => builder.with_related_view(view),
-        None => builder,
-    };
-    builder.build()
+        .focused(false)
+        .build()
 }
 
 #[cfg(target_os = "linux")]

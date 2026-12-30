@@ -3,7 +3,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -97,7 +97,7 @@ pub(super) fn setup(app: &mut tauri::App) -> tauri::Result<()> {
                 Action::Open => crate::show_main_window(&app),
                 Action::Settings => {
                     crate::show_main_window(&app);
-                    let _ = app.emit("open-flow:open-settings-section", "general");
+                    crate::main_window::tell(&app, "open-flow:open-settings-section", "general");
                 }
                 Action::Relaunch => super::relaunch_app(&app),
                 Action::Quit => app.exit(0),

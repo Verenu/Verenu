@@ -20,6 +20,10 @@ export function cancelSpeechUpgrade(): void {
   try { localStorage.removeItem(FLAG); } catch { /* nothing to cancel */ }
 }
 
+export function speechUpgradePlanned(): boolean {
+  return read() !== null;
+}
+
 let attempted = false;
 
 /** Call when the app is running, online, and past setup. Tries once per launch. */
