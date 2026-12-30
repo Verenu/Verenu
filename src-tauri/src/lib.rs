@@ -1086,6 +1086,7 @@ pub fn run() {
             #[cfg(desktop)] update_restart::set_unsaved_text,
             #[cfg(desktop)] update_restart::restart_for_update,
             #[cfg(desktop)] update_restart::get_failed_update,
+            #[cfg(desktop)] update_restart::dismiss_failed_update,
             commands::get_release_highlights,
             commands::check_provider_status,
             commands::check_provider_status_raw,

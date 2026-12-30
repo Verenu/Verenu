@@ -200,6 +200,8 @@ async function quit(tools, running) {
   tools.quit(running.child);
   await until('Verenu to quit', 15000, () => running.child.exitCode !== null || running.child.signalCode !== null, 50).catch(() => running.child.kill('SIGKILL'));
   await sleep(500);
+  // Windows cannot tell every helper from those of a Verenu someone uses on this computer.
+  if (tools.endRest) return tools.endRest();
   for (const { pid } of members) { try { process.kill(pid, 'SIGKILL'); } catch {} }
 }
 
