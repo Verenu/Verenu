@@ -1,5 +1,5 @@
 import type { InstalledApp } from '../../appMappings';
-import { formatAppLabel } from '../home/helpers';
+import { formatAppLabel, knownAppName } from '../home/helpers';
 
 /** Only addresses that start like a reversed domain, so a name such as "paint.net" stays whole. */
 const REVERSE_DOMAIN = /^(com|org|io|net|dev|app|me|md|co|sh|gg|tv|xyz|info|de|uk|fr|nl|se|ch|at|be|ca|au|jp|ru|it|es|pl|br|in|us|eu)(\.[\w-]+)+$/i;
@@ -15,9 +15,7 @@ function nameFromId(id: string): string | null {
   return word ? word.replace(/[-_]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()) : null;
 }
 
-/** The installed app's name, or a readable one for an app that is not listed any more. */
-export function insightsAppName(id: string, installed: InstalledApp[]): string {
-  const label = formatAppLabel(id, installed);
-  const notFound = label === formatAppLabel(id);
-  return (notFound && nameFromId(id.trim())) || label;
+/** The app's name, or a readable one from the ID when no device could tell. */
+export function readableAppName(id: string, installed: InstalledApp[]): string {
+  return knownAppName(id, installed) ?? nameFromId(id.trim()) ?? formatAppLabel(id);
 }
