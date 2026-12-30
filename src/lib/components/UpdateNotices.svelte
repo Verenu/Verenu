@@ -53,18 +53,24 @@
     try { await installAvailableUpdate(); } catch { /* The card shows what went wrong. */ }
   }
 
+  /** The page can close and open again, so Verenu itself has to forget it too. */
+  function dismissNotInstalled() {
+    notInstalled = null;
+    void invoke('dismiss_failed_update').catch(() => {});
+  }
+
   /** After a restart there is no offer yet, so it is looked up again. */
   async function retryAfterRestart() {
     if (retrying) return;
     retrying = true;
     try {
       const update = await invoke<UpdateInfo | null>('check_for_update');
-      notInstalled = null;
+      dismissNotInstalled();
       if (!update) return;
       appStore.updateInfo = update;
       await retry();
     } catch (error) {
-      notInstalled = null;
+      dismissNotInstalled();
       appStore.updateInstallError = formatIpcError(error, 'Could not check for updates');
     } finally {
       retrying = false;
@@ -148,7 +154,7 @@
   </div>
 {:else if notInstalled}
   <div class="update-card" data-update-card transition:fly={motion}>
-    <Callout severity="error" title={`Verenu ${notInstalled} did not install`} action={{ label: retrying ? 'Checking…' : 'Try again', onclick: () => void retryAfterRestart(), disabled: retrying }} onDismiss={() => { notInstalled = null; }}>
+    <Callout severity="error" title={`Verenu ${notInstalled} did not install`} action={{ label: retrying ? 'Checking…' : 'Try again', onclick: () => void retryAfterRestart(), disabled: retrying }} onDismiss={dismissNotInstalled}>
       You are still on {appStore.appVersion || 'the version you had'}. Your dictations and settings are unchanged.
     </Callout>
   </div>

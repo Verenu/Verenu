@@ -1780,6 +1780,7 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
     case 'check_global_message':
     case 'get_update_restart':
     case 'get_failed_update':
+    case 'dismiss_failed_update':
       return null as T;
     case 'check_verenu_api_health':
       return true as T;
