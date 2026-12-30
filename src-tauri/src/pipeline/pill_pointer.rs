@@ -75,7 +75,7 @@ impl Hover {
 }
 
 /// Follows the pointer until the pill leaves the screen.
-pub(super) fn watch(pill: PillWindow) {
+pub(super) fn watch(mut pill: PillWindow) {
     if !platform::can_follow() || WATCHING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -85,6 +85,15 @@ pub(super) fn watch(pill: PillWindow) {
         let mut seen = departures();
         pill.hover(false);
         while is_on_screen() {
+            // The page can take over from a native pill that got no window.
+            if let Some(now) = PillWindow::find(pill.app()) {
+                if now.page().is_some() != pill.page().is_some() {
+                    hover = Hover::default();
+                    told = false;
+                    close(&pill);
+                }
+                pill = now;
+            }
             let pointer = platform::pointer_on_canvas(&pill);
             let rect = capsule_rect();
             // The page forgot the pointer when the pill left, even if it is back already.

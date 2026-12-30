@@ -360,6 +360,12 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
 /// The native pill has no window, so the page takes over what it was about to show.
 #[cfg(native_pill)]
 pub(super) fn fall_back_to_page(app: &AppHandle) {
+    // The page takes a moment to load. The pill can change or leave meanwhile, so what it
+    // shows is only read after that.
+    let created = create_pill_if_needed(app);
+    if let Some(pill) = PillWindow::find(app).filter(|_| created) {
+        wait_for_pill_frontend(app, &pill);
+    }
     let (state, message) = CURRENT_PILL_SNAPSHOT
         .lock()
         .map(|snapshot| (snapshot.state.clone(), snapshot.message.clone()))
@@ -369,9 +375,7 @@ pub(super) fn fall_back_to_page(app: &AppHandle) {
             state.pill_placement_stale = true;
         }
     }
-    if state.is_empty() || state == "idle" {
-        create_pill_if_needed(app);
-    } else {
+    if !state.is_empty() && state != "idle" {
         show_native_pill_msg(app, &state, message.as_deref());
     }
 }
@@ -1117,6 +1121,11 @@ pub(crate) fn hide_pill(app: &AppHandle) {
         }
     }
     let Some(pill) = PillWindow::find(app) else {
+        // The page that takes over from a native pill may be on its way. It must not show
+        // what is over by then.
+        PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
+        REVEAL_GEN.fetch_add(1, Ordering::SeqCst);
+        publish_to_pill(app, |snapshot| snapshot.set_state("idle", None));
         return;
     };
     PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
