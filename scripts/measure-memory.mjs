@@ -30,7 +30,7 @@ const usage = `Usage: node scripts/measure-memory.mjs --app PATH [--app PATH ...
   --play COMMAND    shell command that feeds a virtual microphone during the run
   --skip-dictation  for machines without any microphone. States 3 and 4 are left out
   --out FILE        write every sample as JSON
-  --keep DIR        keep profiles and logs here
+  --keep DIR        keep profiles and logs in a new folder in here
 `;
 
 const { values: args } = parseArgs({
@@ -208,10 +208,11 @@ async function quit(tools, running) {
   await tools.endRest?.();
 }
 
-const chosen = args.keep ? path.resolve(args.keep) : mkdtempSync(path.join(tmpdir(), 'verenu-memory-'));
-mkdirSync(chosen, { recursive: true });
+const parent = args.keep ? path.resolve(args.keep) : tmpdir();
+mkdirSync(parent, { recursive: true });
+// Always a new folder, because on Windows it also tells which WebView2 belongs to this run.
 // Windows can hand out a shortened name for the temporary folder, and other programs then report the full one.
-const work = realpathSync.native(chosen);
+const work = realpathSync.native(mkdtempSync(path.join(parent, 'verenu-memory-')));
 const mark = randomBytes(16).toString('hex');
 const tools = await platformTools(path.join(here, 'memory'), work, mark);
 const provider = await startProvider();
@@ -325,7 +326,13 @@ try {
   }
 } finally {
   provider.close();
-  if (speaker?.pid && !ended(speaker)) { try { process.platform === 'win32' ? speaker.kill() : process.kill(-speaker.pid); } catch {} }
+  if (speaker?.pid && !ended(speaker)) {
+    try {
+      // The player runs below a shell. Windows has no group to end both with.
+      if (process.platform === 'win32') { await tools.processes(speaker.pid); await tools.endRest(); }
+      else process.kill(-speaker.pid);
+    } catch {}
+  }
   tools.dispose?.();
 }
 report.summary = summarize(report);
