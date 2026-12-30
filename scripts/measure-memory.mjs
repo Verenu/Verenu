@@ -195,11 +195,14 @@ async function launch(app, data, env, log) {
   return { child, begun, alive };
 }
 
+/** From then on, its number can belong to another process. */
+function ended(child) { return child.exitCode !== null || child.signalCode !== null; }
+
 async function quit(tools, running) {
   // Windows remembers from this whose processes they are.
-  await tools.processes(running.child.pid).catch(() => {});
+  if (!ended(running.child)) await tools.processes(running.child.pid).catch(() => {});
   tools.quit(running.child);
-  await until('Verenu to quit', 15000, () => running.child.exitCode !== null || running.child.signalCode !== null, 50).catch(() => running.child.kill('SIGKILL'));
+  await until('Verenu to quit', 15000, () => ended(running.child), 50).catch(() => running.child.kill('SIGKILL'));
   await sleep(500);
   // Helpers that a crash left behind. macOS ends them itself.
   await tools.endRest?.();
@@ -322,7 +325,7 @@ try {
   }
 } finally {
   provider.close();
-  if (speaker?.pid) { try { process.platform === 'win32' ? speaker.kill() : process.kill(-speaker.pid); } catch {} }
+  if (speaker?.pid && !ended(speaker)) { try { process.platform === 'win32' ? speaker.kill() : process.kill(-speaker.pid); } catch {} }
   tools.dispose?.();
 }
 report.summary = summarize(report);

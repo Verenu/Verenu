@@ -73,6 +73,9 @@ public static class Verenu {
 function Family([int]$root, [string]$folder) {
     $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate, CommandLine
     $start = ($all | Where-Object ProcessId -eq $root).CreationDate
+    # Without this, a process that got the number after a crash would pass as Verenu.
+    $known = $script:owned[$root]
+    if ($null -eq $start -or ($known -and $known -ne $start)) { throw 'Verenu is gone' }
     $script:owned = $family = @{ $root = $start }
     $data = '--user-data-dir="?' + [regex]::Escape($folder) + '\\'
     do {
@@ -98,6 +101,7 @@ function End-Owned {
             if ([Math]::Abs($process.StartTime.Ticks - $script:owned[$id].Ticks) -lt 10) { $process.Kill() }
         } catch { } finally { if ($process) { $process.Dispose(); $process = $null } }
     }
+    $script:owned = @{}
 }
 
 while ($null -ne ($line = [Console]::In.ReadLine())) {
