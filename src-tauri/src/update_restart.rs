@@ -177,7 +177,7 @@ pub(crate) fn get_failed_update() -> Option<String> {
 }
 
 /// An installed update restarts Verenu by itself.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn is_pending() -> bool {
     lock(&STATUS).phase != Phase::None || !lock(&STATUS).version.is_empty()
 }

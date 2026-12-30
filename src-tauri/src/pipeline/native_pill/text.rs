@@ -112,6 +112,39 @@ impl Fit {
     }
 }
 
+/// The Mac makes letters a little heavier than their outlines, and WebKit goes along with it.
+/// This is how far each side of a letter moves out, in sizes of the font.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const HEAVIER: f64 = 0.009;
+
+/// Moves the sides of one closed outline outwards by this much.
+fn thicken(sides: &mut [Side], by: f32) {
+    let ways: Vec<[f32; 2]> = sides
+        .iter()
+        .map(|[from, to]| {
+            let [x, y] = [to[0] - from[0], to[1] - from[1]];
+            let long = x.hypot(y);
+            if long > 1e-6 { [x / long, y / long] } else { [0.0; 2] }
+        })
+        .collect();
+    let real = |way: &[f32; 2]| *way != [0.0; 2];
+    let many = sides.len();
+    let corner = |i: usize| {
+        // Sides without a length have no direction, so the next one that has counts.
+        let before = (1..=many).map(|k| ways[(i + many - k) % many]).find(real).unwrap_or_default();
+        let after = (0..many).map(|k| ways[(i + k) % many]).find(real).unwrap_or_default();
+        let sum = [before[0] + after[0], before[1] + after[1]];
+        // A sharp corner would otherwise become a spike.
+        let share = by * 2.0 / (sum[0] * sum[0] + sum[1] * sum[1]).max(0.8);
+        [sum[1] * share, -sum[0] * share]
+    };
+    let moves: Vec<[f32; 2]> = (0..many).map(corner).collect();
+    for (i, side) in sides.iter_mut().enumerate() {
+        let next = moves[(i + 1) % many];
+        *side = [[side[0][0] + moves[i][0], side[0][1] + moves[i][1]], [side[1][0] + next[0], side[1][1] + next[1]]];
+    }
+}
+
 const MANY: usize = 200;
 
 pub(super) struct Writer {
@@ -254,7 +287,8 @@ fn shape(face: &Face, style: Style, text: &str, from: f64, ratio: f64) -> (Vec<S
     let features: &[Feature] = if style == Style::Time { &[Feature::new(Tag::from_bytes(b"tnum"), 1, ..)] } else { &[] };
     let glyphs = rustybuzz::shape(face, features, buffer);
     let fit = cfg!(target_os = "linux").then(|| Fit::new((scale * ratio) as f32));
-    let mut pen = Pen { scale: scale as f32, fit, ..Pen::default() };
+    let heavier = if cfg!(target_os = "macos") { (HEAVIER * style.size()) as f32 } else { 0.0 };
+    let mut pen = Pen { scale: scale as f32, fit, heavier, ..Pen::default() };
     let mut x = 0;
     for (glyph, at) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
         pen.origin = [
@@ -273,7 +307,10 @@ struct Pen {
     fit: Option<Fit>,
     origin: [f32; 2],
     scale: f32,
+    heavier: f32,
+    /// Where the outline that is being drawn starts, as a place and in `sides`.
     start: [f32; 2],
+    first: usize,
     at: [f32; 2],
     sides: Vec<Side>,
 }
@@ -294,6 +331,7 @@ impl OutlineBuilder for Pen {
     fn move_to(&mut self, x: f32, y: f32) {
         self.at = self.point(x, y);
         self.start = self.at;
+        self.first = self.sides.len();
     }
 
     fn line_to(&mut self, x: f32, y: f32) {
@@ -316,6 +354,9 @@ impl OutlineBuilder for Pen {
 
     fn close(&mut self) {
         self.to(self.start);
+        if self.heavier > 0.0 {
+            thicken(&mut self.sides[self.first..], self.heavier);
+        }
     }
 }
 
@@ -358,6 +399,19 @@ mod tests {
         let mut writer = Writer::new(box_for_everything);
         writer.set_ratio(2.0);
         assert!((writer.line(Style::Word, "日本").width - 25.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_heavier_letter_grows_on_every_side() {
+        let around = |points: &[[f32; 2]]| (0..points.len()).map(|i| [points[i], points[(i + 1) % points.len()]]).collect::<Vec<Side>>();
+        // Like the outside of a letter, and like the hole in an "o", which runs the other way.
+        let mut square = around(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+        let mut hole = around(&[[2.0, 2.0], [2.0, 8.0], [8.0, 8.0], [8.0, 2.0]]);
+        thicken(&mut square, 0.5);
+        thicken(&mut hole, 0.5);
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4;
+        assert!(near(square[0][0], [-0.5, -0.5]) && near(square[2][0], [10.5, 10.5]), "{square:?}");
+        assert!(near(hole[0][0], [2.5, 2.5]) && near(hole[2][0], [7.5, 7.5]), "{hole:?}");
     }
 
     #[test]

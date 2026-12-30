@@ -65,7 +65,7 @@ mod sync;
 mod system;
 #[cfg(desktop)]
 mod background_checks;
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 mod lean_tray;
 #[cfg(desktop)]
 mod main_window;
@@ -220,7 +220,7 @@ fn is_shortcut_helper() -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     lean_tray::arrive();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     crate::system::memory::limit_allocator_arenas();
@@ -316,7 +316,7 @@ pub fn run() {
     if matches!(crate::legal_deletion::marker_path(&app_data_dir()).try_exists(), Ok(false)) {
         pipeline::failover::restore_into_state(&shared);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     lean_tray::unpack(&shared);
     let local_cleanup_manager = crate::local_llm::LocalLlmManager::new();
     let local_transcription_manager = crate::local_stt::LocalTranscriptionManager::new();
@@ -444,7 +444,7 @@ pub fn run() {
             } else {
                 "release"
             };
-            #[cfg(target_os = "linux")]
+            #[cfg(lean_tray)]
             if lean_tray::is_continuation() {
                 log::info!("verenu continues in the tray as a fresh copy of itself, without a window");
             }
@@ -724,7 +724,7 @@ pub fn run() {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                     pipeline::release_expired_capture_audio(&capture_state);
-                    #[cfg(target_os = "linux")]
+                    #[cfg(lean_tray)]
                     lean_tray::after_dictations(&app_handle);
                     if local_stt_manager
                         .shutdown_signal
@@ -1155,7 +1155,7 @@ pub fn run() {
                 }
             }
             // It has no window yet, and gets one when the user opens it.
-            #[cfg(target_os = "linux")]
+            #[cfg(lean_tray)]
             if lean_tray::is_continuation() {
                 for window in &mut context.config_mut().app.windows {
                     window.create = false;
@@ -1184,9 +1184,9 @@ pub fn run() {
                 log::info!("app exit requested");
             }
             if let tauri::RunEvent::Exit = _event {
-                #[cfg(target_os = "linux")]
+                #[cfg(lean_tray)]
                 let continues = lean_tray::is_leaving();
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(lean_tray))]
                 let continues = false;
                 #[cfg(desktop)]
                 if !continues {
@@ -1207,7 +1207,7 @@ pub fn run() {
                 log::logger().flush();
                 #[cfg(desktop)]
                 {
-                    #[cfg(target_os = "linux")]
+                    #[cfg(lean_tray)]
                     if continues {
                         _app.cleanup_before_exit();
                         lean_tray::leave(_app);

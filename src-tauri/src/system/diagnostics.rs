@@ -507,7 +507,7 @@ fn with_store<T>(f: impl FnOnce(&mut DiagnosticsStore) -> T) -> T {
 }
 
 /// What the Developer page has shown so far, for a fresh copy of the process.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Kept {
@@ -521,10 +521,10 @@ pub(crate) struct Kept {
 }
 
 /// The log files have the rest.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 const KEPT_LOGS: usize = 500;
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn kept() -> Kept {
     with_store(|state| Kept {
         next_id: NEXT_ID.load(Ordering::Relaxed),
@@ -538,7 +538,7 @@ pub(crate) fn kept() -> Kept {
 }
 
 /// Goes before what this copy has recorded already.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn restore_kept(kept: Kept) {
     NEXT_ID.fetch_max(kept.next_id, Ordering::Relaxed);
     let started = Instant::now();

@@ -71,12 +71,12 @@ impl Audio {
 /// Models that answered FLAC with an error and then accepted WAV.
 static ONLY_WAV: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn only_wav() -> Vec<String> {
     ONLY_WAV.lock().unwrap_or_else(PoisonError::into_inner).iter().flatten().cloned().collect()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn restore_only_wav(models: Vec<String>) {
     if !models.is_empty() {
         *ONLY_WAV.lock().unwrap_or_else(PoisonError::into_inner) = Some(models.into_iter().collect());

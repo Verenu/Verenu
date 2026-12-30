@@ -9,7 +9,7 @@
 use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -57,10 +57,10 @@ struct Running {
     stopped: Arc<AtomicBool>,
     /// Held from the moment a launch is read until Verenu has acted on it. Says whether
     /// launches are turned away for now, which makes them try again.
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     paused: Arc<Mutex<bool>>,
     /// For `keep`. Weak, so a launch is refused and not left waiting once nobody answers.
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     listener: std::sync::Weak<UnixListener>,
 }
 
@@ -75,7 +75,7 @@ impl Running {
     }
 
     /// False while a launch is still being worked on.
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     fn pause(&self, pause: bool) -> bool {
         match self.paused.try_lock() {
             Ok(mut paused) => {
@@ -88,7 +88,7 @@ impl Running {
 
     /// Gives nothing up. A launch from now on waits at the socket for whoever continues
     /// with these two files.
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     fn keep(&self) -> io::Result<[OwnedFd; 2]> {
         let listener = self.listener.upgrade().ok_or(io::ErrorKind::NotConnected)?.try_clone()?;
         let lock = self.lock.lock().unwrap_or_else(|err| err.into_inner()).take().ok_or(io::ErrorKind::NotFound)?;
@@ -98,12 +98,12 @@ impl Running {
 
 /// Turns launches away until the next copy of this process answers. They try again by
 /// themselves. False if one is still being worked on.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn pause(app: &AppHandle) -> bool {
     app.try_state::<Running>().is_none_or(|running| running.pause(true))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn resume(app: &AppHandle) {
     if let Some(running) = app.try_state::<Running>() {
         // Only `serve` can hold it, for as long as it takes to turn one launch away.
@@ -114,12 +114,12 @@ pub(crate) fn resume(app: &AppHandle) {
 }
 
 /// For a copy of this process that continues it: the lock and the socket.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn keep(app: &AppHandle) -> Option<[OwnedFd; 2]> {
     app.try_state::<Running>()?.keep().map_err(|err| log::warn!("instance handoff: cannot be continued: {err}")).ok()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn continue_with([lock, listener]: [OwnedFd; 2]) -> Primary {
     Primary { listener: listener.into(), socket: directory(IDENTIFIER).join(SOCKET_FILE), lock: lock.into() }
 }
@@ -253,9 +253,9 @@ fn serve(primary: Primary, uid: u32, on_launch: impl Fn(Vec<String>) + Send + 's
         socket,
         lock: Mutex::new(Some(lock)),
         stopped: stopped.clone(),
-        #[cfg(target_os = "linux")]
+        #[cfg(lean_tray)]
         paused: paused.clone(),
-        #[cfg(target_os = "linux")]
+        #[cfg(lean_tray)]
         listener: Arc::downgrade(&listener),
     };
     std::thread::Builder::new().name("instance-handoff".into()).spawn(move || {
@@ -309,7 +309,7 @@ fn directory(identifier: &str) -> PathBuf {
 /// Makes this process the running Verenu, or hands its arguments to the one
 /// that is and ends. Comes before anything opens the database.
 pub(crate) fn claim() -> Option<Primary> {
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     if let Some(files) = crate::lean_tray::instance() {
         return Some(continue_with(files));
     }
@@ -352,7 +352,7 @@ pub(crate) fn init(primary: Option<Primary>, on_launch: impl Fn(&AppHandle, Vec<
         })
         .on_event(|app, event| {
             // The next copy of this process is the running Verenu without a break.
-            #[cfg(target_os = "linux")]
+            #[cfg(lean_tray)]
             if crate::lean_tray::is_leaving() {
                 return;
             }
@@ -477,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     fn a_restart_waits_for_the_launch_that_was_accepted() {
         let directory = TestDir::new("pause");
         let (entered, inside) = channel();
@@ -554,7 +554,7 @@ mod tests {
         assert!(received.try_recv().is_err());
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     #[test]
     fn launch_during_a_restart_in_place_reaches_the_next_copy() {
         let directory = TestDir::new("keep");

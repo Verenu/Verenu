@@ -20,7 +20,7 @@ static UPDATES: Mutex<Option<Instant>> = Mutex::new(None);
 static SERVICES: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// How long ago each look was, for a fresh copy of the process. Times do not compare across copies.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 #[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 pub(crate) struct Kept {
@@ -30,7 +30,7 @@ pub(crate) struct Kept {
     recheck: bool,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn kept() -> Kept {
     let ago = |last: &Mutex<Option<Instant>>| last.lock().unwrap_or_else(|error| error.into_inner()).map(|at| at.elapsed());
     Kept {
@@ -41,7 +41,7 @@ pub(crate) fn kept() -> Kept {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn restore_kept(kept: Kept) {
     let put = |last: &Mutex<Option<Instant>>, ago: Option<Duration>| {
         *last.lock().unwrap_or_else(|error| error.into_inner()) = ago.and_then(|ago| Instant::now().checked_sub(ago));

@@ -6,12 +6,18 @@ mod posthog;
 mod speech;
 
 /// Systems with a window for the native pill in `src/pipeline/native_pill/host`.
-const NATIVE_PILL: &[&str] = &["linux"];
+const NATIVE_PILL: &[&str] = &["linux", "macos"];
+
+/// Systems where Verenu turns into a fresh copy of itself in the tray, see `src/lean_tray.rs`.
+const LEAN_TRAY: &[&str] = &["linux", "macos"];
 
 fn main() {
-    println!("cargo::rustc-check-cfg=cfg(native_pill)");
-    if NATIVE_PILL.contains(&std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default().as_str()) {
-        println!("cargo::rustc-cfg=native_pill");
+    let system = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    for (name, systems) in [("native_pill", NATIVE_PILL), ("lean_tray", LEAN_TRAY)] {
+        println!("cargo::rustc-check-cfg=cfg({name})");
+        if systems.contains(&system.as_str()) {
+            println!("cargo::rustc-cfg={name}");
+        }
     }
     foundation_models::build();
     speech::build();

@@ -167,7 +167,7 @@ use gates::{
 };
 #[cfg(desktop)]
 pub(crate) use pill::initialize_pill;
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) use pill::pill_is_page;
 #[cfg(native_pill)]
 pub(crate) use pill::replace_pill;

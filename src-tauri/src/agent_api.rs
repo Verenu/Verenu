@@ -89,7 +89,7 @@ struct Identity {
 }
 
 /// Lets apps that found this run find its fresh copy at the same place, with the same secret.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(lean_tray), allow(dead_code))]
 #[derive(serde::Deserialize, Serialize)]
 pub(crate) struct Kept {
     port: u16,
@@ -98,10 +98,10 @@ pub(crate) struct Kept {
     denied: VecDeque<TokenDigest>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(lean_tray), allow(dead_code))]
 struct Port(u16);
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn kept(app: &AppHandle) -> Option<Kept> {
     let identity = app.try_state::<Arc<Identity>>()?;
     let approvals = app.try_state::<Arc<Mutex<Approvals>>>()?;
@@ -117,12 +117,12 @@ pub(crate) fn kept(app: &AppHandle) -> Option<Kept> {
 /// Asks the user nothing new until `ask_again`, or for good if this process turns into its
 /// next copy. False while the user has a request to answer, or refused one a moment ago: the
 /// limits on new requests count from there and must not start over.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn stop_asking(app: &AppHandle) -> bool {
     app.try_state::<Arc<Mutex<Approvals>>>().is_none_or(|approvals| approvals.lock().is_ok_and(|mut approvals| approvals.stop(Instant::now())))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn ask_again(app: &AppHandle) {
     if let Some(Ok(mut approvals)) = app.try_state::<Arc<Mutex<Approvals>>>().as_ref().map(|approvals| approvals.lock()) {
         approvals.stopped = false;
@@ -251,7 +251,7 @@ impl Client {
 }
 
 impl Approvals {
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     fn stop(&mut self, now: Instant) -> bool {
         self.expire(now);
         self.stopped = !(self.pending.is_some()
@@ -450,9 +450,9 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     } else {
         0
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     let kept = crate::lean_tray::agents();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(lean_tray))]
     let kept: Option<Kept> = None;
     let bind = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
     // Another program can have taken the port meanwhile. Then this run gets a new secret too.
@@ -1652,7 +1652,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     fn no_request_is_taken_on_during_a_restart_and_an_open_one_holds_it_back() {
         let now = Instant::now();
         let mut approvals = Approvals::default();

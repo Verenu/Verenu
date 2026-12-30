@@ -410,7 +410,7 @@ pub(crate) fn initialize_pill(app: &AppHandle) {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn pill_is_page(app: &AppHandle) -> bool {
     matches!(PillWindow::find(app), Some(PillWindow::Page(_)))
 }

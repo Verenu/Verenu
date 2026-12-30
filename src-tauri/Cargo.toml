@@ -141,12 +141,14 @@ global-hotkey      = "0.8"
 core-graphics      = "0.24"
 core-foundation    = "0.10"
 objc2              = "0.5"
-objc2-foundation   = { version = "0.2", features = ["NSData", "NSString"] }
+objc2-foundation   = { version = "0.2", features = ["NSData", "NSGeometry", "NSString"] }
 block2             = "0.5"
 accessibility-sys  = "0.1"
 libproc            = "0.14"
 security-framework = "2"
 coreaudio          = { package = "coreaudio-rs", version = "0.11" }
+# Shapes the words of the native pill.
+rustybuzz          = "0.20"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The version reqwest uses, to share one set of root certificates between its clients.
