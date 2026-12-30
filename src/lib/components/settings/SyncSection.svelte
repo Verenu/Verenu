@@ -135,6 +135,26 @@
     } finally { startingUuid = ''; }
   }
 
+  /** For a paired device after one of the two got a new key. Nothing is removed. */
+  async function pairAgain(device: PairedDevice) {
+    if (startingUuid) return;
+    startingUuid = device.uuid;
+    message = null;
+    try { await invoke<string>('sync_pair_again', { deviceUuid: device.uuid }); }
+    catch (err) { say(formatSyncError(err, `Could not start pairing with ${device.name}`), true); }
+    finally { await refreshSyncStatus(); startingUuid = ''; }
+  }
+
+  let restarting = $state(false);
+  async function restart() {
+    if (restarting) return;
+    restarting = true;
+    // The card says what is wrong, so a failure needs no second message.
+    await invoke('sync_restart').catch(() => {});
+    await refreshSyncStatus();
+    restarting = false;
+  }
+
   async function cancelPairing() {
     await invoke('sync_cancel_pairing').catch(() => {});
     await refreshSyncStatus();
@@ -142,8 +162,10 @@
 
   async function retryPairing() {
     const target = nearby.find((device) => device.uuid === failedPairing?.peer_uuid);
+    const known = peers.find((device) => device.uuid === failedPairing?.peer_uuid);
     await cancelPairing();
-    if (target) await startPairing(target);
+    if (known) await pairAgain(known);
+    else if (target) await startPairing(target);
   }
 
   async function syncNow(device: PairedDevice) {
@@ -156,7 +178,10 @@
     syncingUuid = '';
     // The device's own row explains a lasting problem, so only speak up when it does not.
     const after = peers.find((peer) => peer.uuid === device.uuid);
-    if (failure && !(after && describeDevice(after, now).problem)) say(formatSyncError(failure, `Could not sync with ${device.name}`), true);
+    if (!failure) return;
+    const view = after && describeDevice(after, now);
+    if (view?.note) say(view.note);
+    else if (!view?.problem) say(formatSyncError(failure, `Could not sync with ${device.name}`), true);
   }
 
   /** The ones worth asking right now. A device that is off catches up on its own. */
@@ -171,6 +196,7 @@
 
   function takeStep(device: PairedDevice, step: NextStep) {
     if (step === 'retry') void syncNow(device);
+    else if (step === 'pair') void pairAgain(device);
     else if (step === 'remove') confirmRemove = device;
     else openSetupSettings('about');
   }
@@ -223,7 +249,7 @@
       <Callout
         severity="error"
         title="Could not pair with {failedPairing.peer_name}"
-        action={nearby.some((device) => device.uuid === failedPairing.peer_uuid) ? { label: 'Try again', onclick: () => void retryPairing() } : undefined}
+        action={[...nearby, ...peers].some((device) => device.uuid === failedPairing.peer_uuid) ? { label: 'Try again', onclick: () => void retryPairing() } : undefined}
         onDismiss={() => void cancelPairing()}
       >{formatSyncError(failedPairing.error)} You can start again from either device.</Callout>
     </div>
@@ -258,6 +284,8 @@
     name={nameSaved}
     {startingUuid}
     {syncingUuid}
+    {restarting}
+    onrestart={() => void restart()}
     pairing={!!outgoing}
     freshUuid={Object.keys(freshPeers).pop() ?? ''}
     {returnDetails}
@@ -276,7 +304,7 @@
   />
 {:else}
 <div class="top">
-  <SyncStatusCard {summary} count={peers.length} thisIcon={isAndroid ? 'phone' : 'monitor'} otherIcon={peers.length ? deviceIcon(peers[0].name) : 'plus'} syncing={syncingAll || !!syncingUuid} onsync={reachable.length ? () => void syncAll() : undefined} />
+  <SyncStatusCard {summary} count={peers.length} thisIcon={isAndroid ? 'phone' : 'monitor'} otherIcon={peers.length ? deviceIcon(peers[0].name) : 'plus'} syncing={syncingAll || !!syncingUuid} onsync={active && reachable.length ? () => void syncAll() : undefined} {restarting} onrestart={summary?.retry ? () => void restart() : undefined} />
 
   {@render notices()}
 </div>
@@ -289,7 +317,7 @@
           {device}
           {now}
           syncing={syncingUuid === device.uuid}
-          blocked={!!syncingUuid}
+          blocked={!!syncingUuid || !!startingUuid}
           {removing}
           editing={editingUuid === device.uuid}
           returnDetails={returnDetails(device)}

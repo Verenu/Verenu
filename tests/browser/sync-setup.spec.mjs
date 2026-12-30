@@ -8,7 +8,7 @@ const snapshot = (overrides = {}) => ({
   discovered: [{ uuid: 'synthetic-near', name: 'Kitchen laptop', addresses: [], port: 1, paired: false, last_seen_ms: 0 }],
   peers: [
     { uuid: 'synthetic-p1', name: 'Pixel Fold', added_at: ago(900), last_sync_at: ago(3), state: 'synced', error: null, online: true, connection_address: '100.64.0.7:48211' },
-    { uuid: 'synthetic-p2', name: 'Synthetic laptop with an extremely long device name that must wrap cleanly', added_at: ago(900), last_sync_at: ago(240), state: 'error', error: 'Could not reach this device.', online: false, connection_address: null },
+    { uuid: 'synthetic-p2', name: 'Synthetic laptop with an extremely long device name that must wrap cleanly', added_at: ago(900), last_sync_at: ago(240), state: 'offline', reason: 'offline', error: 'Could not reach this device.', online: false, connection_address: null },
   ],
   last_error_hint: null,
   ...overrides,
@@ -113,26 +113,46 @@ test('A device that is only asleep is not a problem, and long names fit', async 
 });
 
 test('A failing device names the cause and offers one next step', async ({ page }) => {
-  const failing = (error, minutes) => snapshot({ peers: [{ uuid: 'synthetic-p1', name: 'Old laptop', added_at: ago(90_000), last_sync_at: ago(minutes), state: 'error', error, online: false, connection_address: null }] });
-  await openSync(page, failing('Could not connect to this device.', 3 * 1440));
+  const failing = (reason, minutes, state = 'error') => snapshot({ peers: [{ uuid: 'synthetic-p1', name: 'Old laptop', added_at: ago(90_000), last_sync_at: minutes === null ? null : ago(minutes), state, reason, error: 'Synthetic technical detail', online: false, connection_address: null }] });
+  await openSync(page, failing('blocked', 3 * 1440));
   const device = page.locator('.device');
   await expect(page.locator('.status')).toContainText('Old laptop is not syncing');
-  await expect(device.getByText(/probably off, asleep, or on another network/)).toBeVisible();
+  await expect(device.getByText(/A firewall on this device stopped the connection/)).toBeVisible();
   await expect(device.getByRole('button', { name: 'Try again' })).toBeVisible();
   await expect(device.getByRole('button', { name: 'Sync Old laptop now' })).toHaveCount(0);
   await device.getByRole('button', { name: 'Technical detail' }).click();
-  await expect(device.locator('code')).toContainText('Could not connect');
+  await expect(device.locator('code')).toContainText('Synthetic technical detail');
 
-  await setStatus(page, failing('Verenu on this device is too old to sync with the other one. Update Verenu here and try again.', 60));
+  await setStatus(page, failing('update_here', 60));
   await expect(device.getByRole('button', { name: 'Check for updates' })).toBeVisible();
-  // Versions before the data check refuse every other version. Only the other device can fix that.
-  await setStatus(page, failing('Both devices must run the same Verenu version. Update the older device and try again.', 60));
+  await setStatus(page, failing('update_there', 60));
   await expect(device.getByText('Update Verenu on Old laptop, then try again.')).toBeVisible();
   await expect(device.getByRole('button', { name: 'Try again' })).toBeVisible();
-  await setStatus(page, failing('Could not connect to this device.', 40 * 1440));
+  for (const reason of ['key_changed', 'not_recognized', 'key_missing']) {
+    await setStatus(page, failing(reason, 60));
+    await expect(device.getByRole('button', { name: 'Pair again' })).toBeVisible();
+    await expect(device.getByText('Everything already synced stays.')).toBeVisible();
+    expect(await fitsWidth(device)).toEqual({ scrolls: false, overflowing: [] });
+  }
+
+  // Away for a few days is still not a failure, unless the two have never met.
+  await setStatus(page, failing('no_answer', 3 * 1440, 'offline'));
+  await expect(page.locator('.status')).toContainText('Waiting for Old laptop');
+  await expect(device.locator('.problem')).toHaveCount(0);
+  await setStatus(page, failing('no_answer', null, 'offline'));
+  await expect(device.getByText(/Verenu cannot tell which from here/)).toBeVisible();
+  await setStatus(page, failing('no_answer', 40 * 1440, 'offline'));
   await device.getByRole('button', { name: 'Remove device' }).click();
   const dialog = page.getByRole('dialog', { name: 'Remove Old laptop?' });
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+});
+
+test('A key that cannot be read says what to do and offers another try', async ({ page }) => {
+  await openSync(page, snapshot({ listener_active: false, problem: 'key_unreadable' }));
+  await expect(page.locator('.status')).toContainText("Verenu can't read this device's key");
+  await expect(page.locator('.status')).toContainText('Your devices stay paired.');
+  await expect(page.locator('.status').getByRole('button')).toHaveText(['Try again']);
+  expect(await fitsWidth(page.locator('.status'))).toEqual({ scrolls: false, overflowing: [] });
 });
 
 test('Pairing dialog walks through connecting, code, and verifying', async ({ page }) => {

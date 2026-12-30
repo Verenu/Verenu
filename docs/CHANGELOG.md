@@ -4,6 +4,9 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Devices stay paired when Verenu updates. Before, if the system did not hand out this device's sync key, for example because the macOS Keychain was locked or asked again after an update, Verenu made a new key and every paired device refused it from then on. Now it keeps the key, tells you what to do, and starts syncing once it can read it. A wrong clock no longer replaces the key either.
+- If two devices no longer recognize each other, both show **Pair again**. It keeps everything already synced, and you no longer have to remove the device first.
+- **Settings > Sync** says why a sync failed and how to fix it, such as a firewall, the Local Network permission on a Mac, a needed update, or full storage. A device that is asleep or off is shown as offline, not as an error.
 - Fixed settings under **Settings → Text** sometimes not being saved when you change one again right away, such as correcting the send phrase just after pressing Enter. Verenu showed an error and kept the older value.
 - On Linux, Verenu needs about 24 MB in the tray, down from about 320 MB. It loads the web engine only when a window opens. About 15 seconds after you close the window, with nothing left to do, Verenu quietly starts over in the tray to give the engine's memory back. Dictation shortcuts pause for about half a second then.
 - On Linux, Verenu also gives memory back after you dictate. Once you leave the computer alone for a few minutes, it goes back to those 24 MB by itself. Each linked device takes about 10 MB less while nothing is being synced.

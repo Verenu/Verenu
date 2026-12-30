@@ -164,11 +164,11 @@ test('sync shows devices and one way to add one, and each sheet hands over to th
   await expect(sheet(page)).toHaveCount(0);
   await expect(sync.getByText('Paired with Kitchen laptop.')).toBeVisible();
 
-  const broken = peer('synthetic-old', 'Old laptop', { last_sync_at: ago(3 * 1440), state: 'error', error: 'Could not connect to this device.', online: false });
+  const broken = peer('synthetic-old', 'Old laptop', { last_sync_at: ago(3 * 1440), state: 'error', reason: 'blocked', error: 'Could not connect to this device.', online: false });
   await set(status({ peers: [peer(near.uuid, near.name), broken] }));
   await sync.getByRole('button', { name: /^Old laptop/ }).click();
   const old = page.getByRole('dialog', { name: 'Old laptop', exact: true });
-  await expect(old.getByText(/probably off, asleep, or on another network/)).toBeVisible();
+  await expect(old.getByText(/A firewall on this device stopped the connection/)).toBeVisible();
   await expect(old.getByRole('button', { name: 'Try again' })).toBeVisible();
   await old.getByRole('button', { name: 'Add an address' }).click();
   await expect(old.getByLabel('Tailscale address of Old laptop')).toBeFocused();

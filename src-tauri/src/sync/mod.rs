@@ -1,6 +1,7 @@
 pub(crate) mod badges;
 pub(crate) mod compat;
 pub(crate) mod engine;
+pub(crate) mod failure;
 pub(crate) mod identity;
 pub(crate) mod ledger;
 pub(crate) mod line;

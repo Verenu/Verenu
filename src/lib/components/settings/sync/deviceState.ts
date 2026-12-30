@@ -1,11 +1,11 @@
-import { classifyIpcError, extractIpcErrorMessage, formatSyncError, outdatedDevice } from '../../../errors';
+import { extractIpcErrorMessage, formatSyncError } from '../../../errors';
 import type { icons } from '../../../icons';
-import { isAndroid } from '../../../platform';
-import type { PairedDevice, SyncStatus } from '../../../syncStore.svelte';
+import { isAndroid, isLinuxDesktop, isMac, isWindows } from '../../../platform';
+import type { PairedDevice, SyncReason, SyncStatus } from '../../../syncStore.svelte';
 
 /** ok: working. busy: working right now. quiet: nothing to do. warn and bad: the person should act. */
 export type SyncTone = 'ok' | 'busy' | 'quiet' | 'warn' | 'bad';
-export type NextStep = 'retry' | 'update' | 'remove';
+export type NextStep = 'retry' | 'update' | 'remove' | 'pair';
 
 export interface DeviceView {
   tone: SyncTone;
@@ -13,6 +13,8 @@ export interface DeviceView {
   label: string;
   /** What probably happened and what to do. Only for warn and bad. */
   problem: { cause: string; next: string; step: NextStep; stepLabel: string } | null;
+  /** Why a quiet device is quiet. An answer for someone who asked it to sync. */
+  note: string;
   /** The error as the backend reported it, for the technical detail. */
   raw: string;
 }
@@ -21,6 +23,8 @@ export interface SyncSummary {
   tone: SyncTone;
   title: string;
   detail: string;
+  /** Something to press, when sync itself is not running. */
+  retry?: string;
 }
 
 const DAY_MS = 86_400_000;
@@ -58,59 +62,56 @@ export function deviceIcon(name: string): keyof typeof icons {
 }
 
 const RETRY = { step: 'retry', stepLabel: 'Try again' } as const;
+const PAIR = { step: 'pair', stepLabel: 'Pair again' } as const;
+const KEEPS = 'Everything already synced stays.';
+
+type Explained = { tone: SyncTone; label: string; problem: DeviceView['problem'] };
+
+/** Failures, with the steps that fix them. */
+function explain(reason: SyncReason | null | undefined, name: string, error: string): Explained {
+  const bad = (label: string, problem: DeviceView['problem']): Explained => ({ tone: 'bad', label, problem });
+  switch (reason) {
+    case 'not_recognized': return bad('Needs pairing', { cause: `${name} no longer recognizes this device. It was removed there, or one of the two got a new key.`, next: `Pair them again. ${KEEPS}`, ...PAIR });
+    case 'key_changed': return bad('Needs pairing', { cause: `${name} has a new key, so this device cannot be sure it is the same one.`, next: `If you reset or reinstalled Verenu there, pair again. ${KEEPS}`, ...PAIR });
+    case 'key_missing': return bad('Needs pairing', { cause: `This device lost its key, so ${name} no longer recognizes it.`, next: `Pair them again. ${KEEPS}`, ...PAIR });
+    case 'update_there': return bad('Needs an update', { cause: `${name} has an older version of Verenu that cannot sync with this one.`, next: `Update Verenu on ${name}, then try again.`, ...RETRY });
+    case 'update_here': return bad('Needs an update', { cause: `${name} has a newer version of Verenu that cannot sync with this one.`, next: 'Update Verenu on this device.', step: 'update', stepLabel: 'Check for updates' });
+    case 'update_both': return bad('Needs an update', { cause: `${name} or this device has a much older version of Verenu.`, next: 'Update Verenu on both devices.', step: 'update', stepLabel: 'Check for updates' });
+    case 'storage_full': return bad('Storage is full', { cause: 'There is not enough free storage on this device to finish.', next: 'Free up space, then try again.', ...RETRY });
+    case 'local_network': return bad('Blocked by macOS', { cause: 'macOS does not let Verenu use your local network.', next: 'Open System Settings > Privacy & Security > Local Network and turn on Verenu. If it is already on, turn it off and on again.', ...RETRY });
+    case 'blocked': return bad('Blocked by a firewall', { cause: 'A firewall on this device stopped the connection.', next: 'Allow Verenu in it, then try again.', ...RETRY });
+    case 'interrupted': return { tone: 'warn', label: 'Interrupted', problem: { cause: `The connection to ${name} broke off.`, next: 'Verenu keeps trying and continues where it stopped.', ...RETRY } };
+    default: return bad('Sync failed', { cause: formatSyncError(error), next: '', ...RETRY });
+  }
+}
+
+/** Not a failure: the other device is not there right now. Says only what is known. */
+function whereabouts(reason: SyncReason | null | undefined, name: string): string {
+  if (reason === 'not_open') return `${name} is on, but Verenu does not answer there. Open Verenu on ${name}. If it is open, a firewall there may be blocking it.`;
+  if (reason === 'no_answer') return `${name} does not answer. It may be asleep or on another network, or a firewall may be blocking it. Verenu cannot tell which from here.`;
+  return `${name} cannot be reached right now. It is probably off, asleep, or on another network. It catches up when Verenu is open there.`;
+}
 
 export function describeDevice(device: PairedDevice, now: number): DeviceView {
   const raw = device.error ? extractIpcErrorMessage(device.error) : '';
-  const view = (tone: SyncTone, label: string, problem: DeviceView['problem'] = null): DeviceView => ({ tone, label, problem, raw });
+  const view = (tone: SyncTone, label: string, problem: DeviceView['problem'] = null, note = ''): DeviceView => ({ tone, label, problem, note, raw });
 
   if (device.state === 'syncing') return view('busy', 'Syncing');
   if (device.state === 'connecting') return view('busy', 'Connecting');
   if (device.state === 'synced') return view('ok', 'In sync');
-
-  const last = parseSyncTime(device.last_sync_at);
-  const age = last === null ? null : now - last;
-  const stale = age !== null && age >= STALE_AFTER_DAYS * DAY_MS;
-
-  if (device.state === 'error' && device.error) {
-    const { kind } = classifyIpcError(device.error);
-    const outdated = outdatedDevice(raw);
-    if (outdated === 'there') {
-      return view('bad', 'Needs an update', {
-        cause: `${device.name} has an older version of Verenu that cannot sync with this one.`,
-        next: `Update Verenu on ${device.name}, then try again.`, ...RETRY,
-      });
-    }
-    if (outdated) {
-      return view('bad', 'Needs an update', {
-        cause: outdated === 'here' ? `${device.name} has a newer version of Verenu that cannot sync with this one.` : `${device.name} or this device has a much older version of Verenu.`,
-        next: outdated === 'here' ? 'Update Verenu on this device.' : 'Update Verenu on both devices.', step: 'update', stepLabel: 'Check for updates',
-      });
-    }
-    if (/not paired|no paired devices|peer identity|certificate/i.test(raw)) {
-      return view('bad', 'Not paired anymore', {
-        cause: `${device.name} no longer recognizes this device. It may have been reset or removed there.`,
-        next: 'Remove it, then pair again.', step: 'remove', stepLabel: 'Remove device',
-      });
-    }
-    if (kind === 'storage-full') {
-      return view('bad', 'Sync failed', { cause: 'There is not enough free storage to finish.', next: 'Free up space, then try again.', ...RETRY });
-    }
-    if (/could not (?:connect|reach)|no reachable|not visible|no connection candidates/i.test(raw)
-      || kind === 'sync-connection' || kind === 'network' || kind === 'timeout') {
-      if (stale) return view('warn', `Not seen for ${relativeTime(device.last_sync_at, now).replace(' ago', '')}`, staleProblem(device));
-      // A closed laptop or a locked phone is normal, so it is not a problem on the first day.
-      if (age !== null && age < DAY_MS) return view('quiet', 'Not reachable right now');
-      return view('warn', 'Cannot be reached', {
-        cause: age === null
-          ? `${device.name} is paired, but the two devices have never connected. A firewall may be in the way.`
-          : 'It is probably off, asleep, or on another network.',
-        next: `Open Verenu on ${device.name} and put both on the same network.`, ...RETRY,
-      });
-    }
-    return view('bad', 'Sync failed', { cause: formatSyncError(device.error), next: '', ...RETRY });
+  if (device.state === 'error') {
+    const { tone, label, problem } = explain(device.reason, device.name, device.error ?? '');
+    return view(tone, label, problem);
   }
 
-  if (stale) return view('warn', `Not seen for ${relativeTime(device.last_sync_at, now).replace(' ago', '')}`, staleProblem(device));
+  const last = parseSyncTime(device.last_sync_at);
+  if (last !== null && now - last >= STALE_AFTER_DAYS * DAY_MS) return view('warn', `Not seen for ${relativeTime(device.last_sync_at, now).replace(' ago', '')}`, staleProblem(device));
+  if (device.reason) {
+    const note = whereabouts(device.reason, device.name);
+    // Two devices that never got through to each other need a look at the network.
+    if (last === null) return view('warn', 'Never connected', { cause: note, next: 'Check that both are on the same network and that no firewall blocks Verenu.', ...RETRY });
+    return view('quiet', device.reason === 'not_open' ? 'Verenu is not open there' : 'Not reachable right now', null, note);
+  }
   if (device.online) return view('ok', 'Connected');
   return view('quiet', last === null ? 'Waiting for the first sync' : 'Offline');
 }
@@ -140,15 +141,27 @@ function newestSync(peers: readonly PairedDevice[], now: number): string {
   return newest ? `Last synced ${relativeTime(newest.last_sync_at, now)}.` : '';
 }
 
+function notRunning({ problem, last_error_hint, peers }: SyncStatus): SyncSummary {
+  if (problem === 'key_unreadable') {
+    const how = isMac ? 'If macOS asks about a password or the Keychain, choose Always Allow. If it does not ask, choose Try again, or restart Verenu.'
+      : isWindows ? 'Sign out of Windows and in again, then choose Try again.'
+      : isLinuxDesktop ? 'Check that Verenu may read its own data folder, then choose Try again.'
+      : 'Close Verenu and open it again.';
+    return { tone: 'bad', title: "Verenu can't read this device's key", detail: `Sync waits until it can. ${peers.length ? 'Your devices stay paired. ' : ''}${how}`, retry: 'Try again' };
+  }
+  if (problem === 'key_missing') return { tone: 'bad', title: 'This device needs to be paired again', detail: `Its key is gone, so your other devices no longer recognize it. Choose Pair again on ${peers.length === 1 ? peers[0].name : 'a device'}. ${KEEPS}` };
+  return {
+    tone: 'bad', title: 'Sync is not running on this device',
+    detail: problem ? 'Verenu could not start it and keeps trying. If this stays, restart Verenu.'
+      : formatSyncError(last_error_hint ?? (isAndroid ? 'Close Verenu and open it again.' : 'Restart Verenu and check that your system keyring is unlocked.')),
+    retry: problem ? 'Try again' : undefined,
+  };
+}
+
 /** One plain answer to "is sync working?" for the top of the page. */
 export function summarize(status: SyncStatus | null, now: number, hasNetwork = true): SyncSummary {
   if (!status) return { tone: 'bad', title: 'Sync is not available', detail: 'Verenu could not read its sync status. Restart Verenu and check again.' };
-  if (!status.listener_active) {
-    return {
-      tone: 'bad', title: 'Sync is not running on this device',
-      detail: formatSyncError(status.last_error_hint ?? (isAndroid ? 'Close Verenu and open it again.' : 'Restart Verenu and check that your system keyring is unlocked.')),
-    };
-  }
+  if (!status.listener_active) return notRunning(status);
   const { peers } = status;
   if (!peers.length) return { tone: 'quiet', title: 'No other devices yet', detail: 'Pair one and both stay up to date on their own.' };
 

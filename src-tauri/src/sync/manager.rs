@@ -26,7 +26,8 @@ mod muting;
 use super::compat;
 use super::badges::Badges;
 use super::engine::{self, SyncHost};
-use super::identity::{self, DeviceIdentity};
+use super::failure::{local_network_is_off, Failure, Reason};
+use super::identity::{self, DeviceIdentity, Trouble};
 use super::pairing::{self, IdentityExchange};
 use super::protocol::{read_message, send_message, Hello, Message, PROTOCOL_VERSION};
 use super::store::{self as sync_store, SyncPeer};
@@ -46,6 +47,12 @@ const MAX_BACKOFF: Duration = Duration::from_secs(600);
 const CHANGE_CHECK_INTERVAL: Duration = Duration::from_millis(750);
 const IDLE_SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const DISCOVERY_RETRY_INTERVAL: Duration = Duration::from_secs(30);
+/// How often to look whether sync can start after all.
+const START_RETRY: Duration = Duration::from_secs(30);
+/// The system may ask before it hands out the key. After this long, the page says so.
+const KEY_PATIENCE: Duration = Duration::from_secs(3);
+/// During an update the old Verenu may still hold the port for a moment.
+const PORT_PATIENCE: Duration = Duration::from_secs(5);
 const PRIVATE_PORT_START: u16 = 49_152;
 const PRIVATE_PORT_COUNT: u32 = 16_384;
 static ROUTES_LOCK: Mutex<()> = Mutex::new(());
@@ -152,7 +159,10 @@ pub(crate) struct Inner {
     pub monitor_started: AtomicBool,
     pub listener_port: AtomicU16,
     pub available: AtomicBool,
-    pub listener_failed: AtomicBool,
+    /// Why sync is not running on this device.
+    pub start_trouble: Mutex<Option<Reason>>,
+    /// Something keeps trying to start it.
+    pub starting: AtomicBool,
     pub incoming_slots: Arc<Semaphore>,
     pub mute_lease_slots: Arc<Semaphore>,
     pub(super) links: linking::Links,
@@ -206,6 +216,7 @@ pub enum PeerState {
 #[derive(Debug, Clone)]
 pub struct PeerStatus {
     pub state: PeerState,
+    pub reason: Option<Reason>,
     pub error: Option<String>,
 }
 
@@ -276,23 +287,12 @@ pub(crate) fn parse_connection_details(value: &str) -> Result<(String, SocketAdd
     Ok((uuid.to_string(), parse_tailscale_address(address)?))
 }
 
-#[derive(Debug)]
-struct ConnectionFailure(String);
-
-impl std::fmt::Display for ConnectionFailure {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for ConnectionFailure {}
-
-fn connection_error(name: &str, address: SocketAddr, detail: &str) -> anyhow::Error {
-    ConnectionFailure(format!("Could not connect to {name} at {address}: {detail}. A firewall or network rule may be blocking TCP port {}. Open Verenu on the other device and allow this connection through both firewalls. For Tailscale, also check that both devices are connected and tailnet access rules allow this port.", address.port())).into()
+fn connection_error(reason: Reason, name: &str, address: SocketAddr, detail: &str) -> anyhow::Error {
+    Failure::new(reason, format!("Could not connect to {name} at {address}: {detail}")).into()
 }
 
 pub(crate) fn should_try_next_address(error: &anyhow::Error) -> bool {
-    error.is::<ConnectionFailure>() || error.chain().any(|cause| {
+    Reason::of(error).is_about_the_route() || error.chain().any(|cause| {
         cause.downcast_ref::<std::io::Error>().is_some_and(|error| matches!(error.kind(),
             std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset |
             std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::BrokenPipe |
@@ -326,6 +326,8 @@ pub struct PeerDto {
     pub last_sync_at: Option<String>,
     pub state: String,
     pub error: Option<String>,
+    /// One of the codes in `failure::Reason`.
+    pub reason: Option<&'static str>,
     pub online: bool,
     pub connection_address: Option<String>,
 }
@@ -340,11 +342,11 @@ pub struct PairingStateDto {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone)]
 pub struct SyncStatusSnapshot {
     pub this_device: DeviceInfoDto,
     pub listener_active: bool,
-    pub listener_failed: bool,
+    pub start_trouble: Option<Reason>,
     pub pairing: Option<PairingStateDto>,
     pub discovered: Vec<DiscoveredDto>,
     pub peers: Vec<PeerDto>,
@@ -384,7 +386,8 @@ impl SyncManager {
             monitor_started: AtomicBool::new(false),
             listener_port: AtomicU16::new(0),
             available: AtomicBool::new(false),
-            listener_failed: AtomicBool::new(false),
+            start_trouble: Mutex::new(None),
+            starting: AtomicBool::new(false),
             incoming_slots: Arc::new(Semaphore::new(MAX_INCOMING_CONNECTIONS)),
             mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
             links: linking::Links::default(),
@@ -457,7 +460,8 @@ impl SyncManager {
             monitor_started: AtomicBool::new(false),
             listener_port: AtomicU16::new(0),
             available: AtomicBool::new(false),
-            listener_failed: AtomicBool::new(false),
+            start_trouble: Mutex::new(None),
+            starting: AtomicBool::new(false),
             incoming_slots: Arc::new(Semaphore::new(MAX_INCOMING_CONNECTIONS)),
             mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
             links: linking::Links::default(),
@@ -469,27 +473,115 @@ impl SyncManager {
             while crate::legal_consent::require_network().is_err() {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
-            if let Err(err) = init.initialize().await {
-                init.inner.listener_failed.store(true, Ordering::Relaxed);
-                log::error!("sync: disabled - {err:#}");
-            }
+            init.keep_starting().await;
         });
         let _ = app;
         manager
     }
 
-    async fn initialize(&self) -> Result<()> {
+    /// Starts sync, and tries again by itself for as long as that can help.
+    async fn keep_starting(&self) {
+        if self.inner.starting.swap(true, Ordering::AcqRel) { return; }
+        while let Err((_, true)) = self.try_start(false).await { tokio::time::sleep(START_RETRY).await; }
+        self.inner.starting.store(false, Ordering::Release);
+    }
+
+    /// Starts sync if it is not running. An error also says whether trying again by itself can
+    /// help. Nobody wants a system prompt that comes back right after they declined it, and a
+    /// lost key does not return.
+    async fn try_start(&self, replace_lost_key: bool) -> std::result::Result<(), (anyhow::Error, bool)> {
+        match self.initialize_as(replace_lost_key).await {
+            Ok(()) => { self.set_start_trouble(None); Ok(()) }
+            Err((error, again)) => {
+                let reason = Reason::of(&error);
+                if self.set_start_trouble(Some(reason)) != Some(reason) || !again {
+                    log::error!("sync: not running ({}) - {error:#}", reason.as_str());
+                    crate::analytics::with(&self.inner.app, |analytics| analytics.sync_problem(reason, "sync_start"));
+                }
+                Err((error, again))
+            }
+        }
+    }
+
+    /// Returns what was there before.
+    fn set_start_trouble(&self, trouble: Option<Reason>) -> Option<Reason> {
+        let last = std::mem::replace(&mut *self.inner.start_trouble.lock().expect("start trouble lock"), trouble);
+        if last != trouble { self.inner.emit_devices_changed(); }
+        last
+    }
+
+    /// For **Try again**: the system may ask for the key once more.
+    pub async fn restart(&self) -> Result<()> {
+        crate::legal_consent::require_network()?;
+        let result = self.try_start(false).await;
+        if matches!(result, Err((_, true))) {
+            let manager = self.clone();
+            tauri::async_runtime::spawn(async move { manager.keep_starting().await; });
+        }
+        result.map_err(|(error, _)| error)
+    }
+
+    async fn initialize(&self) -> Result<()> { self.try_start(false).await.map_err(|(error, _)| error) }
+
+    async fn initialize_as(&self, replace_lost_key: bool) -> std::result::Result<(), (anyhow::Error, bool)> {
         let _initialize_guard = self.inner.initialize_lock.lock().await;
         if self.inner.available.load(Ordering::Acquire) { return Ok(()); }
-        let _consent = crate::legal_consent::network_permit().await?;
-        let known_uuid = {
-            let conn = self.lock_db()?;
-            sync_store::self_uuid(&conn)?
-        };
-        let identity = identity::load_or_create(&self.inner.data_dir, known_uuid)
-            .map_err(|e| anyhow!("identity setup failed ({e}); check the OS credential store"))?;
-        let identity = Arc::new(identity);
+        match self.read_identity(replace_lost_key).await {
+            Ok(Ok(identity)) => self.open(identity).await.map_err(|error| (error, true)),
+            Ok(Err(trouble)) => {
+                let again = matches!(trouble, Trouble::Unreadable { denied: false, .. });
+                Err((trouble.into_error(), again))
+            }
+            Err(error) => Err((error, true)),
+        }
+    }
 
+    async fn read_identity(&self, replace_lost_key: bool) -> Result<std::result::Result<DeviceIdentity, Trouble>> {
+        let (known_uuid, paired) = {
+            let conn = self.lock_db()?;
+            (sync_store::self_uuid(&conn)?, !sync_store::list_peers(&conn)?.is_empty())
+        };
+        let data_dir = self.inner.data_dir.clone();
+        // The system may wait here for someone to answer a question.
+        let mut reading = tokio::task::spawn_blocking(move || identity::load_or_create(&data_dir, known_uuid, !paired || replace_lost_key));
+        let read = match tokio::time::timeout(KEY_PATIENCE, &mut reading).await {
+            Ok(read) => read,
+            Err(_) => {
+                log::info!("sync: waiting for the system to hand out this device's key");
+                self.set_start_trouble(Some(Reason::KeyUnreadable));
+                reading.await
+            }
+        };
+        let identity = read.map_err(|error| anyhow!("identity setup failed: {error}"))??;
+        if replace_lost_key && identity.is_ok() {
+            // Agreed with the lost key, so nobody answers there any more. The addresses still hold.
+            let conn = self.lock_db()?;
+            for line in sync_store::line_keys(&conn)? {
+                if let Some(address) = line.address.and_then(|address| address.parse().ok()) { self.inner.links.remember(&line.device_uuid, address); }
+            }
+            conn.execute("DELETE FROM sync_lines", [])?;
+        }
+        Ok(identity)
+    }
+
+    async fn bind_listener(preferred: u16) -> Result<TcpListener> {
+        let deadline = Instant::now() + PORT_PATIENCE;
+        loop {
+            match TcpListener::bind(("0.0.0.0", preferred)).await {
+                Ok(listener) => return Ok(listener),
+                // Saved addresses use this port, so it is worth a short wait.
+                Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline => tokio::time::sleep(Duration::from_millis(250)).await,
+                Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                    log::warn!("sync: preferred listener port {preferred} is occupied; using an ephemeral port");
+                    return TcpListener::bind("0.0.0.0:0").await.map_err(|fallback| anyhow!("could not bind sync listener: {fallback}"));
+                }
+                Err(err) => return Err(anyhow!("could not bind sync listener: {err}")),
+            }
+        }
+    }
+
+    async fn open(&self, identity: DeviceIdentity) -> Result<()> {
+        let _consent = crate::legal_consent::network_permit().await?;
         let name = {
             let conn = self.lock_db()?;
             let stored = stored_device_name(&conn)?;
@@ -502,7 +594,7 @@ impl SyncManager {
         };
         {
             let mut guard = self.inner.identity.write().expect("identity lock");
-            let mut identity = (*identity).clone();
+            let mut identity = identity.clone();
             identity.name = name;
             *guard = Some(Arc::new(identity));
         }
@@ -519,18 +611,7 @@ impl SyncManager {
         let server_cfg = transport::server_config(cert, key)?;
 
         let preferred_port = listener_port_for_uuid(&uuid);
-        let listener = match TcpListener::bind(("0.0.0.0", preferred_port)).await {
-            Ok(listener) => listener,
-            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
-                log::warn!(
-                    "sync: preferred listener port {preferred_port} is occupied; using an ephemeral port"
-                );
-                TcpListener::bind("0.0.0.0:0")
-                    .await
-                    .map_err(|fallback| anyhow!("could not bind sync listener: {fallback}"))?
-            }
-            Err(err) => return Err(anyhow!("could not bind sync listener: {err}")),
-        };
+        let listener = Self::bind_listener(preferred_port).await?;
         let port = listener
             .local_addr()
             .map_err(|e| anyhow!("sync listener has no address: {e}"))?
@@ -920,18 +1001,18 @@ impl SyncManager {
             })
             .unwrap_or_default();
         let status = self.inner.status.lock().ok();
+        let start_trouble = *self.inner.start_trouble.lock().expect("start trouble lock");
         let peers = peers
             .into_iter()
             .map(|peer| {
                 let online = self.inner.links.has(&peer.device_uuid) || discovered.iter().any(|d| d.uuid == peer.device_uuid);
-                let state = status
-                    .as_ref()
-                    .and_then(|s| s.get(&peer.device_uuid))
-                    .cloned()
-                    .unwrap_or(PeerStatus {
+                let known = status.as_ref().and_then(|s| s.get(&peer.device_uuid)).cloned();
+                // Without its key, this device cannot sync with anyone until they pair again.
+                let state = if start_trouble == Some(Reason::KeyMissing) { PeerStatus { state: PeerState::Error, reason: start_trouble, error: None } } else { known.unwrap_or(PeerStatus {
                         state: PeerState::Offline,
+                        reason: None,
                         error: peer.last_error.clone(),
-                    });
+                    }) };
                 PeerDto {
                     connection_address: self
                         .saved_peer_address(&peer.device_uuid)
@@ -950,6 +1031,7 @@ impl SyncManager {
                     last_sync_at: peer.last_sync_at,
                     state: state_string(state.state),
                     error: state.error.or(peer.last_error),
+                    reason: state.reason.map(Reason::as_str),
                     online,
                 }
             })
@@ -971,7 +1053,7 @@ impl SyncManager {
         SyncStatusSnapshot {
             this_device,
             listener_active: self.inner.available.load(Ordering::Relaxed),
-            listener_failed: self.inner.listener_failed.load(Ordering::Relaxed),
+            start_trouble,
             pairing,
             discovered,
             peers,
@@ -1009,6 +1091,24 @@ impl SyncManager {
                 port: address.port(), last_seen_ms: now_ms_u64(),
             });
         self.start_pairing_target(target, Some(address)).await
+    }
+
+    /// Pairs with a device again that is still in the list. Both keep everything they have.
+    /// This is also what replaces this device's own key after it was lost.
+    pub async fn pair_again(&self, peer_uuid: &str) -> Result<String> {
+        let name = {
+            let conn = self.lock_db()?;
+            sync_store::get_peer(&conn, peer_uuid)?.ok_or_else(|| anyhow!("that device is not paired"))?.name
+        };
+        if *self.inner.start_trouble.lock().expect("start trouble lock") == Some(Reason::KeyMissing) {
+            self.try_start(true).await.map_err(|(error, _)| error)?;
+        }
+        let addresses = self.addr_candidates_for_peer(peer_uuid)?;
+        let Some(first) = addresses.first() else {
+            return Err(Failure::new(Reason::Offline, "Device is offline or not visible on this network").into());
+        };
+        let target = DiscoveredDevice { uuid: peer_uuid.to_string(), name, port: first.port(), addresses: addresses.iter().map(SocketAddr::to_string).collect(), last_seen_ms: now_ms_u64() };
+        self.start_pairing_target(target, None).await
     }
 
     async fn start_pairing_target(&self, target: DiscoveredDevice, route: Option<SocketAddr>) -> Result<String> {
@@ -1105,6 +1205,7 @@ impl SyncManager {
         let connector = transport::tls_connector(client_cfg);
         let mut tls = None;
         let mut failures = Vec::new();
+        let mut reached = Reason::Offline;
         let mut candidates = connection_candidates(&target.addresses, target.port, &target.uuid);
         if let Some(address) = route {
             candidates.retain(|candidate| *candidate != address);
@@ -1114,8 +1215,17 @@ impl SyncManager {
             let consent = crate::legal_consent::network_permit().await?;
             let stream = match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)).await {
                 Ok(Ok(stream)) => stream,
-                Ok(Err(err)) => { failures.push(format!("{addr}: {err}")); continue; }
-                Err(_) => { failures.push(format!("{addr}: timed out")); continue; }
+                Ok(Err(err)) => {
+                    let reason = Reason::of_connect(&err, addr, local_network_is_off);
+                    if reason.weight() > reached.weight() { reached = reason; }
+                    failures.push(format!("{addr}: {err}"));
+                    continue;
+                }
+                Err(_) => {
+                    if Reason::NoAnswer.weight() > reached.weight() { reached = Reason::NoAnswer; }
+                    failures.push(format!("{addr}: timed out"));
+                    continue;
+                }
             };
             match tokio::time::timeout(
                 CONNECT_TIMEOUT,
@@ -1127,11 +1237,11 @@ impl SyncManager {
             }
         }
         let mut tls = tls.ok_or_else(|| {
-            anyhow!(
+            Failure::new(reached, format!(
                 "could not reach {} on any available route ({}). Open Verenu on both devices and check the network, firewalls, and Tailscale access rules.",
                 target.name,
                 failures.join("; ")
-            )
+            ))
         })?;
         let (spake_state, spake_msg) = pairing::initiator_start(code);
         send_message(
@@ -1496,7 +1606,7 @@ impl SyncManager {
             drop(consent);
             let certs = tls.get_ref().1.peer_certificates().ok_or_else(|| anyhow!("peer presented no certificate"))?;
             if transport::peer_fingerprint(certs)? != peer.cert_fp {
-                return Err(anyhow!("peer identity changed since pairing"));
+                return Err(Failure::new(Reason::KeyChanged, "peer identity changed since pairing").into());
             }
             match tokio::time::timeout(CONNECT_TIMEOUT, send_message(&mut tls, Message::Unpair { device_uuid: self.device_uuid(), pairing_id: pairing_id.clone() })).await {
                 Ok(Ok(())) => return Ok(()),
@@ -1765,7 +1875,10 @@ impl SyncManager {
         if !replacing && trigger != linking::CONNECT && self.inner.links.has(peer_uuid) {
             let result = self.await_link(peer_uuid, None, trigger == "manual").await;
             // A connection may still get through where packets do not.
-            if result.is_ok() || !self.inner.links.uses_packets(peer_uuid) { return result; }
+            if result.is_ok() || !self.inner.links.uses_packets(peer_uuid) {
+                if let Err(error) = &result { self.set_problem(peer_uuid, Reason::of(error), &format!("{error:#}")); }
+                return result;
+            }
         }
         {
             let mut sessions = self
@@ -1783,7 +1896,9 @@ impl SyncManager {
 
         let addrs = self.addr_candidates_for_peer(peer_uuid)?;
         if addrs.is_empty() {
-            return Err(anyhow!("Device is offline or not visible on this network"));
+            let error = Failure::new(Reason::Offline, "Device is offline or not visible on this network").into();
+            self.set_problem(peer_uuid, Reason::Offline, &format!("{error:#}"));
+            return Err(error);
         }
         let peer = {
             let conn = self.lock_db()?;
@@ -1797,8 +1912,19 @@ impl SyncManager {
                 result = self.run_client_session(&peer, &addrs, false, if self.inner.links.uses_packets(peer_uuid) { linking::ONCE } else { linking::PATIENTLY }) => result.map(|_| ()),
             };
         }
-        if trigger == linking::CONNECT { return self.run_client_session(&peer, &addrs, false, linking::BRIEFLY).await.map(|_| ()); }
-        self.set_status(peer_uuid, PeerState::Connecting, None);
+        if trigger == linking::CONNECT {
+            let result = self.run_client_session(&peer, &addrs, false, linking::BRIEFLY).await.map(|_| ());
+            if let Err(error) = &result {
+                // The line still open belongs to a key that is no longer in use there.
+                if Reason::of(error) == Reason::KeyChanged {
+                    self.inner.links.close(peer_uuid);
+                    self.bump_backoff(peer_uuid);
+                    self.note_failure(peer_uuid, "session failed", error);
+                }
+            }
+            return result;
+        }
+        self.set_status(peer_uuid, PeerState::Connecting);
         crate::analytics::with(&self.inner.app, |analytics| {
             analytics.sync_event("sync_started", "started", trigger);
         });
@@ -1807,15 +1933,11 @@ impl SyncManager {
         let result = if self.inner.links.uses_packets(peer_uuid) { self.run_client_session(&peer, &addrs, manual, patience).await } else { self.reach(&peer, &addrs, manual, patience).await };
         crate::analytics::with(&self.inner.app, |analytics| match &result {
             Ok(_) => analytics.sync_event("sync_completed", "completed", trigger),
-            Err(_) => {
+            Err(error) if Reason::of(error).is_failure() => {
                 analytics.sync_event("sync_failed", "failed", trigger);
-                analytics.capture_failure(
-                    crate::analytics::ErrorDomain::Sync,
-                    "sync_transport_failed",
-                    crate::analytics::FailureCategory::Network,
-                    "sync_session",
-                );
+                analytics.sync_problem(Reason::of(error), "sync_session");
             }
+            Err(_) => {}
         });
         match result {
             Ok(None) => {
@@ -1830,7 +1952,7 @@ impl SyncManager {
                     let _ = sync_store::compact_log(&conn);
                 }
                 self.reset_backoff(peer_uuid);
-                self.set_status(peer_uuid, PeerState::Synced, None);
+                self.set_status(peer_uuid, PeerState::Synced);
                 if summary.applied.applied > 0 || summary.settings_applied > 0 {
                     self.inner
                         .app
@@ -1843,31 +1965,15 @@ impl SyncManager {
                 Ok(())
             }
             // The other device got through first, or a silent line is still waiting for its signal.
-            Err(_) if self.inner.links.has(peer_uuid) => {
+            Err(dialed) if self.inner.links.has(peer_uuid) => {
                 let result = self.await_link(peer_uuid, None, manual).await;
-                if result.is_err() { self.set_status(peer_uuid, PeerState::Offline, None); }
+                // The attempt to connect knows more about why than the silence does.
+                if result.is_err() { self.set_problem(peer_uuid, Reason::of(&dialed), &format!("{dialed:#}")); }
                 result
             }
             Err(err) => {
-                let message = format!("{err:#}");
-                log::warn!("sync: session with {peer_uuid} failed: {message}");
-                {
-                    let conn = self.lock_db()?;
-                    let _ = sync_store::mark_peer_error(&conn, peer_uuid, &message);
-                }
                 self.bump_backoff(peer_uuid);
-                self.set_status(peer_uuid, PeerState::Error, Some(&message));
-                self.inner
-                    .app
-                    .emit(
-                        "verenu:sync-status",
-                        serde_json::json!({
-                            "uuid": peer_uuid,
-                            "state": "error",
-                            "error": message,
-                        }),
-                    )
-                    .ok();
+                self.note_failure(peer_uuid, "session failed", &err);
                 Err(err)
             }
         }
@@ -1889,37 +1995,42 @@ impl SyncManager {
         }
 
         let host = ManagerHost::new(&self.inner);
-        self.set_status(&peer.device_uuid, PeerState::Syncing, None);
+        self.set_status(&peer.device_uuid, PeerState::Syncing);
         let summary = tokio::time::timeout(
             Duration::from_secs(600),
             engine::run_session(&self.inner.db, &host, &mut tls, true, peer),
         )
         .await
-        .map_err(|_| anyhow!("The sync with {} timed out", peer.name))??;
+        .map_err(|_| Failure::new(Reason::NoAnswer, format!("The sync with {} timed out", peer.name)))??;
         Ok(Some(summary))
     }
 
-    fn set_status(&self, peer_uuid: &str, state: PeerState, error: Option<&str>) {
-        if let Ok(mut status) = self.inner.status.lock() {
-            status.insert(
-                peer_uuid.to_string(),
-                PeerStatus {
-                    state: state.clone(),
-                    error: error.map(|e| e.to_string()),
-                },
-            );
-        }
-        self.inner
-            .app
-            .emit(
-                "verenu:sync-status",
-                serde_json::json!({
-                    "uuid": peer_uuid,
-                    "state": state_string(state),
-                    "error": error,
-                }),
-            )
-            .ok();
+    fn set_status(&self, peer_uuid: &str, state: PeerState) { self.show(peer_uuid, PeerStatus { state, reason: None, error: None }); }
+
+    /// A device that is away is offline, not in trouble.
+    fn set_problem(&self, peer_uuid: &str, reason: Reason, error: &str) {
+        let state = if reason.is_failure() { PeerState::Error } else { PeerState::Offline };
+        self.show(peer_uuid, PeerStatus { state, reason: Some(reason), error: Some(error.to_string()) });
+    }
+
+    fn show(&self, peer_uuid: &str, status: PeerStatus) {
+        let news = serde_json::json!({
+            "uuid": peer_uuid,
+            "state": state_string(status.state.clone()),
+            "reason": status.reason.map(Reason::as_str),
+            "error": &status.error,
+        });
+        if let Ok(mut all) = self.inner.status.lock() { all.insert(peer_uuid.to_string(), status); }
+        self.inner.app.emit("verenu:sync-status", news).ok();
+    }
+
+    /// Logs, saves, and shows why a device could not be synced with.
+    fn note_failure(&self, peer_uuid: &str, what: &str, error: &anyhow::Error) {
+        let (reason, message) = (Reason::of(error), format!("{error:#}"));
+        let level = if reason.is_failure() { log::Level::Warn } else { log::Level::Info };
+        log::log!(level, "sync: {what} with {peer_uuid} ({}): {message}", reason.as_str());
+        if let Ok(conn) = self.lock_db() { let _ = sync_store::mark_peer_error(&conn, peer_uuid, &message); }
+        self.set_problem(peer_uuid, reason, &message);
     }
 
     fn reset_backoff(&self, peer_uuid: &str) {
@@ -2458,7 +2569,7 @@ async fn handle_sync_hello(
     let manager = SyncManager {
         inner: inner.clone(),
     };
-    manager.set_status(&peer.device_uuid, PeerState::Syncing, None);
+    manager.set_status(&peer.device_uuid, PeerState::Syncing);
     let host = ManagerHost::new(&inner);
     let result = match tokio::time::timeout(
         Duration::from_secs(600),
@@ -2467,7 +2578,7 @@ async fn handle_sync_hello(
     .await
     {
         Ok(result) => result,
-        Err(_) => Err(anyhow!("sync session with {} timed out", peer.name)),
+        Err(_) => Err(Failure::new(Reason::NoAnswer, format!("sync session with {} timed out", peer.name)).into()),
     };
     match result {
         Ok(summary) => {
@@ -2476,7 +2587,7 @@ async fn handle_sync_hello(
                 let _ = sync_store::compact_log(&conn);
             }
             manager.reset_backoff(&peer.device_uuid);
-            manager.set_status(&peer.device_uuid, PeerState::Synced, None);
+            manager.set_status(&peer.device_uuid, PeerState::Synced);
             if summary.applied.applied > 0 || summary.settings_applied > 0 {
                 let _ = inner.app.emit(
                     "verenu:sync-data-changed",
@@ -2485,15 +2596,7 @@ async fn handle_sync_hello(
             }
         }
         Err(err) => {
-            log::warn!("sync: incoming session with {} failed: {err:#}", peer.name);
-            if let Ok(conn) = inner.db.lock() {
-                let _ = sync_store::mark_peer_error(&conn, &peer.device_uuid, &format!("{err:#}"));
-            }
-            manager.set_status(
-                &peer.device_uuid,
-                PeerState::Error,
-                Some(&format!("{err:#}")),
-            );
+            manager.note_failure(&peer.device_uuid, "incoming session failed", &err);
         }
     }
 }
