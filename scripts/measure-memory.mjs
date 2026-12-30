@@ -27,7 +27,8 @@ const usage = `Usage: node scripts/measure-memory.mjs --app PATH [--app PATH ...
   --speak-ms N      length of each dictation (default 3000)
   --history N       made-up history entries in the profile (default 2000)
   --setting K=JSON  extra setting for the profile, can be repeated
-  --play COMMAND    shell command that feeds a virtual microphone during the run
+  --play COMMAND    shell command that feeds a virtual microphone during the run.
+                    It has to stay in the foreground, or it is left running afterwards
   --skip-dictation  for machines without any microphone. States 3 and 4 are left out
   --out FILE        write every sample as JSON
   --keep DIR        keep profiles and logs in a new folder in here
@@ -216,7 +217,7 @@ const work = realpathSync.native(mkdtempSync(path.join(parent, 'verenu-memory-')
 const mark = randomBytes(16).toString('hex');
 const tools = await platformTools(path.join(here, 'memory'), work, mark);
 const provider = await startProvider();
-const speaker = args.play ? spawn(args.play, { shell: true, stdio: 'ignore', detached: process.platform !== 'win32' }) : null;
+let speaker;
 
 function environment(home) {
   const data = path.join(home, 'data');
@@ -306,6 +307,7 @@ const report = {
 };
 const save = () => args.out && writeFileSync(args.out, JSON.stringify(report, null, 1));
 try {
+  if (args.play) speaker = spawn(args.play, { shell: true, stdio: 'ignore', detached: process.platform !== 'win32' });
   const templates = [];
   for (const [index, { app }] of report.apps.entries()) templates.push(await prepare(app, index));
   for (let run = 0; run < counts.runs; run++) {
