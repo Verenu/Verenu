@@ -775,7 +775,7 @@ impl<'a> Session<'a> {
         let asking = complete && self.asks.iter().any(|(number, _)| *number == u64::MAX);
         frame.want_ack = self.line.is_none() && (asking || frame.page.as_ref().is_some_and(|page| self.ends_group(page, unasked))
             || frame.live.is_some() && self.look
-            || (frame.live.is_some() || frame.cache.is_some()) && unasked > 8 << 10);
+            || (frame.live.is_some() || frame.cache.is_some()) && (unasked > 8 << 10 || frame.records() > BURST));
         if !frame.has_content() && !asking { self.add_app_talk(&mut frame); }
         let content = frame.has_content() || asking;
         let ack_due = self.answer_now || self.owes.is_some_and(|at| at.elapsed() >= LAZY_ACK);
