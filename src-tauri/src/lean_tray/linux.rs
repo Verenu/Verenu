@@ -76,10 +76,9 @@ pub(super) fn running() -> Option<PathBuf> {
 /// gets a list of files of its own, so a program that another thread starts right now does
 /// not get what is meant for the next copy.
 pub(super) fn close_all_files() {
-    let close = |how: libc::c_uint| unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, how) };
-    if close(libc::CLOSE_RANGE_UNSHARE | libc::CLOSE_RANGE_CLOEXEC) != 0 {
-        close(libc::CLOSE_RANGE_CLOEXEC);
-    }
+    // Only fails without any memory left. Then such a program could hold the port until it ends.
+    unsafe { libc::unshare(libc::CLONE_FILES) };
+    unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) };
     pass_on(MOUNT.get().map(Vec::as_slice).unwrap_or_default());
 }
 
