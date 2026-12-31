@@ -189,6 +189,14 @@ impl Links {
             None => false,
         }
     }
+    /// The address in use right now.
+    pub fn route(&self, peer: &str) -> Option<SocketAddr> {
+        match &self.lock().get(peer)?.carrier {
+            Carrier::Connection(connection) => connection.socket.peer_addr().ok()?.as_socket(),
+            Carrier::Packets { silent: Some(_), .. } => None,
+            Carrier::Packets { .. } => self.last_address(peer),
+        }
+    }
     pub fn uses_packets(&self, peer: &str) -> bool { matches!(self.lock().get(peer), Some(Running { carrier: Carrier::Packets { .. }, .. })) }
 
     /// Devices that this one has opened a connection to, with nothing left to send.
@@ -231,10 +239,12 @@ impl SyncManager {
     /// Notices lost and changed networks, so that a waiting change does not sit out the
     /// growing pauses of a connection that is already dead.
     pub(super) fn watch_links(&self) {
-        let addresses: HashSet<IpAddr> = if_addrs::get_if_addrs().unwrap_or_default().iter().map(|interface| interface.ip()).collect();
+        let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
+        let addresses: HashSet<IpAddr> = interfaces.iter().map(|interface| interface.ip()).collect();
+        self.inner.links.lines.here(&interfaces, self.inner.listener_port.load(Ordering::Relaxed));
         let moved = {
             let mut known = self.inner.links.addresses.lock().expect("addresses lock");
-            let moved = !known.is_empty() && !addresses.is_subset(&known);
+            let moved = has_moved(&known, &addresses);
             *known = addresses;
             moved
         };

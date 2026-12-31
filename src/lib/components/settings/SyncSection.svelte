@@ -35,7 +35,6 @@
   let confirmRemove = $state<PairedDevice | null>(null);
   let cancelRemove = $state<HTMLButtonElement | null>(null);
   let editingUuid = $state('');
-  let freshPeers = $state<Record<string, true>>({});
   let knownPeers: Set<string> | null = null;
 
   let message = $state<{ text: string; failed: boolean } | null>(null);
@@ -50,9 +49,6 @@
   const pairing = $derived(status?.pairing ?? null);
   const outgoing = $derived(pairing?.kind === 'outgoing' && pairing.phase !== 'failed' ? pairing : null);
   const failedPairing = $derived(pairing?.phase === 'failed' ? pairing : null);
-  const detectedIp = $derived(status?.this_device.tailscale_ips?.[0] ?? '');
-  const port = $derived(status?.this_device.port);
-  const ownDetails = $derived(detectedIp && port && status ? `verenu-sync://${status.this_device.uuid}@${detectedIp}:${port}` : '');
   const summary = $derived(syncStore.loaded ? summarize(status, now, online) : null);
   const base = () => motionMs(MOTION_MS.base);
 
@@ -89,7 +85,6 @@
       if (knownPeers) {
         for (const device of current) {
           if (knownPeers.has(device.uuid)) continue;
-          freshPeers = { ...freshPeers, [device.uuid]: true };
           say(`Paired with ${device.name}.`);
         }
       }
@@ -217,24 +212,9 @@
     } finally { removing = false; }
   }
 
-  async function copyDetails(): Promise<boolean> {
-    try { await navigator.clipboard.writeText(ownDetails); return true; }
-    catch { say(`Could not copy. Open Connect through Tailscale${phone.on ? ' in Add a device' : ' below'} and copy the details there.`, true); return false; }
-  }
-
   function addressSaved(device: PairedDevice) {
     void refreshSyncStatus();
     say(`Address saved. Verenu will try ${device.name} on its own.`);
-  }
-
-  /** Right after pairing by address, the other device still needs this one's details. */
-  function returnDetails(device: PairedDevice): boolean {
-    return !!freshPeers[device.uuid] && !!device.connection_address && !!ownDetails;
-  }
-
-  function dismissFresh(uuid: string) {
-    const { [uuid]: _done, ...rest } = freshPeers;
-    freshPeers = rest;
   }
 </script>
 
@@ -287,8 +267,6 @@
     {restarting}
     onrestart={() => void restart()}
     pairing={!!outgoing}
-    freshUuid={Object.keys(freshPeers).pop() ?? ''}
-    {returnDetails}
     confirming={!!confirmRemove}
     {notices}
     muting={mutingRow}
@@ -299,8 +277,6 @@
     onsync={(device) => void syncNow(device)}
     onstep={takeStep}
     onsaved={addressSaved}
-    ondone={dismissFresh}
-    oncopy={copyDetails}
   />
 {:else}
 <div class="top">
@@ -320,15 +296,11 @@
           blocked={!!syncingUuid || !!startingUuid}
           {removing}
           editing={editingUuid === device.uuid}
-          returnDetails={returnDetails(device)}
-          thisName={nameSaved}
           onsync={() => void syncNow(device)}
           onstep={(step) => takeStep(device, step)}
           onedit={(open) => (editingUuid = open ? device.uuid : '')}
           onremove={() => (confirmRemove = device)}
           onsaved={() => addressSaved(device)}
-          ondone={() => dismissFresh(device.uuid)}
-          oncopy={copyDetails}
         />
       </div>
     {/each}
@@ -342,8 +314,8 @@
     thisName={nameSaved}
     busyUuid={startingUuid}
     pairing={!!outgoing}
-    {detectedIp}
-    {port}
+    detectedIp={status?.this_device.tailscale_ips?.[0] ?? ''}
+    port={status?.this_device.port}
     uuid={status?.this_device.uuid ?? ''}
     onpair={(device) => void startPairing(device)}
     onpaired={() => void refreshSyncStatus()}

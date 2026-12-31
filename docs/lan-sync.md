@@ -146,6 +146,30 @@ send:
 - **Moving.** A device that changes networks keeps going from its new address.
   The other one follows the first valid packet from there.
 
+### Finding the fastest way
+
+One address is enough to start: from pairing nearby, or from Tailscale connection
+details. The devices then find the rest themselves (`office.rs`):
+
+- **Telling.** Two seconds after a line starts, and when a device's own addresses change,
+  it tells the other device up to 8 of them, over the encrypted line. That is one packet of
+  4 bytes for each address and 13 more, and the other device answers it. It includes
+  Tailscale's address and leaves out virtual networks and phone networks, where nobody can
+  reach a device. The same addresses are not told twice while Verenu runs.
+- **Choosing.** The same question goes to every known address at once. The other device
+  answers the copy that arrives first, and both go on there, so the fastest way wins. This
+  happens once when a line starts, when a new address is learned, when a device changes
+  networks, and after two attempts without an answer. Nothing is sent to compare addresses
+  while everything works.
+- **One-way networks.** If a device can call over an address but cannot be called there,
+  the pair moves to another one where both work. Only if there is none does it use a
+  connection.
+- **Remembering.** The 12 newest addresses of each device are kept for the next start.
+
+Versions that do not know the packet ignore it. They get it three times and are then left
+alone, and the pair stays on the addresses it knew before. A pair that only gets through on
+a TLS connection does not tell addresses either.
+
 ### Starting without a connection
 
 The first packet to a device is a call. It names nobody in readable form, and
@@ -292,8 +316,8 @@ update to a build that has the check.
 ## Persistent Tailscale connections
 
 An already paired device can have a saved Tailscale IPv4 address and Verenu
-sync port. This route is device-local and survives restarts. It is tried before
-LAN discovery and works when mDNS cannot cross networks. The existing TLS
+sync port. This route is device-local and survives restarts. It works when mDNS
+cannot cross networks, and devices that paired nearby learn it from each other. The existing TLS
 certificate pin and pairing trust still authenticate the peer. This uses the
 sync listener, not the browser development backend or HTTP.
 
@@ -308,11 +332,10 @@ sync listener, not the browser development backend or HTTP.
    **Other device's connection details** and select **Pair connection**.
 4. Enter the short pairing code shown on B into the approval prompt on A.
    This authenticates the devices and saves B's route to A.
-5. Copy B's connection details back to A. Under B in **Paired devices**, select
-   **Connection**, paste the details, and **Save connection**. Now either side
-   can reconnect without nearby discovery. Existing LAN pairs can use this
-   Connection editor on both sides without pairing again.
-6. Wait for **Up to date**, then create a Context on either device and check
+   A learns B's address from B by itself. If one of them runs an older version
+   that does not tell its addresses, select **Connection** under the other device
+   and paste its details there.
+5. Wait for **Up to date**, then create a Context on either device and check
    that it appears on the other without selecting Sync now.
 
 Only `100.64.0.0/10` IPv4 addresses with a nonzero port are accepted. Connection
@@ -334,14 +357,13 @@ Both devices must be running Verenu and connected to Tailscale. Firewalls and
 tailnet access rules must allow the shown sync port from the other device, for
 TCP and UDP. With TCP alone, sync works but stays on a connection. If only one of
 the two devices can be reached from outside, that is enough.
-If the address or listener port changes, copy fresh details and update the
-connection on its peers. Do not expose the browser development backend.
+If the address changes, the devices tell each other. If both are unreachable at the old
+address at once, copy fresh details and update the connection on one of them. Do not expose the browser development backend.
 
 ### Three or more devices
 
 Pair each new device with an existing device that will stay online. For example,
-pair a phone and two laptops with the same desktop, saving both directions of
-each connection. Contexts, history, shared settings, deletion records, and
+pair a phone and two laptops with the same desktop. Contexts, history, shared settings, deletion records, and
 per-origin counters relay through paired devices. Relaying data does not pair
 or grant direct access to another device automatically.
 
@@ -430,6 +452,7 @@ On `rtt` the time in seconds equals the number of round trips.
 | `cut` | The same, with the signal gone for 20 seconds in the middle |
 | `restart` | One app is killed, misses 3 dictations and 2 words, and starts again |
 | `update` | Two devices pair on `--other`, an older build, and update to `--binary` one after the other. Then one key cannot be read for a while, and then it is gone |
+| `routes` | Two devices pair over Tailscale with discovery blocked. Then both are at home, one leaves and comes back, and the network at home breaks. With `--other`, an older build, only the arrival counts |
 | `detour` | Sync now without a signal, then UDP is blocked while the pair uses it, then the signal is gone |
 
 `--wall udp` blocks UDP, and `--wall answers` only lets replies in, like most

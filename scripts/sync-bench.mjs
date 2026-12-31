@@ -34,9 +34,10 @@ const LINKS = {
   onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
   quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
 };
-const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update'];
+const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update', 'routes'];
 const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'];
 const ADDRESSES = ['100.64.0.1', '100.64.0.2'];
+const HOME = ['192.168.50.1', '192.168.50.2'];
 
 const args = Object.fromEntries(process.argv.slice(2).join('\0').split(/(?:^|\0)--/).filter(Boolean)
   .map((part) => { const [key, ...value] = part.split('\0'); return [key, value.join(' ') || 'true']; }));
@@ -511,12 +512,63 @@ class Lab {
     await both('signal back');
   }
 
+  inside(index, command) {
+    const [program, ...prefix] = [...this.enter[index], 'bash', '-c', command];
+    execFileSync(program, prefix);
+  }
+
+  /** Two devices pair over Tailscale. Then both are at home as well, leave, and come back.
+      Discovery is blocked, so all they can know about home is what they tell each other. */
+  async routes() {
+    this.shape('delay 20ms');
+    await this.devices(Number(args.seed ?? 1), { history: 60, peerHistory: 20, terms: 40 });
+    await this.connect();
+    await this.converge(60_000);
+    await sleep(5000);
+    const step = async (name, wanted, change) => {
+      const before = this.counters();
+      const started = Date.now();
+      change();
+      const routes = async () => (await Promise.all(this.pair.map((device) => device.send('status')))).map(({ peers: [peer] }) => peer.route);
+      // With an older build on one side, the data only has to arrive.
+      const there = (found) => !!args.other || found.every((route) => route === wanted);
+      let found = await routes();
+      while (!there(found) && Date.now() - started < 30_000) { await sleep(100); found = await routes(); }
+      const ms = Date.now() - started;
+      await this.quiet(5000, 30_000);
+      const { up, down, packets } = this.traffic(before);
+      const arrival = [];
+      for (const [from, to] of [this.pair, [...this.pair].reverse()]) {
+        const { at, uuid } = await from.send('dictate');
+        const seen = await to.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: 60_000 });
+        arrival.push(seen.at ? Math.round((seen.at - at) / 1000) : null);
+      }
+      this.record({ scenario: 'routes', step: name, found, ms, bytes: up + down, packets, arrival, missed: arrival.filter((time) => time === null).length + (there(found) ? 0 : 1) });
+    };
+    await step('paired over Tailscale', 'tailscale', () => {});
+    await step('both at home', 'lan', () => {
+      sh(`ip link add eth0 type veth peer name eth0 netns ${this.peer.pid}`);
+      [0, 1].forEach((index) => this.inside(index, `nft add rule inet bench out oifname eth0 counter name sent
+        nft 'add chain inet bench home { type filter hook input priority 0; udp dport 5353 drop; }'
+        ip addr add ${HOME[index]}/24 dev eth0; ip link set eth0 up`));
+    });
+    await step('one leaves', 'tailscale', () => this.inside(1, 'ip addr flush dev eth0'));
+    await step('back home', 'lan', () => this.inside(1, `ip addr add ${HOME[1]}/24 dev eth0`));
+    await step('the network at home breaks unnoticed', 'tailscale', () => {
+      [0, 1].forEach((index) => this.inside(index, 'tc qdisc replace dev eth0 root netem loss 100%'));
+      this.pair[0].send('word', { term: 'Lighthouse' });
+    });
+    this.record({ scenario: 'routes', step: 'end', equal: await this.converge(30_000) });
+    sh('ip link del eth0');
+    this.shape(LINKS.perfect.netem);
+  }
+
   async run(link, scenarios) {
     this.link = link;
     const reps = Number(args.reps ?? 10);
     const history = Number(args.history ?? 2000);
     const limit = Number(args.limit ?? 1200) * 1000;
-    const steady = scenarios.filter((name) => !['first', 'cut', 'update'].includes(name));
+    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes'].includes(name));
     if (steady.length) {
       await this.settledPair(Number(args.seed ?? 1), {});
       this.shape(LINKS[link].netem);
@@ -536,6 +588,7 @@ class Lab {
     }
     if (scenarios.includes('first')) { await this.first('first', history, limit, false); await this.teardown(); }
     if (scenarios.includes('update')) { await this.update(); await this.teardown(); }
+    if (scenarios.includes('routes')) { await this.routes(); await this.teardown(); }
     if (scenarios.includes('cut')) { await this.first('cut', history, limit, true); await this.teardown(); }
   }
 }

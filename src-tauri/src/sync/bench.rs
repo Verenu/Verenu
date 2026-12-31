@@ -298,7 +298,7 @@ impl Bench {
                 let snapshot = self.sync.snapshot();
                 let problem = snapshot.start_trouble.map(super::failure::Reason::as_str);
                 let peers = snapshot.peers.into_iter()
-                    .map(|peer| json!({ "state": peer.state, "reason": peer.reason, "error": peer.error, "last_sync_at": peer.last_sync_at }))
+                    .map(|peer| json!({ "state": peer.state, "reason": peer.reason, "error": peer.error, "last_sync_at": peer.last_sync_at, "route": peer.route }))
                     .collect::<Vec<_>>();
                 json!({ "problem": problem, "peers": peers })
             }

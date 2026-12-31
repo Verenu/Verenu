@@ -7,7 +7,7 @@ const snapshot = (overrides = {}) => ({
   pairing: null,
   discovered: [{ uuid: 'synthetic-near', name: 'Kitchen laptop', addresses: [], port: 1, paired: false, last_seen_ms: 0 }],
   peers: [
-    { uuid: 'synthetic-p1', name: 'Pixel Fold', added_at: ago(900), last_sync_at: ago(3), state: 'synced', error: null, online: true, connection_address: '100.64.0.7:48211' },
+    { uuid: 'synthetic-p1', name: 'Pixel Fold', added_at: ago(900), last_sync_at: ago(3), state: 'synced', error: null, online: true, connection_address: '100.64.0.7:48211', route: 'tailscale' },
     { uuid: 'synthetic-p2', name: 'Synthetic laptop with an extremely long device name that must wrap cleanly', added_at: ago(900), last_sync_at: ago(240), state: 'offline', reason: 'offline', error: 'Could not reach this device.', online: false, connection_address: null },
   ],
   last_error_hint: null,
@@ -181,15 +181,21 @@ test('Pairing dialog walks through connecting, code, and verifying', async ({ pa
   await expect(dialog).toHaveCount(0);
 });
 
-test('A newly paired device announces itself and offers the return route', async ({ page }) => {
+test('A newly paired device announces itself and needs nothing more', async ({ page }) => {
   await openSync(page, snapshot({ peers: [], discovered: [] }));
   await expect(page.getByText('Looking for devices on your network')).toBeVisible();
-  await setStatus(page, snapshot({ peers: [{ uuid: 'synthetic-new', name: 'Pixel Fold', added_at: ago(0), last_sync_at: null, state: 'connecting', error: null, online: false, connection_address: '100.64.0.7:48211' }] }));
+  const fresh = { uuid: 'synthetic-new', name: 'Pixel Fold', added_at: ago(0), last_sync_at: null, state: 'connecting', error: null, online: false, connection_address: '100.64.0.7:48211' };
+  await setStatus(page, snapshot({ peers: [fresh] }));
   await expect(page.getByRole('status').filter({ hasText: 'Paired with Pixel Fold.' })).toBeVisible();
-  const device = page.locator('.device', { hasText: 'Pixel Fold' });
-  await expect(device.getByText('One more step on Pixel Fold.')).toBeVisible();
-  await device.getByRole('button', { name: 'Done' }).click();
-  await expect(device.getByText(/One more step/)).toHaveCount(0);
+  await expect(page.getByText(/One more step/)).toHaveCount(0);
+
+  // It names the network in use, and not the address that was typed in once.
+  await setStatus(page, snapshot({ peers: [{ ...fresh, state: 'synced', last_sync_at: ago(5), online: true, route: 'tailscale' }] }));
+  const phone = await page.locator('html').getAttribute('data-phone') === 'true';
+  if (phone) await page.locator('.device', { hasText: 'Pixel Fold' }).click();
+  await expect(page.getByText(/through Tailscale/).first()).toBeVisible();
+  await setStatus(page, snapshot({ peers: [{ ...fresh, state: 'synced', last_sync_at: ago(5), online: true, route: 'lan' }] }));
+  await expect(page.locator('.device, [role=dialog]').getByText(/through Tailscale/)).toHaveCount(0);
 });
 
 test('Reduced motion stops looping indicators and keeps status readable', async ({ page }) => {
