@@ -468,21 +468,7 @@ pub fn compact_log(conn: &Connection) -> Result<usize> {
     Ok(n)
 }
 
-pub fn list_remote_stats(conn: &Connection) -> Result<Vec<DeviceStats>> {
-    let mut stmt =
-        conn.prepare("SELECT device_id, total_words, dictionary_fixes FROM combined_device_counters")?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(DeviceStats {
-                device_id: r.get(0)?,
-                total_words: r.get(1)?,
-                dictionary_fixes: r.get(2)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
-}
-
+/// A number from a version that does not say how recent it is.
 pub fn upsert_remote_stats(conn: &Connection, stats: &DeviceStats) -> Result<()> {
     conn.execute(
         "INSERT INTO sync_remote_stats (device_id, total_words, dictionary_fixes, updated_at)
@@ -496,6 +482,7 @@ pub fn upsert_remote_stats(conn: &Connection, stats: &DeviceStats) -> Result<()>
     Ok(())
 }
 
+#[cfg(test)]
 pub fn remove_remote_stats(conn: &Connection, device_id: &str) -> Result<()> {
     conn.execute(
         "DELETE FROM sync_remote_stats WHERE device_id = ?1",
@@ -507,10 +494,7 @@ pub fn remove_remote_stats(conn: &Connection, device_id: &str) -> Result<()> {
 #[cfg(test)]
 pub fn effective_lifetime_totals(conn: &Connection) -> Result<(i64, i64)> {
     let row: (i64, i64) = conn.query_row(
-        "SELECT COALESCE((SELECT total_words FROM lifetime_stats WHERE id = 1), 0)
-              + COALESCE((SELECT SUM(total_words) FROM combined_device_counters), 0),
-                COALESCE((SELECT dictionary_fixes FROM lifetime_stats WHERE id = 1), 0)
-              + COALESCE((SELECT SUM(dictionary_fixes) FROM combined_device_counters), 0)",
+        "SELECT total_words, dictionary_fixes FROM all_time_counts",
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;

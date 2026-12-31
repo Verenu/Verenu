@@ -18,6 +18,7 @@ mod snippets;
 mod sub_apps;
 mod transcriptions;
 mod validation;
+pub(crate) mod word_counts;
 
 pub use cleanup_cache::*;
 pub(crate) use activity::*;

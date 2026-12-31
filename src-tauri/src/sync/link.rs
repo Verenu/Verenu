@@ -973,7 +973,8 @@ impl<'a> Session<'a> {
         let settings = self.host.settings_payload()?;
         let limit = self.rows();
         let conn = self.conn()?;
-        let items = ledger::new_items(&conn, &self.peer, engine::shared_items(&conn, settings)?)?;
+        let version = match self.their { Some(their) => Some(their.data.0), None => introductions::version_of(&conn, &self.peer)? };
+        let items = ledger::new_items(&conn, &self.peer, engine::shared_items(&conn, settings, version)?)?;
         frame.items = items.into_iter().filter(|item| !self.unanswered.iter().any(|sent| sent.items.contains(item))).collect();
         if self.their.is_some() && self.backfill.is_none() && self.fell_behind(&conn)? { self.start_backfill(ledger::log_head(&conn)?); }
         if self.unopened { return Ok(()); }

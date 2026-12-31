@@ -183,8 +183,8 @@ impl Backfill {
                     }
                     found
                 }
-                HISTORY_DELETES => entries(conn, peer, &format!("table_name NOT IN {CACHE} AND (table_name='user_deleted_transcription' OR (op='delete' AND table_name IN {HISTORY}))"), "seq", self.seq, self.high, limit)?,
-                REST => entries(conn, peer, &format!("table_name NOT IN {CACHE} AND table_name NOT IN {HISTORY} AND table_name <> 'user_deleted_transcription' AND NOT (op='upsert' AND table_name IN ('{}'))", LIBRARY.join("','")), "seq", self.seq, self.high, limit)?,
+                HISTORY_DELETES => entries(conn, peer, &format!("table_name NOT IN {CACHE} AND (table_name IN ('user_deleted_transcription','deleted_words') OR (op='delete' AND table_name IN {HISTORY}))"), "seq", self.seq, self.high, limit)?,
+                REST => entries(conn, peer, &format!("table_name NOT IN {CACHE} AND table_name NOT IN {HISTORY} AND table_name NOT IN ('user_deleted_transcription','deleted_words') AND NOT (op='upsert' AND table_name IN ('{}'))", LIBRARY.join("','")), "seq", self.seq, self.high, limit)?,
                 rank => {
                     let table = LIBRARY[usize::from(rank)];
                     if table == "contexts" && first && self.low == 0 { ops.extend(engine::unedited_everywhere(conn)?); }

@@ -110,8 +110,8 @@ If two devices have the same name, each is shown with four characters of its ID,
 - Cleanup cache results, when persistent cleanup caching is enabled on both
   devices. Entries can travel through other paired devices that have caching
   enabled. A rejected result is removed when the rejection reaches a peer.
-- Per-device lifetime word and correction counters, merged without counting
-  imported dictations twice.
+- Per-device lifetime word and correction counters, and the ID and number of words
+  of each dictation somebody deleted. See [Word counts](#word-counts).
 - The settings listed in `SYNCABLE_SETTINGS` in
   `src-tauri/src/sync/engine.rs`, including language, cleanup preferences,
   smart spacing and capitalization, and the cleanup prompt.
@@ -416,6 +416,36 @@ does not have that app asks the other one for its name and icon (`badges.rs`).
 
 Devices with data version 1 are never asked, and nothing else changes for them.
 
+### Word counts
+
+Every device shows the same number of all-time words once it has synced
+(`data/db/word_counts.rs`). It is the sum of one counter per device, minus the words of
+every dictation that somebody deleted, and never below zero.
+
+- **Counters.** Only the device itself changes its counter. It normally grows, so of two
+  values the higher one is newer, whatever order they arrive in and whoever passed them on.
+  When a device lowers its own counter, because an earlier version counted a dictation
+  with too many words, it also raises the counter's epoch. A value from a later epoch
+  wins, even if it is lower. The wrong number is then gone everywhere after the next sync.
+- **Deletes.** Deleting a dictation keeps its ID and number of words in `deleted_words`.
+  The row is the same on every device, so a dictation deleted on two of them, or a delete
+  that arrives twice, late, or before its dictation, counts once. Where the dictation was
+  made does not matter. Today's words and Insights lose it as well.
+- **Cleanup.** The history setting removes text, not words. A device that cleans up
+  creates no delete, so neither its total nor that of the others changes.
+- **Backups.** A backup carries counters with their epochs. One from an earlier version has
+  none, so it never replaces a number that has one. A backup with a dictation that was
+  deleted since brings it back on that device, and its words back in every total. The other
+  devices do not get the text back, and their Insights do not count it.
+- **Removing a device.** The history that came from it stays, and so do its words.
+- **Older versions.** A device from before data version 4 gets the counters in their old
+  form and keeps the highest value it has seen. It can show a higher total than the others,
+  and a delete does not lower it. It passes on what it cannot read, and what it deletes
+  counts on updated devices. Its high number does not replace a value with an epoch. The
+  total is right as soon as it is updated.
+
+Dictations deleted before the update stay in the total, because their words are not known.
+
 ### Devices without the link
 
 A device on an older build, or on one with another version of the link format,
@@ -612,8 +642,9 @@ Another three-device chain checks bidirectional edits and relayed Context
 deletions without transitive pairing trust. A four-device mesh checks concurrent
 independent edits, offline edits, database reopen, stale gossip, deletion
 preservation, history and counter deduplication, and stable logs on repeat sync.
-Lifetime counters merge by maximum per origin so an older device's copy
-cannot reduce totals. Settings-save failures and unresolved dependencies fail
+Lifetime counters merge per origin, by epoch and then by maximum, so an older device's
+copy cannot change totals. `word_count_tests.rs` covers repaired counters, deletes on two
+devices, late and repeated ones, cleaned up history, and older versions. Settings-save failures and unresolved dependencies fail
 the session instead of reporting completion; subsequent sessions retry.
 Pairing persistence failures do not confirm trust on the initiating device.
 
@@ -627,7 +658,7 @@ rows rather than re-pairing before each session.
 
 `npm run bench:sync` runs the real `SyncManager` of two devices in two Linux
 network namespaces joined by a virtual cable, and counts every byte and packet
-on that cable, including IP, UDP, TCP, and TLS. Three scenarios use a third device
+on that cable, including IP, UDP, TCP, and TLS. Four scenarios use a third device
 (`sync-bench-three.mjs`), with a cable between each two. netem shapes the cable, so the PC's
 own network is not touched. Data directories are temporary. The dictated text is
 a public-domain book, downloaded once to `~/.cache/verenu/sync-bench/`.
@@ -659,6 +690,7 @@ On `rtt` the time in seconds equals the number of round trips.
 | `through` | A laptop and a phone are linked through a PC, with `--history` dictations on all three and only addresses like those of Tailscale. Then each device dictates, the PC is off for a while, and the laptop removes it |
 | `introduce` | The same three devices: both tap at once, one says no, the three are never on together, no direct way exists for a while, and the pair with the PC is removed before the second tap |
 | `mixed` | The same with `--other`, an older build, on device `--old` 0, 1 (the PC), or 2 |
+| `words` | The total on Home of the same three devices: deletes on each one offline and the same one on all three, a crash halfway, history cleaned up on one, and an old backup. With `--other`, all three start on the older build, one repairs its number, and they update one at a time, with device `--old` last |
 | `detour` | Sync now without a signal, then UDP is blocked while the pair uses it, then the signal is gone |
 
 `--wall udp` blocks UDP, and `--wall answers` only lets replies in, like most

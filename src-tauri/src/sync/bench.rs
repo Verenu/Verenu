@@ -287,6 +287,16 @@ impl Bench {
                 db::delete_history_entry(&self.db, id).unwrap();
                 json!({ "at": at })
             }
+            // Cleans up by itself what is older than the setting allows, as the app does.
+            "retain" => { db::prune_transcriptions_older_than(&self.db, number("days") as i64).unwrap(); json!({}) }
+            "export" => {
+                let app = self.sync.inner.app.clone();
+                match tauri::async_runtime::block_on(crate::commands::settings::export_data(app.clone(), app.state())) { Ok(path) => json!({ "path": path }), Err(error) => json!({ "error": error }) }
+            }
+            "import" => {
+                let app = self.sync.inner.app.clone();
+                match tauri::async_runtime::block_on(crate::commands::settings::import_data(app.clone(), app.state(), text("json"))) { Ok(done) => json!(done), Err(error) => json!({ "error": error }) }
+            }
             "wait" => self.wait(&text("sql"), &text("value"), Duration::from_millis(number("timeout_ms") as u64)),
             "query" => {
                 let conn = self.reader();
@@ -406,6 +416,7 @@ fn device() {
     let corpus = Corpus::load(&std::env::var("VERENU_SYNC_BENCH_CORPUS").unwrap(), seed as usize * 997);
     let sync = SyncManager::start(app.handle().clone(), db.clone());
     app.manage(sync.clone());
+    app.manage(db.clone());
     let deadline = Instant::now() + Duration::from_secs(20);
     while sync.device_info().port == 0 && sync.snapshot().start_trouble.is_none() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
     let mut bench = Bench { db, db_path, sync, corpus, random: Random(seed), terms: seed as usize * 400, retries: 0 };

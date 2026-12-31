@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS lifetime_stats (
   total_words      INTEGER NOT NULL DEFAULT 0,
   dictionary_fixes INTEGER NOT NULL DEFAULT 0,
   wpm_sum          REAL NOT NULL DEFAULT 0,
-  wpm_count        INTEGER NOT NULL DEFAULT 0
+  wpm_count        INTEGER NOT NULL DEFAULT 0,
+  epoch            INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS backup_device_counters (
   device_id TEXT PRIMARY KEY,
@@ -1262,13 +1263,9 @@ fn ensure_current_schema(conn: &Connection, user_version: i64) -> Result<()> {
     }
     conn.execute_batch("CREATE TABLE IF NOT EXISTS dictation_logs (transcription_id INTEGER PRIMARY KEY REFERENCES transcriptions(id) ON DELETE CASCADE, payload TEXT NOT NULL)")?;
     conn.execute("INSERT OR IGNORE INTO library_usage_coverage VALUES (1, datetime('now'))", [])?;
+    super::word_counts::ensure_schema(conn)?;
     conn.execute_batch(
         "DROP INDEX IF EXISTS idx_context_sub_apps_executable;
-         CREATE VIEW IF NOT EXISTS combined_device_counters AS
-           SELECT device_id, MAX(total_words) AS total_words, MAX(dictionary_fixes) AS dictionary_fixes
-             FROM (SELECT device_id, total_words, dictionary_fixes FROM sync_remote_stats
-                   UNION ALL SELECT device_id, total_words, dictionary_fixes FROM backup_device_counters)
-            GROUP BY device_id;
          CREATE INDEX IF NOT EXISTS idx_transcriptions_context_created_at
            ON transcriptions(context_id, created_at);
          CREATE INDEX IF NOT EXISTS idx_transcriptions_app_created_at
@@ -2533,7 +2530,7 @@ pub fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<
     Ok(false)
 }
 
-fn ensure_table_column(
+pub(super) fn ensure_table_column(
     conn: &Connection,
     table: &str,
     column: &str,
@@ -3063,9 +3060,14 @@ pub(crate) fn repair_inflated_word_counts(conn: &mut Connection) -> Result<()> {
         return Ok(());
     }
     let tx = conn.transaction()?;
+    // Only what this device counted itself. Every other device corrects its own number, and
+    // dictations from a backup were never added to this one.
     let overcount: i64 = tx.query_row(
-        "SELECT COALESCE(SUM(words - spoken_words), 0) FROM transcriptions
-          WHERE spoken_words IS NOT NULL AND words > spoken_words",
+        "SELECT COALESCE(SUM(words - spoken_words), 0) FROM transcriptions AS t
+          WHERE spoken_words IS NOT NULL AND words > spoken_words
+            AND NOT EXISTS (SELECT 1 FROM backup_imported_history WHERE uuid = t.uuid)
+            AND NOT EXISTS (SELECT 1 FROM sync_log WHERE table_name = 'transcriptions' AND row_uuid = t.uuid
+                               AND origin <> (SELECT uuid FROM sync_identity))",
         [],
         |r| r.get(0),
     )?;
@@ -3076,7 +3078,7 @@ pub(crate) fn repair_inflated_word_counts(conn: &mut Connection) -> Result<()> {
     )?;
     if overcount > 0 {
         tx.execute(
-            "UPDATE lifetime_stats SET total_words = MAX(0, total_words - ?1) WHERE id = 1",
+            "UPDATE lifetime_stats SET total_words = MAX(0, total_words - ?1), epoch = epoch + 1 WHERE id = 1",
             params![overcount],
         )?;
     }

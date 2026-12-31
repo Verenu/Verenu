@@ -3,7 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::data::db::{self, CachedStatements as _};
+use crate::data::db::{self, word_counts::{self, WordCounter}, CachedStatements as _};
 use crate::data::store;
 use crate::DbHandle;
 
@@ -46,7 +46,9 @@ pub const SYNCABLE_SETTINGS: &[&str] = &[
 
 const UNRESOLVED_APP_PREFIX: &str = "?::";
 const NATURAL_KEY_TOMBSTONE_TABLE: &str = "dictionary_natural_key";
-const USER_DELETED_TRANSCRIPTION: &str = "user_deleted_transcription";
+const USER_DELETED_TRANSCRIPTION: &str = word_counts::USER_DELETED;
+/// The data version that says how recent a word counter is.
+const WORD_COUNTS_SINCE: u32 = 4;
 const VOCABULARY_POLICY: &str = "vocabulary_expiration_policy";
 const VOCABULARY_TOPOLOGY: &str = "vocabulary_expiration_topology";
 
@@ -919,6 +921,7 @@ pub(super) fn stored_payload(conn: &Connection, table: &str, uuid: &str) -> Resu
             conn.query_row_cached("SELECT dictionary_uuid,payload,ts_ms FROM vocabulary_review_payloads WHERE kind=?1 AND row_uuid=?2 AND origin=?3 AND origin_seq=?4", params![kind,row_uuid,origin,origin_seq], |r| Ok(serde_json::json!({"dictionary_uuid":r.get::<_,String>(0)?,"payload":r.get::<_,String>(1)?,"ts_ms":r.get::<_,i64>(2)?}))).optional().map_err(Into::into)
         },
         "dictionary_corrections" => dictionary_correction_payload(conn, uuid),
+        word_counts::DELETED_WORDS => Ok(word_counts::deleted(conn, uuid)?.map(|deleted| if deleted.turn == 1 { serde_json::json!({"words": deleted.words}) } else { serde_json::json!({"words": deleted.words, "turn": deleted.turn}) })),
         "snippets" => snippet_payload(conn, uuid),
         "contexts" => context_aggregate(conn, uuid),
         "context_sub_apps" => sub_app_payload(conn, uuid),
@@ -1282,7 +1285,7 @@ enum Applied {
 
 fn apply_rank(op: &SyncOp) -> u8 {
     match (op.table.as_str(), op.is_delete()) {
-        (USER_DELETED_TRANSCRIPTION, true) => 0,
+        (USER_DELETED_TRANSCRIPTION, true) | (word_counts::DELETED_WORDS, false) => 0,
         ("contexts", true)
         | ("dictionary", true)
         | ("snippets", true)
@@ -1371,6 +1374,8 @@ fn apply_ops_inner(conn: &Connection, ops: &[SyncOp], cutoff: Option<&str>) -> R
                 if latest_is_delete(conn, USER_DELETED_TRANSCRIPTION, &op.row_uuid)? {
                     (Applied::Skipped, &mut summary.history)
                 } else {
+                    if let Some(words) = word_counts::words_of(conn, &op.row_uuid)? { word_counts::note_words_of_deleted(conn, &op.row_uuid, words)?; }
+                    word_counts::forget_receipt(conn, &op.row_uuid)?;
                     conn.execute_cached("DELETE FROM api_calls WHERE transcription_id IN (SELECT id FROM transcriptions WHERE uuid=?1)", [&op.row_uuid])?;
                     conn.execute_cached("DELETE FROM transcriptions WHERE uuid=?1", [&op.row_uuid])?;
                     #[cfg(desktop)]
@@ -1379,6 +1384,7 @@ fn apply_ops_inner(conn: &Connection, ops: &[SyncOp], cutoff: Option<&str>) -> R
                     (Applied::Yes, &mut summary.history)
                 }
             }
+            word_counts::DELETED_WORDS => (apply_deleted_words(conn, op)?, &mut summary.history),
             "cleanup_cache" => (apply_cleanup_cache_op(conn, op)?, &mut summary.stats),
             "cleanup_cache_rejection" => (apply_cleanup_cache_rejection(conn, op)?, &mut summary.stats),
             "vocabulary_expiration_usage" => (apply_vocabulary_usage(conn, op)?, &mut summary.dictionary),
@@ -3477,8 +3483,31 @@ fn awaiting_pending_context(conn: &Connection, parent: &str, context: Option<&st
     Ok(conn.query_row_cached("SELECT (NOT EXISTS(SELECT 1 FROM contexts WHERE uuid=?2) OR EXISTS(SELECT 1 FROM contexts WHERE uuid=?2 AND is_everywhere=1)) AND (EXISTS(SELECT 1 FROM pending_transcription_contexts WHERE transcription_uuid=?1 AND context_uuid<>?2) OR EXISTS(SELECT 1 FROM transcriptions t LEFT JOIN contexts c ON c.id=t.context_id WHERE t.uuid=?1 AND c.uuid IS NOT ?2) OR EXISTS(SELECT 1 FROM transcription_receipts WHERE uuid=?1 AND context_uuid IS NOT ?2) OR EXISTS(SELECT 1 FROM call_receipts WHERE transcription_uuid=?1 AND context_uuid IS NOT ?2))", params![parent,context], |r| r.get(0))?)
 }
 
+fn apply_deleted_words(conn: &Connection, op: &SyncOp) -> Result<Applied> {
+    #[derive(serde::Deserialize)]
+    struct Payload { words: i64, #[serde(default = "first_turn")] turn: i64 }
+    fn first_turn() -> i64 { 1 }
+    if op.is_delete() || uuid::Uuid::parse_str(&op.row_uuid).is_err() { return Ok(Applied::Skipped); }
+    let Payload { words, turn } = op_payload(op, "deleted words", "deleted words")?;
+    if !word_counts::merge_deleted(conn, &op.row_uuid, word_counts::Deleted { turn, words })? { return Ok(Applied::Skipped); }
+    log_applied(conn, op)?;
+    Ok(Applied::Yes)
+}
+
+/// A dictation that arrives after it was deleted. An older version may not have said how many
+/// words it was, and rounds the time of the delete down to a second. A dictation that is newer
+/// than its delete was brought back from a backup.
+fn apply_deleted_history(conn: &Connection, op: &SyncOp) -> Result<bool> {
+    if !latest_is_delete(conn, USER_DELETED_TRANSCRIPTION, &op.row_uuid)? { return Ok(false); }
+    let words = op.payload.as_ref().and_then(|payload| payload.get("words")).and_then(|words| words.as_i64());
+    let deleted = latest_stamp(conn, USER_DELETED_TRANSCRIPTION, &op.row_uuid)?;
+    if let (Some(words), Some(deleted)) = (words, deleted) { if op.ts_ms < deleted.0 + 1000 { word_counts::note_words_of_deleted(conn, &op.row_uuid, words)?; } }
+    Ok(true)
+}
+
 fn apply_receipt_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
     if op.is_delete() { return Ok(Applied::Skipped); }
+    if op.table == "transcription_receipts" && apply_deleted_history(conn, op)? { return Ok(Applied::Skipped); }
     let payload = op.payload.as_ref().ok_or_else(|| anyhow!("Missing receipt payload"))?;
     anyhow::ensure!(payload.get("uuid").and_then(|v| v.as_str()) == Some(&op.row_uuid), "Receipt identity mismatch");
     let parent = if op.table == "call_receipts" { payload.get("transcription_uuid").and_then(|v| v.as_str()) } else { Some(op.row_uuid.as_str()) };
@@ -3540,7 +3569,7 @@ fn resolve_replayed_receipt(conn: &Connection, op: &SyncOp) -> Result<bool> {
 
 fn apply_history_with_retention(conn: &Connection, op: &SyncOp, cutoff: Option<&str>) -> Result<Applied> {
     if op.is_delete() { return Ok(Applied::Skipped); }
-    if latest_is_delete(conn, USER_DELETED_TRANSCRIPTION, &op.row_uuid)? { return Ok(Applied::Skipped); }
+    if apply_deleted_history(conn, op)? { return Ok(Applied::Skipped); }
     if let Some(payload) = op.payload.as_ref() {
         if let (Some(target), Some(sources)) = (payload.get("context_uuid").and_then(|v| v.as_str()), payload.get("context_sources").and_then(|v| v.as_array())) {
             let pending: Option<String> = conn.query_row_cached("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [&op.row_uuid], |r| r.get(0)).optional()?;
@@ -3779,57 +3808,25 @@ fn apply_api_call_op(conn: &Connection, op: &SyncOp) -> Result<Applied> {
 }
 
 pub fn build_stats_exchange(conn: &Connection, self_uuid: &str) -> Result<StatsExchange> {
-    let (total_words, dictionary_fixes) = conn
-        .query_row(
-            "SELECT COALESCE(total_words, 0), COALESCE(dictionary_fixes, 0)
-             FROM lifetime_stats WHERE id = 1",
-            [],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-        )
-        .optional()?
-        .unwrap_or((0, 0));
-    let remote_stats = sync_store::list_remote_stats(conn)?
-        .into_iter()
-        .map(|s| DeviceStatsDto {
-            device_id: s.device_id,
-            total_words: s.total_words,
-            dictionary_fixes: s.dictionary_fixes,
-        })
-        .collect();
+    let dto = |counter: WordCounter| DeviceStatsDto { device_id: counter.device_id, total_words: counter.total_words, dictionary_fixes: counter.dictionary_fixes, epoch: counter.epoch };
     Ok(StatsExchange {
-        self_stats: DeviceStatsDto {
-            device_id: self_uuid.to_string(),
-            total_words,
-            dictionary_fixes,
-        },
-        remote_stats,
+        self_stats: dto(word_counts::own_counter(conn, self_uuid)?),
+        remote_stats: word_counts::other_counters(conn)?.into_iter().map(dto).collect(),
     })
 }
 
-pub fn apply_stats_exchange(
-    conn: &Connection,
-    stats: &StatsExchange,
-    peer_uuid: &str,
-) -> Result<()> {
-    let self_uuid = sync_store::self_uuid(conn)?.unwrap_or_default();
-    let mut incoming: Vec<DeviceStatsDto> = Vec::with_capacity(stats.remote_stats.len() + 1);
-    incoming.push(stats.self_stats.clone());
-    incoming.extend(stats.remote_stats.iter().cloned());
-    for dto in incoming {
-        if dto.device_id == self_uuid || dto.device_id.is_empty() {
-            continue;
-        }
-        let _ = peer_uuid;
-        sync_store::upsert_remote_stats(
-            conn,
-            &super::store::DeviceStats {
-                device_id: dto.device_id,
-                total_words: dto.total_words,
-                dictionary_fixes: dto.dictionary_fixes,
-            },
-        )?;
-    }
+pub fn apply_stats_exchange(conn: &Connection, stats: &StatsExchange) -> Result<()> {
+    let own = sync_store::self_uuid(conn)?;
+    for dto in std::iter::once(&stats.self_stats).chain(&stats.remote_stats) { apply_counter(conn, own.as_deref(), dto)?; }
     Ok(())
+}
+
+fn apply_counter(conn: &Connection, own: Option<&str>, dto: &DeviceStatsDto) -> Result<()> {
+    if dto.epoch > 0 {
+        return word_counts::merge_counter(conn, own, &WordCounter { device_id: dto.device_id.clone(), epoch: dto.epoch, total_words: dto.total_words, dictionary_fixes: dto.dictionary_fixes });
+    }
+    if dto.device_id.is_empty() || own == Some(dto.device_id.as_str()) { return Ok(()); }
+    sync_store::upsert_remote_stats(conn, &super::store::DeviceStats { device_id: dto.device_id.clone(), total_words: dto.total_words, dictionary_fixes: dto.dictionary_fixes })
 }
 
 pub fn apply_settings_exchange(
@@ -3872,8 +3869,8 @@ pub fn apply_settings_exchange(
 }
 
 /// Settings, vocabulary policy and word counts as separate values, so that only the ones
-/// that changed are sent.
-pub(super) fn shared_items(conn: &Connection, settings: Vec<SettingRecord>) -> Result<Vec<Item>> {
+/// that changed are sent. `version` is the data version of the other device, once it is known.
+pub(super) fn shared_items(conn: &Connection, settings: Vec<SettingRecord>, version: Option<u32>) -> Result<Vec<Item>> {
     let mut items: Vec<Item> = settings.into_iter().chain([vocabulary_policy(conn)?])
         .map(|record| Item { key: format!("setting:{}", record.key), ts_ms: record.ts_ms, origin: record.origin, value: record.value }).collect();
     let plain = |key: String, value: serde_json::Value| Item { key, ts_ms: 0, origin: String::new(), value };
@@ -3882,7 +3879,11 @@ pub(super) fn shared_items(conn: &Connection, settings: Vec<SettingRecord>) -> R
     }
     let stats = build_stats_exchange(conn, &sync_store::self_uuid(conn)?.unwrap_or_default())?;
     for entry in stats.remote_stats.into_iter().chain([stats.self_stats]) {
-        items.push(plain(format!("stats:{}", entry.device_id), serde_json::json!([entry.total_words, entry.dictionary_fixes])));
+        match version {
+            Some(WORD_COUNTS_SINCE..) => items.push(plain(format!("count:{}", entry.device_id), serde_json::json!([entry.epoch, entry.total_words, entry.dictionary_fixes]))),
+            Some(_) => items.push(plain(format!("stats:{}", entry.device_id), serde_json::json!([entry.total_words, entry.dictionary_fixes]))),
+            None => {}
+        }
     }
     Ok(items)
 }
@@ -3897,9 +3898,12 @@ pub(super) fn apply_shared_items(conn: &Connection, host: &dyn SyncHost, peer: &
             settings.push(SettingRecord { key: key.into(), value: item.value.clone(), ts_ms: item.ts_ms, origin: item.origin.clone() });
         } else if item.key.starts_with("topology:") {
             topology.push(item.value.clone());
-        } else if let Some(device) = item.key.strip_prefix("stats:").filter(|device| *device != own && !device.is_empty()) {
-            let (total_words, dictionary_fixes) = serde_json::from_value(item.value.clone())?;
-            sync_store::upsert_remote_stats(conn, &super::store::DeviceStats { device_id: device.into(), total_words, dictionary_fixes })?;
+        } else if let Some((kind @ ("count" | "stats"), device)) = item.key.split_once(':') {
+            let (epoch, total_words, dictionary_fixes) = if kind == "count" { serde_json::from_value(item.value.clone())? } else {
+                let (words, fixes) = serde_json::from_value(item.value.clone())?;
+                (0, words, fixes)
+            };
+            apply_counter(conn, Some(&own), &DeviceStatsDto { device_id: device.into(), total_words, dictionary_fixes, epoch })?;
             summary.stats = true;
         }
     }
@@ -4125,7 +4129,7 @@ where
     }
     {
         let conn = lock(db)?;
-        apply_stats_exchange(&conn, &remote_meta.0, peer.device_uuid.as_str())?;
+        apply_stats_exchange(&conn, &remote_meta.0)?;
         summary.settings_applied = apply_settings_exchange(&conn, host, &remote_meta.1)?;
         if apply_vocabulary_policy(&conn, &peer.device_uuid, &remote_meta.1)? { summary.settings_applied += 1; }
         apply_vocabulary_topology(&conn, &remote_meta.1)?;

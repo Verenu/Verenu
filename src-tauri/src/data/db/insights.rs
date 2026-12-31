@@ -512,12 +512,7 @@ fn query_totals(
         },
     )?;
     let total_words: i64 = if context_id.is_none() {
-        conn.query_row(
-            "SELECT COALESCE((SELECT total_words FROM lifetime_stats WHERE id = 1), 0)
-                  + COALESCE((SELECT SUM(total_words) FROM combined_device_counters), 0)",
-            [],
-            |r| r.get(0),
-        )?
+        super::word_counts::all_time_words(conn)?
     } else {
         conn.query_row(
             "SELECT COALESCE(SUM(total_words), 0) FROM transcription_context_daily_stats WHERE context_uuid = ?1",
@@ -776,8 +771,7 @@ fn merge_provider_usage(
 fn query_cleanup_lifetime(conn: &Connection, context_id: Option<i64>) -> Result<CleanupLifetime> {
     let dictionary_fixes: i64 = match context_id {
         None => conn.query_row(
-            "SELECT COALESCE((SELECT dictionary_fixes FROM lifetime_stats WHERE id = 1), 0)
-                  + COALESCE((SELECT SUM(dictionary_fixes) FROM combined_device_counters), 0)",
+            "SELECT dictionary_fixes FROM all_time_counts",
             [],
             |r| r.get(0),
         )?,

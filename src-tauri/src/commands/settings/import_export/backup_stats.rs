@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
 use crate::data::db;
-use crate::data::db::CachedStatements as _;
+use crate::data::db::{word_counts, CachedStatements as _};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BackupActivity {
@@ -32,7 +32,13 @@ pub struct BackupActivity {
     context_provenance: Vec<ContextProvenance>,
     #[serde(default)]
     context_aliases: Option<Vec<ContextAlias>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deleted_words: Vec<DeletedWords>,
 }
+
+/// A dictation that a person deleted, see `word_counts`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct DeletedWords { uuid: String, words: i64, turn: i64 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct ContextAlias { source_uuid: String, context_uuid: String, source_name: Option<String> }
@@ -40,7 +46,7 @@ struct ContextAlias { source_uuid: String, context_uuid: String, source_name: Op
 struct ContextProvenance { source_uuid: String, context_uuid: String, transcription_uuid: String, #[serde(default)] source_name: Option<String> }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct RemoteCounter { device_id: String, total_words: i64, dictionary_fixes: i64 }
+struct RemoteCounter { device_id: String, total_words: i64, dictionary_fixes: i64, #[serde(default)] epoch: i64 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct LegacyWpm { source_id: String, sum: f64, count: i64 }
@@ -83,7 +89,7 @@ fn receipt_counted() -> bool { true }
 pub(crate) fn import_sync_receipt(conn: &Connection, table: &str, value: serde_json::Value) -> Result<usize> {
     let mut activity = BackupActivity {
         lifetime: Lifetime::default(), daily: vec![], contexts: vec![], hourly: vec![], providers: vec![],
-        source_id: None, remote_counters: vec![], transcription_receipts: vec![], call_receipts: vec![], legacy_wpm: vec![], context_provenance: vec![], context_aliases: None,
+        source_id: None, remote_counters: vec![], transcription_receipts: vec![], call_receipts: vec![], legacy_wpm: vec![], context_provenance: vec![], context_aliases: None, deleted_words: vec![],
     };
     match table {
         "transcription_receipts" => {
@@ -135,6 +141,8 @@ struct Lifetime {
     dictionary_fixes: i64,
     wpm_sum: f64,
     wpm_count: i64,
+    #[serde(default)]
+    epoch: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,8 +166,8 @@ pub(super) fn export_activity(db: &db::Db) -> Result<BackupActivity> {
 
 pub(super) fn export_activity_conn(conn: &Connection) -> Result<BackupActivity> {
     let lifetime = conn.query_row(
-        "SELECT total_words, dictionary_fixes, wpm_sum, wpm_count FROM lifetime_stats WHERE id = 1",
-        [], |r| Ok(Lifetime { total_words: r.get(0)?, dictionary_fixes: r.get(1)?, wpm_sum: r.get(2)?, wpm_count: r.get(3)? }),
+        "SELECT total_words, dictionary_fixes, wpm_sum, wpm_count, epoch FROM lifetime_stats WHERE id = 1",
+        [], |r| Ok(Lifetime { total_words: r.get(0)?, dictionary_fixes: r.get(1)?, wpm_sum: r.get(2)?, wpm_count: r.get(3)?, epoch: r.get(4)? }),
     ).optional()?.unwrap_or_default();
     let mut stmt = conn.prepare("SELECT day, total_words, total_transcriptions, speaking_ms, wpm_sum, wpm_count, best_wpm FROM transcription_daily_stats ORDER BY day")?;
     let mut daily = stmt
@@ -292,8 +300,10 @@ pub(super) fn export_activity_conn(conn: &Connection) -> Result<BackupActivity> 
     }
     providers.retain(|row| row.calls > 0);
     let source_id: Option<String> = conn.query_row("SELECT uuid FROM sync_identity LIMIT 1", [], |r| r.get(0)).optional()?;
-    let mut stmt = conn.prepare("SELECT device_id, total_words, dictionary_fixes FROM combined_device_counters ORDER BY device_id")?;
-    let remote_counters = stmt.query_map([], |r| Ok(RemoteCounter { device_id: r.get(0)?, total_words: r.get(1)?, dictionary_fixes: r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let remote_counters = word_counts::other_counters(conn)?.into_iter()
+        .map(|counter| RemoteCounter { device_id: counter.device_id, total_words: counter.total_words, dictionary_fixes: counter.dictionary_fixes, epoch: counter.epoch }).collect();
+    let mut stmt = conn.prepare("SELECT uuid, words, turn FROM deleted_words ORDER BY uuid")?;
+    let deleted_words = stmt.query_map([], |r| Ok(DeletedWords { uuid: r.get(0)?, words: r.get(1)?, turn: r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let (daily_wpm, daily_count): (f64, i64) = conn.query_row("SELECT COALESCE(SUM(wpm_sum),0), COALESCE(SUM(wpm_count),0) FROM transcription_daily_stats", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let mut stmt = conn.prepare("SELECT source_id, wpm_sum, wpm_count FROM backup_lifetime_wpm_contributions ORDER BY source_id")?;
     let mut legacy_wpm = stmt.query_map([], |r| Ok(LegacyWpm { source_id:r.get(0)?, sum:r.get(1)?, count:r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -321,6 +331,7 @@ pub(super) fn export_activity_conn(conn: &Connection) -> Result<BackupActivity> 
         legacy_wpm,
         context_provenance,
         context_aliases: Some(context_aliases),
+        deleted_words,
     })
 }
 
@@ -501,19 +512,15 @@ pub(super) fn import_activity(
     let mut conflicts = 0;
     for counter in &activity.remote_counters {
         ensure!(uuid::Uuid::parse_str(&counter.device_id).is_ok() && counter.total_words >= 0 && counter.dictionary_fixes >= 0, "Invalid device counter in backup");
-        if self_id.as_deref() == Some(&counter.device_id) {
-            conn.execute("UPDATE lifetime_stats SET total_words = MAX(total_words, ?1), dictionary_fixes = MAX(dictionary_fixes, ?2) WHERE id = 1", params![counter.total_words, counter.dictionary_fixes])?;
-        } else {
-            conn.execute("INSERT INTO backup_device_counters(device_id, total_words, dictionary_fixes) VALUES (?1, ?2, ?3) ON CONFLICT(device_id) DO UPDATE SET total_words = MAX(total_words, excluded.total_words), dictionary_fixes = MAX(dictionary_fixes, excluded.dictionary_fixes)", params![counter.device_id, counter.total_words, counter.dictionary_fixes])?;
-        }
+        import_counter(conn, self_id.as_deref(), &counter.device_id, counter.epoch, counter.total_words, counter.dictionary_fixes)?;
+    }
+    for entry in &activity.deleted_words {
+        ensure!(uuid::Uuid::parse_str(&entry.uuid).is_ok(), "Invalid deleted dictation in backup");
+        word_counts::import_deleted(conn, &entry.uuid, word_counts::Deleted { turn: entry.turn, words: entry.words })?;
     }
     if let Some(source_id) = activity.source_id.as_deref() {
         ensure!(uuid::Uuid::parse_str(source_id).is_ok(), "Invalid source device in backup");
-        if self_id.as_deref() == Some(source_id) {
-            conn.execute("INSERT INTO lifetime_stats(id, total_words, dictionary_fixes) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET total_words = MAX(total_words, excluded.total_words), dictionary_fixes = MAX(dictionary_fixes, excluded.dictionary_fixes)", params![life.total_words, life.dictionary_fixes])?;
-        } else {
-            conn.execute("INSERT INTO backup_device_counters(device_id, total_words, dictionary_fixes) VALUES (?1, ?2, ?3) ON CONFLICT(device_id) DO UPDATE SET total_words = MAX(total_words, excluded.total_words), dictionary_fixes = MAX(dictionary_fixes, excluded.dictionary_fixes)", params![source_id, life.total_words, life.dictionary_fixes])?;
-        }
+        import_counter(conn, self_id.as_deref(), source_id, life.epoch, life.total_words, life.dictionary_fixes)?;
     } else if life.total_words > 0 || life.dictionary_fixes > 0 {
         conflicts += 1;
     }
@@ -667,6 +674,20 @@ pub(crate) fn validate_totals(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// A backup from before counters had an epoch cannot say whether its number is still right, so it
+/// only counts for a device that this one knows nothing better about.
+fn import_counter(conn: &Connection, own: Option<&str>, device_id: &str, epoch: i64, total_words: i64, dictionary_fixes: i64) -> Result<()> {
+    if epoch > 0 {
+        return word_counts::merge_counter(conn, own, &word_counts::WordCounter { device_id: device_id.into(), epoch, total_words, dictionary_fixes });
+    }
+    if own == Some(device_id) {
+        conn.execute("INSERT INTO lifetime_stats(id, total_words, dictionary_fixes) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET total_words = excluded.total_words, dictionary_fixes = excluded.dictionary_fixes WHERE total_words = 0 AND dictionary_fixes = 0", params![total_words, dictionary_fixes])?;
+    } else {
+        conn.execute("INSERT INTO backup_device_counters(device_id, total_words, dictionary_fixes) VALUES (?1, ?2, ?3) ON CONFLICT(device_id) DO UPDATE SET total_words = MAX(total_words, excluded.total_words), dictionary_fixes = MAX(dictionary_fixes, excluded.dictionary_fixes)", params![device_id, total_words, dictionary_fixes])?;
+    }
+    Ok(())
+}
+
 fn receipt_context(conn: &Connection, uuid: Option<&str>, contexts: &[super::ExportContext]) -> Result<(Option<i64>, Option<String>, bool)> {
     let Some(uuid) = uuid else { return Ok((None, None, false)); };
     let id: Option<i64> = conn.query_row_cached("SELECT id FROM contexts WHERE uuid = ?1", [uuid], |r| r.get(0)).optional()?;
@@ -681,7 +702,7 @@ pub(super) fn import_call_with_pruned_parent(conn: &Connection, call: &super::ba
     let day: String = conn.query_row("SELECT COALESCE(?1, date(?2, 'localtime'))", params![call.activity_day, call.created_at], |r| r.get(0))?;
     let activity = BackupActivity {
         lifetime: Lifetime::default(), daily: vec![], contexts: vec![], hourly: vec![], providers: vec![],
-        source_id: None, remote_counters: vec![], transcription_receipts: vec![], legacy_wpm: vec![], context_provenance: vec![], context_aliases: None,
+        source_id: None, remote_counters: vec![], transcription_receipts: vec![], legacy_wpm: vec![], context_provenance: vec![], context_aliases: None, deleted_words: vec![],
         call_receipts: vec![CallReceipt { uuid: call.uuid.clone(), transcription_uuid: Some(call.transcription_uuid.clone()), day,
             context_uuid, model: call.model.clone(), provider: call.provider.clone(), task: call.task.clone(),
             audio_ms: call.audio_ms, input_chars: call.input_chars, output_chars: call.output_chars, counted: !call.held }],
@@ -694,7 +715,7 @@ pub(super) fn import_expired_transcription(conn: &Connection, row: &super::backu
     let hour: i64 = conn.query_row("SELECT COALESCE(?1, CAST(strftime('%H', ?2, 'localtime') AS INTEGER))", params![row.activity_hour, row.created_at], |r| r.get(0))?;
     let activity = BackupActivity {
         lifetime: Lifetime::default(), daily: vec![], contexts: vec![], hourly: vec![], providers: vec![],
-        source_id: None, remote_counters: vec![], call_receipts: vec![], legacy_wpm: vec![], context_provenance: vec![], context_aliases: None,
+        source_id: None, remote_counters: vec![], call_receipts: vec![], legacy_wpm: vec![], context_provenance: vec![], context_aliases: None, deleted_words: vec![],
         transcription_receipts: vec![TranscriptionReceipt { uuid: row.uuid.clone(), day, hour, context_uuid: row.context_uuid.clone(), words: row.words, spoken_words: row.spoken_words, duration_ms: row.duration_ms, counted: !row.held, hourly_counted: !row.held && !row.hourly_held }],
     };
     import_receipts(conn, &activity, contexts)
@@ -703,6 +724,8 @@ pub(super) fn import_expired_transcription(conn: &Connection, row: &super::backu
 fn import_receipts(conn: &Connection, activity: &BackupActivity, contexts: &[super::ExportContext]) -> Result<usize> {
     let mut conflicts = 0;
     for receipt in &activity.transcription_receipts {
+        let deleted = word_counts::is_user_deleted(conn, &receipt.uuid)?;
+        if deleted && !conn.query_row_cached("SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)", [&receipt.uuid], |r| r.get::<_, bool>(0))? { continue; }
         let pending: Option<String> = conn.query_row_cached("SELECT context_uuid FROM pending_transcription_contexts WHERE transcription_uuid=?1", [&receipt.uuid], |r| r.get(0)).optional()?;
         if pending.as_deref().is_some_and(|uuid| receipt.context_uuid.as_deref() != Some(uuid)) {
             conflicts += 1;
@@ -952,7 +975,7 @@ mod tests {
         conn.execute("INSERT INTO pending_transcription_contexts VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')", []).unwrap();
         conn.execute("INSERT INTO contexts(uuid,name) VALUES ('cccccccc-cccc-4ccc-8ccc-cccccccccccc','Synthetic')", []).unwrap();
         let context: super::super::ExportContext = serde_json::from_value(serde_json::json!({"uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Synthetic"})).unwrap();
-        let activity = BackupActivity { lifetime:Lifetime::default(),daily:vec![],contexts:vec![],hourly:vec![],providers:vec![],source_id:None,remote_counters:vec![],call_receipts:vec![],legacy_wpm:vec![],context_provenance:vec![],context_aliases:None,transcription_receipts:vec![TranscriptionReceipt { uuid:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),day:"2020-01-01".into(),hour:10,context_uuid:Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into()),words:5,spoken_words:None,duration_ms:1000,counted:true,hourly_counted:true }] };
+        let activity = BackupActivity { lifetime:Lifetime::default(),daily:vec![],contexts:vec![],hourly:vec![],providers:vec![],source_id:None,remote_counters:vec![],call_receipts:vec![],legacy_wpm:vec![],context_provenance:vec![],context_aliases:None,deleted_words:vec![],transcription_receipts:vec![TranscriptionReceipt { uuid:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),day:"2020-01-01".into(),hour:10,context_uuid:Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into()),words:5,spoken_words:None,duration_ms:1000,counted:true,hourly_counted:true }] };
         assert_eq!(import_receipts(&conn, &activity, &[context]).unwrap(), 0);
         assert_eq!(conn.query_row("SELECT c.uuid FROM transcriptions t JOIN contexts c ON c.id=t.context_id", [], |r| r.get::<_, String>(0)).unwrap(), "cccccccc-cccc-4ccc-8ccc-cccccccccccc");
         assert_eq!(conn.query_row("SELECT total_words FROM transcription_context_daily_stats WHERE context_uuid='cccccccc-cccc-4ccc-8ccc-cccccccccccc'", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
@@ -1254,7 +1277,7 @@ mod tests {
             import_activity(&conn, &activity, &[], &days).unwrap();
         }
         assert_eq!(db::query_stats(&dest).unwrap().total_words, 2);
-        assert_eq!(dest.lock().unwrap().query_row("SELECT SUM(dictionary_fixes) FROM backup_device_counters", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        assert_eq!(dest.lock().unwrap().query_row("SELECT SUM(dictionary_fixes) FROM combined_device_counters", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
         assert_eq!(db::query_stats(&dest).unwrap().day_streak, 1);
     }
 
@@ -1285,13 +1308,13 @@ mod tests {
         activity.remote_counters.push(RemoteCounter {
             device_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into(),
             total_words: 1,
-            dictionary_fixes: 0,
+            epoch: 0, dictionary_fixes: 0,
         });
         let mut conn = dest.lock().unwrap();
         let tx = conn.transaction().unwrap();
         assert!(import_activity(&tx, &activity, &[], &HashSet::new()).is_err());
         tx.rollback().unwrap();
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM backup_device_counters", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM combined_device_counters", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 
     #[test]
@@ -1405,7 +1428,7 @@ mod tests {
         assert_eq!(stats.total_words, 150);
         assert_eq!(stats.avg_wpm, 90.0);
         let conn = dest.lock().unwrap();
-        assert_eq!(conn.query_row("SELECT SUM(dictionary_fixes) FROM backup_device_counters", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        assert_eq!(conn.query_row("SELECT SUM(dictionary_fixes) FROM combined_device_counters", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
         assert_eq!(conn.query_row("SELECT SUM(total_words) FROM transcription_daily_stats", [], |r| r.get::<_, i64>(0)).unwrap(), 150);
     }
 

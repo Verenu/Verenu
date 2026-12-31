@@ -3,11 +3,14 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const ARRIVED = 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)';
-/** The dictations and their words, and the total that Home shows. It comes from a counter of each device. */
-const COUNTS = `SELECT COUNT(*)||' dictations, '||COUNT(DISTINCT uuid)||' different, '||SUM(words)||' words, '||
-  (COALESCE((SELECT total_words FROM lifetime_stats WHERE id=1),0)+COALESCE((SELECT SUM(total_words) FROM combined_device_counters),0))||' in total' FROM transcriptions`;
+/** The total that Home shows. A build from before `all_time_counts` adds up the counter of each device. */
+const TOTALS = ['SELECT total_words FROM all_time_counts',
+  'SELECT COALESCE((SELECT total_words FROM lifetime_stats WHERE id=1),0)+COALESCE((SELECT SUM(total_words) FROM combined_device_counters),0)'];
+const COUNTS = `SELECT COUNT(*)||' dictations, '||COUNT(DISTINCT uuid)||' different, '||SUM(words)||' words, ' FROM transcriptions`;
+const total = async (device) => await device.query(TOTALS[0]) ?? await device.query(TOTALS[1]);
 
 /** Adds the third device and its two cables. Only addresses like Tailscale's, and no discovery. */
 async function join(lab, { Device, ADDRESSES, args, sleep, sh }, sizes, binaries) {
@@ -78,7 +81,8 @@ function tools(lab, { sleep }, scenario) {
     const started = since;
     while (Date.now() - since < quiet && Date.now() - started < limit) { await sleep(100); const now = bytes().all; if (now !== last) { last = now; since = Date.now(); } }
   };
-  const counts = () => Promise.all(lab.pair.map((device) => device.query(COUNTS)));
+  /** The dictations and their words, and the total. */
+  const counts = () => Promise.all(lab.pair.map(async (device) => `${await device.query(COUNTS)}${await total(device)} in total`));
   const arrives = async (from, to) => {
     const { at, uuid } = await from.send('dictate');
     const seen = await Promise.all(to.map((device) => device.send('wait', { sql: ARRIVED, value: uuid, timeout_ms: 30_000 })));
@@ -237,4 +241,163 @@ export async function mixed(lab, kit) {
   const ms = [];
   for (const from of devices) ms.push(...await arrives(from, devices.filter((device) => device !== from)));
   record(`device ${old} is older, and everything still syncs`, !ms.includes(null) && await lab.converge(20_000), { ms });
+}
+
+/** The total on Home: a number that was too high, deletes, cleaned up history, a backup, and an
+    older build. Starts with `--other`, an older build, on all three when there is one. */
+export async function words(lab, kit) {
+  const old = lab.binaries[1] === lab.binaries[0] ? null : lab.binaries[1];
+  const devices = await join(lab, kit, Math.min(kit.history, 300), [0, 1, 2].map(() => old ?? lab.binaries[0]));
+  const { record: write, until, bytes, since, silence, arrives } = tools(lab, kit, 'words');
+  const [laptop, pc, phone] = devices;
+  const others = (device) => devices.filter((other) => other !== device);
+  const totals = () => Promise.all(devices.map(total));
+  const all = (wanted, limit = 60_000) => until(async () => (await totals()).every((found) => found === wanted), limit);
+  /** Whether the day's words are those of the day's dictations, on each device. */
+  const today = () => Promise.all(devices.map((device) => device.query(`SELECT COALESCE((SELECT total_words FROM transcription_daily_stats WHERE day=date('now','localtime')),0)
+    - (SELECT COALESCE(SUM(words),0) FROM transcriptions WHERE date(created_at,'localtime')=date('now','localtime'))`)));
+  const check = async (step, wanted, more = {}) => { const ms = await all(wanted); await record(step, ms !== null, { ms, wanted, totals: await totals(), ...more }); };
+  // Seeding leaves one backdated dictation in today's words, on every build.
+  const seeded = await today();
+  const record = async (step, ok, more = {}) => {
+    const right = (await today()).every((words, index) => words === seeded[index]);
+    write(step, ok && right, right ? more : { ...more, today: 'does not match the history' });
+  };
+  const line = (up) => {
+    if (up) lab.shape('delay 20ms'); else lab.cut();
+    for (const [index, cable] of [[0, 'direct'], [2, 'direct'], [1, 'other'], [2, 'other']]) lab.inside(index, `tc qdisc replace dev ${cable} root netem ${up ? 'delay 20ms' : 'loss 100%'}`);
+  };
+  const update = async (device) => { await device.stop(); device.starting[0] = lab.binaries[0]; await device.again(); };
+  /** What some dictations add to the total. */
+  const added = async (device, uuids) => await device.query(`SELECT SUM(COALESCE(spoken_words, words)) FROM transcriptions WHERE uuid IN (${uuids.map((uuid) => `'${uuid}'`).join()})`);
+  const dictate = async (device, count) => { const uuids = []; for (let index = 0; index < count; index++) uuids.push((await device.send('dictate')).uuid); return uuids; };
+  const here = async (uuids, limit = 60_000) => until(async () => (await Promise.all(devices.map((device) => device.query(`SELECT COUNT(*) FROM transcriptions WHERE uuid IN (${uuids.map((uuid) => `'${uuid}'`).join()})`)))).every((count) => count === uuids.length), limit);
+  const remove = (device, uuids) => uuids.reduce((before, uuid) => before.then(() => device.send('delete', { uuid })), Promise.resolve());
+  /** The bytes of one dictation and of deleting it, on all three cables. */
+  const cost = async (name) => {
+    const spent = { dictation: [], delete: [] };
+    for (const from of [...devices, ...devices]) {
+      await silence(1500);
+      let start = bytes();
+      const [uuid] = await dictate(from, 1);
+      await here([uuid]);
+      await silence(1500);
+      spent.dictation.push(since(start).all);
+      start = bytes();
+      await remove(from, [uuid]);
+      await until(async () => (await Promise.all(devices.map((device) => device.query(`SELECT COUNT(*) FROM transcriptions WHERE uuid='${uuid}'`)))).every((count) => count === 0));
+      await silence(1500);
+      spent.delete.push(since(start).all);
+    }
+    await record(`bytes, ${name}`, true, spent);
+  };
+
+  // A dictation was counted with too many words. The others have that number when the app repairs it.
+  await here(await dictate(laptop, 2));
+  await here(await dictate(phone, 2));
+  const right = await total(pc);
+  if (old) {
+    await cost('older builds');
+    const now = await total(pc);
+    const db = new DatabaseSync(path.join(pc.directory, 'data/verenu.db'), { timeout: 5000 });
+    db.exec(`BEGIN IMMEDIATE; UPDATE transcriptions SET words=words+20 WHERE id IN (SELECT id FROM transcriptions WHERE spoken_words IS NOT NULL ORDER BY id LIMIT 30);
+      UPDATE lifetime_stats SET total_words=total_words+600; COMMIT;`);
+    db.close();
+    await arrives(pc, [laptop, phone]);
+    const extra = await total(pc) - 600 - now;
+    await all(now + extra + 600);
+    await pc.stop();
+    await pc.again();
+    await arrives(phone, [laptop, pc]);
+    await silence();
+    const wrong = await totals();
+    const newest = await pc.query('SELECT MAX(id) FROM transcriptions');
+    await record('older builds: the pc repairs its number and the others keep the old one', wrong[0] === wrong[2] && wrong[0] - wrong[1] === 600, { totals: wrong });
+    // One at a time, as it goes in a home. `--old` stays behind the longest.
+    const last = devices[Number(kit.args.old ?? 0)];
+    const names = new Map([[laptop, 'laptop'], [pc, 'pc'], [phone, 'phone']]);
+    const early = [pc, phone, laptop].filter((device) => device !== last);
+    for (const device of early) {
+      await update(device);
+      await arrives(device, others(device));
+      await silence();
+      await record(`the ${names.get(device)} is updated`, true, { totals: await totals() });
+    }
+    const mine = await dictate(last, 2);
+    await here(mine);
+    const before = await Promise.all(early.map(total));
+    const less = await added(pc, mine);
+    await remove(last, [mine[0]]);
+    await remove(early[1], [mine[1]]);
+    const fell = async () => (await Promise.all(early.map(total))).every((found, index) => found === before[index] - less);
+    await until(fell);
+    await silence();
+    await record(`a delete on the older ${names.get(last)}, and one of its dictations on an updated device`, await fell(), { before, less, totals: await totals() });
+    await update(last);
+    await check('all are updated, and nobody pressed anything', wrong[1] + await pc.query(`SELECT SUM(words) FROM transcriptions WHERE id>${newest}`));
+  } else {
+    await check('the same total', right);
+  }
+
+  await cost('this build');
+  let now = await total(pc);
+  const made = [];
+  for (const device of devices) made.push(await dictate(device, 4));
+  await here(made.flat());
+  now += await added(pc, made.flat());
+  await check('new dictations', now);
+  const backup = JSON.parse(fs.readFileSync((await laptop.send('export')).path, 'utf8'));
+
+  line(false);
+  await kit.sleep(1000);
+  // Each deletes one of its own and one from another device, and all delete the same one.
+  const gone = [[made[0][0], made[1][0], made[2][3]], [made[1][1], made[2][0], made[2][3]], [made[2][1], made[0][1], made[2][3]]];
+  const own = [];
+  for (const [index, device] of devices.entries()) {
+    const words = await added(device, gone[index]);
+    await remove(device, gone[index]);
+    own.push(await total(device) === now - words);
+  }
+  await record('deleted offline, and each shows it at once', own.every(Boolean), { totals: await totals() });
+  now -= await words_of(backup, gone.flat());
+  line(true);
+  await until(async () => new Set(await totals()).size > 1 && (await totals()).some((found) => found === now), 20_000);
+  await phone.crash();
+  await phone.again();
+  await check('together again, with a crash of the phone halfway', now);
+
+  const kept = await phone.query('SELECT COUNT(*) FROM transcriptions');
+  await phone.send('set', { key: 'history_retention', value: '7 days' });
+  await phone.send('retain', { days: 7 });
+  const left = await phone.query('SELECT COUNT(*) FROM transcriptions');
+  const next = await dictate(phone, 1);
+  await until(async () => (await Promise.all([laptop, pc].map((device) => device.query(`SELECT COUNT(*) FROM transcriptions WHERE uuid='${next[0]}'`)))).every((count) => count === 1));
+  await silence();
+  now += await added(pc, next);
+  await check('the phone cleans up its history', now, { phone: [kept, left], others: await Promise.all([laptop, pc].map((device) => device.query('SELECT COUNT(*) FROM transcriptions'))) });
+  // A dictation whose text only the other two still have.
+  const [aged] = await Promise.all([pc.query("SELECT uuid FROM transcriptions WHERE created_at < datetime('now','-12 days') ORDER BY id LIMIT 1")]);
+  now -= await added(pc, [aged]);
+  await remove(pc, [aged]);
+  await check('one of those is deleted on the pc', now);
+
+  // The backup of an earlier version, with the number that was too high.
+  const again = structuredClone(backup);
+  const numbers = JSON.stringify(again);
+  const older = JSON.parse(numbers, (key, value) => key === 'epoch' || key === 'deleted_words' ? undefined : value);
+  for (const counter of older.activity.remote_counters ?? []) counter.total_words += 600;
+  const imported = await laptop.send('import', { json: JSON.stringify(older) });
+  now += await words_of(backup, [...new Set(gone.flat())]) + await words_of(backup, [aged]);
+  await check('an old backup on the laptop brings back what was deleted since, and nothing else', now, { error: imported.error, inserted: imported.history_inserted, existing: imported.history_existing });
+  await laptop.send('import', { json: JSON.stringify(older) });
+  for (const device of devices) { await device.stop(); await device.again(); }
+  await arrives(pc, [laptop, phone]);
+  now = await total(pc);
+  await check('the same backup again, and a restart of all three', now);
+}
+
+/** The words of dictations in a backup, each counted once. */
+function words_of(backup, uuids) {
+  const rows = new Map(backup.history.transcriptions.map((row) => [row.uuid, row.spoken_words ?? row.words]));
+  return [...new Set(uuids)].reduce((sum, uuid) => sum + rows.get(uuid), 0);
 }

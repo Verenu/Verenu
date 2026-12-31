@@ -40,3 +40,5 @@ mod line_tests;
 mod office_tests;
 #[cfg(test)]
 mod wire_tests;
+#[cfg(test)]
+mod word_count_tests;
