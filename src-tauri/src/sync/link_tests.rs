@@ -758,22 +758,28 @@ async fn a_big_sync_shows_how_far_it_is_and_goes_on_after_a_cut() {
     assert!(a.count("SELECT (SELECT COUNT(*) FROM transcriptions)+(SELECT COUNT(*) FROM api_calls)") >= i64::from(super::catch_up::BIG));
     fill(&b, 5);
 
-    let link = join_until(&a, &b, 25_000);
+    // About half of it.
+    let limit = 5000;
+    let link = join_until(&a, &b, limit);
     let seen = link.seen.clone();
+    let cut = async { while link.bytes.iter().map(|bytes| bytes.load(Ordering::SeqCst)).sum::<u64>() < limit { tokio::time::sleep(Duration::from_millis(20)).await; } };
+    tokio::time::timeout(Duration::from_secs(60), cut).await.expect("the link reaches its limit");
     link.breaks().await;
     let before = seen.lock().unwrap().clone();
-    let last = before.each_ref().map(|views| { let (found, done) = percents(views, 0); assert!(!done); *found.last().expect("something to see") });
-    assert!(last[1] > 0, "{last:?}");
+    // The cut may come before the first device has written its first burst and says anything.
+    let [_, last] = before.each_ref().map(|views| { let (found, done) = percents(views, 0); assert!(!done); found.last().copied() });
+    let last = last.expect("something to see");
+    assert!(last > 0);
 
     // A new link knows only what the database knows, as after a restart.
     let saved = catch_up_percent(&b);
-    assert!(saved >= last[1], "{saved} after {last:?}");
+    assert!(saved >= last, "{saved} after {last}");
     let link = join(&a, &b);
     link.flush().await;
     let seen = link.seen.lock().unwrap().clone();
     // The device that only sends saves less often, and counts again before it goes on.
     assert!(percents(&seen[0], 0).1);
-    assert!(percents(&seen[1], last[1]).1);
+    assert!(percents(&seen[1], last).1);
     assert_eq!(a.contents(), b.contents());
 
     // The rest of the day is quiet.

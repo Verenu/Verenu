@@ -199,6 +199,7 @@ async fn receipts_that_nobody_confirms_do_not_pile_up() {
     for _ in 0..10 {
         while let Some(message) = right.next_frame().unwrap() { let frame = left.read(message).unwrap(); left.take(frame, &mut |_| {}).unwrap(); }
         while let Some(message) = left.next_frame().unwrap() { let frame = right.read(message).unwrap(); right.take(frame, &mut |_| {}).unwrap(); }
+        for side in [&mut left, &mut right] { side.save_held(&mut |_| {}).unwrap(); }
     }
     assert!(left.unanswered.len() < 10 && right.unanswered.len() < 10, "{} {}", left.unanswered.len(), right.unanswered.len());
     assert_eq!(b.count("SELECT COUNT(*) FROM dictionary WHERE term = 'Gdynia'"), 1);

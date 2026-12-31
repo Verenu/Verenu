@@ -88,8 +88,10 @@ impl CatchUp {
     /// `None` for everything that is not worth showing.
     pub fn view(&self) -> Option<View> {
         if !self.big { return None; }
+        // The last uncounted part has arrived, and the end is about to be said.
+        let nothing_counted = self.uncounted > 0 && self.share == 0.0 && self.send == 0 && self.get == 0;
         // Work is left for as long as anyone asks, whatever the numbers say.
-        Some(if self.blind { View { percent: None, records: self.uncounted, done: false } }
+        Some(if self.blind || nothing_counted { View { percent: None, records: self.uncounted, done: false } }
             else { View { percent: Some((self.share * 100.0).clamp(0.0, 99.0) as u8), records: self.send.saturating_add(self.get), done: false } })
     }
 
@@ -202,6 +204,9 @@ mod tests {
         state.arrived_uncounted(1, 8);
         assert_eq!(state.view(), Some(View { percent: None, records: BIG, done: false }));
         assert_eq!(state.started, 8);
+        let mut last = state.clone();
+        last.through(Way::Get);
+        assert_eq!(last.view(), state.view(), "no percent at the end either");
         // This device's own part is known again once the other one is through.
         state.expect(Way::Send, 1000, 9);
         state.passed(Way::Send, 500);
