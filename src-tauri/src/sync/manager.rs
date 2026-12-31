@@ -1493,11 +1493,10 @@ impl SyncManager {
             return Err(anyhow!("pairing was cancelled"));
         }
         let fp = identity::fingerprint_of(&outcome.cert_der);
-        let is_new;
+        let is_new = sync_store::get_peer(&*self.lock_db()?, &outcome.device_uuid)?.is_none();
         {
             let conn = self.lock_db()?;
             let tx = conn.unchecked_transaction()?;
-            is_new = sync_store::get_peer(&tx, &outcome.device_uuid)?.is_none();
             sync_store::upsert_peer(&tx, &outcome.device_uuid, &outcome.device_name, &fp)?;
             sync_store::set_pairing_id(&tx, &outcome.device_uuid, outcome.pairing_id.as_deref())?;
             let keys: Vec<String> = engine::SYNCABLE_SETTINGS
