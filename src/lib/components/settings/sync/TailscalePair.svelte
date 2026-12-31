@@ -63,7 +63,7 @@
       <button type="submit" class="btn-primary" disabled={busy || pairing || !other.trim()}>{busy ? 'Connecting…' : 'Pair'}</button>
     </div>
     {#if error}<p class="hint error" role="alert">{error}</p>
-    {:else}<p class="hint" id="sync-other-help">On the other device, open this same place and choose Copy details.</p>{/if}
+    {:else}<p class="hint" id="sync-other-help">On the other device, open this same place and choose Copy details. Leave it open until you have typed the code.</p>{/if}
   </form>
 
   <div class="own">

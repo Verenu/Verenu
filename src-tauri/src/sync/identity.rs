@@ -96,7 +96,7 @@ fn load_or_create_from(
         if let Some(key_der) = fitting {
             return Ok(Ok(DeviceIdentity {
                 uuid: known_uuid.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-                name: default_device_name(),
+                name: super::names::automatic(),
                 cert_der: CertificateDer::from(cert),
                 key_der,
             }));
@@ -144,7 +144,7 @@ fn create_identity(known_uuid: Option<String>) -> Result<DeviceIdentity> {
         .context("failed to self-sign sync certificate")?;
     Ok(DeviceIdentity {
         uuid,
-        name: default_device_name(),
+        name: super::names::automatic(),
         cert_der: cert.der().clone(),
         key_der: key_pair.serialize_der(),
     })
@@ -153,33 +153,6 @@ fn create_identity(known_uuid: Option<String>) -> Result<DeviceIdentity> {
 #[cfg(test)]
 pub(crate) fn generate_for_tests() -> DeviceIdentity {
     create_identity(None).expect("test identity")
-}
-
-pub fn default_device_name() -> String {
-    hostname_raw()
-        .unwrap_or_else(|| "This device".to_string())
-        .trim()
-        .chars()
-        .take(60)
-        .collect()
-}
-
-#[cfg(target_os = "windows")]
-fn hostname_raw() -> Option<String> {
-    std::env::var("COMPUTERNAME")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-}
-
-#[cfg(not(target_os = "windows"))]
-fn hostname_raw() -> Option<String> {
-    let mut buf = [0u8; 256];
-    if unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) } != 0 {
-        return None;
-    }
-    *buf.last_mut()? = 0;
-    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    String::from_utf8(buf[..end].to_vec()).ok()
 }
 
 #[cfg(test)]

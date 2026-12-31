@@ -1118,6 +1118,7 @@ pub fn run() {
             commands::export_data,
             commands::import_data,
             commands::sync_get_status,
+            commands::sync_page_open,
             commands::sync_set_device_name,
             commands::sync_set_peer_address,
             commands::sync_pair_connection,

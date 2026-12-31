@@ -6,11 +6,11 @@
   import { formatSyncError } from '../../errors';
   import { MOTION_MS, MOTION_PX, listItemCollapse, motionMs, motionPx, unfold } from '../../motion';
   import PhoneSync from '../../phone/PhoneSync.svelte';
-  import { phone } from '../../phone/phone.svelte';
+  import { currentTab, phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
   import { openSetupSettings } from '../../settingsNavigation';
   import { letOthersMute, muteOthers } from '../../syncMutingSetting.svelte';
-  import { refreshSyncStatus, syncStore, thisDeviceName, type DiscoveredDevice, type PairedDevice } from '../../syncStore.svelte';
+  import { announceSyncPage, refreshSyncStatus, syncStore, thisDeviceName, type DiscoveredDevice, type PairedDevice } from '../../syncStore.svelte';
   import { invoke } from '../../tauri';
   import Callout from '../Callout.svelte';
   import Dialog from '../Dialog.svelte';
@@ -76,6 +76,10 @@
     const clock = setInterval(() => (now = Date.now()), 30_000);
     return () => { clearInterval(clock); clearTimeout(messageTimer); };
   });
+
+  // On a phone, a page stays loaded behind the other tabs.
+  const onScreen = $derived(!phone.on || currentTab() === 'settings');
+  $effect(() => { if (onScreen) return announceSyncPage(); });
 
   // Announce a device that appears after pairing finished on either side.
   $effect(() => {
@@ -317,7 +321,7 @@
 {/if}
 
 <Group title="This device">
-  <Row label="Name" target="sync-this-device" class="name-row">
+  <Row label="Name" description={status?.this_device.shown_as ? `Another device has the same name, so this one shows as ${status.this_device.shown_as}.` : undefined} target="sync-this-device" class="name-row">
     <input
       class="ui-input name"
       bind:value={deviceName}
