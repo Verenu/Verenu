@@ -409,8 +409,10 @@ class Lab {
     await this.pair[0].send('speak', { on: false });
 
     await choose(0, false, false);
+    await this.pair[1].page(true);
     const { code, error } = await this.pair[0].send('pair again', { uuid: this.pair[1].uuid });
     const again = error ? { error } : await this.pair[1].send('accept', { code });
+    await this.pair[1].page(false);
     await sleep(500);
     const kept = await Promise.all([state(0), state(1)]);
     record('pairing the same device again keeps the choice', !again.error && kept.every(({ asks, allows }) => asks !== true && allows !== true), { error: again.error, kept });
