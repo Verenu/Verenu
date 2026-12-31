@@ -753,9 +753,10 @@ async fn the_last_of_many_moves_is_saved_once_there_is_room() {
     for place in 10..20 { right.move_to(&net, address(place)); arrives(&b, &a, &format!("Word{place}")).await; }
     let saved = || a.count(&format!("SELECT COUNT(*) FROM sync_lines WHERE address = '{}'", address(19)));
     assert_eq!(saved(), 0, "saved without a limit");
+    let before = net.total();
     tokio::time::sleep(Duration::from_secs(60)).await;
-    arrives(&b, &a, "Gdynia").await;
-    assert_eq!(saved(), 1);
+    assert_eq!(saved(), 1, "even if the other device says nothing more");
+    assert_eq!(net.total(), before);
 }
 
 #[tokio::test(start_paused = true)]

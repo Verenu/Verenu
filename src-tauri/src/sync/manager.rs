@@ -198,7 +198,7 @@ pub(crate) enum PendingPairing {
         peer_name: String,
         spake_msg: Vec<u8>,
         stream: Box<TlsStream<tokio::net::TcpStream>>,
-        permit: tokio::sync::OwnedSemaphorePermit,
+        permit: limits::Place,
         created: Instant,
         generation: u64,
     },
@@ -2239,7 +2239,9 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
             None => return,
         }
     };
-    if uuid == self_uuid || uuid.is_empty() {
+    // An entry is taken off the list by its instance name, so the two have to agree.
+    let instance = info.get_fullname().split('.').next().unwrap_or("");
+    if uuid == self_uuid || uuid.is_empty() || instance.strip_prefix("verenu-").unwrap_or(instance) != uuid {
         return;
     }
     let name = info
@@ -2354,7 +2356,7 @@ async fn handle_connection(
         None => None,
     };
     // Kept for as long as the connection takes one of the few places.
-    let seats = (seat, device_seat);
+    let permit = (permit, seat, device_seat);
     if tls.get_ref().1.alpn_protocol() == Some(transport::LINK) {
         transport::keep_open(tls.get_ref().0);
         super::path::retry_within(&socket2::SockRef::from(tls.get_ref().0), linking::RETRY);
@@ -2366,7 +2368,7 @@ async fn handle_connection(
     };
     match first {
         Message::DictationMute { device_uuid } => {
-            muting::receive(inner, tls, device_uuid, peer_fp, (permit, seats)).await;
+            muting::receive(inner, tls, device_uuid, peer_fp, permit).await;
         }
         Message::PairRequest {
             device_uuid,
@@ -2427,7 +2429,7 @@ async fn handle_incoming_pairing(
     peer_name: String,
     protocol: u32,
     spake_msg: Vec<u8>,
-    permit: tokio::sync::OwnedSemaphorePermit,
+    permit: limits::Place,
 ) {
     if protocol != PROTOCOL_VERSION {
         let _ = send_message(

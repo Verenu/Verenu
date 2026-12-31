@@ -177,8 +177,8 @@ fn a_connection_is_done_only_when_the_other_device_has_saved_everything() {
 }
 
 /// It asks for a receipt every time and never confirms one. Afterwards it does, and nothing is missing.
-#[test]
-fn receipts_that_nobody_confirms_do_not_pile_up() {
+#[tokio::test(start_paused = true)]
+async fn receipts_that_nobody_confirms_do_not_pile_up() {
     let (a, b) = devices(0, 0);
     let (mut left, mut right) = (session(&a, B), session(&b, A));
     (left.line, right.line) = (None, None);
@@ -192,6 +192,8 @@ fn receipts_that_nobody_confirms_do_not_pile_up() {
     assert_eq!((left.unanswered.len(), unread.len()), (MOST_UNANSWERED, MOST_UNANSWERED));
     a.word("Gdynia");
     left.look = true;
+    tokio::time::advance(STUCK / 2).await;
+    assert!(left.next_frame().unwrap().is_none());
     for message in unread { let frame = right.read(message).unwrap(); right.take(frame, &mut |_| {}).unwrap(); }
     right.answer_now = true;
     for _ in 0..10 {
@@ -199,6 +201,9 @@ fn receipts_that_nobody_confirms_do_not_pile_up() {
         while let Some(message) = left.next_frame().unwrap() { let frame = right.read(message).unwrap(); right.take(frame, &mut |_| {}).unwrap(); }
     }
     assert!(left.unanswered.len() < 10 && right.unanswered.len() < 10, "{} {}", left.unanswered.len(), right.unanswered.len());
-    drop((left, right));
     assert_eq!(b.count("SELECT COUNT(*) FROM dictionary WHERE term = 'Gdynia'"), 1);
+    // With a device that never does, the link starts over.
+    while left.next_frame().unwrap().is_some() || !left.is_full() { left.answer_now = true; }
+    tokio::time::advance(STUCK).await;
+    assert!(left.next_frame().is_err());
 }

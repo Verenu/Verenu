@@ -503,11 +503,6 @@ impl Office {
             if heard.echo { contact.knocks = Some(Knocks::new(true, now)); }
             contact.moved = true;
         }
-        // It is answered where it is now either way. The news is saved, which costs more.
-        if contact.moved && contact.addresses[0] == from && self.limits.allow(Kind::Move, peer) {
-            contact.moved = false;
-            self.news.push(News::Moved { peer: peer.to_string(), address: from });
-        }
         if let Some((reply, unused_port)) = heard.reply.filter(|_| !avoided) { self.out.push((reply, from, unused_port)); }
         if heard.reachable { contact.knocks = None; }
         contact.missed = 0;
@@ -549,6 +544,11 @@ impl Office {
         let mut over = Vec::new();
         for (peer, contact) in &mut self.contacts {
             let addresses = &contact.addresses;
+            // It is answered where it is now either way. The news is saved, which costs more.
+            if contact.moved && self.limits.allow(Kind::Move, peer) {
+                contact.moved = false;
+                self.news.push(News::Moved { peer: peer.clone(), address: addresses[0] });
+            }
             match &mut contact.phase {
                 Phase::Calling { call: Some(call), brief, tries, sent, next: Some(next), .. } if *next <= now => {
                     if *brief && *tries >= BRIEF { self.news.push(News::Unanswered { peer: peer.clone() }); over.push(peer.clone()); continue; }
@@ -633,12 +633,13 @@ impl Office {
 
     /// When [`Self::due`] has something to do next.
     fn next(&self) -> Option<Instant> {
+        let saves = self.contacts.iter().filter(|(_, contact)| contact.moved).map(|(peer, _)| self.limits.ready(Kind::Move, peer));
         self.contacts.values().filter_map(|contact| match &contact.phase {
             Phase::Calling { next, .. } => *next,
             Phase::Talking { line, .. } => line.next().into_iter().chain(contact.knocks.as_ref().map(|knocks| knocks.next)).chain(contact.ending).chain(contact.race)
                 .chain(contact.tell.filter(|_| !line.in_trouble() && contact.ending.is_none()).map(|(_, next)| next)).min(),
             Phase::Answering { .. } => None,
-        }).min()
+        }).chain(saves).min()
     }
 }
 

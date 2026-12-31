@@ -484,7 +484,7 @@ pub(super) async fn receive(
     mut tls: TlsStream<tokio::net::TcpStream>,
     uuid: String,
     fingerprint: String,
-    incoming_permit: (tokio::sync::OwnedSemaphorePermit, (Seat, Option<Seat>)),
+    incoming_permit: limits::Place,
 ) {
     if !trusted(&inner, &uuid, &fingerprint) {
         return;
@@ -568,9 +568,13 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
     lease_timeout: Duration,
     state_check: Duration,
 ) {
+    let mut checked: Option<Instant> = None;
     loop {
-        if !consent() || last_heartbeat.elapsed() >= lease_timeout {
-            return;
+        if last_heartbeat.elapsed() >= lease_timeout { return; }
+        // Costs a look into the database, so not for each of many messages.
+        if checked.is_none_or(|at| at.elapsed() >= state_check) {
+            if !consent() { return; }
+            checked = Some(Instant::now());
         }
         let read = read_message(stream);
         tokio::pin!(read);
@@ -578,11 +582,7 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
             tokio::select! {
                 message = &mut read => {
                     match message {
-                        Ok(Message::DictationMuteHeartbeat) => {
-                            // They come once a second. Each one costs a look into the database.
-                            if last_heartbeat.elapsed() < state_check { tokio::time::sleep(state_check).await; }
-                            *last_heartbeat = Instant::now();
-                        }
+                        Ok(Message::DictationMuteHeartbeat) => *last_heartbeat = Instant::now(),
                         _ => return,
                     }
                     break;
@@ -723,6 +723,18 @@ mod tests {
             Duration::from_millis(5),
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_pile_of_heartbeats_does_not_hold_up_the_end() {
+        let (mut near, mut far) = tokio::io::duplex(1 << 20);
+        for _ in 0..2000 { send_message(&mut far, Message::DictationMuteHeartbeat).await.unwrap(); }
+        drop(far);
+        let asked = std::cell::Cell::new(0);
+        let started = Instant::now();
+        wait_for_release(&mut near, || { asked.set(asked.get() + 1); true }, &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        assert!(asked.get() < 25, "the database was asked {} times", asked.get());
     }
 
     #[tokio::test]

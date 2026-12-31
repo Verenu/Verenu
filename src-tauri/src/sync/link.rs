@@ -71,7 +71,8 @@ const ANSWERS_ABOUT_APPS: u32 = 2;
 const MOST_QUESTIONS: usize = 24;
 /// Messages without a confirmation. A device that keeps to the rules stays far below.
 const MOST_UNANSWERED: usize = 2048;
-/// How long a small part of a message may wait for a device that has stopped reading.
+/// How long a small part of a message may wait for a device that has stopped reading, or all
+/// others for one that confirms nothing. Then the link starts over.
 const STUCK: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -547,6 +548,8 @@ struct Session<'a> {
 
     /// Something waits until this device may send it.
     paused: Option<Instant>,
+    /// Since when nothing may be sent, because too little is confirmed.
+    full: Option<Instant>,
 
     asks: Vec<(u64, oneshot::Sender<()>)>,
     settled: bool,
@@ -651,7 +654,7 @@ async fn work(
         let held = session.held.due();
         let owed = session.owes.filter(|_| !session.is_full()).map(|at| at + LAZY_ACK);
         let chores = session.kept_house + if session.waits_for_history() { CHORES } else { HOUSEKEEPING };
-        let deadline = [owed, used.map(|at| at + REST_AFTER), session.paused].into_iter().flatten().fold(chores, Instant::min);
+        let deadline = [owed, used.map(|at| at + REST_AFTER), session.paused, session.full.map(|at| at + STUCK)].into_iter().flatten().fold(chores, Instant::min);
         tokio::select! {
             biased;
             _ = control.stop.wait_for(|stop| *stop) => {
@@ -752,7 +755,7 @@ impl<'a> Session<'a> {
             look: early.is_some(),
             sent: 0, unanswered: VecDeque::new(), window: Window { limit: 12 << 10, fastest: None }, round_trip, row_bytes: 60.0,
             position, received: 0, confirmed: 0, held: Held::default(), tally: Tally::new(), owes: None, answer_now: false,
-            badges: host.badges(), asked: VecDeque::new(), questions: VecDeque::new(), looking_up: None, answer: None, paused: None,
+            badges: host.badges(), asked: VecDeque::new(), questions: VecDeque::new(), looking_up: None, answer: None, paused: None, full: None,
             asks: Vec::new(), settled: false, kept_house: Instant::now(),
         })
     }
@@ -787,7 +790,9 @@ impl<'a> Session<'a> {
         let mut frame = Frame::default();
         self.paused = None;
         // Receipts add up into the next one, so nothing is missing later.
-        if self.is_full() { return Ok(None); }
+        if !self.is_full() { self.full = None; }
+        else if self.full.get_or_insert_with(Instant::now).elapsed() < STUCK { return Ok(None); }
+        else { return Err(ended()); }
         if !self.greeted {
             frame.hello = Some(self.hello()?);
             self.greeted = true;

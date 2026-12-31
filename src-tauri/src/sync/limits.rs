@@ -132,6 +132,9 @@ impl<K: Hash + Eq + Clone> Budgets<K> {
 /// Connections or mutes that are open right now. Never holds more entries than there are.
 type Seats = Arc<Mutex<HashMap<String, u32>>>;
 
+/// One of the few places for incoming connections, with the seats that go with it.
+pub type Place = (tokio::sync::OwnedSemaphorePermit, Seat, Option<Seat>);
+
 /// One of them. Dropping it makes room for the next.
 pub struct Seat { seats: Seats, who: String }
 
@@ -186,6 +189,11 @@ impl Limits {
 
     pub fn allow(&self, kind: Kind, device: &str) -> bool {
         self.devices.with(kind, &device.to_string(), |budget, now| { self.note(kind, budget, 1.0, now); budget.allow(now) })
+    }
+
+    /// When [`Self::allow`] says yes again.
+    pub fn ready(&self, kind: Kind, device: &str) -> Instant {
+        self.devices.with(kind, &device.to_string(), |budget, now| match budget.wait(1.0, now) { Duration::ZERO => now, wait => now + wait + Duration::from_millis(1) })
     }
 
     /// Counts something that has happened. Returns how long to wait before the next.
