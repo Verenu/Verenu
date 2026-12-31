@@ -44,28 +44,39 @@ fn piece([x1, y1, x2, y2]: [f64; 4], n: usize, i: usize, thickness: f64) -> Stro
 const RADIUS: f64 = 6.2;
 /// Short lines that a bent stroke is drawn with.
 const BITS: usize = 5;
-/// Seconds until strokes that leave the ring are straight.
-pub(super) const UNBEND: f64 = 0.12;
+/// Seconds in which strokes bend into the ring, or out of it.
+pub(super) const BEND_TIME: f64 = 0.12;
 
-/// A stroke on the ring, which follows the circle and passes its light on to the next one, as
-/// short lines with their glow. `bend` of 1 is the full circle, 0 a straight line.
-pub(super) fn bent(i: usize, [x, y]: [f64; 2], angle: f64, half: f64, bend: f64, glow: impl Fn(usize) -> f64) -> [([[f64; 2]; 2], f64); BITS] {
+/// A stroke on the ring, see `bent`.
+pub(super) struct Bent {
+    /// The short lines it is made of. Together they are one line.
+    pub(super) lines: [[[f64; 2]; 2]; BITS],
+    /// The glow of each, to lay over that line as strong as `flow`.
+    pub(super) light: [f64; BITS],
+    pub(super) flow: f64,
+}
+
+/// A stroke on the ring follows the circle, and passes its light on to the next one. `bend` of 1
+/// is the full circle, 0 a straight line. With less bend nothing jumps.
+pub(super) fn bent(i: usize, [x, y]: [f64; 2], angle: f64, half: f64, bend: f64, glow: impl Fn(usize) -> f64) -> Bent {
     let (radius, around) = (x.hypot(y), y.atan2(x));
     let along = (angle - around).sin();
     let round = bend * (1.0 - (radius - RADIUS).abs() / 1.5).max(0.0) * along * along;
-    let at = |part: f64| {
+    let point = |edge: usize| {
+        let part = edge as f64 / BITS as f64 * 2.0 - 1.0;
         let (sin, cos) = (around + along.signum() * part * half / radius.max(1.0)).sin_cos();
         let mixed = |straight: f64, circle: f64| straight + (circle - straight) * round;
         [mixed(x + angle.cos() * part * half, cos * radius), mixed(y + angle.sin() * part * half, sin * radius)]
     };
-    std::array::from_fn(|bit| {
-        let part = |edge: usize| (bit + edge) as f64 / BITS as f64 * 2.0 - 1.0;
-        let middle = (part(0) + part(1)) / 2.0 * along.signum() * half / RADIUS;
+    // How much of its share of the circle the stroke fills.
+    let full = (half * STROKES as f64 / (PI * RADIUS)).min(1.0);
+    let light = |bit: usize| {
+        let middle = ((bit as f64 + 0.5) / BITS as f64 * 2.0 - 1.0) * along.signum() * full;
         // The strokes are numbered against the clock.
         let next = if middle > 0.0 { (i + STROKES - 1) % STROKES } else { (i + 1) % STROKES };
-        let own = glow(i);
-        ([at(part(0)), at(part(1))], own + (glow(next) - own) * round * middle.abs() * STROKES as f64 / (PI * 2.0))
-    })
+        glow(i) + (glow(next) - glow(i)) * middle.abs() / 2.0
+    };
+    Bent { lines: std::array::from_fn(|bit| [point(bit), point(bit + 1)]), light: std::array::from_fn(light), flow: round * full }
 }
 
 /// Where a stroke comes on the clock, counted clockwise from twelve.
@@ -107,4 +118,20 @@ pub(super) fn glyph(name: Glyph, bar: f64, pitch: f64) -> [Stroke; STROKES] {
             Glyph::Micoff => piece([-6.6, -6.6, 6.6, 6.6], 4, i - 8, 1.6),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stroke_bends_into_the_ring_without_a_jump() {
+        let Stroke { x, y, angle, half, .. } = glyph(Glyph::Ring, 3.0, 5.0)[2];
+        let bend = |bend: f64| bent(2, [x, y], angle, half, bend, |i| i as f64);
+        let points = |bent: &Bent| bent.lines.as_flattened().to_vec();
+        assert!(points(&bend(1.0)).iter().all(|[x, y]| (x.hypot(*y) - RADIUS).abs() < 1e-6));
+        let barely = bend(1e-6);
+        assert!(barely.flow < 1e-5);
+        assert!((barely.lines[0][0][0] - (x - angle.cos() * half)).abs() < 1e-5);
+    }
 }

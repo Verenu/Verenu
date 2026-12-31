@@ -201,16 +201,20 @@ impl Scene<'_> {
             }
             let half = p[HALF + i].max(0.02);
             let (x, y, angle) = (p[X + i], p[Y + i], p[ANGLE + i]);
-            let mut stroke = |line: [[f64; 2]; 2], glow| {
-                let line = line.map(|[x, y]| [cx + x, cy + y]);
+            let mut stroke = |lines: &[[[f64; 2]; 2]], glow, alpha| {
+                let lines: Vec<_> = lines.iter().map(|line| line.map(|[x, y]| [cx + x, cy + y])).collect();
                 // Mixed with the body instead of see-through, so touching ends never show.
-                canvas.strokes(place, &[line], p[THICK + i].max(0.5), Paint::solid(mix(look.body, ink, glow)));
+                canvas.strokes(place, &lines, p[THICK + i].max(0.5), Paint { color: mix(look.body, ink, glow), alpha });
             };
             if engine.circle > 0.0 {
-                bent(i, [x, y], angle, half, engine.circle, glow_of).into_iter().for_each(|(line, glow)| stroke(line, glow));
+                let bent = bent(i, [x, y], angle, half, engine.circle, glow_of);
+                stroke(&bent.lines, glow, 1.0);
+                if bent.flow > 0.0 {
+                    bent.lines.iter().zip(bent.light).for_each(|(line, glow)| stroke(&[*line], glow, bent.flow));
+                }
             } else {
                 let (sin, cos) = angle.sin_cos();
-                stroke([[x - cos * half, y - sin * half], [x + cos * half, y + sin * half]], glow);
+                stroke(&[[[x - cos * half, y - sin * half], [x + cos * half, y + sin * half]]], glow, 1.0);
             }
         }
         canvas.unclip();

@@ -33,30 +33,33 @@ const clock = (i: number) => Math.PI - ((i + 0.5) * Math.PI * 2) / STROKES;
 const RADIUS = 6.2;
 /** Short lines that a bent stroke is drawn with. */
 const BITS = 5;
-/** Seconds until strokes that leave the ring are straight. */
-export const UNBEND = 0.12;
+/** Seconds in which strokes bend into the ring, or out of it. */
+export const BEND_TIME = 0.12;
+export type Point = readonly [x: number, y: number];
 /**
- * A stroke on the ring follows the circle and passes its light on to the next one. Draws it as
- * short lines with their glow. `bend` of 1 is the full circle, 0 a straight line.
+ * A stroke on the ring follows the circle, and passes its light on to the next one. `bend` of 1
+ * is the full circle, 0 a straight line. The points make one line. `light` is the glow of each
+ * short line between them, to lay over it as strong as `flow`: with less bend nothing jumps.
  */
-export function bent(i: number, x: number, y: number, angle: number, half: number, bend: number, glow: (i: number) => number,
-  draw: (x0: number, y0: number, x1: number, y1: number, glow: number) => void) {
+export function bent(i: number, x: number, y: number, angle: number, half: number, bend: number, glow: (i: number) => number) {
   const radius = Math.hypot(x, y), around = Math.atan2(y, x);
   const along = Math.sin(angle - around), way = Math.sign(along) || 1;
   const round = bend * Math.max(0, 1 - Math.abs(radius - RADIUS) / 1.5) * along * along;
-  const at = (part: number) => {
+  const points = Array.from({ length: BITS + 1 }, (_, edge): Point => {
+    const part = (edge / BITS) * 2 - 1;
     const on = around + (way * part * half) / Math.max(1, radius);
     const sx = x + Math.cos(angle) * part * half, sy = y + Math.sin(angle) * part * half;
-    return [sx + (Math.cos(on) * radius - sx) * round, sy + (Math.sin(on) * radius - sy) * round] as const;
-  };
-  for (let bit = 0; bit < BITS; bit++) {
-    const from = (bit / BITS) * 2 - 1, to = ((bit + 1) / BITS) * 2 - 1;
-    const middle = (((from + to) / 2) * way * half) / RADIUS;
+    return [sx + (Math.cos(on) * radius - sx) * round, sy + (Math.sin(on) * radius - sy) * round];
+  });
+  // How much of its share of the circle the stroke fills.
+  const full = Math.min(1, (half * STROKES) / (Math.PI * RADIUS));
+  const light = Array.from({ length: BITS }, (_, bit) => {
+    const middle = ((bit + 0.5) / BITS * 2 - 1) * way * full;
     // The strokes are numbered against the clock.
     const next = (i + (middle > 0 ? STROKES - 1 : 1)) % STROKES;
-    const own = glow(i);
-    draw(...at(from), ...at(to), own + ((glow(next) - own) * round * Math.abs(middle) * STROKES) / (Math.PI * 2));
-  }
+    return glow(i) + ((glow(next) - glow(i)) * Math.abs(middle)) / 2;
+  });
+  return { points, light, flow: round * full };
 }
 
 /** Where a stroke comes on the clock, counted clockwise from twelve. */
