@@ -72,9 +72,14 @@ pub(super) fn running() -> Option<PathBuf> {
     Some("/proc/self/exe".into())
 }
 
-/// Closes everything with this copy, as libraries do not mark all their files.
+/// Closes everything with this copy, as libraries do not mark all their files. This thread
+/// gets a list of files of its own, so a program that another thread starts right now does
+/// not get what is meant for the next copy.
 pub(super) fn close_all_files() {
-    unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) };
+    let close = |how: libc::c_uint| unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, how) };
+    if close(libc::CLOSE_RANGE_UNSHARE | libc::CLOSE_RANGE_CLOEXEC) != 0 {
+        close(libc::CLOSE_RANGE_CLOEXEC);
+    }
     pass_on(MOUNT.get().map(Vec::as_slice).unwrap_or_default());
 }
 
@@ -86,6 +91,20 @@ pub(super) fn prepare(command: &mut Command) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_threads_do_not_pass_on_what_the_next_copy_gets() {
+        use std::os::fd::AsRawFd;
+        let flags = |number| unsafe { libc::fcntl(number, libc::F_GETFD) };
+        let file = File::open("/dev/null").unwrap();
+        let number = file.as_raw_fd();
+        let given = std::thread::spawn(move || {
+            close_all_files();
+            unsafe { libc::fcntl(number, libc::F_SETFD, 0) };
+            flags(number)
+        });
+        assert_eq!((given.join().unwrap(), flags(number)), (0, libc::FD_CLOEXEC));
+    }
 
     #[test]
     fn what_keeps_an_appimage_mounted_is_passed_on() {

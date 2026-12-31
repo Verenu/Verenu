@@ -77,10 +77,6 @@ mod update_status;
 pub fn run_internal_output_guardian() -> bool {
     system::output_duck::internal_entry()
 }
-#[cfg(target_os = "linux")]
-pub fn recover_output_volume() {
-    system::output_duck::start_recovery();
-}
 #[cfg(any(test, debug_assertions))]
 mod testing;
 
@@ -237,6 +233,9 @@ pub fn run() {
     if lean_tray::is_continuation() {
         crate::system::plain_theme::begin();
     }
+    // Starts a program, which must not get the files that `arrive` took over.
+    #[cfg(target_os = "linux")]
+    system::output_duck::start_recovery();
     // Where WebKit loads later, this happens then.
     #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
     crate::system::linux_webview::install_memory_release_policy();
