@@ -401,7 +401,7 @@ fn required_scopes(request: &Request) -> Vec<&'static str> {
         "history.page" if request.args.get("include_text") == Some(&Value::Bool(true)) => scopes.extend(["metadata", "history_text"]),
         "save_setting" | "save_hotkey" | "set_autostart" | "delete_custom_provider" => scopes.push("settings_write"),
         "credentials.save" | "credentials.delete" => scopes.push("credentials"),
-        "t3.connect" | "sync_set_device_name" | "sync_set_peer_address" | "sync_pair_connection" | "sync_start_pairing" | "sync_respond_to_pairing" | "sync_cancel_pairing" | "sync_remove_device" | "sync_now" | "pull_t3_skills" | "select_t3_catalog" | "disconnect_t3" => scopes.push("integrations"),
+        "t3.connect" | "sync_set_device_name" | "sync_set_peer_address" | "sync_pair_connection" | "sync_start_pairing" | "sync_respond_to_pairing" | "sync_cancel_pairing" | "sync_remove_device" | "sync_now" | "sync_pair_again" | "sync_restart" | "pull_t3_skills" | "select_t3_catalog" | "disconnect_t3" => scopes.push("integrations"),
         "create_context" | "duplicate_context" | "update_context" | "update_context_settings"
         | "context.patch_settings" | "context.set_pinned" | "save_context_if_unchanged" | "create_sub_app" | "assign_sub_app" | "delete_sub_app" | "update_context_color" | "set_context_pinned"
         | "delete_context" | "assign_context_target" | "remove_context_target"
@@ -1072,7 +1072,7 @@ macro_rules! registry {
             sync_set_peer_address { device_uuid: String, address: String },
             sync_pair_connection { details: String }, sync_start_pairing { device_uuid: String },
             sync_respond_to_pairing { code: String, approve: bool }, sync_cancel_pairing {},
-            sync_remove_device { device_uuid: String }, sync_now { device_uuid: Option<String> },
+            sync_remove_device { device_uuid: String }, sync_now { device_uuid: Option<String> }, sync_pair_again { device_uuid: String }, sync_restart {},
             get_t3_skills {}, pull_t3_skills { force: Option<bool> },
             select_t3_catalog { catalog_id: String }, disconnect_t3 {}
         )

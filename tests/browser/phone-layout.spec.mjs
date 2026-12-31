@@ -164,11 +164,11 @@ test('sync shows devices and one way to add one, and each sheet hands over to th
   await expect(sheet(page)).toHaveCount(0);
   await expect(sync.getByText('Paired with Kitchen laptop.')).toBeVisible();
 
-  const broken = peer('synthetic-old', 'Old laptop', { last_sync_at: ago(3 * 1440), state: 'error', error: 'Could not connect to this device.', online: false });
+  const broken = peer('synthetic-old', 'Old laptop', { last_sync_at: ago(3 * 1440), state: 'error', reason: 'blocked', error: 'Could not connect to this device.', online: false });
   await set(status({ peers: [peer(near.uuid, near.name), broken] }));
   await sync.getByRole('button', { name: /^Old laptop/ }).click();
   const old = page.getByRole('dialog', { name: 'Old laptop', exact: true });
-  await expect(old.getByText(/probably off, asleep, or on another network/)).toBeVisible();
+  await expect(old.getByText(/A firewall on this device stopped the connection/)).toBeVisible();
   await expect(old.getByRole('button', { name: 'Try again' })).toBeVisible();
   await old.getByRole('button', { name: 'Add an address' }).click();
   await expect(old.getByLabel('Tailscale address of Old laptop')).toBeFocused();
@@ -181,20 +181,10 @@ test('sync shows devices and one way to add one, and each sheet hands over to th
   await back(page);
   await expect(sheet(page)).toHaveCount(0);
 
-  // Pairing by address needs a step on the other device, so its sheet opens once and stays closed after.
+  // A device that was paired by address needs nothing more from anyone.
   const remote = peer('synthetic-far', 'Garden mini', { last_sync_at: null, state: 'connecting', online: false, connection_address: '100.64.0.9:48211' });
-  // If the user went to another tab meanwhile, it waits for them.
-  await tab(page, 'Home').click();
   await set(status({ peers: [broken, remote] }));
-  await page.waitForTimeout(300);
-  await expect(sheet(page)).toHaveCount(0);
-  await tab(page, 'Settings').click();
-  const step = page.getByRole('dialog', { name: 'Garden mini' });
-  await expect(step.getByText('One more step on Garden mini.')).toBeVisible();
-  await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('no clipboard')) } }); });
-  await step.getByRole('button', { name: 'Copy details', exact: true }).click();
-  await expect(step.getByRole('alert')).toContainText('Could not copy.');
-  await back(page);
+  await expect(sync.getByText('Paired with Garden mini.')).toBeVisible();
   await expect(sheet(page)).toHaveCount(0);
   await set(status({ peers: [broken, { ...remote, state: 'synced', last_sync_at: ago(0) }] }));
   await expect(sync.getByRole('button', { name: /^Garden mini/ })).toContainText('Synced just now');

@@ -6,6 +6,37 @@ const MAC_SERVICE: &str = "com.verenu.app";
 const MAC_ACCOUNT: &str = "sync.identity";
 const FALLBACK_FILE: &str = "sync-identity.key";
 
+/// A key that is not there and one that cannot be read are different things: only the first
+/// may be replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoredKey {
+    Found(Vec<u8>),
+    Missing,
+    /// `denied` when someone has to agree first, so asking again by itself is no use.
+    Unreadable { denied: bool, detail: String },
+}
+
+/// What a Keychain error says about the key.
+#[cfg(any(test, target_os = "macos"))]
+fn keychain_error(code: i32) -> StoredKey {
+    match code {
+        // errSecItemNotFound
+        -25300 => StoredKey::Missing,
+        // errSecUserCanceled and errSecAuthFailed: someone chose Deny, or Cancel.
+        code => StoredKey::Unreadable { denied: matches!(code, -128 | -25293), detail: format!("Keychain error {code}") },
+    }
+}
+
+/// What a Windows Credential Manager error says about the key.
+#[cfg(any(test, target_os = "windows"))]
+fn credential_error(code: u32) -> StoredKey {
+    match code {
+        // ERROR_NOT_FOUND
+        0x8007_0490 => StoredKey::Missing,
+        code => StoredKey::Unreadable { denied: false, detail: format!("Credential Manager error {code:#x}") },
+    }
+}
+
 pub fn store_identity_key(app_data_dir: &std::path::Path, key_der: &[u8]) -> Result<(), String> {
     #[cfg(all(target_os = "windows", not(test)))]
     {
@@ -21,19 +52,15 @@ pub fn store_identity_key(app_data_dir: &std::path::Path, key_der: &[u8]) -> Res
     }
 }
 
-pub fn load_identity_key(app_data_dir: &std::path::Path) -> Option<Vec<u8>> {
+/// The key in the system's store, and the one in the file that is used without such a store.
+pub fn load_identity_keys(app_data_dir: &std::path::Path) -> [StoredKey; 2] {
     #[cfg(all(target_os = "windows", not(test)))]
-    {
-        win_store::load(WIN_TARGET, app_data_dir)
-    }
+    let system = win_store::load(WIN_TARGET);
     #[cfg(all(target_os = "macos", not(test)))]
-    {
-        mac_store::load(MAC_SERVICE, MAC_ACCOUNT, app_data_dir)
-    }
+    let system = mac_store::load(MAC_SERVICE, MAC_ACCOUNT);
     #[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
-    {
-        load_fallback(app_data_dir)
-    }
+    let system = StoredKey::Missing;
+    [system, load_fallback(app_data_dir)]
 }
 
 #[allow(dead_code)]
@@ -78,15 +105,19 @@ fn store_fallback(app_data_dir: &std::path::Path, key_der: &[u8]) -> Result<(), 
     Ok(())
 }
 
-fn load_fallback(app_data_dir: &std::path::Path) -> Option<Vec<u8>> {
-    std::fs::read(fallback_path(app_data_dir)).ok()
+fn load_fallback(app_data_dir: &std::path::Path) -> StoredKey {
+    match std::fs::read(fallback_path(app_data_dir)) {
+        Ok(key) => StoredKey::Found(key),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => StoredKey::Missing,
+        Err(error) => StoredKey::Unreadable { denied: false, detail: format!("key file: {:?}", error.kind()) },
+    }
 }
 
 #[cfg(target_os = "windows")]
 mod win_store {
     #![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 
-    use super::{load_fallback, store_fallback};
+    use super::{credential_error, store_fallback, StoredKey};
     use std::path::Path;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Security::Credentials::{
@@ -146,7 +177,7 @@ mod win_store {
         Ok(())
     }
 
-    pub fn load(target: &str, app_data_dir: &Path) -> Option<Vec<u8>> {
+    pub fn load(target: &str) -> StoredKey {
         let target_wide = wide(target);
         let mut p_cred: *mut CREDENTIALW = std::ptr::null_mut();
         let result = unsafe {
@@ -157,14 +188,13 @@ mod win_store {
                 &mut p_cred,
             )
         };
-        if let Err(_err) = result {
-            if let Some(key) = load_fallback(app_data_dir) {
-                return Some(key);
-            }
-            return None;
+        if let Err(error) = result {
+            return credential_error(error.code().0 as u32);
         }
         unsafe {
-            let credential = p_cred.as_ref()?;
+            let Some(credential) = p_cred.as_ref() else {
+                return StoredKey::Unreadable { denied: false, detail: "Credential Manager returned nothing".into() };
+            };
             let size = credential.CredentialBlobSize as usize;
             let blob = if size == 0 || credential.CredentialBlob.is_null() {
                 Vec::new()
@@ -172,7 +202,8 @@ mod win_store {
                 std::slice::from_raw_parts(credential.CredentialBlob, size).to_vec()
             };
             CredFree(p_cred.cast());
-            decode(&blob)
+            // Damaged text is no key. The caller sees that it does not fit the certificate.
+            StoredKey::Found(decode(&blob).unwrap_or_default())
         }
     }
 }
@@ -198,25 +229,34 @@ mod mac_store {
         app_data_dir: &Path,
         key_der: &[u8],
     ) -> Result<(), String> {
-        match set_generic_password(service, account, key_der) {
-            Ok(()) => Ok(()),
-            Err(_) => {
-                let _ = delete_generic_password(service, account);
-                match set_generic_password(service, account, key_der) {
-                    Ok(()) => Ok(()),
-                    Err(err) => {
-                        log::warn!("sync: Keychain write failed; using app data fallback: {err}");
-                        super::store_fallback(app_data_dir, key_der)
-                    }
-                }
-            }
+        // An item that cannot be written stays. It may be a key that only cannot be read now.
+        if let Err(err) = set_generic_password(service, account, key_der) {
+            log::warn!("sync: Keychain write failed; using app data fallback: {err}");
+            return super::store_fallback(app_data_dir, key_der);
         }
+        Ok(())
     }
 
-    pub fn load(service: &str, account: &str, app_data_dir: &Path) -> Option<Vec<u8>> {
+    pub fn load(service: &str, account: &str) -> super::StoredKey {
         match get_generic_password(service, account) {
-            Ok(bytes) => Some(bytes),
-            Err(_) => super::load_fallback(app_data_dir),
+            Ok(bytes) => super::StoredKey::Found(bytes),
+            Err(error) => super::keychain_error(error.code()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_key_that_is_not_there_counts_as_missing() {
+        assert_eq!(keychain_error(-25300), StoredKey::Missing);
+        // Locked, no window to ask in, a damaged entry.
+        for code in [-25308, -25307, -34018, -67030] { assert!(matches!(keychain_error(code), StoredKey::Unreadable { denied: false, .. }), "{code}"); }
+        for code in [-128, -25293] { assert!(matches!(keychain_error(code), StoredKey::Unreadable { denied: true, .. }), "{code}"); }
+        assert_eq!(credential_error(0x8007_0490), StoredKey::Missing);
+        // No logon session, access denied.
+        for code in [0x8007_0520, 0x8007_0005] { assert!(matches!(credential_error(code), StoredKey::Unreadable { .. }), "{code:#x}"); }
     }
 }

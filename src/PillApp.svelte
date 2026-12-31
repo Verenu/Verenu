@@ -228,8 +228,6 @@
   .pill:global(.live) { pointer-events: auto; }
   .inner { position: absolute; left: 0; top: 0; width: 0; height: 0; font: 500 var(--fs-small, 12.5px)/16px var(--sans); will-change: transform; }
   .word { position: absolute; left: 0; top: 0; opacity: 0; white-space: pre; overflow: hidden; pointer-events: none; will-change: transform, opacity; }
-  /* Another app is recording. Inverted, so it never looks like the name of a context. */
-  .word:global(.app) { overflow: visible; background: var(--pill-fg); color: var(--pill-bg); box-shadow: 0 0 0 3px var(--pill-fg), -4px 0 0 3px var(--pill-fg), 4px 0 0 3px var(--pill-fg); border-radius: 2px; }
   .row { position: absolute; left: 0; top: 0; display: flex; height: 18px; font-size: 12px; line-height: 18px; white-space: pre; opacity: 0; pointer-events: none; will-change: transform, opacity; }
   .what { flex: 1; min-width: 0; }
   .time { font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--pill-fg) 58%, var(--pill-bg)); }

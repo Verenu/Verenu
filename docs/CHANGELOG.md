@@ -4,6 +4,11 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- When you dictate in a browser or another app, the pill names the site or app for a moment at the start and then folds back to its normal size. Before, a white label stayed on it for the whole recording. Point at the pill to see the name again.
+- Devices stay paired when Verenu updates. Before, if the system did not hand out this device's sync key, for example because the macOS Keychain was locked or asked again after an update, Verenu made a new key and every paired device refused it from then on. Now it keeps the key, tells you what to do, and starts syncing once it can read it. A wrong clock no longer replaces the key either.
+- If two devices no longer recognize each other, both show **Pair again**. It keeps everything already synced, and you no longer have to remove the device first.
+- Paired devices find the fastest way to each other. Pair them once, nearby or through Tailscale, and they tell each other their other addresses over the encrypted link. They use your local network at home and Tailscale when you are out, and change over within seconds. You no longer have to copy connection details back to the first device, and **Settings > Sync** shows the network in use. Both devices need this version.
+- **Settings > Sync** says why a sync failed and how to fix it, such as a firewall, the Local Network permission on a Mac, a needed update, or full storage. A device that is asleep or off is shown as offline, not as an error.
 - Fixed settings under **Settings → Text** sometimes not being saved when you change one again right away, such as correcting the send phrase just after pressing Enter. Verenu showed an error and kept the older value.
 - On Linux, Verenu needs about 24 MB in the tray, down from about 320 MB. It loads the web engine only when a window opens. About 15 seconds after you close the window, with nothing left to do, Verenu quietly starts over in the tray to give the engine's memory back. Dictation shortcuts pause for about half a second then.
 - On Linux, Verenu also gives memory back after you dictate. Once you leave the computer alone for a few minutes, it goes back to those 24 MB by itself. Each linked device takes about 10 MB less while nothing is being synced.
@@ -43,6 +48,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - After an update, Verenu says once which version you are on and what is new. If an update fails or you cancel the password, it says what happened in plain words and keeps running.
 - Nightly releases now include an Android APK for ARM64 phones. Stable releases do not yet.
 - Verenu for Android checks for a new nightly about once a day, even when it is closed, and shows a notification. Tapping it opens Verenu, which downloads the update and hands it to Android to install.
+- Fixed Verenu for Android refusing an update and telling you to uninstall it when its signing key had been handed over to a new one. It now says that only when the key really does not match.
 - Verenu for Android stays on beta updates until a stable Android build exists. The switch then unlocks by itself.
 - Setup no longer switches you from on-device speech to Groq when you pick a language that no speech model on your device understands. It stays on that step and says so, and you pick another language or a cloud service.
 - Setup asks before it downloads a speech model for another language. Before, changing the language could start one at once.

@@ -4,6 +4,7 @@
 //   node scripts/sync-bench.mjs [--link perfect,onebar,quarter,rtt] [--scenario edits,...]
 //                               [--reps 10] [--history 2000] [--out file.json] [--label text]
 //                               [--binary file] [--other file]   test builds for the two devices
+//                                                  In `update`, both start on `--other`, the older one.
 //                               [--wall udp|answers]             a firewall that stops packets
 //                               [--icon file.png]                the icon in the `app` scenario
 //                               [--retries 41] [--receipts 2352]   more records in `first` and `cut`
@@ -33,9 +34,10 @@ const LINKS = {
   onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
   quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
 };
-const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut'];
+const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update', 'routes'];
 const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'];
 const ADDRESSES = ['100.64.0.1', '100.64.0.2'];
+const HOME = ['192.168.50.1', '192.168.50.2'];
 
 const args = Object.fromEntries(process.argv.slice(2).join('\0').split(/(?:^|\0)--/).filter(Boolean)
   .map((part) => { const [key, ...value] = part.split('\0'); return [key, value.join(' ') || 'true']; }));
@@ -441,12 +443,132 @@ class Lab {
       arrived: await b.query(`SELECT ${records}`), expected: want, devices: end.map((now, index) => ({ written: now.written - start[index].written, cpu_ms: now.cpu_ms - start[index].cpu_ms, memory_kb: start[index].memory_kb, peak_kb: peak[index].peak_kb, database: now.database })), status: done.at ? undefined : (await a.send('status')).peers });
   }
 
+  /** Both devices pair on the older build and update one after the other. Then the first one's
+      key cannot be read for a while, and after that it is gone. Nobody may lose their pair,
+      except where the key is gone, and then pairing again must keep all data. */
+  async update() {
+    const newer = this.binaries[0];
+    this.binaries = [this.binaries[1], this.binaries[1]];
+    await this.settledPair(Number(args.seed ?? 1), { history: 60, peerHistory: 20, terms: 40 });
+    const [a, b] = this.pair;
+    let turn = 0;
+    const both = async (step) => {
+      const samples = [];
+      for (const [from, to] of [[a, b], [b, a]]) {
+        const { at, uuid } = await from.send('dictate');
+        const seen = await to.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: 60_000 });
+        samples.push(seen.at ? Math.round((seen.at - at) / 1000) : null);
+      }
+      turn += 1;
+      const equal = await this.converge(30_000);
+      this.record({ scenario: 'update', turn, step, ms: samples, missed: samples.filter((ms) => ms === null).length, equal, pairs: await Promise.all([a, b].map((device) => device.query('SELECT COUNT(*) FROM sync_peers'))) });
+    };
+    const expect = async (device, step, wanted, limit = 40_000) => {
+      const started = Date.now();
+      let status;
+      do { status = await device.send('status'); if (wanted(status)) break; await sleep(250); } while (Date.now() - started < limit);
+      const ok = wanted(status);
+      this.record({ scenario: 'update', step, ms: Date.now() - started, problem: status.problem, peer: status.peers[0]?.state, reason: status.peers[0]?.reason, missed: ok ? 0 : 1, error: ok ? undefined : status.peers[0]?.error });
+    };
+    const restart = async (device, change = () => {}) => {
+      await device.stop();
+      change(path.join(device.directory, 'data', 'sync-identity.key'));
+      await device.again();
+    };
+    await both('both on the older build');
+    a.starting[0] = newer;
+    await restart(a);
+    await both('first device updated');
+    b.starting[0] = newer;
+    await restart(b);
+    await both('both updated');
+
+    // A folder in its place: something is there, and it cannot be read.
+    await restart(a, (key) => { fs.renameSync(key, `${key}.aside`); fs.mkdirSync(key); });
+    await expect(a, 'key cannot be read', ({ problem }) => problem === 'key_unreadable', 5000);
+    await b.send('sync');
+    await expect(b, 'meanwhile, seen from the other device', ({ peers: [peer] }) => peer.state === 'offline' && peer.reason === 'not_open');
+    const key = path.join(a.directory, 'data', 'sync-identity.key');
+    fs.rmdirSync(key);
+    fs.renameSync(`${key}.aside`, key);
+    await expect(a, 'key readable again, nobody did anything', ({ problem }) => problem === null);
+    await both('the pair is still there');
+
+    const before = await Promise.all([a, b].map((device) => device.query('SELECT COUNT(*) FROM transcriptions')));
+    await restart(a, (file) => fs.rmSync(file));
+    await expect(a, 'key is gone', ({ problem, peers: [peer] }) => problem === 'key_missing' && peer.reason === 'key_missing', 5000);
+    const start = await a.send('pair again', { uuid: b.uuid });
+    await expect(b, 'the other device notices the new key', ({ peers: [peer] }) => peer.reason === 'key_changed');
+    const accepted = start.error ? start : await b.send('accept', { code: start.code });
+    this.record({ scenario: 'update', step: 'paired again', failed: accepted.error });
+    await both('after pairing again');
+    this.record({ scenario: 'update', step: 'nothing was lost', missed: (await Promise.all([a, b].map((device) => device.query('SELECT COUNT(*) FROM transcriptions')))).some((count, index) => count < before[index] + 2) ? 1 : 0 });
+
+    // Asleep: the cable is there and nothing answers. Closed: the device answers for itself.
+    this.cut();
+    await a.send('sync');
+    await expect(a, 'the other device is silent', ({ peers: [peer] }) => peer.state === 'offline');
+    this.shape(LINKS.perfect.netem);
+    await both('signal back');
+  }
+
+  inside(index, command) {
+    const [program, ...prefix] = [...this.enter[index], 'bash', '-c', command];
+    execFileSync(program, prefix);
+  }
+
+  /** Two devices pair over Tailscale. Then both are at home as well, leave, and come back.
+      Discovery is blocked, so all they can know about home is what they tell each other. */
+  async routes() {
+    this.shape('delay 20ms');
+    await this.devices(Number(args.seed ?? 1), { history: 60, peerHistory: 20, terms: 40 });
+    await this.connect();
+    await this.converge(60_000);
+    await sleep(5000);
+    const step = async (name, wanted, change) => {
+      const before = this.counters();
+      const started = Date.now();
+      change();
+      const routes = async () => (await Promise.all(this.pair.map((device) => device.send('status')))).map(({ peers: [peer] }) => peer.route);
+      // With an older build on one side, the data only has to arrive.
+      const there = (found) => !!args.other || found.every((route) => route === wanted);
+      let found = await routes();
+      while (!there(found) && Date.now() - started < 30_000) { await sleep(100); found = await routes(); }
+      const ms = Date.now() - started;
+      await this.quiet(5000, 30_000);
+      const { up, down, packets } = this.traffic(before);
+      const arrival = [];
+      for (const [from, to] of [this.pair, [...this.pair].reverse()]) {
+        const { at, uuid } = await from.send('dictate');
+        const seen = await to.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: 60_000 });
+        arrival.push(seen.at ? Math.round((seen.at - at) / 1000) : null);
+      }
+      this.record({ scenario: 'routes', step: name, found, ms, bytes: up + down, packets, arrival, missed: arrival.filter((time) => time === null).length + (there(found) ? 0 : 1) });
+    };
+    await step('paired over Tailscale', 'tailscale', () => {});
+    await step('both at home', 'lan', () => {
+      sh(`ip link add eth0 type veth peer name eth0 netns ${this.peer.pid}`);
+      [0, 1].forEach((index) => this.inside(index, `nft add rule inet bench out oifname eth0 counter name sent
+        nft 'add chain inet bench home { type filter hook input priority 0; udp dport 5353 drop; }'
+        ip addr add ${HOME[index]}/24 dev eth0; ip link set eth0 up`));
+    });
+    await step('one leaves', 'tailscale', () => this.inside(1, 'ip addr flush dev eth0'));
+    await step('back home', 'lan', () => this.inside(1, `ip addr add ${HOME[1]}/24 dev eth0`));
+    await step('the network at home breaks unnoticed', 'tailscale', () => {
+      [0, 1].forEach((index) => this.inside(index, 'tc qdisc replace dev eth0 root netem loss 100%'));
+      this.pair[0].send('word', { term: 'Lighthouse' });
+    });
+    this.record({ scenario: 'routes', step: 'end', equal: await this.converge(30_000) });
+    sh('ip link del eth0');
+    this.shape(LINKS.perfect.netem);
+  }
+
   async run(link, scenarios) {
     this.link = link;
     const reps = Number(args.reps ?? 10);
     const history = Number(args.history ?? 2000);
     const limit = Number(args.limit ?? 1200) * 1000;
-    const steady = scenarios.filter((name) => !['first', 'cut'].includes(name));
+    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes'].includes(name));
     if (steady.length) {
       await this.settledPair(Number(args.seed ?? 1), {});
       this.shape(LINKS[link].netem);
@@ -465,6 +587,8 @@ class Lab {
       await this.teardown();
     }
     if (scenarios.includes('first')) { await this.first('first', history, limit, false); await this.teardown(); }
+    if (scenarios.includes('update')) { await this.update(); await this.teardown(); }
+    if (scenarios.includes('routes')) { await this.routes(); await this.teardown(); }
     if (scenarios.includes('cut')) { await this.first('cut', history, limit, true); await this.teardown(); }
   }
 }
