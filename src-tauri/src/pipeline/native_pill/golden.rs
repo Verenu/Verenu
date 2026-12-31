@@ -201,6 +201,10 @@ fn the_native_pill_moves_exactly_like_the_page() {
             if now == 1168.0 && *title == "reduced motion" {
                 assert_eq!(super::speech::describe(&play.pill), "Dictation. Notes. Listening for speech, Listening, Notes");
             }
+            // A sentence that takes several lines is still one sentence.
+            if now == 1400.0 && *title == "a retry that fails at once" {
+                assert!(super::speech::describe(&play.pill).contains("The service is temporarily unavailable. Wait a moment, then try again"));
+            }
             if framed {
                 play.pill.tick(now);
                 play.collect(now);

@@ -27,6 +27,9 @@ mod system;
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
 mod system;
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod system;
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) use system::system_is_dark;

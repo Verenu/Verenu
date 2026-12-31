@@ -71,7 +71,9 @@ impl Style {
     /// From the top of a line this high to where its letters stand. Browsers round
     /// the font's height above and below the baseline before they centre it.
     fn baseline(self, height: f64) -> f64 {
-        let (up, down) = ((ASCENT * self.size()).round(), (DESCENT * self.size()).round());
+        // Edge leaves one more unit below the line, on every scale.
+        let more = if cfg!(target_os = "windows") { 1.0 } else { 0.0 };
+        let (up, down) = ((ASCENT * self.size()).round(), (DESCENT * self.size()).round() + more);
         up + (height - up - down) / 2.0
     }
 }
@@ -142,6 +144,25 @@ fn thicken(sides: &mut [Side], by: f32) {
     for (i, side) in sides.iter_mut().enumerate() {
         let next = moves[(i + 1) % many];
         *side = [[side[0][0] + moves[i][0], side[0][1] + moves[i][1]], [side[1][0] + next[0], side[1][1] + next[1]]];
+    }
+}
+
+/// Windows makes light letters heavier and dark ones lighter, and Edge goes along with it.
+/// This is how Skia does it, with the contrast and the gamma that Windows starts with.
+/// Takes the share of a pixel that a letter covers, and says how much ink it gets.
+fn on_windows(color: Rgb) -> impl Fn(f32) -> f32 {
+    const GAMMA: f32 = 2.2;
+    let [r, g, b] = color.map(|value| (value / 255.0) as f32);
+    let ink = (0.2126 * r.powf(GAMMA) + 0.7152 * g.powf(GAMMA) + 0.0722 * b.powf(GAMMA)).powf(1.0 / GAMMA);
+    // It takes the opposite for what is behind the letters.
+    let back = 1.0 - ink;
+    let (light, dark) = (ink.powf(GAMMA), back.powf(GAMMA));
+    move |covered| {
+        let covered = covered + (1.0 - covered) * dark * covered;
+        if (ink - back).abs() < 1.0 / 256.0 {
+            return covered;
+        }
+        (((light * covered + dark * (1.0 - covered)).powf(1.0 / GAMMA) - back) / (ink - back)).clamp(0.0, 1.0)
     }
 }
 
@@ -227,6 +248,7 @@ impl Writer {
         let start = place.then(Place::at(x, y));
         for part in &line.parts {
             match part {
+                Part::Letters(sides) if cfg!(target_os = "windows") => canvas.letters(start, sides, paint, on_windows(paint.color)),
                 Part::Letters(sides) => canvas.letters(start, sides, paint, |covered| covered),
                 Part::Foreign { x, text } => {
                     let picture = self.picture(style, text, paint.color);
@@ -384,7 +406,9 @@ mod tests {
         // "To" is closer together than its letters alone, as Inter asks for.
         let pair = writer.line(Style::Word, "To").width;
         assert!(pair < writer.line(Style::Word, "T").width + writer.line(Style::Word, "o").width - 0.3);
-        assert_eq!((Style::Word.baseline(16.0), Style::Row.baseline(18.0)), (12.5, 13.5));
+        // Measured in Edge, Windows has them a little higher.
+        let expected = if cfg!(target_os = "windows") { (12.0, 13.0) } else { (12.5, 13.5) };
+        assert_eq!((Style::Word.baseline(16.0), Style::Row.baseline(18.0)), expected);
     }
 
     #[test]
@@ -412,6 +436,17 @@ mod tests {
         let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4;
         assert!(near(square[0][0], [-0.5, -0.5]) && near(square[2][0], [10.5, 10.5]), "{square:?}");
         assert!(near(hole[0][0], [2.5, 2.5]) && near(hole[2][0], [7.5, 7.5]), "{hole:?}");
+    }
+
+    #[test]
+    fn windows_changes_the_weight_of_letters_like_edge() {
+        // Measured in Edge at half cover: 0.72 for white letters, 0.45 for black ones.
+        for (color, half) in [([255.0; 3], 0.73), ([17.0; 3], 0.47)] {
+            let weight = on_windows(color);
+            assert!((weight(0.5) - half).abs() < 0.01, "{}", weight(0.5));
+            assert!(weight(0.0).abs() < 1e-3 && (weight(1.0) - 1.0).abs() < 1e-3);
+        }
+        assert!(on_windows([127.5; 3])(0.5) > 0.5);
     }
 
     #[test]

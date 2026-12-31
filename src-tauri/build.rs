@@ -6,7 +6,7 @@ mod posthog;
 mod speech;
 
 /// Systems with a window for the native pill in `src/pipeline/native_pill/host`.
-const NATIVE_PILL: &[&str] = &["linux", "macos"];
+const NATIVE_PILL: &[&str] = &["linux", "macos", "windows"];
 
 /// Systems where Verenu turns into a fresh copy of itself in the tray, see `src/lean_tray.rs`.
 const LEAN_TRAY: &[&str] = &["linux", "macos"];

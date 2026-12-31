@@ -114,14 +114,17 @@ struct Entrance(std::net::TcpListener);
 
 #[cfg(lean_tray)]
 impl Kept {
+    /// Programs started from here do not get the port. None if there is no such file.
+    pub(crate) fn keep_from_children(&self) -> Option<i32> {
+        let number = self.listener.filter(|number| *number > 2)?;
+        (unsafe { libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC) } >= 0).then_some(number)
+    }
+
     /// None if the file is not what it should be, so it has to be opened again.
     fn entrance(&self) -> Option<std::net::TcpListener> {
         use std::os::fd::{FromRawFd, IntoRawFd};
-        let number = self.listener.filter(|number| *number > 2)?;
+        let number = self.keep_from_children()?;
         unsafe {
-            if libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
-                return None;
-            }
             let listener = std::net::TcpListener::from_raw_fd(number);
             if listener.local_addr().is_ok_and(|address| address.port() == self.port && address.ip().is_loopback()) {
                 return Some(listener);

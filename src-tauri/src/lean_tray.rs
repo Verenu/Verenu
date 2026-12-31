@@ -113,13 +113,17 @@ pub(crate) fn arrive() {
         });
         *INSTANCE.lock().unwrap_or_else(|error| error.into_inner()) = Some(files);
     }
-    let luggage = match text.map_err(|error| error.to_string()).and_then(|text| serde_json::from_slice(&text).map_err(|error| error.to_string())) {
+    let luggage: Luggage = match text.map_err(|error| error.to_string()).and_then(|text| serde_json::from_slice(&text).map_err(|error| error.to_string())) {
         Ok(luggage) => luggage,
         Err(error) => {
             eprintln!("Verenu could not read what the copy before left: {error}");
             Luggage::default()
         }
     };
+    // Nor may it hold on to the port for other apps, which only starts to be served later.
+    if let Some(agents) = &luggage.agents {
+        agents.keep_from_children();
+    }
     let _ = ARRIVED.set(Mutex::new(luggage));
 }
 
@@ -354,6 +358,11 @@ mod tests {
     #[test]
     fn child_process() {
         match std::env::var_os("VERENU_LEAN_TEST") {
+            Some(port) if port.to_str().is_some_and(|port| port.starts_with("port ")) => {
+                let port = port.to_str().unwrap()[5..].parse().unwrap();
+                arrive();
+                println!("\nchild: closes the port {}", unsafe { libc::fcntl(port, libc::F_GETFD) } == libc::FD_CLOEXEC);
+            }
             Some(_) if std::env::var_os(VARIABLE).is_some() => println!("\nchild: arrived with {}", std::env::var(VARIABLE).unwrap()),
             Some(_) => panic!("{}", become_next(Some("/nonexistent/verenu".into()), &[7, 8])),
             None => {}
@@ -370,6 +379,27 @@ mod tests {
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&output.stdout).contains("child: arrived with 7,8"), "{output:?}");
+    }
+
+    #[test]
+    fn programs_started_early_do_not_get_the_port() {
+        use std::os::fd::AsRawFd;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.as_raw_fd();
+        let agents = serde_json::json!({ "port": 1, "instance": "", "secret": "", "denied": [], "listener": port });
+        let luggage = system::store(serde_json::json!({ "agents": agents }).to_string().as_bytes()).unwrap();
+        // Both reach the next copy, like in `become_next`.
+        for number in [port, luggage.as_raw_fd()] {
+            unsafe { libc::fcntl(number, libc::F_SETFD, 0) };
+        }
+        let name = format!("{}::child_process", module_path!().split_once("::").unwrap().1);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env("VERENU_LEAN_TEST", format!("port {port}"))
+            .env(VARIABLE, luggage.as_raw_fd().to_string())
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&output.stdout).contains("child: closes the port true"), "{output:?}");
     }
 
     #[test]
