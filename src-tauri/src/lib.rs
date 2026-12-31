@@ -467,6 +467,9 @@ pub fn run() {
             let settings = crate::data::store::SettingsHandle::open(app.handle())
                 .map_err(std::io::Error::other)?;
             crate::legal_consent::install_network_settings(settings.clone());
+            if let Err(error) = crate::data::store::split_sync_muting(&settings) {
+                log::warn!("Failed to split the muting setting: {error}");
+            }
             let setting_text = |key: &str| {
                 settings
                     .get(key)

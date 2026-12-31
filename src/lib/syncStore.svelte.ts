@@ -35,6 +35,8 @@ export interface PairedDevice {
   connection_address?: string | null;
   /** The kind of network in use right now. */
   route?: 'lan' | 'tailscale' | null;
+  /** It did not let this device mute it the last time. */
+  refuses_mute?: boolean;
 }
 
 export interface PairingState {
@@ -57,7 +59,17 @@ export interface SyncStatus {
   last_error_hint: string | null;
 }
 
+/** A device that was just paired for the first time. */
+export interface NewPair {
+  uuid: string;
+  name: string;
+  /** Both muting settings were turned on along with it. */
+  muting: boolean;
+}
+
 export const syncStore = $state({
+  /** Until someone has seen the message about it. */
+  paired: null as NewPair | null,
   loaded: false,
   status: null as SyncStatus | null,
 });
@@ -103,7 +115,8 @@ export function startSyncListeners(): () => void {
     listen<{ uuid: string; name: string }>('verenu:sync-pair-request', () => {
       poll.request();
     }),
-    listen<{ uuid: string; ok: boolean; message: string }>('verenu:sync-pair-result', () => {
+    listen<{ uuid: string; ok: boolean; message: string; name?: string; new?: boolean; muting?: boolean }>('verenu:sync-pair-result', ({ payload }) => {
+      if (payload.ok && payload.new) syncStore.paired = { uuid: payload.uuid, name: payload.name ?? 'your device', muting: !!payload.muting };
       poll.request();
     }),
     listen<{ tables: string[] }>('verenu:sync-data-changed', (event) => {

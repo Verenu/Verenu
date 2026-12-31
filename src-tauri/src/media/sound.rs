@@ -294,6 +294,11 @@ pub(crate) fn allow_remote_mutes() {
     MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).leaving = false;
 }
 
+#[cfg(test)]
+pub(crate) fn is_muted_by_others() -> bool {
+    !MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).remote.is_empty()
+}
+
 pub fn release_all_mutes_on_exit() {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
     release_mute_owners_on_exit(&mut owners, crate::system::volume::unmute);

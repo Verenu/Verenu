@@ -499,7 +499,7 @@ fn state_payload(state: &BridgeState) -> Value {
         .map(|snap| json!({ "seq": snap.seq, "text": snap.text, "ageMs": snap.age_ms }));
     let last_error =
         last_bridge_error().map(|(message, age_ms)| json!({ "message": message, "ageMs": age_ms }));
-    let sync_muting_enabled = sync_muting_enabled_value(settings.as_ref());
+    let may_be_muted = may_be_muted_value(settings.as_ref());
     let pill_position = settings
         .as_ref()
         .and_then(|settings| {
@@ -542,7 +542,8 @@ fn state_payload(state: &BridgeState) -> Value {
         "lifecycle": lifecycle,
         "dictationActive": dictation_active,
         "audioMuteRequested": crate::system::volume::android_mute_requested(),
-        "syncMutingEnabled": sync_muting_enabled,
+        // The service looks more often while another device may ask for silence at any moment.
+        "syncMutingEnabled": may_be_muted,
         "pillStage": last_pill_stage(),
         "audioLevel": last_audio_level(),
         "audioEnvelope": take_audio_envelope(),
@@ -568,14 +569,14 @@ fn state_payload(state: &BridgeState) -> Value {
     })
 }
 
-fn sync_muting_enabled_value(settings: Option<&crate::data::store::SettingsSnapshot>) -> bool {
+fn may_be_muted_value(settings: Option<&crate::data::store::SettingsSnapshot>) -> bool {
     let enabled = |key| {
         settings
             .and_then(|snapshot| snapshot.get(key))
             .and_then(Value::as_bool)
             .unwrap_or(false)
     };
-    enabled(crate::data::store::SYNC_MUTING_ENABLED)
+    enabled(crate::data::store::SYNC_MUTE_ALLOWED)
 }
 
 fn pill_stage_cell() -> &'static Mutex<String> {
@@ -1291,17 +1292,17 @@ mod tests {
     #[test]
     fn android_fast_mute_poll_requires_device_local_opt_in() {
         use crate::data::store;
-        let settings = |sync, muting| {
+        let settings = |asks, allows| {
             SettingsSnapshot::from_pairs([
-                (store::SYNC_ENABLED.to_string(), json!(sync)),
-                (store::SYNC_MUTING_ENABLED.to_string(), json!(muting)),
+                (store::SYNC_MUTING_ENABLED.to_string(), json!(asks)),
+                (store::SYNC_MUTE_ALLOWED.to_string(), json!(allows)),
             ])
         };
 
-        assert!(!sync_muting_enabled_value(None));
-        assert!(!sync_muting_enabled_value(Some(&settings(true, false))));
-        assert!(sync_muting_enabled_value(Some(&settings(false, true))));
-        assert!(sync_muting_enabled_value(Some(&settings(true, true))));
+        assert!(!may_be_muted_value(None));
+        assert!(!may_be_muted_value(Some(&settings(true, false))));
+        assert!(may_be_muted_value(Some(&settings(false, true))));
+        assert!(may_be_muted_value(Some(&settings(true, true))));
     }
 
     async fn spawn_test_server() -> (std::net::SocketAddr, String) {

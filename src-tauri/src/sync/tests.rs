@@ -723,6 +723,7 @@ fn peer_of(device_uuid: &str) -> sync_store::SyncPeer {
         send_cursor: 0,
         needs_snapshot: true,
         last_error: None,
+        refuses_mute: false,
     }
 }
 
@@ -2309,6 +2310,7 @@ fn syncable_settings_exclude_device_local_keys() {
         crate::data::store::HISTORY_RETENTION,
         crate::data::store::SYNC_PEER_ADDRESSES,
         crate::data::store::SYNC_MUTING_ENABLED,
+        crate::data::store::SYNC_MUTE_ALLOWED,
         crate::data::store::TRANSCRIPTION_PROVIDER,
         crate::data::store::CLEANUP_PROVIDER,
         crate::data::store::TRANSCRIPTION_MODEL,

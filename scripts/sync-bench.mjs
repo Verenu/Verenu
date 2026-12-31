@@ -563,8 +563,87 @@ class Lab {
     this.shape(LINKS.perfect.netem);
   }
 
+  /** Every mix of "mute the others" and "let the others mute this one", spoken on each device in
+      turn. An older second device has a single setting for both. */
+  async muting() {
+    this.shape(LINKS[this.link].netem);
+    await this.devices(Number(args.seed ?? 1), { contexts: 1, terms: 1, history: 1, peerHistory: 1 });
+    const older = !!args.other;
+    const names = ['first', older ? 'older second' : 'second'];
+    const record = (step, ok, more = {}) => this.record({ scenario: 'muting', step, missed: ok ? 0 : 1, ...more });
+    const state = (index) => this.pair[index].send('muting');
+    const until = async (index, wanted, limit = 5000) => {
+      const started = Date.now();
+      for (;;) {
+        const seen = await state(index);
+        if (wanted(seen)) return { ms: Date.now() - started, seen };
+        if (Date.now() - started > limit) return { ms: null, seen };
+        await sleep(25);
+      }
+    };
+    const choose = async (index, asks, allows) => {
+      await this.pair[index].send('set', { key: 'sync_muting_enabled', value: asks });
+      if (!(older && index)) await this.pair[index].send('set', { key: 'sync_mute_allowed', value: allows });
+    };
+
+    await this.connect();
+    for (const index of older ? [0] : [0, 1]) {
+      const { ms, seen } = await until(index, ({ asks, allows }) => asks === true && allows === true);
+      record(`a new pair turns both on, ${names[index]} device`, ms !== null, seen);
+    }
+
+    for (const [firstAsks, firstAllows, secondAsks, secondAllows] of Array.from({ length: 16 }, (_, bits) => [1, 2, 4, 8].map((bit) => !!(bits & bit)))) {
+      if (older && secondAsks !== secondAllows) continue;
+      await choose(0, firstAsks, firstAllows);
+      await choose(1, secondAsks, secondAllows);
+      for (const [from, asks, allows] of [[0, firstAsks, secondAllows], [1, secondAsks, firstAllows]]) {
+        const to = 1 - from;
+        await this.pair[from].send('speak', { on: true });
+        let ok;
+        let ms;
+        if (asks && allows) {
+          ({ ms } = await until(to, ({ muted }) => muted));
+          // The answer is there as soon as the mute is, and nobody may show an old refusal.
+          ok = ms !== null && (older && from === 1 || (await until(from, ({ refused }) => refused === false)).ms !== null);
+        } else {
+          const told = !asks || (older && from === 1) || (await until(from, ({ refused }) => refused === true)).ms !== null;
+          await sleep(400);
+          ok = told && !(await state(to)).muted;
+        }
+        ok &&= !(await state(from)).muted;
+        await this.pair[from].send('speak', { on: false });
+        const released = await until(to, ({ muted }) => !muted);
+        record(`${names[from]} speaks, asks: ${asks}, the other allows: ${allows}`, ok && released.ms !== null, { muted_ms: ms, released_ms: ms === undefined ? undefined : released.ms });
+      }
+    }
+
+    await choose(0, true, true);
+    await choose(1, true, true);
+    await this.pair[0].send('speak', { on: true });
+    const muted = await until(1, (seen) => seen.muted);
+    await choose(1, false, false);
+    const freed = await until(1, (seen) => !seen.muted);
+    record('taking the permission back during a dictation ends the mute', muted.ms !== null && freed.ms !== null, { ms: freed.ms });
+    await this.pair[0].send('speak', { on: false });
+
+    await choose(0, false, false);
+    const { code, error } = await this.pair[0].send('pair again', { uuid: this.pair[1].uuid });
+    const again = error ? { error } : await this.pair[1].send('accept', { code });
+    await sleep(500);
+    const kept = await Promise.all([state(0), state(1)]);
+    record('pairing the same device again keeps the choice', !again.error && kept.every(({ asks, allows }) => asks !== true && allows !== true), { error: again.error, kept });
+
+    if (await this.pair[0].query('SELECT COUNT(*) FROM sync_peers') !== 1) record('still paired', false);
+    await this.pair[0].send('unpair', { uuid: this.pair[1].uuid });
+    await sleep(500);
+    await this.connect();
+    const fresh = await until(0, ({ asks, allows, refused }) => asks === true && allows === true && refused === false);
+    record('a removed device counts as new', fresh.ms !== null, fresh.seen);
+  }
+
   async run(link, scenarios) {
     this.link = link;
+    if (scenarios.includes('muting')) { await this.muting(); await this.teardown(); scenarios = scenarios.filter((name) => name !== 'muting'); }
     const reps = Number(args.reps ?? 10);
     const history = Number(args.history ?? 2000);
     const limit = Number(args.limit ?? 1200) * 1000;

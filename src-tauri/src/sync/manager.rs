@@ -350,6 +350,8 @@ pub struct PeerDto {
     pub connection_address: Option<String>,
     /// The kind of network in use right now: `lan` or `tailscale`.
     pub route: Option<&'static str>,
+    /// It did not let this device mute it the last time.
+    pub refuses_mute: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1054,6 +1056,7 @@ impl SyncManager {
                     error: state.error.or(peer.last_error),
                     reason: state.reason.map(Reason::as_str),
                     online,
+                    refuses_mute: peer.refuses_mute,
                 }
             })
             .collect();
@@ -1490,9 +1493,11 @@ impl SyncManager {
             return Err(anyhow!("pairing was cancelled"));
         }
         let fp = identity::fingerprint_of(&outcome.cert_der);
+        let is_new;
         {
             let conn = self.lock_db()?;
             let tx = conn.unchecked_transaction()?;
+            is_new = sync_store::get_peer(&tx, &outcome.device_uuid)?.is_none();
             sync_store::upsert_peer(&tx, &outcome.device_uuid, &outcome.device_name, &fp)?;
             sync_store::set_pairing_id(&tx, &outcome.device_uuid, outcome.pairing_id.as_deref())?;
             let keys: Vec<String> = engine::SYNCABLE_SETTINGS
@@ -1508,6 +1513,8 @@ impl SyncManager {
         if let Ok(routes) = self.addr_candidates_for_peer(&outcome.device_uuid) {
             self.remember_routes(&outcome.device_uuid, &routes, false);
         }
+        // Pairing the same device again keeps what someone chose since.
+        let muting = is_new && self.turn_on_muting();
         self.clear_pending_if_generation(generation).await;
         self.inner.clear_pairing_status(generation);
         crate::analytics::with(&self.inner.app, |analytics| {
@@ -1521,6 +1528,9 @@ impl SyncManager {
                     "uuid": outcome.device_uuid,
                     "ok": true,
                     "message": format!("Paired with {}", outcome.device_name),
+                    "name": outcome.device_name,
+                    "new": is_new,
+                    "muting": muting,
                 }),
             )
             .ok();

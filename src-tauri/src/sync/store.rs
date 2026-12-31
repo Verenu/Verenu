@@ -15,6 +15,8 @@ pub struct SyncPeer {
     pub send_cursor: i64,
     pub needs_snapshot: bool,
     pub last_error: Option<String>,
+    /// It said no the last time this device asked to mute it.
+    pub refuses_mute: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -59,7 +61,7 @@ pub fn ensure_self_identity(conn: &Connection, uuid: &str, name: &str) -> Result
 
 pub fn list_peers(conn: &Connection) -> Result<Vec<SyncPeer>> {
     let mut stmt = conn.prepare(
-        "SELECT device_uuid, name, cert_fp, added_at, last_sync_at, send_cursor, needs_snapshot, last_error
+        "SELECT device_uuid, name, cert_fp, added_at, last_sync_at, send_cursor, needs_snapshot, last_error, refuses_mute
          FROM sync_peers ORDER BY added_at ASC",
     )?;
     let rows = stmt
@@ -73,6 +75,7 @@ pub fn list_peers(conn: &Connection) -> Result<Vec<SyncPeer>> {
                 send_cursor: r.get(5)?,
                 needs_snapshot: r.get::<_, i64>(6)? != 0,
                 last_error: r.get(7)?,
+                refuses_mute: r.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -81,7 +84,7 @@ pub fn list_peers(conn: &Connection) -> Result<Vec<SyncPeer>> {
 
 pub fn get_peer(conn: &Connection, device_uuid: &str) -> Result<Option<SyncPeer>> {
     let mut stmt = conn.prepare(
-        "SELECT device_uuid, name, cert_fp, added_at, last_sync_at, send_cursor, needs_snapshot, last_error
+        "SELECT device_uuid, name, cert_fp, added_at, last_sync_at, send_cursor, needs_snapshot, last_error, refuses_mute
          FROM sync_peers WHERE device_uuid = ?1",
     )?;
     let row = stmt
@@ -95,6 +98,7 @@ pub fn get_peer(conn: &Connection, device_uuid: &str) -> Result<Option<SyncPeer>
                 send_cursor: r.get(5)?,
                 needs_snapshot: r.get::<_, i64>(6)? != 0,
                 last_error: r.get(7)?,
+                refuses_mute: r.get(8)?,
             })
         })
         .optional()?;
@@ -115,6 +119,11 @@ pub fn upsert_peer(conn: &Connection, device_uuid: &str, name: &str, cert_fp: &s
         params![device_uuid, name, cert_fp],
     )?;
     super::ledger::forget(conn, device_uuid)
+}
+
+/// Returns whether the answer is another one than last time.
+pub fn note_mute_answer(conn: &Connection, device_uuid: &str, refuses: bool) -> Result<bool> {
+    Ok(conn.execute("UPDATE sync_peers SET refuses_mute = ?2 WHERE device_uuid = ?1 AND refuses_mute <> ?2", params![device_uuid, refuses])? > 0)
 }
 
 pub fn remove_peer(conn: &Connection, device_uuid: &str) -> Result<bool> {

@@ -7,14 +7,15 @@ const MAX_TRANSPORT_RETRY_EXPONENT: u32 = 3;
 const STATE_CHECK: Duration = Duration::from_millis(100);
 static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 
-fn enabled(app: &AppHandle) -> bool {
+/// This device asks the others to be silent while it records.
+fn enabled(app: &AppHandle) -> bool { turned_on(app, store::SYNC_MUTING_ENABLED) }
+
+/// The others may silence this device.
+fn allowed(app: &AppHandle) -> bool { turned_on(app, store::SYNC_MUTE_ALLOWED) }
+
+fn turned_on(app: &AppHandle, key: &str) -> bool {
     if crate::legal_consent::require_network().is_err() { return false; }
-    store::settings_snapshot(app).is_ok_and(|settings| {
-        settings
-            .get(store::SYNC_MUTING_ENABLED)
-            .and_then(|v| v.as_bool())
-            == Some(true)
-    })
+    store::settings_snapshot(app).is_ok_and(|settings| settings.get(key).and_then(|v| v.as_bool()) == Some(true))
 }
 
 fn recording_session(app: &AppHandle) -> Option<Arc<AtomicBool>> {
@@ -250,6 +251,25 @@ impl SyncManager {
         }
     }
 
+    /// Remembers whether a device let this one mute it, for its row on the Sync page.
+    fn note_mute_answer(&self, uuid: &str, refuses: bool) {
+        let noted = self.lock_db().and_then(|conn| sync_store::note_mute_answer(&conn, uuid, refuses));
+        match noted {
+            Ok(true) => self.inner.emit_devices_changed(),
+            Ok(false) => {}
+            Err(error) => log::warn!("sync: could not save a mute answer: {error:#}"),
+        }
+    }
+
+    /// A new pair mutes each other from the start. Someone confirmed it with a code on both devices.
+    pub(super) fn turn_on_muting(&self) -> bool {
+        let on = serde_json::Value::Bool(true);
+        let saved = store::settings_handle(&self.inner.app)
+            .and_then(|settings| settings.save_values([(store::SYNC_MUTING_ENABLED, on.clone()), (store::SYNC_MUTE_ALLOWED, on)]));
+        if let Err(error) = &saved { log::warn!("sync: could not turn on muting after pairing: {error}"); }
+        saved.is_ok()
+    }
+
     async fn send_mute(&self, uuid: &str, active: Arc<AtomicBool>) -> Result<()> {
         let peer = {
             let conn = self.lock_db()?;
@@ -369,8 +389,7 @@ impl SyncManager {
             }
             let ack = tokio::time::timeout(CONNECT_TIMEOUT, read_message(&mut tls)).await;
             match classify_mute_ack(&ack) {
-                MuteAckDisposition::Enabled => {
-                }
+                MuteAckDisposition::Enabled => self.note_mute_answer(uuid, false),
                 MuteAckDisposition::Busy => {
                     transport_failures = 0;
                     if wait_for_busy_retry(
@@ -392,6 +411,7 @@ impl SyncManager {
                     return Ok(());
                 }
                 MuteAckDisposition::Declined => {
+                    self.note_mute_answer(uuid, true);
                     wait_for_recording_to_end(|| {
                         sender_is_authorized(
                             || enabled(&self.inner.app) && same_recording(&self.inner.app, &active),
@@ -484,7 +504,7 @@ pub(super) async fn receive(
     if !trusted(&inner, &uuid, &fingerprint) {
         return;
     }
-    let consent = enabled(&inner.app);
+    let consent = allowed(&inner.app);
     if !consent {
         let _ = send_message(
             &mut tls,
@@ -514,7 +534,7 @@ pub(super) async fn receive(
         let _ = send_message(&mut tls, Message::DictationMuteAck { enabled: false, busy: true }).await;
         return;
     };
-    if !trusted(&inner, &uuid, &fingerprint) || !enabled(&inner.app) {
+    if !trusted(&inner, &uuid, &fingerprint) || !allowed(&inner.app) {
         let _ = send_message(
             &mut tls,
             Message::DictationMuteAck {
@@ -546,7 +566,7 @@ pub(super) async fn receive(
     let mut last_heartbeat = Instant::now();
     wait_for_release(
         &mut tls,
-        || enabled(&inner.app) && trusted(&inner, &uuid, &fingerprint),
+        || allowed(&inner.app) && trusted(&inner, &uuid, &fingerprint),
         &mut last_heartbeat,
         LEASE_TIMEOUT,
         STATE_CHECK,
@@ -649,6 +669,27 @@ mod tests {
         ));
         sync_store::remove_peer(&db.lock().unwrap(), &uuid).unwrap();
         assert!(!peer_trusted(&db, &uuid, "pinned"));
+    }
+
+    #[test]
+    fn the_last_answer_of_each_device_is_kept_until_it_changes_or_the_pair_ends() {
+        let db = crate::data::db::open(":memory:").unwrap();
+        let conn = db.lock().unwrap();
+        let refuses = |uuid: &str| sync_store::get_peer(&conn, uuid).unwrap().unwrap().refuses_mute;
+        for uuid in ["one", "two"] { sync_store::upsert_peer(&conn, uuid, "Fixture peer", "pinned").unwrap(); }
+        assert!(!refuses("one"));
+        assert!(!sync_store::note_mute_answer(&conn, "one", false).unwrap(), "nothing new to show");
+        assert!(sync_store::note_mute_answer(&conn, "one", true).unwrap());
+        assert!(!sync_store::note_mute_answer(&conn, "one", true).unwrap());
+        assert!(refuses("one") && !refuses("two"));
+        assert!(sync_store::list_peers(&conn).unwrap().iter().any(|peer| peer.refuses_mute));
+        assert!(sync_store::note_mute_answer(&conn, "one", false).unwrap());
+        assert!(!refuses("one"));
+        sync_store::note_mute_answer(&conn, "one", true).unwrap();
+        sync_store::remove_peer(&conn, "one").unwrap();
+        assert!(!sync_store::note_mute_answer(&conn, "one", true).unwrap(), "a late answer does not bring it back");
+        sync_store::upsert_peer(&conn, "one", "Fixture peer", "pinned").unwrap();
+        assert!(!refuses("one"));
     }
 
     #[tokio::test]
