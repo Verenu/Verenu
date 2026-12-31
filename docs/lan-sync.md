@@ -552,6 +552,10 @@ How it works (`introductions.rs`, `introducing.rs`):
 - **Seven days.** A request ends seven days after the first tap if the two have not met by
   then. This covers the wait for the second tap, for the PC, and for the first direct
   connection. **Settings > Sync** then says what happened, and you can ask again.
+- **No second question.** A device that goes away before its request is confirmed sends it again
+  when it is back. The PC remembers the numbers of finished requests, up to 256 and for at most
+  seven days, so an old copy never asks anybody again. If somebody answers an earlier request while a new one waits,
+  the PC sends the new one again.
 - **Once, and only for these two.** A request has a random number, and the PC accepts one answer
   to it, only from the device it asked. An answer with another number, for another device, or
   after the end does nothing. The key of an existing pair is never replaced this way.

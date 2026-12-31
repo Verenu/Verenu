@@ -31,6 +31,8 @@ const MOST_LETTERS: usize = 8;
 /// Requests that wait on the device in the middle, and those of one device.
 const MOST_REQUESTS: i64 = 32;
 const MOST_FROM_ONE: i64 = 8;
+/// Finished requests that the device in the middle remembers.
+const MOST_OVER: i64 = 256;
 /// Devices that one device tells about.
 const MOST_KNOWN: usize = 32;
 /// Addresses passed on for a device.
@@ -99,6 +101,7 @@ pub fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(&format!("
         CREATE TABLE IF NOT EXISTS sync_letters (device_uuid TEXT NOT NULL, about TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(device_uuid, about)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS sync_requests (asker TEXT NOT NULL, target TEXT NOT NULL, id TEXT NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY(asker, target)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS sync_requests_over (id TEXT PRIMARY KEY, until_ms INTEGER NOT NULL) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS sync_links (device_uuid TEXT PRIMARY KEY, via TEXT NOT NULL, name TEXT NOT NULL, id TEXT NOT NULL, state TEXT NOT NULL, until_ms INTEGER NOT NULL) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS sync_suggested (via TEXT NOT NULL, device_uuid TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(via, device_uuid)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS sync_unwanted (device_uuid TEXT PRIMARY KEY) WITHOUT ROWID;
@@ -297,9 +300,9 @@ fn read(conn: &Connection, own: &str, from: &str, letter: Letter, now: i64, news
             let over = |why| write(conn, from, &Letter::Over { who: who.clone(), id: id.clone(), why });
             if !is_reachable(conn, from)? || !is_reachable(conn, &who)? { return over(End::Gone); }
             let known: Option<String> = conn.query_row("SELECT id FROM sync_requests WHERE asker=?1 AND target=?2", [from, &who], |r| r.get(0)).optional()?;
-            if known.as_ref() == Some(&id) { return Ok(()); }
-            if let Some((other, _)) = request(conn, &who, from, now)? { return introduce(conn, (&who, &other), (from, &id)); }
-            conn.execute("DELETE FROM sync_requests WHERE asker=?1 AND target=?2", [from, &who])?;
+            if known.as_ref() == Some(&id) || is_over(conn, &id)? { return Ok(()); }
+            if let Some((other, _)) = request(conn, &who, from, now)? { return introduce(conn, (&who, &other), (from, &id), now); }
+            end(conn, from, &who)?;
             let (all, own): (i64, i64) = conn.query_row("SELECT COUNT(*), COALESCE(SUM(asker=?1),0) FROM sync_requests", [from], |r| Ok((r.get(0)?, r.get(1)?)))?;
             if all >= MOST_REQUESTS || own >= MOST_FROM_ONE { return over(End::Full); }
             let until = now + left.min(LIFE_MS);
@@ -307,13 +310,20 @@ fn read(conn: &Connection, own: &str, from: &str, letter: Letter, now: i64, news
             write(conn, &who, &Letter::Asks { who: from.into(), name: name_of(conn, from)?.unwrap_or_default(), id, left: until })?;
         }
         Letter::Answer { who, id, yes } => {
-            if request(conn, &who, from, now)?.is_none_or(|(known, _)| known != id) { return write(conn, from, &Letter::Over { who, id, why: End::Gone }); }
-            if yes { return introduce(conn, (&who, &id), (from, &id)); }
-            conn.execute("DELETE FROM sync_requests WHERE asker=?1 AND target=?2", [&who, from])?;
+            match request(conn, &who, from, now)? {
+                // It has read the question, also if the receipt never came.
+                Some((known, _)) if known == id => { conn.execute("DELETE FROM sync_letters WHERE device_uuid=?1 AND about=?2", [from, &who])?; }
+                // An answer to an earlier request. The letter about the new one must still arrive.
+                Some((known, until)) => return write(conn, from, &Letter::Asks { name: name_of(conn, &who)?.unwrap_or_default(), who, id: known, left: until }),
+                None => return write(conn, from, &Letter::Over { who, id, why: End::Gone }),
+            }
+            if yes { return introduce(conn, (&who, &id), (from, &id), now); }
+            end(conn, &who, from)?;
             write(conn, &who, &Letter::Over { who: from.into(), id, why: End::Declined })?;
         }
         Letter::Cancel { who, id } => {
-            if conn.execute("DELETE FROM sync_requests WHERE asker=?1 AND target=?2 AND id=?3", [from, &who, &id])? > 0 {
+            if request(conn, from, &who, now)?.is_some_and(|(known, _)| known == id) {
+                end(conn, from, &who)?;
                 write(conn, &who, &Letter::Over { who: from.into(), id, why: End::Withdrawn })?;
             }
         }
@@ -327,9 +337,25 @@ fn request(conn: &Connection, asker: &str, target: &str, now: i64) -> Result<Opt
     Ok(found.filter(|(_, until)| is_open(*until, now)))
 }
 
+/// Takes a request off the list. Its ID is kept: a device that went away before the receipt
+/// arrived sends the same letter again when it is back, and that is not a new request.
+fn end(conn: &Connection, asker: &str, target: &str) -> Result<()> {
+    conn.execute("INSERT OR REPLACE INTO sync_requests_over(id, until_ms) SELECT id, until_ms FROM sync_requests WHERE asker=?1 AND target=?2", [asker, target])?;
+    conn.execute("DELETE FROM sync_requests WHERE asker=?1 AND target=?2", [asker, target])?;
+    conn.execute("DELETE FROM sync_requests_over WHERE id NOT IN (SELECT id FROM sync_requests_over ORDER BY until_ms DESC LIMIT ?1)", [MOST_OVER])?;
+    Ok(())
+}
+
+fn is_over(conn: &Connection, id: &str) -> Result<bool> {
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM sync_requests_over WHERE id=?1)", [id], |r| r.get(0))?)
+}
+
 /// Both said yes. Gives each device what it needs to recognize the other, and forgets the request.
-fn introduce(conn: &Connection, a: (&str, &str), b: (&str, &str)) -> Result<()> {
-    conn.execute("DELETE FROM sync_requests WHERE (asker=?1 AND target=?2) OR (asker=?2 AND target=?1)", [a.0, b.0])?;
+fn introduce(conn: &Connection, a: (&str, &str), b: (&str, &str), now: i64) -> Result<()> {
+    end(conn, a.0, b.0)?;
+    end(conn, b.0, a.0)?;
+    // If both asked, the second request was never on the list.
+    for id in [a.1, b.1] { conn.execute("INSERT OR IGNORE INTO sync_requests_over(id, until_ms) VALUES (?1,?2)", params![id, now + LIFE_MS])?; }
     let pair = new_id();
     for ((reader, id), (who, _)) in [(a, b), (b, a)] {
         let Some(peer) = sync_store::get_peer(conn, who)? else { return Ok(()) };
@@ -411,6 +437,7 @@ pub fn expire(conn: &Connection, now: i64) -> Result<(Vec<String>, bool)> {
     let mut changed = 0;
     let old = "until_ms NOT BETWEEN ?1 AND ?2";
     changed += conn.execute(&format!("DELETE FROM sync_requests WHERE {old}"), [now, longest])?;
+    conn.execute(&format!("DELETE FROM sync_requests_over WHERE {old}"), [now, longest])?;
     changed += conn.execute(&format!("DELETE FROM sync_links WHERE {old} AND state<>'asked'"), [now, longest])?;
     changed += conn.execute(&format!("UPDATE sync_links SET state='expired', until_ms=?1+{LIFE_MS} WHERE {old}"), [now, longest])?;
     let never_met = conn.prepare(&format!("SELECT device_uuid, via, name FROM sync_introduced JOIN sync_peers USING(device_uuid) WHERE {old}"))?

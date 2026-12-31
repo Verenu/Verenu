@@ -342,6 +342,52 @@ fn the_middle_vouches_only_for_its_own_pairs_and_answers_only_whom_it_asked() {
     assert_eq!(linked(), 0, "a yes counts once");
 }
 
+/// A device that goes away before the receipt arrives sends its request once more later on.
+#[test]
+fn a_request_that_is_over_is_not_made_again_by_a_late_copy() {
+    use serde_json::json;
+    for (what, end) in [("linked", json!(true)), ("declined", json!(false)), ("withdrawn", json!(null))] {
+        let three = Three::new();
+        three.hub.run("INSERT INTO sync_told(device_uuid, version) SELECT device_uuid, 3 FROM sync_peers");
+        let id = uuid::Uuid::new_v4().to_string();
+        let ask = json!({ "ask": { "who": C, "id": id, "left": LIFE_MS } });
+        let waiting = || three.hub.count("SELECT (SELECT COUNT(*) FROM sync_requests) + (SELECT COUNT(*) FROM sync_letters WHERE body LIKE '{\"asks\"%')");
+        read(&three.hub, A, ask.clone());
+        assert_eq!(waiting(), 2);
+        if end.is_null() { read(&three.hub, A, json!({ "cancel": { "who": C, "id": id } })); }
+        else { read(&three.hub, C, json!({ "answer": { "who": A, "id": id, "yes": end } })); }
+        assert_eq!(waiting(), 0, "{what}");
+        read(&three.hub, A, ask);
+        assert_eq!(waiting(), 0, "{what}: the other one is asked again");
+        read(&three.hub, A, json!({ "ask": { "who": C, "id": uuid::Uuid::new_v4().to_string(), "left": LIFE_MS } }));
+        assert_eq!(waiting(), 2, "{what}: a new request counts");
+    }
+}
+
+#[test]
+fn a_late_copy_also_does_nothing_when_both_had_asked() {
+    use serde_json::json;
+    let three = Three::new();
+    three.hub.run("INSERT INTO sync_told(device_uuid, version) SELECT device_uuid, 3 FROM sync_peers");
+    let asks = [(A, C), (C, A)].map(|(from, who)| (from, json!({ "ask": { "who": who, "id": uuid::Uuid::new_v4().to_string(), "left": LIFE_MS } })));
+    for (from, ask) in &asks { read(&three.hub, from, ask.clone()); }
+    assert_eq!(three.hub.count("SELECT COUNT(*) FROM sync_letters WHERE body LIKE '{\"linked\"%'"), 2);
+    for (from, ask) in &asks { read(&three.hub, from, ask.clone()); }
+    assert_eq!(three.hub.count("SELECT COUNT(*) FROM sync_requests"), 0);
+    assert_eq!(three.hub.count("SELECT COUNT(*) FROM sync_letters WHERE body LIKE '{\"linked\"%'"), 2);
+}
+
+#[test]
+fn an_answer_to_an_old_request_does_not_swallow_the_new_one() {
+    use serde_json::json;
+    let three = Three::new();
+    three.hub.run("INSERT INTO sync_told(device_uuid, version) SELECT device_uuid, 3 FROM sync_peers");
+    let [old, new] = [(); 2].map(|_| uuid::Uuid::new_v4().to_string());
+    for id in [&old, &new] { read(&three.hub, A, json!({ "ask": { "who": C, "id": id, "left": LIFE_MS } })); }
+    read(&three.hub, C, json!({ "answer": { "who": A, "id": old, "yes": true } }));
+    assert_eq!(three.hub.count(&format!("SELECT COUNT(*) FROM sync_letters WHERE device_uuid='{C}' AND body LIKE '{{\"asks\"%{new}%'")), 1);
+}
+
 #[test]
 fn the_waiting_list_has_an_end() {
     use serde_json::json;
