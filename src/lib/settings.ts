@@ -187,7 +187,10 @@ export type SettingsValueMap = {
   provider_model_cache: Record<string, unknown>;
   legacy_features_enabled: boolean;
   sync_enabled: boolean;
+  /** Asks the other devices to be silent during a dictation here. */
   sync_muting_enabled: boolean;
+  /** Lets the other devices silence this one. */
+  sync_mute_allowed: boolean;
   sync_peer_addresses: Record<string, string> | null;
   sync_discovered_routes: Record<string, string[]> | null;
 };

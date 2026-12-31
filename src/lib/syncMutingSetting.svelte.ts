@@ -5,10 +5,10 @@ type SyncMutingPersistence = {
   save: (enabled: boolean) => Promise<unknown>;
 };
 
-const persistence: SyncMutingPersistence = {
-  load: async () => (await loadSettingsSnapshot()).sync_muting_enabled,
-  save: (enabled) => saveSetting('sync_muting_enabled', enabled),
-};
+const saved = (key: 'sync_muting_enabled' | 'sync_mute_allowed'): SyncMutingPersistence => ({
+  load: async () => (await loadSettingsSnapshot())[key],
+  save: (enabled) => saveSetting(key, enabled),
+});
 
 export class SyncMutingSetting {
   enabled = $state(false);
@@ -21,8 +21,10 @@ export class SyncMutingSetting {
   private readonly persistence: SyncMutingPersistence;
   private loading = false;
 
-  constructor(persistenceOverride: SyncMutingPersistence = persistence) {
-    this.persistence = persistenceOverride;
+  private changes = 0;
+
+  constructor(persistence: SyncMutingPersistence) {
+    this.persistence = persistence;
   }
 
   get disabled(): boolean {
@@ -44,8 +46,23 @@ export class SyncMutingSetting {
     }
   }
 
+  /** Reads the value again, because pairing can change it. The switch stays usable meanwhile. */
+  async refresh(): Promise<void> {
+    if (!this.loaded) await this.load();
+    else {
+      const before = this.changes;
+      try {
+        const value = (await this.persistence.load()) ?? false;
+        if (before === this.changes) this.enabled = value;
+      } catch (err) {
+        console.error('Failed to refresh sync muting setting:', err);
+      }
+    }
+  }
+
   async setEnabled(value: boolean): Promise<void> {
     if (this.disabled) return;
+    this.changes += 1;
     const previous = this.enabled;
     this.enabled = value;
     this.saving = true;
@@ -56,9 +73,16 @@ export class SyncMutingSetting {
       this.enabled = previous;
       this.saveFailed = true;
       this.flashError = true;
-      console.error('save sync_muting_enabled failed:', err);
+      console.error('save sync muting setting failed:', err);
     } finally {
       this.saving = false;
     }
   }
 }
+
+/** Shared, so the Sync page and the message after pairing always agree. */
+export const muteOthers = new SyncMutingSetting(saved('sync_muting_enabled'));
+export const letOthersMute = new SyncMutingSetting(saved('sync_mute_allowed'));
+
+export const MUTE_OTHERS_LABEL = 'Mute my other devices while I dictate';
+export const LET_OTHERS_MUTE_LABEL = 'Let my other devices mute this one';

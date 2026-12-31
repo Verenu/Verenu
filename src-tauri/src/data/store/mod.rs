@@ -588,7 +588,10 @@ pub const SEND_PHRASE: &str = "send_phrase";
 pub const SEND_PHRASE_ENABLED: &str = "send_phrase_enabled";
 pub const LEGACY_FEATURES_ENABLED: &str = "legacy_features_enabled";
 pub const SYNC_ENABLED: &str = "sync_enabled";
+/// Asks the other devices to be silent during a dictation here.
 pub const SYNC_MUTING_ENABLED: &str = "sync_muting_enabled";
+/// Lets the other devices silence this one.
+pub const SYNC_MUTE_ALLOWED: &str = "sync_mute_allowed";
 pub const SYNC_PEER_ADDRESSES: &str = "sync_peer_addresses";
 pub const SYNC_DISCOVERED_ROUTES: &str = "sync_discovered_routes";
 pub const AUTO_LEARN_ENABLED: &str = "auto_learn_enabled";
@@ -707,6 +710,16 @@ mod config;
 mod tests;
 
 pub use config::*;
+
+/// One setting used to stand for both directions. This writes the second one even when it is off,
+/// or a later start would copy what someone turns on in the meantime.
+pub fn split_sync_muting(settings: &SettingsHandle) -> Result<(), String> {
+    if settings.get(SYNC_MUTE_ALLOWED).is_some() {
+        return Ok(());
+    }
+    let both = settings.get(SYNC_MUTING_ENABLED).and_then(|v| v.as_bool()) == Some(true);
+    settings.save_value(SYNC_MUTE_ALLOWED, Value::Bool(both))
+}
 
 pub fn migrate_contextual_formatting(settings: &SettingsHandle) -> Result<(), String> {
     if settings.get(CONTEXTUAL_FORMATTING).is_some() {

@@ -196,6 +196,22 @@ pub(crate) use stages_cleanup::cleanup_output_is_unusable_against_candidates;
 use stages_style::*;
 use stages_transcription::*;
 pub use state::*;
+
+#[cfg(test)]
+pub(crate) fn state_fixture() -> SharedState { state::tests::fresh_state() }
+
+/// A dictation in progress that opened no microphone.
+#[cfg(test)]
+pub(crate) fn recording_fixture() -> DictationLifecycle {
+    DictationLifecycle::Recording {
+        session: crate::media::audio::RecordingSession::lifecycle_fixture(),
+        mute_claim: None,
+        exclusive_mic_session_id: None,
+        handless: false,
+        handless_from_hold: false,
+        prepend_audio: None,
+    }
+}
 pub(crate) use tap_hint::{expect_tap, forget_tap, note_quick_tap};
 use telemetry::PipelineTelemetry;
 

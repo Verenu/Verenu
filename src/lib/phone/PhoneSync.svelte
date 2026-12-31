@@ -4,7 +4,7 @@
   import Disclosure from '../components/Disclosure.svelte';
   import Icon from '../components/Icon.svelte';
   import ConnectionEditor from '../components/settings/sync/ConnectionEditor.svelte';
-  import { describeDevice, deviceIcon, needsAction, relativeTime, shortState, type NextStep, type SyncSummary } from '../components/settings/sync/deviceState';
+  import { REFUSES_MUTE, describeDevice, deviceIcon, howToAllowMute, needsAction, relativeTime, shortState, type NextStep, type SyncSummary } from '../components/settings/sync/deviceState';
   import PairingTips from '../components/settings/sync/PairingTips.svelte';
   import TailscalePair from '../components/settings/sync/TailscalePair.svelte';
   import WhatSyncs from '../components/settings/sync/WhatSyncs.svelte';
@@ -12,13 +12,15 @@
   import { haptic } from './native';
 
   /** Sync on a phone: does it work, which devices, and one way to add another. The rest waits in sheets. */
-  let { status, summary, peers, nearby, now, name, startingUuid, syncingUuid, restarting, onrestart, pairing, confirming, notices, muting,
+  let { status, summary, peers, nearby, now, mutes, name, startingUuid, syncingUuid, restarting, onrestart, pairing, confirming, notices, muting,
     onlook, onname, onpair, onpaired, onsync, onstep, onsaved }: {
     status: SyncStatus | null;
     summary: SyncSummary | null;
     peers: PairedDevice[];
     nearby: DiscoveredDevice[];
     now: number;
+    /** This phone mutes the others while it records. */
+    mutes: boolean;
     /** What other devices call this one. */
     name: string;
     startingUuid: string;
@@ -95,7 +97,7 @@
       {@const state = describeDevice(peer, now)}
       <button type="button" class="ph-row device" aria-haspopup="dialog" onclick={() => { haptic('light'); onlook(); show(peer); }}>
         <Icon name={deviceIcon(peer.name)} size={22} />
-        <span class="ph-row-label">{peer.name}<small class:warn={state.tone === 'warn'} class:bad={state.tone === 'bad'}>{shortState(peer, now)}</small></span>
+        <span class="ph-row-label">{peer.name}<small class:warn={state.tone === 'warn'} class:bad={state.tone === 'bad'}>{shortState(peer, now)}</small>{#if mutes && peer.refuses_mute}<small class="warn">{REFUSES_MUTE}</small>{/if}</span>
         <Icon name="chevronRight" size={18} />
       </button>
     {/each}
@@ -168,6 +170,7 @@
         {#if problem.step !== 'retry'}<button type="button" class="ph-btn main wide" disabled={!!startingUuid} onclick={() => { if (problem.step === 'update' || problem.step === 'pair') openUuid = ''; onstep(device, problem.step); }}>{problem.stepLabel}</button>{/if}
       {/if}
       {#if view.note}<p class="problem">{view.note}</p>{/if}
+      {#if mutes && device.refuses_mute}<p class="problem">{REFUSES_MUTE}. {howToAllowMute(device.name)}</p>{/if}
       {#if !view.problem || view.problem.step === 'retry'}
         <button type="button" class="ph-btn main wide" disabled={working || !!syncingUuid} onclick={() => { haptic('light'); onsync(device); }}>{working ? 'Syncing…' : view.problem ? view.problem.stepLabel : 'Sync now'}</button>
       {/if}
