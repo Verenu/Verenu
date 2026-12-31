@@ -211,7 +211,7 @@ type FoundMicrophone = (cpal::Device, cpal::SupportedStreamConfig);
 pub(crate) enum Microphone {
     Named(Option<String>),
     #[cfg(target_os = "macos")]
-    Ahead(std::thread::JoinHandle<Result<FoundMicrophone>>),
+    Ahead(Option<String>, std::thread::JoinHandle<Result<FoundMicrophone>>),
 }
 
 impl Microphone {
@@ -219,17 +219,33 @@ impl Microphone {
     /// questions about permissions, so both can happen at once.
     #[cfg(target_os = "macos")]
     pub(crate) fn ahead(name: Option<String>) -> Self {
-        Self::Ahead(std::thread::spawn(move || {
+        let wanted = name.clone();
+        let search = std::thread::spawn(move || {
             let _urgent = crate::system::mac_app::Urgent::begin();
-            Self::find(name)
-        }))
+            Self::find(wanted)
+        });
+        Self::Ahead(name, search)
     }
 
     fn found(self) -> Result<FoundMicrophone> {
         match self {
             Self::Named(name) => Self::find(name),
             #[cfg(target_os = "macos")]
-            Self::Ahead(search) => search.join().map_err(|_| anyhow::anyhow!("The search for the microphone ended early"))?,
+            Self::Ahead(name, search) => match search.join() {
+                Ok(Ok(found)) if Self::is_still_right(name.as_deref(), &found.0) => Ok(found),
+                // Unplugged, or another one is the default now.
+                _ => Self::find(name),
+            },
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn is_still_right(name: Option<&str>, device: &cpal::Device) -> bool {
+        // One that was unplugged has no name any more.
+        let Ok(found) = device.name() else { return false };
+        match name {
+            Some(name) => found == name,
+            None => default_input_device_name().is_some_and(|current| current == found),
         }
     }
 
