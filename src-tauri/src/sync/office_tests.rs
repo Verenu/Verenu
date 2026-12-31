@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use super::line::Keys;
 use super::link::{self, Event, Handle, OtherHistory, Setup};
 use super::link_tests::{join, Device, A, B, C, CLEAN, RAW};
-use super::office::{News, Office, Order, Post, Target};
+use super::office::{News, Office, Order, Post, Target, EVERYONE};
 use super::store as sync_store;
 use crate::data::db;
 
@@ -53,8 +53,14 @@ impl Net {
         if std::env::var_os("TRACE").is_some() { eprintln!("{:?} {from} > {to} {} bytes, head {:02x}", Instant::now(), packet.len(), packet[0]); }
         self.seen.lock().unwrap().push((packet.clone(), from, to));
         self.spoken.lock().unwrap().insert((from, to), Instant::now());
-        self.carry(packet, from, to);
+        if to != EVERYONE { return self.carry(packet, from, to); }
+        // Only reaches the network that the sender is on.
+        let doors: Vec<SocketAddr> = self.doors.lock().unwrap().keys().filter(|door| network(**door) == network(from) && door.ip() != from.ip()).copied().collect();
+        for door in doors { self.carry(packet.clone(), SocketAddr::new(from.ip(), 0), door); }
     }
+
+    /// Packets that went to everyone.
+    fn shouts(&self) -> Vec<(Vec<u8>, SocketAddr)> { self.seen.lock().unwrap().iter().filter(|(.., to)| *to == EVERYONE).map(|(packet, from, _)| (packet.clone(), *from)).collect() }
 
     fn carry(self: &Arc<Self>, packet: Vec<u8>, from: SocketAddr, to: SocketAddr) {
         let (lost, delay) = { let mut random = self.random.lock().unwrap(); (random.gen_bool(*self.loss.lock().unwrap()), self.delay.mul_f64(random.gen_range(0.8..1.3))) };
@@ -142,6 +148,7 @@ impl App {
                 }
                 News::Moved { peer, address } => { sync_store::note_line_address(&db.lock().unwrap(), &peer, &address.to_string()).unwrap(); }
                 News::Places { places, .. } => log.lock().unwrap().push(format!("places {places:?}")),
+                News::Named { name, .. } => log.lock().unwrap().push(format!("named {name}")),
                 News::Lost { peer } => { log.lock().unwrap().push("lost".into()); call(&db, &orders, &peer, &[], true, false); }
                 News::Silent { silent, .. } => log.lock().unwrap().push(format!("silent {silent}")),
                 News::Unreachable { .. } => log.lock().unwrap().push(format!("{uuid} is unreachable")),
@@ -564,6 +571,105 @@ async fn a_build_that_does_not_know_about_routes_is_asked_three_times() {
     tokio::time::sleep(Duration::from_secs(3600)).await;
     assert_eq!(asked(), 3);
     assert_eq!((left.log(), right.log()), (vec!["ready".to_string()], vec!["ready".to_string()]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn devices_that_both_moved_find_each_other() {
+    for seed in 0..8 {
+        let restarted = seed % 2 == 1;
+        let (a, b, stranger) = (Device::new(A), Device::new(B), Device::new(C));
+        meet(&a, &b);
+        let net = Net::new(seed, if seed < 4 { 0.0 } else { 0.1 }, Duration::from_millis(20));
+        let (mut left, mut right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
+        let other = App::start(&net, &stranger, address(3));
+        left.call(&b, &[address(2)]);
+        settle(&[&left, &right]).await;
+        if seed < 4 { assert!(net.shouts().is_empty(), "nobody is looked for while an address works"); }
+
+        if restarted {
+            left.quit(&net);
+            right.quit(&net);
+            left = App::start(&net, &a, address(11));
+            right = App::start(&net, &b, address(12));
+            left.call(&b, &[]);
+            tokio::time::sleep(Duration::from_secs(seed)).await;
+            right.call(&a, &[]);
+        } else {
+            left.move_to(&net, address(11));
+            right.move_to(&net, address(12));
+            left.orders.send(Order::Wake { moved: true }).unwrap();
+            right.orders.send(Order::Wake { moved: true }).unwrap();
+        }
+        let took = arrives(&a, &b, "Gdynia").await;
+        eprintln!("seed {seed}, restarted {restarted}: found after {took:?} with {} packets to everyone", net.shouts().len());
+        arrives(&b, &a, "Sopot").await;
+        settle(&[&left, &right]).await;
+        assert_eq!(a.contents(), b.contents());
+
+        let shouts = net.shouts();
+        assert!((1..12).contains(&shouts.len()), "{}", shouts.len());
+        for (index, (packet, _)) in shouts.iter().enumerate() {
+            for secret in [A.as_bytes(), B.as_bytes(), &keys(A).public, &keys(B).public, &[10, 0, 0, 11], &[10, 0, 0, 12]] {
+                assert!(!packet.windows(secret.len()).any(|part| part == secret), "a stranger can read who this is");
+            }
+            // A call that nobody answered yet is repeated as it is. A ping never is.
+            if packet.len() < 20 { assert!(shouts[..index].iter().all(|(earlier, _)| earlier[1..] != packet[1..])); }
+        }
+        assert!(!net.seen.lock().unwrap().iter().any(|(_, from, _)| from.ip() == address(3).ip()), "a stranger has nothing to say");
+        assert!(other.log().is_empty());
+
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let before = net.total();
+        tokio::time::sleep(Duration::from_secs(8 * 3600)).await;
+        assert_eq!(net.total(), before, "an idle pair sends nothing");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_is_off_is_looked_for_less_and_less() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    meet(&a, &b);
+    let net = Net::new(1, 0.0, Duration::from_millis(20));
+    let left = App::start(&net, &a, address(1));
+    left.call(&b, &[address(2)]);
+    tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
+    let shouts = net.shouts();
+    eprintln!("a day alone: {} packets to everyone, {} bytes", shouts.len(), shouts.iter().map(|(packet, _)| packet.len() as u64 + HEADERS).sum::<u64>());
+    assert!((1..14).contains(&shouts.len()), "{}", shouts.len());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_name_is_told_once_and_again_when_it_changes() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    meet(&a, &b);
+    let net = Net::new(1, 0.0, Duration::from_millis(10));
+    let (left, right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
+    left.orders.send(Order::Name("Kitchen laptop".into())).unwrap();
+    left.orders.send(places(1)).unwrap();
+    left.call(&b, &[address(2)]);
+    settle(&[&left, &right]).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let known = vec!["ready".to_string(), format!("places {:?}", [far(1), address(1)]), "named Kitchen laptop".into()];
+    assert_eq!(right.log(), known);
+    let before = net.total();
+    left.orders.send(Order::Name("Kitchen laptop".into())).unwrap();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    assert_eq!(net.total(), before, "a name that is known is not told again");
+    left.orders.send(Order::Name("Küche".into())).unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(right.log().last().unwrap(), "named Küche");
+    let after = net.total();
+    eprintln!("a new name: {} packets, {} bytes with headers", after.0 - before.0, after.1 - before.1);
+    assert!(after.1 - before.1 < 200);
+
+    // A version that does not know the packet gets it three times, and then never again.
+    net.unknown.lock().unwrap().insert(0b1100_0111);
+    let told = || net.seen.lock().unwrap().iter().filter(|(packet, ..)| packet[0] == 0b1100_0111).count();
+    let before = told();
+    left.orders.send(Order::Name("Office".into())).unwrap();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    assert_eq!(told() - before, 3);
+    assert!(arrives(&a, &b, "Gdynia").await < Duration::from_millis(100));
 }
 
 /// Random work on three devices, with packets lost, apps restarted, and devices moving to

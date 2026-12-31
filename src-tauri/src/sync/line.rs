@@ -63,8 +63,16 @@ const KNOCK: u8 = OTHER << 6 | 4;
 const PONG: u8 = OTHER << 6 | 5;
 /// Where else the sender can be reached. Answered like a ping. Older builds ignore it.
 const PLACES: u8 = OTHER << 6 | 6;
+/// What the sender is called. Answered like a ping. Older builds ignore it.
+const NAME: u8 = OTHER << 6 | 7;
+/// No name is longer, whatever another device sends.
+const LONGEST_NAME: usize = 240;
 /// More addresses than this say little and would only cost packets.
 pub const MOST_PLACES: usize = 8;
+
+/// What one device tells the other about itself, next to the messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fact { Places, Name }
 
 /// The port, then four bytes for each address. A device listens on one port everywhere.
 fn write_places(places: &[SocketAddrV4]) -> Vec<u8> {
@@ -276,8 +284,10 @@ pub struct Heard {
     pub echo: bool,
     /// Where else the other device can be reached.
     pub places: Option<Vec<SocketAddrV4>>,
-    /// The other device has read [`Line::tell_places`].
-    pub told: bool,
+    /// What the other device is called.
+    pub name: Option<String>,
+    /// The other device has read [`Line::tell_places`] or [`Line::tell_name`].
+    pub told: Option<Fact>,
 }
 
 /// The two directions between two devices, after the first packet and its answer.
@@ -313,8 +323,8 @@ pub struct Line {
     /// Pings that may still be answered, and whether each asked for an unused port.
     asked: VecDeque<(u64, bool)>,
     pinged: u64,
-    /// The packet that told this device's addresses, until it is answered.
-    telling: Option<u64>,
+    /// The packet that told something about this device, until it is answered.
+    telling: Option<(u64, Fact)>,
     pub way: Way,
 }
 
@@ -486,13 +496,14 @@ impl Line {
     fn hear_other(&mut self, head: u8, packet: &[u8], now: Instant) -> Option<Heard> {
         let low = u64::from(u16::from_be_bytes(packet.get(1..3)?.try_into().ok()?));
         match head {
-            PING | KNOCK | PLACES => {
+            PING | KNOCK | PLACES | NAME => {
                 let number = near(self.pinged + (1 << 15) - 1, low, 16)?;
                 if number <= self.pinged { return None; }
                 let body = self.unsealed(head, number, 0, 3, packet)?;
                 self.pinged = number;
                 let reply = self.seal.close(PONG, number, 0, &[&[PONG], &packet[1..3]].concat(), &[]);
-                Some(Heard { reply: Some((reply, head == KNOCK)), fresh: true, places: read_places(&body).filter(|_| head == PLACES), ..Heard::default() })
+                Some(Heard { reply: Some((reply, head == KNOCK)), fresh: true, places: read_places(&body).filter(|_| head == PLACES),
+                    name: String::from_utf8(body).ok().filter(|name| head == NAME && name.len() <= LONGEST_NAME), ..Heard::default() })
             }
             PONG => {
                 let number = near(self.pings, low, 16)?;
@@ -502,7 +513,7 @@ impl Line {
                 self.asked.drain(..=index);
                 self.progress(now);
                 // The reply to a knock comes from a port that is of no use later.
-                let told = self.telling.take_if(|telling| *telling == number).is_some();
+                let told = self.telling.take_if(|(telling, _)| *telling == number).map(|(_, fact)| fact);
                 Some(Heard { reachable: knocked, fresh: !knocked, echo: !knocked, told, ..Heard::default() })
             }
             _ => None,
@@ -520,12 +531,17 @@ impl Line {
     }
 
     /// A packet with this device's own addresses.
-    pub fn tell_places(&mut self, places: &[SocketAddrV4]) -> Vec<u8> {
+    pub fn tell_places(&mut self, places: &[SocketAddrV4]) -> Vec<u8> { self.tell(PLACES, Fact::Places, &write_places(places)) }
+
+    /// A packet with this device's name.
+    pub fn tell_name(&mut self, name: &str) -> Vec<u8> { self.tell(NAME, Fact::Name, name.as_bytes()) }
+
+    fn tell(&mut self, kind: u8, fact: Fact, body: &[u8]) -> Vec<u8> {
         self.pings += 1;
         self.asked.push_back((self.pings, false));
         if self.asked.len() > 8 { self.asked.pop_front(); }
-        self.telling = Some(self.pings);
-        self.seal.close(PLACES, self.pings, 0, &[&[PLACES], &(self.pings as u16).to_be_bytes()[..]].concat(), &write_places(places))
+        self.telling = Some((self.pings, fact));
+        self.seal.close(kind, self.pings, 0, &[&[kind], &(self.pings as u16).to_be_bytes()[..]].concat(), body)
     }
 
     /// The packets to send now.

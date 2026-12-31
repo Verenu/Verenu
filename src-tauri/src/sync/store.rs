@@ -57,6 +57,21 @@ pub fn ensure_self_identity(conn: &Connection, uuid: &str, name: &str) -> Result
     Ok(())
 }
 
+/// The name that was last made automatically. Empty if a person typed the name.
+pub fn made_name(conn: &Connection) -> Result<Option<String>> {
+    Ok(conn.query_row("SELECT name FROM sync_made_name", [], |r| r.get(0)).optional()?)
+}
+
+pub fn note_made_name(conn: &Connection, name: &str) -> Result<()> {
+    conn.execute("INSERT INTO sync_made_name (id, name) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET name = excluded.name WHERE name <> excluded.name", [name])?;
+    Ok(())
+}
+
+/// Returns whether the name is new.
+pub fn rename_peer(conn: &Connection, device_uuid: &str, name: &str) -> Result<bool> {
+    Ok(conn.execute("UPDATE sync_peers SET name = ?2 WHERE device_uuid = ?1 AND name <> ?2", params![device_uuid, name])? > 0)
+}
+
 pub fn list_peers(conn: &Connection) -> Result<Vec<SyncPeer>> {
     let mut stmt = conn.prepare(
         "SELECT device_uuid, name, cert_fp, added_at, last_sync_at, send_cursor, needs_snapshot, last_error
@@ -157,6 +172,7 @@ pub fn ensure_line_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch("
         CREATE TABLE IF NOT EXISTS sync_lines (
           device_uuid TEXT PRIMARY KEY, key BLOB NOT NULL, last_call INTEGER NOT NULL DEFAULT 0, called INTEGER NOT NULL DEFAULT 0, address TEXT) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS sync_made_name (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS sync_line_remove AFTER DELETE ON sync_peers BEGIN DELETE FROM sync_lines WHERE device_uuid = OLD.device_uuid; END;
         CREATE TRIGGER IF NOT EXISTS sync_line_replace AFTER UPDATE OF cert_fp ON sync_peers WHEN OLD.cert_fp <> NEW.cert_fp BEGIN DELETE FROM sync_lines WHERE device_uuid = NEW.device_uuid; END;")
 }

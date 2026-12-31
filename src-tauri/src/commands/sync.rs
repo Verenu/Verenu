@@ -42,6 +42,16 @@ pub async fn sync_get_status(app: AppHandle) -> Result<SyncStatusDto, String> {
     })
 }
 
+/// The Sync page says every few seconds that it is open. Other devices can only see this one
+/// and ask to pair with it for as long as that goes on.
+#[tauri::command]
+pub async fn sync_page_open(app: AppHandle, open: bool) -> Result<(), String> {
+    // Not every system tells the page that its window was hidden or minimized.
+    let hidden = app.get_webview_window("main").is_some_and(|window| window.is_visible().is_ok_and(|visible| !visible) || window.is_minimized().unwrap_or(false));
+    manager(&app)?.note_page(open && !hidden).await;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn sync_set_device_name(app: AppHandle, name: String) -> Result<(), String> {
     manager(&app)?

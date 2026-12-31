@@ -9,10 +9,11 @@ use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot};
 
 use super::linking::{Carrier, Running};
+use super::nearby::Group;
 use super::*;
 use crate::sync::line::{Keys, MOST_PLACES};
 use crate::sync::link::{self, Arrival, Event, OtherHistory, Setup};
-use crate::sync::office::{News, Office, Order, Post, Target};
+use crate::sync::office::{News, Office, Order, Post, Target, EVERYONE};
 
 /// How long a connection waits for a call to be answered.
 const CALL_PATIENCE: Duration = Duration::from_secs(3);
@@ -41,6 +42,8 @@ pub(super) struct Lines {
     looked: Mutex<Option<SystemTime>>,
     /// This device's own addresses, as the office knows them.
     here: Mutex<Vec<SocketAddrV4>>,
+    /// For devices that no known address leads to.
+    group: Mutex<Option<Arc<Group>>>,
 }
 
 impl Lines {
@@ -71,6 +74,7 @@ impl Lines {
 
     /// Passes on this device's own addresses when they change. The other devices are told.
     pub fn here(&self, interfaces: &[if_addrs::Interface], port: u16) {
+        if let Some(group) = &*self.group.lock().expect("group lock") { group.follow(interfaces); }
         let mut found: Vec<_> = interfaces.iter().filter(|interface| is_own_route(&interface.name, interface.ip(), interface.is_p2p()))
             .filter_map(|interface| match interface.ip() { IpAddr::V4(ip) => Some(SocketAddrV4::new(ip, port)), IpAddr::V6(_) => None }).collect();
         // Always in the same order, so that nobody is told the same again. Tailscale's first,
@@ -83,6 +87,9 @@ impl Lines {
         here.clone_from(&found);
         self.order(Order::Here(found));
     }
+
+    /// Tells the other devices what this one is called.
+    pub fn call_me(&self, name: &str) { self.order(Order::Name(name.to_string())); }
 
     /// Packets do not get through to this device, or not from there to here.
     pub fn take_detour(&self, peer: &str) {
@@ -122,13 +129,19 @@ async fn answered_or<T>(mut told: oneshot::Receiver<()>, wait: bool, otherwise: 
     }
 }
 
-struct Mailbox(UdpSocket);
+struct Mailbox { socket: UdpSocket, group: Option<Arc<Group>> }
 
 impl Post for Mailbox {
     async fn receive(&self) -> (Vec<u8>, SocketAddr) {
         let mut buffer = [0; 2048];
+        let mut shared = [0; 2048];
         loop {
-            match self.0.recv_from(&mut buffer).await {
+            let everyone = async { match &self.group { Some(group) => group.receive(&mut shared).await, None => std::future::pending().await } };
+            let arrived = tokio::select! {
+                arrived = self.socket.recv_from(&mut buffer) => arrived,
+                arrived = everyone => arrived.inspect(|(length, _)| buffer[..*length].copy_from_slice(&shared[..*length])),
+            };
+            match arrived {
                 Ok((length, from)) => return (buffer[..length].to_vec(), from),
                 // Windows says here that nobody was there for an earlier packet.
                 Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
@@ -140,7 +153,8 @@ impl Post for Mailbox {
         if crate::legal_consent::require_network().is_err() { return; }
         #[cfg(test)] if std::env::var_os("TRACE").is_some() { eprintln!("{} packet to {to}: {} bytes, head {:02x}", chrono::Utc::now().format("%M:%S%.3f"), packet.len(), packet[0]); }
         // Whatever cannot leave now counts as lost and is sent again later.
-        if !unused_port { let _ = self.0.send_to(&packet, to).await; }
+        if to == EVERYONE { if let Some(group) = &self.group { group.send(&packet); } }
+        else if !unused_port { let _ = self.socket.send_to(&packet, to).await; }
         else if let Ok(socket) = UdpSocket::bind("0.0.0.0:0").await { let _ = socket.send_to(&packet, to).await; }
     }
 }
@@ -158,19 +172,23 @@ impl SyncManager {
         for key in { let conn = self.lock_db()?; sync_store::line_keys(&conn)? } {
             if let Some(address) = key.address.and_then(|address| address.parse().ok()) { self.inner.links.remember(&key.device_uuid, address); }
         }
+        let group = Group::open().inspect_err(|error| log::warn!("sync: devices with new addresses are only found by their old ones: {error:#}")).ok().map(Arc::new);
+        *self.inner.links.lines.group.lock().expect("group lock") = group.clone();
         let (orders, taken) = mpsc::unbounded_channel();
         let public = keys.public;
         let office = Office::new(self.inner.db.clone(), self.device_uuid(), keys, self.inner.links.next_id.clone(), tokio::time::Instant::now());
         let manager = self.clone();
-        let task = tauri::async_runtime::spawn(office.run(taken, Mailbox(socket), move |news| manager.hear_news(news)));
+        let task = tauri::async_runtime::spawn(office.run(taken, Mailbox { socket, group }, move |news| manager.hear_news(news)));
         self.inner.links.lines.here.lock().expect("here lock").clear();
         *self.inner.links.lines.desk.lock().expect("desk lock") = Some(Desk { orders, public, open: true, task });
+        self.inner.links.lines.call_me(&self.device_info().name);
         Ok(())
     }
 
     /// Goodbyes from the sessions still go out.
     pub(super) fn close_lines(&self) {
         self.inner.links.lines.order(Order::Stop);
+        self.inner.links.lines.group.lock().expect("group lock").take();
         if let Some(desk) = &mut *self.inner.links.lines.desk.lock().expect("desk lock") { desk.open = false; }
         self.inner.links.lines.ringing.lock().expect("ringing lock").clear();
     }
@@ -240,6 +258,7 @@ impl SyncManager {
                 self.inner.emit_devices_changed();
             }
             News::Places { peer, places } => self.remember_routes(&peer, &places, true),
+            News::Named { peer, name } => self.note_peer_name(&peer, &name),
             News::Silent { peer, id, silent } => {
                 if !links.note_silence(&peer, id, silent) { return; }
                 self.set_status(&peer, if silent { PeerState::Offline } else { PeerState::Syncing });
