@@ -306,6 +306,8 @@ meet a limit.
 | Messages with changes | paired device | 600 | 40 a second |
 | Old history and receipts | paired device | 4,000 | 400 a second |
 | Questions about app icons | paired device | 200 | 2 a second |
+| Letters about linking | paired device | 40 | 1 every 5 seconds |
+| Comparing histories | paired device | 150 | 1 a second |
 | Mutes | paired device | 40, and 4 that overlap | 1 a second |
 | Calls | paired device and address | 20 | 1 a second |
 | Connections | paired device and address | 60 | 2 a second |
@@ -491,9 +493,9 @@ pair a phone and two laptops with the same desktop. Contexts, history, shared se
 per-origin counters relay through paired devices. Relaying data does not pair
 or grant direct access to another device automatically.
 
-If that desktop is offline, its peers cannot relay through it. Add pairings
-between the other devices to keep them connected independently. A full mesh
-has three links for three devices and six links for four. Offline edits sync
+If that desktop is offline, its peers cannot relay through it. Link
+the other devices with each other to keep them connected independently, as the next section
+describes. A full mesh has three links for three devices and six links for four. Offline edits sync
 when a path of online paired devices becomes available again.
 
 On Android, keep Verenu open while syncing. Nearby discovery holds a Wi-Fi
@@ -507,6 +509,58 @@ cause. When addresses fail in different ways, the most telling one is shown.
 Every known address is tried, 250 ms apart, starting with the one that worked
 last. Once a peer responds, an identity mismatch or transfer failure ends that
 attempt; trying its other addresses would delay recovery or hide the failure.
+
+### Linking two devices through one they both know
+
+A laptop and a phone that are both paired with the same PC can become a pair without a code.
+**Settings > Sync** on the laptop shows the phone under **Link directly**, known through the PC.
+Choose **Link** there, and then on the phone, which asks on any page and also in a
+notification while Verenu is in the background. Nothing is linked before both taps. After
+that the two are a pair like any other: it works without the PC, and either can remove it.
+The two muting settings stay as they are, because they already apply to all paired devices.
+
+**Whom you trust.** The PC vouches for both devices. It tells each one the other's name, ID,
+public key fingerprint, and addresses, and the two believe it. A PC that somebody else controls could
+name a wrong device. That is accepted, because a paired PC already has everything that syncs.
+Before anything else is sent, both devices prove to each other on a direct
+connection that they hold the keys they were introduced with. Pair with a code if you do not
+want to rely on the device in the middle.
+
+How it works (`introductions.rs`, `introducing.rs`):
+
+- **Letters.** Requests and answers are short messages on the encrypted links that exist already. Each
+  one waits on its device until the other has confirmed it, so the three never have to be on at
+  the same time. The **Sync** page does not have to be open, and strangers see and get
+  nothing new.
+- **Seven days.** A request ends seven days after the first tap if the two have not met by
+  then. This covers the wait for the second tap, for the PC, and for the first direct
+  connection. **Settings > Sync** then says what happened, and you can ask again.
+- **Once, and only for these two.** A request has a random number, and the PC accepts one answer
+  to it, only from the device it asked. An answer with another number, for another device, or
+  after the end does nothing. The key of an existing pair is never replaced this way.
+- **No chains.** The PC only introduces devices that it has met itself on a direct connection. One it was
+  introduced to counts from that first connection on.
+- **The PC goes away.** If either device is no longer paired with the PC before both taps, the
+  request ends. Keys and addresses are only passed on after both taps.
+- **No.** A device that you turned down, whose request you took back, or that you removed is not suggested again.
+  It stays in the list under **Add a device**, so you can still start it yourself.
+- **Both ask at once.** That counts as both taps.
+- **Room.** The PC keeps at most 32 open requests, and 8 from one device. A device hears of at
+  most 32 others.
+
+The data never goes through the PC because of a link. If the two cannot reach each other directly,
+both say so under **Settings > Sync** and keep trying, up to about a minute and a half apart. Put them on the
+same network, or use Tailscale on both. Until then, and as before, changes reach them through
+the PC while they are paired with it.
+
+**Not sending everything again.** Both usually have the same history already. Before a first exchange, a
+device with at least 200 changes to send asks which ones the other has (`compare.rs`). It sorts its changes by time and
+sends a 5-byte checksum of the whole list. If the other device has a different one, the list is split into parts,
+until the differences are found. Two equal histories take one question of about 20 bytes, and only what is
+missing is sent. This also helps when you pair a device again.
+
+All three devices need a version with this feature. With an older one in the middle, or for an
+older device, there is nothing to choose, and pairing with a code works as before.
 
 ## Automated regression tests
 
@@ -552,7 +606,8 @@ rows rather than re-pairing before each session.
 
 `npm run bench:sync` runs the real `SyncManager` of two devices in two Linux
 network namespaces joined by a virtual cable, and counts every byte and packet
-on that cable, including IP, UDP, TCP, and TLS. netem shapes the cable, so the PC's
+on that cable, including IP, UDP, TCP, and TLS. Three scenarios use a third device
+(`sync-bench-three.mjs`), with a cable between each two. netem shapes the cable, so the PC's
 own network is not touched. Data directories are temporary. The dictated text is
 a public-domain book, downloaded once to `~/.cache/verenu/sync-bench/`.
 
@@ -580,6 +635,9 @@ On `rtt` the time in seconds equals the number of round trips.
 | `routes` | Two devices pair over Tailscale with discovery blocked. Then both are at home, one leaves and comes back, and the network at home breaks. With `--other`, an older build, only the arrival counts |
 | `nearby` | Two devices on one Wi-Fi, with a recording of what a stranger there sees. The page opens, closes, and crashes, a pairing outlives its page, and then both devices get new addresses at once with mDNS blocked |
 | `limits` | A stranger opens connections and sends junk as fast as it can while a pair syncs, and then somebody guesses codes. Each scenario also ends with how much of every limit was used |
+| `through` | A laptop and a phone are linked through a PC, with `--history` dictations on all three and only addresses like those of Tailscale. Then each device dictates, the PC is off for a while, and the laptop removes it |
+| `introduce` | The same three devices: both tap at once, one says no, the three are never on together, no direct way exists for a while, and the pair with the PC is removed before the second tap |
+| `mixed` | The same with `--other`, an older build, on device `--old` 0, 1 (the PC), or 2 |
 | `detour` | Sync now without a signal, then UDP is blocked while the pair uses it, then the signal is gone |
 
 `--wall udp` blocks UDP, and `--wall answers` only lets replies in, like most

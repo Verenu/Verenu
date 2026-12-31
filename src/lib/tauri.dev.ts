@@ -2157,6 +2157,8 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       devSyncPairing = null;
       return undefined as T;
     case 'sync_remove_device':
+    case 'sync_link_through':
+    case 'sync_decline_link':
     case 'sync_now':
       return undefined as T;
     case 'sync_start_pairing': {

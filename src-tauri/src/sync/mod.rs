@@ -1,8 +1,10 @@
 pub(crate) mod badges;
 pub(crate) mod compat;
+pub(crate) mod compare;
 pub(crate) mod engine;
 pub(crate) mod failure;
 pub(crate) mod identity;
+pub(crate) mod introductions;
 pub(crate) mod ledger;
 pub(crate) mod limits;
 pub(crate) mod line;
@@ -28,6 +30,8 @@ mod bench;
 mod tests;
 #[cfg(test)]
 mod badge_tests;
+#[cfg(test)]
+mod introduction_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]

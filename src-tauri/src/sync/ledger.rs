@@ -76,7 +76,7 @@ pub fn forget(conn: &Connection, peer: &str) -> Result<()> {
 }
 
 /// Short name of a device in `sync_log.known_by`, the devices that have an entry's version.
-fn tag(device: &str) -> &str { device.get(..8).unwrap_or(device) }
+pub(super) fn tag(device: &str) -> &str { device.get(..8).unwrap_or(device) }
 
 pub fn position(conn: &Connection, peer: &str) -> Result<Position> {
     let (saved, cursor): (Option<String>, i64) = conn.query_row(
@@ -102,6 +102,7 @@ pub fn start_over(conn: &Connection, peer: &str, still_has: i64) -> Result<()> {
     conn.execute("UPDATE sync_peers SET position=NULL, recv_cursor=0, cache_position=0 WHERE device_uuid=?1", [peer])?;
     conn.execute("DELETE FROM sync_known_items WHERE device_uuid=?1", [peer])?;
     forget_shapes(conn, peer)?;
+    super::introductions::tell_again(conn, peer)?;
     conn.execute("UPDATE sync_log SET known_by=NULL WHERE seq > ?2 AND instr(known_by, ?1) > 0", params![tag(peer), still_has])?;
     Ok(())
 }
@@ -110,7 +111,7 @@ pub fn log_head(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row_cached("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='sync_log'),0)", [], |r| r.get(0))?)
 }
 
-const CACHE: &str = "('cleanup_cache','cleanup_cache_rejection')";
+pub(super) const CACHE: &str = "('cleanup_cache','cleanup_cache_rejection')";
 const HISTORY: &str = "('transcriptions','held_transcriptions','held_hourly_transcriptions','api_calls','held_api_calls','transcription_receipts','call_receipts')";
 /// Rows arrive before the rows that refer to them.
 const LIBRARY: [&str; 13] = ["dictionary", "snippets", "contexts", "context_sub_apps", "vocabulary_identity_links",

@@ -48,12 +48,17 @@ pub enum Kind {
     Mute,
     /// A device says where it is or what it is called.
     Fact,
+    /// Letters about linking two devices through a third one.
+    Letter,
+    /// A question about which changes both have. Each one takes a walk through the whole log.
+    Compare,
     /// It speaks from another address than before.
     Move,
     /// What this device sends. Lower than what the other one accepts.
     OwnChanges,
     OwnApp,
     OwnMute,
+    OwnLetter,
 }
 
 impl Kind {
@@ -69,10 +74,13 @@ impl Kind {
             Self::App => (200.0, 2.0),
             Self::Mute => (40.0, 1.0),
             Self::Fact => (20.0, 0.2),
+            Self::Letter => (40.0, 0.2),
+            Self::Compare => (150.0, 1.0),
             Self::Move => (30.0, 1.0),
             Self::OwnChanges => (300.0, 20.0),
             Self::OwnApp => (150.0, 1.0),
             Self::OwnMute => (30.0, 0.5),
+            Self::OwnLetter => (20.0, 0.1),
         }
     }
 }
@@ -291,7 +299,7 @@ mod tests {
 
     #[test]
     fn a_sender_holds_back_before_the_receiver_does() {
-        for (own, theirs) in [(Kind::OwnChanges, Kind::Changes), (Kind::OwnApp, Kind::App), (Kind::OwnMute, Kind::Mute), (Kind::OwnMute, Kind::Connect)] {
+        for (own, theirs) in [(Kind::OwnChanges, Kind::Changes), (Kind::OwnApp, Kind::App), (Kind::OwnMute, Kind::Mute), (Kind::OwnMute, Kind::Connect), (Kind::OwnLetter, Kind::Letter)] {
             assert!(own.budget().0 < theirs.budget().0 && own.budget().1 < theirs.budget().1, "{own:?}");
         }
     }

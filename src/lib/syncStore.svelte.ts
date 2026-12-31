@@ -37,8 +37,24 @@ export interface PairedDevice {
   connection_address?: string | null;
   /** The kind of network in use right now. */
   route?: 'lan' | 'tailscale' | null;
+  /** The device that introduced the two, until they have met directly. */
+  introduced_by?: string | null;
   /** It did not let this device mute it the last time. */
   refuses_mute?: boolean;
+}
+
+/**
+ * A device that a paired device knows. `asks` waits for an answer here, `asked` for the other
+ * person, `answered` for the device in the middle. The last five ended, and say why.
+ */
+export interface Introduction {
+  uuid: string;
+  name: string;
+  /** The paired device that knows both. */
+  via: string;
+  state: 'known' | 'asks' | 'asked' | 'answered' | 'declined' | 'expired' | 'gone' | 'full' | 'unmet';
+  /** Only offered where one looks for a device to add. */
+  quiet: boolean;
 }
 
 export interface PairingState {
@@ -56,6 +72,7 @@ export interface SyncStatus {
   pairing: PairingState | null;
   discovered: DiscoveredDevice[];
   peers: PairedDevice[];
+  introductions?: Introduction[];
   /** Why sync is not running on this device. */
   problem?: SyncReason | null;
   last_error_hint: string | null;

@@ -2,7 +2,7 @@ import { extractIpcErrorMessage, formatSyncError } from '../../../errors';
 import type { icons } from '../../../icons';
 import { isAndroid, isLinuxDesktop, isMac, isWindows } from '../../../platform';
 import { LET_OTHERS_MUTE_LABEL, MUTE_OTHERS_LABEL } from '../../../syncMutingSetting.svelte';
-import type { PairedDevice, SyncReason, SyncStatus } from '../../../syncStore.svelte';
+import type { Introduction, PairedDevice, SyncReason, SyncStatus } from '../../../syncStore.svelte';
 
 /** ok: working. busy: working right now. quiet: nothing to do. warn and bad: the person should act. */
 export type SyncTone = 'ok' | 'busy' | 'quiet' | 'warn' | 'bad';
@@ -106,6 +106,7 @@ export function describeDevice(device: PairedDevice, now: number): DeviceView {
   }
 
   const last = parseSyncTime(device.last_sync_at);
+  if (device.introduced_by && last === null && !device.online) return firstMeeting(device, device.introduced_by, view);
   if (last !== null && now - last >= STALE_AFTER_DAYS * DAY_MS) return view('warn', `Not seen for ${relativeTime(device.last_sync_at, now).replace(' ago', '')}`, staleProblem(device));
   if (device.reason) {
     const note = whereabouts(device.reason, device.name);
@@ -115,6 +116,42 @@ export function describeDevice(device: PairedDevice, now: number): DeviceView {
   }
   if (device.online) return view('ok', 'Connected');
   return view('quiet', last === null ? 'Waiting for the first sync' : 'Offline');
+}
+
+/** Linked through another device, which only passes on how to find each other and no data. */
+function firstMeeting(device: PairedDevice, via: string, view: (tone: SyncTone, label: string, problem?: DeviceView['problem'], note?: string) => DeviceView): DeviceView {
+  // The other one may still have to hear that both said yes, and does not recognize this one before.
+  if (!device.reason || device.reason === 'not_recognized') return view('quiet', 'Waiting for the first contact', null, `${device.name} was linked through ${via}. They sync once both are open and reach each other directly.`);
+  return view('warn', 'No direct connection yet', {
+    cause: `${device.name} was linked through ${via}, but the two devices cannot reach each other directly. Nothing syncs between them until they can.`,
+    next: 'Open Verenu on both, on the same network or with Tailscale on both.', ...RETRY,
+  });
+}
+
+export interface LinkView {
+  text: string;
+  /** What to press, if anything can be done here. */
+  action: 'Link' | 'Ask again' | null;
+  /** What the close button does. */
+  dismiss: string;
+  failed: boolean;
+}
+
+/** A device that could be linked through one that both know. */
+export function describeLink({ name, via, state }: Introduction): LinkView {
+  const middle = via || 'another device';
+  const ended = (text: string, action: LinkView['action'] = 'Ask again'): LinkView => ({ text, action, dismiss: `Dismiss ${name}`, failed: true });
+  switch (state) {
+    case 'asks': return { text: `Wants to link with this device, through ${middle}`, action: 'Link', dismiss: `Don't link with ${name}`, failed: false };
+    case 'asked': return { text: `Asked through ${middle}. Choose Link on ${name} within 7 days.`, action: null, dismiss: `Cancel the request to ${name}`, failed: false };
+    case 'answered': return { text: `You said yes. ${middle} links the two when it is online.`, action: null, dismiss: `Don't link with ${name}`, failed: false };
+    case 'declined': return ended('The other device said no.');
+    case 'expired': return ended('Nobody answered within 7 days.');
+    case 'gone': return ended(`${middle} can no longer link the two.`, null);
+    case 'full': return ended(`${middle} has too many requests waiting. Try again later.`);
+    case 'unmet': return ended('The two never reached each other directly within 7 days, so the link ended.');
+    default: return { text: `Known through ${middle}`, action: 'Link', dismiss: `Don't suggest ${name}`, failed: false };
+  }
 }
 
 /** One short line for a list of devices, where the name is already on screen. */

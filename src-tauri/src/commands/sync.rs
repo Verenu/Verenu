@@ -3,6 +3,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::sync::manager::{DeviceInfoDto, DiscoveredDto, PairingStateDto, PeerDto, SyncManager};
 use crate::sync::failure::Reason;
+use crate::sync::introductions::Introduction;
 use crate::sync::store as sync_store;
 
 fn manager(app: &AppHandle) -> Result<SyncManager, String> {
@@ -17,6 +18,8 @@ pub struct SyncStatusDto {
     pub pairing: Option<PairingStateDto>,
     pub discovered: Vec<DiscoveredDto>,
     pub peers: Vec<PeerDto>,
+    /// Devices that a paired device knows and that this one could be linked with.
+    pub introductions: Vec<Introduction>,
     /// Why sync is not running on this device. One of the codes in `sync::failure::Reason`.
     pub problem: Option<&'static str>,
     pub last_error_hint: Option<String>,
@@ -37,6 +40,7 @@ pub async fn sync_get_status(app: AppHandle) -> Result<SyncStatusDto, String> {
         pairing: snapshot.pairing,
         discovered: snapshot.discovered,
         peers: snapshot.peers,
+        introductions: snapshot.introductions,
         problem: snapshot.start_trouble.map(Reason::as_str),
         last_error_hint,
     })
@@ -137,6 +141,19 @@ pub async fn sync_remove_device(app: AppHandle, device_uuid: String) -> Result<(
         .remove_device(device_uuid)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Asks a device that another paired device knows to link with this one, or says yes to it.
+#[tauri::command]
+pub async fn sync_link_through(app: AppHandle, device_uuid: String) -> Result<(), String> {
+    crate::legal_consent::require_network().map_err(|e| e.to_string())?;
+    manager(&app)?.link_through(&device_uuid).map_err(|e| e.to_string())
+}
+
+/// Says no to such a device, takes a request back, or stops suggesting it.
+#[tauri::command]
+pub async fn sync_decline_link(app: AppHandle, device_uuid: String) -> Result<(), String> {
+    manager(&app)?.decline_link(&device_uuid).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

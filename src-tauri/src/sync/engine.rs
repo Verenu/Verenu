@@ -207,6 +207,8 @@ pub trait SyncHost: Send + Sync {
     fn settings_payload(&self) -> Result<Vec<SettingRecord>>;
     /// Names and icons of apps, if this device exchanges them.
     fn badges(&self) -> Option<Arc<Badges>> { None }
+    /// Where another paired device was seen, for one that is being linked with it.
+    fn places(&self, _device: &str) -> Vec<std::net::SocketAddr> { Vec::new() }
     /// Counts a message from `peer`, and tells when the next one may be read.
     fn pace(&self, _peer: &str, _kind: Kind) -> Option<tokio::time::Instant> { None }
     /// Whether this version accepts the value. A newer one may offer more choices.
