@@ -6,7 +6,7 @@ mod posthog;
 mod speech;
 
 /// Systems with a window for the native pill in `src/pipeline/native_pill/host`.
-const NATIVE_PILL: &[&str] = &["linux"];
+const NATIVE_PILL: &[&str] = &["linux", "windows"];
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(native_pill)");

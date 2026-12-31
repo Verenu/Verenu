@@ -4,6 +4,8 @@ use super::text::Picture;
 
 #[cfg(target_os = "linux")]
 use linux as system;
+#[cfg(target_os = "windows")]
+use windows_text as system;
 
 pub(super) fn write(text: &str, size: f64, ratio: f64, color: Rgb) -> Option<Picture> {
     system::write(text, size, ratio, color)
@@ -59,5 +61,112 @@ mod linux {
         let data = surface.data().ok()?;
         let pixels = data.chunks(stride).flat_map(|line| &line[..row]).copied().collect();
         Some(Picture { advance: f64::from(logical.width()), left: ink.x() - 1, top: ink.y() - 1 - up, width: width as usize, pixels })
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod windows_text {
+    use super::{Picture, Rgb};
+    use windows::core::{w, HSTRING};
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1CreateFactory, ID2D1Factory, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+        D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    };
+    use windows::Win32::Graphics::DirectWrite::{
+        DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_LINE_METRICS, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+    };
+    use windows_numerics::Vector2;
+
+    /// More than the pill has, so the text never reaches the end of its box.
+    const ROOM: f32 = 8192.0;
+
+    pub(super) fn write(text: &str, size: f64, ratio: f64, color: Rgb) -> Option<Picture> {
+        draw(text, size * ratio, color).inspect_err(|error| log::warn!("could not write a name in the pill: {error}")).ok()
+    }
+
+    fn draw(text: &str, size: f64, color: Rgb) -> windows::core::Result<Picture> {
+        unsafe {
+            let letters: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let font = letters.CreateTextFormat(
+                w!("Segoe UI"),
+                None,
+                DWRITE_FONT_WEIGHT_MEDIUM,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size as f32,
+                w!("en-us"),
+            )?;
+            font.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let words = letters.CreateTextLayout(&HSTRING::from(text), &font, ROOM, ROOM)?;
+            let mut all = DWRITE_TEXT_METRICS::default();
+            words.GetMetrics(&mut all)?;
+            let mut lines = [DWRITE_LINE_METRICS::default(); 1];
+            words.GetLineMetrics(Some(&mut lines), &mut 0)?;
+            let over = words.GetOverhangMetrics()?;
+            // The ink, from the top left corner of the text's box, with a pixel of room for soft edges.
+            let (left, top) = ((-over.left).floor() - 1.0, (-over.top).floor() - 1.0);
+            let (right, bottom) = ((ROOM + over.right).ceil() + 1.0, (ROOM + over.bottom).ceil() + 1.0);
+            let (width, height) = ((right - left).max(1.0) as i32, (bottom - top).max(1.0) as i32);
+
+            let layout = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..BITMAPINFOHEADER::default()
+                },
+                ..BITMAPINFO::default()
+            };
+            let context = CreateCompatibleDC(None);
+            let mut start = std::ptr::null_mut();
+            let bitmap = match CreateDIBSection(Some(context), &layout, DIB_RGB_COLORS, &mut start, None, 0) {
+                Ok(bitmap) => bitmap,
+                Err(error) => {
+                    let _ = DeleteDC(context);
+                    return Err(error);
+                }
+            };
+            let before = SelectObject(context, bitmap.into());
+            let paint = || -> windows::core::Result<Vec<u8>> {
+                let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+                let page = factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                    r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..D2D1_RENDER_TARGET_PROPERTIES::default()
+                })?;
+                page.BindDC(context, &RECT { left: 0, top: 0, right: width, bottom: height })?;
+                let [r, g, b] = color.map(|value| (value / 255.0) as f32);
+                let ink = page.CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a: 1.0 }, None)?;
+                page.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                page.BeginDraw();
+                page.Clear(None);
+                page.DrawTextLayout(Vector2 { X: -left, Y: -top }, &words, &ink, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                page.EndDraw(None, None)?;
+                let _ = GdiFlush();
+                Ok(std::slice::from_raw_parts(start.cast::<u8>(), width as usize * height as usize * 4).to_vec())
+            };
+            let pixels = paint();
+            SelectObject(context, before);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(context);
+            Ok(Picture {
+                advance: f64::from(all.widthIncludingTrailingWhitespace),
+                left: left as i32,
+                top: (top - lines[0].baseline).round() as i32,
+                width: width as usize,
+                pixels: pixels?,
+            })
+        }
     }
 }
