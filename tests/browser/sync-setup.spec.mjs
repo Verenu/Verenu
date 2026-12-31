@@ -283,8 +283,8 @@ test('A silenced device pauses what plays unless someone picks only muting', asy
   const before = await session.invoke('get_all_settings');
   try {
     await openSync(page, snapshot());
-    const choice = page.getByRole('button', { name: 'When this device is silenced' });
-    await expect(choice).toContainText('Pause music and videos');
+    const choice = page.getByRole('button', { name: 'When silenced', exact: true });
+    await expect(choice).toContainText('Pause media');
     await choice.click();
     await page.getByRole('option', { name: 'Only mute' }).click();
     await expect(choice).toContainText('Only mute');

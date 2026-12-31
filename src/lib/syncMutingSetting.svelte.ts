@@ -87,6 +87,6 @@ export const pauseMedia = new SyncMutingSetting(saved('sync_pause_media', true))
 
 export const MUTE_OTHERS_LABEL = 'Silence my other devices while I dictate';
 export const LET_OTHERS_MUTE_LABEL = 'Let my other devices silence this one';
-export const PAUSE_MEDIA_LABEL = 'When this device is silenced';
+export const PAUSE_MEDIA_LABEL = 'When silenced';
 /** What older versions call the one setting they have for both directions. */
 export const OLD_LABEL = 'Mute my other devices while I dictate';

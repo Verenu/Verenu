@@ -9,7 +9,7 @@
   let { page = true }: { page?: boolean } = $props();
 
   const macHelp = 'macOS does not let Verenu pause other apps, so your other devices can only mute this Mac.';
-  const pauseHelp = `Verenu resumes only what it paused itself. ${isAndroid ? 'What cannot be paused, such as a game, is muted. Calls are never paused and keep their sound.' : 'What cannot be paused, such as a game or a call, is muted.'}`;
+  const pauseHelp = `Music and videos wait until your other device is done. Verenu resumes only what it paused itself. ${isAndroid ? 'What cannot be paused, such as a game, is muted. Calls are never paused and keep their sound.' : 'What cannot be paused, such as a game or a call, is muted.'}`;
 
   const rows = [
     { setting: muteOthers, label: MUTE_OTHERS_LABEL, target: 'sync-muting', help: '' },
@@ -36,7 +36,7 @@
     {#if pauseMedia.loaded}
       <CompactSelect
         value={pauseMedia.enabled ? 'pause' : 'mute'}
-        options={[{ value: 'pause', label: 'Pause music and videos' }, { value: 'mute', label: 'Only mute' }]}
+        options={[{ value: 'pause', label: 'Pause media' }, { value: 'mute', label: 'Only mute' }]}
         label={PAUSE_MEDIA_LABEL}
         onchange={(value) => pauseMedia.setEnabled(value === 'pause')}
       />

@@ -132,7 +132,7 @@ These settings in **Settings > Sync** control this, and all stay on their device
 
 - **Silence my other devices while I dictate** (`sync_muting_enabled`) makes this device ask.
 - **Let my other devices silence this one** (`sync_mute_allowed`) is the consent to be silenced.
-- **When this device is silenced** (`sync_pause_media`) picks between pausing and only muting.
+- **When silenced** (`sync_pause_media`) picks between pausing and only muting.
   Pausing is the default, and the device that asks knows nothing about it.
 
 The first two are off until a device is paired for the first time. That turns both on, on each side,
