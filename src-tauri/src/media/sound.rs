@@ -150,15 +150,23 @@ mod mute_tests {
     #[test]
     fn media_resumes_only_after_the_last_device_and_only_if_it_was_paused() {
         let mut owners = MuteOwners::default();
-        assert_eq!(owners.set_remote(1, true, false), None, "only mutes");
-        assert_eq!(owners.set_remote(1, false, true), None, "nothing to resume");
-        assert_eq!(owners.set_remote(1, true, true), Some(true));
-        assert_eq!(owners.set_remote(2, true, false), None);
-        assert_eq!(owners.set_remote(1, false, false), None, "the second device still talks");
-        assert_eq!(owners.set_remote(2, false, false), Some(false));
-        assert_eq!(owners.set_remote(2, false, false), None);
+        assert!(!owners.add_remote(1, false), "only mutes");
+        assert!(!owners.remove_remote(1), "nothing to resume");
+        assert!(owners.add_remote(1, true));
+        assert!(!owners.add_remote(2, true), "paused already");
+        assert!(!owners.remove_remote(1), "the second device still talks");
+        assert!(!owners.remove_remote(1), "gone already");
+        assert!(owners.remove_remote(2));
+        assert!(!owners.remove_remote(2));
         owners.shutting_down = true;
-        assert_eq!(owners.set_remote(3, true, true), None);
+        assert!(!owners.add_remote(3, true));
+        assert!(!owners.muted());
+    }
+
+    #[test]
+    fn a_mute_that_is_no_longer_wanted_never_begins() {
+        assert!(!super::remote_mute(u64::MAX - 9, true, || false));
+        assert!(!super::MUTE_OWNERS.lock().unwrap().remote.contains(&(u64::MAX - 9)));
     }
 
     #[test]
@@ -258,42 +266,51 @@ mod mute_tests {
 }
 
 impl MuteOwners {
-    /// Adds or removes another device. Returns whether to pause or resume what plays, if that changes.
-    fn set_remote(&mut self, owner: u64, muted: bool, pause: bool) -> Option<bool> {
-        if !muted {
-            self.remote.remove(&owner);
-        } else if !self.shutting_down {
-            self.remote.insert(owner);
-        }
-        let pauses = !self.remote.is_empty() && (self.pauses || pause);
-        (std::mem::replace(&mut self.pauses, pauses) != pauses).then_some(pauses)
+    /// Adds another device. Returns whether what plays has to be paused for it.
+    fn add_remote(&mut self, owner: u64, pause: bool) -> bool {
+        let is_new = !self.shutting_down && self.remote.insert(owner);
+        let pauses = is_new && pause && !self.pauses;
+        self.pauses |= pauses;
+        pauses
+    }
+
+    /// Returns whether what plays may go on now.
+    fn remove_remote(&mut self, owner: u64) -> bool {
+        self.remote.remove(&owner) && self.remote.is_empty() && std::mem::take(&mut self.pauses)
     }
 }
 
+/// Silences this device for another one, if it still wants that by the time it is its turn.
 /// The output is muted either way, because a game or a call cannot be paused.
 /// Returns whether this device is silent because of Verenu now, and not of its own accord.
-pub fn set_remote_mute(owner: u64, muted: bool, pause: bool) -> bool {
+pub fn remote_mute(owner: u64, pause: bool, wanted: impl FnOnce() -> bool) -> bool {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
-    let before = owners.muted();
-    let pauses = owners.set_remote(owner, muted, pause);
+    // Asked while nobody else can change the sound: whoever takes it back later waits for this.
+    if !wanted() {
+        return false;
+    }
     // Before the mute, which takes a moment.
-    if pauses == Some(true) {
+    if owners.add_remote(owner, pause) {
         crate::system::media_control::pause_for_others(true);
     }
-    let silent = match (before, owners.muted()) {
-        // An output without a mute can still have what plays on it paused.
-        (_, true) => crate::system::volume::mute() == MuteOutcome::Failed && owners.pauses || crate::system::volume::is_holding(),
-        (true, false) => {
-            crate::system::volume::unmute();
-            false
-        }
-        (false, false) => false,
-    };
+    if !owners.muted() {
+        return false;
+    }
+    crate::system::volume::mute() != MuteOutcome::Failed && crate::system::volume::is_holding()
+}
+
+/// Does nothing for a device that silences nothing.
+pub fn release_remote_mute(owner: u64) {
+    let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+    let before = owners.muted();
+    let resumes = owners.remove_remote(owner);
+    if before && !owners.muted() {
+        crate::system::volume::unmute();
+    }
     // Once the output is back, so nothing is missed.
-    if pauses == Some(false) {
+    if resumes {
         crate::system::media_control::pause_for_others(false);
     }
-    silent
 }
 
 /// Lets another device mute this one for as long as it lives.

@@ -885,8 +885,10 @@ pub(crate) fn move_pill(app: &AppHandle, animate: bool) {
 }
 
 fn next_reveal() -> u64 {
+    // On both sides: `SeenPill` may not see the new number without it, and `leaves_the_screen`
+    // may not take it away from the new number.
+    PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
     let generation = REVEAL_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
-    // In this order, or `end_muted_pill` could take a newer pill for its own.
     PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
     generation
 }
@@ -1164,15 +1166,15 @@ pub(crate) fn show_muted_pill(app: &AppHandle, who: impl FnOnce() -> Option<Stri
         return;
     }
     let _order = MUTED_PILL.lock().unwrap_or_else(|error| error.into_inner());
-    let current = current_pill_state();
-    match (who(), current.as_str()) {
+    let seen = SeenPill::now();
+    match (who(), seen.state.as_str()) {
         (Some(who), "muted") => {
             let is_news = CURRENT_PILL_SNAPSHOT.lock().is_ok_and(|snapshot| snapshot.message.as_ref() != Some(&who));
             if is_news {
                 publish_to_pill(app, |snapshot| if snapshot.state == "muted" { snapshot.set_message(&who) });
             }
         }
-        (Some(who), "idle" | "unmuted") => reveal_about_muting(app, "muted", Some(&who)),
+        (Some(who), "idle" | "unmuted") => reveal_about_muting(app, seen, "muted", Some(&who)),
         (None, "muted") => end_muted_pill(app),
         _ => {}
     }
@@ -1181,18 +1183,46 @@ pub(crate) fn show_muted_pill(app: &AppHandle, who: impl FnOnce() -> Option<Stri
 /// The user has turned the sound back on. Says so for a moment, and then leaves by itself.
 pub(crate) fn show_unmuted_pill(app: &AppHandle) {
     let _order = MUTED_PILL.lock().unwrap_or_else(|error| error.into_inner());
-    if current_pill_state() == "muted" {
-        reveal_about_muting(app, "unmuted", None);
+    let seen = SeenPill::now();
+    if seen.state == "muted" {
+        reveal_about_muting(app, seen, "unmuted", None);
     }
 }
 
-fn reveal_about_muting(app: &AppHandle, state: &str, message: Option<&str>) {
+/// The pill at one moment. Whatever is shown after it stays: a dictation that fails at once is
+/// over again soon, but its warning is still to be read.
+struct SeenPill {
+    generation: u64,
+    is_active: bool,
+    state: String,
+}
+
+impl SeenPill {
+    fn now() -> Self {
+        // In this order: whoever shows something counts first, and publishes last.
+        let generation = REVEAL_GEN.load(Ordering::SeqCst);
+        Self { generation, is_active: is_on_screen(), state: current_pill_state() }
+    }
+
+    /// The next generation, if the pill was free or about muting then, and is untouched since.
+    fn claim(&self, reveals: &AtomicU64, about_muting: u64) -> Option<u64> {
+        let was_free = self.state == "idle" && !self.is_active;
+        let next = self.generation.wrapping_add(1);
+        ((was_free || self.generation == about_muting)
+            && reveals.compare_exchange(self.generation, next, Ordering::SeqCst, Ordering::SeqCst).is_ok())
+        .then_some(next)
+    }
+}
+
+fn reveal_about_muting(app: &AppHandle, seen: SeenPill, state: &str, message: Option<&str>) {
     // Counted under the lock that starts a dictation, so one that starts now always comes
     // after this and keeps the pill.
     let claim = || {
         with_state(app, None, |state| {
             let is_free = state.lifecycle.is_idle() && !state.has_more_to_show() && state.pill_owner(None) == super::queue::PillOwner::Mine;
-            is_free.then(next_reveal)
+            let generation = is_free.then(|| seen.claim(&REVEAL_GEN, MUTED_REVEAL.load(Ordering::SeqCst))).flatten()?;
+            PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
+            Some(generation)
         })
     };
     let created = create_pill_if_needed(app);
@@ -1209,6 +1239,19 @@ fn reveal_about_muting(app: &AppHandle, state: &str, message: Option<&str>) {
     reveal_pill(app, &pill, state, message, moved, shown, generation);
 }
 
+/// Returns false if something newer than `generation` is shown, which stays then.
+fn leaves_the_screen(generation: u64) -> bool {
+    if REVEAL_GEN.load(Ordering::SeqCst) != generation {
+        return false;
+    }
+    PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
+    let leaves = REVEAL_GEN.load(Ordering::SeqCst) == generation;
+    if !leaves {
+        PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
+    }
+    leaves
+}
+
 /// Another device ends its dictation whenever it likes, also in the very moment that one starts
 /// here. So this only ever hides the pill that it has shown itself.
 fn end_muted_pill(app: &AppHandle) {
@@ -1217,9 +1260,7 @@ fn end_muted_pill(app: &AppHandle) {
     if REVEAL_GEN.compare_exchange(shown, generation, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return;
     }
-    PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
-    if REVEAL_GEN.load(Ordering::SeqCst) != generation {
-        PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
+    if !leaves_the_screen(generation) {
         return;
     }
     DEPARTURES.fetch_add(1, Ordering::SeqCst);
@@ -1242,6 +1283,14 @@ fn end_muted_pill(app: &AppHandle) {
 /// Hides the pill once its exit has played. The frontend passes the state it
 /// dismissed, so a dictation that started in the meantime keeps its pill.
 pub(crate) fn dismiss_pill(app: &AppHandle, expected_state: Option<&str>) {
+    if expected_state == Some("unmuted") {
+        // Nobody waits for this one to go, so a dictation can start in the same moment.
+        let _order = MUTED_PILL.lock().unwrap_or_else(|error| error.into_inner());
+        if current_pill_state() == "unmuted" {
+            end_muted_pill(app);
+        }
+        return;
+    }
     let current = current_pill_state();
     if expected_state.is_some_and(|expected| expected != current && current != "idle") {
         return;
@@ -1278,6 +1327,8 @@ pub(crate) fn hide_pill(app: &AppHandle) {
         input.rect = None;
     }
     let generation = REVEAL_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+    // Again, because the pill can have been shown since the first time.
+    leaves_the_screen(generation);
     #[cfg(target_os = "linux")]
     let was_idle = current_pill_state() == "idle";
     publish_to_pill(app, |snapshot| snapshot.set_state("idle", None));
@@ -1717,6 +1768,21 @@ mod context_replay_tests {
             snapshot.set_state("idle", None);
             assert!(snapshot.message.is_none(), "stale message after {state}");
         }
+    }
+
+    #[test]
+    fn the_muted_pill_only_takes_a_place_that_was_free_and_still_is() {
+        use super::SeenPill;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let seen = |generation, is_active, state: &str| SeenPill { generation, is_active, state: state.into() };
+        let reveals = AtomicU64::new(7);
+        assert_eq!(seen(7, true, "idle").claim(&reveals, 3), None, "a warning is on its way");
+        assert_eq!(seen(7, true, "error").claim(&reveals, 3), None);
+        assert_eq!(seen(6, false, "idle").claim(&reveals, 3), None, "a dictation came and failed since");
+        assert_eq!(seen(7, false, "idle").claim(&reveals, 3), Some(8));
+        assert_eq!(seen(8, true, "muted").claim(&reveals, 8), Some(9), "from muted to unmuted");
+        assert_eq!(seen(8, true, "muted").claim(&reveals, 8), None);
+        assert_eq!(reveals.load(Ordering::SeqCst), 9);
     }
 
     #[test]

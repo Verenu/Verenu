@@ -774,6 +774,13 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         val cover = coverBounds
         val size = if (coverSizePx > 0) coverSizePx.toFloat() else VerenuOverlayView.SIZE_DP * density
         val safe = safeArea()
+        if (mutedAlone()) {
+            // There is no field to be at, so it waits where the pill waits without a keyboard.
+            besideField = false
+            belowField = false
+            val home = if (VerenuPillPlacement.followsKeyboard(pillPosition)) pillDockPosition else pillPosition
+            return screenSpot(home, aboveKeyboard(safe, gap))
+        }
         // It stays with the field when the keyboard closes during a dictation.
         val beside = if (pillPosition == VerenuPillPlacement.FIELD) besideField(size, gap, safe, keyboard) else null
         besideField = beside != null
@@ -787,7 +794,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             }
             !VerenuPillPlacement.followsKeyboard(pillPosition) -> screenSpot(pillPosition, safe)
             beside != null -> beside
-            docked || keyboard == null -> screenSpot(pillDockPosition, if (mutedAlone()) aboveKeyboard(safe, gap) else safe)
+            docked || keyboard == null -> screenSpot(pillDockPosition, safe)
             pillPosition == VerenuPillPlacement.FIELD ->
                 VerenuPillPlacement.keyboardSpot("keyboard-right", keyboard, size, gap, safe)
             else -> VerenuPillPlacement.keyboardSpot(pillPosition, keyboard, size, gap, safe)

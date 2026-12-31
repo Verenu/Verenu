@@ -58,23 +58,28 @@ impl MuteHolders {
         !overruled
     }
 
+    /// Whether it still wants silence. The user can overrule it before its mute has begun.
+    pub(crate) fn wants_silence(&self, id: u64) -> bool {
+        self.holders.iter().any(|holder| holder.id == id && !holder.overruled)
+    }
+
     /// Its mute has reached the speakers, which were silent already if there is no `since`.
-    /// Returns false if the user overruled it meanwhile, so it has to be taken back.
-    pub(crate) fn silenced(&mut self, id: u64, since: Option<Instant>) -> bool {
-        let Some(holder) = self.holders.iter_mut().find(|holder| holder.id == id) else { return false };
-        holder.silent_since = since;
-        !holder.overruled
+    pub(crate) fn silenced(&mut self, id: u64, since: Option<Instant>) {
+        if let Some(holder) = self.holders.iter_mut().find(|holder| holder.id == id) {
+            holder.silent_since = since;
+        }
     }
 
     /// `ended` is false if the connection only broke off. The dictation may go on then.
     pub(crate) fn leave(&mut self, id: u64, ended: bool, now: Instant) {
         let Some(at) = self.holders.iter().position(|holder| holder.id == id) else { return };
         let gone = self.holders.remove(at);
+        // The end of a dictation can arrive after the user has overruled the next one.
+        let Some(overruled) = self.overruled.get_mut(&gone.device).filter(|overruled| overruled.dictation == gone.dictation) else { return };
+        let goes_on = |holder: &Holder| holder.device == gone.device && holder.dictation == gone.dictation && holder.overruled;
         if ended {
             self.overruled.remove(&gone.device);
-        } else if self.holders.iter().any(|holder| holder.device == gone.device && holder.overruled) {
-            // A newer connection of the same dictation speaks for it from now on.
-        } else if let Some(overruled) = self.overruled.get_mut(&gone.device).filter(|_| gone.overruled) {
+        } else if gone.overruled && !self.holders.iter().any(goes_on) {
             overruled.dropped = Some(now);
         }
     }
@@ -143,7 +148,7 @@ mod tests {
     fn silence(holders: &mut MuteHolders, id: u64, device: &str, dictation: Option<&str>, now: Instant) -> bool {
         let gets_it = holders.arrive(id, device, device, dictation.map(str::to_string), now);
         if gets_it {
-            assert!(holders.silenced(id, Some(now)));
+            holders.silenced(id, Some(now));
         }
         gets_it
     }
@@ -229,19 +234,36 @@ mod tests {
     }
 
     #[test]
-    fn a_click_while_the_speakers_are_being_muted_takes_that_back() {
+    fn a_click_before_the_mute_has_begun_prevents_it() {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         assert!(holders.arrive(1, "Fold", "Fold", None, now));
+        assert!(holders.wants_silence(1));
         assert_eq!(holders.overrule(), [1]);
-        assert!(!holders.silenced(1, Some(now)));
-        assert!(!holders.silenced(9, Some(now)), "gone already");
+        assert!(!holders.wants_silence(1));
+        holders.silenced(1, Some(now));
+        assert_eq!(holders.describe(now + LATER), None);
+        assert!(!holders.wants_silence(9), "gone already");
+    }
+
+    #[test]
+    fn the_late_end_of_one_dictation_does_not_undo_a_click_on_the_next() {
+        let (mut holders, now) = (MuteHolders::default(), Instant::now());
+        silence(&mut holders, 1, "Fold", Some("a"), now);
+        holders.overrule();
+        silence(&mut holders, 2, "Fold", Some("b"), now);
+        assert_eq!(holders.overrule(), [2]);
+        holders.leave(1, true, now);
+        holders.leave(2, false, now);
+        assert!(!silence(&mut holders, 3, "Fold", Some("b"), now));
+        holders.leave(3, true, now);
+        assert!(silence(&mut holders, 4, "Fold", Some("c"), now));
     }
 
     #[test]
     fn a_device_that_was_silent_already_has_nothing_to_say() {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         assert!(holders.arrive(1, "Fold", "Fold", None, now));
-        assert!(holders.silenced(1, None));
+        holders.silenced(1, None);
         assert_eq!(holders.describe(now + LATER), None);
     }
 

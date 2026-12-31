@@ -207,20 +207,30 @@ fn windows_endpoint_id(device: &windows::Win32::Media::Audio::IMMDevice) -> Resu
 }
 
 #[cfg(windows)]
-fn restore_windows_endpoint(endpoint: &str) -> Result<(), String> {
+fn open_windows_endpoint(endpoint: &str) -> Result<IAudioEndpointVolume, String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
         let id = windows::core::HSTRING::from(endpoint);
         let device = enumerator.GetDevice(&id).map_err(|e| e.to_string())?;
-        let volume: IAudioEndpointVolume = device
+        device
             .Activate(CLSCTX_ALL, None)
-            .map_err(|e| e.to_string())?;
-        volume
-            .SetMute(false, std::ptr::null())
             .map_err(|e| e.to_string())
     }
+}
+
+#[cfg(windows)]
+fn restore_windows_endpoint(endpoint: &str) -> Result<(), String> {
+    let volume = open_windows_endpoint(endpoint)?;
+    unsafe { volume.SetMute(false, std::ptr::null()) }.map_err(|e| e.to_string())
+}
+
+/// Between 0 and 1, whether or not it is muted.
+#[cfg(windows)]
+fn windows_endpoint_volume(endpoint: &str) -> Result<f32, String> {
+    let volume = open_windows_endpoint(endpoint)?;
+    unsafe { volume.GetMasterVolumeLevelScalar() }.map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
@@ -477,6 +487,19 @@ mod macos {
         }
 
         Ok(None)
+    }
+
+    /// Whether something could be heard before this mute. Not every output says how loud it is.
+    pub fn was_audible(before: MacRestoreState) -> bool {
+        match before {
+            MacRestoreState::Idle => false,
+            MacRestoreState::Muted { was_muted: true, .. } => false,
+            MacRestoreState::Muted { device_id, .. } => {
+                get_f32_property(device_id, kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput)
+                    .map_or(true, |volume| volume > 0.0)
+            }
+            MacRestoreState::Volume { previous_volume, .. } => previous_volume > 0.0,
+        }
     }
 
     pub fn restore(previous: MacRestoreState) -> Result<(), String> {
@@ -798,6 +821,25 @@ mod linux {
         }
     }
 
+    /// Whether it would be heard without its mute.
+    pub fn is_turned_up(sink: &Sink) -> bool {
+        let volume = match sink {
+            Sink::PipeWire(id) => run("wpctl", &["get-volume", id]),
+            Sink::Pulse(name) => run("pactl", &["get-sink-volume", name]),
+        };
+        volume.is_ok_and(|volume| says_turned_up(&volume))
+    }
+
+    /// `Volume: 0.40 [MUTED]` from wpctl, or `Volume: front-left: 26214 /  40% / -23.88 dB, …`
+    /// from pactl.
+    pub(super) fn says_turned_up(volume: &str) -> bool {
+        let wpctl = volume.trim().strip_prefix("Volume: ").and_then(|rest| rest.split_whitespace().next()?.parse::<f32>().ok());
+        match wpctl {
+            Some(level) => level > 0.0,
+            None => volume.split_whitespace().any(|word| word.strip_suffix('%').and_then(|level| level.parse::<u32>().ok()).is_some_and(|level| level > 0)),
+        }
+    }
+
     pub fn restore_sink(
         sink: &Sink,
         set_mute: impl FnOnce(&Sink) -> Result<(), String>,
@@ -1097,6 +1139,15 @@ mod linux_tests {
     use super::linux::{mute_current_output, Sink};
     use super::MuteOutcome;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn an_output_that_is_turned_all_the_way_down_is_silent_already() {
+        use super::linux::says_turned_up;
+        assert!(says_turned_up("Volume: 0.40 [MUTED]\n"));
+        assert!(!says_turned_up("Volume: 0.00 [MUTED]\n"));
+        assert!(says_turned_up("Volume: front-left: 0 /   0% / -inf dB,   front-right: 26214 /  40% / -23.88 dB\n        balance 1.00\n"));
+        assert!(!says_turned_up("Volume: front-left: 0 /   0% / -inf dB,   front-right: 0 /   0% / -inf dB\n        balance 0.00\n"));
+    }
 
     #[test]
     fn failed_output_restore_is_retained_for_retry() {
@@ -1560,15 +1611,25 @@ mod windows_mute_state_tests {
     }
 }
 
-/// Whether Verenu has silenced this device, and not someone else before it.
+/// Whether something could be heard here if Verenu had not silenced this device. Not if it was
+/// muted before, or turned all the way down.
 pub(crate) fn is_holding() -> bool {
     #[cfg(windows)]
-    return MUTED_ENDPOINT.lock().unwrap_or_else(|err| err.into_inner()).active_endpoint.is_some();
+    {
+        let endpoint = MUTED_ENDPOINT.lock().unwrap_or_else(|err| err.into_inner()).active_endpoint.clone();
+        endpoint.is_some_and(|endpoint| windows_endpoint_volume(&endpoint).is_ok_and(|volume| volume > 0.0))
+    }
     #[cfg(target_os = "macos")]
-    return !matches!(*RESTORE_STATE.lock().unwrap_or_else(|err| err.into_inner()), MacRestoreState::Idle);
+    {
+        macos::was_audible(*RESTORE_STATE.lock().unwrap_or_else(|err| err.into_inner()))
+    }
     #[cfg(target_os = "linux")]
-    return !LINUX_MUTED_SINKS.lock().unwrap_or_else(|err| err.into_inner()).is_empty();
+    {
+        LINUX_MUTED_SINKS.lock().unwrap_or_else(|err| err.into_inner()).iter().any(linux::is_turned_up)
+    }
     // Android decides on its own what there is to mute.
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-    return android_mute_requested();
+    {
+        android_mute_requested()
+    }
 }

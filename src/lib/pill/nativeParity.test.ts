@@ -36,7 +36,8 @@ function story(name: string, options: Partial<Pick<Scenario, 'ratio' | 'runs' | 
   const publish = (at: number, change: Partial<typeof now>) => {
     Object.assign(now, change);
     seen.revision++;
-    if ('state' in change) { seen.state_revision = seen.revision; seen.message_revision = seen.revision; }
+    if ('state' in change) seen.state_revision = seen.revision;
+    if ('state' in change || 'message' in change) seen.message_revision = seen.revision;
     if ('context' in change) seen.context_revision = seen.revision;
     if ('stage' in change) seen.stage_revision = seen.revision;
     events.push([at, 'snapshot', JSON.parse(JSON.stringify({ ...now, ...seen }))]);
@@ -127,7 +128,7 @@ const SCENARIOS: Scenario[] = [
     .state(1, 'preview', { edge: 'left' }).more(171, { edge: 'bottom' }).end(4000),
   story('another device silences this one, and a click ends it')
     .state(1, 'muted', { message: 'Fold requested mute' }).then(601, 'hover', true)
-    .more(1201, { message: 'Fold and Laptop requested mute' }).then(1901, 'hover', false).then(2401, 'hover', true)
+    .more(1201, { message: 'Fold and Laptop requested mute' }).then(1901, 'hover', false).more(2201, { message: 'Laptop requested mute' }).then(2401, 'hover', true)
     .then(2901, 'press', 'unmute').state(2921, 'unmuted').end(4600),
   story('a dictation on a silenced device', { edge: 'right', scale: 1.25, ratio: 1.25 })
     .state(1, 'muted', { message: 'A device with a name that is far too long for a pill requested mute' }).then(401, 'hover', true)

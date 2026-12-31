@@ -195,8 +195,11 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     private var downRawX = 0f
     private var downRawY = 0f
     private var speed: VelocityTracker? = null
+    /** The button under the thumb when it came down, and whether that was the speaker on its own. */
+    private var target: View? = null
+    private var onSpeaker = false
     private val longPress = Runnable {
-        val canDictate = (state == State.IDLE || state == State.DONE) && pressedButton() === main && speaking()?.alone != true
+        val canDictate = (state == State.IDLE || state == State.DONE) && pressedStill() === main && !onSpeaker
         gesture.longPress(canDictate, SystemClock.uptimeMillis()).forEach(::dispatch)
     }
 
@@ -506,6 +509,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
                 downY = event.y
                 downRawX = event.rawX
                 downRawY = event.rawY
+                target = pressedButton()
+                onSpeaker = speaking()?.alone == true
                 gesture.down(event.rawX, event.rawY)
                 postDelayed(longPress, holdDelayMs())
                 press(true)
@@ -560,7 +565,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
 
     private fun dispatch(event: Event, cancelled: Boolean) {
         when (event) {
-            Event.TAP -> pressedButton().performClick()
+            Event.TAP -> pressedStill()?.performClick()
             Event.HOLD_START -> {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 setHeld(true)
@@ -587,6 +592,9 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
             }
         }
     }
+
+    /** Buttons come and go under a thumb. Then it presses nothing, rather than what took its place. */
+    private fun pressedStill() = target?.takeIf { it.visibility == VISIBLE && onSpeaker == (speaking()?.alone == true) }
 
     private fun pressedButton(): View = when {
         cancel.visibility == VISIBLE && inside(cancel) -> cancel

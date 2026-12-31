@@ -245,7 +245,7 @@ impl SyncManager {
         }
         crate::pipeline::show_unmuted_pill(&self.inner.app);
         for id in ended {
-            crate::media::sound::set_remote_mute(id, false, false);
+            crate::media::sound::release_remote_mute(id);
         }
     }
 
@@ -643,9 +643,11 @@ pub(super) async fn receive(
     if silences {
         let holders = inner.clone();
         let apply = Arc::new(move |muted| {
-            let silent = crate::media::sound::set_remote_mute(id, muted, pause);
-            if muted && !holders.holders().silenced(id, silent.then(Instant::now)) {
-                crate::media::sound::set_remote_mute(id, false, pause);
+            if muted {
+                let silent = crate::media::sound::remote_mute(id, pause, || holders.holders().wants_silence(id));
+                holders.holders().silenced(id, silent.then(Instant::now));
+            } else {
+                crate::media::sound::release_remote_mute(id);
             }
         });
         let (mute, ready) = RemoteMute::start(apply);
