@@ -758,7 +758,6 @@ mod tests {
         for header in [1u32 << 20, 1 << 31 | 64] {
             let (mut near, mut far) = tokio::io::duplex(64);
             far.write_all(&header.to_be_bytes()).await.unwrap();
-            far.write_all(&64u32.to_be_bytes()).await.unwrap();
             let started = Instant::now();
             wait_for_release(&mut near, || true, &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
             assert!(started.elapsed() < Duration::from_secs(1), "it waited for the rest");

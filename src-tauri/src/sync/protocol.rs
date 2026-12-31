@@ -482,7 +482,7 @@ async fn read_message_with_budgets<R: AsyncRead + Unpin>(
         return Err(anyhow!("peer sent oversized message: {len} bytes"));
     }
     let expanded_len = if compressed {
-        if len < 4 {
+        if len < 4 || bulk_budget.is_closed() {
             return Err(anyhow!("invalid compressed frame"));
         }
         reader.read_exact(&mut len_bytes).await?;
