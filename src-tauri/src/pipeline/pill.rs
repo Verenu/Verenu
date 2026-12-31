@@ -116,13 +116,20 @@ impl PillSnapshot {
         }
         if matches!(
             state,
-            "error" | "paste_failed" | "copied" | "clipboard_warning"
+            "error" | "paste_failed" | "copied" | "clipboard_warning" | "muted"
         ) {
             self.message = message.map(str::to_string);
         } else {
             self.message = None;
         }
         self.message_revision = self.revision;
+    }
+
+    /// Other words for the same state.
+    fn set_message(&mut self, message: &str) {
+        self.revision += 1;
+        self.message_revision = self.revision;
+        self.message = Some(message.to_string());
     }
 
     fn swap_state(&mut self, from: &str, to: &str) -> bool {
@@ -272,7 +279,7 @@ pub(crate) fn settle_pill(app: &AppHandle) {
         (state.pill_owner(None) == super::queue::PillOwner::Older, state.take_notice_if_idle())
     });
     let current = current_pill_state();
-    if is_older && matches!(current.as_str(), "idle" | "recording" | "handsfree") {
+    if is_older && matches!(current.as_str(), "idle" | "recording" | "handsfree" | "muted" | "unmuted") {
         show_pill(app, "processing");
     }
     // One Retry covers both failures.
@@ -878,8 +885,10 @@ pub(crate) fn move_pill(app: &AppHandle, animate: bool) {
 }
 
 fn next_reveal() -> u64 {
+    let generation = REVEAL_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+    // In this order, or `end_muted_pill` could take a newer pill for its own.
     PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
-    REVEAL_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+    generation
 }
 
 /// What a reveal adds to the snapshot besides its state.
@@ -1126,6 +1135,7 @@ fn pill_state_has_clickable_buttons(state: &str) -> bool {
             | "paste_failed"
             | "copied"
             | "clipboard_warning"
+            | "muted"
     )
 }
 
@@ -1139,6 +1149,94 @@ fn pill_interactivity_for_state(
     } else {
         Some(requested && pill_state_has_clickable_buttons(current))
     }
+}
+
+/// Keeps the updates about other devices in order, wherever they come from.
+static MUTED_PILL: Mutex<()> = Mutex::new(());
+/// The reveal that showed the muted pill. Any later one belongs to someone else.
+static MUTED_REVEAL: AtomicU64 = AtomicU64::new(0);
+
+/// Shows which other device keeps this one silent, for as long as `who` has an answer. Anything
+/// about a dictation on this device comes first, so this has to be called again after one.
+pub(crate) fn show_muted_pill(app: &AppHandle, who: impl FnOnce() -> Option<String>) {
+    // A dev session has no window of its own to show it in.
+    if crate::is_dev_session() {
+        return;
+    }
+    let _order = MUTED_PILL.lock().unwrap_or_else(|error| error.into_inner());
+    let current = current_pill_state();
+    match (who(), current.as_str()) {
+        (Some(who), "muted") => {
+            let is_news = CURRENT_PILL_SNAPSHOT.lock().is_ok_and(|snapshot| snapshot.message.as_ref() != Some(&who));
+            if is_news {
+                publish_to_pill(app, |snapshot| if snapshot.state == "muted" { snapshot.set_message(&who) });
+            }
+        }
+        (Some(who), "idle" | "unmuted") => reveal_about_muting(app, "muted", Some(&who)),
+        (None, "muted") => end_muted_pill(app),
+        _ => {}
+    }
+}
+
+/// The user has turned the sound back on. Says so for a moment, and then leaves by itself.
+pub(crate) fn show_unmuted_pill(app: &AppHandle) {
+    let _order = MUTED_PILL.lock().unwrap_or_else(|error| error.into_inner());
+    if current_pill_state() == "muted" {
+        reveal_about_muting(app, "unmuted", None);
+    }
+}
+
+fn reveal_about_muting(app: &AppHandle, state: &str, message: Option<&str>) {
+    // Counted under the lock that starts a dictation, so one that starts now always comes
+    // after this and keeps the pill.
+    let claim = || {
+        with_state(app, None, |state| {
+            let is_free = state.lifecycle.is_idle() && !state.has_more_to_show() && state.pill_owner(None) == super::queue::PillOwner::Mine;
+            is_free.then(next_reveal)
+        })
+    };
+    let created = create_pill_if_needed(app);
+    let Some(pill) = PillWindow::find(app) else {
+        return;
+    };
+    if created {
+        wait_for_pill_frontend(app, &pill);
+    }
+    let shown = shown_edge();
+    let Some(generation) = claim() else { return };
+    MUTED_REVEAL.store(generation, Ordering::SeqCst);
+    let moved = next_pill_placement(app, &pill, None);
+    reveal_pill(app, &pill, state, message, moved, shown, generation);
+}
+
+/// Another device ends its dictation whenever it likes, also in the very moment that one starts
+/// here. So this only ever hides the pill that it has shown itself.
+fn end_muted_pill(app: &AppHandle) {
+    let shown = MUTED_REVEAL.load(Ordering::SeqCst);
+    let generation = shown.wrapping_add(1);
+    if REVEAL_GEN.compare_exchange(shown, generation, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return;
+    }
+    PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
+    if REVEAL_GEN.load(Ordering::SeqCst) != generation {
+        PILL_VISUALLY_ACTIVE.store(true, Ordering::SeqCst);
+        return;
+    }
+    DEPARTURES.fetch_add(1, Ordering::SeqCst);
+    publish_to_pill(app, |snapshot| {
+        if REVEAL_GEN.load(Ordering::SeqCst) == generation {
+            snapshot.set_state("idle", None);
+        }
+    });
+    let Some(pill) = PillWindow::find(app).filter(|_| REVEAL_GEN.load(Ordering::SeqCst) == generation) else {
+        return;
+    };
+    if let Ok(mut input) = PILL_INPUT.lock() {
+        input.rect = None;
+    }
+    apply_pill_hit_testing(&pill, false);
+    #[cfg(target_os = "linux")]
+    unmap_after_exit(app, generation);
 }
 
 /// Hides the pill once its exit has played. The frontend passes the state it
@@ -1191,19 +1289,24 @@ pub(crate) fn hide_pill(app: &AppHandle) {
         LINUX_PILL_MAPPED.store(false, Ordering::SeqCst);
         pill.hide();
     } else {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(LINUX_EXIT_ANIMATION_MS)).await;
-            if REVEAL_GEN.load(Ordering::SeqCst) == generation {
-                if let Some(pill) = PillWindow::find(&app) {
-                    LINUX_PILL_MAPPED.store(false, Ordering::SeqCst);
-                    pill.hide();
-                }
-            }
-        });
+        unmap_after_exit(app, generation);
     }
     #[cfg(not(target_os = "linux"))]
     let _ = generation;
+}
+
+#[cfg(target_os = "linux")]
+fn unmap_after_exit(app: &AppHandle, generation: u64) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(LINUX_EXIT_ANIMATION_MS)).await;
+        if REVEAL_GEN.load(Ordering::SeqCst) == generation {
+            if let Some(pill) = PillWindow::find(&app) {
+                LINUX_PILL_MAPPED.store(false, Ordering::SeqCst);
+                pill.hide();
+            }
+        }
+    });
 }
 
 /// The dismissed message or recording makes room for the older dictation.
@@ -1340,6 +1443,8 @@ pub(crate) fn native_test_pill(
                 | "paste_failed"
                 | "copied"
                 | "clipboard_warning"
+                | "muted"
+                | "unmuted"
         ) {
             return Err("Unknown pill test state".into());
         }
@@ -1605,13 +1710,23 @@ mod context_replay_tests {
 
     #[test]
     fn terminal_messages_do_not_outlive_their_state() {
-        for state in ["error", "paste_failed", "copied", "clipboard_warning"] {
+        for state in ["error", "paste_failed", "copied", "clipboard_warning", "muted"] {
             let mut snapshot = PillSnapshot::default();
             snapshot.set_state(state, Some("Synthetic status"));
             assert_eq!(snapshot.message.as_deref(), Some("Synthetic status"));
             snapshot.set_state("idle", None);
             assert!(snapshot.message.is_none(), "stale message after {state}");
         }
+    }
+
+    #[test]
+    fn another_name_does_not_show_the_muted_pill_again() {
+        let mut snapshot = PillSnapshot::default();
+        snapshot.set_state("muted", Some("Fold and Laptop requested mute"));
+        let shown = snapshot.state_revision;
+        snapshot.set_message("Fold requested mute");
+        assert_eq!((snapshot.state.as_str(), snapshot.state_revision), ("muted", shown));
+        assert_eq!((snapshot.message.as_deref(), snapshot.message_revision), (Some("Fold requested mute"), snapshot.revision));
     }
 
     #[test]

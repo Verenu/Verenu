@@ -6,7 +6,7 @@ pub(super) const STROKES: usize = 12;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Serialize), serde(rename_all = "lowercase"))]
 pub(super) enum Glyph {
-    Row, Column, Stack, Dial, Spokes, Ring, Check, Bang, Flat, Broken, Micoff,
+    Row, Column, Stack, Dial, Spokes, Ring, Check, Bang, Flat, Broken, Micoff, Silent, Sound,
 }
 
 /// Where a stroke rests, from the glyph's centre.
@@ -84,6 +84,26 @@ pub(super) fn clockwise(i: usize) -> usize {
     (20 - i) % STROKES
 }
 
+/// A loudspeaker, open towards its right side.
+const SPEAKER: [[f64; 2]; 8] = [[-7.0, -2.3], [-4.4, -2.3], [-1.0, -5.2], [-1.0, 0.0], [-1.0, 5.2], [-4.4, 2.3], [-7.0, 2.3], [-7.0, -2.3]];
+/// The strokes beside it: a cross while it is silent, and the waves that the cross turns into.
+const CROSS: [[f64; 4]; 5] = [[2.0, -2.5, 4.5, 0.0], [4.5, 0.0, 7.0, 2.5], [7.0, -2.5, 4.5, 0.0], [4.5, 0.0, 2.0, 2.5], [4.5, 0.0, 4.5, 0.0]];
+const WAVES: [[f64; 3]; 5] = [[4.4, -0.75, 0.0], [4.4, 0.0, 0.75], [8.0, -0.85, -0.28], [8.0, -0.28, 0.28], [8.0, 0.28, 0.85]];
+
+fn speaker(i: usize, silent: bool) -> Stroke {
+    let [x1, y1, x2, y2] = if i < 7 {
+        let ([x1, y1], [x2, y2]) = (SPEAKER[i], SPEAKER[i + 1]);
+        [x1, y1, x2, y2]
+    } else if silent {
+        CROSS[i - 7]
+    } else {
+        let [radius, from, to] = WAVES[i - 7];
+        [from.cos() * radius - 1.0, from.sin() * radius, to.cos() * radius - 1.0, to.sin() * radius]
+    };
+    // Quieter than the marks of a dictation, because it is not about one.
+    Stroke { strength: if silent { 0.74 } else { 1.0 }, ..line(x1, y1, x2, y2, 1.6) }
+}
+
 /// `bar` and `pitch` come from the monitor's pixel grid, so bars stay crisp.
 pub(super) fn glyph(name: Glyph, bar: f64, pitch: f64) -> [Stroke; STROKES] {
     let offset = |i: usize| (i as f64 - (STROKES as f64 - 1.0) / 2.0) * pitch;
@@ -116,6 +136,8 @@ pub(super) fn glyph(name: Glyph, bar: f64, pitch: f64) -> [Stroke; STROKES] {
             Glyph::Micoff if i == 6 => line(0.0, 4.2, 0.0, 6.8, 1.5),
             Glyph::Micoff if i == 7 => stroke(0.0, -2.7, PI / 2.0, 2.0, 4.4),
             Glyph::Micoff => piece([-6.6, -6.6, 6.6, 6.6], 4, i - 8, 1.6),
+            Glyph::Silent => speaker(i, true),
+            Glyph::Sound => speaker(i, false),
         }
     })
 }

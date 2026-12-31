@@ -40,6 +40,10 @@ mod pill {
 
     pub(crate) fn update_pill_state(_app: &AppHandle, _state: &str) {}
 
+    /// The accessibility service asks the bridge who silences this device.
+    pub(crate) fn show_muted_pill(_app: &AppHandle, _who: impl FnOnce() -> Option<String>) {}
+    pub(crate) fn show_unmuted_pill(_app: &AppHandle) {}
+
     pub(crate) fn hide_pill(_app: &AppHandle) {}
 
     /// The sheet in `VerenuDictateActivity` names the app on Android.
@@ -179,7 +183,7 @@ pub(crate) use pill::{
     current_pill_state, dismiss_pill, emit_pill_cleanup, emit_pill_context, emit_pill_stage,
     hide_pill, keep_app_pill, move_pill, pill_model_loading, pill_model_ready, preview_pill_edge, replay_pill_state,
     set_pill_hit_rect, set_pill_interactive, settle_pill, show_clipboard_warning_pill, show_copied_pill,
-    show_pill, update_pill_state,
+    show_muted_pill, show_pill, show_unmuted_pill, update_pill_state,
 };
 use pill::{
     reject_with_pill, show_cancelled_pill, show_error_pill, show_hint_pill, show_interrupted_pill,

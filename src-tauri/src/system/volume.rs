@@ -1559,3 +1559,16 @@ mod windows_mute_state_tests {
         assert_eq!(restored, ["original-output"]);
     }
 }
+
+/// Whether Verenu has silenced this device, and not someone else before it.
+pub(crate) fn is_holding() -> bool {
+    #[cfg(windows)]
+    return MUTED_ENDPOINT.lock().unwrap_or_else(|err| err.into_inner()).active_endpoint.is_some();
+    #[cfg(target_os = "macos")]
+    return !matches!(*RESTORE_STATE.lock().unwrap_or_else(|err| err.into_inner()), MacRestoreState::Idle);
+    #[cfg(target_os = "linux")]
+    return !LINUX_MUTED_SINKS.lock().unwrap_or_else(|err| err.into_inner()).is_empty();
+    // Android decides on its own what there is to mute.
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    return android_mute_requested();
+}

@@ -30,15 +30,18 @@ const PAD: f64 = 14.0;
 /// The explanation takes the first of these widths it fits in with `MAX_DETAIL` lines.
 const DETAIL_W: [f64; 2] = [256.0, 344.0];
 const DETAIL_SIDE_W: [f64; 2] = [220.0, 272.0];
+/// Who silenced this device. Names are short enough already, unless their letters are very wide.
+const MUTED_W: f64 = 320.0;
 const MAX_DETAIL: usize = 7;
 
-/// `Sign` only looks like a button: it shows what is wrong with the microphone.
+/// `Sign` only looks like a button: it shows what is wrong with the microphone. `Unmute` lies
+/// under the speaker and takes clicks on the whole capsule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Button {
-    Dismiss, Cancel, Confirm, Retry, Resume, Copy, More, Sign,
+    Dismiss, Cancel, Confirm, Retry, Resume, Copy, More, Sign, Unmute,
 }
-pub(super) const BUTTONS: [Button; 8] =
-    [Button::Dismiss, Button::Cancel, Button::Confirm, Button::Retry, Button::Resume, Button::Copy, Button::More, Button::Sign];
+pub(super) const BUTTONS: [Button; 9] =
+    [Button::Dismiss, Button::Cancel, Button::Confirm, Button::Retry, Button::Resume, Button::Copy, Button::More, Button::Sign, Button::Unmute];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Serialize), serde(rename_all = "lowercase"))]
@@ -64,7 +67,7 @@ pub(super) struct Input<'a> {
     pub(super) note: &'a str,
     /// The note names an app that is recording, so it is shown in full.
     pub(super) app: bool,
-    /// Shown beside the working glyph.
+    /// Shown beside the working glyph, or above the speaker of a silenced device.
     pub(super) label: &'a str,
     /// What went wrong, or what there is to choose. Its detail is only for an open pill.
     pub(super) notice: Option<&'a Notice>,
@@ -290,6 +293,11 @@ pub(super) fn describe(input: &Input, width: Measure) -> Layout {
         return out;
     }
 
+    if state.is_about_muting() {
+        speaker(&mut out, edge, state == State::Muted, input.label, width);
+        return out;
+    }
+
     match state {
         State::LoadingModel => out.glyph = Glyph::Dial,
         State::Transcribing => out.glyph = Glyph::Spokes,
@@ -314,6 +322,34 @@ pub(super) fn describe(input: &Input, width: Measure) -> Layout {
     out.gx = if mirror { out.w - 16.0 } else { 16.0 };
     out.tx = if mirror { PAD } else { SHORT };
     out
+}
+
+/// Another device keeps this one silent. The speaker holds still under the pointer, and who it
+/// was opens on its inner side.
+fn speaker(out: &mut Layout, edge: PillEdge, silent: bool, label: &str, width: Measure) {
+    out.glyph = if silent { Glyph::Silent } else { Glyph::Sound };
+    if !label.is_empty() {
+        out.text = ellipsis(label, MUTED_W, width);
+        out.tw = width(&out.text);
+        if is_side(edge) {
+            let mirror = edge == PillEdge::Right;
+            out.w = even((SHORT + out.tw + PAD).ceil());
+            out.gx = if mirror { out.w - 16.0 } else { 16.0 };
+            out.tx = if mirror { PAD } else { SHORT };
+        } else {
+            let top = edge == PillEdge::Top;
+            out.w = even((out.tw + 32.0).ceil());
+            out.h = SHORT + LINE + 4.0;
+            out.gx = out.w / 2.0;
+            out.gy = if top { 16.0 } else { out.h - 16.0 };
+            out.tx = (out.w - out.tw) / 2.0;
+            out.ty = if top { SHORT - 3.0 } else { 7.0 };
+        }
+    }
+    if silent {
+        let (x, y) = (out.gx - BUTTON / 2.0, out.gy - BUTTON / 2.0);
+        out.button(Button::Unmute, x, y);
+    }
 }
 
 /// A sign, a few words, and buttons where the normal ones are: dismiss first and

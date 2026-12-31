@@ -125,6 +125,16 @@ const SCENARIOS: Scenario[] = [
     .state(2101, 'processing', { stage: 'transcribing' }).more(2901, { stage: 'cleaning' }).more(3301, { edge: 'top' }).state(4401, 'done').end(6400),
   story('the preview in Settings', { edge: 'left' })
     .state(1, 'preview', { edge: 'left' }).more(171, { edge: 'bottom' }).end(4000),
+  story('another device silences this one, and a click ends it')
+    .state(1, 'muted', { message: 'Fold requested mute' }).then(601, 'hover', true)
+    .more(1201, { message: 'Fold and Laptop requested mute' }).then(1901, 'hover', false).then(2401, 'hover', true)
+    .then(2901, 'press', 'unmute').state(2921, 'unmuted').end(4600),
+  story('a dictation on a silenced device', { edge: 'right', scale: 1.25, ratio: 1.25 })
+    .state(1, 'muted', { message: 'A device with a name that is far too long for a pill requested mute' }).then(401, 'hover', true)
+    .state(1001, 'recording').state(1061, 'idle').state(1401, 'muted', { message: 'Fold requested mute' })
+    .state(2001, 'recording').talk(2021, 3001).state(3001, 'idle').state(3601, 'muted', { message: 'Fold requested mute' }).more(4001, { edge: 'top' }).then(4601, 'hover', true).state(5201, 'idle').end(6000),
+  story('silenced with reduced motion', { edge: 'left' })
+    .then(1, 'reduced', true).state(3, 'muted', { message: 'Fold requested mute' }).then(501, 'hover', true).state(1201, 'unmuted').end(2600),
   story('a tap that never shows, and a quick second dictation')
     .state(1, 'recording').state(101, 'idle').state(301, 'recording').talk(321, 901).state(901, 'processing').state(1001, 'done').state(1301, 'recording').talk(1321, 1901).state(1901, 'idle').end(2800),
 ];
@@ -216,7 +226,7 @@ function play(scenario: Scenario) {
   };
   const press = {
     dismiss: () => controller.dismiss(), cancel: controller.cancel, confirm: controller.confirm,
-    retry: controller.act, resume: controller.act, copy: controller.act, more: () => controller.toggleAll(), sign: () => {},
+    retry: controller.act, resume: controller.act, copy: controller.act, more: () => controller.toggleAll(), sign: () => {}, unmute: controller.unmute,
   };
   const events = [...scenario.events];
   return (async () => {

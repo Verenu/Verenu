@@ -55,6 +55,7 @@
     copy: act,
     more: () => controller.toggleAll(),
     sign: () => {},
+    unmute: () => void controller.unmute(),
   };
 
   onMount(() => {
@@ -86,7 +87,7 @@
         if (view.state === 'transcribing' && isListening(shown)) countRun();
         shown = view.state;
         const audio = isListening(view.state) ? describeAudioStatus(view.audio) : '';
-        label = ['Dictation', view.context, audio].filter(Boolean).join('. ');
+        label = view.state === 'muted' ? view.message : ['Dictation', view.context, audio].filter(Boolean).join('. ');
         allShown = view.all;
         engine.show({ ...view });
         dumpExtras = {
@@ -169,6 +170,7 @@
   const LABELS: Record<ButtonName, string> = {
     dismiss: 'Dismiss', cancel: 'Cancel', confirm: 'Confirm', retry: 'Retry',
     resume: 'Undo — keep recording', copy: 'Copy to clipboard', more: 'Show every step', sign: '',
+    unmute: 'Unmute this device',
   };
   const ICONS = { more: 'chevronUp', retry: 'refresh', resume: 'undo', copy: 'copy' } as const;
   const iconOf = (name: ButtonName) => ICONS[name as keyof typeof ICONS];
@@ -198,7 +200,7 @@
           bind:this={buttons[name]}
           onmousedown={(event) => event.preventDefault()}
           onclick={() => { report.press(); press[name](); }}
-        >{#if name !== 'sign'}<span class="face">{#if iconOf(name)}{@render icon(iconOf(name))}{:else}<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
+        >{#if name !== 'sign'}<span class="face">{#if iconOf(name)}{@render icon(iconOf(name))}{:else if name !== 'unmute'}<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
             >{#if name === 'confirm'}<path d="M4 8.4l2.7 2.7 5.3-6" />{:else}<path d="M4.9 4.9l6.2 6.2M11.1 4.9l-6.2 6.2" />{/if}</svg>{/if}</span>{/if}{#if name === 'sign' || name === 'confirm'}<span
             class="signs" aria-hidden="true"><i class="micoff">{@render icon('micOff')}</i><i class="warning">{@render icon('warning')}</i></span>{/if}</button>
       {/each}
@@ -240,6 +242,8 @@
     will-change: transform, opacity;
   }
   .control:disabled { pointer-events: none; }
+  /* The capsule cuts this off, so all of it takes the click. */
+  .unmute::before { content: ''; position: absolute; inset: -400px; }
   /* Icons stay level while the pill rotates to another edge. */
   .face, .signs { rotate: var(--level, 0rad); }
   .face {

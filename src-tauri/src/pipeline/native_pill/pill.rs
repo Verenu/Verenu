@@ -69,7 +69,10 @@ impl Host for Stage {
         self.shown = view.state;
         let audio = if view.state.is_listening() { view.audio.describe() } else { "" };
         let parts = ["Dictation", view.context.as_deref().unwrap_or_default(), audio];
-        self.label = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(". ");
+        self.label = match view.state {
+            State::Muted => view.message.clone(),
+            _ => parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(". "),
+        };
         self.engine.show(now, view);
         self.drain()
     }
@@ -184,6 +187,7 @@ impl Pill {
             Button::Confirm => host.command(Command::Confirm),
             Button::Retry | Button::Resume | Button::Copy => self.controller.act(host),
             Button::More => self.controller.toggle_all(now, host),
+            Button::Unmute => host.command(Command::Unmute),
             Button::Sign => {}
         }
     }

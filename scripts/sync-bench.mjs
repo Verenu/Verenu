@@ -349,8 +349,7 @@ class Lab {
   async muting() {
     this.shape(LINKS[this.link].netem);
     await this.devices(Number(args.seed ?? 1), { contexts: 1, terms: 1, history: 1, peerHistory: 1 });
-    const older = !!args.other;
-    const names = ['first', older ? 'older second' : 'second'];
+    const names = ['first', args.other ? 'older second' : 'second'];
     const record = (step, ok, more = {}) => this.record({ scenario: 'muting', step, missed: ok ? 0 : 1, ...more });
     const state = (index) => this.pair[index].send('muting');
     const until = async (index, wanted, limit = 5000) => {
@@ -362,12 +361,15 @@ class Lab {
         await sleep(25);
       }
     };
+    // The first versions with this had one setting for both, and pairing turned nothing on.
+    let older = false;
     const choose = async (index, asks, allows) => {
       await this.pair[index].send('set', { key: 'sync_muting_enabled', value: asks });
       if (!(older && index)) await this.pair[index].send('set', { key: 'sync_mute_allowed', value: allows });
     };
 
     await this.connect();
+    older = !!args.other && (await until(1, ({ allows }) => allows === true, 2000)).ms === null;
     for (const index of older ? [0] : [0, 1]) {
       const { ms, seen } = await until(index, ({ asks, allows }) => asks === true && allows === true);
       record(`a new pair turns both on, ${names[index]} device`, ms !== null, seen);
@@ -401,6 +403,33 @@ class Lab {
 
     await choose(0, true, true);
     await choose(1, true, true);
+    // A click on the pill of the first device, while the second one speaks.
+    const speak = (on) => this.pair[1].send('speak', { on });
+    const stays = async (wanted, ms) => {
+      for (const started = Date.now(); Date.now() - started < ms; await sleep(25)) if (!wanted(await state(0))) return false;
+      return true;
+    };
+    await speak(true);
+    const named = await until(0, ({ by }) => !!by);
+    record('the muted device says who asked', named.ms !== null && named.seen.muted, { ms: named.ms });
+    await this.pair[0].send('unmute');
+    const clicked = await until(0, ({ muted, by }) => !muted && !by, 300);
+    record('a click unmutes at once', clicked.ms !== null, { ms: clicked.ms });
+    // Several heartbeats, and longer than the lease of a mute.
+    record('it stays unmuted for the rest of the dictation', await stays(({ muted, by }) => !muted && !by, 9000));
+    if (!older) record('the click does not look like a refusal', (await state(1)).refused === false);
+    this.cut();
+    await sleep(9000);
+    this.restore();
+    record('also after the connection broke and came back', await stays(({ muted, by }) => !muted && !by, 12000));
+    await speak(false);
+    await sleep(500);
+    await speak(true);
+    const next = await until(0, ({ muted, by }) => muted && !!by);
+    record('the next dictation mutes again', next.ms !== null, { ms: next.ms });
+    await speak(false);
+    await until(0, ({ muted, by }) => !muted && !by);
+
     await this.pair[0].send('set', { key: 'sync_pause_media', value: false });
     await this.pair[1].send('speak', { on: true });
     const onlyMuted = await until(0, (seen) => seen.muted);

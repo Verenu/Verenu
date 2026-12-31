@@ -542,6 +542,7 @@ fn state_payload(state: &BridgeState) -> Value {
         "lifecycle": lifecycle,
         "dictationActive": dictation_active,
         "audioMuteRequested": crate::system::volume::android_mute_requested(),
+        "mutedBy": state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).and_then(|sync| sync.muted_by()),
         // The service looks more often while another device may ask for silence at any moment.
         "syncMutingEnabled": may_be_muted,
         "pillStage": last_pill_stage(),
@@ -894,6 +895,16 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
                 }
             }
             ok(json!({}))
+        }
+        ("POST", "/v1/unmute") => {
+            let Some(sync) = state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).map(|sync| sync.inner().clone()) else {
+                return err(503, "Service Unavailable", "backend not ready");
+            };
+            // What played is asked to go on, which can take a moment.
+            match tokio::task::spawn_blocking(move || sync.overrule_mutes()).await {
+                Ok(()) => ok(json!({})),
+                Err(_) => err(500, "Internal Server Error", "could not turn the sound back on"),
+            }
         }
         ("POST", "/v1/pill/position") => {
             let value = str_field("value");
@@ -1466,6 +1477,9 @@ mod tests {
         let (addr, token) = spawn_test_server().await;
         let (status, body) = roundtrip(addr, &authed(&token, "GET", "/v1/state", "")).await;
         assert_eq!(status, 200);
+        assert!(body["mutedBy"].is_null());
+        // There is no app behind this bridge, so nobody can be overruled.
+        assert_eq!(roundtrip(addr, &authed(&token, "POST", "/v1/unmute", "")).await.0, 503);
         assert_eq!(body["ok"], true);
         assert!(body["pendingInsertion"].is_null());
     }

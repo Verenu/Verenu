@@ -11,6 +11,7 @@ pub(super) fn name(button: Button) -> &'static str {
         Button::Resume => "Undo, keep recording",
         Button::Copy => "Copy to clipboard",
         Button::More => "Show every step",
+        Button::Unmute => "Unmute this device",
         Button::Sign => "",
     }
 }

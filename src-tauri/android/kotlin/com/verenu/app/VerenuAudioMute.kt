@@ -54,8 +54,12 @@ class VerenuAudioMute(context: Context) {
             false
         }
 
-    private companion object {
-        const val PREFERENCES = "verenu_media_mute"
-        const val OWNED_VOLUME = "owned_media_volume"
+    companion object {
+        private const val PREFERENCES = "verenu_media_mute"
+        private const val OWNED_VOLUME = "owned_media_volume"
+
+        /** Whether Verenu keeps the phone silent now. Not if it was silent already, or the user turned it up. */
+        fun holds(context: Context): Boolean =
+            context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).contains(OWNED_VOLUME)
     }
 }

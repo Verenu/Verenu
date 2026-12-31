@@ -10,6 +10,9 @@ import android.graphics.RectF
 import android.graphics.Region
 import android.os.Build
 import android.os.SystemClock
+import android.text.TextPaint
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -40,6 +43,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
 
     interface Listener {
         fun onPillTap()
+        /** Someone wants to hear something, although another device asked for silence. */
+        fun onPillUnmute()
         fun onPillCancel()
         fun onPillHoldStart()
         fun onPillHoldEnd()
@@ -53,6 +58,13 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     }
 
     enum class State { IDLE, STARTING, RECORDING, TRANSCRIBING, CLEANING, INSERTING, DONE, ERROR }
+
+    /**
+     * Another device keeps this one silent. [who] names it, [heard] is the moment after the user
+     * turned the sound back on, and [alone] means there is nothing to dictate into, so the
+     * speaker does not share the pill with the microphone.
+     */
+    data class Muted(val who: String, val heard: Boolean, val alone: Boolean)
 
     private class Palette(val body: Int, val line: Int, val ink: Int, val danger: Int, val shade: Float)
 
@@ -84,7 +96,16 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         private const val INK = W + 6
         private const val RIM = W + 9
         private const val SIZE = W + 12
-        private const val COUNT = W + 13
+        /** Which end of a longer capsule the mark is at, how much of the name and of the second mark shows, and how far its cross has turned into waves. */
+        private const val END = W + 13
+        private const val LABEL = W + 14
+        private const val PAIR = W + 15
+        private const val HEARD = W + 16
+        private const val COUNT = W + 17
+
+        /** The microphone and the speaker side by side. */
+        private const val BOTH = 66f
+        private const val NAMED_MS = 2_000L
 
         private val GROW = VerenuFeel(18.5, 0.82)
         private val SHRINK = VerenuFeel(23.0, 0.9)
@@ -123,6 +144,10 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     private var state = State.IDLE
     private var retry = false
     private var held = false
+    private var muted: Muted? = null
+    /** Says who it was for a moment, then folds to the mark. */
+    private var named = false
+    private var label = ""
     private var glyph = Glyph.MIC
     private var alignX = 0.5f
     private var alignY = 0.5f
@@ -154,7 +179,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     val shownWidth get() = p[W]
     val shownHeight get() = p[H]
 
-    private val main = button("Dictate") { listener?.onPillTap() }
+    private val main = button("Dictate") { if (speaking()?.alone == true) unmute() else listener?.onPillTap() }
+    private val sound = button("Unmute") { unmute() }
     private val cancel = button("Cancel dictation") { listener?.onPillCancel() }
     private val confirm = button("Stop and type") { listener?.onPillTap() }
 
@@ -170,7 +196,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     private var downRawY = 0f
     private var speed: VelocityTracker? = null
     private val longPress = Runnable {
-        gesture.longPress(state == State.IDLE || state == State.DONE, SystemClock.uptimeMillis()).forEach(::dispatch)
+        val canDictate = (state == State.IDLE || state == State.DONE) && pressedButton() === main && speaking()?.alone != true
+        gesture.longPress(canDictate, SystemClock.uptimeMillis()).forEach(::dispatch)
     }
 
     init {
@@ -178,7 +205,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         for (i in ANGLE until HALF) springs.near[i] = 0.012f
         for (i in GLOW until W) springs.near[i] = 0.01f
         for (i in SHOWN..LIFT) springs.near[i] = 0.006f
-        for (i in INK until COUNT) springs.near[i] = 0.5f
+        for (i in INK until END) springs.near[i] = 0.5f
+        for (i in END until COUNT) springs.near[i] = 0.01f
         springs.snap(SHOWN, 0f)
         springs.snap(VEIL, 1f)
         aim(jump = true)
@@ -212,6 +240,36 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     }
     private var retryShown = false
 
+    /** Shows who keeps this device silent. A dictation here comes first. */
+    fun setMuted(next: Muted?) {
+        val before = muted
+        if (before == next) return
+        muted = next
+        if (next != null && before == null && next.alone) {
+            named = true
+            postDelayed(fold, NAMED_MS)
+        } else if (next == null || next.heard || !next.alone) {
+            named = false
+            removeCallbacks(fold)
+        }
+        if (next != null) {
+            val most = resources.displayMetrics.widthPixels * 0.75f - size * 1.5f
+            label = TextUtils.ellipsize("Muted by ${next.who}", words, most, TextUtils.TruncateAt.END).toString()
+        }
+        aim(jump = p[SHOWN] < 0.05f)
+    }
+
+    private val fold = Runnable {
+        named = false
+        aim()
+    }
+
+    private fun unmute() {
+        if (speaking()?.heard == false) listener?.onPillUnmute()
+    }
+
+    private fun speaking() = muted.takeIf { state == State.IDLE }
+
     /** While the thumb holds the pill there is nothing to press, so it has no buttons. */
     fun setHeld(value: Boolean) {
         if (held == value) return
@@ -240,7 +298,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         alignY = y
         val turned = this.upright != upright
         this.upright = upright
-        if (turned) {
+        if (turned || muted != null) {
             aim()
         } else {
             fitWindow()
@@ -272,8 +330,10 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     /** Points every spring at where the current state rests. */
     private fun aim(jump: Boolean = false) {
         val before = glyph
+        val speaking = speaking()
+        val both = speaking != null && !speaking.alone
         glyph = when (state) {
-            State.IDLE -> Glyph.MIC
+            State.IDLE -> if (speaking?.alone != true) Glyph.MIC else if (speaking.heard) Glyph.SOUND else Glyph.SILENT
             State.STARTING, State.RECORDING -> if (upright) Glyph.COLUMN else Glyph.ROW
             State.TRANSCRIBING -> Glyph.SPOKES
             State.CLEANING, State.INSERTING -> Glyph.RING
@@ -281,8 +341,19 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
             State.ERROR -> if (retry && (retryShown || before == Glyph.RETRY)) Glyph.RETRY else Glyph.BANG
         }
         val long = size + ((if (hands()) HANDS else if (listening()) VOICE else SHORT) - SHORT) * unit
-        val w = if (upright) size else long
-        val h = if (upright) long else size
+        val w = when {
+            speaking != null && named -> size + words.measureText(label) + 6 * unit
+            both && !upright -> size + (BOTH - SHORT) * unit
+            upright -> size
+            else -> long
+        }
+        val h = if (both && upright) size + (BOTH - SHORT) * unit else if (upright) long else size
+        // The mark stays at the end that the capsule grows away from.
+        val end = if (speaking == null) 0f else if ((if (both && upright) alignY else alignX) > 0.5f) 1f else -1f
+        if (max(p[W], p[H]) - p[SIZE] < unit) springs.snap(END, end) else springs.aim(END, end, GROW)
+        springs.aim(LABEL, if (speaking != null && named) 1f else 0f, if (named) GLOWS else LEAVE)
+        springs.aim(PAIR, if (both) 1f else 0f, if (both) GLOWS else LEAVE)
+        springs.aim(HEARD, if (speaking?.heard == true) 1f else 0f, INKS[0])
         springs.aim(W, w, if (w < p[W]) SHRINK else GROW)
         springs.aim(H, h, if (h < p[H]) SHRINK else GROW)
         springs.aim(SIZE, size, if (size < p[SIZE]) SHRINK else GROW)
@@ -330,16 +401,20 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
 
     private fun describeButtons() {
         main.contentDescription = when (state) {
-            State.IDLE -> "Dictate"
+            State.IDLE -> if (speaking()?.alone == true) unmuteWords() else "Dictate"
             State.STARTING, State.RECORDING -> "Recording. Stop and type"
             State.ERROR -> if (retry) "Dictation failed. Try again" else "Dictation failed"
             State.DONE -> "Done"
             else -> "Writing your text"
         }
+        sound.contentDescription = unmuteWords()
+        sound.visibility = if (speaking()?.alone == false) VISIBLE else GONE
         val visible = if (hands()) VISIBLE else GONE
         cancel.visibility = visible
         confirm.visibility = visible
     }
+
+    private fun unmuteWords() = muted?.let { if (it.heard) "Sound is back on" else "Muted by ${it.who}. Unmute this device" }
 
     // ---------- the window ----------
 
@@ -349,7 +424,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
 
     private fun fitWindow(atRest: Boolean = false) {
         if (!steady) return resizeWindow(atRest)
-        val side = ceil(max(size, SIZE_DP * density) + (HANDS - SHORT) * unit * 2).toInt() + pad * 2
+        val side = ceil(max(size, SIZE_DP * density) + max((HANDS - SHORT) * unit, t[W] - size) * 2).toInt() + pad * 2
         val changed = side > windowWidth
         if (changed) {
             windowWidth = side
@@ -400,6 +475,15 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         } else {
             cancel.layout(x, y, x + end, y + h)
             confirm.layout(x + w - end, y, x + w, y + h)
+        }
+        if (speaking()?.alone == false) {
+            // Across from the microphone.
+            val far = t[END] < 0f
+            if (upright) {
+                sound.layout(x, if (far) y + h / 2 else y, x + w, if (far) y + h else y + h / 2)
+            } else {
+                sound.layout(if (far) x + w / 2 else x, y, if (far) x + w else x + w / 2, y + h)
+            }
         }
         // Pulling the pill off the edge must not also be Android's back gesture.
         if (Build.VERSION.SDK_INT >= 29) {
@@ -507,7 +591,15 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     private fun pressedButton(): View = when {
         cancel.visibility == VISIBLE && inside(cancel) -> cancel
         confirm.visibility == VISIBLE && inside(confirm) -> confirm
+        sound.visibility == VISIBLE && within(sound) -> sound
         else -> main
+    }
+
+    /** Without the slack the other two have, because the microphone is right beside it. */
+    private fun within(view: View): Boolean {
+        val middle = if (upright) (main.top + main.bottom) / 2 else (main.left + main.right) / 2
+        val at = if (upright) downY else downX
+        return if (t[END] < 0f) at >= middle else at < middle
     }
 
     private fun inside(view: View) = if (upright) {
@@ -574,6 +666,7 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     override fun onDetachedFromWindow() {
         removeCallbacks(longPress)
         removeCallbacks(settle)
+        removeCallbacks(fold)
         gesture.up(cancelled = true).forEach { dispatch(it, cancelled = true) }
         stop()
         super.onDetachedFromWindow()
@@ -644,6 +737,11 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val words = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Larger text in Android's settings must still fit the pill.
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13f, resources.displayMetrics).coerceAtMost(17 * density)
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+    }
     private val rect = RectF()
     private val curve = Path()
 
@@ -671,8 +769,9 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         fill.clearShadowLayer()
 
         val veil = p[VEIL].coerceIn(0f, 1f)
-        val cx = left + w / 2
-        val cy = top + h / 2
+        val end = p[END].coerceIn(-1f, 1f) / 2
+        val cx = left + w / 2 + end * (w - p[SIZE])
+        val cy = top + h / 2 + end * (h - p[SIZE])
         val u = unit
         for (i in 0 until STROKES) {
             val glow = p[GLOW + i].coerceIn(0f, 1f) * veil
@@ -696,6 +795,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
                 canvas.drawPath(curve, pen)
             }
         }
+        drawName(canvas, left, cx, cy, w, veil)
+        drawSpeaker(canvas, left + w - (cx - left), top + h - (cy - top), left + w / 2, top + h / 2, veil)
         drawButtons(canvas, left, top, w, h, u, p[BUTTONS].coerceIn(0f, 1f) * veil)
 
         val hair = max(1f, density * 0.75f)
@@ -714,6 +815,49 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
             coverSize > 0 -> Unit
             alignX == 0f || alignX == 1f -> canvas.translate(if (alignX == 1f) far else -far, 0f)
             alignY == 0f || alignY == 1f -> canvas.translate(0f, if (alignY == 1f) far else -far)
+        }
+    }
+
+    private fun drawName(canvas: Canvas, left: Float, cx: Float, cy: Float, w: Float, shown: Float) {
+        // It comes with the room it needs, so it never sits on the mark or outside the capsule.
+        val room = ((w - p[SIZE]) / max(1f, words.measureText(label))).coerceIn(0f, 1f)
+        val alpha = p[LABEL].coerceIn(0f, 1f) * room * room * shown
+        if (alpha < 0.02f) return
+        words.color = mix(palette.body, palette.ink, 0.88f * alpha)
+        val inner = p[SIZE] / 2 - 2 * unit
+        val x = if (p[END] < 0f) cx + inner else cx - inner - words.measureText(label)
+        canvas.save()
+        canvas.clipRect(left, cy - p[SIZE] / 2, left + w, cy + p[SIZE] / 2)
+        canvas.drawText(label, x, cy - (words.ascent() + words.descent()) / 2, words)
+        canvas.restore()
+    }
+
+    /** The speaker beside the microphone, and the line between them. */
+    private fun drawSpeaker(canvas: Canvas, x: Float, y: Float, middleX: Float, middleY: Float, shown: Float) {
+        val room = ((max(p[W], p[H]) - p[SIZE]) / ((BOTH - SHORT) * unit)).coerceIn(0f, 1f)
+        val alpha = p[PAIR].coerceIn(0f, 1f) * room * room * shown
+        if (alpha < 0.02f) return
+        pen.color = mix(palette.body, palette.ink, 0.16f * alpha)
+        pen.strokeWidth = max(1f, density)
+        val reach = 7 * unit
+        if (upright) canvas.drawLine(middleX - reach, middleY, middleX + reach, middleY, pen)
+        else canvas.drawLine(middleX, middleY - reach, middleX, middleY + reach, pen)
+
+        val heard = p[HEARD].coerceIn(0f, 1f)
+        val from = VerenuPillGlyphs.of(Glyph.SILENT)
+        val to = VerenuPillGlyphs.of(Glyph.SOUND)
+        for (i in 0 until STROKES) {
+            val o = i * VerenuPillGlyphs.FIELDS
+            fun at(field: Int) = from[o + field] + (to[o + field] - from[o + field]) * heard
+            val turn = (to[o + 2] - from[o + 2]).let { it - (it / PI).roundToInt() * PI.toFloat() }
+            val angle = from[o + 2] + turn * heard
+            pen.color = mix(palette.body, palette.ink, at(5) * alpha)
+            pen.strokeWidth = at(4) * unit
+            val dx = cos(angle) * at(3) * unit
+            val dy = sin(angle) * at(3) * unit
+            val sx = x + at(0) * unit
+            val sy = y + at(1) * unit
+            canvas.drawLine(sx - dx, sy - dy, sx + dx, sy + dy, pen)
         }
     }
 
@@ -762,5 +906,5 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
     }
 
     fun debugDescribe() =
-        "pill state=$state glyph=$glyph ${p[W].toInt()}x${p[H].toInt()} window=${windowWidth}x$windowHeight shown=${p[SHOWN]} running=$running"
+        "pill state=$state glyph=$glyph muted=${muted?.let { if (it.alone) "alone" else "beside" }} ${p[W].toInt()}x${p[H].toInt()} window=${windowWidth}x$windowHeight shown=${p[SHOWN]} running=$running"
 }

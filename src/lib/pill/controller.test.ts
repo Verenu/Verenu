@@ -26,6 +26,8 @@ function setup() {
     if (update.state !== undefined) {
       snapshot.state_revision = snapshot.message_revision = revision;
       if (update.message === undefined) snapshot.message = null;
+    } else if (update.message !== undefined) {
+      snapshot.message_revision = revision;
     }
     if (update.stage !== undefined) snapshot.stage_revision = revision;
     if (update.context !== undefined) snapshot.context_revision = revision;
@@ -369,4 +371,43 @@ it('knows when the wait for the text began', () => {
   vi.advanceTimersByTime(800);
   send({ stage: 'cleaning' });
   expect(pill.view.workingSince).toBe(stopped);
+});
+
+it('names who silenced this device while pointed at, and follows who is left', () => {
+  const { pill, send } = setup();
+  send({ state: 'muted', message: 'Fold and Laptop requested mute' });
+  expect(pill.view).toMatchObject({ state: 'muted', open: false });
+  vi.advanceTimersByTime(60_000);
+  expect(pill.view.state).toBe('muted');
+  pill.point(true);
+  vi.advanceTimersByTime(150);
+  send({ message: 'Fold requested mute' });
+  expect(pill.view).toMatchObject({ state: 'muted', open: true, message: 'Fold requested mute' });
+});
+
+it('ends a mute, and then leaves from under the pointer', () => {
+  const { pill, invoke, send } = setup();
+  send({ state: 'muted', message: 'Fold requested mute' });
+  pill.point(true);
+  vi.advanceTimersByTime(150);
+  void pill.unmute();
+  expect(invoke).toHaveBeenLastCalledWith('overrule_mutes');
+  send({ state: 'unmuted' });
+  expect(pill.view).toMatchObject({ state: 'unmuted', open: false });
+  vi.advanceTimersByTime(800);
+  expect(pill.view.state).toBe('idle');
+  expect(invoke).toHaveBeenLastCalledWith('hide_dictation_pill', { expectedState: 'unmuted' });
+});
+
+it('gives way to a dictation on this device, but not to a tap of its shortcut', () => {
+  const { pill, states, send } = setup();
+  send({ state: 'muted', message: 'Fold requested mute' });
+  send({ state: 'recording' });
+  vi.advanceTimersByTime(TAP_DELAY_MS - 1);
+  send({ state: 'idle' });
+  expect(states).toEqual(['muted', 'idle']);
+  send({ state: 'muted', message: 'Fold requested mute' });
+  send({ state: 'recording' });
+  vi.advanceTimersByTime(TAP_DELAY_MS);
+  expect(pill.view.state).toBe('recording');
 });

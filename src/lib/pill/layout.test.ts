@@ -9,7 +9,7 @@ import { MAX_ROWS } from './card';
 
 const metrics = { text: (text: string) => text.length * 7 };
 const STATES: PillState[] = [
-  'recording', 'handsfree', 'loading_model', 'transcribing', 'cleaning', 'pasting', 'done',
+  'recording', 'handsfree', 'loading_model', 'transcribing', 'cleaning', 'pasting', 'done', 'muted', 'unmuted',
 ];
 const TEXTS = ['', 'Short', 'A sentence that runs on for long enough to need a second line', 'word '.repeat(120).trim(), 'x'.repeat(400)];
 
@@ -45,7 +45,8 @@ group.each(PILL_EDGES.map(({ id }) => id))('on the %s edge', (edge) => {
           expect(box.y).toBeGreaterThanOrEqual(3);
           expect(box.y + box.h).toBeLessThanOrEqual(l.h - 3);
         }
-        const rest = [...boxes, { x: l.gx - 7, y: l.gy - 7, w: 14, h: 14 }];
+        // The button that ends a mute is the speaker itself.
+        const rest = [...boxes.filter(() => state !== 'muted'), { x: l.gx - 7, y: l.gy - 7, w: 14, h: 14 }];
         const listening = state === 'recording' || state === 'handsfree';
         const all = words && !listening ? [...rest, words] : rest;
         all.forEach((a, i) => all.slice(i + 1).forEach((b) => {
@@ -55,6 +56,19 @@ group.each(PILL_EDGES.map(({ id }) => id))('on the %s edge', (edge) => {
       }
     });
   }
+
+  test('the speaker holds still while the name of the device opens', () => {
+    const at = (label: string) => {
+      const l = describe(input({ edge, state: 'muted', label }), metrics);
+      return { l, mark: [originX(edge, l.w) + l.gx, originY(edge, l.h) + l.gy] };
+    };
+    const [closed, open] = [at(''), at('Fold requested mute')];
+    expect([closed.l.w, closed.l.h]).toEqual([32, 32]);
+    expect(open.mark).toEqual(closed.mark);
+    expect(open.l.text).toBe('Fold requested mute');
+    expect(open.l.buttons.unmute).toEqual([open.l.gx - 12, open.l.gy - 12]);
+    expect(describe(input({ edge, state: 'unmuted' }), metrics).buttons).toEqual({});
+  });
 
   test('an app that is recording is named in full', () => {
     for (const note of ['App: Notes', `App: ${'W'.repeat(40)}`, `Browser: …${'x'.repeat(34)}\nCan’t hear you`]) {

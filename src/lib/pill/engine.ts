@@ -509,7 +509,8 @@ export function createPillEngine(
     const trouble = troubleOf(view);
     const notice = noticeOf(view);
 
-    const label = state === 'loading_model' ? (slow ? LOADING[view.loading] : '')
+    const label = state === 'muted' ? (view.open ? view.message : '')
+      : state === 'loading_model' ? (slow ? LOADING[view.loading] : '')
       : isWorking(state) && (slow || explain()) ? LABELS[state as keyof typeof LABELS] : '';
     const wanted = describe({
       edge, state, note: note(), app: view.app, label, trouble,
@@ -577,7 +578,7 @@ export function createPillEngine(
     interactive = live;
     el.pill.classList.toggle('live', interactive);
     el.stage.dataset.state = state;
-    onRest({ rect: { x: ox, y: oy, width: next.w, height: next.h }, interactive, text: notice ? [notice.text, notice.detail].filter(Boolean).join('. ') : troubleText(trouble) || next.text.replace(/\n/g, ' ') });
+    onRest({ rect: { x: ox, y: oy, width: next.w, height: next.h }, interactive, text: state === 'muted' ? view.message : state === 'unmuted' ? 'Unmuted' : notice ? [notice.text, notice.detail].filter(Boolean).join('. ') : troubleText(trouble) || next.text.replace(/\n/g, ' ') });
     wake();
   }
 

@@ -9,6 +9,8 @@ use crate::pipeline::pill_position::PillEdge;
 pub(super) enum State {
     Idle, Recording, Handsfree, LoadingModel, Transcribing, Cleaning, Pasting, Done, Error, Cancelled, Interrupted,
     PasteFailed, Copied, ClipboardWarning,
+    /// Another device dictates and keeps this one silent, or the user has just ended that.
+    Muted, Unmuted,
 }
 
 impl State {
@@ -18,6 +20,10 @@ impl State {
 
     pub(super) fn is_working(self) -> bool {
         matches!(self, Self::LoadingModel | Self::Transcribing | Self::Cleaning | Self::Pasting)
+    }
+
+    pub(super) fn is_about_muting(self) -> bool {
+        matches!(self, Self::Muted | Self::Unmuted)
     }
 
     fn is_cancelled(self) -> bool {
@@ -101,6 +107,7 @@ pub(super) enum Command {
     Resume,
     DismissCancelled,
     Copy,
+    Unmute,
 }
 
 /// Whoever shows the view and carries out commands.
@@ -121,6 +128,8 @@ const STAGE_MIN_MS: f64 = 400.0;
 const TAP_DELAY_MS: f64 = 140.0;
 const DONE_MS: f64 = 1100.0;
 const COPIED_MS: f64 = 1500.0;
+/// Long enough to see that the sound is back.
+const UNMUTED_MS: f64 = 800.0;
 const NOTICE_MS: f64 = 5000.0;
 const ACTIONABLE_MS: f64 = 10_000.0;
 /// People pause before they speak, so silence is not a problem right away.
@@ -306,9 +315,16 @@ impl Controller {
         }
         self.view.demo = incoming == "preview";
         match incoming {
-            "recording" if self.view.state == State::Idle => self.set(Timer::Appear, now + TAP_DELAY_MS),
+            "recording" if self.view.state == State::Idle || self.view.state.is_about_muting() => self.set(Timer::Appear, now + TAP_DELAY_MS),
             "recording" => self.show(now, host, State::Recording),
             "handsfree" => self.show(now, host, State::Handsfree),
+            "muted" => self.show(now, host, State::Muted),
+            "unmuted" => {
+                self.clear(&[Timer::Point]);
+                self.view.open = false;
+                self.show(now, host, State::Unmuted);
+                self.leave_after(now, UNMUTED_MS);
+            }
             "processing" => {
                 if !was_working {
                     self.view.working_since = now;
@@ -527,7 +543,8 @@ impl Controller {
                 }
             }
             Timer::Fail => self.fail(now, host),
-            Timer::Leave if self.held => self.leave_after(now, 250.0),
+            // Whoever has just pressed the pill still points at it.
+            Timer::Leave if self.held && self.view.state != State::Unmuted => self.leave_after(now, 250.0),
             Timer::Leave => self.dismiss_now(now, host),
             Timer::Preview => {
                 self.view.demo = false;

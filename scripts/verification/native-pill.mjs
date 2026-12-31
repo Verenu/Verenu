@@ -78,6 +78,11 @@ export async function verifyNativePill({ browser, invoke, directory, screenshot,
     for (const state of ['cancelled', 'interrupted', 'paste_failed', 'copied', 'clipboard_warning']) {
       await show(state, 'Synthetic status'); assertFit(await layout()); await assertInput(state, true);
     }
+    await show('muted', 'Synthetic device requested mute');
+    const silenced = await layout(); assertFit(silenced); await assertInput('muted', true);
+    assert.deepEqual(silenced.controls, ['Unmute this device']);
+    assert.ok(silenced.capsule.width <= 34, 'A silenced device must only show its mark');
+    await screenshot(`${directory}/pill-muted.png`);
     for (let i = 0; i < 3; i++) {
       await show('handsfree', null, 'Everywhere');
       await show('recording', null, 'Everywhere');
@@ -87,7 +92,7 @@ export async function verifyNativePill({ browser, invoke, directory, screenshot,
       assert.ok(recording.capsule.width < handsfree.capsule.width, 'Recording did not return to compact bounds');
     }
     await screenshot(`${directory}/pill-recording.png`);
-    return ['pill-handsfree.png', 'pill-passive-loading.png', 'pill-error.png', 'pill-recording.png'].map(name => `${directory}/${name}`);
+    return ['pill-handsfree.png', 'pill-passive-loading.png', 'pill-error.png', 'pill-muted.png', 'pill-recording.png'].map(name => `${directory}/${name}`);
   } catch (error) {
     verificationFailed = true;
     await screenshot(`${directory}/pill-failure.png`).catch(() => {});

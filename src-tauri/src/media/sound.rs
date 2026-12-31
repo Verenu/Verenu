@@ -271,7 +271,8 @@ impl MuteOwners {
 }
 
 /// The output is muted either way, because a game or a call cannot be paused.
-pub fn set_remote_mute(owner: u64, muted: bool, pause: bool) {
+/// Returns whether this device is silent because of Verenu now, and not of its own accord.
+pub fn set_remote_mute(owner: u64, muted: bool, pause: bool) -> bool {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
     let before = owners.muted();
     let pauses = owners.set_remote(owner, muted, pause);
@@ -279,17 +280,20 @@ pub fn set_remote_mute(owner: u64, muted: bool, pause: bool) {
     if pauses == Some(true) {
         crate::system::media_control::pause_for_others(true);
     }
-    match (before, owners.muted()) {
-        (_, true) => {
-            crate::system::volume::mute();
+    let silent = match (before, owners.muted()) {
+        // An output without a mute can still have what plays on it paused.
+        (_, true) => crate::system::volume::mute() == MuteOutcome::Failed && owners.pauses || crate::system::volume::is_holding(),
+        (true, false) => {
+            crate::system::volume::unmute();
+            false
         }
-        (true, false) => crate::system::volume::unmute(),
-        (false, false) => {}
-    }
+        (false, false) => false,
+    };
     // Once the output is back, so nothing is missed.
     if pauses == Some(false) {
         crate::system::media_control::pause_for_others(false);
     }
+    silent
 }
 
 /// Lets another device mute this one for as long as it lives.

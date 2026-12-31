@@ -11,7 +11,7 @@ use crate::pipeline::steps::{StepKind, StepState};
 use serde_json::{json, Value};
 
 const FRAME_MS: f64 = 16.0;
-const BUTTON_NAMES: [&str; BUTTONS.len()] = ["dismiss", "cancel", "confirm", "retry", "resume", "copy", "more", "sign"];
+const BUTTON_NAMES: [&str; BUTTONS.len()] = ["dismiss", "cancel", "confirm", "retry", "resume", "copy", "more", "sign", "unmute"];
 /// The page's text has been cut to four decimals.
 const CLOSE: f64 = 0.0006;
 
@@ -99,6 +99,7 @@ fn name(command: &Command) -> &'static str {
         Command::Resume => "resume_cancelled_capture",
         Command::DismissCancelled => "dismiss_cancelled_capture",
         Command::Copy => "copy_paste_failure_to_clipboard",
+        Command::Unmute => "overrule_mutes",
     }
 }
 
