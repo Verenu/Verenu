@@ -544,6 +544,9 @@ impl Line {
         self.seal.close(kind, self.pings, 0, &[&[kind], &(self.pings as u16).to_be_bytes()[..]].concat(), body)
     }
 
+    /// What is on its way is out of date. An answer to it says nothing any more.
+    pub fn stop_telling(&mut self) { self.telling = None; }
+
     /// The packets to send now.
     pub fn due(&mut self, now: Instant) -> Vec<Vec<u8>> {
         let mut packets = Vec::new();

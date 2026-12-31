@@ -401,7 +401,7 @@ fn required_scopes(request: &Request) -> Vec<&'static str> {
         "history.page" if request.args.get("include_text") == Some(&Value::Bool(true)) => scopes.extend(["metadata", "history_text"]),
         "save_setting" | "save_hotkey" | "set_autostart" | "delete_custom_provider" => scopes.push("settings_write"),
         "credentials.save" | "credentials.delete" => scopes.push("credentials"),
-        "t3.connect" | "sync_page_open" | "sync_set_device_name" | "sync_set_peer_address" | "sync_pair_connection" | "sync_start_pairing" | "sync_respond_to_pairing" | "sync_cancel_pairing" | "sync_remove_device" | "sync_now" | "sync_pair_again" | "sync_restart" | "pull_t3_skills" | "select_t3_catalog" | "disconnect_t3" => scopes.push("integrations"),
+        "t3.connect" | "sync_set_device_name" | "sync_set_peer_address" | "sync_pair_connection" | "sync_start_pairing" | "sync_respond_to_pairing" | "sync_cancel_pairing" | "sync_remove_device" | "sync_now" | "sync_pair_again" | "sync_restart" | "pull_t3_skills" | "select_t3_catalog" | "disconnect_t3" => scopes.push("integrations"),
         "create_context" | "duplicate_context" | "update_context" | "update_context_settings"
         | "context.patch_settings" | "context.set_pinned" | "save_context_if_unchanged" | "create_sub_app" | "assign_sub_app" | "delete_sub_app" | "update_context_color" | "set_context_pinned"
         | "delete_context" | "assign_context_target" | "remove_context_target"
@@ -1068,7 +1068,7 @@ macro_rules! registry {
             create_sub_app { executable: String, app_name: Option<String>, label: String, icon: Option<String>, title_pattern: String, match_mode: String },
             assign_sub_app { id: i64, context_id: Option<i64> }, delete_sub_app { id: i64 },
             get_api_key_status {}, delete_custom_provider { provider: String },
-            sync_get_status {}, sync_page_open { open: bool }, sync_set_device_name { name: String },
+            sync_get_status {}, sync_set_device_name { name: String },
             sync_set_peer_address { device_uuid: String, address: String },
             sync_pair_connection { details: String }, sync_start_pairing { device_uuid: String },
             sync_respond_to_pairing { code: String, approve: bool }, sync_cancel_pairing {},

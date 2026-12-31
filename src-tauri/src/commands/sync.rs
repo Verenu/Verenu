@@ -46,8 +46,9 @@ pub async fn sync_get_status(app: AppHandle) -> Result<SyncStatusDto, String> {
 /// and ask to pair with it for as long as that goes on.
 #[tauri::command]
 pub async fn sync_page_open(app: AppHandle, open: bool) -> Result<(), String> {
-    // Not every system tells the page that its window was hidden or minimized.
-    let hidden = app.get_webview_window("main").is_some_and(|window| window.is_visible().is_ok_and(|visible| !visible) || window.is_minimized().unwrap_or(false));
+    // Not every system tells the page that its window was hidden or minimized. Android does, and
+    // there the window always claims to be hidden.
+    let hidden = cfg!(desktop) && app.get_webview_window("main").is_none_or(|window| window.is_visible().is_ok_and(|visible| !visible) || window.is_minimized().unwrap_or(false));
     manager(&app)?.note_page(open && !hidden).await;
     Ok(())
 }
