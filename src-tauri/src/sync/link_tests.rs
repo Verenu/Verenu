@@ -810,7 +810,7 @@ async fn a_device_that_does_not_say_how_much_is_left_gets_no_percent() {
     older.set_data_versions((2, 1));
     a.host = Arc::new(older);
     a.pair(&b);
-    fill(&b, 1500);
+    fill(&b, 1200);
     let link = join(&a, &b);
     link.flush().await;
     let seen = link.seen.lock().unwrap().clone();
