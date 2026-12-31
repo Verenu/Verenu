@@ -70,7 +70,6 @@ export type Layout = {
   gx: number;
   gy: number;
   text: string;
-  app?: boolean;
   lines: number;
   tx: number;
   ty: number;
@@ -166,7 +165,6 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
       const cut = () => parts.map((part) => ellipsis(part, 150, metrics.text));
       const rows = input.app ? parts.flatMap((part) => wrap(part, APP_W, metrics.text)).slice(0, MAX_LINES)
         : side ? cut() : [cut().join(' · ')];
-      out.app = input.app;
       out.text = rows.join('\n');
       out.lines = rows.length;
       out.tw = Math.max(...rows.map(metrics.text));
@@ -187,14 +185,14 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
       if (beside) out.buttons = { sign: [x, out.h - 32] };
     } else {
       // Words get their own row on the inner side; the voice row stays put.
-      const row = out.text ? out.lines * LINE + (out.app ? 12 : 2) : 0;
+      const row = out.text ? out.lines * LINE + 2 : 0;
       out.w = Math.max(long, even(out.tw + 32));
       out.h = SHORT + row;
       out.glyph = muted ? 'micoff' : 'row';
       out.gx = out.w / 2 - (beside ? BUTTON / 2 : 0);
       out.gy = edge === 'top' ? 16 : out.h - 16;
       out.tx = (out.w - out.tw) / 2;
-      out.ty = edge === 'top' ? SHORT + (out.app ? 3 : -5) : out.app ? 9 : 7;
+      out.ty = edge === 'top' ? SHORT - 5 : 7;
       const y = out.gy - 12;
       if (hands) out.buttons = { cancel: [out.w / 2 - HANDS / 2 + 4, y], confirm: [out.w / 2 + HANDS / 2 - 28, y] };
       if (beside) out.buttons = { sign: [out.w / 2 + long / 2 - 32, y] };

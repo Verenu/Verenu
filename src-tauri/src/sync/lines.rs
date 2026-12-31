@@ -2,6 +2,7 @@
 //! same number as the TCP port. Where packets do not get through, a connection takes over.
 
 use std::future::Future;
+use std::net::SocketAddrV4;
 use std::sync::atomic::AtomicBool;
 
 use tokio::net::UdpSocket;
@@ -9,7 +10,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::linking::{Carrier, Running};
 use super::*;
-use crate::sync::line::Keys;
+use crate::sync::line::{Keys, MOST_PLACES};
 use crate::sync::link::{self, Arrival, Event, OtherHistory, Setup};
 use crate::sync::office::{News, Office, Order, Post, Target};
 
@@ -38,6 +39,8 @@ pub(super) struct Lines {
     /// Calls that have not been answered, and who wants to know when they are.
     ringing: Mutex<HashMap<String, Vec<oneshot::Sender<()>>>>,
     looked: Mutex<Option<SystemTime>>,
+    /// This device's own addresses, as the office knows them.
+    here: Mutex<Vec<SocketAddrV4>>,
 }
 
 impl Lines {
@@ -65,6 +68,21 @@ impl Lines {
         self.order(Order::HangUp(peer.to_string()));
     }
     pub fn learn(&self, peer: &str, addresses: Vec<SocketAddr>) { self.order(Order::Learn(peer.to_string(), addresses)); }
+
+    /// Passes on this device's own addresses when they change. The other devices are told.
+    pub fn here(&self, interfaces: &[if_addrs::Interface], port: u16) {
+        let mut found: Vec<_> = interfaces.iter().filter(|interface| is_own_route(&interface.name, interface.ip(), interface.is_p2p()))
+            .filter_map(|interface| match interface.ip() { IpAddr::V4(ip) => Some(SocketAddrV4::new(ip, port)), IpAddr::V6(_) => None }).collect();
+        // Always in the same order, so that nobody is told the same again. Tailscale's first,
+        // because it is the one that works from everywhere.
+        found.sort_unstable_by_key(|place| (!is_tailscale_address(*place.ip()), *place.ip()));
+        found.dedup();
+        found.truncate(MOST_PLACES);
+        let mut here = self.here.lock().expect("here lock");
+        if found.is_empty() || *here == found || !self.is_open() { return; }
+        here.clone_from(&found);
+        self.order(Order::Here(found));
+    }
 
     /// Packets do not get through to this device, or not from there to here.
     pub fn take_detour(&self, peer: &str) {
@@ -145,6 +163,7 @@ impl SyncManager {
         let office = Office::new(self.inner.db.clone(), self.device_uuid(), keys, self.inner.links.next_id.clone(), tokio::time::Instant::now());
         let manager = self.clone();
         let task = tauri::async_runtime::spawn(office.run(taken, Mailbox(socket), move |news| manager.hear_news(news)));
+        self.inner.links.lines.here.lock().expect("here lock").clear();
         *self.inner.links.lines.desk.lock().expect("desk lock") = Some(Desk { orders, public, open: true, task });
         Ok(())
     }
@@ -218,10 +237,12 @@ impl SyncManager {
             News::Moved { peer, address } => {
                 links.remember(&peer, address);
                 if let Ok(conn) = self.lock_db() { let _ = sync_store::note_line_address(&conn, &peer, &address.to_string()); }
+                self.inner.emit_devices_changed();
             }
+            News::Places { peer, places } => self.remember_routes(&peer, &places, true),
             News::Silent { peer, id, silent } => {
                 if !links.note_silence(&peer, id, silent) { return; }
-                self.set_status(&peer, if silent { PeerState::Offline } else { PeerState::Syncing }, None);
+                self.set_status(&peer, if silent { PeerState::Offline } else { PeerState::Syncing });
                 if silent { if let Ok(addresses) = self.addr_candidates_for_peer(&peer) { links.lines.learn(&peer, addresses); } }
             }
             News::Unreachable { peer, id } => {

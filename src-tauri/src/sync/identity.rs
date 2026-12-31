@@ -4,12 +4,11 @@ use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
 
-use super::secrets;
+use super::failure::{Failure, Reason};
+use super::secrets::{self, StoredKey};
 
 const CERT_FILE: &str = "sync-identity.der";
 const CERT_YEARS: i64 = 10;
-const CERT_DAYS: i64 = 365 * CERT_YEARS;
-const REISSUE_FRACTION: f64 = 0.9;
 
 #[derive(Debug, Clone)]
 pub struct DeviceIdentity {
@@ -44,64 +43,84 @@ pub fn fingerprint_of(der: &[u8]) -> String {
     hex
 }
 
+/// Why there is no identity to work with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trouble {
+    /// The key may well be there. It is never replaced.
+    Unreadable { denied: bool, detail: String },
+    /// The key is gone, and paired devices only trust the lost one.
+    Gone,
+}
+
+impl Trouble {
+    pub fn into_error(self) -> anyhow::Error {
+        match self {
+            Self::Unreadable { detail, .. } => Failure::new(Reason::KeyUnreadable, format!("this device's sync key cannot be read ({detail})")),
+            Self::Gone => Failure::new(Reason::KeyMissing, "this device's sync key is gone, so paired devices no longer recognize it"),
+        }.into()
+    }
+}
+
+/// Reads this device's identity. A new one is only made when there is none, and `may_create`
+/// is false while other devices are paired, because each of them trusts exactly the old one.
+///
+/// The certificate never expires here: devices compare its fingerprint and ignore its dates,
+/// so a renewed one would only break every pair.
 pub fn load_or_create(
     app_data_dir: &std::path::Path,
     known_uuid: Option<String>,
-) -> Result<DeviceIdentity> {
+    may_create: bool,
+) -> Result<std::result::Result<DeviceIdentity, Trouble>> {
+    load_or_create_from(app_data_dir, known_uuid, may_create, secrets::load_identity_keys(app_data_dir))
+}
+
+fn load_or_create_from(
+    app_data_dir: &std::path::Path,
+    known_uuid: Option<String>,
+    may_create: bool,
+    keys: [StoredKey; 2],
+) -> Result<std::result::Result<DeviceIdentity, Trouble>> {
     std::fs::create_dir_all(app_data_dir).ok();
     let cert_path = app_data_dir.join(CERT_FILE);
+    let cert = match std::fs::read(&cert_path) {
+        Ok(cert) => Some(cert),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Ok(Err(Trouble::Unreadable { denied: false, detail: format!("certificate file: {:?}", error.kind()) })),
+    };
 
-    let stored_cert = std::fs::read(&cert_path).ok();
-    let cert_is_fresh = stored_cert
-        .as_ref()
-        .is_some_and(|_| cert_file_fresh(&cert_path));
-    let stored_key = secrets::load_identity_key(app_data_dir);
-
-    if let (Some(cert_der), Some(key_der), true) = (stored_cert, stored_key, cert_is_fresh) {
-        if let Err(err) = validate_key(&key_der) {
-            log::warn!("sync: stored identity key is invalid ({err}); re-issuing identity");
-        } else {
-            let uuid = known_uuid.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let mut identity = DeviceIdentity {
-                uuid,
-                name: String::new(),
-                cert_der: CertificateDer::from(cert_der),
+    if let Some(cert) = cert {
+        let fitting = keys.iter().find_map(|key| match key {
+            StoredKey::Found(key) if belongs_together(&cert, key) => Some(key.clone()),
+            _ => None,
+        });
+        if let Some(key_der) = fitting {
+            return Ok(Ok(DeviceIdentity {
+                uuid: known_uuid.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                name: default_device_name(),
+                cert_der: CertificateDer::from(cert),
                 key_der,
-            };
-            identity.name = default_device_name();
-            return Ok(identity);
+            }));
         }
     }
+    for key in keys {
+        if let StoredKey::Unreadable { denied, detail } = key { return Ok(Err(Trouble::Unreadable { denied, detail })); }
+    }
+    if !may_create { return Ok(Err(Trouble::Gone)); }
 
     let identity = create_identity(known_uuid)?;
     secrets::store_identity_key(app_data_dir, &identity.key_der)
         .map_err(|e| anyhow!("failed to store sync identity key: {e}"))?;
     std::fs::write(&cert_path, identity.cert_der.as_ref())
         .with_context(|| "failed to write sync certificate")?;
-    Ok(identity)
+    Ok(Ok(identity))
 }
 
-fn validate_key(key_der: &[u8]) -> Result<()> {
-    KeyPair::from_pkcs8_der_and_sign_algo(
-        &PrivatePkcs8KeyDer::from(key_der.to_vec()),
-        &PKCS_ECDSA_P256_SHA256,
-    )
-    .map_err(|e| anyhow!("stored private key is invalid: {e}"))?;
-    Ok(())
-}
-
-fn cert_file_fresh(cert_path: &std::path::Path) -> bool {
-    let Ok(meta) = std::fs::metadata(cert_path) else {
-        return false;
-    };
-    let Ok(modified) = meta.modified() else {
-        return false;
-    };
-    let age_days = std::time::SystemTime::now()
-        .duration_since(modified)
-        .map(|d| d.as_secs() as f64 / 86_400.0)
-        .unwrap_or(f64::INFINITY);
-    age_days < CERT_DAYS as f64 * REISSUE_FRACTION
+/// Whether this is the key that the certificate was made with.
+fn belongs_together(cert_der: &[u8], key_der: &[u8]) -> bool {
+    KeyPair::from_pkcs8_der_and_sign_algo(&PrivatePkcs8KeyDer::from(key_der.to_vec()), &PKCS_ECDSA_P256_SHA256).is_ok_and(|key| {
+        let public = key.public_key_raw();
+        cert_der.windows(public.len()).any(|part| part == public)
+    })
 }
 
 fn create_identity(known_uuid: Option<String>) -> Result<DeviceIdentity> {
@@ -167,31 +186,98 @@ fn hostname_raw() -> Option<String> {
 mod tests {
     use super::*;
 
+    struct Folder(std::path::PathBuf);
+    impl Folder {
+        fn new() -> Self { Self(std::env::temp_dir().join(format!("verenu-sync-identity-{}", uuid::Uuid::new_v4()))) }
+        fn load(&self, may_create: bool) -> std::result::Result<DeviceIdentity, Trouble> { load_or_create(&self.0, Some("me".into()), may_create).unwrap() }
+        /// As if the key were in the system's store, which answers `key`.
+        fn load_with(&self, key: StoredKey, may_create: bool) -> std::result::Result<DeviceIdentity, Trouble> {
+            load_or_create_from(&self.0, Some("me".into()), may_create, [key, StoredKey::Missing]).unwrap()
+        }
+        fn files(&self) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+            let mut files: Vec<_> = std::fs::read_dir(&self.0).unwrap().map(|file| { let file = file.unwrap(); (file.file_name(), std::fs::read(file.path()).unwrap_or_default()) }).collect();
+            files.sort();
+            files
+        }
+    }
+    impl Drop for Folder { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+
     #[test]
     fn identity_survives_restart() {
-        let dir = std::env::temp_dir().join(format!(
-            "verenu-sync-identity-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("time")
-                .as_nanos()
-        ));
-        let first = load_or_create(&dir, None).expect("create");
-        let restarted = load_or_create(&dir, Some(first.uuid.clone())).expect("reload");
-        assert_eq!(first.uuid, restarted.uuid, "uuid must survive restart");
-        assert_eq!(
-            first.cert_fingerprint(),
-            restarted.cert_fingerprint(),
-            "certificate (and pin) must survive restart"
-        );
+        let folder = Folder::new();
+        let first = folder.load(true).unwrap();
+        let restarted = folder.load(false).unwrap();
+        assert_eq!((first.uuid.as_str(), first.cert_fingerprint()), ("me", restarted.cert_fingerprint()));
+    }
 
-        secrets::delete_identity_key(&dir).unwrap();
-        let reissued = load_or_create(&dir, Some(first.uuid.clone())).expect("reissue");
-        assert_eq!(reissued.uuid, first.uuid, "uuid survives key loss");
+    /// The Keychain refuses after an update that is signed differently, or while it is locked.
+    #[test]
+    fn a_key_that_cannot_be_read_is_never_replaced() {
+        let folder = Folder::new();
+        let first = folder.load(true).unwrap();
+        std::fs::remove_file(folder.0.join("sync-identity.key")).unwrap();
+        let before = folder.files();
+        for denied in [true, false] {
+            for may_create in [true, false] {
+                let locked = folder.load_with(StoredKey::Unreadable { denied, detail: "locked".into() }, may_create);
+                assert_eq!(locked.unwrap_err(), Trouble::Unreadable { denied, detail: "locked".into() });
+                assert_eq!(folder.files(), before, "nothing was written");
+            }
+        }
+        let unlocked = folder.load_with(StoredKey::Found(first.key_der.clone()), false).unwrap();
+        assert_eq!(unlocked.cert_fingerprint(), first.cert_fingerprint());
+    }
 
-        drop(reissued);
-        drop(first);
-        secrets::delete_identity_key(&dir).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+    #[cfg(unix)]
+    #[test]
+    fn a_key_file_that_cannot_be_read_is_never_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new();
+        let first = folder.load(true).unwrap();
+        let key = folder.0.join("sync-identity.key");
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o200)).unwrap();
+        // Permissions do not stop an administrator, so there is nothing to see as one.
+        if std::fs::read(&key).is_err() { assert!(matches!(folder.load(true), Err(Trouble::Unreadable { .. }))); }
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(folder.load(false).unwrap().cert_fingerprint(), first.cert_fingerprint());
+    }
+
+    #[test]
+    fn a_lost_key_is_only_replaced_after_asking_when_devices_are_paired() {
+        let folder = Folder::new();
+        let first = folder.load(true).unwrap();
+        std::fs::remove_file(folder.0.join("sync-identity.key")).unwrap();
+        let before = folder.files();
+        assert_eq!(folder.load(false).unwrap_err(), Trouble::Gone);
+        assert_eq!(folder.files(), before);
+        let second = folder.load(true).unwrap();
+        assert_eq!(second.uuid, first.uuid, "it is still the same device");
+        assert_ne!(second.cert_fingerprint(), first.cert_fingerprint());
+    }
+
+    #[test]
+    fn a_certificate_that_is_gone_or_belongs_to_another_key_counts_as_lost() {
+        let (folder, other) = (Folder::new(), Folder::new());
+        folder.load(true).unwrap();
+        let stranger = other.load(true).unwrap();
+        assert_eq!(folder.load_with(StoredKey::Found(stranger.key_der.clone()), false).map(|_| ()).err(), Some(Trouble::Gone));
+        assert_eq!(folder.load_with(StoredKey::Found(b"damaged".to_vec()), false).map(|_| ()).err(), Some(Trouble::Gone));
+        // The file next to it has the right key, so an old or damaged entry does not matter.
+        let keys = [StoredKey::Unreadable { denied: true, detail: String::new() }, secrets::load_identity_keys(&folder.0)[1].clone()];
+        assert!(load_or_create_from(&folder.0, None, false, keys).unwrap().is_ok());
+        std::fs::remove_file(folder.0.join(CERT_FILE)).unwrap();
+        assert_eq!(folder.load(false).map(|_| ()).err(), Some(Trouble::Gone));
+    }
+
+    #[test]
+    fn neither_age_nor_the_clock_changes_the_identity() {
+        let folder = Folder::new();
+        let first = folder.load(true).unwrap();
+        let now = std::time::SystemTime::now();
+        let day = std::time::Duration::from_secs(86_400);
+        for changed in [now + day, now - day * 365 * 20] {
+            std::fs::File::options().write(true).open(folder.0.join(CERT_FILE)).unwrap().set_modified(changed).unwrap();
+            assert_eq!(folder.load(true).unwrap().cert_fingerprint(), first.cert_fingerprint());
+        }
     }
 }

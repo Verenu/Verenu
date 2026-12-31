@@ -15,6 +15,7 @@
 //! and reorder packets as they like.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
 
 use aes::Aes256;
@@ -60,6 +61,24 @@ const PING: u8 = OTHER << 6 | 3;
 /// Asks for a reply from a port that has not been used, as a new packet would come from.
 const KNOCK: u8 = OTHER << 6 | 4;
 const PONG: u8 = OTHER << 6 | 5;
+/// Where else the sender can be reached. Answered like a ping. Older builds ignore it.
+const PLACES: u8 = OTHER << 6 | 6;
+/// More addresses than this say little and would only cost packets.
+pub const MOST_PLACES: usize = 8;
+
+/// The port, then four bytes for each address. A device listens on one port everywhere.
+fn write_places(places: &[SocketAddrV4]) -> Vec<u8> {
+    let port = places.first().map_or(0, SocketAddrV4::port);
+    port.to_be_bytes().into_iter().chain(places.iter().take(MOST_PLACES).flat_map(|place| place.ip().octets())).collect()
+}
+
+fn read_places(body: &[u8]) -> Option<Vec<SocketAddrV4>> {
+    let (port, places) = body.split_first_chunk::<2>()?;
+    let port = u16::from_be_bytes(*port);
+    let (places, []) = places.as_chunks::<4>() else { return None };
+    if port == 0 || places.len() > MOST_PLACES { return None; }
+    Some(places.iter().map(|ip| SocketAddrV4::new(Ipv4Addr::from(*ip), port)).collect())
+}
 
 /// This device's key pair for lines, made from its identity key, so nothing more has to be
 /// kept secret.
@@ -253,6 +272,12 @@ pub struct Heard {
     pub reachable: bool,
     /// Not a repeat, so the address it came from is where the other device is now.
     pub fresh: bool,
+    /// The answer to a [`Line::ping`] that went to one or more addresses.
+    pub echo: bool,
+    /// Where else the other device can be reached.
+    pub places: Option<Vec<SocketAddrV4>>,
+    /// The other device has read [`Line::tell_places`].
+    pub told: bool,
 }
 
 /// The two directions between two devices, after the first packet and its answer.
@@ -288,6 +313,8 @@ pub struct Line {
     /// Pings that may still be answered, and whether each asked for an unused port.
     asked: VecDeque<(u64, bool)>,
     pinged: u64,
+    /// The packet that told this device's addresses, until it is answered.
+    telling: Option<u64>,
     pub way: Way,
 }
 
@@ -297,7 +324,7 @@ impl Line {
             seal: Seal(Ccm::new(own.into())), open: Seal(Ccm::new(other.into())), forged: 0,
             queue: VecDeque::new(), base: 0, ends: VecDeque::new(), order: 0, newest_arrived: 0, timer: None, repeated: None, failed: 0, failing_since: None, tried: None,
             expect: 1, parts: BTreeMap::new(), partial: Vec::new(), handed: VecDeque::new(), confirm: None, unconfirmed: 0,
-            pings: 0, asked: VecDeque::new(), pinged: 0, way,
+            pings: 0, asked: VecDeque::new(), pinged: 0, telling: None, way,
         }
     }
 
@@ -459,13 +486,13 @@ impl Line {
     fn hear_other(&mut self, head: u8, packet: &[u8], now: Instant) -> Option<Heard> {
         let low = u64::from(u16::from_be_bytes(packet.get(1..3)?.try_into().ok()?));
         match head {
-            PING | KNOCK => {
+            PING | KNOCK | PLACES => {
                 let number = near(self.pinged + (1 << 15) - 1, low, 16)?;
                 if number <= self.pinged { return None; }
-                self.unsealed(head, number, 0, 3, packet)?;
+                let body = self.unsealed(head, number, 0, 3, packet)?;
                 self.pinged = number;
                 let reply = self.seal.close(PONG, number, 0, &[&[PONG], &packet[1..3]].concat(), &[]);
-                Some(Heard { reply: Some((reply, head == KNOCK)), fresh: true, ..Heard::default() })
+                Some(Heard { reply: Some((reply, head == KNOCK)), fresh: true, places: read_places(&body).filter(|_| head == PLACES), ..Heard::default() })
             }
             PONG => {
                 let number = near(self.pings, low, 16)?;
@@ -475,7 +502,8 @@ impl Line {
                 self.asked.drain(..=index);
                 self.progress(now);
                 // The reply to a knock comes from a port that is of no use later.
-                Some(Heard { reachable: knocked, fresh: !knocked, ..Heard::default() })
+                let told = self.telling.take_if(|telling| *telling == number).is_some();
+                Some(Heard { reachable: knocked, fresh: !knocked, echo: !knocked, told, ..Heard::default() })
             }
             _ => None,
         }
@@ -489,6 +517,15 @@ impl Line {
         if self.asked.len() > 8 { self.asked.pop_front(); }
         let kind = if knock { KNOCK } else { PING };
         self.seal.close(kind, self.pings, 0, &[&[kind], &(self.pings as u16).to_be_bytes()[..]].concat(), &[])
+    }
+
+    /// A packet with this device's own addresses.
+    pub fn tell_places(&mut self, places: &[SocketAddrV4]) -> Vec<u8> {
+        self.pings += 1;
+        self.asked.push_back((self.pings, false));
+        if self.asked.len() > 8 { self.asked.pop_front(); }
+        self.telling = Some(self.pings);
+        self.seal.close(PLACES, self.pings, 0, &[&[PLACES], &(self.pings as u16).to_be_bytes()[..]].concat(), &write_places(places))
     }
 
     /// The packets to send now.

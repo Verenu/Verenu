@@ -93,7 +93,6 @@ pub(super) struct Layout {
     pub(super) gx: f64,
     pub(super) gy: f64,
     pub(super) text: String,
-    pub(super) app: bool,
     pub(super) lines: usize,
     pub(super) tx: f64,
     pub(super) ty: f64,
@@ -200,7 +199,7 @@ pub(super) fn describe(input: &Input, width: Measure) -> Layout {
     let side = is_side(edge);
     let mirror = edge == PillEdge::Right;
     let mut out = Layout {
-        w: SHORT, h: SHORT, glyph: Glyph::Check, gx: 16.0, gy: 16.0, text: String::new(), app: false, lines: 1,
+        w: SHORT, h: SHORT, glyph: Glyph::Check, gx: 16.0, gy: 16.0, text: String::new(), lines: 1,
         tx: 0.0, ty: 8.0, tw: 0.0, tone: input.tone, face: Face::Check, detail: Vec::new(), rows: None,
         buttons: [None; BUTTONS.len()],
     };
@@ -241,7 +240,6 @@ pub(super) fn describe(input: &Input, width: Measure) -> Layout {
                 let cut: Vec<String> = parts.map(|part| ellipsis(part, 150.0, width)).collect();
                 if side { cut } else { vec![cut.join(" · ")] }
             };
-            out.app = input.app;
             out.lines = rows.len();
             out.tw = rows.iter().map(|row| width(row)).fold(f64::MIN, f64::max);
             out.text = rows.join("\n");
@@ -267,17 +265,14 @@ pub(super) fn describe(input: &Input, width: Measure) -> Layout {
             }
         } else {
             // Words get their own row on the inner side; the voice row stays put.
-            let row = if worded { out.lines as f64 * LINE + if out.app { 12.0 } else { 2.0 } } else { 0.0 };
+            let row = if worded { out.lines as f64 * LINE + 2.0 } else { 0.0 };
             out.w = long.max(even(out.tw + 32.0));
             out.h = SHORT + row;
             out.glyph = if muted { Glyph::Micoff } else { Glyph::Row };
             out.gx = out.w / 2.0 - if beside { BUTTON / 2.0 } else { 0.0 };
             out.gy = if edge == PillEdge::Top { 16.0 } else { out.h - 16.0 };
             out.tx = (out.w - out.tw) / 2.0;
-            out.ty = match (edge == PillEdge::Top, out.app) {
-                (true, app) => SHORT + if app { 3.0 } else { -5.0 },
-                (false, app) => if app { 9.0 } else { 7.0 },
-            };
+            out.ty = if edge == PillEdge::Top { SHORT - 5.0 } else { 7.0 };
             let (y, middle) = (out.gy - 12.0, out.w / 2.0);
             if hands {
                 out.button(Button::Cancel, middle - HANDS / 2.0 + 4.0, y);

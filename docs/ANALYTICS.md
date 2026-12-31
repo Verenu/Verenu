@@ -211,8 +211,8 @@ Every event also carries `analytics_schema_version`, `identity_schema_version`,
 | `milestone` | `dictations_5`, `dictations_10`, `dictations_25`, `dictations_50`, `dictations_100`, `dictations_250`, `dictations_1000`, `unknown` |
 | `duration_bucket`, `recording_duration_bucket` | `<1s`, `1-5s`, `5-15s`, `15-60s`, `60s+`, `unknown` |
 | `error_code` | `frontend_unhandled`, `frontend_handled`, `backend_panic`, `transcription_failed`, `cleanup_failed`, `insertion_failed`, `sync_transport_failed`, `update_check_failed`, `local_model_failed`, `capture_failed`, `database_operation_failed`, `update_install_failed`, `unknown_error` |
-| `error_category` | `permission_missing`, `permission_denied`, `network`, `timeout`, `provider_unavailable`, `empty_response`, `audio_empty`, `audio_too_short`, `audio_too_quiet`, `vad_rejected`, `model_unavailable`, `local_model_failure`, `insertion_unavailable`, `insertion_failed`, `auth_failed`, `rate_limited`, `request_rejected`, `not_configured`, `model_not_downloaded`, `audio_too_long`, `no_input_device`, `capture_failed`, `interrupted`, `output_rejected`, `storage_failed`, `cancelled`, `internal`, `unknown`, `Error`, `TypeError`, `RangeError`, `ReferenceError`, `SyntaxError`, `URIError`, `EvalError`, `AggregateError`, `DOMException`, `string`, `other` |
-| `error_callsite` | `frontend_window`, `frontend_boundary`, `panic_hook`, `pipeline_transcription`, `pipeline_cleanup`, `pipeline_insertion`, `pipeline_capture`, `pipeline_finalize`, `sync_command`, `sync_session`, `updater`, `local_model`, `database_open`, `unknown_callsite` |
+| `error_category` | `permission_missing`, `permission_denied`, `network`, `timeout`, `provider_unavailable`, `empty_response`, `audio_empty`, `audio_too_short`, `audio_too_quiet`, `vad_rejected`, `model_unavailable`, `local_model_failure`, `insertion_unavailable`, `insertion_failed`, `auth_failed`, `rate_limited`, `request_rejected`, `not_configured`, `model_not_downloaded`, `audio_too_long`, `no_input_device`, `capture_failed`, `interrupted`, `output_rejected`, `storage_failed`, `cancelled`, `internal`, `unknown`, `blocked`, `local_network`, `not_recognized`, `key_changed`, `key_unreadable`, `key_missing`, `update_here`, `update_there`, `update_both`, `storage_full`, `other`, `Error`, `TypeError`, `RangeError`, `ReferenceError`, `SyntaxError`, `URIError`, `EvalError`, `AggregateError`, `DOMException`, `string` |
+| `error_callsite` | `frontend_window`, `frontend_boundary`, `panic_hook`, `pipeline_transcription`, `pipeline_cleanup`, `pipeline_insertion`, `pipeline_capture`, `pipeline_finalize`, `sync_command`, `sync_session`, `sync_start`, `updater`, `local_model`, `database_open`, `unknown_callsite` |
 | `recovery_method` | `retry`, `fallback`, `clipboard`, `none`, `unknown` |
 <!-- /generated:values -->
 
@@ -249,6 +249,11 @@ Fields are `$exception_fingerprint`, `$issue_name`, `$issue_description`,
 `recovery_method`, `run_id`, `error_callsite`, and, for crashes only,
 `error_file` and `error_line`. The single stack frame repeats the callsite, file,
 and line. It is not a real trace.
+
+For `sync_transport_failed`, `error_category` is the fixed reason from
+`src-tauri/src/sync/failure.rs`, such as `key_changed` or `local_network`. It
+carries no address, device name, or error text. A device that is off, asleep, or
+has Verenu closed is not a failure, so neither this nor `sync_failed` is sent.
 
 Unexpected dictation, sync, update, local model, database, and interface failures
 are reported. Silence, cancellation, and refused password fields are not errors.

@@ -669,6 +669,11 @@ fn show_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {
         return;
     }
     show_native_pill_msg(app, state, message);
+    // A recording can be cancelled while its pill is on the way. That hid the pill before
+    // it was there, and nothing else would.
+    if matches!(state, "recording" | APP_RECORDING) && with_state(app, false, |state| state.lifecycle.is_idle()) {
+        hide_pill(app);
+    }
 }
 
 fn show_native_pill_msg(app: &AppHandle, state: &str, message: Option<&str>) {

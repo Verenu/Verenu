@@ -336,8 +336,9 @@ comparison, and checksum check in `src-tauri/src/api/updater.rs`.
 - **Notification.** A new version is announced once. Tapping the notification opens Home,
   where **Update Verenu** is waiting. A version the user dismissed is not announced.
 - **Install.** Verenu downloads the APK, checks its SHA-256, and compares its package,
-  signing key, and version code with the installed app. Then Android's installer asks the
-  user to confirm. The first time, Android also asks to allow installs from Verenu. Verenu
+  signing key, and version code with the installed app. A key that took over from the
+  installed one through a signed handover counts as the same key. Then Android's installer
+  asks the user to confirm. The first time, Android also asks to allow installs from Verenu. Verenu
   opens that settings page, and the user returns and taps **Update Verenu** again.
 - **Channel.** There is no stable Android build yet, so Verenu stays on beta and the
   **Beta updates** switch is locked. It unlocks once a stable release includes an APK.
