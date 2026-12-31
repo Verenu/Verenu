@@ -935,7 +935,8 @@ impl<'a> Session<'a> {
         }))
     }
 
-    /// Counts what is left to send, once, and says so to devices that may know what it means.
+    /// Counts what is left to send, once, and says so to devices that may know what it means. The
+    /// last few pages cost no more than the number itself, so they just leave.
     fn size_note(&mut self) -> Result<Option<Note>> {
         let Some(backfill) = self.backfill.filter(|_| !self.counted) else { return Ok(None) };
         let left = {
@@ -946,7 +947,7 @@ impl<'a> Session<'a> {
             left
         };
         (self.counted, self.counted_at) = (true, Instant::now());
-        Ok(self.their.filter(|their| their.data.0 >= introductions::SINCE).map(|_| [&[SIZE], &catch_up::pack(left)[..]].concat()))
+        Ok(self.their.filter(|their| their.data.0 >= introductions::SINCE && left >= catch_up::WORTH_SAYING).map(|_| [&[SIZE], &catch_up::pack(left)[..]].concat()))
     }
 
     /// What two devices both have for a third one leaves only once, so less may be left than was

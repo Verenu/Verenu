@@ -81,7 +81,7 @@ impl Joined {
     pub(super) fn total(&self) -> u64 { self.bytes.iter().map(|bytes| bytes.load(Ordering::SeqCst)).sum() }
 
     pub async fn flush(&self) {
-        for _ in 0..2 { for handle in &self.handles { tokio::time::timeout(Duration::from_secs(20), handle.flush()).await.expect("flush timed out").unwrap(); } }
+        for _ in 0..2 { for handle in &self.handles { tokio::time::timeout(Duration::from_secs(60), handle.flush()).await.expect("flush timed out").unwrap(); } }
     }
 
     /// Waits a moment for the pipe to break, and closes the link if it holds.

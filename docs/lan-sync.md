@@ -325,6 +325,7 @@ The code is in `catch_up.rs` and `catching_up.rs`.
 - **Counting.** Only old changes that go out as a backfill count. The sender counts them with
   one query that steps through the log and keeps nothing, after the two have found out what
   they share. It says the number once, in a note of up to five bytes, just before the first page.
+  Fewer than 100 records leave without it, so small syncs cost what they did before.
   From then on each device subtracts what was saved, so there are no progress messages.
   A new link sends the number again. If a third device brings part of the same data meanwhile, the
   sender counts again, at most every 5 seconds and only if it has other paired devices, and sends the new number only if it is off by more than 5%.

@@ -14,6 +14,8 @@ use crate::data::db::CachedStatements as _;
 /// two to four of them, so this is about 1,000 dictations: weeks of use for most people, and more
 /// than a second or two of work. Bytes would say less, because a record takes 25 to 80 of them.
 pub const BIG: u32 = 3000;
+/// Fewer records than this take no longer than saying how many there are.
+pub const WORTH_SAYING: u32 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way { Send, Get }
@@ -89,7 +91,7 @@ impl CatchUp {
     pub fn view(&self) -> Option<View> {
         if !self.big { return None; }
         // With this much from a device that does not count, nobody knows how much of all of it is done.
-        let unknown = self.uncounted >= BIG || self.blind && self.send == 0 && self.get == 0;
+        let unknown = self.uncounted >= BIG || self.blind && self.uncounted >= WORTH_SAYING && self.send == 0 && self.get == 0;
         // Work is left for as long as anyone asks, whatever the numbers say.
         Some(if unknown { View { percent: None, records: self.uncounted, done: false } }
             else { View { percent: Some((self.share * 100.0).clamp(0.0, 99.0) as u8), records: self.send.saturating_add(self.get), done: false } })
@@ -218,6 +220,10 @@ mod tests {
         state.arrived_uncounted(40, 2);
         state.passed(Way::Send, 2000);
         assert_eq!(percent(&state), 50);
+        state.through(Way::Send);
+        assert_eq!(percent(&state), 99);
+        state.arrived_uncounted(WORTH_SAYING, 3);
+        assert_eq!(state.view().unwrap().percent, None);
     }
 
     #[test]
