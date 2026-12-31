@@ -238,15 +238,20 @@ impl SyncManager {
     pub(super) fn ask_for_lost_devices(&self) {
         let lines = &self.inner.links.lines;
         let Some(group) = lines.group.lock().expect("group lock").clone() else { return };
-        {
+        let times = {
             let mut asking = lines.asking.lock().expect("asking lock");
             if asking.next.is_some_and(|next| Instant::now() < next) { return; }
             asking.next = Some(Instant::now() + ASK_AGAIN[asking.times.min(ASK_AGAIN.len() - 1)]);
             asking.times += 1;
-        }
+            asking.times
+        };
         let Some(own) = self.own_fingerprint() else { return };
         let port = self.inner.listener_port.load(Ordering::Relaxed);
-        for peer in conn_peers(&self.inner.db) {
+        // Another one first each time, because nobody hears more than a few at once.
+        let mut peers = conn_peers(&self.inner.db);
+        let turn = times % peers.len().max(1);
+        peers.rotate_left(turn);
+        for peer in peers {
             let uuid = &peer.device_uuid;
             if self.inner.links.has(uuid) || !self.addr_candidates_for_peer(uuid).is_ok_and(|routes| routes.is_empty() || self.line_key(uuid).is_none() && self.keeps_failing(uuid)) { continue; }
             let nonce = uuid::Uuid::new_v4().as_bytes()[..8].try_into().expect("eight bytes");

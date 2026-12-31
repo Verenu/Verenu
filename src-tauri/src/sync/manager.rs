@@ -1066,7 +1066,7 @@ impl SyncManager {
                 None => Ok(()),
             });
             if let Err(err) = result {
-                log::warn!("sync: pairing with {} failed: {}", target.uuid, format!("{err:#}").replace(&target.name, "the device"));
+                log::warn!("sync: pairing failed: {}", format!("{err:#}").replace(&target.name, "the device"));
                 manager.inner.fail_pairing(generation, format!("{err:#}"));
                 manager
                     .inner
@@ -2486,7 +2486,7 @@ async fn handle_incoming_pairing(
         error: None,
         generation,
     });
-    log::info!("sync: pairing request received from {peer_uuid}");
+    log::info!("sync: pairing request received");
     let _ = inner.app.emit(
         "verenu:sync-pair-request",
         serde_json::json!({ "uuid": peer_uuid, "name": peer_name }),
