@@ -383,7 +383,20 @@ impl Engine {
         }
     }
 
+    /// The words and times of the card, from top to bottom. A time that still runs is left out.
+    pub(super) fn listed(&self) -> Vec<String> {
+        let mut rows: Vec<_> = (0..ROWS).filter_map(|i| Some((self.springs.target[row_at(i) + 2], self.slots[i].row.as_ref()?, &self.slots[i]))).collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rows.into_iter()
+            .map(|(_, row, slot)| if row.took.is_some() && !slot.time.is_empty() { format!("{} {}", row.text, slot.time) } else { row.text.clone() })
+            .collect()
+    }
+
     pub(super) fn set_reduced(&mut self, reduced: bool) {
+        // Systems announce more changes than there are.
+        if self.reduced == reduced {
+            return;
+        }
         self.reduced = reduced;
         self.layout = None;
         if self.state != State::Idle {

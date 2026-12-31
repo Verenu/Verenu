@@ -160,7 +160,10 @@ fn read_inbox() {
                     shell.show();
                 }
                 #[cfg(not(target_os = "linux"))]
-                with_host(|host| host.on_screen = true);
+                with_host(|host| {
+                    host.on_screen = true;
+                    host.stale = true;
+                });
             }
             #[cfg(target_os = "linux")]
             Message::Hide => {
@@ -698,7 +701,12 @@ impl Host {
     /* ---------- drawing ---------- */
 
     fn moves(&self, now: f64) -> bool {
-        self.stale || self.pill.engine().wants_frame() || self.touch.moves(now)
+        // A hidden window is painted when it returns.
+        #[cfg(not(target_os = "linux"))]
+        let stale = self.stale && self.on_screen;
+        #[cfg(target_os = "linux")]
+        let stale = self.stale;
+        stale || self.pill.engine().wants_frame() || self.touch.moves(now)
     }
 
     fn keep_ticking(&mut self, now: f64) {
@@ -716,6 +724,10 @@ impl Host {
         }
         let over = self.pointer.filter(|_| self.near);
         self.touch.point(now, self.pill.engine(), over);
+        #[cfg(not(target_os = "linux"))]
+        if !self.on_screen {
+            return;
+        }
         self.paint(now);
         self.stale = false;
     }

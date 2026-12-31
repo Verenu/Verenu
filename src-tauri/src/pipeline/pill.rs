@@ -326,6 +326,8 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
     if PillWindow::find(app).is_some() {
         return false;
     }
+    // The place of the window before says nothing about this one.
+    with_state(app, (), |state| state.pill_placement_stale = true);
     #[cfg(native_pill)]
     if !super::native_pill::is_replaced_by_page(app) {
         #[cfg(target_os = "linux")]
@@ -347,6 +349,9 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
             }
             pill.set_background_color(Some(tauri::utils::config::Color(0, 0, 0, 0)))
                 .ok();
+            // Until it has buttons to press, all clicks are for the windows below.
+            #[cfg(not(target_os = "linux"))]
+            pill.set_ignore_cursor_events(true).ok();
             harden_pill_window(&pill);
             true
         }
@@ -360,24 +365,26 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
 /// The native pill has no window, so the page takes over what it was about to show.
 #[cfg(native_pill)]
 pub(super) fn fall_back_to_page(app: &AppHandle) {
-    // The page takes a moment to load. The pill can change or leave meanwhile, so what it
-    // shows is only read after that.
+    let shown = shown_edge();
+    let generation = REVEAL_GEN.load(Ordering::SeqCst);
     let created = create_pill_if_needed(app);
-    if let Some(pill) = PillWindow::find(app).filter(|_| created) {
-        wait_for_pill_frontend(app, &pill);
-    }
-    let (state, message) = CURRENT_PILL_SNAPSHOT
-        .lock()
-        .map(|snapshot| (snapshot.state.clone(), snapshot.message.clone()))
-        .unwrap_or_default();
-    if let Some(state) = app.try_state::<SharedState>() {
-        if let Ok(mut state) = state.lock() {
-            state.pill_placement_stale = true;
+    let Some(pill) = PillWindow::find(app) else {
+        // Nobody may be recorded without seeing it.
+        if let Some(session) = with_state(app, None, |state| state.current_app().cloned()) {
+            log::error!("app dictation: stopped because the pill cannot be shown");
+            crate::app_dictation::cancel(app, &session, crate::app_dictation::CancelReason::ByApp);
         }
+        return;
+    };
+    // A page that was there already has shown it all.
+    if !created || !is_on_screen() {
+        return;
     }
-    if !state.is_empty() && state != "idle" {
-        show_native_pill_msg(app, &state, message.as_deref());
-    }
+    // Only the window is new. The page asks for the snapshot once it has loaded, and says
+    // then where its buttons are. Setting the state again would lose half of the snapshot.
+    let moved = next_pill_placement(app, &pill, None);
+    let state = current_pill_state();
+    reveal_pill(app, &pill, &state, None, moved, shown, generation.wrapping_sub(1));
 }
 
 fn build_pill(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -831,6 +838,15 @@ pub(super) fn put_pill_at(app: &AppHandle, pill: &PillWindow, placement: PillPla
 /// Where the pill belongs may be somewhere else now, also if it is not on screen.
 #[cfg(all(native_pill, not(target_os = "linux")))]
 pub(super) fn screens_changed(app: &AppHandle) {
+    // The window that is typed in can have moved along with its screen.
+    let target = with_state(app, None, |state| Some(state.target.clone()));
+    if let Some((id, point)) = target.map(|target| (target.id, target.refreshed().display_point)) {
+        with_state(app, (), |state| {
+            if state.target.id == id {
+                state.target.display_point = point;
+            }
+        });
+    }
     with_state(app, (), |state| state.pill_placement_stale = true);
     move_pill(app, false);
 }
