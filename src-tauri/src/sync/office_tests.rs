@@ -698,6 +698,16 @@ async fn a_device_that_slept_through_a_new_name_gets_it_later() {
     left.orders.send(Order::Name("Two".into())).unwrap();
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(right.log().last().unwrap(), "named Two");
+
+    // It took the new name, but its answers get lost, and then the old name comes back.
+    net.unknown.lock().unwrap().insert(0b1100_0101);
+    left.orders.send(Order::Name("Three".into())).unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(right.log().last().unwrap(), "named Three");
+    left.orders.send(Order::Name("Two".into())).unwrap();
+    net.unknown.lock().unwrap().clear();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(right.log().last().unwrap(), "named Two");
 }
 
 /// Random work on three devices, with packets lost, apps restarted, and devices moving to

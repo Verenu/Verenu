@@ -246,9 +246,11 @@ impl Office {
             Order::Ended { peer, id, deliver } => self.ended(&peer, id, deliver, now),
             Order::Learn(peer, addresses) => self.learn(&peer, &addresses, now),
             Order::Wake { moved } => self.wake(moved, now),
-            Order::Here(places) if !places.is_empty() => { self.facts.here = places; self.tell(now); }
+            // Whatever others knew before may be out of date by now, even if it is the same again:
+            // an answer to what was told in between may have got lost.
+            Order::Here(places) if !places.is_empty() => { if self.facts.here != places { self.facts.places.clear(); } self.facts.here = places; self.tell(now); }
             Order::Here(_) => {}
-            Order::Name(name) => { self.facts.name = name; self.tell(now); }
+            Order::Name(name) => { if self.facts.name != name { self.facts.names.clear(); } self.facts.name = name; self.tell(now); }
             Order::Stop => {}
         }
     }

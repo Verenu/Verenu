@@ -46,14 +46,19 @@ pub fn told_apart<'a>(devices: impl Iterator<Item = (&'a str, &'a str)>) -> Hash
         .map(|(uuid, name)| (uuid.to_string(), format!("{name} ({})", uuid.chars().take(4).collect::<String>().to_uppercase()))).collect()
 }
 
-/// Cleans up a hostname, or returns nothing if it says nothing.
+/// The hostname without its domain.
+#[cfg(any(test, not(target_os = "android")))]
+fn bare_hostname() -> Option<String> { raw_hostname().map(|name| without_domain(&name).to_string()) }
+
+#[cfg(any(test, not(target_os = "android")))]
+fn without_domain(name: &str) -> &str { name.split('.').next().unwrap_or_default() }
+
+/// The name as it is shown, or nothing if it says nothing.
 fn useful(name: &str) -> Option<String> {
     let name = tidy(name);
-    // Spaces mean that this is a title, where a dot is just a dot.
-    let name = if name.contains(' ') { name.as_str() } else { name.split('.').next().unwrap_or_default() };
     let plain = name.to_ascii_lowercase();
     let empty = matches!(plain.as_str(), "" | "localhost" | "localhost-live" | "localhost6" | "(none)" | "unknown" | "null" | "android" | "this device");
-    (!empty && !is_installers(name)).then(|| name.to_string())
+    (!empty && !is_installers(&name)).then_some(name)
 }
 
 /// `DESKTOP-4F7K2Q1`, as the Windows installer makes them up.
@@ -99,7 +104,7 @@ fn phone_name(set: Option<&str>, sold_as: &[String], maker: &str, model: &str, t
 #[cfg(target_os = "macos")]
 fn given_name() -> Option<String> {
     let output = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output().ok()?;
-    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()).filter(|name| !name.is_empty()).or_else(raw_hostname)
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()).filter(|name| !name.is_empty()).or_else(bare_hostname)
 }
 
 /// `COMPUTERNAME` is all capitals and at most 15 letters. This is the name as it was typed.
@@ -109,13 +114,13 @@ fn given_name() -> Option<String> {
     let mut buffer = [0u16; 256];
     let mut length = buffer.len() as u32;
     unsafe { GetComputerNameExW(ComputerNamePhysicalDnsHostname, Some(windows::core::PWSTR(buffer.as_mut_ptr())), &mut length) }.ok()?;
-    Some(String::from_utf16_lossy(&buffer[..length as usize])).filter(|name| !name.is_empty()).or_else(raw_hostname)
+    Some(String::from_utf16_lossy(&buffer[..length as usize])).filter(|name| !name.is_empty()).or_else(bare_hostname)
 }
 
 /// The name from the desktop's settings, which may have spaces, and else the hostname.
 #[cfg(target_os = "linux")]
 fn given_name() -> Option<String> {
-    std::fs::read_to_string("/etc/machine-info").ok().and_then(|info| pretty_hostname(&info)).or_else(raw_hostname)
+    std::fs::read_to_string("/etc/machine-info").ok().and_then(|info| pretty_hostname(&info)).or_else(bare_hostname)
 }
 
 #[cfg(any(test, target_os = "linux"))]
@@ -199,9 +204,11 @@ mod tests {
     fn hostnames_are_cleaned_up_or_left_out() {
         for (raw, name) in [
             ("garden-pc", Some("garden-pc")), ("GardenPC", Some("GardenPC")), ("sample-mac.local", Some("sample-mac")), ("studio.lan", Some("studio")),
-            ("Sample's MacBook Pro 2.0", Some("Sample's MacBook Pro 2.0")), ("DESKTOP-garden", Some("DESKTOP-garden")),
+("DESKTOP-garden", Some("DESKTOP-garden")),
             ("localhost", None), ("localhost.localdomain", None), ("DESKTOP-4F7K2Q1", None), ("LAPTOP-0ABC1D2E", None), ("WIN-ABCDEFGHIJK", None), (" ", None),
-        ] { assert_eq!(useful(raw).as_deref(), name, "{raw}"); }
+        ] { assert_eq!(useful(without_domain(raw)).as_deref(), name, "{raw}"); }
+        // Typed into the settings, where a dot is just a dot.
+        for name in ["Sample's MacBook Pro 2.0", "Studio.2"] { assert_eq!(useful(name).as_deref(), Some(name)); }
         assert_eq!(pretty_hostname("DEPLOYMENT=x\nPRETTY_HOSTNAME=\"Garden \\\"big\\\" PC\"\n").as_deref(), Some("Garden \"big\" PC"));
         assert_eq!(pretty_hostname("PRETTY_HOSTNAME=\n"), None);
         assert!(useful(&automatic()).is_some());
