@@ -72,6 +72,7 @@
   const cleanupModal = lazyComponent(() => import('./lib/components/settings/CleanupPromptModal.svelte'));
   const syncModal = lazyComponent(() => import('./lib/components/settings/SyncPairModal.svelte'));
   const syncLinkModal = lazyComponent(() => import('./lib/components/settings/SyncLinkModal.svelte'));
+  const pairedDialog = lazyComponent(() => import('./lib/components/settings/sync/PairedDialog.svelte'));
   const pageNavigation = navigation(
     () => appStore.currentPage,
     (page) => page === 'home' ? null : pages[page],
@@ -825,6 +826,9 @@
     <DeferredView view={syncModal} />
   {:else if syncStore.status?.introductions?.some((device) => device.state === 'asks')}
     <DeferredView view={syncLinkModal} />
+  {/if}
+  {#if syncStore.paired}
+    <DeferredView view={pairedDialog} />
   {/if}
   {#if contextsStore.subAppSheet}
     {#key contextsStore.subAppSheet}

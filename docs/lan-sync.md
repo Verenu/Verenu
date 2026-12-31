@@ -126,11 +126,22 @@ retain an unresolved marker for later repair.
 
 ## Transfer and merge behavior
 
-### Synchronous muting
+### Muting the other devices
 
-Turn on **Settings > Sync > Synchronous muting** on each device that should
-participate. The preference defaults to off and stays local. During recording,
-Verenu asks reachable paired devices with this enabled to mute their output.
+Two settings in **Settings > Sync** control this, and both stay on their device:
+
+- **Mute my other devices while I dictate** (`sync_muting_enabled`) makes this device ask.
+- **Let my other devices mute this one** (`sync_mute_allowed`) is the consent to be muted.
+
+Both are off until a device is paired for the first time. That turns both on, on each side,
+and the message about the new pair has the two switches. Pairing the same device again changes
+nothing. Older versions had one setting for both directions, and an update copies its
+value to the second one.
+
+During recording, Verenu asks reachable paired devices to mute their output. One that does not
+allow it says no, and its row on the Sync page shows that until it says yes to a later
+dictation. The messages are the same as in older versions. An older device answers with its
+single setting, and turns nothing on by itself when it is paired.
 This includes LAN discovery and saved Tailscale routes. The recording device's
 own audio remains controlled by its separate dictation mute setting.
 
@@ -506,6 +517,7 @@ A laptop and a phone that are both paired with the same PC can become a pair wit
 Choose **Link** there, and then on the phone, which asks on any page and also in a
 notification while Verenu is in the background. Nothing is linked before both taps. After
 that the two are a pair like any other: it works without the PC, and either can remove it.
+The two muting settings stay as they are, because they already apply to all paired devices.
 
 **Whom you trust.** The PC vouches for both devices. It tells each one the other's name, ID,
 public key fingerprint, and addresses, and the two believe it. A PC that somebody else controls could
@@ -618,6 +630,7 @@ On `rtt` the time in seconds equals the number of round trips.
 | `first` | First pairing with 2,000 dictations |
 | `cut` | The same, with the signal gone for 20 seconds in the middle |
 | `restart` | One app is killed, misses 3 dictations and 2 words, and starts again |
+| `muting` | Every mix of the two muting settings, with each device speaking. Also a new pair, the permission taken back during a dictation, and pairing again. Only runs when named. With `--other`, the second device is an older build with one setting |
 | `update` | Two devices pair on `--other`, an older build, and update to `--binary` one after the other. Then one key cannot be read for a while, and then it is gone |
 | `routes` | Two devices pair over Tailscale with discovery blocked. Then both are at home, one leaves and comes back, and the network at home breaks. With `--other`, an older build, only the arrival counts |
 | `nearby` | Two devices on one Wi-Fi, with a recording of what a stranger there sees. The page opens, closes, and crashes, a pairing outlives its page, and then both devices get new addresses at once with mDNS blocked |

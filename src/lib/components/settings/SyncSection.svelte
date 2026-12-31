@@ -9,17 +9,17 @@
   import { currentTab, phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
   import { openSetupSettings } from '../../settingsNavigation';
-  import { SyncMutingSetting } from '../../syncMutingSetting.svelte';
+  import { letOthersMute, muteOthers } from '../../syncMutingSetting.svelte';
   import { announceSyncPage, refreshSyncStatus, syncStore, thisDeviceName, type DiscoveredDevice, type PairedDevice } from '../../syncStore.svelte';
   import { invoke } from '../../tauri';
   import Callout from '../Callout.svelte';
   import Dialog from '../Dialog.svelte';
   import Group from '../Group.svelte';
   import Row from '../Row.svelte';
-  import Toggle from '../Toggle.svelte';
   import AddDevice from './sync/AddDevice.svelte';
   import DeviceRow from './sync/DeviceRow.svelte';
   import LinkDevices from './sync/LinkDevices.svelte';
+  import MutingRows from './sync/MutingRows.svelte';
   import PairCodeDialog from './sync/PairCodeDialog.svelte';
   import SyncStatusCard from './sync/SyncStatusCard.svelte';
   import WhatSyncs from './sync/WhatSyncs.svelte';
@@ -28,7 +28,6 @@
   let deviceName = $state('');
   let nameSaved = $state('');
   let nameBusy = $state(false);
-  const muting = new SyncMutingSetting();
 
   let startingUuid = $state('');
   let syncingUuid = $state('');
@@ -77,7 +76,8 @@
 
   onMount(() => {
     void refreshSyncStatus().then(() => { deviceName = nameSaved = thisDeviceName(); });
-    void muting.load();
+    void muteOthers.refresh();
+    void letOthersMute.refresh();
     const clock = setInterval(() => (now = Date.now()), 30_000);
     return () => { clearInterval(clock); clearTimeout(messageTimer); };
   });
@@ -94,7 +94,8 @@
       if (knownPeers) {
         for (const device of current) {
           if (knownPeers.has(device.uuid)) continue;
-          say(device.introduced_by ? `Linked with ${device.name}.` : `Paired with ${device.name}.`);
+          // The dialog about a new pair says it already.
+          if (syncStore.paired?.uuid !== device.uuid) say(device.introduced_by ? `Linked with ${device.name}.` : `Paired with ${device.name}.`);
         }
       }
       knownPeers = new Set(current.map((device) => device.uuid));
@@ -251,16 +252,7 @@
 {/snippet}
 
 {#snippet mutingRow()}
-  <Row label="Mute my other devices while I dictate" target="sync-muting">
-    <Toggle checked={muting.enabled} onchange={(value) => muting.setEnabled(value)} disabled={muting.disabled} label="Synchronous muting" bind:error={muting.flashError} />
-    {#snippet below()}
-      {#if muting.loadFailed}
-        <div class="muting-error" role="alert">Could not load this setting. <button type="button" class="ui-link" onclick={() => muting.load()}>Try again</button></div>
-      {:else if muting.saveFailed}
-        <div class="muting-error" role="alert">Could not save this setting. Try again.</div>
-      {/if}
-    {/snippet}
-  </Row>
+  <MutingRows />
 {/snippet}
 
 {#if phone.on}
@@ -272,6 +264,7 @@
     {suggested}
     {linkable}
     {now}
+    mutes={muteOthers.enabled}
     name={nameSaved}
     {startingUuid}
     {syncingUuid}
@@ -303,6 +296,7 @@
         <DeviceRow
           {device}
           {now}
+          mutes={muteOthers.enabled}
           syncing={syncingUuid === device.uuid}
           blocked={!!syncingUuid || !!startingUuid}
           {removing}
@@ -390,7 +384,6 @@
   .top { display: flex; flex-direction: column; gap: var(--s-3); margin-bottom: var(--s-6); }
   .device-slot + .device-slot { border-top: 1px solid var(--line-soft); }
   .name { width: 220px; }
-  .muting-error { color: var(--danger); font-size: var(--fs-small); }
   @container settings-panel (max-width: 440px) {
     :global(.ui-row.name-row) { align-items: stretch; display: flex; flex-direction: column; gap: var(--s-2); }
     .name { width: 100%; }

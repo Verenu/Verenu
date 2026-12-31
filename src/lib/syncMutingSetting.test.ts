@@ -108,6 +108,23 @@ describe('SyncMutingSetting', () => {
     expect(setting.disabled).toBe(false);
   });
 
+  it('picks up a value that pairing changed, but never over a newer choice', async () => {
+    const slow = deferred<boolean>();
+    const load = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockReturnValueOnce(slow.promise);
+    const setting = new SyncMutingSetting({ load, save: vi.fn(async () => {}) });
+    await setting.refresh();
+    expect(setting.enabled).toBe(false);
+    await setting.refresh();
+    expect(setting.enabled).toBe(true);
+
+    const pending = setting.refresh();
+    expect(setting.disabled).toBe(false);
+    await setting.setEnabled(false);
+    slow.resolve(true);
+    await pending;
+    expect(setting.enabled).toBe(false);
+  });
+
   it('does not reload a value that already loaded', async () => {
     const load = vi.fn(async () => true);
     const setting = new SyncMutingSetting({ load, save: vi.fn() });

@@ -131,6 +131,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'sync-nearby', section: 'sync', label: 'Nearby devices', description: 'Find and pair another Verenu device', target: 'sync-nearby', keywords: ['lan', 'pair', 'network'] },
   { id: 'sync-link', section: 'sync', label: 'Link through another device', description: 'Link two devices that both know a third one', target: 'sync-nearby', keywords: ['pair', 'introduce', 'without code'] },
   { id: 'sync-muting', section: 'sync', label: 'Mute my other devices while I dictate', description: 'Mute paired devices during dictation', target: 'sync-muting', keywords: ['mute', 'mute paired devices', 'dictation', 'audio', 'tailscale', 'lan'], formerly: ['Synchronous muting'] },
+  { id: 'sync-mute-allowed', section: 'sync', label: 'Let my other devices mute this one', description: 'Mute this device while you dictate on another', target: 'sync-mute-allowed', keywords: ['mute', 'allow', 'permission', 'be muted', 'mute this device', 'audio', 'sound', 'remote', 'synchronous muting'] },
 
   { id: 'about-version', section: 'about', label: 'Version', description: 'View the installed Verenu version', target: 'about-version', keywords: ['release', 'build', 'developer mode'] },
   { id: 'about-license', section: 'about', label: 'License', description: 'View the Verenu software license', target: 'about-license', keywords: ['mit', 'open source'] },

@@ -14,6 +14,7 @@ use tauri::Manager;
 
 use super::SyncManager;
 use crate::data::db;
+use crate::pipeline::{recording_fixture, state_fixture, DictationLifecycle, SharedState};
 use crate::DbHandle;
 
 const TRANSCRIPTION_MODEL: &str = "whisper-large-v3-turbo";
@@ -311,6 +312,28 @@ impl Bench {
                 json!({ "introductions": snapshot.introductions, "limits": self.sync.limits_used(), "problem": problem, "peers": peers, "nearby": snapshot.discovered.len(), "pairing": snapshot.pairing.map(|pairing| json!({ "phase": pairing.phase, "error": pairing.error })) })
             }
             "digest" => json!({ "digest": digest(&self.reader()) }),
+            "set" => {
+                let settings = crate::data::store::settings_handle(&self.sync.inner.app).unwrap();
+                settings.save_value(text("key"), command["value"].clone()).unwrap();
+                json!({})
+            }
+            // Speaking, as far as the other devices can tell. No microphone is opened.
+            "speak" => {
+                let state = self.sync.inner.app.state::<SharedState>();
+                state.lock().unwrap().lifecycle = if command["on"] == true { recording_fixture() } else { DictationLifecycle::Idle };
+                self.sync.monitor_muting();
+                json!({ "at": now_us() })
+            }
+            // Read as text, because an older build has fewer fields and settings.
+            "muting" => {
+                let settings = crate::data::store::settings_snapshot(&self.sync.inner.app).unwrap();
+                let peer = self.sync.snapshot().peers.into_iter().next().map(|peer| serde_json::to_value(peer).unwrap()).unwrap_or_default();
+                json!({ "muted": crate::media::sound::is_muted_by_others(), "asks": settings.get("sync_muting_enabled"), "allows": settings.get("sync_mute_allowed"), "refused": peer["refuses_mute"] })
+            }
+            "unpair" => match tauri::async_runtime::block_on(self.sync.remove_device(text("uuid"))) {
+                Ok(()) => json!({}),
+                Err(error) => json!({ "error": format!("{error:#}") }),
+            },
             other => panic!("unknown bench command {other}"),
         }
     }
@@ -375,6 +398,7 @@ fn device() {
     context.config_mut().app.windows.clear();
     let app = tauri::Builder::default().any_thread().build(context).unwrap();
     app.manage(settings);
+    app.manage(state_fixture());
     let db_path = root.join("verenu.db");
     let db = db::open(&db_path).unwrap();
     super::store::ensure_self_identity(&db.lock().unwrap(), &std::env::var("VERENU_SYNC_BENCH_UUID").unwrap(), "Bench device").unwrap();

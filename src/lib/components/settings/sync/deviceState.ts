@@ -1,6 +1,7 @@
 import { extractIpcErrorMessage, formatSyncError } from '../../../errors';
 import type { icons } from '../../../icons';
 import { isAndroid, isLinuxDesktop, isMac, isWindows } from '../../../platform';
+import { LET_OTHERS_MUTE_LABEL, MUTE_OTHERS_LABEL } from '../../../syncMutingSetting.svelte';
 import type { Introduction, PairedDevice, SyncReason, SyncStatus } from '../../../syncStore.svelte';
 
 /** ok: working. busy: working right now. quiet: nothing to do. warn and bad: the person should act. */
@@ -166,6 +167,14 @@ function staleProblem(device: PairedDevice): DeviceView['problem'] {
     cause: `Open Verenu on ${device.name} to catch it up.`,
     next: 'If you no longer use it, remove it.', step: 'remove', stepLabel: 'Remove device',
   };
+}
+
+/** Shown while this device wants to mute the others. `device` said no the last time it was asked. */
+export const REFUSES_MUTE = 'Does not let this device mute it';
+
+/** Older versions have one setting for both directions, under the other name. */
+export function howToAllowMute(name: string): string {
+  return `On ${name}, open Settings > Sync and turn on "${LET_OTHERS_MUTE_LABEL}". Older versions call it "${MUTE_OTHERS_LABEL}". Verenu checks again the next time you dictate.`;
 }
 
 export function needsAction(tone: SyncTone): boolean {

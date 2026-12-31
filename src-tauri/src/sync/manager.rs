@@ -365,6 +365,8 @@ pub struct PeerDto {
     pub route: Option<&'static str>,
     /// The device that introduced the two, until they have met directly.
     pub introduced_by: Option<String>,
+    /// It did not let this device mute it the last time.
+    pub refuses_mute: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -962,6 +964,7 @@ impl SyncManager {
                     error: state.error.or(peer.last_error),
                     reason: state.reason.map(Reason::as_str),
                     online,
+                    refuses_mute: peer.refuses_mute,
                 }
             })
             .collect();
@@ -1410,6 +1413,7 @@ impl SyncManager {
             return Err(anyhow!("pairing was cancelled"));
         }
         let fp = identity::fingerprint_of(&outcome.cert_der);
+        let is_new = sync_store::get_peer(&*self.lock_db()?, &outcome.device_uuid)?.is_none();
         {
             let conn = self.lock_db()?;
             let tx = conn.unchecked_transaction()?;
@@ -1430,6 +1434,8 @@ impl SyncManager {
         if let Ok(routes) = self.addr_candidates_for_peer(&outcome.device_uuid) {
             self.remember_routes(&outcome.device_uuid, &routes, false);
         }
+        // Pairing the same device again keeps what someone chose since.
+        let muting = is_new && self.turn_on_muting();
         self.clear_pending_if_generation(generation).await;
         self.inner.clear_pairing_status(generation);
         crate::analytics::with(&self.inner.app, |analytics| {
@@ -1443,6 +1449,9 @@ impl SyncManager {
                     "uuid": outcome.device_uuid,
                     "ok": true,
                     "message": format!("Paired with {}", outcome.device_name),
+                    "name": outcome.device_name,
+                    "new": is_new,
+                    "muting": muting,
                 }),
             )
             .ok();

@@ -758,3 +758,21 @@ fn legacy_per_model_cleanup_override_migrates() {
         "Custom"
     );
 }
+
+#[test]
+fn an_existing_muting_choice_stands_for_both_directions_once() {
+    for (old, both) in [(Some(true), true), (Some(false), false), (None, false)] {
+        let path = unique_tmp_path().with_extension(format!("{old:?}.json"));
+        let settings = SettingsHandle::empty_for_test(path.clone());
+        if let Some(old) = old { settings.set(SYNC_MUTING_ENABLED, json!(old)).unwrap(); }
+        split_sync_muting(&settings).unwrap();
+        assert_eq!(settings.get(SYNC_MUTE_ALLOWED), Some(json!(both)));
+        assert_eq!(settings.get(SYNC_MUTING_ENABLED), old.map(|old| json!(old)), "the first setting stays as it was");
+
+        // From then on they are separate, also for later starts.
+        settings.save_value(SYNC_MUTING_ENABLED, json!(!both)).unwrap();
+        split_sync_muting(&settings).unwrap();
+        assert_eq!(settings.get(SYNC_MUTE_ALLOWED), Some(json!(both)));
+        std::fs::remove_file(path).unwrap();
+    }
+}
