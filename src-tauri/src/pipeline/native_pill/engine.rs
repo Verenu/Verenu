@@ -114,7 +114,6 @@ pub(super) enum Said {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Word {
     pub(super) text: String,
-    pub(super) app: bool,
     pub(super) centered: bool,
     pub(super) w: f64,
     pub(super) h: f64,
@@ -169,6 +168,8 @@ pub(super) struct Engine {
     slow: bool,
     note_for: Option<String>,
     known_context: String,
+    /// This recording has said which app it is for.
+    app_named: bool,
     slow_at: Option<f64>,
     note_at: Option<f64>,
     ratio: f64,
@@ -283,6 +284,7 @@ impl Engine {
             slow: false,
             note_for: None,
             known_context: String::new(),
+            app_named: false,
             slow_at: None,
             note_at: None,
             ratio: 1.0,
@@ -381,7 +383,20 @@ impl Engine {
         }
     }
 
+    /// The words and times of the card, from top to bottom. A time that still runs is left out.
+    pub(super) fn listed(&self) -> Vec<String> {
+        let mut rows: Vec<_> = (0..ROWS).filter_map(|i| Some((self.springs.target[row_at(i) + 2], self.slots[i].row.as_ref()?, &self.slots[i]))).collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rows.into_iter()
+            .map(|(_, row, slot)| if row.took.is_some() && !slot.time.is_empty() { format!("{} {}", row.text, slot.time) } else { row.text.clone() })
+            .collect()
+    }
+
     pub(super) fn set_reduced(&mut self, reduced: bool) {
+        // Systems announce more changes than there are.
+        if self.reduced == reduced {
+            return;
+        }
         self.reduced = reduced;
         self.layout = None;
         if self.state != State::Idle {
@@ -491,7 +506,6 @@ impl Engine {
                     s.snap(WORD + word * 3 + 1, x + if roll || level { 0.0 } else { aside });
                     s.snap(WORD + word * 3 + 2, y + if roll { 7.0 } else { 0.0 });
                 }
-                node.app = l.app;
                 node.w = l.tw;
                 node.h = l.lines as f64 * LINE;
                 node.centered = self.state.is_listening() && level;
@@ -732,22 +746,8 @@ impl Engine {
         waiting
     }
 
-    /// While another app records, the pill says so the whole time.
-    fn names_app(&self) -> bool {
-        self.state.is_listening() && self.view.app && self.view.context.is_some()
-    }
-
     fn note(&self) -> String {
-        if !self.state.is_listening() || self.view.demo {
-            return String::new();
-        }
-        // The name of another app never gives way to the card, so trouble joins it.
-        if self.names_app() {
-            let trouble = if self.view.open { trouble_text(trouble_of(&self.view)) } else { "" };
-            let context = self.view.context.as_deref().unwrap_or_default();
-            return if trouble.is_empty() { context.into() } else { format!("{context}\n{trouble}") };
-        }
-        self.note_for.clone().unwrap_or_default()
+        self.note_for.clone().filter(|_| self.state.is_listening() && !self.view.demo).unwrap_or_default()
     }
 
     /// `mark_faded` means the old mark has just faded out inside a capsule that stays.
@@ -772,7 +772,7 @@ impl Engine {
             }
             self.turn_to(self.next_edge, visible);
         }
-        let (mut rows, more) = if !self.names_app() && self.view.open { card_rows(&self.view, self.view.all) } else { (Vec::new(), false) };
+        let (mut rows, more) = if self.view.open { card_rows(&self.view, self.view.all) } else { (Vec::new(), false) };
         let trouble = trouble_of(&self.view);
         let mut notice = notice_of(&self.view);
         let spoken = notice.as_ref().map(|said| if said.detail.is_empty() { said.text.clone() } else { format!("{}. {}", said.text, said.detail) });
@@ -801,7 +801,7 @@ impl Engine {
         };
         let note = self.note();
         let input = Input {
-            edge: self.edge, state: self.state, note: &note, app: self.names_app(), label, notice: notice.as_ref(), trouble,
+            edge: self.edge, state: self.state, note: &note, app: self.view.app, label, notice: notice.as_ref(), trouble,
             rows: rows.len(), more, tone,
         };
         let (ruler, measured) = (&mut self.ruler, &mut self.measured);
@@ -1234,6 +1234,7 @@ impl Engine {
             self.slow &= self.state.is_working();
             if !self.state.is_listening() {
                 self.note_for = None;
+                self.app_named = false;
             }
             if self.state.is_working() && !self.slow {
                 let wait = if self.state != State::LoadingModel {
@@ -1247,10 +1248,16 @@ impl Engine {
             }
         }
         // Only news gets words: a context that differs from the last dictation's.
-        if let Some(context) = next.context.as_ref().filter(|_| self.state.is_listening() && !next.demo && !next.app) {
-            if *context != self.known_context {
-                self.known_context.clone_from(context);
-                if context != "Everywhere" {
+        // An app that starts to record always is.
+        if let Some(context) = next.context.as_ref().filter(|_| self.state.is_listening() && !next.demo) {
+            let is_news = if next.app { !self.app_named } else { *context != self.known_context };
+            if is_news {
+                if next.app {
+                    self.app_named = true;
+                } else {
+                    self.known_context.clone_from(context);
+                }
+                if next.app || context != "Everywhere" {
                     self.note_for = Some(context.clone());
                     self.note_at = Some(now + NOTE_MS);
                 }

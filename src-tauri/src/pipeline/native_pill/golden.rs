@@ -193,6 +193,14 @@ fn the_native_pill_moves_exactly_like_the_page() {
             let framed = now % FRAME_MS == 0.0 && play.pill.engine().wants_frame();
             play.pill.run_timers(now);
             play.collect(now);
+            // Windows announces every setting this way. What stays the same changes nothing.
+            if now % 70.0 == 0.0 {
+                play.pill.set_reduced(now, play.pill.engine().is_reduced());
+            }
+            // The card of the "reduced motion" session, as a screen reader finds it.
+            if now == 1168.0 && *title == "reduced motion" {
+                assert_eq!(super::speech::describe(&play.pill), "Dictation. Notes. Listening for speech, Listening, Notes");
+            }
             if framed {
                 play.pill.tick(now);
                 play.collect(now);

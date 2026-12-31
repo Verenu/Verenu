@@ -95,8 +95,8 @@ shell, or text-injection endpoint exists.
 
 A grant with the `dictation` permission can record from the microphone through
 `/v1/dictation/ready`, `start`, `status`, `stop`, and `cancel`. That permission
-gives no other access. The pill names the app for the whole recording, and you
-can stop or cancel it there, with Escape, or with your shortcut. Only the grant
+gives no other access. The pill stays up for the whole recording and names the
+app at the start and when you point at it. You can stop or cancel it there, with Escape, or with your shortcut. Only the grant
 that started a recording can read its text. Verenu never pastes or copies that
 text, but it keeps the normal history entry. The recording is cancelled when you
 revoke the grant or when the app sends no status request for 15 seconds.

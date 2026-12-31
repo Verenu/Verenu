@@ -35,7 +35,6 @@
   let confirmRemove = $state<PairedDevice | null>(null);
   let cancelRemove = $state<HTMLButtonElement | null>(null);
   let editingUuid = $state('');
-  let freshPeers = $state<Record<string, true>>({});
   let knownPeers: Set<string> | null = null;
 
   let message = $state<{ text: string; failed: boolean } | null>(null);
@@ -50,9 +49,6 @@
   const pairing = $derived(status?.pairing ?? null);
   const outgoing = $derived(pairing?.kind === 'outgoing' && pairing.phase !== 'failed' ? pairing : null);
   const failedPairing = $derived(pairing?.phase === 'failed' ? pairing : null);
-  const detectedIp = $derived(status?.this_device.tailscale_ips?.[0] ?? '');
-  const port = $derived(status?.this_device.port);
-  const ownDetails = $derived(detectedIp && port && status ? `verenu-sync://${status.this_device.uuid}@${detectedIp}:${port}` : '');
   const summary = $derived(syncStore.loaded ? summarize(status, now, online) : null);
   const base = () => motionMs(MOTION_MS.base);
 
@@ -89,7 +85,6 @@
       if (knownPeers) {
         for (const device of current) {
           if (knownPeers.has(device.uuid)) continue;
-          freshPeers = { ...freshPeers, [device.uuid]: true };
           say(`Paired with ${device.name}.`);
         }
       }
@@ -135,6 +130,26 @@
     } finally { startingUuid = ''; }
   }
 
+  /** For a paired device after one of the two got a new key. Nothing is removed. */
+  async function pairAgain(device: PairedDevice) {
+    if (startingUuid) return;
+    startingUuid = device.uuid;
+    message = null;
+    try { await invoke<string>('sync_pair_again', { deviceUuid: device.uuid }); }
+    catch (err) { say(formatSyncError(err, `Could not start pairing with ${device.name}`), true); }
+    finally { await refreshSyncStatus(); startingUuid = ''; }
+  }
+
+  let restarting = $state(false);
+  async function restart() {
+    if (restarting) return;
+    restarting = true;
+    // The card says what is wrong, so a failure needs no second message.
+    await invoke('sync_restart').catch(() => {});
+    await refreshSyncStatus();
+    restarting = false;
+  }
+
   async function cancelPairing() {
     await invoke('sync_cancel_pairing').catch(() => {});
     await refreshSyncStatus();
@@ -142,8 +157,10 @@
 
   async function retryPairing() {
     const target = nearby.find((device) => device.uuid === failedPairing?.peer_uuid);
+    const known = peers.find((device) => device.uuid === failedPairing?.peer_uuid);
     await cancelPairing();
-    if (target) await startPairing(target);
+    if (known) await pairAgain(known);
+    else if (target) await startPairing(target);
   }
 
   async function syncNow(device: PairedDevice) {
@@ -156,7 +173,10 @@
     syncingUuid = '';
     // The device's own row explains a lasting problem, so only speak up when it does not.
     const after = peers.find((peer) => peer.uuid === device.uuid);
-    if (failure && !(after && describeDevice(after, now).problem)) say(formatSyncError(failure, `Could not sync with ${device.name}`), true);
+    if (!failure) return;
+    const view = after && describeDevice(after, now);
+    if (view?.note) say(view.note);
+    else if (!view?.problem) say(formatSyncError(failure, `Could not sync with ${device.name}`), true);
   }
 
   /** The ones worth asking right now. A device that is off catches up on its own. */
@@ -171,6 +191,7 @@
 
   function takeStep(device: PairedDevice, step: NextStep) {
     if (step === 'retry') void syncNow(device);
+    else if (step === 'pair') void pairAgain(device);
     else if (step === 'remove') confirmRemove = device;
     else openSetupSettings('about');
   }
@@ -191,24 +212,9 @@
     } finally { removing = false; }
   }
 
-  async function copyDetails(): Promise<boolean> {
-    try { await navigator.clipboard.writeText(ownDetails); return true; }
-    catch { say(`Could not copy. Open Connect through Tailscale${phone.on ? ' in Add a device' : ' below'} and copy the details there.`, true); return false; }
-  }
-
   function addressSaved(device: PairedDevice) {
     void refreshSyncStatus();
     say(`Address saved. Verenu will try ${device.name} on its own.`);
-  }
-
-  /** Right after pairing by address, the other device still needs this one's details. */
-  function returnDetails(device: PairedDevice): boolean {
-    return !!freshPeers[device.uuid] && !!device.connection_address && !!ownDetails;
-  }
-
-  function dismissFresh(uuid: string) {
-    const { [uuid]: _done, ...rest } = freshPeers;
-    freshPeers = rest;
   }
 </script>
 
@@ -223,7 +229,7 @@
       <Callout
         severity="error"
         title="Could not pair with {failedPairing.peer_name}"
-        action={nearby.some((device) => device.uuid === failedPairing.peer_uuid) ? { label: 'Try again', onclick: () => void retryPairing() } : undefined}
+        action={[...nearby, ...peers].some((device) => device.uuid === failedPairing.peer_uuid) ? { label: 'Try again', onclick: () => void retryPairing() } : undefined}
         onDismiss={() => void cancelPairing()}
       >{formatSyncError(failedPairing.error)} You can start again from either device.</Callout>
     </div>
@@ -258,9 +264,9 @@
     name={nameSaved}
     {startingUuid}
     {syncingUuid}
+    {restarting}
+    onrestart={() => void restart()}
     pairing={!!outgoing}
-    freshUuid={Object.keys(freshPeers).pop() ?? ''}
-    {returnDetails}
     confirming={!!confirmRemove}
     {notices}
     muting={mutingRow}
@@ -271,12 +277,10 @@
     onsync={(device) => void syncNow(device)}
     onstep={takeStep}
     onsaved={addressSaved}
-    ondone={dismissFresh}
-    oncopy={copyDetails}
   />
 {:else}
 <div class="top">
-  <SyncStatusCard {summary} count={peers.length} thisIcon={isAndroid ? 'phone' : 'monitor'} otherIcon={peers.length ? deviceIcon(peers[0].name) : 'plus'} syncing={syncingAll || !!syncingUuid} onsync={reachable.length ? () => void syncAll() : undefined} />
+  <SyncStatusCard {summary} count={peers.length} thisIcon={isAndroid ? 'phone' : 'monitor'} otherIcon={peers.length ? deviceIcon(peers[0].name) : 'plus'} syncing={syncingAll || !!syncingUuid} onsync={active && reachable.length ? () => void syncAll() : undefined} {restarting} onrestart={summary?.retry ? () => void restart() : undefined} />
 
   {@render notices()}
 </div>
@@ -289,18 +293,14 @@
           {device}
           {now}
           syncing={syncingUuid === device.uuid}
-          blocked={!!syncingUuid}
+          blocked={!!syncingUuid || !!startingUuid}
           {removing}
           editing={editingUuid === device.uuid}
-          returnDetails={returnDetails(device)}
-          thisName={nameSaved}
           onsync={() => void syncNow(device)}
           onstep={(step) => takeStep(device, step)}
           onedit={(open) => (editingUuid = open ? device.uuid : '')}
           onremove={() => (confirmRemove = device)}
           onsaved={() => addressSaved(device)}
-          ondone={() => dismissFresh(device.uuid)}
-          oncopy={copyDetails}
         />
       </div>
     {/each}
@@ -314,8 +314,8 @@
     thisName={nameSaved}
     busyUuid={startingUuid}
     pairing={!!outgoing}
-    {detectedIp}
-    {port}
+    detectedIp={status?.this_device.tailscale_ips?.[0] ?? ''}
+    port={status?.this_device.port}
     uuid={status?.this_device.uuid ?? ''}
     onpair={(device) => void startPairing(device)}
     onpaired={() => void refreshSyncStatus()}

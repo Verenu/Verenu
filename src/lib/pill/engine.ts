@@ -119,6 +119,8 @@ export function createPillEngine(
   let slow = false;
   let noteFor: string | null = null;
   let knownContext = '';
+  /** This recording has said which app it is for. */
+  let appNamed = false;
   let slowTimer: ReturnType<typeof setTimeout> | undefined;
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -285,7 +287,6 @@ export function createPillEngine(
           snap(WORD + word * 3 + 1, x + (roll || edge === 'top' || edge === 'bottom' ? 0 : edge === 'right' ? 5 : -5));
           snap(WORD + word * 3 + 2, y + (roll ? 7 : 0));
         }
-        el.words[word].classList.toggle('app', !!l.app);
         el.words[word].style.width = `${l.tw}px`;
         el.words[word].style.height = `${l.lines * LINE}px`;
         el.words[word].style.textAlign = isListening(state) && (edge === 'top' || edge === 'bottom') ? 'center' : 'left';
@@ -468,14 +469,8 @@ export function createPillEngine(
   }
 
   function note(): string {
-    if (!isListening(state) || view.demo) return '';
-    // The name of another app never gives way to the card, so trouble joins it.
-    if (namesApp()) return [view.context, view.open ? troubleText(troubleOf(view)) : ''].filter(Boolean).join('\n');
-    return noteFor ?? '';
+    return isListening(state) && !view.demo ? noteFor ?? '' : '';
   }
-
-  /** While another app records, the pill says so the whole time. */
-  const namesApp = () => isListening(state) && view.app && !!view.context;
 
   function tone(): Tone {
     if (isListening(state)) {
@@ -509,14 +504,14 @@ export function createPillEngine(
       if (visible) from = layout;
       turnTo(nextEdge, visible);
     }
-    const card: ReturnType<typeof cardRows> = namesApp() ? { rows: [], more: false } : view.open ? cardRows(view, view.all) : { rows: [], more: false };
+    const card: ReturnType<typeof cardRows> = view.open ? cardRows(view, view.all) : { rows: [], more: false };
     const trouble = troubleOf(view);
     const notice = noticeOf(view);
 
     const label = state === 'loading_model' ? (slow ? LOADING[view.loading] : '')
       : isWorking(state) && (slow || explain()) ? LABELS[state as keyof typeof LABELS] : '';
     const wanted = describe({
-      edge, state, note: note(), app: namesApp(), label, trouble,
+      edge, state, note: note(), app: view.app, label, trouble,
       notice: notice && { ...notice, detail: view.open ? notice.detail : '' },
       rows: card.rows.length, more: card.more, tone: tone(),
     }, metrics);
@@ -998,16 +993,18 @@ export function createPillEngine(
         stopTimers();
         // Once there are words they stay, so the capsule does not shrink between steps.
         slow = slow && isWorking(state);
-        if (!isListening(state)) noteFor = null;
+        if (!isListening(state)) { noteFor = null; appNamed = false; }
         if (isWorking(state) && !slow) {
           const wait = state !== 'loading_model' ? SLOW_MS : view.loadMs < QUICK_LOAD_MS ? QUICK_LOAD_MS : LOAD_WORDS_MS;
           slowTimer = setTimeout(() => { slow = true; update(); }, wait);
         }
       }
       // Only news gets words: a context that differs from the last dictation's.
-      if (isListening(state) && !next.demo && !next.app && next.context && next.context !== knownContext) {
-        knownContext = next.context;
-        if (next.context !== 'Everywhere') {
+      // An app that starts to record always is.
+      if (isListening(state) && !next.demo && next.context && (next.app ? !appNamed : next.context !== knownContext)) {
+        if (next.app) appNamed = true;
+        else knownContext = next.context;
+        if (next.app || next.context !== 'Everywhere') {
           noteFor = next.context;
           clearTimeout(noteTimer);
           noteTimer = setTimeout(() => { noteFor = null; update(); }, NOTE_MS);

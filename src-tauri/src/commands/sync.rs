@@ -2,6 +2,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use crate::sync::manager::{DeviceInfoDto, DiscoveredDto, PairingStateDto, PeerDto, SyncManager};
+use crate::sync::failure::Reason;
 use crate::sync::store as sync_store;
 
 fn manager(app: &AppHandle) -> Result<SyncManager, String> {
@@ -16,6 +17,8 @@ pub struct SyncStatusDto {
     pub pairing: Option<PairingStateDto>,
     pub discovered: Vec<DiscoveredDto>,
     pub peers: Vec<PeerDto>,
+    /// Why sync is not running on this device. One of the codes in `sync::failure::Reason`.
+    pub problem: Option<&'static str>,
     pub last_error_hint: Option<String>,
 }
 
@@ -23,20 +26,18 @@ pub struct SyncStatusDto {
 pub async fn sync_get_status(app: AppHandle) -> Result<SyncStatusDto, String> {
     let manager = manager(&app)?;
     let snapshot = manager.snapshot();
-    let last_error_hint = if snapshot.listener_failed {
-        Some(
-            "Verenu couldn't start sync. Restart Verenu and check that your system keyring is unlocked. If it persists, check Verenu's diagnostics for a listener or discovery startup error."
-                .to_string(),
-        )
-    } else {
-        None
-    };
+    let last_error_hint = snapshot.start_trouble.map(|reason| match reason {
+        Reason::KeyUnreadable => "Verenu could not read this device's sync key. Unlock the system's credential store and allow Verenu to use it. Paired devices stay paired.",
+        Reason::KeyMissing => "This device's sync key is gone. Pair your devices again. Everything already synced stays.",
+        _ => "Verenu could not start sync and keeps trying. If it persists, check Verenu's diagnostics for a listener or discovery startup error.",
+    }.to_string());
     Ok(SyncStatusDto {
         this_device: snapshot.this_device,
         listener_active: snapshot.listener_active,
         pairing: snapshot.pairing,
         discovered: snapshot.discovered,
         peers: snapshot.peers,
+        problem: snapshot.start_trouble.map(Reason::as_str),
         last_error_hint,
     })
 }
@@ -68,24 +69,34 @@ pub async fn sync_pair_connection(app: AppHandle, details: String) -> Result<Str
 #[tauri::command]
 pub async fn sync_start_pairing(app: AppHandle, device_uuid: String) -> Result<String, String> {
     crate::legal_consent::require_network().map_err(|e| e.to_string())?;
-    let result = manager(&app)?
-        .start_pairing(device_uuid)
-        .await
-        .map_err(|e| e.to_string());
-    crate::analytics::with(&app, |analytics| {
-        if result.is_ok() {
-            analytics.sync_event("sync_flow", "pairing_started", "manual");
-        } else {
+    let result = manager(&app)?.start_pairing(device_uuid).await;
+    note_pairing(&app, &result);
+    result.map_err(|e| e.to_string())
+}
+
+fn note_pairing(app: &AppHandle, result: &anyhow::Result<String>) {
+    crate::analytics::with(app, |analytics| match result {
+        Ok(_) => analytics.sync_event("sync_flow", "pairing_started", "manual"),
+        Err(error) => {
             analytics.sync_event("sync_flow", "pairing_failed", "manual");
-            analytics.capture_failure(
-                crate::analytics::ErrorDomain::Sync,
-                "sync_transport_failed",
-                crate::analytics::FailureCategory::Internal,
-                "sync_command",
-            );
+            analytics.sync_problem(Reason::of(error), "sync_command");
         }
     });
-    result
+}
+
+/// Pairs with a device again that is still in the list, after one of the two got a new key.
+#[tauri::command]
+pub async fn sync_pair_again(app: AppHandle, device_uuid: String) -> Result<String, String> {
+    crate::legal_consent::require_network().map_err(|e| e.to_string())?;
+    let result = manager(&app)?.pair_again(&device_uuid).await;
+    note_pairing(&app, &result);
+    result.map_err(|e| e.to_string())
+}
+
+/// Tries to start sync again, which may ask for the key once more.
+#[tauri::command]
+pub async fn sync_restart(app: AppHandle) -> Result<(), String> {
+    manager(&app)?.restart().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

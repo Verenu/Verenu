@@ -218,20 +218,10 @@ impl Scene<'_> {
         if alpha <= 0.0 || text.is_empty() {
             return;
         }
-        // Another app is recording. Inverted, so it never looks like the name of a context.
-        // The sign fades as one, and its letters have the color of what is behind it. So only the
-        // sign gets fainter, and they disappear with it.
-        let (color, alpha) = if word.app {
-            let sign = Round { x: x - 7.0, y: y - 3.0, w: word.w + 14.0, h: word.h + 6.0, r: 5.0 };
-            canvas.fill(inner, sign, Paint::solid(self.look.ink).faded(alpha));
-            (self.look.body, 1.0)
-        } else {
-            (self.look.ink, alpha)
-        };
         for (n, line) in text.split('\n').enumerate() {
             let aside = if word.centered { ((word.w - writer.line(Style::Word, line).width) / 2.0).max(0.0) } else { 0.0 };
             let at = [x + aside, y + n as f64 * LINE + writer.baseline(Style::Word, LINE)];
-            writer.write(canvas, inner, Style::Word, line, at, Paint { color, alpha });
+            writer.write(canvas, inner, Style::Word, line, at, Paint { color: self.look.ink, alpha });
         }
     }
 
