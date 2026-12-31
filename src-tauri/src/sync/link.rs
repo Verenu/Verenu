@@ -26,6 +26,7 @@ use tokio::time::Instant;
 use super::badges::{self, Badges};
 use super::compat::{self, Build};
 use super::engine::{self, ApplySummary, SyncHost};
+use super::failure::{Failure, Reason};
 use super::ledger::{self, Backfill, Item, Position};
 use super::protocol::SyncOp;
 use super::store as sync_store;
@@ -341,8 +342,8 @@ impl Handle {
     /// Waits until both devices have everything. Fails if the link ends first.
     pub async fn flush(&self) -> Result<()> {
         let (done, finished) = oneshot::channel();
-        self.asks.send(done).map_err(|_| anyhow!("the connection ended"))?;
-        finished.await.map_err(|_| anyhow!("the connection ended"))
+        self.asks.send(done).map_err(|_| ended())?;
+        finished.await.map_err(|_| ended())
     }
 }
 
@@ -578,8 +579,8 @@ where S: AsyncRead + AsyncWrite + Unpin {
     let result = tokio::select! {
         result = &mut working => result.map(|_| ()),
         // What arrived before the connection broke still counts.
-        result = &mut reading => { if (&mut working).await? { Ok(()) } else { return result.and(Err(anyhow!("the connection ended"))); } }
-        result = &mut writing => return result.and(Err(anyhow!("the connection ended"))),
+        result = &mut reading => { if (&mut working).await? { Ok(()) } else { return result.and(Err(ended())); } }
+        result = &mut writing => return result.and(Err(ended())),
     };
     let _ = tokio::time::timeout(Duration::from_secs(2), writing).await;
     result
@@ -685,6 +686,8 @@ async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
     ensure!(reader.take(length as u64).read_to_end(&mut frame).await? == length, "the connection ended inside a message");
     Ok(frame)
 }
+
+fn ended() -> anyhow::Error { Failure::new(Reason::Interrupted, "the connection ended").into() }
 
 /// Tells a device that is not paired so, before closing the connection.
 pub async fn refuse(stream: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
@@ -983,7 +986,7 @@ impl<'a> Session<'a> {
     fn read(&mut self, bytes: Vec<u8>) -> Result<Frame> {
         self.tally.start();
         self.tally.received += bytes.len() as u64;
-        ensure!(self.line.is_some() || !bytes.is_empty(), "not paired with this device");
+        ensure!(self.line.is_some() || !bytes.is_empty(), Failure::new(Reason::NotRecognized, "not paired with this device"));
         self.inn.start_reading(bytes);
         if let Some(lesson) = code_lesson(&mut self.inn, None)? {
             let same = ledger::lesson(&*self.conn()?, &wire::format_time(lesson.end).ok_or(Damaged)?)?.filter(|(_, check)| *check == lesson.check);

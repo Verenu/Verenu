@@ -1123,6 +1123,8 @@ pub fn run() {
             commands::sync_cancel_pairing,
             commands::sync_remove_device,
             commands::sync_now,
+            commands::sync_pair_again,
+            commands::sync_restart,
             commands::sync_get_diagnostics,
             commands::android_get_platform_info,
             #[cfg(all(debug_assertions, feature = "android-local-testing", target_os = "android"))]

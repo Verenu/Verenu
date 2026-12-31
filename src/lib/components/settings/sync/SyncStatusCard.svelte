@@ -3,7 +3,7 @@
   import type { icons } from '../../../icons';
   import type { SyncSummary } from './deviceState';
 
-  let { summary, thisIcon, otherIcon, count, syncing = false, onsync }: {
+  let { summary, thisIcon, otherIcon, count, syncing = false, onsync, restarting = false, onrestart }: {
     summary: SyncSummary | null;
     thisIcon: keyof typeof icons;
     /** Icon of the only other device. Several devices show their number instead. */
@@ -12,6 +12,9 @@
     syncing?: boolean;
     /** Syncs every device that can be reached. Left out when there is none. */
     onsync?: () => void;
+    restarting?: boolean;
+    /** Starts sync on this device again. Left out while it runs. */
+    onrestart?: () => void;
   } = $props();
 
   const tone = $derived(summary?.tone ?? 'quiet');
@@ -30,6 +33,7 @@
     {#if summary?.detail}<span>{summary.detail}</span>{/if}
   </div>
   {#if onsync}<button type="button" class="btn-ghost btn-compact all" disabled={syncing} onclick={onsync}><span class="glyph" class:spin={syncing}><Icon name="refresh" size={14} /></span>{syncing ? 'Syncing…' : 'Sync now'}</button>{/if}
+  {#if onrestart}<button type="button" class="btn-ghost btn-compact all" disabled={restarting} onclick={onrestart}>{restarting ? 'Trying…' : summary?.retry}</button>{/if}
 </div>
 
 <style>

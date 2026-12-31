@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PairedDevice, SyncStatus } from '../../../syncStore.svelte';
+import type { PairedDevice, SyncReason, SyncStatus } from '../../../syncStore.svelte';
 import { describeDevice, deviceIcon, relativeTime, shortState, summarize } from './deviceState';
 
 const NOW = Date.UTC(2026, 5, 15, 12);
@@ -22,28 +22,30 @@ describe('relativeTime', () => {
 });
 
 describe('describeDevice', () => {
-  it('treats a device that went to sleep today as normal', () => {
-    expect(describeDevice(peer({ state: 'error', error: UNREACHABLE, online: false }), NOW)).toMatchObject({ tone: 'quiet', problem: null, raw: UNREACHABLE });
+  it('treats a device that is away as normal and says only what is known', () => {
+    const away = (reason: SyncReason) => describeDevice(peer({ state: 'offline', reason, error: UNREACHABLE, online: false, last_sync_at: ago(50) }), NOW);
+    expect(away('offline')).toMatchObject({ tone: 'quiet', problem: null, raw: UNREACHABLE });
+    expect(away('not_open').note).toContain('Verenu does not answer there');
+    expect(away('no_answer').note).toMatch(/asleep.*firewall.*cannot tell/);
   });
-  it('names the device and one next step when it stays unreachable', () => {
-    const view = describeDevice(peer({ state: 'error', error: UNREACHABLE, last_sync_at: ago(50) }), NOW);
-    expect(view).toMatchObject({ tone: 'warn', problem: { step: 'retry' } });
-    expect(view.problem?.next).toContain('Work laptop');
+  it('points at the network when paired devices never connected', () => {
+    expect(describeDevice(peer({ state: 'offline', reason: 'no_answer', error: UNREACHABLE, last_sync_at: null }), NOW)).toMatchObject({ tone: 'warn', problem: { step: 'retry' } });
   });
-  it('points at a firewall when paired devices never connected', () => {
-    expect(describeDevice(peer({ state: 'error', error: UNREACHABLE, last_sync_at: null }), NOW).problem?.cause).toContain('firewall');
-  });
-  it('separates version, pairing, and unknown failures', () => {
-    const step = (error: string) => describeDevice(peer({ state: 'error', error }), NOW).problem?.step;
-    expect(step('Verenu on this device is too old to sync with the other one.')).toBe('update');
-    expect(step('peer runs sync protocol v3 but this device speaks v4')).toBe('update');
-    // This device cannot update the other one, so it offers another try.
-    expect(step('Verenu on the other device is too old to sync with this one.')).toBe('retry');
-    expect(step('peer identity does not match the paired certificate')).toBe('remove');
-    expect(step('Something unusual')).toBe('retry');
+  it('gives every failure a message and one step, whatever the error text says', () => {
+    const steps: Partial<Record<SyncReason, string>> = {
+      not_recognized: 'pair', key_changed: 'pair', key_missing: 'pair', update_there: 'retry', update_here: 'update', update_both: 'update',
+      storage_full: 'retry', local_network: 'retry', blocked: 'retry', interrupted: 'retry', other: 'retry',
+    };
+    for (const [reason, step] of Object.entries(steps)) {
+      const { problem, label } = describeDevice(peer({ state: 'error', reason: reason as SyncReason, error: 'storage full, not paired, too old' }), NOW);
+      expect(problem?.step, reason).toBe(step);
+      expect(problem?.cause, reason).toBeTruthy();
+      if (step === 'pair') expect(problem?.next).toContain('Everything already synced stays.');
+      if (reason !== 'other') expect(label).not.toBe('Sync failed');
+    }
   });
   it('offers removal for a device that has been gone for weeks, whatever the last state was', () => {
-    for (const device of [peer({ state: 'offline', online: false, last_sync_at: ago(24 * 35) }), peer({ state: 'error', error: UNREACHABLE, last_sync_at: ago(24 * 35) })]) {
+    for (const device of [peer({ state: 'offline', online: false, last_sync_at: ago(24 * 35) }), peer({ state: 'offline', reason: 'no_answer', error: UNREACHABLE, last_sync_at: ago(24 * 35) })]) {
       expect(describeDevice(device, NOW)).toMatchObject({ tone: 'warn', label: 'Not seen for 5 weeks', problem: { step: 'remove' } });
     }
   });
@@ -52,8 +54,8 @@ describe('describeDevice', () => {
 describe('shortState', () => {
   it('says when a device last synced, and leaves the reason to its page', () => {
     expect(shortState(peer({ state: 'synced', last_sync_at: ago(0.05) }), NOW)).toBe('Synced 3 min ago');
-    expect(shortState(peer({ state: 'error', error: 'Could not reach this device.', last_sync_at: ago(4) }), NOW)).toBe('Offline, synced 4 hours ago');
-    expect(shortState(peer({ state: 'error', error: 'Could not reach this device.', last_sync_at: ago(72) }), NOW)).toBe('Cannot be reached');
+    expect(shortState(peer({ state: 'offline', reason: 'offline', last_sync_at: ago(4) }), NOW)).toBe('Offline, synced 4 hours ago');
+    expect(shortState(peer({ state: 'error', reason: 'key_changed', last_sync_at: ago(72) }), NOW)).toBe('Needs pairing');
     expect(shortState(peer({ state: 'syncing' }), NOW)).toBe('Syncing');
     expect(shortState(peer({ state: 'idle', last_sync_at: null, online: false }), NOW)).toBe('Waiting for the first sync');
   });
@@ -65,6 +67,8 @@ describe('summarize', () => {
     const failed = peer({ uuid: 'r', state: 'error', error: 'Something unusual' });
     expect(summarize(null, NOW).tone).toBe('bad');
     expect(summarize(status([], { listener_active: false }), NOW).title).toBe('Sync is not running on this device');
+    expect(summarize(status([peer()], { listener_active: false, problem: 'key_unreadable' }), NOW)).toMatchObject({ detail: expect.stringContaining('Your devices stay paired.'), retry: 'Try again' });
+    expect(summarize(status([peer()], { listener_active: false, problem: 'key_missing' }), NOW)).toMatchObject({ detail: expect.stringContaining('Pair again on Work laptop') });
     expect(summarize(status([]), NOW).title).toBe('No other devices yet');
     expect(summarize(status([peer()]), NOW)).toEqual({ tone: 'ok', title: 'Everything is in sync', detail: 'Last synced 1 hour ago.' });
     expect(summarize(status([peer(), offline]), NOW).detail).toContain('Pixel catches up');

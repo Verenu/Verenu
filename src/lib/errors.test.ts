@@ -111,10 +111,7 @@ describe('actionable errors', () => {
     }
   });
 
-  it('keeps the sync port and firewall recovery guidance instead of a generic timeout', () => {
-    const raw = 'Could not connect to Sync test book at 100.88.83.103:49522: connection timed out. A firewall or network rule may be blocking TCP port 49522. Open Verenu and allow this connection through both firewalls.';
-    expect(formatSyncError(raw)).toContain('TCP port 49522');
-    expect(formatSyncError(raw)).toContain('both firewalls');
+  it('gives firewall guidance for a refused connection', () => {
     expect(formatSyncError('connection refused')).toContain('firewall');
     expect(formatSyncError('connection refused')).toContain('Tailscale');
   });

@@ -689,6 +689,27 @@ impl Analytics {
         });
     }
 
+    /// Reports why sync does not work, by a fixed code and nothing else. A device that is only
+    /// away is no failure.
+    pub fn sync_problem(&self, reason: crate::sync::failure::Reason, callsite: &'static str) {
+        use crate::sync::failure::Reason;
+        if !reason.is_failure() { return; }
+        let ours = matches!(reason, Reason::Other | Reason::KeyChanged | Reason::KeyMissing | Reason::KeyUnreadable);
+        self.capture_sanitized_exception(ErrorReport {
+            domain: ErrorDomain::Sync,
+            code: "sync_transport_failed",
+            category: Some(reason.as_str()),
+            stage: None,
+            severity: if ours { ErrorSeverity::Error } else { ErrorSeverity::Warning },
+            handled: true,
+            recovered: false,
+            recovery_method: None,
+            run_id: None,
+            callsite,
+            location: None,
+        });
+    }
+
     /// `class` is a JavaScript error class name; anything off the allowlist becomes `other`.
     pub fn capture_frontend_exception(&self, code: &'static str, handled: bool, class: &str, location: CrashLocation) {
         self.capture_sanitized_exception(ErrorReport {
@@ -2213,7 +2234,7 @@ category_allowlist! { normalize_error_code, "unknown_error";
 category_allowlist! { normalize_error_callsite, "unknown_callsite";
     "frontend_window" | "frontend_boundary" | "panic_hook" | "pipeline_transcription" |
     "pipeline_cleanup" | "pipeline_insertion" | "pipeline_capture" | "pipeline_finalize" |
-    "sync_command" | "sync_session" | "updater" | "local_model" | "database_open"
+    "sync_command" | "sync_session" | "sync_start" | "updater" | "local_model" | "database_open"
 }
 
 category_allowlist! { normalize_error_class, "other";
@@ -2223,9 +2244,19 @@ category_allowlist! { normalize_error_class, "other";
 
 fn normalize_error_category(value: &str) -> &'static str {
     match normalize_failure_category(value) {
-        "unknown" => normalize_error_class(value),
+        "unknown" => match normalize_sync_reason(value) {
+            "unknown" => normalize_error_class(value),
+            reason => reason,
+        },
         category => category,
     }
+}
+
+// Those of `sync::failure::Reason` that are failures.
+category_allowlist! { normalize_sync_reason, "unknown";
+    "blocked" | "local_network" | "interrupted" | "not_recognized" | "key_changed" |
+    "key_unreadable" | "key_missing" | "update_here" | "update_there" | "update_both" |
+    "storage_full" | "other"
 }
 
 category_allowlist! { normalize_recovery_method, "unknown";

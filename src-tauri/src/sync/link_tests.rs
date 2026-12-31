@@ -699,3 +699,29 @@ async fn three_devices_agree_after_random_work_and_random_cuts() {
         }
     }
 }
+
+/// An update that renames the link format must not end a pair. The two then use the JSON
+/// messages, and each still sees the certificate it was paired with.
+#[tokio::test]
+async fn builds_with_other_link_formats_still_talk_and_know_each_other() {
+    use super::transport::{client_config, link_client_config, peer_fingerprint, server_config, server_name_for, tls_connector, LINK};
+    let (own, other) = (super::identity::generate_for_tests(), super::identity::generate_for_tests());
+    let formats = |names: &[&[u8]]| names.iter().map(|name| name.to_vec()).collect::<Vec<_>>();
+    // What an earlier, a later, and a build from before the link offer.
+    for offered in [formats(&[b"s1", b"j"]), formats(&[b"s9", b"j"]), formats(&[])] {
+        for we_dial in [true, false] {
+            let mut client = Arc::unwrap_or_clone(if we_dial { link_client_config(own.cert_der().clone(), own.tls_key()) } else { client_config(own.cert_der().clone(), own.tls_key()) }.unwrap());
+            let mut server = Arc::unwrap_or_clone(server_config(other.cert_der().clone(), other.tls_key()).unwrap());
+            if we_dial { server.alpn_protocols = offered.clone() } else { client.alpn_protocols = offered.clone() }
+            let (near, far) = tokio::io::duplex(1 << 16);
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+            let connector = tls_connector(Arc::new(client));
+            let (dialed, accepted) = tokio::join!(connector.connect(server_name_for(B), near), acceptor.accept(far));
+            let (dialed, accepted) = (dialed.unwrap(), accepted.unwrap());
+            assert_ne!(dialed.get_ref().1.alpn_protocol(), Some(LINK));
+            assert_ne!(accepted.get_ref().1.alpn_protocol(), Some(LINK));
+            assert_eq!(peer_fingerprint(dialed.get_ref().1.peer_certificates().unwrap()).unwrap(), other.cert_fingerprint());
+            assert_eq!(peer_fingerprint(accepted.get_ref().1.peer_certificates().unwrap()).unwrap(), own.cert_fingerprint());
+        }
+    }
+}

@@ -145,9 +145,10 @@ pub fn capture_webview_center<R: Runtime>(window: &WebviewWindow<R>) -> Option<D
 #[cfg(windows)]
 fn window_center(id: usize) -> Option<DesktopPoint> {
     use windows::Win32::Foundation::{HWND, RECT};
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
 
-    if id == 0 {
+    // A minimized window is far outside of every screen.
+    if id == 0 || unsafe { IsIconic(HWND(id as *mut core::ffi::c_void)) }.as_bool() {
         return None;
     }
 

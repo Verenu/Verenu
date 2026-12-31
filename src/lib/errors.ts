@@ -307,8 +307,6 @@ export function formatSyncError(err: unknown, action?: string): string {
       there: 'Verenu on the other device is too old to sync with this one. Update Verenu there and try again.',
       either: 'One of these devices has a much older Verenu. Update Verenu on both and try again.',
     }[outdated];
-  } else if (lower.includes('a firewall or network rule may be blocking tcp port')) {
-    message = raw;
   } else if (lower.includes('already running') || lower.includes('pairing is already in progress')) {
     message = 'A sync or pairing session is already running. Wait for it to finish, or cancel pairing before starting again.';
   } else if (lower.includes('no incoming pairing') || lower.includes('pairing was cancelled')) {

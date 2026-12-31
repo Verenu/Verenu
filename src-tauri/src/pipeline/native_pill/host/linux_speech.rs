@@ -3,7 +3,7 @@
 use crate::pipeline::native_pill::layout::{Button, BUTTONS};
 use crate::pipeline::native_pill::pill::Pill;
 use crate::pipeline::native_pill::scene::button_box;
-use crate::pipeline::native_pill::speech::{name, name_of_more};
+use crate::pipeline::native_pill::speech::{describe, name, name_of_more};
 use gtk::atk;
 use gtk::glib::{self, prelude::*};
 use gtk::prelude::*;
@@ -67,8 +67,9 @@ impl Speech {
 
     /// Puts the names and buttons where the pill has them now.
     pub(super) fn follow(&mut self, pill: &Pill) {
-        if self.label != pill.label() {
-            self.label = pill.label().to_string();
+        let label = describe(pill);
+        if self.label != label {
+            self.label = label;
             if let Some(group) = self.group.accessible() {
                 group.set_name(&self.label);
             }

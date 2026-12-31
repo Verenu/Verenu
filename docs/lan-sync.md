@@ -20,6 +20,39 @@ The approval wait uses the full three-minute pairing deadline. The responder
 only sends pairing confirmation after peer trust and initial settings stamps
 are committed together.
 
+## Staying paired
+
+A paired device trusts exactly one certificate of this device, and its key is in the
+macOS Keychain, the Windows Credential Manager, or, on Linux and Android, a file that
+only Verenu's user can read. An update keeps both. `identity.rs` follows these rules:
+
+- A key that cannot be read is never replaced. The system may be locked, someone may have
+  chosen Deny, or macOS may see a build that is signed differently. Sync then waits, says
+  so, and tries again every 30 seconds. After a Deny it waits for **Try again**, because
+  each attempt can bring up the system's question.
+- A new key is only made when there is none. If devices are paired, Verenu asks first.
+- **Pair again** on a device keeps both sides' data and only replaces the trust. The other
+  device cannot be told before that, since nothing can prove who is speaking. It then
+  offers the same step.
+- The certificate does not expire. Devices compare its fingerprint and not its dates, so
+  neither its age nor a wrong clock matters.
+- The listener waits up to five seconds for its usual port, which the old version may still
+  hold during an update. Saved addresses use that port.
+- Builds with another name for the link format use the JSON messages, and builds whose data
+  does not fit say which one to update. The pairing stays in both cases.
+
+## Why a sync failed
+
+`failure.rs` holds a fixed set of reasons. Each is set where the failure happens and
+travels with the error, and `deviceState.ts` has the message and the step for it. Text from
+an error never decides. A device that is off, asleep, or has Verenu closed is offline, not
+in trouble, and analytics do not count it. When nothing answers, Verenu says that it cannot
+tell a sleeping device from a firewall.
+
+macOS answers "no route to host" at once when Verenu may not use the local network, and
+also for some devices that are gone. Verenu then sends one byte to a multicast address. It
+needs no other device, so the same answer there means the permission.
+
 ## What syncs
 
 - Contexts, their styles and instructions, websites, app targets, vocabulary
@@ -112,6 +145,30 @@ send:
   waits follows.
 - **Moving.** A device that changes networks keeps going from its new address.
   The other one follows the first valid packet from there.
+
+### Finding the fastest way
+
+One address is enough to start: from pairing nearby, or from Tailscale connection
+details. The devices then find the rest themselves (`office.rs`):
+
+- **Telling.** Two seconds after a line starts, and when a device's own addresses change,
+  it tells the other device up to 8 of them, over the encrypted line. That is one packet of
+  4 bytes for each address and 13 more, and the other device answers it. It includes
+  Tailscale's address and leaves out virtual networks and phone networks, where nobody can
+  reach a device. The same addresses are not told twice while Verenu runs.
+- **Choosing.** The same question goes to every known address at once. The other device
+  answers the copy that arrives first, and both go on there, so the fastest way wins. This
+  happens once when a line starts, when a new address is learned, when a device changes
+  networks, and after two attempts without an answer. Nothing is sent to compare addresses
+  while everything works.
+- **One-way networks.** If a device can call over an address but cannot be called there,
+  the pair moves to another one where both work. Only if there is none does it use a
+  connection.
+- **Remembering.** The 12 newest addresses of each device are kept for the next start.
+
+Versions that do not know the packet ignore it. They get it three times and are then left
+alone, and the pair stays on the addresses it knew before. A pair that only gets through on
+a TLS connection does not tell addresses either.
 
 ### Starting without a connection
 
@@ -259,8 +316,8 @@ update to a build that has the check.
 ## Persistent Tailscale connections
 
 An already paired device can have a saved Tailscale IPv4 address and Verenu
-sync port. This route is device-local and survives restarts. It is tried before
-LAN discovery and works when mDNS cannot cross networks. The existing TLS
+sync port. This route is device-local and survives restarts. It works when mDNS
+cannot cross networks, and devices that paired nearby learn it from each other. The existing TLS
 certificate pin and pairing trust still authenticate the peer. This uses the
 sync listener, not the browser development backend or HTTP.
 
@@ -275,11 +332,10 @@ sync listener, not the browser development backend or HTTP.
    **Other device's connection details** and select **Pair connection**.
 4. Enter the short pairing code shown on B into the approval prompt on A.
    This authenticates the devices and saves B's route to A.
-5. Copy B's connection details back to A. Under B in **Paired devices**, select
-   **Connection**, paste the details, and **Save connection**. Now either side
-   can reconnect without nearby discovery. Existing LAN pairs can use this
-   Connection editor on both sides without pairing again.
-6. Wait for **Up to date**, then create a Context on either device and check
+   A learns B's address from B by itself. If one of them runs an older version
+   that does not tell its addresses, select **Connection** under the other device
+   and paste its details there.
+5. Wait for **Up to date**, then create a Context on either device and check
    that it appears on the other without selecting Sync now.
 
 Only `100.64.0.0/10` IPv4 addresses with a nonzero port are accepted. Connection
@@ -301,14 +357,13 @@ Both devices must be running Verenu and connected to Tailscale. Firewalls and
 tailnet access rules must allow the shown sync port from the other device, for
 TCP and UDP. With TCP alone, sync works but stays on a connection. If only one of
 the two devices can be reached from outside, that is enough.
-If the address or listener port changes, copy fresh details and update the
-connection on its peers. Do not expose the browser development backend.
+If the address changes, the devices tell each other. If both are unreachable at the old
+address at once, copy fresh details and update the connection on one of them. Do not expose the browser development backend.
 
 ### Three or more devices
 
 Pair each new device with an existing device that will stay online. For example,
-pair a phone and two laptops with the same desktop, saving both directions of
-each connection. Contexts, history, shared settings, deletion records, and
+pair a phone and two laptops with the same desktop. Contexts, history, shared settings, deletion records, and
 per-origin counters relay through paired devices. Relaying data does not pair
 or grant direct access to another device automatically.
 
@@ -322,9 +377,9 @@ multicast lock only while the activity is visible. Saved Tailscale connections
 use unicast. Android may suspend or kill the process in the background; this
 feature does not promise continuous background sync or wake a sleeping app.
 
-Connection errors identify the attempted address and TCP port and explain
-that a firewall or network rule may be blocking it. A timeout cannot prove
-which rule blocked traffic, so Verenu does not claim a confirmed firewall cause.
+Connection errors identify the attempted address and TCP port. A timeout cannot
+prove which rule blocked traffic, so Verenu does not claim a confirmed firewall
+cause. When addresses fail in different ways, the most telling one is shown.
 Every known address is tried, 250 ms apart, starting with the one that worked
 last. Once a peer responds, an identity mismatch or transfer failure ends that
 attempt; trying its other addresses would delay recovery or hide the failure.
@@ -396,6 +451,8 @@ On `rtt` the time in seconds equals the number of round trips.
 | `first` | First pairing with 2,000 dictations |
 | `cut` | The same, with the signal gone for 20 seconds in the middle |
 | `restart` | One app is killed, misses 3 dictations and 2 words, and starts again |
+| `update` | Two devices pair on `--other`, an older build, and update to `--binary` one after the other. Then one key cannot be read for a while, and then it is gone |
+| `routes` | Two devices pair over Tailscale with discovery blocked. Then both are at home, one leaves and comes back, and the network at home breaks. With `--other`, an older build, only the arrival counts |
 | `detour` | Sync now without a signal, then UDP is blocked while the pair uses it, then the signal is gone |
 
 `--wall udp` blocks UDP, and `--wall answers` only lets replies in, like most

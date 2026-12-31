@@ -470,6 +470,59 @@ fn saved_routes_only_accept_tailscale_addresses() {
 }
 
 #[test]
+fn a_device_only_tells_addresses_that_others_can_reach() {
+    let told = |name, address: &str, p2p| super::manager::is_own_route(name, address.parse::<IpAddr>().unwrap(), p2p);
+    assert!(told("wlan0", "192.168.0.187", false));
+    assert!(told("tailscale0", "100.99.57.54", true));
+    assert!(told("utun4", "100.99.57.54", true));
+    // Phone networks use the same range as Tailscale, and nobody can reach a phone there.
+    assert!(!told("rmnet_data2", "100.99.57.54", false));
+    assert!(!told("pdp_ip0", "100.99.57.54", true));
+    assert!(!told("docker0", "172.17.0.1", false));
+    assert!(!told("lo", "127.0.0.1", false));
+    assert!(!told("wlan0", "fd00::1", false));
+}
+
+#[test]
+fn leaving_a_network_counts_as_moving_only_if_another_is_left() {
+    let moved = |before: &[&str], now: &[&str]| {
+        let set = |list: &[&str]| list.iter().map(|ip| ip.parse::<IpAddr>().unwrap()).collect();
+        super::manager::has_moved(&set(before), &set(now))
+    };
+    let (own, home, away, six) = ("127.0.0.1", "192.168.0.7", "100.99.57.54", "2001:db8::1");
+    assert!(moved(&[own, away], &[own, away, home]));
+    assert!(moved(&[own, away, home], &[own, away]));
+    assert!(!moved(&[own, home], &[own]));
+    assert!(!moved(&[own, home, six], &[own, home]));
+    assert!(!moved(&[own, home], &[own, home]));
+    assert!(!moved(&[], &[own, home]));
+}
+
+#[test]
+fn the_network_in_use_has_a_kind() {
+    let kind = |address: &str| super::manager::route_kind(address.parse().unwrap());
+    assert_eq!(kind("100.99.57.54:50000"), Some("tailscale"));
+    assert_eq!(kind("192.168.0.187:50000"), Some("lan"));
+    assert_eq!(kind("[::ffff:192.168.0.187]:50000"), Some("lan"));
+    assert_eq!(kind("203.0.113.7:50000"), None);
+}
+
+#[test]
+fn new_routes_push_out_the_oldest() {
+    let route = |last: usize| std::net::SocketAddr::from(([192, 168, 0, last as u8], 50_000));
+    let last = |saved: &[serde_json::Value]| saved.last().unwrap().as_str().unwrap().to_string();
+    let mut saved = Vec::new();
+    for index in 1..=20 { super::manager::add_routes(&mut saved, &[route(index)], true); }
+    assert_eq!(saved.len(), 12);
+    assert_eq!(last(&saved), route(20).to_string());
+    // Told again, a known one counts as new. One that was only tried does not.
+    super::manager::add_routes(&mut saved, &[route(15)], false);
+    assert_eq!(last(&saved), route(20).to_string());
+    super::manager::add_routes(&mut saved, &[route(15), route(16)], true);
+    assert_eq!((saved.len(), last(&saved)), (12, route(15).to_string()));
+}
+
+#[test]
 fn discovery_excludes_tunnels_virtual_and_non_lan_interfaces() {
     assert!(!super::manager::is_discovery_interface_allowed(
         "Tailscale",
