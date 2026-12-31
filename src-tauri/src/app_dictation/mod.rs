@@ -189,6 +189,8 @@ pub(crate) async fn start(
 }
 
 fn open(app: &AppHandle, session: &AppSession) -> Result<(), StartError> {
+    #[cfg(target_os = "macos")]
+    let _urgent = crate::system::mac_app::Urgent::begin();
     if is_busy(app)
         || app
             .state::<AppDictations>()

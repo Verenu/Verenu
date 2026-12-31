@@ -194,6 +194,8 @@ use stages_cleanup::*;
 #[cfg(test)]
 pub(crate) use stages_cleanup::cleanup_output_is_unusable_against_candidates;
 use stages_style::*;
+#[cfg(target_os = "macos")]
+pub(crate) use stages_style::warm_up;
 use stages_transcription::*;
 pub use state::*;
 pub(crate) use tap_hint::{expect_tap, forget_tap, note_quick_tap};

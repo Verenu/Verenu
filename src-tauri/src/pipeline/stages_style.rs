@@ -145,6 +145,17 @@ pub(super) fn resolve_context_for_window(
     Some(identity)
 }
 
+/// Uses once what every dictation starts with, so the first one after a quiet restart does
+/// not have to wait for it. Nothing is recorded, and no other app is looked at.
+#[cfg(target_os = "macos")]
+pub(crate) fn warm_up(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = crate::app_dictation::readiness(&app);
+        let _ = resolve_context_for_window(&app, &WindowTarget::default());
+    });
+}
+
 pub(super) fn emit_context_for_window(
     app: &AppHandle,
     target: &WindowTarget,

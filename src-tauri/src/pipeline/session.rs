@@ -423,6 +423,8 @@ pub fn start_recording_session_ex_with_context(
     options: RecordingStartOptions,
     captured_context: Option<ResolvedContextIdentity>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let _urgent = crate::system::mac_app::Urgent::begin();
     open_recording(app, state, pill_state, handless, options, captured_context)
         // The recording before it may have left this to the new one.
         .inspect_err(|_| super::stages_transcription::note_recording_ended(app))
@@ -447,6 +449,9 @@ fn open_recording(
             store::AudioConfig::default()
         }
     };
+
+    #[cfg(target_os = "macos")]
+    let microphone = audio::Microphone::ahead(audio_config.device.clone());
 
     #[cfg(target_os = "macos")]
     {
@@ -489,6 +494,8 @@ fn open_recording(
 
     let device = audio_config.device;
     let use_default_input_device = device.is_none();
+    #[cfg(not(target_os = "macos"))]
+    let microphone = audio::Microphone::Named(device);
     let nvidia_reuse = audio_config.noise_reduction && audio_config.nvidia_reuse_enabled
         && !audio_config.nvidia_reuse_realtime_enabled
         && crate::media::nvidia_reuse::selected_and_ready();
@@ -636,8 +643,8 @@ fn open_recording(
         mute_claim.map(|claim| claim.task()),
         crate::media::mute_gate::MUTE_CONFIRM_TIMEOUT,
         || {
-            audio::RecordingSession::start(
-                device,
+            audio::RecordingSession::start_with(
+                microphone,
                 noise_reduction,
                 mic_gain,
                 durable_sink,

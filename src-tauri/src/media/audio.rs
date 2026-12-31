@@ -205,6 +205,50 @@ fn clipping_advice(stats: &InputLevelStats, gain: f32) -> &'static str {
     }
 }
 
+type FoundMicrophone = (cpal::Device, cpal::SupportedStreamConfig);
+
+/// Which microphone to record with.
+pub(crate) enum Microphone {
+    Named(Option<String>),
+    #[cfg(target_os = "macos")]
+    Ahead(std::thread::JoinHandle<Result<FoundMicrophone>>),
+}
+
+impl Microphone {
+    /// Starts to look for it now, without opening it. On a Mac that takes as long as the
+    /// questions about permissions, so both can happen at once.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn ahead(name: Option<String>) -> Self {
+        Self::Ahead(std::thread::spawn(move || {
+            let _urgent = crate::system::mac_app::Urgent::begin();
+            Self::find(name)
+        }))
+    }
+
+    fn found(self) -> Result<FoundMicrophone> {
+        match self {
+            Self::Named(name) => Self::find(name),
+            #[cfg(target_os = "macos")]
+            Self::Ahead(search) => search.join().map_err(|_| anyhow::anyhow!("The search for the microphone ended early"))?,
+        }
+    }
+
+    fn find(name: Option<String>) -> Result<FoundMicrophone> {
+        let host = cpal::default_host();
+        let device = if let Some(name) = name {
+            host.input_devices()?
+                .find(|d| d.name().map(|n| n == name).unwrap_or(false))
+                .or_else(|| host.default_input_device())
+                .context("No input device available")?
+        } else {
+            host.default_input_device()
+                .context("No input device available")?
+        };
+        let config = device.default_input_config()?;
+        Ok((device, config))
+    }
+}
+
 /// Cheap check that does not open or list devices.
 pub(crate) fn has_input_device() -> bool {
     cpal::default_host().default_input_device().is_some()
@@ -823,8 +867,28 @@ impl RecordingSession {
         echo_cancellation: bool,
         realtime_sender: Option<crate::media::realtime_reuse::AudioSender>,
     ) -> Result<Self> {
+        Self::start_with(
+            Microphone::Named(device_name),
+            noise_reduction,
+            gain,
+            durable,
+            max_output_samples,
+            echo_cancellation,
+            realtime_sender,
+        )
+    }
+
+    pub(crate) fn start_with(
+        microphone: Microphone,
+        noise_reduction: bool,
+        gain: f32,
+        durable: Option<Box<dyn DurableSink>>,
+        max_output_samples: Option<usize>,
+        echo_cancellation: bool,
+        realtime_sender: Option<crate::media::realtime_reuse::AudioSender>,
+    ) -> Result<Self> {
         Self::start_inner(
-            device_name,
+            microphone,
             noise_reduction,
             gain,
             durable,
@@ -836,7 +900,7 @@ impl RecordingSession {
     }
 
     fn start_inner(
-        device_name: Option<String>,
+        microphone: Microphone,
         noise_reduction: bool,
         gain: f32,
         durable: Option<Box<dyn DurableSink>>,
@@ -857,17 +921,7 @@ impl RecordingSession {
         if echo_cancellation {
             anyhow::bail!("Echo cancellation is not available on this platform");
         }
-        let host = cpal::default_host();
-        let device = if let Some(name) = device_name {
-            host.input_devices()?
-                .find(|d| d.name().map(|n| n == name).unwrap_or(false))
-                .or_else(|| host.default_input_device())
-                .context("No input device available")?
-        } else {
-            host.default_input_device()
-                .context("No input device available")?
-        };
-        let config = device.default_input_config()?;
+        let (device, config) = microphone.found()?;
         let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(1);
         let (result_tx, result_rx) = mpsc::sync_channel(1);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);

@@ -150,6 +150,8 @@ pub(crate) fn start_frontend_watchdog(app: &AppHandle, _readiness: FrontendReadi
     }
     #[cfg(lean_tray)]
     if crate::lean_tray::is_continuation() {
+        #[cfg(target_os = "macos")]
+        crate::pipeline::warm_up(app);
         if crate::lean_tray::opens_window() {
             show_main_window(app);
         }
