@@ -41,6 +41,9 @@ pub(crate) const MAX_ACTIVE_MUTE_LEASES: usize = 64;
 pub(crate) fn pairing_busy(has_pending: bool, in_progress: &AtomicBool) -> bool {
     has_pending || in_progress.load(Ordering::Acquire)
 }
+/// No pairing may begin, as this process is about to turn into its next copy. A device that
+/// ends one is still heard.
+static PAIRING_HELD: AtomicBool = AtomicBool::new(false);
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(180);
 const PAIRING_PROMPT_LIFETIME: Duration = Duration::from_secs(180);
 const MAX_BACKOFF: Duration = Duration::from_secs(600);
@@ -1085,15 +1088,17 @@ impl SyncManager {
     /// False if one is pairing already.
     #[cfg(lean_tray)]
     pub(crate) fn hold_pairing(&self) -> bool {
-        // Whoever starts pairing looks at both while holding this lock.
+        // Whoever starts pairing looks at all of this while holding this lock.
         self.inner.pending.try_lock().is_ok_and(|pending| {
-            pending.is_none() && !self.inner.pairing_in_progress.swap(true, Ordering::AcqRel)
+            let free = !pairing_busy(pending.is_some(), &self.inner.pairing_in_progress);
+            PAIRING_HELD.store(free, Ordering::Release);
+            free
         })
     }
 
     #[cfg(lean_tray)]
     pub(crate) fn allow_pairing(&self) {
-        self.inner.pairing_in_progress.store(false, Ordering::Release);
+        PAIRING_HELD.store(false, Ordering::Release);
     }
 
     /// Whether the user or another device is in the middle of pairing.
@@ -1158,7 +1163,7 @@ impl SyncManager {
         let generation;
         {
             let mut pending = self.inner.pending.lock().await;
-            if pairing_busy(pending.is_some(), &self.inner.pairing_in_progress) {
+            if PAIRING_HELD.load(Ordering::Acquire) || pairing_busy(pending.is_some(), &self.inner.pairing_in_progress) {
                 return Err(anyhow!("a pairing is already in progress"));
             }
             generation = self
@@ -2516,7 +2521,7 @@ async fn handle_incoming_pairing(
     let generation;
     {
         let mut pending = inner.pending.lock().await;
-        if pairing_busy(pending.is_some(), &inner.pairing_in_progress) {
+        if PAIRING_HELD.load(Ordering::Acquire) || pairing_busy(pending.is_some(), &inner.pairing_in_progress) {
             let _ = send_message(&mut tls, Message::PairBusy).await;
             return;
         }

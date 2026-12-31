@@ -502,6 +502,15 @@ fn required_scopes(request: &Request) -> Vec<&'static str> {
 }
 
 pub fn start(app: AppHandle) -> anyhow::Result<()> {
+    // Taken over first, so whatever goes wrong from here on also closes the port.
+    #[cfg(lean_tray)]
+    let kept = crate::lean_tray::agents();
+    #[cfg(not(lean_tray))]
+    let kept: Option<Kept> = None;
+    #[cfg(lean_tray)]
+    let entrance = kept.as_ref().and_then(Kept::entrance);
+    #[cfg(not(lean_tray))]
+    let entrance = None;
     let access = app_access::store(&app).map_err(anyhow::Error::msg)?;
     let token = std::env::var(TOKEN).ok();
     let port: u16 = if let Some(ref token) = token {
@@ -515,23 +524,21 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     } else {
         0
     };
-    #[cfg(lean_tray)]
-    let kept = crate::lean_tray::agents();
-    #[cfg(not(lean_tray))]
-    let kept: Option<Kept> = None;
     let bind = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
-    #[cfg(lean_tray)]
-    let entrance = |kept: &Kept| kept.entrance();
-    #[cfg(not(lean_tray))]
-    let entrance = |_: &Kept| None;
     // Another program can have taken the port meanwhile. Then this run gets a new secret too.
-    let kept = kept.and_then(|kept| entrance(&kept).or_else(|| bind(kept.port).ok()).map(|listener| (listener, kept)));
+    let kept = kept.and_then(|kept| entrance.or_else(|| bind(kept.port).ok()).map(|listener| (listener, kept)));
     let (listener, identity, denied) = match kept {
         Some((listener, kept)) => (listener, Identity { instance: kept.instance, secret: kept.secret }, kept.denied),
         None => (bind(port)?, Identity::new(), VecDeque::new()),
     };
     listener.set_nonblocking(true)?;
     let actual_port = listener.local_addr()?.port();
+    #[cfg(lean_tray)]
+    let entrance = Entrance(listener.try_clone()?);
+    let listener = {
+        let _runtime = tauri::async_runtime::handle().inner().enter();
+        LimitedListener::new(tokio::net::TcpListener::from_std(listener)?, MAX_CONNECTIONS, IDLE_LIMIT)
+    };
     app.manage(Port(actual_port));
     let identity = Arc::new(identity);
     publish_discovery(actual_port, &identity)?;
@@ -540,7 +547,7 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     app.manage(approvals.clone());
     // Last, so a server that could not start leaves nothing open.
     #[cfg(lean_tray)]
-    app.manage(Entrance(listener.try_clone()?));
+    app.manage(entrance);
     let gate = Arc::new(tokio::sync::Semaphore::new(1));
     #[cfg(lean_tray)]
     app.manage(Gate(gate.clone()));
@@ -552,10 +559,6 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
         gate,
     };
     tauri::async_runtime::spawn(async move {
-        let listener = match tokio::net::TcpListener::from_std(listener) {
-            Ok(l) => LimitedListener::new(l, MAX_CONNECTIONS, IDLE_LIMIT),
-            Err(_) => return,
-        };
         let routes = Router::new()
             .route("/v1/invoke", post(invoke))
             .route("/v1/status", get(status).post(status))
