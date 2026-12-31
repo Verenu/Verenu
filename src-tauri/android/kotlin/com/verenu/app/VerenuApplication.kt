@@ -10,6 +10,7 @@ import java.io.File
 
 class VerenuApplication : Application() {
   private val audioMute by lazy { VerenuAudioMute(this) }
+  private val mediaPause by lazy { VerenuMediaPause.forDevice(this) }
 
   private var started = false
   private var unlockReceiver: BroadcastReceiver? = null
@@ -21,6 +22,9 @@ class VerenuApplication : Application() {
     wantsMute = muted
     if (started) audioMute.update(muted) else startIfUnlocked()
   }
+
+  /** Another device wants silence, so what plays here waits. */
+  fun updateMediaPause(pause: Boolean) = mediaPause.update(pause)
 
   override fun onCreate() {
     super.onCreate()

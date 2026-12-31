@@ -354,7 +354,7 @@ pub struct PeerDto {
     pub connection_address: Option<String>,
     /// The kind of network in use right now: `lan` or `tailscale`.
     pub route: Option<&'static str>,
-    /// It did not let this device mute it the last time.
+    /// It did not let this device silence it the last time.
     pub refuses_mute: bool,
 }
 

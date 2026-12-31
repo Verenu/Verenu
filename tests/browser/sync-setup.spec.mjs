@@ -227,7 +227,7 @@ test('Motion plays when motion is allowed', async ({ page }) => {
   expect(new Set(heights).size, 'height changes over several frames').toBeGreaterThan(2);
 });
 
-test('A new pair says that muting is on, and turning it off there is saved', async ({ page, session }) => {
+test('A new pair says that silencing is on, and turning it off there is saved', async ({ page, session }) => {
   const keys = ['sync_muting_enabled', 'sync_mute_allowed'];
   const before = await session.invoke('get_all_settings');
   try {
@@ -243,8 +243,8 @@ test('A new pair says that muting is on, and turning it off there is saved', asy
     const dialog = page.getByRole('dialog', { name: 'Paired with Pixel Fold' });
     await expect(dialog.getByText('Verenu turned both of these on.')).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Done' })).toBeFocused();
-    const mine = dialog.getByRole('switch', { name: 'Mute my other devices while I dictate' });
-    const theirs = dialog.getByRole('switch', { name: 'Let my other devices mute this one' });
+    const mine = dialog.getByRole('switch', { name: 'Silence my other devices while I dictate' });
+    const theirs = dialog.getByRole('switch', { name: 'Let my other devices silence this one' });
     await expect(mine).toBeChecked();
     await expect(theirs).toBeChecked();
     expect(await fitsWidth(dialog)).toEqual({ scrolls: false, overflowing: [] });
@@ -254,14 +254,14 @@ test('A new pair says that muting is on, and turning it off there is saved', asy
     await dialog.getByRole('button', { name: 'Done' }).click();
     await expect(dialog).toHaveCount(0);
     // The page behind it shows the same, and does not announce the pair a second time.
-    await expect(page.getByRole('switch', { name: 'Let my other devices mute this one' })).not.toBeChecked();
+    await expect(page.getByRole('switch', { name: 'Let my other devices silence this one' })).not.toBeChecked();
     await expect(page.getByText('Paired with Pixel Fold.')).toHaveCount(0);
   } finally {
     for (const key of keys) await session.invoke('save_setting', { key, value: before[key] ?? false });
   }
 });
 
-test('A device that refuses to be muted says so on its row while muting is on', async ({ page, session }) => {
+test('A device that refuses to be silenced says so on its row while silencing is on', async ({ page, session }) => {
   const before = await session.invoke('get_all_settings');
   try {
     await session.invoke('save_setting', { key: 'sync_muting_enabled', value: true });
@@ -269,12 +269,26 @@ test('A device that refuses to be muted says so on its row while muting is on', 
     refusing.peers[0].refuses_mute = true;
     await openSync(page, refusing);
     const [first, second] = [page.locator('.device').nth(0), page.locator('.device').nth(1)];
-    await expect(first).toContainText('Does not let this device mute it.');
-    await expect(first).toContainText('On Pixel Fold, open Settings > Sync and turn on "Let my other devices mute this one".');
+    await expect(first).toContainText('Does not let this device silence it.');
+    await expect(first).toContainText('On Pixel Fold, open Settings > Sync and turn on "Let my other devices silence this one".');
     await expect(first).toContainText('In sync');
-    await expect(second).not.toContainText('mute it');
+    await expect(second).not.toContainText('silence it');
     expect(await fitsWidth(first)).toEqual({ scrolls: false, overflowing: [] });
-    await page.getByRole('switch', { name: 'Mute my other devices while I dictate' }).click();
-    await expect(first).not.toContainText('mute it');
+    await page.getByRole('switch', { name: 'Silence my other devices while I dictate' }).click();
+    await expect(first).not.toContainText('silence it');
   } finally { await session.invoke('save_setting', { key: 'sync_muting_enabled', value: before.sync_muting_enabled ?? false }); }
+});
+
+test('A silenced device pauses what plays unless someone picks only muting', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  try {
+    await openSync(page, snapshot());
+    const choice = page.getByRole('button', { name: 'When this device is silenced' });
+    await expect(choice).toContainText('Pause music and videos');
+    await choice.click();
+    await page.getByRole('option', { name: 'Only mute' }).click();
+    await expect(choice).toContainText('Only mute');
+    await expect.poll(async () => (await session.invoke('get_all_settings')).sync_pause_media).toBe(false);
+    expect(await fitsWidth(page.locator('[data-setting-target="sync-pause-media"]'))).toEqual({ scrolls: false, overflowing: [] });
+  } finally { await session.invoke('save_setting', { key: 'sync_pause_media', value: before.sync_pause_media ?? true }); }
 });

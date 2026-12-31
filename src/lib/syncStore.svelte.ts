@@ -37,7 +37,7 @@ export interface PairedDevice {
   connection_address?: string | null;
   /** The kind of network in use right now. */
   route?: 'lan' | 'tailscale' | null;
-  /** It did not let this device mute it the last time. */
+  /** It did not let this device silence it the last time. */
   refuses_mute?: boolean;
 }
 

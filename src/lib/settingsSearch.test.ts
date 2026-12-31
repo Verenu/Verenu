@@ -127,19 +127,23 @@ describe('settings search', () => {
 
   it('finds synchronous muting by its name and routes it to sync', () => {
     expect(searchSettings('synchronous muting', ['sync'])[0]).toMatchObject({
-      label: 'Mute my other devices while I dictate',
+      label: 'Silence my other devices while I dictate',
       section: 'sync',
       target: 'sync-muting',
     });
   });
 
   it.each(['let other devices mute this one', 'mute this device', 'allow mute'])('finds the permission to be muted with "%s"', (query) => {
-    expect(searchSettings(query, ['sync'])[0]).toMatchObject({ label: 'Let my other devices mute this one', section: 'sync', target: 'sync-mute-allowed' });
+    expect(searchSettings(query, ['sync'])[0]).toMatchObject({ label: 'Let my other devices silence this one', section: 'sync', target: 'sync-mute-allowed' });
+  });
+
+  it.each(['pause music on this device', 'when silenced', 'only mute'])('finds what happens to a silenced device with "%s"', (query) => {
+    expect(searchSettings(query, ['sync'])[0]).toMatchObject({ section: 'sync', target: 'sync-pause-media' });
   });
 
   it('offers both directions to someone who only types "mute"', () => {
     const labels = searchSettings('mute my devices', ['sync']).map((entry) => entry.label);
-    expect(labels).toEqual(expect.arrayContaining(['Mute my other devices while I dictate', 'Let my other devices mute this one']));
+    expect(labels).toEqual(expect.arrayContaining(['Silence my other devices while I dictate', 'Let my other devices silence this one']));
   });
 
   it('routes LAN device sync search to paired devices', () => {

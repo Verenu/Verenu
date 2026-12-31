@@ -2311,6 +2311,7 @@ fn syncable_settings_exclude_device_local_keys() {
         crate::data::store::SYNC_PEER_ADDRESSES,
         crate::data::store::SYNC_MUTING_ENABLED,
         crate::data::store::SYNC_MUTE_ALLOWED,
+        crate::data::store::SYNC_PAUSE_MEDIA,
         crate::data::store::TRANSCRIPTION_PROVIDER,
         crate::data::store::CLEANUP_PROVIDER,
         crate::data::store::TRANSCRIPTION_MODEL,

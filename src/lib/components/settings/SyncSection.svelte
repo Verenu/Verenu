@@ -9,7 +9,7 @@
   import { currentTab, phone } from '../../phone/phone.svelte';
   import { isAndroid } from '../../platform';
   import { openSetupSettings } from '../../settingsNavigation';
-  import { letOthersMute, muteOthers } from '../../syncMutingSetting.svelte';
+  import { letOthersMute, muteOthers, pauseMedia } from '../../syncMutingSetting.svelte';
   import { announceSyncPage, refreshSyncStatus, syncStore, thisDeviceName, type DiscoveredDevice, type PairedDevice } from '../../syncStore.svelte';
   import { invoke } from '../../tauri';
   import Callout from '../Callout.svelte';
@@ -73,6 +73,7 @@
     void refreshSyncStatus().then(() => { deviceName = nameSaved = thisDeviceName(); });
     void muteOthers.refresh();
     void letOthersMute.refresh();
+    void pauseMedia.refresh();
     const clock = setInterval(() => (now = Date.now()), 30_000);
     return () => { clearInterval(clock); clearTimeout(messageTimer); };
   });

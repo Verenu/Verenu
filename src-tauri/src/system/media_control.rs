@@ -1,4 +1,5 @@
-#[cfg(any(test, windows))]
+#[cfg(any(test, windows, target_os = "linux"))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MediaPlaybackState {
     Closed,
@@ -20,6 +21,31 @@ pub(crate) fn should_resume_after_dictation(state: MediaPlaybackState) -> bool {
         state,
         MediaPlaybackState::Stopped | MediaPlaybackState::Closed
     )
+}
+
+/// What happened to a player since Verenu paused it. Whoever started or stopped it since then
+/// decides what it does next, not Verenu.
+#[cfg(any(test, windows, target_os = "linux"))]
+#[derive(Default)]
+pub(crate) struct PausedMedia {
+    paused: bool,
+    touched: bool,
+}
+
+#[cfg(any(test, windows, target_os = "linux"))]
+impl PausedMedia {
+    /// Players may still report that they play until the pause arrives, so that does not count.
+    pub(crate) fn now(&mut self, state: MediaPlaybackState) {
+        match state {
+            MediaPlaybackState::Paused => self.paused = true,
+            MediaPlaybackState::Opened | MediaPlaybackState::Changing => {}
+            _ => self.touched |= self.paused,
+        }
+    }
+
+    pub(crate) fn may_resume(&self) -> bool {
+        !self.touched
+    }
 }
 
 pub struct DictationMediaPauseGuard {
@@ -49,8 +75,10 @@ fn guard_owns_active_pause(is_active: bool, active_generation: u64, guard_genera
 
 #[cfg(windows)]
 mod platform {
-    use super::{should_pause_for_dictation, should_resume_after_dictation, MediaPlaybackState};
-    use std::sync::Mutex;
+    use super::{should_pause_for_dictation, should_resume_after_dictation, MediaPlaybackState, PausedMedia};
+    use std::sync::{Arc, Mutex, MutexGuard};
+    use windows::core::Interface;
+    use windows::Foundation::TypedEventHandler;
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession,
         GlobalSystemMediaTransportControlsSessionManager,
@@ -61,17 +89,47 @@ mod platform {
         generation: u64,
         paused_sessions: Vec<PausedSession>,
         is_active: bool,
+        /// Another device asked this one to be quiet.
+        others: bool,
+    }
+
+    impl PauseState {
+        fn wants_silence(&self) -> bool {
+            self.is_active || self.others
+        }
+
+        /// What to resume now that one reason for silence is gone.
+        fn released(&mut self) -> Vec<PausedSession> {
+            if self.wants_silence() { Vec::new() } else { std::mem::take(&mut self.paused_sessions) }
+        }
     }
 
     struct PausedSession {
         source_app_id: String,
         session: GlobalSystemMediaTransportControlsSession,
+        seen: Arc<Mutex<PausedMedia>>,
+        watch: Option<i64>,
+    }
+
+    impl PausedSession {
+        fn may_resume(&self) -> bool {
+            self.seen.lock().unwrap_or_else(|err| err.into_inner()).may_resume()
+        }
+    }
+
+    impl Drop for PausedSession {
+        fn drop(&mut self) {
+            if let Some(watch) = self.watch.take() {
+                let _ = self.session.RemovePlaybackInfoChanged(watch);
+            }
+        }
     }
 
     static PAUSE_STATE: Mutex<PauseState> = Mutex::new(PauseState {
         generation: 0,
         paused_sessions: Vec::new(),
         is_active: false,
+        others: false,
     });
 
     /// WinRT session APIs require the calling thread to be in a COM apartment.
@@ -102,96 +160,128 @@ mod platform {
         }
     }
 
+    fn pause_state() -> MutexGuard<'static, PauseState> {
+        PAUSE_STATE.lock().unwrap_or_else(|poisoned| {
+            log::warn!("media pause state lock was poisoned; recovering");
+            poisoned.into_inner()
+        })
+    }
+
     pub fn begin() {
-        let (generation, stale_sessions) = {
-            let mut state = match PAUSE_STATE.lock() {
-                Ok(state) => state,
-                Err(poisoned) => {
-                    log::warn!("media pause state lock was poisoned; recovering");
-                    poisoned.into_inner()
-                }
-            };
+        {
+            let mut state = pause_state();
             state.generation = state.generation.wrapping_add(1);
             state.is_active = true;
-            let stale_sessions = std::mem::take(&mut state.paused_sessions);
-            (state.generation, stale_sessions)
-        };
+        }
+        pause_soon();
+    }
 
+    fn pause_soon() {
         tauri::async_runtime::spawn_blocking(move || {
             let _com_guard = ComGuard::new();
-            if !stale_sessions.is_empty() {
-                log::debug!("media pause: restoring stale sessions before generation={generation}");
-                restore_sessions(stale_sessions);
-            }
-            if let Err(err) = pause_playing_sessions(generation) {
+            if let Err(err) = pause_playing_sessions() {
                 log::warn!("media pause: failed to inspect or pause sessions: {err}");
             }
         });
     }
 
-    pub fn end() {
-        let sessions = {
-            let mut state = match PAUSE_STATE.lock() {
-                Ok(state) => state,
-                Err(poisoned) => {
-                    log::warn!("media pause state lock was poisoned; recovering");
-                    poisoned.into_inner()
-                }
-            };
-            state.generation = state.generation.wrapping_add(1);
-            state.is_active = false;
-            std::mem::take(&mut state.paused_sessions)
-        };
-
+    fn restore_soon(sessions: Vec<PausedSession>) {
         if sessions.is_empty() {
             return;
         }
-
         tauri::async_runtime::spawn_blocking(move || {
             let _com_guard = ComGuard::new();
             restore_sessions(sessions)
         });
     }
 
-    pub fn active_generation() -> Option<u64> {
-        let state = match PAUSE_STATE.lock() {
-            Ok(state) => state,
-            Err(poisoned) => {
-                log::warn!("media pause state lock was poisoned; recovering");
-                poisoned.into_inner()
-            }
+    pub fn end() {
+        let sessions = {
+            let mut state = pause_state();
+            state.generation = state.generation.wrapping_add(1);
+            state.is_active = false;
+            state.released()
         };
+        restore_soon(sessions);
+    }
+
+    pub fn active_generation() -> Option<u64> {
+        let state = pause_state();
         state.is_active.then_some(state.generation)
     }
 
     pub fn end_if_current(generation: u64) {
         let sessions = {
-            let mut state = match PAUSE_STATE.lock() {
-                Ok(state) => state,
-                Err(poisoned) => {
-                    log::warn!("media pause state lock was poisoned; recovering");
-                    poisoned.into_inner()
-                }
-            };
+            let mut state = pause_state();
             if !super::guard_owns_active_pause(state.is_active, state.generation, generation) {
                 return;
             }
             state.generation = state.generation.wrapping_add(1);
             state.is_active = false;
-            std::mem::take(&mut state.paused_sessions)
+            state.released()
         };
+        restore_soon(sessions);
+    }
 
+    pub fn hold_for_others(quiet: bool) {
+        let sessions = {
+            let mut state = pause_state();
+            state.others = quiet;
+            state.released()
+        };
+        if quiet { pause_soon() } else { restore_soon(sessions) }
+    }
+
+    pub fn release_on_exit() {
+        let sessions = {
+            let mut state = pause_state();
+            (state.is_active, state.others) = (false, false);
+            state.released()
+        };
         if sessions.is_empty() {
             return;
         }
-
-        tauri::async_runtime::spawn_blocking(move || {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let _com_guard = ComGuard::new();
-            restore_sessions(sessions)
+            restore_sessions(sessions);
+            let _ = done.send(());
         });
+        let _ = finished.recv_timeout(std::time::Duration::from_secs(1));
     }
 
-    fn pause_playing_sessions(generation: u64) -> windows::core::Result<()> {
+    /// Windows does not say which program a media session belongs to in a way that can be matched
+    /// to who records, so any other program that uses a microphone counts as a call.
+    fn another_app_records() -> windows::core::Result<bool> {
+        use windows::Win32::Media::Audio::{
+            eCapture, AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2,
+            IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        };
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+        unsafe {
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let devices = devices.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+            for index in 0..devices.GetCount()? {
+                let sessions = devices.Item(index)?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)?.GetSessionEnumerator()?;
+                for index in 0..sessions.GetCount()? {
+                    let session = sessions.GetSession(index)?;
+                    if session.GetState()? == AudioSessionStateActive
+                        && session.cast::<IAudioSessionControl2>()?.GetProcessId()? != std::process::id()
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn pause_playing_sessions() -> windows::core::Result<()> {
+        // Only what another device asked for looks for calls. A dictation here keeps its own rules.
+        if !pause_state().is_active && another_app_records().unwrap_or(true) {
+            log::debug!("media pause: another app may be in a call, so sound is only muted");
+            return Ok(());
+        }
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?;
         let sessions = manager.GetSessions()?;
         let total = sessions.Size()?;
@@ -199,7 +289,7 @@ mod platform {
         let mut paused = 0_u32;
 
         for index in 0..total {
-            if !is_current_generation(generation) {
+            if !pause_state().wants_silence() {
                 break;
             }
 
@@ -212,14 +302,14 @@ mod platform {
             };
             inspected += 1;
 
-            let playback_state = match playback_state(&session) {
+            let state = match playback_state(&session) {
                 Ok(state) => state,
                 Err(err) => {
                     log::debug!("media pause: failed to read playback state: {err}");
                     continue;
                 }
             };
-            if !should_pause_for_dictation(playback_state) {
+            if !should_pause_for_dictation(state) {
                 continue;
             }
 
@@ -228,27 +318,26 @@ mod platform {
                 .map(|value| value.to_string_lossy())
                 .unwrap_or_else(|_| "unknown".to_string());
 
+            // Watched from before the pause, so nothing the person does after it is missed.
+            let seen = Arc::new(Mutex::new(PausedMedia::default()));
+            let watch = session.PlaybackInfoChanged(&TypedEventHandler::new({
+                let seen = seen.clone();
+                move |session: windows::core::Ref<'_, GlobalSystemMediaTransportControlsSession>, _| {
+                    if let Some(state) = session.as_ref().and_then(|session| playback_state(session).ok()) {
+                        seen.lock().unwrap_or_else(|err| err.into_inner()).now(state);
+                    }
+                    Ok(())
+                }
+            })).ok();
+            let held = PausedSession { source_app_id: source_app_id.clone(), session: session.clone(), seen, watch };
+
             match session.TryPauseAsync() {
                 Ok(operation) => match operation.get() {
                     Ok(true) => {
                         paused += 1;
-                        let restore_immediately = !store_paused_session(
-                            generation,
-                            PausedSession {
-                                source_app_id: source_app_id.clone(),
-                                session: session.clone(),
-                            },
-                        );
                         log::debug!("media pause: paused source_app_id={source_app_id}");
-
-                        if restore_immediately {
-                            restore_session(
-                                PausedSession {
-                                    source_app_id,
-                                    session,
-                                },
-                                true,
-                            );
+                        if let Some(late) = store_paused_session(held) {
+                            restore_session(late, true);
                         }
                     }
                     Ok(false) => {
@@ -274,31 +363,16 @@ mod platform {
         Ok(())
     }
 
-    fn is_current_generation(generation: u64) -> bool {
-        let guard = match PAUSE_STATE.lock() {
-            Ok(state) => state,
-            Err(poisoned) => {
-                log::warn!("media pause state lock was poisoned; recovering");
-                poisoned.into_inner()
-            }
-        };
-        guard.generation == generation
-    }
-
-    fn store_paused_session(generation: u64, session: PausedSession) -> bool {
-        let mut state = match PAUSE_STATE.lock() {
-            Ok(state) => state,
-            Err(poisoned) => {
-                log::warn!("media pause state lock was poisoned; recovering");
-                poisoned.into_inner()
-            }
-        };
-        if state.is_active && state.generation >= generation {
-            state.paused_sessions.push(session);
-            true
-        } else {
-            false
+    /// Hands the session back when silence is no longer wanted.
+    fn store_paused_session(session: PausedSession) -> Option<PausedSession> {
+        let mut state = pause_state();
+        if !state.wants_silence() {
+            return Some(session);
         }
+        // Once someone plays it again and the next dictation pauses it, only the last pause counts.
+        state.paused_sessions.retain(|earlier| earlier.session != session.session && earlier.may_resume());
+        state.paused_sessions.push(session);
+        None
     }
 
     fn restore_sessions(sessions: Vec<PausedSession>) {
@@ -316,6 +390,9 @@ mod platform {
 
     fn restore_session(session: PausedSession, force: bool) -> bool {
         if !force {
+            if !session.may_resume() {
+                return false;
+            }
             match playback_state(&session.session) {
                 Ok(state) if should_resume_after_dictation(state) => {}
                 Ok(_) => return false,
@@ -395,7 +472,7 @@ mod platform {
 #[path = "media_control_linux.rs"]
 mod platform;
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "android")]
 mod platform {
     pub fn begin() {}
     pub fn end() {}
@@ -403,6 +480,26 @@ mod platform {
         None
     }
     pub fn end_if_current(_generation: u64) {}
+    pub fn hold_for_others(quiet: bool) {
+        crate::system::volume::update_android_media_pause(quiet);
+    }
+    pub fn release_on_exit() {
+        hold_for_others(false);
+    }
+}
+
+// macOS lets no app see or pause what another one plays. The media key only toggles, so it would
+// also start what someone paused.
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+mod platform {
+    pub fn begin() {}
+    pub fn end() {}
+    pub fn active_generation() -> Option<u64> {
+        None
+    }
+    pub fn end_if_current(_generation: u64) {}
+    pub fn hold_for_others(_quiet: bool) {}
+    pub fn release_on_exit() {}
 }
 
 pub fn begin_dictation_media_pause() {
@@ -411,6 +508,15 @@ pub fn begin_dictation_media_pause() {
 
 pub fn end_dictation_media_pause() {
     platform::end();
+}
+
+/// Pauses what plays here while another device wants silence, then resumes only that.
+pub(crate) fn pause_for_others(quiet: bool) {
+    platform::hold_for_others(quiet);
+}
+
+pub(crate) fn resume_on_exit() {
+    platform::release_on_exit();
 }
 
 fn end_dictation_media_pause_if_current(generation: u64) {
@@ -427,6 +533,22 @@ mod tests {
         assert!(!should_pause_for_dictation(MediaPlaybackState::Paused));
         assert!(!should_pause_for_dictation(MediaPlaybackState::Stopped));
         assert!(!should_pause_for_dictation(MediaPlaybackState::Closed));
+    }
+
+    #[test]
+    fn what_someone_starts_or_stops_after_the_pause_stays_theirs() {
+        use MediaPlaybackState::*;
+        let resumes = |seen: &[MediaPlaybackState]| {
+            let mut media = PausedMedia::default();
+            seen.iter().for_each(|state| media.now(*state));
+            media.may_resume()
+        };
+        assert!(resumes(&[]), "some players report nothing");
+        assert!(resumes(&[Playing, Changing, Paused, Paused]), "the pause took a moment");
+        assert!(!resumes(&[Paused, Playing]));
+        assert!(!resumes(&[Paused, Playing, Paused]), "played and paused by hand");
+        assert!(!resumes(&[Paused, Stopped]));
+        assert!(!resumes(&[Paused, Closed]));
     }
 
     #[test]

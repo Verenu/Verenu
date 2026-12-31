@@ -5,8 +5,8 @@ type SyncMutingPersistence = {
   save: (enabled: boolean) => Promise<unknown>;
 };
 
-const saved = (key: 'sync_muting_enabled' | 'sync_mute_allowed'): SyncMutingPersistence => ({
-  load: async () => (await loadSettingsSnapshot())[key],
+const saved = (key: 'sync_muting_enabled' | 'sync_mute_allowed' | 'sync_pause_media', missing = false): SyncMutingPersistence => ({
+  load: async () => (await loadSettingsSnapshot())[key] ?? missing,
   save: (enabled) => saveSetting(key, enabled),
 });
 
@@ -83,6 +83,10 @@ export class SyncMutingSetting {
 /** Shared, so the Sync page and the message after pairing always agree. */
 export const muteOthers = new SyncMutingSetting(saved('sync_muting_enabled'));
 export const letOthersMute = new SyncMutingSetting(saved('sync_mute_allowed'));
+export const pauseMedia = new SyncMutingSetting(saved('sync_pause_media', true));
 
-export const MUTE_OTHERS_LABEL = 'Mute my other devices while I dictate';
-export const LET_OTHERS_MUTE_LABEL = 'Let my other devices mute this one';
+export const MUTE_OTHERS_LABEL = 'Silence my other devices while I dictate';
+export const LET_OTHERS_MUTE_LABEL = 'Let my other devices silence this one';
+export const PAUSE_MEDIA_LABEL = 'When this device is silenced';
+/** What older versions call the one setting they have for both directions. */
+export const OLD_LABEL = 'Mute my other devices while I dictate';

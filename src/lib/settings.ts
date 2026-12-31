@@ -191,6 +191,8 @@ export type SettingsValueMap = {
   sync_muting_enabled: boolean;
   /** Lets the other devices silence this one. */
   sync_mute_allowed: boolean;
+  /** Pauses what plays while another device silences this one, instead of only muting it. On when missing. */
+  sync_pause_media: boolean;
   sync_peer_addresses: Record<string, string> | null;
   sync_discovered_routes: Record<string, string[]> | null;
 };

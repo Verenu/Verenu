@@ -22,7 +22,7 @@
     initialFocus={() => done}
     onclose={close}
   >
-    <div class="rows"><MutingRows findable={false} /></div>
+    <div class="rows"><MutingRows page={false} /></div>
     {#snippet footer()}<button type="button" class="btn-primary" bind:this={done} onclick={close}>Done</button>{/snippet}
   </Dialog>
 {/if}

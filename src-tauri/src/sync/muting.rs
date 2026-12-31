@@ -13,6 +13,11 @@ fn enabled(app: &AppHandle) -> bool { turned_on(app, store::SYNC_MUTING_ENABLED)
 /// The others may silence this device.
 fn allowed(app: &AppHandle) -> bool { turned_on(app, store::SYNC_MUTE_ALLOWED) }
 
+/// Pauses what plays here instead of only muting it. On unless someone turned it off.
+fn pauses(app: &AppHandle) -> bool {
+    store::settings_snapshot(app).is_ok_and(|settings| settings.get(store::SYNC_PAUSE_MEDIA).and_then(|v| v.as_bool()) != Some(false))
+}
+
 fn turned_on(app: &AppHandle, key: &str) -> bool {
     if crate::legal_consent::require_network().is_err() { return false; }
     store::settings_snapshot(app).is_ok_and(|settings| settings.get(key).and_then(|v| v.as_bool()) == Some(true))
@@ -558,7 +563,8 @@ pub(super) async fn receive(
         return;
     }
     let id = NEXT_OWNER.fetch_add(1, Ordering::Relaxed);
-    let apply = Arc::new(move |muted| crate::media::sound::set_remote_mute(id, muted));
+    let pause = pauses(&inner.app);
+    let apply = Arc::new(move |muted| crate::media::sound::set_remote_mute(id, muted, pause));
     let (_owner, ready) = RemoteMute::start(apply);
     if !matches!(ready.await, Ok(true)) {
         return;
