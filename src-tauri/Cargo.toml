@@ -145,6 +145,10 @@ windows-numerics = "0.2"
 # Shapes the words of the native pill.
 rustybuzz = "0.20"
 
+[target.'cfg(windows)'.dev-dependencies]
+# Registers a player with Windows to test the media controls.
+windows = { version = "0.61", features = ["Foundation", "Media", "Media_Playback"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 global-hotkey      = "0.8"
 core-graphics      = "0.24"

@@ -39,7 +39,7 @@ export interface PairedDevice {
   route?: 'lan' | 'tailscale' | null;
   /** The device that introduced the two, until they have met directly. */
   introduced_by?: string | null;
-  /** It did not let this device mute it the last time. */
+  /** It did not let this device silence it the last time. */
   refuses_mute?: boolean;
 }
 

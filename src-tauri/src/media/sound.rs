@@ -32,6 +32,8 @@ struct MuteOwners {
     shutting_down: bool,
     local: bool,
     remote: std::collections::HashSet<u64>,
+    /// One of them came while this device pauses what plays, instead of only muting it.
+    pauses: bool,
     /// Other devices that were told yes, or are about to be.
     promised: usize,
     /// This process turns into its next copy, which would not know of a mute.
@@ -79,25 +81,11 @@ fn apply_local_mute(
     }
 }
 
-fn update_mute_owners(update: impl FnOnce(&mut MuteOwners)) -> Option<MuteOutcome> {
-    let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
-    let before = owners.muted();
-    update(&mut owners);
-    match (before, owners.muted()) {
-        (false, true) => Some(crate::system::volume::mute()),
-        (true, false) => {
-            crate::system::volume::unmute();
-            None
-        }
-        (true, true) => Some(crate::system::volume::mute()),
-        (false, false) => None,
-    }
-}
-
 fn release_mute_owners_on_exit(owners: &mut MuteOwners, restore_audio: impl FnOnce()) {
     owners.shutting_down = true;
     owners.local = false;
     owners.remote.clear();
+    owners.pauses = false;
     restore_audio();
 }
 
@@ -157,6 +145,20 @@ mod mute_tests {
             owners.muted(),
             "remote stop cannot release local dictation mute"
         );
+    }
+
+    #[test]
+    fn media_resumes_only_after_the_last_device_and_only_if_it_was_paused() {
+        let mut owners = MuteOwners::default();
+        assert_eq!(owners.set_remote(1, true, false), None, "only mutes");
+        assert_eq!(owners.set_remote(1, false, true), None, "nothing to resume");
+        assert_eq!(owners.set_remote(1, true, true), Some(true));
+        assert_eq!(owners.set_remote(2, true, false), None);
+        assert_eq!(owners.set_remote(1, false, false), None, "the second device still talks");
+        assert_eq!(owners.set_remote(2, false, false), Some(false));
+        assert_eq!(owners.set_remote(2, false, false), None);
+        owners.shutting_down = true;
+        assert_eq!(owners.set_remote(3, true, true), None);
     }
 
     #[test]
@@ -255,16 +257,39 @@ mod mute_tests {
     }
 }
 
-pub fn set_remote_mute(owner: u64, muted: bool) {
-    update_mute_owners(|owners| {
-        if muted {
-            if !owners.shutting_down {
-                owners.remote.insert(owner);
-            }
-        } else {
-            owners.remote.remove(&owner);
+impl MuteOwners {
+    /// Adds or removes another device. Returns whether to pause or resume what plays, if that changes.
+    fn set_remote(&mut self, owner: u64, muted: bool, pause: bool) -> Option<bool> {
+        if !muted {
+            self.remote.remove(&owner);
+        } else if !self.shutting_down {
+            self.remote.insert(owner);
         }
-    });
+        let pauses = !self.remote.is_empty() && (self.pauses || pause);
+        (std::mem::replace(&mut self.pauses, pauses) != pauses).then_some(pauses)
+    }
+}
+
+/// The output is muted either way, because a game or a call cannot be paused.
+pub fn set_remote_mute(owner: u64, muted: bool, pause: bool) {
+    let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+    let before = owners.muted();
+    let pauses = owners.set_remote(owner, muted, pause);
+    // Before the mute, which takes a moment.
+    if pauses == Some(true) {
+        crate::system::media_control::pause_for_others(true);
+    }
+    match (before, owners.muted()) {
+        (_, true) => {
+            crate::system::volume::mute();
+        }
+        (true, false) => crate::system::volume::unmute(),
+        (false, false) => {}
+    }
+    // Once the output is back, so nothing is missed.
+    if pauses == Some(false) {
+        crate::system::media_control::pause_for_others(false);
+    }
 }
 
 /// Lets another device mute this one for as long as it lives.
@@ -299,9 +324,15 @@ pub(crate) fn is_muted_by_others() -> bool {
     !MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).remote.is_empty()
 }
 
+#[cfg(test)]
+pub(crate) fn pauses_for_others() -> bool {
+    MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).pauses
+}
+
 pub fn release_all_mutes_on_exit() {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
     release_mute_owners_on_exit(&mut owners, crate::system::volume::unmute);
+    crate::system::media_control::resume_on_exit();
 }
 static SOUND_EFFECTS_VOLUME: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 

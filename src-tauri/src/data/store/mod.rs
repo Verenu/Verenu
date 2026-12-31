@@ -592,6 +592,8 @@ pub const SYNC_ENABLED: &str = "sync_enabled";
 pub const SYNC_MUTING_ENABLED: &str = "sync_muting_enabled";
 /// Lets the other devices silence this one.
 pub const SYNC_MUTE_ALLOWED: &str = "sync_mute_allowed";
+/// Pauses what plays while another device silences this one, instead of only muting it.
+pub const SYNC_PAUSE_MEDIA: &str = "sync_pause_media";
 pub const SYNC_PEER_ADDRESSES: &str = "sync_peer_addresses";
 pub const SYNC_DISCOVERED_ROUTES: &str = "sync_discovered_routes";
 pub const AUTO_LEARN_ENABLED: &str = "auto_learn_enabled";

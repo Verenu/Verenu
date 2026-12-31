@@ -1318,6 +1318,16 @@ pub fn unmute() {
 
 #[cfg(target_os = "android")]
 fn update_android_media_mute(muted: bool) -> bool {
+    tell_android_application("updateMediaMute", muted)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn update_android_media_pause(pause: bool) {
+    tell_android_application("updateMediaPause", pause);
+}
+
+#[cfg(target_os = "android")]
+fn tell_android_application(method: &str, value: bool) -> bool {
     use jni::objects::{JObject, JValue};
 
     let result = (|| -> jni::errors::Result<()> {
@@ -1327,9 +1337,9 @@ fn update_android_media_mute(muted: bool) -> bool {
         let application = unsafe { JObject::from_raw(context.context().cast()) };
         let result = env.call_method(
             &application,
-            "updateMediaMute",
+            method,
             "(Z)V",
-            &[JValue::Bool(muted.into())],
+            &[JValue::Bool(value.into())],
         );
         if env.exception_check()? {
             env.exception_clear()?;
@@ -1337,7 +1347,7 @@ fn update_android_media_mute(muted: bool) -> bool {
         result.map(|_| ())
     })();
     if let Err(error) = &result {
-        log::warn!("Could not update Android media mute: {error}");
+        log::warn!("Android {method} failed: {error}");
     }
     result.is_ok()
 }

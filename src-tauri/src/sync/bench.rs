@@ -328,7 +328,7 @@ impl Bench {
             "muting" => {
                 let settings = crate::data::store::settings_snapshot(&self.sync.inner.app).unwrap();
                 let peer = self.sync.snapshot().peers.into_iter().next().map(|peer| serde_json::to_value(peer).unwrap()).unwrap_or_default();
-                json!({ "muted": crate::media::sound::is_muted_by_others(), "asks": settings.get("sync_muting_enabled"), "allows": settings.get("sync_mute_allowed"), "refused": peer["refuses_mute"] })
+                json!({ "muted": crate::media::sound::is_muted_by_others(), "pauses": crate::media::sound::pauses_for_others(), "asks": settings.get("sync_muting_enabled"), "allows": settings.get("sync_mute_allowed"), "refused": peer["refuses_mute"] })
             }
             "unpair" => match tauri::async_runtime::block_on(self.sync.remove_device(text("uuid"))) {
                 Ok(()) => json!({}),

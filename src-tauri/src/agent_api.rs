@@ -1025,6 +1025,7 @@ pub(crate) const WRITABLE_SETTINGS: &[&str] = &[
     store::SYNC_ENABLED,
     store::SYNC_MUTING_ENABLED,
     store::SYNC_MUTE_ALLOWED,
+    store::SYNC_PAUSE_MEDIA,
 ];
 
 // One registry generates argument discovery and dispatch. Calling the existing
