@@ -98,7 +98,7 @@
           {/each}
         </ul>
       {:else}
-        <p class="int-help">No supported browser found. Verenu works with Chrome, Chromium, Brave, Edge and Vivaldi.</p>
+        <p class="int-help">No supported browser found. Verenu works with Chrome, Chromium, Brave, Edge, Vivaldi and Ardia.</p>
       {/if}
       {#if unsupported.length}<p class="int-help">Flatpak and Snap browsers cannot start other programs, so their apps cannot reach Verenu. Install the browser as a normal package instead.</p>{/if}
     </div>
