@@ -8,7 +8,7 @@
   import ConnectionEditor from './ConnectionEditor.svelte';
   import { describeDevice, deviceIcon, relativeTime, type NextStep } from './deviceState';
 
-  let { device, now, syncing, blocked, removing, editing, returnDetails, thisName, onsync, onstep, onedit, onremove, onsaved, ondone, oncopy }: {
+  let { device, now, syncing, blocked, removing, editing, onsync, onstep, onedit, onremove, onsaved }: {
     device: PairedDevice;
     now: number;
     /** This row asked for a sync. */
@@ -17,24 +17,18 @@
     blocked: boolean;
     removing: boolean;
     editing: boolean;
-    /** Set right after pairing by address, when the other device still needs this one's details. */
-    returnDetails: boolean;
-    thisName: string;
     onsync: () => void;
     onstep: (step: NextStep) => void;
     onedit: (open: boolean) => void;
     onremove: () => void;
     onsaved: () => void;
-    ondone: () => void;
-    oncopy: () => Promise<boolean>;
   } = $props();
 
   const view = $derived(describeDevice(device, now));
   const working = $derived(syncing || device.state === 'syncing');
-  const route = $derived(device.connection_address ? 'through Tailscale' : device.online ? 'on this network' : '');
+  const route = $derived(device.route === 'tailscale' ? 'through Tailscale' : device.route === 'lan' ? 'on this network' : '');
   const time = $derived(device.last_sync_at ? `Last synced ${relativeTime(device.last_sync_at, now)}${route ? `, ${route}` : ''}` : route ? `Never synced, ${route}` : 'Never synced');
   const menuId = $derived(`sync-menu-${device.uuid}`);
-  let copied = $state(false);
 
   function closeEditor() {
     onedit(false);
@@ -83,16 +77,6 @@
     </div>
   {/if}
 
-  {#if returnDetails && !editing}
-    <div class="problem" transition:unfold>
-      <p><strong>One more step on {device.name}.</strong> Copy this device's details. Then open Sync on {device.name}, choose Add an address in the menu beside {thisName || 'this device'}, and paste them.</p>
-      <div class="problem-actions">
-        <button type="button" class="btn-primary btn-compact" onclick={async () => { copied = await oncopy(); }}>{copied ? 'Copied' : 'Copy details'}</button>
-        <button type="button" class="btn-quiet btn-compact" onclick={ondone}>Done</button>
-      </div>
-    </div>
-  {/if}
-
   {#if editing}
     <div class="problem" transition:unfold>
       <ConnectionEditor {device} onclose={closeEditor} onsaved={() => { closeEditor(); onsaved(); }} />
@@ -117,7 +101,6 @@
   .sync-glyph.spin { animation: sync-spin 1s linear infinite; }
   .problem { margin-left: 54px; }
   .problem p { color: var(--ink-soft); font-size: 13px; line-height: 1.5; margin: 0; max-width: 60ch; overflow-wrap: anywhere; padding-top: 8px; text-wrap: pretty; }
-  .problem strong { color: var(--ink-strong); font-weight: 600; }
   .problem-actions { align-items: flex-start; display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 0 4px; }
   .problem-actions :global(.disclosure) { min-width: 0; }
   .raw { color: var(--ink-mute); display: block; font-family: var(--mono); font-size: var(--fs-caption); line-height: 1.5; overflow-wrap: anywhere; padding: 4px 0; user-select: text; }

@@ -33,6 +33,8 @@ export interface PairedDevice {
   reason?: SyncReason | null;
   online: boolean;
   connection_address?: string | null;
+  /** The kind of network in use right now. */
+  route?: 'lan' | 'tailscale' | null;
 }
 
 export interface PairingState {

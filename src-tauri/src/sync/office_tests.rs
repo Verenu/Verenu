@@ -2,7 +2,7 @@
 //! of silence pass at once.
 
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -32,6 +32,10 @@ struct Net {
     loss: Mutex<f64>,
     delay: Duration,
     down: AtomicBool,
+    /// First bytes of addresses that do not work at the moment.
+    dead: Mutex<HashSet<u8>>,
+    /// First bytes of packets that get lost, as if the other device did not know them.
+    unknown: Mutex<HashSet<u8>>,
     bytes: AtomicU64,
     packets: AtomicU64,
     /// Every packet that was ever sent, for replays.
@@ -40,7 +44,7 @@ struct Net {
 
 impl Net {
     fn new(seed: u64, loss: f64, delay: Duration) -> Arc<Self> {
-        Arc::new(Self { doors: Mutex::default(), walls: Mutex::default(), spoken: Mutex::default(), random: Mutex::new(StdRng::seed_from_u64(seed)), loss: Mutex::new(loss), delay, down: AtomicBool::new(false), bytes: AtomicU64::new(0), packets: AtomicU64::new(0), seen: Mutex::default() })
+        Arc::new(Self { doors: Mutex::default(), walls: Mutex::default(), spoken: Mutex::default(), random: Mutex::new(StdRng::seed_from_u64(seed)), loss: Mutex::new(loss), delay, down: AtomicBool::new(false), dead: Mutex::default(), unknown: Mutex::default(), bytes: AtomicU64::new(0), packets: AtomicU64::new(0), seen: Mutex::default() })
     }
 
     fn send(self: &Arc<Self>, packet: Vec<u8>, from: SocketAddr, to: SocketAddr) {
@@ -55,6 +59,10 @@ impl Net {
     fn carry(self: &Arc<Self>, packet: Vec<u8>, from: SocketAddr, to: SocketAddr) {
         let (lost, delay) = { let mut random = self.random.lock().unwrap(); (random.gen_bool(*self.loss.lock().unwrap()), self.delay.mul_f64(random.gen_range(0.8..1.3))) };
         if lost || self.down.load(Ordering::SeqCst) { return; }
+        let network = network(to);
+        if self.dead.lock().unwrap().contains(&network) || self.unknown.lock().unwrap().contains(&packet[0]) { return; }
+        // The way through Tailscale is longer.
+        let delay = if network == 100 { delay * 3 } else { delay };
         if self.walls.lock().unwrap().contains(&to) && !self.spoken.lock().unwrap().get(&(to, from)).is_some_and(|at| at.elapsed() < Duration::from_secs(120)) { return; }
         let net = self.clone();
         tokio::spawn(async move {
@@ -67,6 +75,9 @@ impl Net {
 }
 
 fn address(last: u8) -> SocketAddr { SocketAddr::from(([10, 0, 0, last], 50_000)) }
+fn far(last: u8) -> SocketAddr { SocketAddr::from(([100, 64, 0, last], 50_000)) }
+fn network(address: SocketAddr) -> u8 { match address.ip() { IpAddr::V4(ip) => ip.octets()[0], IpAddr::V6(_) => 0 } }
+fn places(last: u8) -> Order { Order::Here([far(last), address(last)].into_iter().map(|at| match at { SocketAddr::V4(at) => at, SocketAddr::V6(_) => unreachable!() }).collect()) }
 fn keys(uuid: &str) -> Keys { Keys::from_identity(uuid.as_bytes()).unwrap() }
 
 struct Mailbox { net: Arc<Net>, at: Arc<Mutex<SocketAddr>>, arriving: tokio::sync::Mutex<mpsc::UnboundedReceiver<Packet>> }
@@ -75,6 +86,8 @@ impl Post for Mailbox {
     async fn receive(&self) -> Packet { match self.arriving.lock().await.recv().await { Some(packet) => packet, None => std::future::pending().await } }
     async fn send(&self, packet: Vec<u8>, to: SocketAddr, unused_port: bool) {
         let mut from = *self.at.lock().unwrap();
+        // As the system does it: the sender's address is the one on the same network.
+        if network(to) == 100 { if let IpAddr::V4(ip) = from.ip() { from.set_ip(Ipv4Addr::new(100, 64, 0, ip.octets()[3]).into()); } }
         if unused_port { from.set_port(60_000); }
         self.net.send(packet, from, to);
     }
@@ -128,6 +141,7 @@ impl App {
                     });
                 }
                 News::Moved { peer, address } => { sync_store::note_line_address(&db.lock().unwrap(), &peer, &address.to_string()).unwrap(); }
+                News::Places { places, .. } => log.lock().unwrap().push(format!("places {places:?}")),
                 News::Lost { peer } => { log.lock().unwrap().push("lost".into()); call(&db, &orders, &peer, &[], true, false); }
                 News::Silent { silent, .. } => log.lock().unwrap().push(format!("silent {silent}")),
                 News::Unreachable { .. } => log.lock().unwrap().push(format!("{uuid} is unreachable")),
@@ -147,6 +161,13 @@ impl App {
         let door = doors.remove(&at).unwrap();
         doors.insert(to, door);
         *at = to;
+    }
+
+    /// Makes this device reachable through Tailscale as well.
+    fn on_tailscale(&self, net: &Net, last: u8) {
+        let mut doors = net.doors.lock().unwrap();
+        let door = doors[&address(last)].clone();
+        doors.insert(far(last), door);
     }
 
     fn quit(self, net: &Net) {
@@ -429,6 +450,122 @@ async fn packets_from_the_past_change_nothing() {
     assert_ne!(b.contents(), contents);
 }
 
+/// The network that the last packet with content in each direction took.
+fn used(net: &Net) -> [u8; 2] {
+    let seen = net.seen.lock().unwrap();
+    [address(1), address(2)].map(|from| seen.iter().rev().find(|(packet, sender, _)| packet[0] >> 6 < 2 && sender.ip().to_string().ends_with(&from.ip().to_string()[6..])).map_or(0, |(_, _, to)| network(*to)))
+}
+
+async fn arrives(from: &Device, to: &Device, word: &str) -> Duration {
+    let started = Instant::now();
+    from.word(word);
+    from.poke();
+    while to.count(&format!("SELECT COUNT(*) FROM dictionary WHERE term='{word}'")) == 0 {
+        assert!(started.elapsed() < Duration::from_secs(30), "{word} did not arrive");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    started.elapsed()
+}
+
+#[tokio::test(start_paused = true)]
+async fn devices_learn_the_other_routes_and_change_over_by_themselves() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    meet(&a, &b);
+    let net = Net::new(1, 0.0, Duration::from_millis(10));
+    let (left, right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
+    left.on_tailscale(&net, 1);
+    right.on_tailscale(&net, 2);
+    left.orders.send(places(1)).unwrap();
+    right.orders.send(places(2)).unwrap();
+    // All that one of them knows is one address on Tailscale.
+    left.call(&b, &[far(2)]);
+    settle(&[&left, &right]).await;
+    let before = net.total();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let after = net.total();
+    eprintln!("learning and changing over: {} packets, {} bytes with headers", after.0 - before.0, after.1 - before.1);
+    assert!(after.1 - before.1 < 1000, "{after:?}");
+    assert_eq!((left.log(), right.log()), (vec!["ready".to_string(), format!("places {:?}", [far(2), address(2)])], vec!["ready".to_string(), format!("places {:?}", [far(1), address(1)])]));
+    arrives(&a, &b, "Gdynia").await;
+    arrives(&b, &a, "Sopot").await;
+    assert_eq!(used(&net), [10, 10], "both use the faster network");
+
+    let before = net.total();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    assert_eq!(net.total(), before, "an idle hour costs nothing");
+
+    // One of them leaves the house and nobody notices anything but a short wait.
+    net.dead.lock().unwrap().insert(10);
+    let took = arrives(&b, &a, "Hel").await;
+    eprintln!("the network in use went away: {took:?}");
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    assert!(arrives(&a, &b, "Reda").await < Duration::from_millis(100));
+    assert_eq!(used(&net), [100, 100]);
+
+    // Back home. The device that moved looks around.
+    net.dead.lock().unwrap().clear();
+    left.orders.send(Order::Wake { moved: true }).unwrap();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    arrives(&a, &b, "Puck").await;
+    arrives(&b, &a, "Rumia").await;
+    assert_eq!(used(&net), [10, 10]);
+    assert!(!left.log().iter().chain(&right.log()).any(|entry| entry.contains("unreachable") || entry.contains("lost")), "{:?} {:?}", left.log(), right.log());
+
+    // Another address, while nothing else happens. The other device learns it without a change.
+    let mut news = places(1);
+    if let Order::Here(places) = &mut news { places.push("192.168.7.7:50000".parse().unwrap()); }
+    left.orders.send(news).unwrap();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(right.log().last().unwrap().contains("192.168.7.7"));
+    assert_eq!(a.contents(), b.contents());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_network_where_a_device_cannot_be_called_is_left_for_another() {
+    for walled in [1, 2] {
+        let (a, b) = (Device::new(A), Device::new(B));
+        meet(&a, &b);
+        let net = Net::new(2, 0.0, Duration::from_millis(10));
+        net.walls.lock().unwrap().insert(address(walled));
+        let (left, right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
+        left.on_tailscale(&net, 1);
+        right.on_tailscale(&net, 2);
+        left.orders.send(places(1)).unwrap();
+        right.orders.send(places(2)).unwrap();
+        left.call(&b, &[far(2)]);
+        settle(&[&left, &right]).await;
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        for app in [&left, &right] { assert!(!app.log().iter().any(|entry| entry.contains("unreachable")), "{:?}", app.log()); }
+        // Long after the firewall has forgotten who spoke to whom.
+        for (from, to, word) in [(&b, &a, "Hel"), (&a, &b, "Reda")] {
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            let took = arrives(from, to, word).await;
+            assert!(took < Duration::from_millis(200), "wall at {walled}: {took:?}");
+        }
+        assert_eq!(a.contents(), b.contents());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_build_that_does_not_know_about_routes_is_asked_three_times() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    meet(&a, &b);
+    let net = Net::new(1, 0.0, Duration::from_millis(10));
+    net.unknown.lock().unwrap().insert(0b1100_0110);
+    let (left, right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
+    left.call(&b, &[address(2)]);
+    left.orders.send(places(1)).unwrap();
+    settle(&[&left, &right]).await;
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    let asked = || net.seen.lock().unwrap().iter().filter(|(packet, ..)| packet[0] == 0b1100_0110).count();
+    assert_eq!(asked(), 3);
+    assert!(arrives(&a, &b, "Gdynia").await < Duration::from_millis(100));
+    left.orders.send(places(1)).unwrap();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    assert_eq!(asked(), 3);
+    assert_eq!((left.log(), right.log()), (vec!["ready".to_string()], vec!["ready".to_string()]));
+}
+
 /// Random work on three devices, with packets lost, apps restarted, and devices moving to
 /// other addresses at any moment.
 #[test]
@@ -456,7 +593,9 @@ async fn random_life(seed: u64) {
     let mut next_place = 10u8;
     // On odd seeds, the first and the last device only hear of each other through the middle one.
     let pairs: &[(usize, usize)] = if seed % 2 == 1 { &[(0, 1), (1, 2)] } else { &[(0, 1), (1, 2), (0, 2)] };
+    let here = |place: u8| Order::Here(vec![SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, place), 50_000)]);
     let greet = |app: &App, index: usize, places: &[u8; 3]| {
+        let _ = app.orders.send(here(places[index]));
         for (one, other) in pairs {
             if *one == index { app.call(&devices[*other], &[address(places[*other])]); }
             if *other == index { app.call(&devices[*one], &[address(places[*one])]); }
@@ -482,7 +621,7 @@ async fn random_life(seed: u64) {
                 greet(&app, index, &places);
                 std::mem::replace(&mut apps[index], app).task.abort();
             }
-            15 => { places[index] = next_place; next_place += 1; apps[index].move_to(&net, address(places[index])); let _ = apps[index].orders.send(Order::Wake { moved: true }); moved.push(index); }
+            15 => { places[index] = next_place; next_place += 1; apps[index].move_to(&net, address(places[index])); let _ = apps[index].orders.send(Order::Wake { moved: true }); let _ = apps[index].orders.send(here(places[index])); moved.push(index); }
             16 => { net.down.store(true, Ordering::SeqCst); tokio::time::sleep(Duration::from_secs(random.gen_range(1..600))).await; net.down.store(false, Ordering::SeqCst); }
             _ => tokio::time::sleep(Duration::from_millis(random.gen_range(0..9000))).await,
         }

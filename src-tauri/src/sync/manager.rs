@@ -53,6 +53,8 @@ const START_RETRY: Duration = Duration::from_secs(30);
 const KEY_PATIENCE: Duration = Duration::from_secs(3);
 /// During an update the old Verenu may still hold the port for a moment.
 const PORT_PATIENCE: Duration = Duration::from_secs(5);
+/// Addresses kept for each device.
+const MOST_ROUTES: usize = 12;
 const PRIVATE_PORT_START: u16 = 49_152;
 const PRIVATE_PORT_COUNT: u32 = 16_384;
 static ROUTES_LOCK: Mutex<()> = Mutex::new(());
@@ -114,6 +116,22 @@ pub(crate) fn is_discovery_interface_allowed(name: &str, address: IpAddr, is_p2p
     !VIRTUAL_INTERFACE_MARKERS
         .iter()
         .any(|marker| normalized_name.contains(marker))
+}
+
+/// Whether other devices could reach this one here, now or in another place. Phone networks
+/// also use the addresses that Tailscale uses, and nobody can reach a phone there.
+pub(crate) fn is_own_route(name: &str, address: IpAddr, is_p2p: bool) -> bool {
+    let IpAddr::V4(ip) = address else { return false };
+    if !is_tailscale_address(ip) { return is_discovery_interface_allowed(name, address, is_p2p); }
+    let name = name.trim().to_ascii_lowercase();
+    !["rmnet", "ccmni", "wwan", "pdp_ip"].iter().any(|start| name.starts_with(start))
+}
+
+/// Whether other ways to the other devices may be open now. A network that went away counts if
+/// another one is left. IPv6 addresses come and go by themselves, and lines do not use them.
+pub(crate) fn has_moved(before: &HashSet<IpAddr>, now: &HashSet<IpAddr>) -> bool {
+    let left = || now.iter().any(|ip| ip.is_ipv4() && !ip.is_loopback());
+    !before.is_empty() && (!now.is_subset(before) || (before.difference(now).any(IpAddr::is_ipv4) && left()))
 }
 
 pub(crate) fn listener_port_for_uuid(uuid: &str) -> u16 {
@@ -330,6 +348,8 @@ pub struct PeerDto {
     pub reason: Option<&'static str>,
     pub online: bool,
     pub connection_address: Option<String>,
+    /// The kind of network in use right now: `lan` or `tailscale`.
+    pub route: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1014,6 +1034,7 @@ impl SyncManager {
                         error: peer.last_error.clone(),
                     }) };
                 PeerDto {
+                    route: self.inner.links.route(&peer.device_uuid).and_then(route_kind),
                     connection_address: self
                         .saved_peer_address(&peer.device_uuid)
                         .map(|address| address.to_string()),
@@ -1282,7 +1303,7 @@ impl SyncManager {
             .await
             .map_err(|_| anyhow!("{} didn't complete the pairing in time", target.name))??;
         self.complete_pairing(outcome, generation).await?;
-        self.remember_routes(&target.uuid, &candidates);
+        self.remember_routes(&target.uuid, &candidates, false);
         Ok(())
     }
 
@@ -1396,7 +1417,7 @@ impl SyncManager {
                     return Err(err);
                 }
                 if let Some(route) = route {
-                    self.remember_routes(&peer_uuid, &[route]);
+                    self.remember_routes(&peer_uuid, &[route], true);
                 }
                 send_message(&mut stream, Message::PairComplete).await?;
                 self.inner
@@ -1485,7 +1506,7 @@ impl SyncManager {
         self.inner.links.close(&outcome.device_uuid);
         drop(_pairing_generation_guard);
         if let Ok(routes) = self.addr_candidates_for_peer(&outcome.device_uuid) {
-            self.remember_routes(&outcome.device_uuid, &routes);
+            self.remember_routes(&outcome.device_uuid, &routes, false);
         }
         self.clear_pending_if_generation(generation).await;
         self.inner.clear_pairing_status(generation);
@@ -1636,7 +1657,7 @@ impl SyncManager {
             if let Some(saved) = settings.get(store::SYNC_DISCOVERED_ROUTES)
                 .and_then(|value| value.get(peer_uuid).and_then(|routes| routes.as_array()).cloned())
             {
-                for address in saved.iter().filter_map(|value| value.as_str()?.parse::<SocketAddr>().ok()) {
+                for address in saved.iter().rev().filter_map(|value| value.as_str()?.parse::<SocketAddr>().ok()) {
                     if !addresses.contains(&address) { addresses.push(address); }
                 }
             }
@@ -1644,7 +1665,8 @@ impl SyncManager {
         Ok(unique_routes(addresses))
     }
 
-    fn remember_routes(&self, peer_uuid: &str, addresses: &[SocketAddr]) {
+    /// `newest` moves known ones to the front as well.
+    fn remember_routes(&self, peer_uuid: &str, addresses: &[SocketAddr], newest: bool) {
         let Ok(conn) = self.lock_db() else { return };
         if !matches!(sync_store::get_peer(&conn, peer_uuid), Ok(Some(_))) { return; }
         let Ok(_guard) = ROUTES_LOCK.lock() else { return };
@@ -1653,13 +1675,9 @@ impl SyncManager {
             .and_then(|value| value.as_object().cloned()).unwrap_or_default();
         let entry = routes.entry(peer_uuid.to_string()).or_insert_with(|| serde_json::json!([]));
         let Some(saved) = entry.as_array_mut() else { return };
-        for address in addresses {
-            let ip = address.ip();
-            if address.port() == 0 || ip.is_loopback() || ip.is_unspecified() || is_link_local_address(ip) { continue; }
-            let value = serde_json::Value::String(address.to_string());
-            if !saved.contains(&value) { saved.push(value); }
-        }
-        if saved.len() > 16 { saved.drain(..saved.len() - 16); }
+        let before = saved.clone();
+        add_routes(saved, addresses, newest);
+        if *saved == before { return; }
         if let Err(error) = settings.save_value(store::SYNC_DISCOVERED_ROUTES, routes.into()) {
             log::warn!("sync: could not save peer routes: {error}");
         }
@@ -1941,11 +1959,11 @@ impl SyncManager {
         });
         match result {
             Ok(None) => {
-                self.remember_routes(peer_uuid, &addrs);
+                self.remember_routes(peer_uuid, &addrs, false);
                 Ok(())
             }
             Ok(Some(summary)) => {
-                self.remember_routes(peer_uuid, &addrs);
+                self.remember_routes(peer_uuid, &addrs, false);
                 {
                     let conn = self.lock_db()?;
                     let _ = sync_store::mark_peer_synced(&conn, peer_uuid, 0);
@@ -2172,6 +2190,26 @@ pub(crate) fn connection_candidates(
     candidates
 }
 
+/// The newest are at the end, and the oldest make room.
+pub(crate) fn add_routes(saved: &mut Vec<serde_json::Value>, addresses: &[SocketAddr], newest: bool) {
+    for address in addresses.iter().rev() {
+        let ip = address.ip();
+        if address.port() == 0 || ip.is_loopback() || ip.is_unspecified() || is_link_local_address(ip) { continue; }
+        let value = serde_json::Value::String(address.to_string());
+        if newest { saved.retain(|known| *known != value); }
+        if !saved.contains(&value) { saved.push(value); }
+    }
+    if saved.len() > MOST_ROUTES { saved.drain(..saved.len() - MOST_ROUTES); }
+}
+
+pub(crate) fn route_kind(address: SocketAddr) -> Option<&'static str> {
+    match address.ip().to_canonical() {
+        IpAddr::V4(ip) if is_tailscale_address(ip) => Some("tailscale"),
+        IpAddr::V4(ip) if ip.is_private() || ip.is_link_local() => Some("lan"),
+        _ => None,
+    }
+}
+
 pub(crate) fn unique_routes(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
     let mut unique = Vec::new();
     for address in addresses {
@@ -2329,6 +2367,8 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
     }
 
     let paired = paired_set(conn_peers(&inner.db));
+    // A line that runs over another network may be faster here.
+    if changed && paired.contains(&uuid) { inner.links.lines.learn(&uuid, connection_candidates(&addresses, port, &uuid)); }
     if !paired.contains(&uuid) || !should_auto_initiate(&self_uuid, &uuid) {
         return;
     }

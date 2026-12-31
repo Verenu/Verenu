@@ -10,11 +10,10 @@
   import WhatSyncs from '../components/settings/sync/WhatSyncs.svelte';
   import type { DiscoveredDevice, PairedDevice, SyncStatus } from '../syncStore.svelte';
   import { haptic } from './native';
-  import { currentTab } from './phone.svelte';
 
   /** Sync on a phone: does it work, which devices, and one way to add another. The rest waits in sheets. */
-  let { status, summary, peers, nearby, now, name, startingUuid, syncingUuid, restarting, onrestart, pairing, freshUuid, returnDetails, confirming, notices, muting,
-    onlook, onname, onpair, onpaired, onsync, onstep, onsaved, ondone, oncopy }: {
+  let { status, summary, peers, nearby, now, name, startingUuid, syncingUuid, restarting, onrestart, pairing, confirming, notices, muting,
+    onlook, onname, onpair, onpaired, onsync, onstep, onsaved }: {
     status: SyncStatus | null;
     summary: SyncSummary | null;
     peers: PairedDevice[];
@@ -29,9 +28,6 @@
     onrestart: () => void;
     /** A pairing code is on screen. */
     pairing: boolean;
-    /** The device that was paired last, until its page has been seen. */
-    freshUuid: string;
-    returnDetails: (device: PairedDevice) => boolean;
     /** The question about removing a device is open above this. */
     confirming: boolean;
     /** What just happened, shown on whatever is in front. */
@@ -45,15 +41,12 @@
     onsync: (device: PairedDevice) => void;
     onstep: (device: PairedDevice, step: NextStep) => void;
     onsaved: (device: PairedDevice) => void;
-    ondone: (uuid: string) => void;
-    oncopy: () => Promise<boolean>;
   } = $props();
 
   type Sheet = 'add' | 'tips' | 'tailscale' | 'name' | 'what';
   let sheet = $state<Sheet | null>(null);
   let openUuid = $state('');
   let editing = $state(false);
-  let copied = $state<boolean | null>(null);
   let draft = $state('');
   let saving = $state(false);
   let nameField = $state<HTMLInputElement | null>(null);
@@ -68,16 +61,9 @@
 
   // The code takes over from the sheet that asked for it.
   $effect(() => { if (pairing && adding) sheet = null; });
-  let greeted = '';
-  $effect(() => {
-    // Pairing can finish after the user went to another tab. Its sheet waits until they are back.
-    if (!freshUuid || freshUuid === greeted || currentTab() !== 'settings') return;
-    greeted = freshUuid;
-    if (adding) sheet = null;
-    const fresh = peers.find((peer) => peer.uuid === freshUuid);
-    // Pairing by address is only half done until the other device has this one's address too.
-    if (fresh && returnDetails(fresh)) show(fresh);
-  });
+  // So does a device that was paired from the other side.
+  let known = 0;
+  $effect(() => { if (peers.length > known && adding) sheet = null; known = peers.length; });
 
   $effect(() => { if (openUuid && !device) openUuid = ''; });
 
@@ -90,7 +76,6 @@
   function show(next: PairedDevice) {
     openUuid = next.uuid;
     editing = false;
-    copied = null;
   }
   async function saveName() {
     if (saving || !draft.trim()) return;
@@ -170,23 +155,13 @@
 {#if device && view}
   <Dialog
     title={device.name}
-    description="{view.label}.{device.last_sync_at ? ` Last synced ${relativeTime(device.last_sync_at, now)}${device.connection_address ? ', through Tailscale' : ''}.` : ''}"
+    description="{view.label}.{device.last_sync_at ? ` Last synced ${relativeTime(device.last_sync_at, now)}${device.route === 'tailscale' ? ', through Tailscale' : ''}.` : ''}"
     onclose={() => { if (editing) editing = false; else openUuid = ''; }}
   >
-    {#if !confirming && !returnDetails(device)}<div class="notices">{@render notices()}</div>{/if}
+    {#if !confirming}<div class="notices">{@render notices()}</div>{/if}
     {#if editing}
       <ConnectionEditor {device} onclose={() => (editing = false)} onsaved={() => { editing = false; onsaved(device); }} />
     {:else}
-      {#if returnDetails(device)}
-        <div class="ph-note">
-          <p><strong>One more step on {device.name}.</strong> Copy this device's details. Then open Sync on {device.name}, find {name || 'this device'}, choose Add an address, and paste them.</p>
-          <div class="ph-note-actions">
-            <button type="button" class="ph-btn main" onclick={async () => { copied = await oncopy(); }}>{copied ? 'Copied' : 'Copy details'}</button>
-            <button type="button" class="ph-btn" onclick={() => ondone(device.uuid)}>Done</button>
-          </div>
-          {#if copied === false}<p class="failed" role="alert">Could not copy. Close this, then copy the details under Add a device, Connect through Tailscale.</p>{/if}
-        </div>
-      {/if}
       {#if view.problem}
         {@const problem = view.problem}
         <p class="problem">{problem.cause} {problem.next}</p>
@@ -219,7 +194,6 @@
   .looking i { width: 8px; height: 8px; margin: 0 7px; border-radius: 50%; background: var(--voice); animation: look 1.5s ease-in-out infinite alternate; }
   .other { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
   .problem { margin: 0 0 14px; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
-  .failed { margin: 12px 0 0; color: var(--danger); }
   .wide { width: 100%; }
   .actions { margin-top: 10px; }
   .raw { display: block; padding: 4px 0 10px; color: var(--ink-mute); font-size: 13px; overflow-wrap: anywhere; user-select: text; }
