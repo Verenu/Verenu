@@ -3,8 +3,10 @@ use super::raster::Rgb;
 use super::text::Picture;
 
 #[cfg(target_os = "linux")]
-pub(super) fn write(text: &str, size: f64, color: Rgb) -> Option<Picture> {
-    linux::write(text, size, color)
+use linux as system;
+
+pub(super) fn write(text: &str, size: f64, ratio: f64, color: Rgb) -> Option<Picture> {
+    system::write(text, size, ratio, color)
 }
 
 #[cfg(target_os = "linux")]
@@ -34,7 +36,8 @@ mod linux {
         layout
     }
 
-    pub(super) fn write(text: &str, size: f64, color: Rgb) -> Option<Picture> {
+    pub(super) fn write(text: &str, size: f64, ratio: f64, color: Rgb) -> Option<Picture> {
+        let size = size * ratio;
         let probe = Context::new(ImageSurface::create(Format::ARgb32, 1, 1).ok()?).ok()?;
         let measured = layout(&probe, text, size);
         let (ink, logical) = measured.pixel_extents();

@@ -37,8 +37,9 @@ pub(super) struct Picture {
     pub(super) pixels: Vec<u8>,
 }
 
-/// Writes one line of text of this size in pixels, in any font that has it.
-pub(super) type Foreign = fn(&str, f64, Rgb) -> Option<Picture>;
+/// Writes one line of text in any font that has it. Gets its size in units, and how many
+/// pixels a unit has.
+pub(super) type Foreign = fn(&str, f64, f64, Rgb) -> Option<Picture>;
 
 type Side = [[f32; 2]; 2];
 
@@ -155,7 +156,7 @@ impl Writer {
         if self.pictures.len() >= MANY {
             self.pictures.clear();
         }
-        let picture = Rc::new((self.foreign)(text, style.size() * self.ratio, color).unwrap_or_default());
+        let picture = Rc::new((self.foreign)(text, style.size(), self.ratio, color).unwrap_or_default());
         self.pictures.insert(key, picture.clone());
         picture
     }
@@ -322,7 +323,8 @@ impl OutlineBuilder for Pen {
 mod tests {
     use super::*;
 
-    fn box_for_everything(text: &str, size: f64, _: Rgb) -> Option<Picture> {
+    fn box_for_everything(text: &str, size: f64, ratio: f64, _: Rgb) -> Option<Picture> {
+        let size = size * ratio;
         let width = size.round() as usize;
         Some(Picture { advance: size * text.chars().count() as f64, left: 0, top: -(width as i32), width, pixels: vec![255; width * width * 4] })
     }

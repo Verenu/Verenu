@@ -71,7 +71,7 @@ impl PillSnapshot {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(native_pill)]
     fn for_native(&self) -> super::native_pill::Update {
         super::native_pill::Update {
             state: self.state.clone(),
@@ -195,7 +195,7 @@ fn publish(
 
 fn send_snapshot(app: &AppHandle, snapshot: &PillSnapshot) {
     match PillWindow::find(app) {
-        #[cfg(target_os = "linux")]
+        #[cfg(native_pill)]
         Some(PillWindow::Native(pill)) => pill.update(snapshot.for_native()),
         Some(page) => page.tell_page("pill-snapshot", snapshot),
         None => {}
@@ -326,8 +326,11 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
     if PillWindow::find(app).is_some() {
         return false;
     }
-    #[cfg(target_os = "linux")]
+    // The place of the window before says nothing about this one.
+    with_state(app, (), |state| state.pill_placement_stale = true);
+    #[cfg(native_pill)]
     if !super::native_pill::is_replaced_by_page(app) {
+        #[cfg(target_os = "linux")]
         LINUX_PILL_MAPPED.store(false, Ordering::SeqCst);
         super::native_pill::Window::open(app);
         return true;
@@ -346,6 +349,9 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
             }
             pill.set_background_color(Some(tauri::utils::config::Color(0, 0, 0, 0)))
                 .ok();
+            // Until it has buttons to press, all clicks are for the windows below.
+            #[cfg(not(target_os = "linux"))]
+            pill.set_ignore_cursor_events(true).ok();
             harden_pill_window(&pill);
             true
         }
@@ -354,6 +360,31 @@ fn create_pill_if_needed(app: &AppHandle) -> bool {
             false
         }
     }
+}
+
+/// The native pill has no window, so the page takes over what it was about to show.
+#[cfg(native_pill)]
+pub(super) fn fall_back_to_page(app: &AppHandle) {
+    let shown = shown_edge();
+    let generation = REVEAL_GEN.load(Ordering::SeqCst);
+    let created = create_pill_if_needed(app);
+    let Some(pill) = PillWindow::find(app) else {
+        // Nobody may be recorded without seeing it.
+        if let Some(session) = with_state(app, None, |state| state.current_app().cloned()) {
+            log::error!("app dictation: stopped because the pill cannot be shown");
+            crate::app_dictation::cancel(app, &session, crate::app_dictation::CancelReason::ByApp);
+        }
+        return;
+    };
+    // A page that was there already has shown it all.
+    if !created || !is_on_screen() {
+        return;
+    }
+    // Only the window is new. The page asks for the snapshot once it has loaded, and says
+    // then where its buttons are. Setting the state again would lose half of the snapshot.
+    let moved = next_pill_placement(app, &pill, None);
+    let state = current_pill_state();
+    reveal_pill(app, &pill, &state, None, moved, shown, generation.wrapping_sub(1));
 }
 
 fn build_pill(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -378,9 +409,16 @@ fn build_pill(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .build()
 }
 
-#[cfg(target_os = "linux")]
+/// Makes the pill, so the first dictation does not have to wait for it.
+#[cfg(desktop)]
 pub(crate) fn initialize_pill(app: &AppHandle) {
     create_pill_if_needed(app);
+    // Off Linux, a page starts to work once its window is shown. There is nothing to see yet.
+    #[cfg(not(target_os = "linux"))]
+    if matches!(PillWindow::find(app), Some(PillWindow::Page(_))) {
+        show_pill(app, "idle");
+        PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -389,7 +427,7 @@ pub(crate) fn pill_is_page(app: &AppHandle) -> bool {
 }
 
 /// Follows a choice between the native pill and the page. One on screen stays until it has left.
-#[cfg(target_os = "linux")]
+#[cfg(native_pill)]
 pub(crate) fn replace_pill(app: &AppHandle) {
     let wants_page = super::native_pill::is_replaced_by_page(app);
     let Some(pill) = PillWindow::find(app) else {
@@ -399,7 +437,11 @@ pub(crate) fn replace_pill(app: &AppHandle) {
     if matches!(pill, PillWindow::Page(_)) == wants_page {
         return;
     }
-    if is_on_screen() || LINUX_PILL_MAPPED.load(Ordering::SeqCst) {
+    #[cfg(target_os = "linux")]
+    let shown = is_on_screen() || LINUX_PILL_MAPPED.load(Ordering::SeqCst);
+    #[cfg(not(target_os = "linux"))]
+    let shown = is_on_screen();
+    if shown {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -414,6 +456,7 @@ pub(crate) fn replace_pill(app: &AppHandle) {
                 readiness.pill.store(false, Ordering::Release);
             }
             app.run_on_main_thread(move || {
+                #[cfg(target_os = "linux")]
                 crate::system::linux_webview::end_page(&page);
                 page.destroy().ok();
             })
@@ -571,7 +614,13 @@ pub(super) fn clickable_rect() -> Option<[i32; 4]> {
 /// `pill_pointer` flips this as the pointer crosses the capsule.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn set_native_click_through(pill: &PillWindow, click_through: bool) {
-    let PillWindow::Page(pill) = pill;
+    // Where the page is the only one, there is nothing to choose from.
+    #[allow(clippy::infallible_destructuring_match)]
+    let pill = match pill {
+        PillWindow::Page(pill) => pill,
+        #[cfg(native_pill)]
+        PillWindow::Native(pill) => return pill.take_clicks(!click_through),
+    };
     pill.set_ignore_cursor_events(click_through).ok();
     harden_pill_window(pill);
     pill.set_background_color(Some(tauri::utils::config::Color(0, 0, 0, 0)))
@@ -786,6 +835,27 @@ pub(super) fn put_pill_at(app: &AppHandle, pill: &PillWindow, placement: PillPla
     let _ = app;
 }
 
+/// Where the pill belongs may be somewhere else now, also if it is not on screen.
+#[cfg(all(native_pill, not(target_os = "linux")))]
+pub(super) fn screens_changed(app: &AppHandle) {
+    // The window that is typed in can have moved along with its screen.
+    let target = with_state(app, None, |state| Some(state.target.clone()));
+    let refreshed = target.map(|target| match target.id {
+        // A recording in the window of Verenu itself.
+        0 => (0, app.get_webview_window("main").and_then(|main| crate::core::window_geometry::capture_webview_center(&main)).or(target.display_point)),
+        id => (id, target.refreshed().display_point),
+    });
+    if let Some((id, point)) = refreshed {
+        with_state(app, (), |state| {
+            if state.target.id == id {
+                state.target.display_point = point;
+            }
+        });
+    }
+    with_state(app, (), |state| state.pill_placement_stale = true);
+    move_pill(app, false);
+}
+
 /// The page has noticed its new edge and starts moving, so the window does too.
 pub(crate) fn move_pill(app: &AppHandle, animate: bool) {
     let Some(pill) = PillWindow::find(app).filter(|_| is_on_screen()) else {
@@ -880,6 +950,17 @@ fn reveal_pill(
         carried_ms: carried_ms(app),
     };
     let clickable = clickable_rect().is_some();
+    // Only a new state takes the buttons away. Without one, the page may have reported
+    // them already, and says nothing about them again.
+    let is_new = REVEAL_GEN.load(Ordering::SeqCst) == generation;
+    let close_to_clicks = || {
+        if is_new {
+            apply_pill_hit_testing(pill, false);
+        } else {
+            #[cfg(target_os = "linux")]
+            apply_linux_input_region(pill);
+        }
+    };
     // A pill already on its way to a new edge keeps flying. It only learns where to.
     #[cfg(target_os = "linux")]
     let visible = LINUX_PILL_MAPPED.load(Ordering::SeqCst);
@@ -908,7 +989,7 @@ fn reveal_pill(
     {
         let mapped = LINUX_PILL_MAPPED.swap(true, Ordering::SeqCst);
         if mapped && clickable {
-            apply_pill_hit_testing(pill, false);
+            close_to_clicks();
         }
         if mapped && (moved.is_none() || flying) {
             // Already on screen and in place or on its way: the state is all that changes.
@@ -921,7 +1002,7 @@ fn reveal_pill(
             super::pill_pointer::forget_window();
             pill.show();
             // GTK only has an input surface after show().
-            apply_pill_hit_testing(pill, false);
+            close_to_clicks();
             place_linux_pill(app, true);
             announce(app);
         }
@@ -934,7 +1015,7 @@ fn reveal_pill(
             pill_position::apply_pill_placement(pill, moved.placement);
         }
         if clickable || moved.is_some() {
-            apply_pill_hit_testing(pill, false);
+            close_to_clicks();
         }
         #[cfg(target_os = "windows")]
         {
@@ -944,8 +1025,7 @@ fn reveal_pill(
             };
             // The window can be logically visible while its compositor surface
             // is behind another one, so it is presented again every time.
-            let PillWindow::Page(page) = pill;
-            if let Ok(hwnd) = page.hwnd() {
+            if let Some(hwnd) = pill.page().and_then(|page| page.hwnd().ok()) {
                 unsafe {
                     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                     let _ = SetWindowPos(
@@ -961,20 +1041,25 @@ fn reveal_pill(
             }
         }
         #[cfg(target_os = "macos")]
-        {
-            pill.show();
+        if let Some(page) = pill.page().cloned() {
+            page.show().ok();
             // `show()` is ignored for a background app, so the pill would only
             // appear while Verenu is frontmost. Force it above the active app's
             // windows without stealing focus. AppKit calls must run on the main
             // thread; a raw msg_send off-thread aborts the process.
-            let PillWindow::Page(pill_for_main) = pill.clone();
             let _ = app.run_on_main_thread(move || {
-                if let Ok(ns_window) = pill_for_main.ns_window() {
+                if let Ok(ns_window) = page.ns_window() {
                     crate::system::mac_app::float_pill_window(ns_window);
                 }
             });
         }
         announce(app);
+        // Hidden while it has nothing to show. It hears what to show first, so a pill that
+        // has just finished leaving cannot take the window along.
+        #[cfg(native_pill)]
+        if let (PillWindow::Native(native), true) = (pill, state != "idle") {
+            native.show();
+        }
     }
 }
 
@@ -1082,6 +1167,11 @@ pub(crate) fn hide_pill(app: &AppHandle) {
         }
     }
     let Some(pill) = PillWindow::find(app) else {
+        // The page that takes over from a native pill may be on its way. It must not show
+        // what is over by then.
+        PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);
+        REVEAL_GEN.fetch_add(1, Ordering::SeqCst);
+        publish_to_pill(app, |snapshot| snapshot.set_state("idle", None));
         return;
     };
     PILL_VISUALLY_ACTIVE.store(false, Ordering::SeqCst);

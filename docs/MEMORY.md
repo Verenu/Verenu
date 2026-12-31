@@ -18,8 +18,9 @@ server. It never opens your Verenu data and
 makes no provider calls. `--out` saves every sample.
 
 Do not run it on a desktop where you use Verenu. It opens and closes windows,
-and a second launch would talk to the wrong one. Use a separate session or a
-virtual machine. The dictation needs a microphone that hears something. On a
+and a second launch would talk to the wrong one. On Windows, every copy of Verenu
+ends the one that runs, whatever its version or folder. Use a separate session or
+a virtual machine. The dictation needs a microphone that hears something. On a
 machine without one, feed a virtual device with `--play`, or leave the last two
 states out with `--skip-dictation`.
 
@@ -32,8 +33,8 @@ middle one:
 3. 5 seconds after a dictation through the mock provider
 4. 3 minutes after that
 
-It also times launch to window, reopening the window, the start of a dictation,
-the pill (Linux only) and stop to finished text. Report the median and the range
+It also times launch to window, reopening the window (not on Windows), the start
+of a dictation, the pill (Linux only) and stop to finished text. Report the median and the range
 of at least five launches.
 
 ## What the numbers mean

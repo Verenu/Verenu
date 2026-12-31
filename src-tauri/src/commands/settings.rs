@@ -1353,7 +1353,7 @@ async fn save_setting_inner(
         })
         .await?;
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(native_pill)]
     if key == store::WEB_PILL {
         let app = app.clone();
         run_blocking("replace_pill", move || {

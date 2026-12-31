@@ -604,7 +604,7 @@ pub const INTERFACE_FONT: &str = "interface_font";
 /// The picture behind the logo in nightly builds. On unless it was turned off.
 pub const NIGHTLY_ART_ENABLED: &str = "nightly_art_enabled";
 pub const PILL_EDGE: &str = "pill_edge";
-/// Linux: the page instead of the native pill.
+/// The page instead of the native pill, where there is one.
 pub const WEB_PILL: &str = "web_pill";
 pub const ANDROID_PILL_POSITION: &str = "android_pill_position";
 pub const ANDROID_PILL_DOCK_POSITION: &str = "android_pill_dock_position";

@@ -137,7 +137,7 @@ async function windows(folder, work) {
     processes: (root) => ask('processes', root),
     mainShown: (root) => ask('shown', root),
     closeMain: (root) => ask('close', root),
-    reopen: again,
+    // No `reopen`: a second launch ends this one and starts over.
     // Not a clean exit. There is no console to interrupt, and closing the window only hides it.
     quit: (child) => child.kill(),
     endRest: () => ask('end'),

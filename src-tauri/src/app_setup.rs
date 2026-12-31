@@ -78,7 +78,7 @@ pub(crate) fn start_frontend_watchdog(app: &AppHandle, readiness: FrontendReadin
         let reveal_windows = || {
             crate::update_restart::show_after_start(&app);
             if !crate::pipeline::failover::offer_restored_capture_pill(&app) {
-                crate::pipeline::show_pill(&app, "idle");
+                crate::pipeline::initialize_pill(&app);
             }
         };
 
@@ -146,7 +146,7 @@ pub(crate) fn start_frontend_watchdog(app: &AppHandle, _readiness: FrontendReadi
     crate::pipeline::initialize_pill(app);
     #[cfg(target_os = "macos")]
     if !crate::pipeline::failover::offer_restored_capture_pill(app) {
-        crate::pipeline::show_pill(app, "idle");
+        crate::pipeline::initialize_pill(app);
     }
     #[cfg(target_os = "linux")]
     if crate::lean_tray::is_continuation() {

@@ -102,7 +102,7 @@ mod pill {
     pub(crate) fn show_paste_failed_pill(_app: &AppHandle) {}
     pub(crate) fn show_partial_paste_pill(_app: &AppHandle) {}
 }
-#[cfg(target_os = "linux")]
+#[cfg(native_pill)]
 pub(crate) mod native_pill;
 #[cfg(not(target_os = "android"))]
 mod pill_flight;
@@ -165,8 +165,12 @@ use gates::{
     recording_gate_rms_for_sensitivity, silence_floor_gate_rms_for_sensitivity,
     strip_hallucinated_suffix, strip_trailing_hallucination, MIN_RECORDING_MS, MIN_RECORDING_RMS,
 };
+#[cfg(desktop)]
+pub(crate) use pill::initialize_pill;
 #[cfg(target_os = "linux")]
-pub(crate) use pill::{initialize_pill, pill_is_page, replace_pill};
+pub(crate) use pill::pill_is_page;
+#[cfg(native_pill)]
+pub(crate) use pill::replace_pill;
 #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
 pub(crate) use pill::native_test_pill;
 #[cfg(desktop)]

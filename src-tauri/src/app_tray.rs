@@ -1161,8 +1161,14 @@ fn resolve_icon_theme(app: &AppHandle, theme_hint: Option<Theme>) -> IconTheme {
                 Some(cached_system_theme(None))
             }
             #[cfg(not(target_os = "linux"))]
-            // The pill is there when the main window is closed.
-            ["main", "pill"].iter().find_map(|label| app.get_webview_window(label)).and_then(|window| window.theme().ok())
+            {
+                // The pill is there when the main window is closed.
+                let window = ["main", "pill"].iter().find_map(|label| app.get_webview_window(label));
+                let theme = window.and_then(|window| window.theme().ok());
+                #[cfg(native_pill)]
+                let theme = theme.or_else(|| Some(if system_is_dark() { Theme::Dark } else { Theme::Light }));
+                theme
+            }
         }) {
             Some(Theme::Dark) => IconTheme::Dark,
             _ => IconTheme::Light,
@@ -1179,6 +1185,17 @@ fn cached_system_theme(hint: Option<Theme>) -> Theme {
 pub(crate) fn system_is_dark() -> bool {
     matches!(cached_system_theme(None), Theme::Dark)
 }
+
+/// The tray icon follows the system theme while there is no window that does.
+#[cfg(all(native_pill, not(target_os = "linux")))]
+pub(crate) fn system_theme_changed(app: &AppHandle) {
+    if crate::main_window::page_is_gone(app) && appearance_mode(app).as_deref().unwrap_or("system") == "system" {
+        apply_runtime_icons(app, None);
+    }
+}
+
+#[cfg(all(native_pill, not(target_os = "linux")))]
+pub(crate) use crate::pipeline::native_pill::system_is_dark;
 
 #[cfg(target_os = "linux")]
 fn linux_system_theme(theme: &LinuxSystemTheme, hint: Option<Theme>) -> Theme {

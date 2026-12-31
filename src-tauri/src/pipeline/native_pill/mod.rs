@@ -25,4 +25,7 @@ mod voice;
 pub(super) use card::Step;
 pub(super) use controller::Update;
 pub(super) use host::{is_replaced_by_page, now, Window};
+#[cfg(not(target_os = "linux"))]
+pub(crate) use host::system_is_dark;
+#[cfg(target_os = "linux")]
 pub(crate) use host::theme_changed;

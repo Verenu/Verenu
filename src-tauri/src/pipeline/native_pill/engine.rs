@@ -22,7 +22,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 const SLIDE: f64 = 10.0;
 /// How far a sign reaches from its middle.
 const MARK: f64 = 10.0;
-const HIDDEN: f64 = 0.04;
+pub(super) const HIDDEN: f64 = 0.04;
 /// Nothing new shows until what it replaces is this faint.
 const CLEAR: f64 = 0.1;
 /// Working states explain themselves after this long, or for a new user.
@@ -383,7 +383,20 @@ impl Engine {
         }
     }
 
+    /// The words and times of the card, from top to bottom. A time that still runs is left out.
+    pub(super) fn listed(&self) -> Vec<String> {
+        let mut rows: Vec<_> = (0..ROWS).filter_map(|i| Some((self.springs.target[row_at(i) + 2], self.slots[i].row.as_ref()?, &self.slots[i]))).collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rows.into_iter()
+            .map(|(_, row, slot)| if row.took.is_some() && !slot.time.is_empty() { format!("{} {}", row.text, slot.time) } else { row.text.clone() })
+            .collect()
+    }
+
     pub(super) fn set_reduced(&mut self, reduced: bool) {
+        // Systems announce more changes than there are.
+        if self.reduced == reduced {
+            return;
+        }
         self.reduced = reduced;
         self.layout = None;
         if self.state != State::Idle {
