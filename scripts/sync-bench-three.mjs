@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ARRIVED = 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)';
-/** Each dictation with its words, as a person counts them. */
-const COUNTS = "SELECT COUNT(*)||' dictations, '||COUNT(DISTINCT uuid)||' different, '||SUM(words)||' words' FROM transcriptions";
+/** The dictations and their words, and the total that Home shows. It comes from a counter of each device. */
+const COUNTS = `SELECT COUNT(*)||' dictations, '||COUNT(DISTINCT uuid)||' different, '||SUM(words)||' words, '||
+  (COALESCE((SELECT total_words FROM lifetime_stats WHERE id=1),0)+COALESCE((SELECT SUM(total_words) FROM combined_device_counters),0))||' in total' FROM transcriptions`;
 
 /** Adds the third device and its two cables. Only addresses like Tailscale's, and no discovery. */
 async function join(lab, { Device, ADDRESSES, args, sleep, sh }, sizes, binaries) {
