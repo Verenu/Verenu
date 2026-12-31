@@ -790,10 +790,13 @@ async fn a_big_sync_shows_how_far_it_is_and_goes_on_after_a_cut() {
     link.close().await;
 
     // Pairing again: both have all of it, so nothing is shown.
-    for (device, other) in [(&a, B), (&b, A)] { super::ledger::forget(&device.db.lock().unwrap(), other).unwrap(); sync_store::set_peer_send_position(&device.db.lock().unwrap(), other, 0, true).unwrap(); }
+    for (device, other) in [(&a, B), (&b, A)] { sync_store::remove_peer(&device.db.lock().unwrap(), other).unwrap(); }
+    a.pair(&b);
+    for (device, other) in [(&a, B), (&b, A)] { super::ledger::forget(&device.db.lock().unwrap(), other).unwrap(); }
     let link = join(&a, &b);
     link.flush().await;
     assert!(link.seen.lock().unwrap().iter().all(Vec::is_empty), "{:?}", link.seen.lock().unwrap());
+    assert!(link.total() < 2000, "{} bytes", link.total());
     link.close().await;
 }
 
