@@ -840,7 +840,12 @@ pub(super) fn put_pill_at(app: &AppHandle, pill: &PillWindow, placement: PillPla
 pub(super) fn screens_changed(app: &AppHandle) {
     // The window that is typed in can have moved along with its screen.
     let target = with_state(app, None, |state| Some(state.target.clone()));
-    if let Some((id, point)) = target.map(|target| (target.id, target.refreshed().display_point)) {
+    let refreshed = target.map(|target| match target.id {
+        // A recording in the window of Verenu itself.
+        0 => (0, app.get_webview_window("main").and_then(|main| crate::core::window_geometry::capture_webview_center(&main)).or(target.display_point)),
+        id => (id, target.refreshed().display_point),
+    });
+    if let Some((id, point)) = refreshed {
         with_state(app, (), |state| {
             if state.target.id == id {
                 state.target.display_point = point;
@@ -945,6 +950,17 @@ fn reveal_pill(
         carried_ms: carried_ms(app),
     };
     let clickable = clickable_rect().is_some();
+    // Only a new state takes the buttons away. Without one, the page may have reported
+    // them already, and says nothing about them again.
+    let is_new = REVEAL_GEN.load(Ordering::SeqCst) == generation;
+    let close_to_clicks = || {
+        if is_new {
+            apply_pill_hit_testing(pill, false);
+        } else {
+            #[cfg(target_os = "linux")]
+            apply_linux_input_region(pill);
+        }
+    };
     // A pill already on its way to a new edge keeps flying. It only learns where to.
     #[cfg(target_os = "linux")]
     let visible = LINUX_PILL_MAPPED.load(Ordering::SeqCst);
@@ -973,7 +989,7 @@ fn reveal_pill(
     {
         let mapped = LINUX_PILL_MAPPED.swap(true, Ordering::SeqCst);
         if mapped && clickable {
-            apply_pill_hit_testing(pill, false);
+            close_to_clicks();
         }
         if mapped && (moved.is_none() || flying) {
             // Already on screen and in place or on its way: the state is all that changes.
@@ -986,7 +1002,7 @@ fn reveal_pill(
             super::pill_pointer::forget_window();
             pill.show();
             // GTK only has an input surface after show().
-            apply_pill_hit_testing(pill, false);
+            close_to_clicks();
             place_linux_pill(app, true);
             announce(app);
         }
@@ -999,7 +1015,7 @@ fn reveal_pill(
             pill_position::apply_pill_placement(pill, moved.placement);
         }
         if clickable || moved.is_some() {
-            apply_pill_hit_testing(pill, false);
+            close_to_clicks();
         }
         #[cfg(target_os = "windows")]
         {
