@@ -247,9 +247,9 @@ impl SyncManager {
         };
         let Some(own) = self.own_fingerprint() else { return };
         let port = self.inner.listener_port.load(Ordering::Relaxed);
-        // Another one first each time, because nobody hears more than a few at once.
+        // The next few first each time, because nobody hears more than that at once.
         let mut peers = conn_peers(&self.inner.db);
-        let turn = times % peers.len().max(1);
+        let turn = (times - 1) * MOST_A_SECOND as usize % peers.len().max(1);
         peers.rotate_left(turn);
         for peer in peers {
             let uuid = &peer.device_uuid;
