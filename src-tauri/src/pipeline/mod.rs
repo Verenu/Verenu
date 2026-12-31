@@ -328,8 +328,10 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
         rms,
         raw_rms,
         stream_error,
+        speech_model,
         ..
     } = stopped_capture;
+    drop(speech_model);
     let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
     if stream_error {
         telemetry.input_health("capture_stream_failed");

@@ -997,12 +997,12 @@ impl SyncManager {
     }
 
     /// Tells every device that wants to pair that this one is busy, until `allow_pairing`.
-    /// False if one is pairing already.
+    /// False if one is pairing already, or if a wrong code still counts.
     #[cfg(lean_tray)]
     pub(crate) fn hold_pairing(&self) -> bool {
         // Whoever starts pairing looks at all of this while holding this lock.
         self.inner.pending.try_lock().is_ok_and(|pending| {
-            let free = !pairing_busy(pending.is_some(), &self.inner.pairing_in_progress);
+            let free = !pairing_busy(pending.is_some(), &self.inner.pairing_in_progress) && self.inner.limits.codes_are_settled();
             PAIRING_HELD.store(free, Ordering::Release);
             free
         })
@@ -1013,10 +1013,11 @@ impl SyncManager {
         PAIRING_HELD.store(false, Ordering::Release);
     }
 
-    /// Whether the user or another device is in the middle of pairing.
+    /// Whether the user or another device is in the middle of pairing, or a wrong code still
+    /// counts. The next copy of this process would forget it.
     #[cfg(lean_tray)]
     pub(crate) fn is_pairing(&self) -> bool {
-        self.inner.pending.try_lock().map_or(true, |pending| pairing_busy(pending.is_some(), &self.inner.pairing_in_progress))
+        !self.inner.limits.codes_are_settled() || self.inner.pending.try_lock().map_or(true, |pending| pairing_busy(pending.is_some(), &self.inner.pairing_in_progress))
     }
 
     pub async fn start_pairing(&self, peer_uuid: String) -> Result<String> {

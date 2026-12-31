@@ -239,6 +239,10 @@ impl Limits {
     /// Called before a code is checked, so that nobody gains by breaking off.
     pub fn try_code(&self) -> bool { self.codes(Budget::allow) }
 
+    /// Whether no wrong code counts any more, so that forgetting them gives no new tries.
+    #[cfg(any(test, lean_tray))]
+    pub fn codes_are_settled(&self) -> bool { lock(&self.codes).as_ref().is_none_or(|codes| codes.is_whole(Instant::now())) }
+
     pub fn code_was_right(&self) { self.codes(|codes, now| codes.take(-1.0, now)); }
 }
 
@@ -338,6 +342,11 @@ mod tests {
     async fn guessing_codes_leads_nowhere() {
         let limits = Limits::default();
         for _ in 0..50 { assert!(limits.try_code()); limits.code_was_right(); }
+        assert!(limits.codes_are_settled());
+        assert!(limits.try_code());
+        assert!(!limits.codes_are_settled(), "starting over would give this try back");
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        assert!(limits.codes_are_settled());
         let mut tries = 0;
         for _ in 0..24 * 3600 { if limits.may_try_code() && limits.try_code() { tries += 1; } tokio::time::sleep(Duration::from_secs(1)).await; }
         assert!((290..=294).contains(&tries), "{tries} of a million codes in a whole day");
