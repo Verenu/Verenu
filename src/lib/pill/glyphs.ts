@@ -33,15 +33,17 @@ const clock = (i: number) => Math.PI - ((i + 0.5) * Math.PI * 2) / STROKES;
 const RADIUS = 6.2;
 /** Short lines that a bent stroke is drawn with. */
 const BITS = 5;
+/** Seconds until strokes that leave the ring are straight. */
+export const UNBEND = 0.12;
 /**
  * A stroke on the ring follows the circle and passes its light on to the next one. Draws it as
- * short lines with their glow, depending on how much of a circle there is where it is now.
+ * short lines with their glow. `bend` of 1 is the full circle, 0 a straight line.
  */
-export function bent(i: number, x: number, y: number, angle: number, half: number, glow: (i: number) => number,
+export function bent(i: number, x: number, y: number, angle: number, half: number, bend: number, glow: (i: number) => number,
   draw: (x0: number, y0: number, x1: number, y1: number, glow: number) => void) {
   const radius = Math.hypot(x, y), around = Math.atan2(y, x);
   const along = Math.sin(angle - around), way = Math.sign(along) || 1;
-  const round = Math.max(0, 1 - Math.abs(radius - RADIUS) / 1.5) * along * along;
+  const round = bend * Math.max(0, 1 - Math.abs(radius - RADIUS) / 1.5) * along * along;
   const at = (part: number) => {
     const on = around + (way * part * half) / Math.max(1, radius);
     const sx = x + Math.cos(angle) * part * half, sy = y + Math.sin(angle) * part * half;

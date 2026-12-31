@@ -9,7 +9,7 @@ import { cardRows, MAX_ROWS, rowTime, troubleOf, troubleText, type Row } from '.
 import { isListening, isWorking, type PillView } from './controller';
 import type { PillEdge } from './edge';
 import { noticeOf } from './notices';
-import { bent, clockwise, createGlyphs, FIELDS, STROKES, type GlyphName } from './glyphs';
+import { bent, clockwise, createGlyphs, FIELDS, STROKES, UNBEND, type GlyphName } from './glyphs';
 import {
   ANCHORS, BUTTONS, CANVAS_H, CANVAS_W, EDGE_GAP, LINE, RADIUS, ROW as ROW_H, TIME_W, describe, ellipsis, held, resized,
   type ButtonName, type Layout, type Tone,
@@ -221,7 +221,8 @@ export function createPillEngine(
     const bars = l.glyph === 'row' || l.glyph === 'column' || l.glyph === 'stack';
     voicing = isListening(state) && bars;
     chasing = l.glyph === 'spokes' ? 0.95 : l.glyph === 'ring' ? 0.8 : 0;
-    circle = l.glyph === 'ring' || l.glyph === 'dial';
+    circling = l.glyph === 'ring' || l.glyph === 'dial';
+    if (circling) circle = 1;
     if (l.glyph === 'dial') {
       if (!filling) filled = 0;
       filling = true;
@@ -739,7 +740,9 @@ export function createPillEngine(
 
   /* ---------- signals that move the strokes ---------- */
   /** The strokes make up a circle, also while it fades away. */
-  let circle = false;
+  let circling = false;
+  /** How much they bend for it. Goes to 0 as they turn into something else. */
+  let circle = 0;
   let turn = 0;
   let spoken = 0;
   function sampleVoice(now: number, dt: number) {
@@ -841,7 +844,7 @@ export function createPillEngine(
       const half = Math.max(0.02, p[HALF + i]);
       const x = p[X + i], y = p[Y + i], angle = p[ANGLE + i];
       paint.lineWidth = Math.max(0.5, p[THICK + i]);
-      if (circle) bent(i, x, y, angle, half, glowOf, stroke);
+      if (circle > 0) bent(i, x, y, angle, half, circle, glowOf, stroke);
       else stroke(x - Math.cos(angle) * half, y - Math.sin(angle) * half, x + Math.cos(angle) * half, y + Math.sin(angle) * half, glow);
     }
     paint.restore();
@@ -930,6 +933,7 @@ export function createPillEngine(
     else if (chasing) sampleWork(dt);
     const waiting = state !== 'idle' && !swapping && openGates(now);
     const still = springs.advance(dt);
+    if (!circling) circle = Math.max(0, circle - dt / UNBEND);
     const counting = tellTime(now);
     if (swapping && p[swapping] < HIDDEN) {
       const markFaded = swapping === VEIL;
@@ -948,7 +952,7 @@ export function createPillEngine(
       onHidden?.();
       return;
     }
-    const alive = !still || waiting || swapping || voicing || filling || chasing > 0;
+    const alive = !still || waiting || swapping || voicing || filling || chasing > 0 || (!circling && circle > 0);
     raf = alive ? requestAnimationFrame(tick) : 0;
     // Nothing moves, so the time alone needs only as many frames as it has digits.
     if (!alive && counting) countTimer = setTimeout(wake, 100);

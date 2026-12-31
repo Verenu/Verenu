@@ -44,17 +44,19 @@ fn piece([x1, y1, x2, y2]: [f64; 4], n: usize, i: usize, thickness: f64) -> Stro
 const RADIUS: f64 = 6.2;
 /// Short lines that a bent stroke is drawn with.
 const BITS: usize = 5;
+/// Seconds until strokes that leave the ring are straight.
+pub(super) const UNBEND: f64 = 0.12;
 
 /// A stroke on the ring, which follows the circle and passes its light on to the next one, as
-/// short lines with their glow. `round` says how much of a circle there is where it is now.
-pub(super) fn bent(i: usize, [x, y]: [f64; 2], angle: f64, half: f64, glow: impl Fn(usize) -> f64) -> [([[f64; 2]; 2], f64); BITS] {
+/// short lines with their glow. `bend` of 1 is the full circle, 0 a straight line.
+pub(super) fn bent(i: usize, [x, y]: [f64; 2], angle: f64, half: f64, bend: f64, glow: impl Fn(usize) -> f64) -> [([[f64; 2]; 2], f64); BITS] {
     let (radius, around) = (x.hypot(y), y.atan2(x));
     let along = (angle - around).sin();
-    let round = (1.0 - (radius - RADIUS).abs() / 1.5).max(0.0) * along * along;
+    let round = bend * (1.0 - (radius - RADIUS).abs() / 1.5).max(0.0) * along * along;
     let at = |part: f64| {
         let (sin, cos) = (around + along.signum() * part * half / radius.max(1.0)).sin_cos();
-        let bend = |straight: f64, circle: f64| straight + (circle - straight) * round;
-        [bend(x + angle.cos() * part * half, cos * radius), bend(y + angle.sin() * part * half, sin * radius)]
+        let mixed = |straight: f64, circle: f64| straight + (circle - straight) * round;
+        [mixed(x + angle.cos() * part * half, cos * radius), mixed(y + angle.sin() * part * half, sin * radius)]
     };
     std::array::from_fn(|bit| {
         let part = |edge: usize| (bit + edge) as f64 / BITS as f64 * 2.0 - 1.0;

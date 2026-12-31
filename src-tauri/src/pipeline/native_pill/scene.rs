@@ -206,8 +206,8 @@ impl Scene<'_> {
                 // Mixed with the body instead of see-through, so touching ends never show.
                 canvas.strokes(place, &[line], p[THICK + i].max(0.5), Paint::solid(mix(look.body, ink, glow)));
             };
-            if engine.circle {
-                bent(i, [x, y], angle, half, glow_of).into_iter().for_each(|(line, glow)| stroke(line, glow));
+            if engine.circle > 0.0 {
+                bent(i, [x, y], angle, half, engine.circle, glow_of).into_iter().for_each(|(line, glow)| stroke(line, glow));
             } else {
                 let (sin, cos) = angle.sin_cos();
                 stroke([[x - cos * half, y - sin * half], [x + cos * half, y + sin * half]], glow);
