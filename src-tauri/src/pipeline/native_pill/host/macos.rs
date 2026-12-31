@@ -48,6 +48,7 @@ extern "C" {
     static NSAppearanceNameAqua: &'static NSString;
     static NSAppearanceNameDarkAqua: &'static NSString;
     static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: &'static NSString;
+    static NSApplicationDidChangeScreenParametersNotification: &'static NSString;
     fn NSAccessibilityPostNotificationWithUserInfo(element: *const AnyObject, name: &NSString, info: *const AnyObject);
 }
 
@@ -225,6 +226,14 @@ impl Surface {
                 name: NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
                 object: nothing
             ];
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![
+                center,
+                addObserver: &*view,
+                selector: sel!(verenuScreensChanged:),
+                name: NSApplicationDidChangeScreenParametersNotification,
+                object: nothing
+            ];
 
             let class = button_class()?;
             let buttons = BUTTONS
@@ -262,6 +271,8 @@ impl Surface {
         unsafe {
             let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
             let center: *mut AnyObject = msg_send![workspace, notificationCenter];
+            let _: () = msg_send![center, removeObserver: &*self.view];
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
             let _: () = msg_send![center, removeObserver: &*self.view];
             let _: () = msg_send![&self.view, removeTrackingArea: &*self.tracking];
             let _: () = msg_send![&self.window, close];
@@ -477,7 +488,7 @@ fn picture_of(canvas: &Canvas, [left, top, right, bottom]: [usize; 4]) -> Option
         }
         let image = CGImageCreate(width, height, 8, 32, width * 4, space, FORMAT, source, std::ptr::null(), false, 0);
         CFRelease(source);
-        (!image.is_null()).then_some(Image(image))
+        (!image.is_null()).then(|| Image(image))
     }
 }
 
@@ -540,6 +551,11 @@ extern "C" fn ticked(_: &AnyObject, _: Sel, _: *mut AnyObject) {
 
 extern "C" fn motion_changed(_: &AnyObject, _: Sel, _: *mut AnyObject) {
     send(Message::Motion);
+}
+
+/// Also when the Dock moved or changed its size.
+extern "C" fn screens_changed(_: &AnyObject, _: Sel, _: *mut AnyObject) {
+    send(Message::Screens);
 }
 
 extern "C" fn scale_changed(this: &AnyObject, _: Sel) {
@@ -605,6 +621,7 @@ fn view_class() -> Result<&'static AnyClass, String> {
                     (sel!(mouseUp:), released),
                     (sel!(verenuTick:), ticked),
                     (sel!(verenuMotionChanged:), motion_changed),
+                    (sel!(verenuScreensChanged:), screens_changed),
                 ] {
                     class.add_method(name, call);
                 }

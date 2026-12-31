@@ -210,7 +210,22 @@ impl AppAccess {
 
     #[cfg(lean_tray)]
     pub(crate) fn kept(&self) -> Vec<Kept> {
-        self.lock().grants.iter().filter_map(|(digest, grant)| Some(Kept {
+        Self::kept_of(&self.lock())
+    }
+
+    /// The same, at the very end. Whoever wants to give or take access from here on waits
+    /// until this copy is gone, instead of being told that it worked.
+    #[cfg(lean_tray)]
+    pub(crate) fn kept_for_good(&self) -> Vec<Kept> {
+        let store = self.lock();
+        let kept = Self::kept_of(&store);
+        std::mem::forget(store);
+        kept
+    }
+
+    #[cfg(lean_tray)]
+    fn kept_of(store: &Store) -> Vec<Kept> {
+        store.grants.iter().filter_map(|(digest, grant)| Some(Kept {
             digest: *digest,
             id: grant.id.clone(),
             name: grant.name.clone(),

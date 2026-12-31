@@ -225,6 +225,10 @@ pub(crate) fn settle(app: &AppHandle, occasion: Occasion) {
 /// Ends this copy, unless something began in the meantime. From here on nothing that the
 /// user or another program starts is taken on and then forgotten: it waits for the next copy.
 fn depart(app: &AppHandle) -> std::io::Result<bool> {
+    // An update can have replaced the program while Verenu waited for a quiet moment.
+    if system::executable().is_none() {
+        return Ok(false);
+    }
     type Hold = (fn(&AppHandle) -> bool, fn(&AppHandle));
     let holds: [Hold; 5] = [
         (crate::instance_handoff::pause, crate::instance_handoff::resume),
@@ -234,7 +238,7 @@ fn depart(app: &AppHandle) -> std::io::Result<bool> {
         (|app| nothing_would_be_lost(app) && crate::pipeline::hold_new_dictations(app), crate::pipeline::allow_new_dictations),
     ];
     let held = holds.iter().take_while(|(hold, _)| hold(app)).count();
-    let packed = if held == holds.len() { pack(app).map(Some) } else { Ok(None) };
+    let packed = if held == holds.len() { pack(app, false).map(Some) } else { Ok(None) };
     if let Ok(Some(file)) = packed {
         PACKED.store(file.into_raw_fd(), Ordering::Release);
         app.exit(0);
@@ -259,13 +263,14 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
         && !crate::system::diagnostics::should_sample_resources()
 }
 
-fn pack(app: &AppHandle) -> std::io::Result<OwnedFd> {
+/// `last` if this copy ends right after it.
+fn pack(app: &AppHandle, last: bool) -> std::io::Result<OwnedFd> {
     use tauri::Manager;
     let luggage = Luggage {
         window: crate::main_window::kept(),
         open_window: crate::main_window::is_wanted(),
         checks: crate::background_checks::kept(),
-        access: crate::app_access::store(app).map(|access| access.kept()).unwrap_or_default(),
+        access: crate::app_access::store(app).map(|access| if last { access.kept_for_good() } else { access.kept() }).unwrap_or_default(),
         agents: crate::agent_api::kept(app),
         diagnostics: crate::system::diagnostics::kept(),
         dictations: crate::system::dictation_records::recent().into_iter().rev().collect(),
@@ -283,7 +288,7 @@ pub(crate) fn leave(app: &AppHandle) {
         return;
     }
     // Something may have changed since, such as a wish for the window.
-    let mut files = vec![pack(app).map_or(packed, IntoRawFd::into_raw_fd)];
+    let mut files = vec![pack(app, true).map_or(packed, IntoRawFd::into_raw_fd)];
     files.extend(crate::instance_handoff::keep(app).into_iter().flatten().map(IntoRawFd::into_raw_fd));
     system::close_all_files();
     for file in &files {

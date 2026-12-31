@@ -37,6 +37,10 @@ pub(crate) struct Agent {
     gate: Arc<tokio::sync::Semaphore>,
 }
 
+/// Lets one request at a time change something.
+#[cfg(lean_tray)]
+struct Gate(Arc<tokio::sync::Semaphore>);
+
 impl Agent {
     pub(crate) fn app(&self) -> &AppHandle {
         &self.app
@@ -119,13 +123,19 @@ pub(crate) fn kept(app: &AppHandle) -> Option<Kept> {
 /// limits on new requests count from there and must not start over.
 #[cfg(lean_tray)]
 pub(crate) fn stop_asking(app: &AppHandle) -> bool {
-    app.try_state::<Arc<Mutex<Approvals>>>().is_none_or(|approvals| approvals.lock().is_ok_and(|mut approvals| approvals.stop(Instant::now())))
+    let (Some(approvals), Some(gate)) = (app.try_state::<Arc<Mutex<Approvals>>>(), app.try_state::<Gate>()) else { return true };
+    // A change that another program asked for has to end first. The next one is told to try again.
+    let (Ok(mut approvals), Ok(permit)) = (approvals.lock(), gate.0.clone().try_acquire_owned()) else { return false };
+    let stopped = approvals.stop(Instant::now());
+    approvals.closed = stopped.then_some(permit);
+    stopped
 }
 
 #[cfg(lean_tray)]
 pub(crate) fn ask_again(app: &AppHandle) {
     if let Some(Ok(mut approvals)) = app.try_state::<Arc<Mutex<Approvals>>>().as_ref().map(|approvals| approvals.lock()) {
         approvals.stopped = false;
+        approvals.closed = None;
     }
 }
 
@@ -213,6 +223,9 @@ struct Approvals {
     prompts: VecDeque<Instant>,
     /// This process turns into its next copy, which would not know of a new request.
     stopped: bool,
+    /// Keeps changes away for as long.
+    #[cfg(lean_tray)]
+    closed: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
 struct Pending {
@@ -469,12 +482,15 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     app.manage(identity.clone());
     let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, denied, ..Default::default() }));
     app.manage(approvals.clone());
+    let gate = Arc::new(tokio::sync::Semaphore::new(1));
+    #[cfg(lean_tray)]
+    app.manage(Gate(gate.clone()));
     let state = Agent {
         app,
         identity,
         access,
         approvals,
-        gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        gate,
     };
     tauri::async_runtime::spawn(async move {
         let listener = match tokio::net::TcpListener::from_std(listener) {

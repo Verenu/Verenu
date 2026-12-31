@@ -116,7 +116,7 @@ mod macos {
             let yes = core_foundation::boolean::CFBoolean::true_value();
             CFAttributedStringSetAttribute(target, all, kCTForegroundColorFromContextAttributeName, yes.as_concrete_TypeRef().cast());
             let line = CTLineCreateWithAttributedString(target);
-            (!line.is_null()).then_some(Line(line))
+            (!line.is_null()).then(|| Line(line))
         }
     }
 
