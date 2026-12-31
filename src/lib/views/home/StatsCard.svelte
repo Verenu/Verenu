@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { Tween } from 'svelte/motion';
   import { quartOut } from 'svelte/easing';
   import { reducedMotionEnabled } from '../../motion';
@@ -7,9 +7,10 @@
   import { appStore } from '../../stores';
   import { insightsSession } from '../insights/session.svelte';
   import type { Stats } from './helpers';
+  import WordChange from './WordChange.svelte';
 
   /** `loaded` is false until the first read, so the numbers know where they start from. */
-  let { stats, loaded = true }: { stats: Stats; loaded?: boolean } = $props();
+  let { stats, loaded = true, deleted = 0 }: { stats: Stats; loaded?: boolean; deleted?: number } = $props();
 
   const today = $derived(stats.words_today === undefined ? 'Every word you have dictated' : `${stats.words_today.toLocaleString()} today`);
   const wpm = $derived(Math.round(stats.avg_wpm) || 0);
@@ -20,27 +21,19 @@
   const pace = new Tween(untrack(() => (known ? wpm : 0)), { easing: quartOut });
   const streak = new Tween(untrack(() => (known ? stats.day_streak : 0)), { easing: quartOut });
 
-  let gained = $state<{ words: number } | null>(null);
-  let last = known ? untrack(() => stats.total_words) : null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let counted = known;
 
   $effect(() => {
     if (!loaded) return;
     const [words, speed, days] = [stats.total_words, wpm, stats.day_streak];
     untrack(() => {
-      const duration = reducedMotionEnabled() ? 0 : last === null ? 900 : 520;
+      const duration = reducedMotionEnabled() ? 0 : counted ? 520 : 900;
       void total.set(words, { duration });
       void pace.set(speed, { duration });
       void streak.set(days, { duration });
-      if (last !== null && words > last) {
-        gained = { words: words - last };
-        clearTimeout(timer);
-        timer = setTimeout(() => (gained = null), 1800);
-      }
-      last = words;
+      counted = true;
     });
   });
-  $effect(() => () => clearTimeout(timer));
 
   /** Opens the part of Insights that explains a figure. These cover all time and every group, so Insights does too. */
   function openInsight(figure: 'words' | 'pace' | 'streak') {
@@ -49,18 +42,20 @@
   }
 </script>
 
-{#snippet stat(shown: number, final: number, label: string, about: string, open: () => void, gain = '')}
+{#snippet stat(shown: number, final: number, label: string, about: string, open: () => void, change?: Snippet)}
   {@const text = final.toLocaleString()}
   <button type="button" class="stat-line" title={about} aria-label="{text} {label}. Open in Insights" onclick={open} onpointerenter={() => preloadPage('insights')} onfocus={() => preloadPage('insights')}>
     <!-- The final number holds the space, so counting never moves its neighbors. -->
     <span class="stat-num ui-num" data-final={text}><span>{Math.round(shown).toLocaleString()}</span></span>
     <span class="stat-label">{label}</span>
-    {#if gain}{#key gained}<span class="gain ui-num" aria-hidden="true">{gain}</span>{/key}{/if}
+    {@render change?.()}
   </button>
 {/snippet}
 
+{#snippet change()}<WordChange value={stats.total_words} {deleted} {loaded} />{/snippet}
+
 <div class="stat-card" role="group" aria-label="Your dictation so far">
-  {@render stat(total.current, stats.total_words, 'total all-time words', today, () => openInsight('words'), gained ? `+${gained.words.toLocaleString()}` : '')}
+  {@render stat(total.current, stats.total_words, 'total all-time words', today, () => openInsight('words'), change)}
   {@render stat(pace.current, wpm, 'wpm', 'Your average speed, in words per minute', () => openInsight('pace'))}
   {@render stat(streak.current, stats.day_streak, 'day streak', 'Days in a row with at least one dictation', () => openInsight('streak'))}
 </div>
@@ -79,9 +74,4 @@
   .stat-num::before { content: attr(data-final); visibility: hidden; }
   .stat-num::before, .stat-num > span { grid-area: 1 / 1; }
   .stat-label { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.2; white-space: nowrap; transition: color var(--ui-duration-fast) var(--ui-ease-out); }
-  /* What the last dictation added, next to the number it went into. */
-  .gain { position: absolute; bottom: calc(100% - 7px); left: 11px; color: var(--voice-ink, var(--voice)); font-size: var(--fs-small); font-weight: 600; line-height: 1.2; pointer-events: none; animation: gain 1800ms var(--ui-ease-out) both; }
-  @keyframes gain { 0% { opacity: 0; transform: translateY(14px); } 16%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-4px); } }
-  @media (prefers-reduced-motion: reduce) { .gain { animation-name: gain-still; } }
-  @keyframes gain-still { 0%, 100% { opacity: 0; } 16%, 70% { opacity: 1; } }
 </style>

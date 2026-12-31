@@ -22,7 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { introduce, mixed, through } from './sync-bench-three.mjs';
+import { introduce, mixed, through, words } from './sync-bench-three.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CORPUS = {
@@ -99,6 +99,7 @@ class Device {
       const icon = path.resolve(args.icon ?? path.join(ROOT, 'src-tauri/icons/128x128.png'));
       fs.writeFileSync(path.join(applications, `${id}.desktop`), `[Desktop Entry]\nType=Application\nName=${name}\nExec=${id}\nIcon=${icon}\n`);
     }
+    fs.writeFileSync(path.join(directory, 'user-dirs.dirs'), 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n');
     const pipe = path.join(directory, 'replies');
     fs.rmSync(pipe, { force: true });
     execFileSync('mkfifo', [pipe]);
@@ -847,7 +848,7 @@ class Lab {
     const reps = Number(args.reps ?? 10);
     const history = Number(args.history ?? 2000);
     const limit = Number(args.limit ?? 1200) * 1000;
-    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby', 'limits', 'through', 'introduce', 'mixed'].includes(name));
+    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby', 'limits', 'through', 'introduce', 'mixed', 'words'].includes(name));
     if (steady.length) {
       await this.settledPair(Number(args.seed ?? 1), {});
       this.shape(LINKS[link].netem);
@@ -870,7 +871,7 @@ class Lab {
     if (scenarios.includes('routes')) { await this.routes(); await this.teardown(); }
     if (scenarios.includes('nearby')) { await this.nearby(); await this.teardown(); }
     if (scenarios.includes('limits')) { await this.limits(); await this.teardown(); }
-    for (const three of [through, introduce, mixed]) {
+    for (const three of [through, introduce, mixed, words]) {
       if (scenarios.includes(three.name)) { await three(this, { Device, ADDRESSES, args, history, sleep, sh }); await this.teardown(); }
     }
     if (scenarios.includes('cut')) { await this.first('cut', history, limit, true); await this.teardown(); }

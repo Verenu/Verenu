@@ -152,3 +152,49 @@ test('Home shows one next step while dictation setup is incomplete', async ({ pa
     db.close();
   }
 });
+
+test('a delete shows a minus and takes its words off the total, and opening Home shows nothing', async ({ page, session }) => {
+  const directory = path.dirname(process.env.VERENU_SESSION_ACCESS_FILE);
+  const db = new DatabaseSync(path.join(directory, 'data', 'verenu.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  const ids = [];
+  let uuids = [];
+  const total = page.locator('.stat-num').first();
+  const change = page.locator('.change');
+  const words = (count) => count.toLocaleString('en-US');
+  try {
+    const insert = db.prepare('INSERT INTO transcriptions(raw_text,clean_text,words,spoken_words,duration_ms,api_used) VALUES(?,?,?,?,4000,?) RETURNING id');
+    for (const count of [12, 30, 7]) {
+      const text = `Synthetic dictation of ${count} words`;
+      ids.push(insert.get(text, text, count, count, 'fixture').id);
+    }
+    uuids = ids.map(id => db.prepare('SELECT uuid FROM transcriptions WHERE id=?').get(id).uuid);
+    countWords(db, 49);
+    const before = (await session.invoke('get_stats')).total_words;
+    await page.reload();
+    await expect(total).toHaveText(words(before));
+    await expect(change).toHaveCount(0);
+
+    const remove = async (count) => {
+      const row = page.locator('.day-row', { hasText: `Synthetic dictation of ${count} words` });
+      await row.hover();
+      await row.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: 'Delete' }).click();
+      await page.getByRole('menuitem', { name: 'Confirm delete' }).click();
+    };
+    await remove(12);
+    await expect(change).toHaveText('−12');
+    await expect(total).toHaveText(words(before - 12));
+    await expect(change).toHaveCount(0);
+    expect((await session.invoke('get_stats')).total_words).toBe(before - 12);
+
+    await page.reload();
+    await expect(total).toHaveText(words(before - 12));
+    await expect(change).toHaveCount(0);
+  } finally {
+    for (const id of ids) db.prepare('DELETE FROM transcriptions WHERE id=?').run(id);
+    for (const uuid of uuids) db.prepare('DELETE FROM deleted_words WHERE uuid=?').run(uuid);
+    countWords(db, -49);
+    db.close();
+  }
+});

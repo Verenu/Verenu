@@ -295,6 +295,7 @@ pub(super) fn import_history_with_retention(
             stats.conflicts += usize::from(pruned_overlap);
         }
         conn.execute("INSERT INTO transcriptions (uuid, raw_text, clean_text, words, spoken_words, duration_ms, api_used, app_name, context_id, created_at, activity_day, activity_hour, website_domain, vocabulary_replacements, snippet_expansions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)", params![row.uuid, row.raw_text, row.clean_text, row.words, row.spoken_words, row.duration_ms, row.api_used, row.app_name, context, row.created_at, row.activity_day, row.activity_hour, row.website_domain.as_deref().and_then(crate::core::browser_probe::extract_domain), row.vocabulary_replacements, row.snippet_expansions])?;
+        crate::data::db::word_counts::note_restored(conn, &row.uuid)?;
         record_mapped_event(conn, &row.uuid, row.context_uuid.as_deref(), local_uuid.as_deref())?;
         if context.is_none() && row.context_uuid.is_some() {
             conn.execute("INSERT OR IGNORE INTO pending_transcription_contexts VALUES (?1,?2)", params![row.uuid,row.context_uuid])?;

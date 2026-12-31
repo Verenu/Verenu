@@ -136,6 +136,11 @@ pub fn note_version(conn: &Connection, peer: &str, version: u32) -> Result<()> {
     Ok(())
 }
 
+/// The data version a device last said it has.
+pub fn version_of(conn: &Connection, peer: &str) -> Result<Option<u32>> {
+    Ok(conn.query_row("SELECT version FROM sync_told WHERE device_uuid=?1", [peer], |r| r.get(0)).optional()?)
+}
+
 /// The other device lost data and may have forgotten what it was told.
 pub fn tell_again(conn: &Connection, peer: &str) -> Result<()> {
     conn.execute("UPDATE sync_told SET print=NULL WHERE device_uuid=?1", [peer])?;

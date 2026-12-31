@@ -146,7 +146,12 @@ pub struct DeviceStatsDto {
     pub device_id: String,
     pub total_words: i64,
     pub dictionary_fixes: i64,
+    /// See `word_counts`. Versions from before it do not send one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub epoch: i64,
 }
+
+fn is_zero(value: &i64) -> bool { *value == 0 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DictionaryCorrectionRow {

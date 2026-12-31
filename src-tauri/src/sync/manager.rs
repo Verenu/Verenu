@@ -274,8 +274,8 @@ impl ChangeStamp {
         )?;
         let mut settings = sync_store::list_setting_stamps(conn)?.into_iter()
             .map(|(key, stamp)| (key, stamp.ts_ms, stamp.origin)).collect::<Vec<_>>();
-        let mut remote_counters = sync_store::list_remote_stats(conn)?.into_iter()
-            .map(|stats| (stats.device_id, stats.total_words, stats.dictionary_fixes)).collect::<Vec<_>>();
+        let mut remote_counters = crate::data::db::word_counts::other_counters(conn)?.into_iter()
+            .map(|counter| (counter.device_id, counter.total_words, counter.dictionary_fixes)).collect::<Vec<_>>();
         settings.sort_unstable();
         remote_counters.sort_unstable();
         Ok(Self { local, settings, remote_counters })
@@ -1528,7 +1528,6 @@ impl SyncManager {
             }
             sync_store::remove_peer(&conn, &peer_uuid)?;
             introductions::stop_suggesting(&conn, &peer_uuid)?;
-            let _ = sync_store::remove_remote_stats(&conn, &peer_uuid);
             self.inner.links.close(&peer_uuid);
             forget_routes(&self.inner.app, &peer_uuid);
         }

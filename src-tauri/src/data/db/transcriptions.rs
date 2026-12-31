@@ -63,7 +63,8 @@ pub fn transcription_uuid(db: &Db, id: i64) -> Result<Option<String>> {
 pub fn delete_history_entry(db: &Db, id: i64) -> Result<()> {
     let mut conn = lock_conn(db)?;
     let tx = conn.transaction()?;
-    tx.execute("INSERT INTO sync_log (table_name, row_uuid, op, ts_ms, origin, origin_seq) SELECT 'user_deleted_transcription', t.uuid, 'delete', CAST(strftime('%s','now') AS INTEGER)*1000, s.uuid, COALESCE((SELECT MAX(origin_seq) FROM sync_log WHERE origin=s.uuid),0)+1 FROM transcriptions t CROSS JOIN sync_identity s WHERE t.id=?1", [id])?;
+    let uuid: Option<String> = tx.query_row("SELECT uuid FROM transcriptions WHERE id=?1", [id], |r| r.get(0)).optional()?.flatten();
+    if let Some(uuid) = &uuid { word_counts::note_user_delete(&tx, uuid)?; }
     tx.execute("DELETE FROM api_calls WHERE transcription_id = ?1", [id])?;
     tx.execute("DELETE FROM transcriptions WHERE id = ?1", [id])?;
     tx.commit()?;
@@ -389,8 +390,7 @@ pub fn query_stats(db: &Db) -> Result<Stats> {
 
     let (total_words, avg_wpm): (i64, f64) = conn.query_row(
         "SELECT
-           COALESCE((SELECT total_words FROM lifetime_stats WHERE id = 1), 0)
-             + COALESCE((SELECT SUM(total_words) FROM combined_device_counters), 0),
+           (SELECT total_words FROM all_time_counts),
            COALESCE((SELECT wpm_sum / NULLIF(wpm_count, 0)
                        FROM lifetime_stats WHERE id = 1), 0.0)",
         [],

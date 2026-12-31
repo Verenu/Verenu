@@ -113,10 +113,13 @@
   /** The search and app the rows on screen answer. Empty for the whole history. */
   let resultsFor = '';
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  // Words this page deleted: already in the figures on screen, and still to come off them.
+  let deletedWords = 0;
+  let deletedSince = 0;
   const statsGate = createLatestGate();
   const refreshStats = createLatestRefresher(
     () => invoke<Stats>('get_stats'),
-    (next) => { stats = next; statsLoaded = true; },
+    (next) => { stats = next; statsLoaded = true; deletedWords += deletedSince; deletedSince = 0; },
     statsGate,
   );
   const refreshApps = createLatestRefresher(
@@ -286,6 +289,7 @@
       const interrupted = sequencer.interrupt();
       if (interrupted?.reset) void load(true);
       if (logEntry?.id === entry.id) closeLogs();
+      deletedSince += entry.words;
       void refreshStats();
       void refreshApps();
     } catch (err) {
@@ -527,7 +531,7 @@
 {/snippet}
 
 {#if phone.on}
-  <PhoneHome {recents} {stats} {statsLoaded} {failedEntry} {cancelledEntry} {loading} {historyError} {hasMoreHistory} {loadingMore} {retrying}
+  <PhoneHome {recents} {stats} {statsLoaded} {deletedWords} {failedEntry} {cancelledEntry} {loading} {historyError} {hasMoreHistory} {loadingMore} {retrying}
     {resumingCancelled} {copiedId} {apps} {installedApps} {appFilter} {notices}
     onRetryHistory={() => load()} onAppFilterChange={handleAppFilterChange} onRetry={retryTranscription} onContinueCancelled={continueCancelled}
     onDismissCancelled={dismissCancelled} onLoadOlder={loadOlder} onCopy={copyText} onViewLogs={viewLogs} onDelete={deleteEntry} />
@@ -538,7 +542,7 @@
     <!-- Three zeros tell someone new nothing. -->
     {#if !statsLoaded || stats.total_words > 0}
       <div class="stat-stack" class:pending={!statsLoaded}>
-        <StatsCard {stats} loaded={statsLoaded} />
+        <StatsCard {stats} loaded={statsLoaded} deleted={deletedWords} />
       </div>
     {/if}
   </header>

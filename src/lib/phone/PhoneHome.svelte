@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
+  import { quartOut } from 'svelte/easing';
+  import { Tween } from 'svelte/motion';
   import AppIcon from '../components/AppIcon.svelte';
   import Callout from '../components/Callout.svelte';
   import Dialog from '../components/Dialog.svelte';
@@ -12,6 +14,8 @@
   import { invoke } from '../tauri';
   import { fmtDate, fmtTime, localDayKey, type Entry, type Stats } from '../views/home/helpers';
   import { fmtDuration } from '../views/insights/helpers';
+  import { reducedMotionEnabled } from '../motion';
+  import WordChange from '../views/home/WordChange.svelte';
   import { flip } from './flip';
   import { haptic, shareText } from './native';
   import { appBadges } from '../appBadges.svelte';
@@ -20,13 +24,14 @@
   import PhoneStack from './PhoneStack.svelte';
 
   let {
-    recents, stats, statsLoaded, failedEntry, cancelledEntry, loading, historyError, hasMoreHistory, loadingMore, retrying,
+    recents, stats, statsLoaded, deletedWords, failedEntry, cancelledEntry, loading, historyError, hasMoreHistory, loadingMore, retrying,
     resumingCancelled, copiedId, apps, installedApps, appFilter, notices,
     onRetryHistory, onAppFilterChange, onRetry, onContinueCancelled, onDismissCancelled, onLoadOlder, onCopy, onViewLogs, onDelete,
   }: {
     recents: Entry[];
     stats: Stats;
     statsLoaded: boolean;
+    deletedWords: number;
     failedEntry: { created_at: string } | null;
     cancelledEntry: { created_at: string; kind?: 'cancelled' | 'interrupted' } | null;
     loading: boolean;
@@ -77,6 +82,7 @@
     return out;
   });
   const wordsToday = $derived(stats.words_today ?? (days[0]?.label === 'Today' ? days[0].entries.reduce((sum, entry) => sum + entry.words, 0) : 0));
+  const today = Tween.of(() => wordsToday, { duration: () => (reducedMotionEnabled() ? 0 : 520), easing: quartOut });
   const nothingYet = $derived(!loading && !historyError && recents.length === 0 && !failedEntry && !cancelledEntry);
 
   // ---- Opening one ----
@@ -230,7 +236,7 @@
           <header class="day-head">
             {#if i === 0}<h1 class="ph-title">{day.label}</h1>{:else}<h2 class="ph-title">{day.label}</h2>{/if}
             {#if i === 0 && day.label === 'Today' && statsLoaded && wordsToday > 0 && !appFilter}
-              <button type="button" class="today" onclick={() => goTab('insights')}>{wordsToday.toLocaleString()} {wordsToday === 1 ? 'word' : 'words'}</button>
+              <button type="button" class="today" onclick={() => goTab('insights')}>{Math.round(today.current).toLocaleString()} {wordsToday === 1 ? 'word' : 'words'}<WordChange value={wordsToday} deleted={deletedWords} /></button>
             {/if}
           </header>
           {#each day.entries as entry (entry.id)}
@@ -309,7 +315,7 @@
   .home-notices:global(:has(> *)) { margin: 12px 0 8px; }
   .day + .day { margin-top: 20px; }
   .day-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; background: var(--paper); }
-  .today { min-height: 48px; margin: -12px 0; padding: 0; border: 0; background: none; color: var(--ink-mute); font: inherit; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .today { --change-bottom: calc(100% - 14px); --change-left: auto; --change-right: 0; position: relative; min-height: 48px; margin: -12px 0; padding: 0; border: 0; background: none; color: var(--ink-mute); font: inherit; font-size: 15px; font-variant-numeric: tabular-nums; }
   .today:active { opacity: 0.6; }
   .reading :global(.entry:not(.open)) { opacity: 0.34; }
   .app-filter { max-width: 46%; }

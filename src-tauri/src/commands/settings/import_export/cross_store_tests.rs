@@ -500,7 +500,7 @@ fn serialized_backup_merges_independent_history_and_is_idempotent() {
     assert_eq!(dest.db.lock().unwrap().query_row("SELECT count(*) FROM api_calls", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     assert_eq!(db::query_stats(&dest.db).unwrap().total_words, source_before + dest_before);
     let exchange = crate::sync::engine::build_stats_exchange(&source.db.lock().unwrap(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap();
-    crate::sync::engine::apply_stats_exchange(&dest.db.lock().unwrap(), &exchange, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap();
+    crate::sync::engine::apply_stats_exchange(&dest.db.lock().unwrap(), &exchange).unwrap();
     assert_eq!(db::query_stats(&dest.db).unwrap().total_words, source_before + dest_before);
     crate::sync::store::remove_remote_stats(&dest.db.lock().unwrap(), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap();
     assert_eq!(db::query_stats(&dest.db).unwrap().total_words, source_before + dest_before);
@@ -511,6 +511,80 @@ fn serialized_backup_merges_independent_history_and_is_idempotent() {
     assert_eq!(summary.history_existing, 1);
     assert_eq!(summary.history_conflicts, 0);
     assert_eq!(db::query_stats(&dest.db).unwrap().total_words, source_before + dest_before);
+}
+
+const PHONE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+fn backup_of(fixture: &Fixture) -> serde_json::Value {
+    let conn = fixture.db.lock().unwrap();
+    let (dictionary, contexts) = export_contextual_library_conn(&conn).unwrap();
+    serde_json::to_value(ExportPayload {
+        version: "3".into(), app_version: "test".into(), exported_at: "test".into(),
+        stats: ExportStats::default(), activity: Some(backup_stats::export_activity_conn(&conn).unwrap()),
+        history: Some(backup_history::export_history_conn(&conn).unwrap()), settings: serde_json::json!({}),
+        dictionary, contexts, snippets: vec![], sub_apps: export_unassigned_sub_apps_conn(&conn).unwrap(),
+    }).unwrap()
+}
+
+fn restore(fixture: &Fixture, backup: &serde_json::Value) {
+    with_import_payload(&backup.to_string(), |payload| import_payload(&fixture.settings, &fixture.db, payload, &[], |_, _| Ok(()), |_| {})).unwrap();
+}
+
+fn all_time(fixture: &Fixture) -> i64 { db::query_stats(&fixture.db).unwrap().total_words }
+
+/// The same backup from a version that did not know how recent a counter is.
+fn from_an_older_version(mut backup: serde_json::Value) -> serde_json::Value {
+    let activity = backup["activity"].as_object_mut().unwrap();
+    activity.remove("deleted_words");
+    activity["lifetime"].as_object_mut().unwrap().remove("epoch");
+    for counter in activity["remote_counters"].as_array_mut().unwrap() { counter.as_object_mut().unwrap().remove("epoch"); }
+    backup
+}
+
+#[test]
+fn an_old_backup_does_not_bring_back_a_number_that_was_too_high() {
+    let (phone, pc) = (Fixture::new(), Fixture::new());
+    crate::sync::store::ensure_self_identity(&phone.db.lock().unwrap(), PHONE, "phone").unwrap();
+    crate::sync::store::ensure_self_identity(&pc.db.lock().unwrap(), "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "pc").unwrap();
+    let words = |fixture: &Fixture, sql: &str| { fixture.db.lock().unwrap().execute(sql, []).unwrap(); };
+    words(&phone, "UPDATE lifetime_stats SET total_words = 721");
+    let old = from_an_older_version(backup_of(&phone));
+    // The phone corrects itself, and the PC hears of it.
+    words(&phone, "UPDATE lifetime_stats SET total_words = 100, epoch = 2");
+    let exchange = crate::sync::engine::build_stats_exchange(&phone.db.lock().unwrap(), PHONE).unwrap();
+    crate::sync::engine::apply_stats_exchange(&pc.db.lock().unwrap(), &exchange).unwrap();
+    assert_eq!(all_time(&pc), 102);
+    for backup in [&old, &backup_of(&phone)] {
+        for _ in 0..2 { restore(&pc, backup); restore(&phone, backup); }
+        assert_eq!((all_time(&pc), all_time(&phone)), (102, 100));
+    }
+    // Without the phone, its old number is all there is, until the phone says better.
+    let fresh = Fixture::new();
+    restore(&fresh, &old);
+    assert_eq!(all_time(&fresh), 723);
+    crate::sync::engine::apply_stats_exchange(&fresh.db.lock().unwrap(), &exchange).unwrap();
+    assert_eq!(all_time(&fresh), 102);
+}
+
+#[test]
+fn a_backup_keeps_deletes_and_can_bring_a_dictation_back() {
+    let (phone, fresh) = (Fixture::new(), Fixture::new());
+    crate::sync::store::ensure_self_identity(&phone.db.lock().unwrap(), PHONE, "phone").unwrap();
+    db::insert_transcription_returning(&phone.db, "four made up words", "four made up words", 4, 1000, "test", None, None).unwrap();
+    let before = backup_of(&phone);
+    let total = all_time(&phone);
+    let id = phone.db.lock().unwrap().query_row("SELECT id FROM transcriptions WHERE raw_text LIKE 'four%'", [], |r| r.get(0)).unwrap();
+    db::delete_history_entry(&phone.db, id).unwrap();
+    assert_eq!(all_time(&phone), total - 4);
+    // Another device that starts from this backup shows the same.
+    let own = all_time(&fresh);
+    restore(&fresh, &backup_of(&phone));
+    assert_eq!(all_time(&fresh), own + total - 4);
+    // The one from before the delete has the dictation, so its words are back, once.
+    for backup in [&from_an_older_version(before.clone()), &before] { restore(&phone, backup); assert_eq!(all_time(&phone), total); }
+    let id = phone.db.lock().unwrap().query_row("SELECT id FROM transcriptions WHERE raw_text LIKE 'four%'", [], |r| r.get(0)).unwrap();
+    db::delete_history_entry(&phone.db, id).unwrap();
+    assert_eq!(all_time(&phone), total - 4);
 }
 
 #[test]

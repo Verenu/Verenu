@@ -20,13 +20,16 @@ use crate::data::db::CachedStatements as _;
 /// Raise this when `SYNCED` changes, or when a device can be asked for something new.
 /// 2 answers questions about apps (see `badges`).
 /// 3 reads letters (see `introductions`) and says which changes it has (see `compare`).
-pub const DATA_VERSION: u32 = 3;
+/// 4 says how recent a word counter is, and how many words a deleted dictation had (see `word_counts`).
+pub const DATA_VERSION: u32 = 4;
 /// Raise this to `DATA_VERSION` only when older builds would damage or misread the new
 /// data: a field was removed or changed its meaning. They then stop syncing until updated.
 pub const OLDEST_DATA_VERSION: u32 = 1;
 
 /// Every synced table with the fields this build understands. The compact link writes the
-/// fields in this order and guesses each one from the ones before it.
+/// fields in this order and guesses each one from the ones before it. It writes a table as its
+/// place in this list, so a table added here is misread by every build with a shorter list.
+/// A new one belongs in `NAMED`, unless `transport::LINK` is raised too.
 pub const SYNCED: &[(&str, &[&str])] = &[
     ("transcriptions", &["raw_text", "clean_text", "words", "spoken_words", "duration_ms", "api_used", "app_name", "website_domain", "context_uuid", "created_at", "activity_day", "activity_hour", "context_sources"]),
     ("api_calls", &["transcription_uuid", "task", "model", "provider", "audio_ms", "input_chars", "output_chars", "created_at", "activity_day"]),
@@ -54,8 +57,12 @@ pub const SYNCED: &[(&str, &[&str])] = &[
     ("dictionary_natural_key", &[]),
 ];
 
+/// Tables that came later. The compact link writes their names, which older builds can read,
+/// so they keep such a change and pass it on.
+const NAMED: &[(&str, &[&str])] = &[("deleted_words", &["words", "turn"])];
+
 pub fn synced_fields(table: &str) -> Option<&'static [&'static str]> {
-    SYNCED.iter().find(|(name, _)| *name == table).map(|(_, fields)| *fields)
+    SYNCED.iter().chain(NAMED).find(|(name, _)| *name == table).map(|(_, fields)| *fields)
 }
 
 /// What a device says about itself. Builds from before this check send no data versions.
@@ -229,8 +236,8 @@ pub(super) mod tests {
     #[test]
     fn changing_the_synced_fields_changes_the_data_version() {
         use sha2::Digest as _;
-        let digest = sha2::Sha256::digest(format!("{DATA_VERSION} {SYNCED:?}"));
-        assert_eq!(digest[..4], [76, 190, 110, 161], "raise DATA_VERSION, then update this digest");
+        let digest = sha2::Sha256::digest(format!("{DATA_VERSION} {SYNCED:?} {NAMED:?}"));
+        assert_eq!(digest[..4], [235, 186, 158, 18], "raise DATA_VERSION, then update this digest");
     }
 
     fn build(app: &str, data: Option<(u32, u32)>) -> Build<'_> { Build { app_version: app, data } }
