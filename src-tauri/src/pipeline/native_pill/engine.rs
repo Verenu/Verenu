@@ -387,9 +387,19 @@ impl Engine {
     pub(super) fn listed(&self) -> Vec<String> {
         let mut rows: Vec<_> = (0..ROWS).filter_map(|i| Some((self.springs.target[row_at(i) + 2], self.slots[i].row.as_ref()?, &self.slots[i]))).collect();
         rows.sort_by(|a, b| a.0.total_cmp(&b.0));
-        rows.into_iter()
-            .map(|(_, row, slot)| if row.took.is_some() && !slot.time.is_empty() { format!("{} {}", row.text, slot.time) } else { row.text.clone() })
-            .collect()
+        let mut lines: Vec<String> = Vec::new();
+        let mut in_detail = false;
+        for (_, row, slot) in rows {
+            let line = if row.took.is_some() && !slot.time.is_empty() { format!("{} {}", row.text, slot.time) } else { row.text.clone() };
+            // One sentence can take several lines.
+            let is_detail = matches!(row.key, Key::Detail(_));
+            match lines.last_mut().filter(|_| is_detail && in_detail) {
+                Some(before) => *before = format!("{before} {line}"),
+                None => lines.push(line),
+            }
+            in_detail = is_detail;
+        }
+        lines
     }
 
     pub(super) fn set_reduced(&mut self, reduced: bool) {
