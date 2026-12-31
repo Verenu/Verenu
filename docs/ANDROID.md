@@ -404,7 +404,20 @@ Mute requests go directly from Rust's shared audio owners to the Application,
 independent of accessibility polling. Only media volume changes; calls, alarms,
 and ring volume remain untouched. The existing `MODIFY_AUDIO_SETTINGS` normal
 permission is sufficient on supported routes. Android audio focus does not
-guarantee silence from every player, so this path does not request focus.
+guarantee silence from every player, so muting never relies on it.
+
+When another device asks for quiet, `VerenuMediaPause` also borrows audio focus,
+and players pause and resume by themselves. Since Android 15 an app in the
+background gets focus only in a foreground state. The accessibility service has
+that state while the screen is on. With the screen off Android refuses, and the
+phone only mutes. `PauseMediaInstrumentation` checks the pausing with a second
+player on the real audio focus. It is in the same test APK and needs no taps
+once the microphone is granted:
+
+```bash
+adb -s <isolated-emulator> shell am instrument -w com.verenu.app.test/com.verenu.app.PauseMediaInstrumentation
+```
+
 See [AudioManager](https://developer.android.com/reference/android/media/AudioManager)
 and [audio focus](https://developer.android.com/media/optimize/audio-focus).
 The Application checks for volume overrides every 100 ms while muted and

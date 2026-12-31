@@ -170,7 +170,7 @@ A silenced device always mutes its output. Unless it is set to only mute, it als
 | --- | --- | --- |
 | Linux | MPRIS players that are playing | A player whose program records from a microphone is left alone. So is every player when PipeWire cannot say who records, or a recorder cannot be told apart, such as one in a sandbox |
 | Windows | System media sessions that are playing | Nothing is paused while another program records from a microphone. Windows does not say which program a session belongs to |
-| Android | Temporary audio focus, so apps pause and resume by themselves | Focus is not taken during a call or while any app records. The call keeps its sound |
+| Android | Temporary audio focus, so apps pause and resume by themselves. Android gives it only while the screen is on, so with the screen off the phone only mutes | Focus is not taken during a call or while any app records. The call keeps its sound |
 | macOS | Not possible. No public interface controls other apps, and the media key only toggles | Muted |
 
 Verenu resumes only what it paused itself, after the last device that asked is done or gone. On Linux
