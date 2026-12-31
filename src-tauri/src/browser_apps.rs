@@ -37,7 +37,10 @@ const BROWSERS: &[Browser] = &[
     Browser { id: "brave", name: "Brave", linux: "BraveSoftware/Brave-Browser", macos: "BraveSoftware/Brave-Browser", windows: "BraveSoftware/Brave-Browser/User Data", registry: r"Google\Chrome" },
     Browser { id: "edge", name: "Microsoft Edge", linux: "microsoft-edge", macos: "Microsoft Edge", windows: "Microsoft/Edge/User Data", registry: r"Microsoft\Edge" },
     Browser { id: "vivaldi", name: "Vivaldi", linux: "vivaldi", macos: "Vivaldi", windows: "Vivaldi/User Data", registry: r"Google\Chrome" },
+    Browser { id: ARDIA, name: "Ardia", linux: "ardia-gpui/Chromium", macos: "com.ardia.browser/Chromium", windows: "Ardia/User Data", registry: "Chromium" },
 ];
+/// On Linux, Ardia keeps its profile in the data folder instead of the config folder.
+const ARDIA: &str = "ardia";
 
 /// Sandboxed packages cannot start a program on the host, so a manifest there
 /// would fail without any message.
@@ -48,6 +51,7 @@ const FLATPAKS: &[(&str, &str, &str)] = &[
     ("brave-flatpak", "Brave (Flatpak)", "com.brave.Browser"),
     ("edge-flatpak", "Microsoft Edge (Flatpak)", "com.microsoft.Edge"),
     ("vivaldi-flatpak", "Vivaldi (Flatpak)", "com.vivaldi.Vivaldi"),
+    ("ardia-flatpak", "Ardia (Flatpak)", "dev.ardia.Ardia"),
 ];
 const SNAPS: &[(&str, &str, &str)] = &[
     ("chromium-snap", "Chromium (Snap)", "chromium"),
@@ -66,6 +70,8 @@ struct Places {
     platform: Platform,
     /// Holds each browser's profile directory.
     profiles: PathBuf,
+    /// The user's data folder on Linux. Only Ardia keeps its profile there.
+    linux_data: PathBuf,
     data: PathBuf,
     flatpak: Vec<PathBuf>,
     snap: Vec<PathBuf>,
@@ -191,6 +197,12 @@ fn remove_manifest(path: &Path) -> Result<(), String> {
 
 impl Places {
     fn profile(&self, browser: &Browser) -> PathBuf {
+        if self.platform == Platform::Linux && browser.id == ARDIA {
+            // Ardia stays with a profile from its first Linux versions if there is one.
+            let earlier = self.profiles.join("ardia");
+            let used = std::fs::symlink_metadata(earlier.join("Local State")).is_ok_and(|state| state.is_file());
+            return if used { earlier } else { self.linux_data.join(browser.linux) };
+        }
         self.profiles.join(match self.platform {
             Platform::Linux => browser.linux,
             Platform::MacOs => browser.macos,
@@ -358,6 +370,7 @@ fn current_places() -> Result<Places, String> {
         return Ok(Places {
             platform,
             profiles: root.join("profiles"),
+            linux_data: root.join("linux-data"),
             flatpak: vec![root.join("flatpak")],
             snap: vec![root.join("snap")],
             data: root,
@@ -366,6 +379,7 @@ fn current_places() -> Result<Places, String> {
     }
     let folder = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
     let home = folder("HOME");
+    let linux_data = folder("XDG_DATA_HOME").or_else(|| home.as_ref().map(|home| home.join(".local/share")));
     let (profiles, flatpak, snap) = match platform {
         Platform::Windows => (folder("LOCALAPPDATA"), vec![], vec![]),
         Platform::MacOs => (home.map(|home| home.join("Library/Application Support")), vec![], vec![]),
@@ -381,6 +395,7 @@ fn current_places() -> Result<Places, String> {
     Ok(Places {
         platform,
         profiles: profiles.ok_or("Verenu could not find your browser folders.")?,
+        linux_data: linux_data.unwrap_or_default(),
         data,
         flatpak,
         snap,
