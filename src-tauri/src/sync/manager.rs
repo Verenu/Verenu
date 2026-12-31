@@ -1047,7 +1047,7 @@ impl SyncManager {
                 None => Ok(()),
             });
             if let Err(err) = result {
-                log::warn!("sync: pairing with {} failed: {err:#}", target.name);
+                log::warn!("sync: pairing with {} failed: {}", target.uuid, format!("{err:#}").replace(&target.name, "the device"));
                 manager.inner.fail_pairing(generation, format!("{err:#}"));
                 manager
                     .inner
@@ -1940,7 +1940,10 @@ impl SyncManager {
     fn note_failure(&self, peer_uuid: &str, what: &str, error: &anyhow::Error) {
         let (reason, message) = (Reason::of(error), format!("{error:#}"));
         let level = if reason.is_failure() { log::Level::Warn } else { log::Level::Info };
-        log::log!(level, "sync: {what} with {peer_uuid} ({}): {message}", reason.as_str());
+        // What a device is called is for the screen, not for the log.
+        let name = self.lock_db().ok().and_then(|conn| sync_store::get_peer(&conn, peer_uuid).ok().flatten()).map(|peer| peer.name).filter(|name| !name.is_empty());
+        let logged = name.map_or_else(|| message.clone(), |name| message.replace(&name, "the device"));
+        log::log!(level, "sync: {what} with {peer_uuid} ({}): {logged}", reason.as_str());
         if let Ok(conn) = self.lock_db() { let _ = sync_store::mark_peer_error(&conn, peer_uuid, &message); }
         self.set_problem(peer_uuid, reason, &message);
     }
@@ -1956,6 +1959,8 @@ impl SyncManager {
             );
         }
     }
+
+    fn keeps_failing(&self, peer_uuid: &str) -> bool { self.inner.backoff.lock().is_ok_and(|backoff| backoff.get(peer_uuid).is_some_and(|entry| entry.failures > 1)) }
 
     fn bump_backoff(&self, peer_uuid: &str) {
         // A call goes on by itself and costs less than looking for a connection.
@@ -2404,6 +2409,11 @@ async fn handle_incoming_pairing(
             let _ = send_message(&mut tls, Message::PairBusy).await;
             return;
         }
+        // The page may have closed while this waited for its turn.
+        if !inner.page.lock().expect("page lock").is_open(Instant::now()) {
+            let _ = send_message(&mut tls, Message::PairReject { reason: nearby::PAGE_CLOSED.to_string() }).await;
+            return;
+        }
         generation = inner.pairing_generation.fetch_add(1, Ordering::Relaxed) + 1;
         *pending = Some(PendingPairing::Incoming {
             peer_uuid: peer_uuid.clone(),
@@ -2424,7 +2434,7 @@ async fn handle_incoming_pairing(
         error: None,
         generation,
     });
-    log::info!("sync: pairing request received from {peer_name}");
+    log::info!("sync: pairing request received from {peer_uuid}");
     let _ = inner.app.emit(
         "verenu:sync-pair-request",
         serde_json::json!({ "uuid": peer_uuid, "name": peer_name }),

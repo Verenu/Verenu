@@ -662,13 +662,13 @@ async fn a_name_is_told_once_and_again_when_it_changes() {
     eprintln!("a new name: {} packets, {} bytes with headers", after.0 - before.0, after.1 - before.1);
     assert!(after.1 - before.1 < 200);
 
-    // A version that does not know the packet gets it three times, and then never again.
+    // A version that knew the packet gets it three times more before this one gives up for good.
     net.unknown.lock().unwrap().insert(0b1100_0111);
     let told = || net.seen.lock().unwrap().iter().filter(|(packet, ..)| packet[0] == 0b1100_0111).count();
     let before = told();
     left.orders.send(Order::Name("Office".into())).unwrap();
-    tokio::time::sleep(Duration::from_secs(3600)).await;
-    assert_eq!(told() - before, 3);
+    for word in ["Hel", "Oliwa", "Reda"] { arrives(&b, &a, word).await; tokio::time::sleep(Duration::from_secs(3600)).await; }
+    assert_eq!(told() - before, 6);
     assert!(arrives(&a, &b, "Gdynia").await < Duration::from_millis(100));
 }
 
