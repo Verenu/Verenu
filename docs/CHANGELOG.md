@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- When you dictate in a browser or another app, the pill names the site or app for a moment at the start and then folds back to its normal size. Before, a white label stayed on it for the whole recording. Point at the pill to see the name again.
 - Devices stay paired when Verenu updates. Before, if the system did not hand out this device's sync key, for example because the macOS Keychain was locked or asked again after an update, Verenu made a new key and every paired device refused it from then on. Now it keeps the key, tells you what to do, and starts syncing once it can read it. A wrong clock no longer replaces the key either.
 - If two devices no longer recognize each other, both show **Pair again**. It keeps everything already synced, and you no longer have to remove the device first.
 - Paired devices find the fastest way to each other. Pair them once, nearby or through Tailscale, and they tell each other their other addresses over the encrypted link. They use your local network at home and Tailscale when you are out, and change over within seconds. You no longer have to copy connection details back to the first device, and **Settings > Sync** shows the network in use. Both devices need this version.

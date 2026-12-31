@@ -62,7 +62,7 @@ group.each(PILL_EDGES.map(({ id }) => id))('on the %s edge', (edge) => {
       expect(l.text.replace(/\s/g, '')).toBe(note.replace(/\s/g, ''));
       expect(originX(edge, l.w)).toBeGreaterThanOrEqual(EDGE_GAP);
       expect(originX(edge, l.w) + l.w).toBeLessThanOrEqual(CANVAS_W - EDGE_GAP);
-      if (edge === 'top' || edge === 'bottom') expect(l.h).toBeGreaterThanOrEqual(32 + l.lines * LINE + 6);
+      if (edge === 'top' || edge === 'bottom') expect(l.h).toBe(32 + l.lines * LINE + 2);
     }
   });
 

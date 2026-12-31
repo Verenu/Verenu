@@ -206,7 +206,7 @@ and sometimes `error.reason`. Replies can arrive in a different order.
 | `stop`, `cancel` | `token`, `session` | `/v1/dictation/stop`, `/v1/dictation/cancel` |
 
 `site` is the host name the user is dictating into, such as `example.com`. The pill
-shows it instead of your app's name. The code is `not_running` when Verenu is closed. If the port closes, Verenu
+shows it instead of your app's name when the recording starts. The code is `not_running` when Verenu is closed. If the port closes, Verenu
 cancels the recordings your app started through it.
 
 Start a recording only after a real click in your app's own interface, or on a button
@@ -224,8 +224,9 @@ permission prompt.
 ## What the user sees
 
 - A request that names your app and shows the code, with **Deny** and **Allow**.
-- Verenu's recording pill for the whole dictation, with your app's name or the `site`
-  a browser app gave. The user can stop or cancel there. Your app cannot hide it.
+- Verenu's recording pill for the whole dictation. It shows your app's name, or the
+  `site` a browser app gave, for a moment at the start and again when the user points
+  at the pill. The user can stop or cancel there. Your app cannot hide it.
 - Your app under **Settings > Integrations**, with when it last used dictation and
   a button to remove it. Removing it stops a recording that is running.
 
