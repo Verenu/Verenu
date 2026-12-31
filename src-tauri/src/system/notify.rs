@@ -420,6 +420,10 @@ pub fn notify_test_notification(app: &AppHandle, notification_type: &str) -> Res
             "Parakeet finished downloading and is ready to use.",
             NotificationDestination::Models,
         ),
+        "sync" => {
+            notify_catch_up(app, "Example device");
+            Ok(())
+        }
         "service" => {
             *last_service_notice() = None;
             notify_provider_and_global_message(

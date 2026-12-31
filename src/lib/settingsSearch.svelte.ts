@@ -160,6 +160,7 @@ const BASE_ENTRIES: SettingsSearchEntry[] = [
   { id: 'developer-status', section: 'developer', label: 'Provider status check', description: 'Fetch and inspect the provider status response', target: 'developer-status', keywords: ['api', 'health'] },
   { id: 'developer-simulations', section: 'developer', label: 'UI simulations', description: 'Preview outage and offline notices', target: 'developer-simulations', keywords: ['test', 'notice'] },
   { id: 'developer-notifications', section: 'developer', label: 'System notification test', description: 'Send and test a native notification', target: 'developer-notifications', keywords: ['toast', 'test'] },
+  { id: 'developer-notifications-sync', section: 'developer', label: 'Large sync notification test', description: 'Send and test the notification for a large sync', target: 'developer-notifications-sync', keywords: ['toast', 'test', 'catch up'] },
   { id: 'developer-installer', section: 'developer', label: 'Installer test', description: 'Test the installer update flow', target: 'developer-installer', keywords: ['update', 'release'] },
 ];
 
