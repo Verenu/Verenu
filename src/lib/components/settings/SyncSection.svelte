@@ -18,6 +18,7 @@
   import Row from '../Row.svelte';
   import AddDevice from './sync/AddDevice.svelte';
   import DeviceRow from './sync/DeviceRow.svelte';
+  import LinkDevices from './sync/LinkDevices.svelte';
   import MutingRows from './sync/MutingRows.svelte';
   import PairCodeDialog from './sync/PairCodeDialog.svelte';
   import SyncStatusCard from './sync/SyncStatusCard.svelte';
@@ -44,6 +45,10 @@
   const status = $derived(syncStore.status);
   const peers = $derived(status?.peers ?? []);
   const nearby = $derived((status?.discovered ?? []).filter((device) => !device.paired));
+  const introductions = $derived(status?.introductions ?? []);
+  const suggested = $derived(introductions.filter((device) => !device.quiet));
+  /** One that is nearby can be paired there already. */
+  const linkable = $derived(introductions.filter((device) => device.quiet && !nearby.some((found) => found.uuid === device.uuid)));
   const active = $derived(status?.listener_active ?? false);
   const pairing = $derived(status?.pairing ?? null);
   const outgoing = $derived(pairing?.kind === 'outgoing' && pairing.phase !== 'failed' ? pairing : null);
@@ -91,7 +96,7 @@
         for (const device of current) {
           if (knownPeers.has(device.uuid)) continue;
           // The dialog about a new pair says it already.
-          if (syncStore.paired?.uuid !== device.uuid) say(`Paired with ${device.name}.`);
+          if (syncStore.paired?.uuid !== device.uuid) say(device.introduced_by ? `Linked with ${device.name}.` : `Paired with ${device.name}.`);
         }
       }
       knownPeers = new Set(current.map((device) => device.uuid));
@@ -257,6 +262,8 @@
     {summary}
     {peers}
     {nearby}
+    {suggested}
+    {linkable}
     {now}
     mutes={muteOthers.enabled}
     name={nameSaved}
@@ -306,9 +313,14 @@
   </Group>
 {/if}
 
+{#if active && suggested.length}
+  <Group title="Link directly" target="sync-link"><LinkDevices devices={suggested} /></Group>
+{/if}
+
 {#if syncStore.loaded && active}
   <AddDevice
     {nearby}
+    {linkable}
     first={!peers.length}
     thisName={nameSaved}
     busyUuid={startingUuid}
@@ -352,7 +364,7 @@
 {#if confirmRemove}
   <Dialog
     title="Remove {confirmRemove.name}?"
-    description="The two devices stop syncing. Everything already on them stays. To sync again, pair them again."
+    description="The two devices stop syncing. Everything already on them stays. To sync again, pair or link them again."
     closable={false}
     busy={removing}
     layer={phone.on ? 80 : 70}

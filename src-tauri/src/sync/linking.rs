@@ -270,9 +270,10 @@ impl SyncManager {
         }
     }
 
-    /// Whether a device that cannot be reached has changes waiting for it.
+    /// Whether a device that cannot be reached has changes waiting for it. One that was only
+    /// introduced gets them from others for now, and there may be no direct way to it at all.
     pub(super) fn has_changes_for(&self, peer: &str) -> bool {
-        self.lock_db().is_ok_and(|conn| sync_store::peer_send_position(&conn, peer)
+        self.lock_db().is_ok_and(|conn| introductions::introduced_by(&conn, peer).is_none() && sync_store::peer_send_position(&conn, peer)
             .and_then(|(sent, _)| crate::sync::ledger::waiting_for(&conn, peer, sent, 1)).is_ok_and(|waiting| waiting > 0))
     }
 
@@ -405,6 +406,7 @@ impl SyncManager {
             Event::Ready => {
                 self.reset_backoff(peer);
                 note(PeerState::Syncing);
+                self.note_meeting(peer);
                 self.inner.emit_devices_changed();
             }
             Event::Settled => {
@@ -415,6 +417,7 @@ impl SyncManager {
             Event::Busy if self.inner.links.is_silent(peer) => {}
             Event::Busy => note(PeerState::Syncing),
             Event::Applied(summary) => self.announce(summary),
+            Event::Letters(news) => self.hear_letters(news),
         }
     }
 

@@ -19,7 +19,8 @@ use crate::data::db::CachedStatements as _;
 
 /// Raise this when `SYNCED` changes, or when a device can be asked for something new.
 /// 2 answers questions about apps (see `badges`).
-pub const DATA_VERSION: u32 = 2;
+/// 3 reads letters (see `introductions`) and says which changes it has (see `compare`).
+pub const DATA_VERSION: u32 = 3;
 /// Raise this to `DATA_VERSION` only when older builds would damage or misread the new
 /// data: a field was removed or changed its meaning. They then stop syncing until updated.
 pub const OLDEST_DATA_VERSION: u32 = 1;
@@ -229,7 +230,7 @@ pub(super) mod tests {
     fn changing_the_synced_fields_changes_the_data_version() {
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(format!("{DATA_VERSION} {SYNCED:?}"));
-        assert_eq!(digest[..4], [150, 168, 235, 3], "raise DATA_VERSION, then update this digest");
+        assert_eq!(digest[..4], [76, 190, 110, 161], "raise DATA_VERSION, then update this digest");
     }
 
     fn build(app: &str, data: Option<(u32, u32)>) -> Build<'_> { Build { app_version: app, data } }

@@ -15,6 +15,8 @@ use crate::commands::validate_setting;
 use crate::data::store::{self, SettingsHandle};
 use crate::DbHandle;
 
+#[path = "introducing.rs"]
+mod introducing;
 #[path = "lines.rs"]
 mod lines;
 #[path = "linking.rs"]
@@ -28,6 +30,7 @@ use super::compat;
 use super::badges::Badges;
 use super::engine::{self, SyncHost};
 use super::failure::{local_network_is_off, Failure, Reason};
+use super::introductions::{self, Introduction};
 use super::identity::{self, DeviceIdentity, Trouble};
 use super::limits::{self, Kind, Limits, Quota, Seat};
 use super::names;
@@ -189,6 +192,8 @@ pub(crate) struct Inner {
     pub incoming_slots: Arc<Semaphore>,
     pub mute_lease_slots: Arc<Semaphore>,
     pub limits: Arc<Limits>,
+    /// When requests to link were last checked for their age.
+    pub introductions_checked: Mutex<Option<Instant>>,
     pub(super) links: linking::Links,
 }
 
@@ -358,6 +363,8 @@ pub struct PeerDto {
     pub connection_address: Option<String>,
     /// The kind of network in use right now: `lan` or `tailscale`.
     pub route: Option<&'static str>,
+    /// The device that introduced the two, until they have met directly.
+    pub introduced_by: Option<String>,
     /// It did not let this device silence it the last time.
     pub refuses_mute: bool,
 }
@@ -380,6 +387,8 @@ pub struct SyncStatusSnapshot {
     pub pairing: Option<PairingStateDto>,
     pub discovered: Vec<DiscoveredDto>,
     pub peers: Vec<PeerDto>,
+    /// Devices that a paired device knows.
+    pub introductions: Vec<Introduction>,
 }
 
 fn app_badges(app: &AppHandle, data_dir: &std::path::Path) -> Arc<Badges> {
@@ -422,6 +431,7 @@ impl SyncManager {
             incoming_slots: Arc::new(Semaphore::new(MAX_INCOMING_CONNECTIONS)),
             mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
             limits: Arc::default(),
+            introductions_checked: Mutex::new(None),
             links: linking::Links::default(),
         }) }
     }
@@ -494,6 +504,7 @@ impl SyncManager {
             incoming_slots: Arc::new(Semaphore::new(MAX_INCOMING_CONNECTIONS)),
             mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
             limits: Arc::default(),
+            introductions_checked: Mutex::new(None),
             links: linking::Links::default(),
         });
         let manager = SyncManager { inner };
@@ -886,12 +897,15 @@ impl SyncManager {
     pub fn snapshot(&self) -> SyncStatusSnapshot {
         let mut this_device = self.device_info();
         let mut peers = conn_peers(&self.inner.db);
+        let (mut introductions, introduced) = self.introductions(&peers);
         let shown = {
             let discovered = self.inner.discovered.lock().expect("discovered lock");
             names::told_apart([(this_device.uuid.as_str(), this_device.name.as_str())].into_iter()
                 .chain(peers.iter().map(|peer| (peer.device_uuid.as_str(), peer.name.as_str())))
+                .chain(introductions.iter().map(|device| (device.uuid.as_str(), device.name.as_str())))
                 .chain(discovered.values().filter(|device| !peers.iter().any(|peer| peer.device_uuid == device.uuid)).map(|device| (device.uuid.as_str(), device.name.as_str()))))
         };
+        for device in &mut introductions { if let Some(name) = shown.get(&device.uuid) { device.name.clone_from(name); } }
         this_device.shown_as = shown.get(&this_device.uuid).cloned();
         for peer in &mut peers { if let Some(name) = shown.get(&peer.device_uuid) { peer.name.clone_from(name); } }
         let paired: HashSet<&str> = peers.iter().map(|peer| peer.device_uuid.as_str()).collect();
@@ -929,6 +943,7 @@ impl SyncManager {
                         error: peer.last_error.clone(),
                     }) };
                 PeerDto {
+                    introduced_by: introduced.get(&peer.device_uuid).cloned(),
                     route: self.inner.links.route(&peer.device_uuid).and_then(route_kind),
                     connection_address: self
                         .saved_peer_address(&peer.device_uuid)
@@ -974,6 +989,7 @@ impl SyncManager {
             pairing,
             discovered,
             peers,
+            introductions,
         }
     }
 
@@ -1511,6 +1527,7 @@ impl SyncManager {
                 return Err(anyhow!("Device pairing changed while removing it"));
             }
             sync_store::remove_peer(&conn, &peer_uuid)?;
+            introductions::stop_suggesting(&conn, &peer_uuid)?;
             let _ = sync_store::remove_remote_stats(&conn, &peer_uuid);
             self.inner.links.close(&peer_uuid);
             forget_routes(&self.inner.app, &peer_uuid);
@@ -1525,6 +1542,8 @@ impl SyncManager {
             status.remove(&peer_uuid);
         }
         self.update_nearby(false).await;
+        // The others hear that this device no longer knows it.
+        self.inner.links.look();
         self.inner.emit_devices_changed();
         Ok(())
     }
@@ -1751,6 +1770,7 @@ impl SyncManager {
         }
         self.check_for_changes();
         self.watch_links();
+        self.end_old_introductions();
         self.ask_for_lost_devices();
         let now = Instant::now();
         let hidden = !self.inner.page.lock().expect("page lock").is_open(now);
@@ -2408,7 +2428,12 @@ async fn handle_connection(
                 if sync_store::get_peer(&conn, &device_uuid).ok().flatten().is_some_and(|peer| peer.cert_fp == peer_fp)
                     && sync_store::pairing_id(&conn, &device_uuid).is_ok_and(|value| unpair_id_matches(value, pairing_id.as_deref())) {
                     let removed = sync_store::remove_peer(&conn, &device_uuid).unwrap_or(false);
-                    if removed { inner.links.close(&device_uuid); forget_routes(&inner.app, &device_uuid); }
+                    if removed {
+                        let _ = introductions::stop_suggesting(&conn, &device_uuid);
+                        inner.links.close(&device_uuid);
+                        inner.links.look();
+                        forget_routes(&inner.app, &device_uuid);
+                    }
                     removed
                 } else { false }
             } else { false };
@@ -2654,6 +2679,10 @@ impl ManagerHost {
 
 impl SyncHost for ManagerHost {
     fn badges(&self) -> Option<Arc<Badges>> { Some(self.badges.clone()) }
+
+    fn places(&self, device: &str) -> Vec<SocketAddr> {
+        self.app.try_state::<SyncManager>().and_then(|manager| manager.addr_candidates_for_peer(device).ok()).unwrap_or_default()
+    }
 
     fn pace(&self, peer: &str, kind: Kind) -> Option<tokio::time::Instant> { Quota::new(&self.limits, peer).spend(kind) }
 

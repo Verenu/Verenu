@@ -7,6 +7,7 @@
 //                                                  In `update`, both start on `--other`, the older one.
 //                               [--wall udp|answers]             a firewall that stops packets
 //                               [--icon file.png]                the icon in the `app` scenario
+//                               [--old 0|1|2]                    which device runs `--other` in `mixed`
 //                               [--retries 41] [--receipts 2352]   more records in `first` and `cut`
 //
 // Two devices run in separate network namespaces joined by a virtual cable. netem shapes
@@ -21,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { introduce, mixed, through } from './sync-bench-three.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CORPUS = {
@@ -35,9 +37,9 @@ const LINKS = {
   onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
   quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
 };
-const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update', 'routes', 'nearby', 'limits'];
-const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'];
-const ADDRESSES = ['100.64.0.1', '100.64.0.2'];
+const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update', 'routes', 'nearby', 'limits', 'through', 'introduce', 'mixed'];
+const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', '99999999-9999-4999-8999-999999999999'];
+const ADDRESSES = ['100.64.0.1', '100.64.0.2', '100.64.0.3'];
 const HOME = ['192.168.50.1', '192.168.50.2'];
 
 const args = Object.fromEntries(process.argv.slice(2).join('\0').split(/(?:^|\0)--/).filter(Boolean)
@@ -140,9 +142,9 @@ class Device {
   async query(sql) { return (await this.send('query', { sql })).value; }
 
   /** Bytes and packets this device has put on the link, headers included. */
-  sent() {
+  sent(name = 'sent') {
     const [command, ...prefix] = [...this.enter, 'nft', '-j', 'list', 'counters'];
-    const counter = JSON.parse(execFileSync(command, prefix, { encoding: 'utf8' })).nftables.find((entry) => entry.counter).counter;
+    const counter = JSON.parse(execFileSync(command, prefix, { encoding: 'utf8' })).nftables.find((entry) => entry.counter?.name === name).counter;
     return { bytes: counter.bytes, packets: counter.packets };
   }
 
@@ -235,7 +237,7 @@ class Lab {
     for (;;) {
       // Slow links leave the cleanup cache out on purpose.
       const digests = await Promise.all(this.pair.map(async (device) => { const { cache, ...rest } = (await device.send('digest')).digest; return JSON.stringify(rest); }));
-      if (digests[0] === digests[1]) return true;
+      if (digests.every((digest) => digest === digests[0])) return true;
       if (Date.now() - started > limit) { log(`not equal: ${digests.join(' ')}`); return false; }
       await sleep(500);
     }
@@ -845,7 +847,7 @@ class Lab {
     const reps = Number(args.reps ?? 10);
     const history = Number(args.history ?? 2000);
     const limit = Number(args.limit ?? 1200) * 1000;
-    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby', 'limits'].includes(name));
+    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby', 'limits', 'through', 'introduce', 'mixed'].includes(name));
     if (steady.length) {
       await this.settledPair(Number(args.seed ?? 1), {});
       this.shape(LINKS[link].netem);
@@ -868,6 +870,9 @@ class Lab {
     if (scenarios.includes('routes')) { await this.routes(); await this.teardown(); }
     if (scenarios.includes('nearby')) { await this.nearby(); await this.teardown(); }
     if (scenarios.includes('limits')) { await this.limits(); await this.teardown(); }
+    for (const three of [through, introduce, mixed]) {
+      if (scenarios.includes(three.name)) { await three(this, { Device, ADDRESSES, args, history, sleep, sh }); await this.teardown(); }
+    }
     if (scenarios.includes('cut')) { await this.first('cut', history, limit, true); await this.teardown(); }
   }
 }
