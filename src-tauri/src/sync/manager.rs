@@ -1081,6 +1081,21 @@ impl SyncManager {
         }
     }
 
+    /// Tells every device that wants to pair that this one is busy, until `allow_pairing`.
+    /// False if one is pairing already.
+    #[cfg(lean_tray)]
+    pub(crate) fn hold_pairing(&self) -> bool {
+        // Whoever starts pairing looks at both while holding this lock.
+        self.inner.pending.try_lock().is_ok_and(|pending| {
+            pending.is_none() && !self.inner.pairing_in_progress.swap(true, Ordering::AcqRel)
+        })
+    }
+
+    #[cfg(lean_tray)]
+    pub(crate) fn allow_pairing(&self) {
+        self.inner.pairing_in_progress.store(false, Ordering::Release);
+    }
+
     /// Whether the user or another device is in the middle of pairing.
     #[cfg(lean_tray)]
     pub(crate) fn is_pairing(&self) -> bool {

@@ -230,12 +230,13 @@ fn depart(app: &AppHandle) -> std::io::Result<bool> {
         return Ok(false);
     }
     type Hold = (fn(&AppHandle) -> bool, fn(&AppHandle));
-    let holds: [Hold; 5] = [
+    let holds: [Hold; 6] = [
         (crate::instance_handoff::pause, crate::instance_handoff::resume),
         (crate::main_window::leave, crate::main_window::stay),
         (|_| crate::media::sound::refuse_remote_mutes(), |_| crate::media::sound::allow_remote_mutes()),
         (crate::agent_api::stop_asking, crate::agent_api::ask_again),
         (|app| nothing_would_be_lost(app) && crate::pipeline::hold_new_dictations(app), crate::pipeline::allow_new_dictations),
+        (hold_pairing, |app| { sync(app).inspect(|sync| sync.allow_pairing()); }),
     ];
     let held = holds.iter().take_while(|(hold, _)| hold(app)).count();
     let packed = if held == holds.len() { pack(app, false).map(Some) } else { Ok(None) };
@@ -248,8 +249,15 @@ fn depart(app: &AppHandle) -> std::io::Result<bool> {
     packed.map(|_| false)
 }
 
+fn sync(app: &AppHandle) -> Option<tauri::State<'_, crate::sync::SyncManager>> {
+    tauri::Manager::try_state(app)
+}
+
+fn hold_pairing(app: &AppHandle) -> bool {
+    sync(app).is_none_or(|sync| sync.hold_pairing())
+}
+
 fn nothing_would_be_lost(app: &AppHandle) -> bool {
-    use tauri::Manager;
     crate::pipeline::rests(app)
         // The web pill needs the engine too.
         && !crate::pipeline::pill_is_page(app)
@@ -257,7 +265,7 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
         && !crate::system::local_model_download_running(app)
         && !crate::system::local_model_loaded(app)
         && !crate::app_dictation::has_sessions(app)
-        && !app.try_state::<crate::sync::SyncManager>().is_some_and(|sync| sync.is_pairing())
+        && !sync(app).is_some_and(|sync| sync.is_pairing())
         && !crate::app_access::store(app).is_ok_and(|access| access.has_undeleted())
         && !crate::api::auto_learn::is_watching()
         // The next dictation may continue the text of the last one.
@@ -326,6 +334,9 @@ fn become_next(program: Option<PathBuf>, files: &[RawFd]) -> std::io::Error {
             command.arg0(name);
         }
         command.args(arguments).env(VARIABLE, files.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
+        if crate::agent_api::token_is_revoked() {
+            command.env_remove(crate::agent_api::TOKEN);
+        }
         system::prepare(&mut command);
         command.exec()
     };

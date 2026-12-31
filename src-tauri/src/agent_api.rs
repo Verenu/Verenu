@@ -100,9 +100,6 @@ pub(crate) struct Kept {
     instance: String,
     secret: String,
     denied: VecDeque<TokenDigest>,
-    /// The token from the environment is still there, but the user took its access away.
-    #[serde(default)]
-    revoked: bool,
     /// The file that takes connections. Those that come in between wait for the next copy.
     #[serde(default)]
     listener: Option<i32>,
@@ -136,6 +133,15 @@ impl Kept {
     }
 }
 
+/// The token in the environment. The next copy must not find it once the user took its access away.
+pub(crate) const TOKEN: &str = "VERENU_AGENT_TOKEN";
+static REVOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(lean_tray)]
+pub(crate) fn token_is_revoked() -> bool {
+    REVOKED.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// What has to stay open for the next copy. Needs no lock.
 #[cfg(lean_tray)]
 pub(crate) fn kept_listener(app: &AppHandle) -> Option<i32> {
@@ -155,7 +161,6 @@ pub(crate) fn kept(app: &AppHandle, last: bool) -> Option<Kept> {
         instance: identity.instance.clone(),
         secret: identity.secret.clone(),
         denied: approvals.denied.clone(),
-        revoked: approvals.revoked,
         listener: kept_listener(app),
     };
     if last {
@@ -262,8 +267,6 @@ const MAX_REMEMBERED_DENIALS: usize = 64;
 struct Approvals {
     pending: Option<Pending>,
     legacy_token: Option<String>,
-    /// The user took the access of `legacy_token` away.
-    revoked: bool,
     /// Tokens the user denied. They are not asked about again in this run.
     denied: VecDeque<TokenDigest>,
     /// When requests were denied, withdrawn or left to expire.
@@ -440,7 +443,7 @@ pub fn agent_revoke_all(app: AppHandle) -> Result<(), String> {
     let mut approvals = state.lock().map_err(|_| "Agent access unavailable")?;
     approvals.pending = None;
     approvals.legacy_token = None;
-    approvals.revoked = true;
+    REVOKED.store(true, std::sync::atomic::Ordering::Release);
     let deleted = app_access::store(&app)?.revoke_all(|| app_dictation::owner_revoked(&app, None));
     app_access::emit_changed(&app);
     deleted
@@ -500,7 +503,7 @@ fn required_scopes(request: &Request) -> Vec<&'static str> {
 
 pub fn start(app: AppHandle) -> anyhow::Result<()> {
     let access = app_access::store(&app).map_err(anyhow::Error::msg)?;
-    let token = std::env::var("VERENU_AGENT_TOKEN").ok();
+    let token = std::env::var(TOKEN).ok();
     let port: u16 = if let Some(ref token) = token {
         anyhow::ensure!(
             valid_token(token),
@@ -517,7 +520,6 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     #[cfg(not(lean_tray))]
     let kept: Option<Kept> = None;
     let bind = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
-    let revoked = kept.as_ref().is_some_and(|kept| kept.revoked);
     #[cfg(lean_tray)]
     let entrance = |kept: &Kept| kept.entrance();
     #[cfg(not(lean_tray))]
@@ -529,15 +531,16 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
         None => (bind(port)?, Identity::new(), VecDeque::new()),
     };
     listener.set_nonblocking(true)?;
-    #[cfg(lean_tray)]
-    app.manage(Entrance(listener.try_clone()?));
     let actual_port = listener.local_addr()?.port();
     app.manage(Port(actual_port));
     let identity = Arc::new(identity);
     publish_discovery(actual_port, &identity)?;
     app.manage(identity.clone());
-    let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token.filter(|_| !revoked), revoked, denied, ..Default::default() }));
+    let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, denied, ..Default::default() }));
     app.manage(approvals.clone());
+    // Last, so a server that could not start leaves nothing open.
+    #[cfg(lean_tray)]
+    app.manage(Entrance(listener.try_clone()?));
     let gate = Arc::new(tokio::sync::Semaphore::new(1));
     #[cfg(lean_tray)]
     app.manage(Gate(gate.clone()));
@@ -1503,7 +1506,7 @@ mod tests {
     fn the_next_copy_takes_over_the_open_port_and_nothing_else() {
         use std::os::fd::{AsRawFd, IntoRawFd};
         let entrance = |port, listener| {
-            Kept { port, instance: String::new(), secret: String::new(), denied: VecDeque::new(), revoked: false, listener }.entrance()
+            Kept { port, instance: String::new(), secret: String::new(), denied: VecDeque::new(), listener }.entrance()
         };
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
