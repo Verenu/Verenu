@@ -4,6 +4,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Apps that run inside Ardia can now reach Verenu, like those in Chrome, Chromium, Brave, Edge and Vivaldi. Add the app's ID under **Settings → Integrations → Browser apps**. Verenu finds Ardia's own profile folder.
 - When you dictate in a browser or another app, the pill names the site or app for a moment at the start and then folds back to its normal size. Before, a white label stayed on it for the whole recording. Point at the pill to see the name again.
 - Devices stay paired when Verenu updates. Before, if the system did not hand out this device's sync key, for example because the macOS Keychain was locked or asked again after an update, Verenu made a new key and every paired device refused it from then on. Now it keeps the key, tells you what to do, and starts syncing once it can read it. A wrong clock no longer replaces the key either.
 - If two devices no longer recognize each other, both show **Pair again**. It keeps everything already synced, and you no longer have to remove the device first.

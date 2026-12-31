@@ -44,6 +44,7 @@ fn fixture(platform: Platform, present: &[&str]) -> Fixture {
     let places = Places {
         platform,
         profiles: root.join("profiles"),
+        linux_data: root.join("linux-data"),
         data: root.join("data"),
         flatpak: vec![root.join("flatpak")],
         snap: vec![root.join("snap")],
@@ -128,6 +129,50 @@ fn windows_uses_one_manifest_and_the_right_registry_keys() {
     assert_eq!(registered(&fixture.places, host), ["brave", "edge"]);
     fixture.places.unregister().unwrap();
     assert!(fixture.keys.borrow().is_empty() && !path.exists());
+}
+
+#[test]
+fn ardia_on_linux_is_found_in_the_data_folder() {
+    let fixture = fixture(Platform::Linux, &["chromium"]);
+    let host = "/opt/Verenu";
+    fixture.places.register(Path::new(host), &apps()).unwrap();
+    assert_eq!(registered(&fixture.places, host), ["chromium"]);
+    assert!(!fixture.root.join("linux-data").exists());
+
+    let profile = fixture.root.join("linux-data/ardia-gpui/Chromium");
+    std::fs::create_dir_all(&profile).unwrap();
+    fixture.places.register(Path::new(host), &apps()).unwrap();
+    assert_eq!(registered(&fixture.places, host), ["chromium", "ardia"]);
+    let path = profile.join("NativeMessagingHosts/com.verenu.dictation.json");
+    assert!(is_our_manifest(&std::fs::read(&path).unwrap()));
+    fixture.places.unregister().unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn ardia_on_linux_keeps_using_an_earlier_profile() {
+    // The folder alone does not count. Ardia looks for the file that a used profile has.
+    let fixture = fixture(Platform::Linux, &["ardia"]);
+    let host = Path::new("/opt/Verenu");
+    fixture.places.register(host, &apps()).unwrap();
+    assert!(registered(&fixture.places, "/opt/Verenu").is_empty());
+    std::fs::write(fixture.places.profiles.join("ardia/Local State"), "{}").unwrap();
+    fixture.places.register(host, &apps()).unwrap();
+    assert_eq!(registered(&fixture.places, "/opt/Verenu"), ["ardia"]);
+    assert!(fixture.places.profiles.join("ardia/NativeMessagingHosts/com.verenu.dictation.json").is_file());
+}
+
+#[test]
+fn ardia_is_set_up_on_macos_and_windows() {
+    let mac = fixture(Platform::MacOs, &["com.ardia.browser/Chromium"]);
+    mac.places.register(Path::new("/opt/Verenu"), &apps()).unwrap();
+    assert_eq!(registered(&mac.places, "/opt/Verenu"), ["ardia"]);
+
+    let windows = fixture(Platform::Windows, &["Ardia/User Data"]);
+    windows.places.register(Path::new(r"C:\Verenu.exe"), &apps()).unwrap();
+    assert_eq!(registered(&windows.places, r"C:\Verenu.exe"), ["ardia"]);
+    let keys: Vec<_> = windows.keys.borrow().keys().cloned().collect();
+    assert_eq!(keys, [r"Software\Chromium\NativeMessagingHosts\com.verenu.dictation"]);
 }
 
 #[test]
