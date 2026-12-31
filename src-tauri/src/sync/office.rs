@@ -238,7 +238,10 @@ impl Office {
 
     /// Ends a line without a word. Its session ends because nothing can arrive any more.
     fn drop_contact(&mut self, peer: &str) {
-        if let Some(Contact { phase: Phase::Talking { line, .. }, .. }) = self.contacts.remove(peer) { self.ways.insert(peer.to_string(), line.way); }
+        let Some(contact) = self.contacts.remove(peer) else { return };
+        // New lines are limited too, so this needs no room of its own.
+        if contact.moved { self.news.push(News::Moved { peer: peer.to_string(), address: contact.addresses[0] }); }
+        if let Phase::Talking { line, .. } = contact.phase { self.ways.insert(peer.to_string(), line.way); }
     }
 
     /// Carries out what the rest of the app asks for.

@@ -2,6 +2,8 @@ use super::*;
 
 const HEARTBEAT: Duration = Duration::from_secs(1);
 const LEASE_TIMEOUT: Duration = Duration::from_secs(4);
+/// Heartbeats that may arrive within one second, for example after a stall. They come once a second.
+const MOST_HEARTBEATS: u32 = 30;
 const BUSY_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_TRANSPORT_RETRY_EXPONENT: u32 = 3;
 const STATE_CHECK: Duration = Duration::from_millis(100);
@@ -569,6 +571,7 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
     state_check: Duration,
 ) {
     let mut checked: Option<Instant> = None;
+    let mut heard = (Instant::now(), 0);
     loop {
         if last_heartbeat.elapsed() >= lease_timeout { return; }
         // Costs a look into the database, so not for each of many messages.
@@ -582,7 +585,13 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
             tokio::select! {
                 message = &mut read => {
                     match message {
-                        Ok(Message::DictationMuteHeartbeat) => *last_heartbeat = Instant::now(),
+                        Ok(Message::DictationMuteHeartbeat) => {
+                            *last_heartbeat = Instant::now();
+                            if heard.0.elapsed() >= Duration::from_secs(1) { heard = (Instant::now(), 0); }
+                            heard.1 += 1;
+                            // Even reading one costs something, so whoever overdoes it is let go.
+                            if heard.1 > MOST_HEARTBEATS { return; }
+                        }
                         _ => return,
                     }
                     break;
@@ -727,14 +736,20 @@ mod tests {
 
     #[tokio::test]
     async fn a_pile_of_heartbeats_does_not_hold_up_the_end() {
-        let (mut near, mut far) = tokio::io::duplex(1 << 20);
-        for _ in 0..2000 { send_message(&mut far, Message::DictationMuteHeartbeat).await.unwrap(); }
-        drop(far);
-        let asked = std::cell::Cell::new(0);
-        let started = Instant::now();
-        wait_for_release(&mut near, || { asked.set(asked.get() + 1); true }, &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
-        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
-        assert!(asked.get() < 25, "the database was asked {} times", asked.get());
+        crate::legal_consent::enable_test_consent();
+        for (count, released) in [(20u32, true), (2000, false)] {
+            let (mut near, mut far) = tokio::io::duplex(1 << 20);
+            for _ in 0..count { send_message(&mut far, Message::DictationMuteHeartbeat).await.unwrap(); }
+            send_message(&mut far, Message::SyncDone).await.unwrap();
+            let asked = std::cell::Cell::new(0);
+            let started = Instant::now();
+            wait_for_release(&mut near, || { asked.set(asked.get() + 1); true }, &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
+            assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+            assert!(asked.get() < 12, "the database was asked {} times", asked.get());
+            // Nothing is left of the short pile. Of the long one, most was never read.
+            let left = tokio::time::timeout(Duration::from_millis(50), read_message(&mut near)).await;
+            assert_eq!(left.is_err(), released);
+        }
     }
 
     #[tokio::test]
