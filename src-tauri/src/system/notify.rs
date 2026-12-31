@@ -253,6 +253,14 @@ pub fn notify_update_waiting(app: &AppHandle) {
     }
 }
 
+/// Another device waits for an answer on the Sync page.
+pub fn notify_link_request(app: &AppHandle, name: &str, via: &str) {
+    let (app, body) = (app.clone(), format!("{name} is paired with {via} too. Open Settings > Sync in Verenu to answer."));
+    let title = format!("Link with {name}?");
+    // Linux waits for the notification service to answer.
+    std::thread::spawn(move || { let _ = show(&app, &title, body, NotificationDestination::Home); });
+}
+
 pub fn notify_update_available(app: &AppHandle, version: &str) -> Result<(), String> {
     show(
         app,

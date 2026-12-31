@@ -240,6 +240,9 @@ impl Bench {
                     Err(error) => json!({ "at": started, "error": format!("{error:#}") }),
                 }
             }
+            "link" => match self.sync.link_through(&text("uuid")) { Ok(()) => json!({ "at": now_us() }), Err(error) => json!({ "error": format!("{error:#}") }) },
+            "decline" => match self.sync.decline_link(&text("uuid")) { Ok(()) => json!({}), Err(error) => json!({ "error": format!("{error:#}") }) },
+            "remove" => match tauri::async_runtime::block_on(self.sync.remove_device(text("uuid"))) { Ok(()) => json!({}), Err(error) => json!({ "error": format!("{error:#}") }) },
             "address" => match self.sync.set_peer_address(&text("uuid"), &text("address")) {
                 Ok(()) => json!({}),
                 Err(error) => json!({ "error": format!("{error:#}") }),
@@ -303,9 +306,9 @@ impl Bench {
                 let snapshot = self.sync.snapshot();
                 let problem = snapshot.start_trouble.map(super::failure::Reason::as_str);
                 let peers = snapshot.peers.into_iter()
-                    .map(|peer| json!({ "state": peer.state, "reason": peer.reason, "error": peer.error, "last_sync_at": peer.last_sync_at, "route": peer.route }))
+                    .map(|peer| json!({ "uuid": peer.uuid, "introduced_by": peer.introduced_by, "state": peer.state, "reason": peer.reason, "error": peer.error, "last_sync_at": peer.last_sync_at, "route": peer.route }))
                     .collect::<Vec<_>>();
-                json!({ "limits": self.sync.limits_used(), "problem": problem, "peers": peers, "nearby": snapshot.discovered.len(), "pairing": snapshot.pairing.map(|pairing| json!({ "phase": pairing.phase, "error": pairing.error })) })
+                json!({ "introductions": snapshot.introductions, "limits": self.sync.limits_used(), "problem": problem, "peers": peers, "nearby": snapshot.discovered.len(), "pairing": snapshot.pairing.map(|pairing| json!({ "phase": pairing.phase, "error": pairing.error })) })
             }
             "digest" => json!({ "digest": digest(&self.reader()) }),
             other => panic!("unknown bench command {other}"),

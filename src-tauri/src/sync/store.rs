@@ -129,6 +129,7 @@ pub fn upsert_peer(conn: &Connection, device_uuid: &str, name: &str, cert_fp: &s
            last_error = NULL",
         params![device_uuid, name, cert_fp],
     )?;
+    super::introductions::forget(conn, device_uuid)?;
     super::ledger::forget(conn, device_uuid)
 }
 

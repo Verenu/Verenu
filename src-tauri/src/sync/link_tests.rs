@@ -81,6 +81,11 @@ impl Joined {
         for _ in 0..2 { for handle in &self.handles { tokio::time::timeout(Duration::from_secs(20), handle.flush()).await.expect("flush timed out").unwrap(); } }
     }
 
+    /// Waits a moment for the pipe to break, and closes the link if it holds.
+    pub async fn breaks(mut self) {
+        for task in &mut self.tasks { if let Ok(ended) = tokio::time::timeout(Duration::from_millis(500), &mut *task).await { let _ = ended.unwrap(); } else { self.handles[0].close(); let _ = task.await.unwrap(); } }
+    }
+
     pub async fn close(self) {
         self.handles[0].close();
         for task in self.tasks { let _ = task.await.unwrap(); }
@@ -102,7 +107,7 @@ async fn carry(mut from: DuplexStream, mut to: DuplexStream, limit: u64, bytes: 
     }
 }
 
-fn join_until(a: &Device, b: &Device, limit: u64) -> Joined {
+pub(super) fn join_until(a: &Device, b: &Device, limit: u64) -> Joined {
     let (near, near_wire) = tokio::io::duplex(1 << 20);
     let (far, far_wire) = tokio::io::duplex(1 << 20);
     let bytes: Arc<[AtomicU64; 2]> = Arc::default();
@@ -126,6 +131,7 @@ fn join_until(a: &Device, b: &Device, limit: u64) -> Joined {
                 Event::Busy => { settled_tx.send_modify(|settled| settled[index] = false); }
                 // The app notices every commit. Other links of this device then relay it.
                 Event::Applied(summary) => { applied.lock().unwrap()[index] += summary.applied; changed_tx.send_modify(|count| *count += 1); }
+                Event::Letters(_) => changed_tx.send_modify(|count| *count += 1),
                 Event::Ready => if let Some(term) = when_ready.lock().unwrap().take() { db::insert_dictionary_entry_returning(&db, term, None, None).unwrap(); }
             }).await
         }));

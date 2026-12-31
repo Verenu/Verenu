@@ -24,9 +24,11 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use super::badges::{self, Badges};
+use super::compare::{self, Comparison};
 use super::compat::{self, Build};
 use super::engine::{self, ApplySummary, SyncHost};
 use super::failure::{Failure, Reason};
+use super::introductions::{self, Mail};
 use super::ledger::{self, Backfill, Item, Position};
 use super::limits::{Kind, Quota};
 use super::protocol::SyncOp;
@@ -64,6 +66,8 @@ const FAST: Duration = Duration::from_millis(30);
 /// Stands in for the number of shared values in a message about apps. Only devices that
 /// answer such messages ever get one.
 const APP_TALK: u64 = 1 << 40;
+/// The same for a message that is a [`Note`].
+const NOTE: u64 = 1 << 41;
 /// The first data version that answers them.
 const ANSWERS_ABOUT_APPS: u32 = 2;
 /// Questions without an answer yet, in either direction. One at a time where nothing tells
@@ -126,6 +130,17 @@ struct Change {
 #[derive(Debug, Default)]
 struct AppTalk { questions: Vec<String>, answers: Vec<Vec<u8>> }
 
+/// Something beside the changes, for devices that know it. It does not touch what the
+/// compressor has learned, and nothing waits for it. The first byte says what it is.
+type Note = Vec<u8>;
+/// Which of these changes do you have? See `compare`.
+const QUESTION: u8 = 1;
+const ANSWER: u8 = 2;
+/// See `introductions`.
+const LETTERS: u8 = 3;
+const RECEIPT: u8 = 4;
+const MOST_NOTE: usize = if introductions::MOST_BYTES > compare::MOST_BYTES { introductions::MOST_BYTES } else { compare::MOST_BYTES } + 1;
+
 /// One message. Every part is optional and an absent part costs a fraction of a bit.
 #[derive(Debug, Default)]
 struct Frame {
@@ -136,6 +151,8 @@ struct Frame {
     items: Vec<Item>,
     /// Then the message holds nothing else.
     apps: Option<AppTalk>,
+    /// The same.
+    note: Option<Note>,
     /// Rows (table and identifier) that are needed whole.
     wants: Vec<(String, String)>,
     live: Option<Batch>,
@@ -151,17 +168,21 @@ impl Frame {
 
     /// Nothing but a page of old history.
     fn is_page(&self) -> bool {
-        self.page.is_some() && self.hello.is_none() && !self.bye && self.acked == 0 && self.items.is_empty() && self.live.is_none() && self.cache.is_none() && self.wants.is_empty() && self.apps.is_none()
+        self.page.is_some() && self.hello.is_none() && !self.bye && self.acked == 0 && self.items.is_empty() && self.live.is_none() && self.cache.is_none() && self.wants.is_empty() && !self.is_aside()
     }
+
+    /// Neither changes nor anything that belongs to them.
+    fn is_aside(&self) -> bool { self.apps.is_some() || self.note.is_some() }
 
     /// Which budget of the sender it counts against.
     fn kind(&self) -> Kind {
+        match self.note.as_ref().map(|note| note.first()) { Some(Some(&LETTERS)) => return Kind::Letter, Some(Some(&QUESTION)) => return Kind::Compare, _ => {} }
         let changes = self.hello.is_some() || !self.items.is_empty() || self.live.is_some() || !self.wants.is_empty() || self.apps.is_some();
         if changes { Kind::Changes } else { Kind::History }
     }
 
     fn has_content(&self) -> bool {
-        self.hello.is_some() || !self.items.is_empty() || self.apps.is_some() || !self.wants.is_empty() || self.live.is_some() || self.page.is_some() || self.cache.is_some()
+        self.hello.is_some() || !self.items.is_empty() || self.is_aside() || !self.wants.is_empty() || self.live.is_some() || self.page.is_some() || self.cache.is_some()
     }
 }
 
@@ -207,7 +228,13 @@ fn code(wire: &mut Wire, steps: &mut Steps, frame: Option<&Frame>) -> Coded<Fram
     }
     let items = frame.map_or(&[][..], |frame| &frame.items);
     let apps = frame.and_then(|frame| frame.apps.as_ref());
-    let count = wire.count("items", if apps.is_some() { APP_TALK } else { items.len() as u64 });
+    let note = frame.and_then(|frame| frame.note.as_ref());
+    let count = wire.count("items", if apps.is_some() { APP_TALK } else if note.is_some() { NOTE } else { items.len() as u64 });
+    if count == NOTE {
+        read.note = Some(wire.packed(note.map_or(&[][..], Vec::as_slice), MOST_NOTE)?);
+        wire.forget()?;
+        return Ok(read);
+    }
     if count == APP_TALK {
         read.apps = Some(code_apps(wire, apps)?);
         // A dictation costs the same number of bytes whether or not there was such a message.
@@ -299,6 +326,8 @@ pub enum Event<'a> {
     /// Everything is sent and nothing old is on its way in.
     Settled,
     Busy,
+    /// Letters arrived.
+    Letters(introductions::News),
 }
 
 /// Tells how long an answer takes on this connection, if the system knows.
@@ -384,7 +413,7 @@ struct Sent {
     /// The log position the other device has once it has handled this message.
     reaches: Option<i64>,
     items: Vec<Item>, contexts: Vec<String>,
-    /// Only about apps, which is nobody's reason to wait.
+    /// Nobody's reason to wait.
     aside: bool,
 }
 
@@ -546,6 +575,15 @@ struct Session<'a> {
     looking_up: Option<oneshot::Receiver<Vec<u8>>>,
     answer: Option<Vec<u8>>,
 
+    /// Runs before a first exchange, to leave out what both have.
+    comparison: Option<Comparison>,
+    turn: u8,
+    /// Answers and receipts that are ready to go.
+    notes: VecDeque<Note>,
+    /// Letters may be waiting, and whether some are on their way.
+    mail: bool,
+    posted: bool,
+
     /// Something waits until this device may send it.
     paused: Option<Instant>,
     /// Since when nothing may be sent, because too little is confirmed.
@@ -683,6 +721,7 @@ async fn work(
             result = changed.changed() => {
                 result?;
                 session.look = true;
+                session.mail = true;
                 if session.their.is_none() || session.line.is_some_and(|line| line.trouble) { depart(Departure::Nudge); }
             }
             answer = async { match &mut session.looking_up { Some(found) => found.await, None => std::future::pending().await } } => {
@@ -755,7 +794,8 @@ impl<'a> Session<'a> {
             look: early.is_some(),
             sent: 0, unanswered: VecDeque::new(), window: Window { limit: 12 << 10, fastest: None }, round_trip, row_bytes: 60.0,
             position, received: 0, confirmed: 0, held: Held::default(), tally: Tally::new(), owes: None, answer_now: false,
-            badges: host.badges(), asked: VecDeque::new(), questions: VecDeque::new(), looking_up: None, answer: None, paused: None, full: None,
+            badges: host.badges(), asked: VecDeque::new(), questions: VecDeque::new(), looking_up: None, answer: None,
+            comparison: None, turn: 0, notes: VecDeque::new(), mail: false, posted: false, paused: None, full: None,
             asks: Vec::new(), settled: false, kept_house: Instant::now(),
         })
     }
@@ -799,6 +839,9 @@ impl<'a> Session<'a> {
         }
         let (in_flight, unasked) = self.in_flight();
         let room = self.line.map_or(in_flight < self.window.limit, |line| !line.trouble && in_flight + unasked < line.window);
+        if room && frame.hello.is_none() {
+            if let Some(note) = self.next_note()? { return self.write(Frame { note: Some(note), ..Frame::default() }).map(Some); }
+        }
         if (self.line.is_none() || self.their.is_some()) && std::mem::take(&mut self.wants) { frame.wants = ledger::wanted(&*self.conn()?, &self.peer)?; }
         self.look |= !self.wanted.is_empty();
         if self.look && room && (self.their.is_some() || self.early.is_some()) {
@@ -808,11 +851,11 @@ impl<'a> Session<'a> {
                     self.add_changes(&mut frame)?;
                     if frame.live.is_some() || !frame.items.is_empty() { self.setup.quota.spend(Kind::OwnChanges); }
                 }
-                Err(at) => self.paused = Some(at),
+                Err(at) => self.pause(at),
             }
         }
         if self.their.is_some() && room {
-            if self.backfill.is_none() { self.add_cache(&mut frame)?; } else if frame.live.is_none() { self.add_page(&mut frame)?; }
+            if self.backfill.is_none() { self.add_cache(&mut frame)?; } else if frame.live.is_none() && self.comparison.is_none() { self.add_page(&mut frame)?; }
         }
         // An ask is answered once everything sent up to here is confirmed.
         let complete = !self.look && self.backfill.is_none() && self.their.is_some() && (room || self.line.is_none());
@@ -828,26 +871,93 @@ impl<'a> Session<'a> {
         self.write(frame).map(Some)
     }
 
+    /// Something waits until `at`.
+    fn pause(&mut self, at: Instant) { self.paused = Some(self.paused.map_or(at, |other| other.min(at))); }
+
+    /// Answers first, then letters, and then what this device wants to know.
+    fn next_note(&mut self) -> Result<Option<Note>> {
+        if let Some(note) = self.notes.pop_front() { return Ok(Some(note)); }
+        if self.their.is_none_or(|their| their.data.0 < introductions::SINCE) { return Ok(None); }
+        if self.mail && !self.posted {
+            match self.setup.quota.left(Kind::OwnLetter) {
+                Ok(_) => {
+                    self.mail = false;
+                    let mail = Mail::collect(&*self.conn()?, &self.peer, sync_store::now_ms())?;
+                    if !mail.is_empty() {
+                        self.setup.quota.spend(Kind::OwnLetter);
+                        self.posted = true;
+                        let letters = mail.pack(|device| self.host.places(device))?;
+                        return Ok(Some([&[LETTERS], &letters[..]].concat()));
+                    }
+                }
+                Err(at) => self.pause(at),
+            }
+        }
+        if self.comparison.as_ref().is_some_and(Comparison::is_done) { self.comparison = None; }
+        Ok(self.comparison.as_mut().filter(|comparison| !comparison.is_waiting()).map(|comparison| {
+            let question = [&[QUESTION], &comparison.question()[..]].concat();
+            self.turn = comparison.turn();
+            question
+        }))
+    }
+
+    fn hear_note(&mut self, note: &[u8], event: &mut impl FnMut(Event)) -> Result<()> {
+        let Some((&kind, note)) = note.split_first() else { return Ok(()) };
+        let reply = match kind {
+            QUESTION => Some([&[ANSWER], &compare::answer(&*self.conn()?, note)?[..]].concat()),
+            ANSWER => {
+                let shared = self.comparison.as_mut().map(|comparison| comparison.hear(note.to_vec())).transpose()?.unwrap_or_default();
+                // A dictation may be waiting for the database.
+                for shared in shared.chunks(HOLD_ROWS) {
+                    let conn = self.conn()?;
+                    let tx = conn.unchecked_transaction()?;
+                    compare::note_shared(&tx, ledger::tag(&self.peer), shared)?;
+                    tx.commit()?;
+                }
+                None
+            }
+            LETTERS => {
+                let (receipt, news) = {
+                    let conn = self.conn()?;
+                    let tx = conn.unchecked_transaction()?;
+                    let read = introductions::receive(&tx, &self.host.device_uuid(), &self.peer, note, sync_store::now_ms())?;
+                    tx.commit()?;
+                    read
+                };
+                event(Event::Letters(news));
+                Some([&[RECEIPT], &receipt[..]].concat())
+            }
+            RECEIPT => {
+                introductions::delivered(&*self.conn()?, &self.peer, note)?;
+                (self.posted, self.mail) = (false, true);
+                None
+            }
+            _ => None,
+        };
+        self.notes.extend(reply);
+        Ok(())
+    }
+
     /// Questions and answers about apps go out one message at a time, and only when both
     /// devices have everything else.
     fn add_app_talk(&mut self, frame: &mut Frame) {
         let idle = !self.look && self.backfill.is_none() && self.position.backfill.is_none()
             && self.line.map_or(self.in_flight().0 == 0, |line| !line.trouble && self.unanswered.is_empty());
-        let Some(badges) = self.badges.as_ref().filter(|_| idle && self.their.is_some_and(|their| their.data.0 >= ANSWERS_ABOUT_APPS)) else { return };
+        let Some(badges) = self.badges.clone().filter(|_| idle && self.their.is_some_and(|their| their.data.0 >= ANSWERS_ABOUT_APPS)) else { return };
         let answers: Vec<_> = self.answer.take().into_iter().collect();
         if answers.is_empty() && self.looking_up.is_none() {
             // Looking up an icon is work. A question that comes too early is answered later.
             if !self.questions.is_empty() {
                 match self.setup.quota.left(Kind::App) {
                     Ok(_) => { self.setup.quota.spend(Kind::App); self.looking_up = self.questions.pop_front().map(|question| badges.answer(question)); }
-                    Err(at) => self.paused = Some(at),
+                    Err(at) => self.pause(at),
                 }
             }
         }
         let most = if self.line.is_some() { MOST_QUESTIONS } else { 1 };
         let most = match self.setup.quota.left(Kind::OwnApp) {
             Ok(left) => most.min(left + self.asked.len()),
-            Err(at) => { self.paused = Some(self.paused.map_or(at, |other| other.min(at))); 0 }
+            Err(at) => { self.pause(at); 0 }
         };
         let mut questions = Vec::new();
         for (id, question) in badges.questions(&self.peer, self.connection, most.saturating_sub(self.asked.len())) {
@@ -985,7 +1095,7 @@ impl<'a> Session<'a> {
 
     fn write(&mut self, mut frame: Frame) -> Result<Vec<u8>> {
         // A line confirms every packet. A stream counts messages, and does not count these.
-        if frame.apps.is_some() && self.line.is_none() {
+        if frame.is_aside() && self.line.is_none() {
             self.out.start_writing();
             code_lesson(&mut self.out, None)?;
             code(&mut self.out, &mut self.out_steps, Some(&frame))?;
@@ -1018,7 +1128,7 @@ impl<'a> Session<'a> {
         self.unanswered.push_back(Sent {
             number: self.sent, bytes: message.len(), rows, at: Instant::now(), asked: frame.want_ack,
             reaches: (self.backfill.is_none() && (self.their.is_some() || self.early.is_some())).then_some(self.told),
-            aside: frame.apps.is_some(),
+            aside: frame.is_aside(),
             contexts: ops().map(|change| &change.op).filter(|op| op.table == "contexts" && !op.is_delete()).map(|op| op.row_uuid.clone()).collect(),
             items: frame.items,
         });
@@ -1107,6 +1217,11 @@ impl<'a> Session<'a> {
             self.hear_about_apps(apps)?;
             return Ok(true);
         }
+        if let Some(note) = frame.note {
+            if self.line.is_some() { self.received += 1; }
+            self.hear_note(&note, event)?;
+            return Ok(true);
+        }
         self.received += 1;
         if frame.bye { return Ok(false); }
         if frame.acked > 0 { self.answered(frame.acked)?; }
@@ -1168,6 +1283,7 @@ impl<'a> Session<'a> {
         let conn = self.conn()?;
         let tx = conn.unchecked_transaction()?;
         if let Some(card) = hello.card { sync_store::save_line_key(&tx, &self.peer, &card.key, card.now_ms)?; }
+        introductions::note_version(&tx, &self.peer, hello.data.0)?;
         let (acked, _) = sync_store::peer_send_position(&tx, &self.peer)?;
         if hello.head < self.position.live || hello.position.live < acked {
             log::info!("sync: {} lost some data, comparing everything again", self.peer);
@@ -1190,9 +1306,14 @@ impl<'a> Session<'a> {
         }
         self.backfill = hello.position.backfill;
         self.unopened = false;
+        self.comparison = None;
+        self.mail = true;
         if self.backfill.is_none() && (from == 0 || self.fell_behind(&tx)?) {
             if from == 0 { engine::log_unlogged_rows(&tx)?; }
-            self.start_backfill(ledger::log_head(&tx)?);
+            let head = ledger::log_head(&tx)?;
+            // Both may have got the same from a third device, or from each other long ago.
+            if from == 0 && hello.data.0 >= introductions::SINCE && head.min(hello.head) >= compare::WORTH_IT { self.comparison = Some(Comparison::new(&tx, self.turn)?); }
+            self.start_backfill(head);
         }
         self.cache = hello.cache;
         self.cache_from = hello.cache;

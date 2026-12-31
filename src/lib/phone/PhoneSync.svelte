@@ -5,19 +5,24 @@
   import Icon from '../components/Icon.svelte';
   import ConnectionEditor from '../components/settings/sync/ConnectionEditor.svelte';
   import { describeDevice, deviceIcon, needsAction, relativeTime, shortState, type NextStep, type SyncSummary } from '../components/settings/sync/deviceState';
+  import LinkDevices from '../components/settings/sync/LinkDevices.svelte';
   import PairingTips from '../components/settings/sync/PairingTips.svelte';
   import TailscalePair from '../components/settings/sync/TailscalePair.svelte';
   import WhatSyncs from '../components/settings/sync/WhatSyncs.svelte';
-  import type { DiscoveredDevice, PairedDevice, SyncStatus } from '../syncStore.svelte';
+  import type { DiscoveredDevice, Introduction, PairedDevice, SyncStatus } from '../syncStore.svelte';
   import { haptic } from './native';
 
   /** Sync on a phone: does it work, which devices, and one way to add another. The rest waits in sheets. */
-  let { status, summary, peers, nearby, now, name, startingUuid, syncingUuid, restarting, onrestart, pairing, confirming, notices, muting,
+  let { status, summary, peers, nearby, suggested, linkable, now, name, startingUuid, syncingUuid, restarting, onrestart, pairing, confirming, notices, muting,
     onlook, onname, onpair, onpaired, onsync, onstep, onsaved }: {
     status: SyncStatus | null;
     summary: SyncSummary | null;
     peers: PairedDevice[];
     nearby: DiscoveredDevice[];
+    /** Known through a paired device. */
+    suggested: Introduction[];
+    /** The same, but not suggested any more. */
+    linkable: Introduction[];
     now: number;
     /** What other devices call this one. */
     name: string;
@@ -100,6 +105,9 @@
       </button>
     {/each}
   </div>
+  {#if ready && suggested.length}
+    <div class="links" data-setting-target="sync-link"><h3>Link directly</h3><LinkDevices devices={suggested} /></div>
+  {/if}
   {#if ready}
     <div data-setting-target="sync-nearby">
       {#if peers.length}
@@ -129,6 +137,7 @@
     {:else}
       <p class="looking" role="status"><i aria-hidden="true"></i>Looking for devices</p>
     {/each}
+    <LinkDevices devices={linkable} />
     <div class="other">
       <button type="button" class="ph-option" aria-haspopup="dialog" onclick={() => open('tips')}><span>Not showing up?</span><Icon name="chevronRight" size={18} /></button>
       <button type="button" class="ph-option" aria-haspopup="dialog" onclick={() => open('tailscale')}><span>Connect through Tailscale<small>For a device on another network</small></span><Icon name="chevronRight" size={18} /></button>
@@ -188,6 +197,8 @@
   .notices > :global(*) { margin-bottom: 14px; }
   .device { min-height: 68px; }
   .first { width: 100%; margin-bottom: 8px; }
+  .links { margin: 10px 0; }
+  .links h3 { margin: 0; color: var(--ink-mute); font-size: 14px; font-weight: 500; }
   .own { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
   b { color: var(--ink); font-size: 15px; font-weight: 600; }
   .looking { display: flex; align-items: center; gap: 14px; min-height: 56px; margin: 0; color: var(--ink-mute); font-size: 16px; }

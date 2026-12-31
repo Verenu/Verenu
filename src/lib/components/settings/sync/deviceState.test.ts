@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { PairedDevice, SyncReason, SyncStatus } from '../../../syncStore.svelte';
-import { describeDevice, deviceIcon, relativeTime, shortState, summarize } from './deviceState';
+import type { Introduction, PairedDevice, SyncReason, SyncStatus } from '../../../syncStore.svelte';
+import { describeDevice, describeLink, deviceIcon, relativeTime, shortState, summarize } from './deviceState';
 
 const NOW = Date.UTC(2026, 5, 15, 12);
 const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
@@ -83,5 +83,22 @@ describe('summarize', () => {
 describe('deviceIcon', () => {
   it('guesses from common names and falls back', () => {
     expect([deviceIcon('Pixel Fold'), deviceIcon('MacBook Air'), deviceIcon('Studio PC'), deviceIcon('Jo')]).toEqual(['phone', 'laptop', 'monitor', 'devices']);
+  });
+});
+
+describe('devices linked through another one', () => {
+  const introduced = (over: Partial<PairedDevice> = {}) => describeDevice(peer({ introduced_by: 'Studio PC', last_sync_at: null, state: 'offline', online: false, ...over }), NOW);
+  it('waits for the first contact, and says so when there is no direct way', () => {
+    expect(introduced()).toMatchObject({ tone: 'quiet', label: 'Waiting for the first contact' });
+    expect(introduced({ state: 'offline', reason: 'not_recognized' }).tone).toBe('quiet');
+    const stuck = introduced({ reason: 'no_answer' });
+    expect(stuck).toMatchObject({ tone: 'warn', problem: { step: 'retry' } });
+    expect(stuck.problem?.cause).toMatch(/through Studio PC.*cannot reach each other directly.*Nothing syncs/);
+  });
+  it('names the device in the middle and offers one step in every state', () => {
+    const link = (state: Introduction['state']) => describeLink({ uuid: 'p', name: 'Fold', via: 'Studio PC', state, quiet: false });
+    for (const state of ['known', 'asks', 'asked', 'answered', 'gone', 'full'] as const) expect(link(state).text).toContain('Studio PC');
+    expect((['known', 'asks', 'asked', 'answered', 'declined', 'expired', 'gone', 'full', 'unmet'] as const).map((state) => link(state).action))
+      .toEqual(['Link', 'Link', null, null, 'Ask again', 'Ask again', null, 'Ask again', 'Ask again']);
   });
 });

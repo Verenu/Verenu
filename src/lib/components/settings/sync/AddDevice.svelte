@@ -5,13 +5,16 @@
   import Group from '../../Group.svelte';
   import Icon from '../../Icon.svelte';
   import { MOTION_MS, MOTION_PX, listItemCollapse, motionMs, motionPx } from '../../../motion';
-  import type { DiscoveredDevice } from '../../../syncStore.svelte';
+  import type { DiscoveredDevice, Introduction } from '../../../syncStore.svelte';
   import { deviceIcon } from './deviceState';
+  import LinkDevices from './LinkDevices.svelte';
   import PairingTips from './PairingTips.svelte';
   import TailscalePair from './TailscalePair.svelte';
 
-  let { nearby, first, thisName, busyUuid, pairing, detectedIp, port, uuid, onpair, onpaired }: {
+  let { nearby, linkable, first, thisName, busyUuid, pairing, detectedIp, port, uuid, onpair, onpaired }: {
     nearby: DiscoveredDevice[];
+    /** Known through a paired device, but not suggested any more. */
+    linkable: Introduction[];
     /** No device is paired yet, so explain the whole thing. */
     first: boolean;
     thisName: string;
@@ -39,6 +42,7 @@
     {:else}
       <div class="looking" role="status"><span class="pulse" aria-hidden="true"></span>Looking for devices with this page open</div>
     {/each}
+    <LinkDevices devices={linkable} />
   </div>
 {/snippet}
 
