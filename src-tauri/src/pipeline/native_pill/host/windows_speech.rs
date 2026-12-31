@@ -3,7 +3,7 @@
 use crate::pipeline::native_pill::layout::{Button, BUTTONS};
 use crate::pipeline::native_pill::pill::Pill;
 use crate::pipeline::native_pill::scene::button_box;
-use crate::pipeline::native_pill::speech::{name, name_of_more};
+use crate::pipeline::native_pill::speech::{describe, name, name_of_more};
 use super::super::{send, Message};
 use super::super::{HEIGHT, WIDTH};
 use windows::core::{implement, w, IUnknown, BSTR, HSTRING, PCWSTR};
@@ -129,8 +129,9 @@ impl Speech {
 
     /// Puts the names and buttons where the pill has them now.
     pub(super) fn follow(&mut self, pill: &Pill, scale: f64) {
-        if self.label != pill.label() {
-            self.label = pill.label().to_string();
+        let label = describe(pill);
+        if self.label != label {
+            self.label = label;
             write(self.name, &self.label);
         }
         let engine = pill.engine();
