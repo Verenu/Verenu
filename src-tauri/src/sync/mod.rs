@@ -8,6 +8,7 @@ pub(crate) mod line;
 pub(crate) mod link;
 pub(crate) mod local_apps;
 pub(crate) mod manager;
+pub(crate) mod names;
 pub(crate) mod office;
 pub(crate) mod pairing;
 pub(crate) mod path;

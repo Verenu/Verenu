@@ -199,7 +199,7 @@ impl Bench {
         match command["cmd"].as_str().unwrap() {
             "info" => {
                 let info = self.sync.device_info();
-                json!({ "uuid": info.uuid, "port": info.port })
+                json!({ "uuid": info.uuid, "port": info.port, "name": info.name, "has_page": true })
             }
             "seed" => {
                 self.retries = number("retries");
@@ -214,9 +214,14 @@ impl Bench {
                 self.usage()
             }
             "usage" => self.usage(),
+            // One word from the Sync page. The app repeats it every ten seconds.
+            "page" => { tauri::async_runtime::block_on(self.sync.note_page(command["open"].as_bool().unwrap())); json!({}) }
             "pair" => {
-                let code = tauri::async_runtime::block_on(self.sync.pair_connection(&text("details"))).unwrap();
-                json!({ "code": code })
+                let code = match command["nearby"].as_str() {
+                    Some(uuid) => tauri::async_runtime::block_on(self.sync.start_pairing(uuid.into())),
+                    None => tauri::async_runtime::block_on(self.sync.pair_connection(&text("details"))),
+                };
+                match code { Ok(code) => json!({ "code": code }), Err(error) => json!({ "error": format!("{error:#}") }) }
             }
             "pair again" => match tauri::async_runtime::block_on(self.sync.pair_again(&text("uuid"))) {
                 Ok(code) => json!({ "code": code }),
@@ -300,7 +305,7 @@ impl Bench {
                 let peers = snapshot.peers.into_iter()
                     .map(|peer| json!({ "state": peer.state, "reason": peer.reason, "error": peer.error, "last_sync_at": peer.last_sync_at, "route": peer.route }))
                     .collect::<Vec<_>>();
-                json!({ "problem": problem, "peers": peers })
+                json!({ "problem": problem, "peers": peers, "nearby": snapshot.discovered.len(), "pairing": snapshot.pairing.map(|pairing| json!({ "phase": pairing.phase, "error": pairing.error })) })
             }
             "digest" => json!({ "digest": digest(&self.reader()) }),
             other => panic!("unknown bench command {other}"),
