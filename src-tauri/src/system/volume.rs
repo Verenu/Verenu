@@ -248,8 +248,8 @@ fn confirm_current_windows_mute() -> Result<bool, String> {
 mod macos {
     use coreaudio::sys::{
         kAudioDevicePropertyHogMode, kAudioDevicePropertyMute, kAudioDevicePropertyStreamFormat,
-        kAudioDevicePropertyVolumeScalar, kAudioFormatFlagIsFloat, kAudioFormatLinearPCM,
-        kAudioHardwareNoError, kAudioHardwarePropertyDefaultInputDevice,
+        kAudioDevicePropertyVolumeScalar, kAudioFormatFlagIsFloat, kAudioFormatFlagIsPacked,
+        kAudioFormatLinearPCM, kAudioHardwareNoError, kAudioHardwarePropertyDefaultInputDevice,
         kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyElementMaster,
         kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput,
         kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject, AudioDeviceID,
@@ -574,8 +574,9 @@ mod macos {
                 &mut format as *mut _ as *mut _,
             )
         };
+        let flags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
         let floats = format.mFormatID == kAudioFormatLinearPCM
-            && format.mFormatFlags & kAudioFormatFlagIsFloat != 0
+            && format.mFormatFlags & flags == flags
             && format.mBitsPerChannel == 32;
         let usable = format.mSampleRate >= 1.0 && format.mChannelsPerFrame > 0;
         (status == kAudioHardwareNoError as OSStatus && floats && usable)
