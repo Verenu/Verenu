@@ -6,7 +6,7 @@
 //!
 //! This file does not touch the network, so tests can put anything between two offices.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -168,7 +168,7 @@ fn whereabouts(peer: &str, from: SocketAddr, known: Option<SocketAddr>) -> Socke
 
 /// What this device says about itself, and what each other device has read of it.
 #[derive(Default)]
-struct Facts { here: Vec<SocketAddrV4>, name: String, places: HashMap<String, Vec<SocketAddrV4>>, names: HashMap<String, String> }
+struct Facts { here: Vec<SocketAddrV4>, name: String, places: HashMap<String, Vec<SocketAddrV4>>, names: HashMap<String, String>, answers: HashSet<String> }
 
 impl Facts {
     fn untold(&self, peer: &str) -> Option<Fact> {
@@ -511,6 +511,7 @@ impl Office {
         contact.missed = 0;
         if let Some(fact) = heard.told {
             self.facts.note(peer, fact);
+            self.facts.answers.insert(peer.to_string());
             contact.tell = self.facts.untold(peer).map(|_| (0, now));
         }
         if contact.tell.is_none() { contact.tell = self.facts.plan(peer, now); }
@@ -569,6 +570,9 @@ impl Office {
                     if failed < 2 && line.attempts() == 2 && addresses.len() > 1 { contact.race = Some(now); }
                     if let Some((tries, next)) = contact.tell.as_mut().filter(|(_, next)| *next <= now && !line.in_trouble() && contact.ending.is_none()) {
                         if *tries < TELLS {
+                            // Tells a build that does not know the packet from a device that is asleep.
+                            // It goes first, because a line drops what a later packet has overtaken.
+                            if *tries + 1 == TELLS { packets.push(line.ping(false)); }
                             match self.facts.untold(peer) {
                                 Some(Fact::Places) => packets.push(line.tell_places(&self.facts.here)),
                                 Some(Fact::Name) => packets.push(line.tell_name(&self.facts.name)),
@@ -576,11 +580,10 @@ impl Office {
                             }
                             *tries += 1;
                             contact.told = now;
-                            // Tells a build that does not know the packet from a device that is asleep.
-                            if *tries == TELLS { packets.push(line.ping(false)); }
                             *next = now + line.way.patience(0, now).max(Duration::from_secs(1)) * 2;
-                        } else if line.way.heard().is_none_or(|heard| heard < contact.told) {
-                            // Goes on when there is a sign of life.
+                        } else if line.way.heard().is_none_or(|heard| heard < contact.told) || self.facts.answers.remove(peer) {
+                            // Goes on when there is a sign of life. A build that has answered before
+                            // knows the packet, so all three got lost.
                             contact.tell = None;
                         } else {
                             // This build does not know the packet. It may know the next one.

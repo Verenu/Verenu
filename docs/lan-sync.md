@@ -231,9 +231,11 @@ port. A stranger does see that some device at this address uses Verenu. The pack
 leave the local network.
 
 Versions up to 0.21.0 noted no addresses at all, because every device was visible all the
-time. A device that knows no address for a paired one asks the same group for it, with 27
+time. A device that knows no address that works for a paired one, and has no key to call it either, asks the same group for it, with 27
 bytes: a random number, its port, and a hash over those and the certificate fingerprints of
-both devices. Only the other device can check the hash. It then connects, which still takes
+both devices. The other device recognizes itself by the hash. Somebody who has connected to
+both devices before and kept their certificates could do the same, but learns no more than by
+connecting to this address again, since a certificate has the device's ID in it. The device then connects, which still takes
 the right certificate. This happens after 0, 5, 15, and 45 seconds and then every 10 minutes,
 again from the start after a change of network, and ends once the two have met. If only one of
 the two was updated, the older one cannot see it any more, so the newer one makes the contact.
