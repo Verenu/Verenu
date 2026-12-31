@@ -7,7 +7,7 @@
 use super::audio_status::Status;
 use super::card::{card_rows, row_time, trouble_of, trouble_text, Key, Row, MAX_ROWS};
 use super::controller::{Model, State, View};
-use super::glyphs::{clockwise, glyph, Glyph, Stroke, STROKES};
+use super::glyphs::{clockwise, glyph, Glyph, Stroke, STROKES, BEND_TIME};
 use super::layout::{
     anchors, bar_sizing, describe, ellipsis, held, resized, Button, Face, Input, Layout, Tone, BUTTONS, CANVAS_H, CANVAS_W, EDGE_GAP,
     LINE, ROW as ROW_H, TIME_W,
@@ -185,6 +185,10 @@ pub(super) struct Engine {
     voicing: bool,
     voiced: u32,
     chasing: f64,
+    /// The strokes make up a circle, also while it fades away.
+    circling: bool,
+    /// How much they bend for it, from 0 to 1.
+    pub(super) circle: f64,
     /// A model is loading, for this many seconds, and how much of its finish is left to show.
     filling: bool,
     filled: f64,
@@ -300,6 +304,8 @@ impl Engine {
             voicing: false,
             voiced: 0,
             chasing: 0.0,
+            circling: false,
+            circle: 0.0,
             filling: false,
             filled: 0.0,
             bloom: 0.0,
@@ -424,6 +430,7 @@ impl Engine {
         let g = self.glyph(l.glyph);
         let bars = matches!(l.glyph, Glyph::Row | Glyph::Column | Glyph::Stack);
         self.voicing = self.state.is_listening() && bars;
+        self.circling = matches!(l.glyph, Glyph::Ring | Glyph::Dial);
         self.chasing = match l.glyph {
             Glyph::Spokes => 0.95,
             Glyph::Ring => 0.8,
@@ -1199,6 +1206,7 @@ impl Engine {
         }
         let waiting = self.state != State::Idle && self.swapping.is_none() && self.open_gates(now);
         let still = self.springs.advance(dt);
+        self.circle = (self.circle + (if self.circling { dt } else { -dt }) / BEND_TIME).clamp(0.0, 1.0);
         let counting = self.tell_time(now);
         if let Some(which) = self.swapping.filter(|which| self.springs.position[*which] < HIDDEN) {
             let mark_faded = which == VEIL;
@@ -1218,7 +1226,7 @@ impl Engine {
             self.said.push(Said::Hidden);
             return;
         }
-        self.awake = !still || waiting || self.swapping.is_some() || self.voicing || self.filling || self.chasing > 0.0;
+        self.awake = !still || waiting || self.swapping.is_some() || self.voicing || self.filling || self.chasing > 0.0 || self.circle != f64::from(u8::from(self.circling));
         // Nothing moves, so the time alone needs only as many frames as it has digits.
         if !self.awake && counting {
             self.count_at = Some(now + 100.0);

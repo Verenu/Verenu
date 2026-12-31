@@ -26,7 +26,7 @@ pub use focused_text::{
     read_focused_text, read_focused_text_probe, read_injection_context_probe, FocusedTextProbe,
 };
 pub use monitor::start_monitor;
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) use monitor::is_watching;
 use monitor::*;
 pub use rejection::{start_cache_rejection_monitor, start_rejection_monitor};

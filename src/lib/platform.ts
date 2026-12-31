@@ -31,7 +31,7 @@ export const isAndroid = explicitAndroid || (!isTauriWebView && isTouchPhone);
 export const isLinuxDesktop = isLinux && !isAndroid;
 export const isWindows = isWindowsUserAgent && !isAndroid;
 /** Where the pill is drawn by Verenu itself, and Web pill in Settings brings its page back. The same as `NATIVE_PILL` in `src-tauri/build.rs`. */
-export const hasNativePill = isLinuxDesktop || isWindows;
+export const hasNativePill = isLinuxDesktop || isMac || isWindows;
 export const isMobile = isAndroid;
 export const isTouchDevice =
 	typeof window !== 'undefined' &&

@@ -24,6 +24,9 @@ use tauri::{AppHandle, Listener, Manager, PhysicalPosition, PhysicalSize};
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod system;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod system;
 #[cfg(target_os = "windows")]
 #[path = "windows.rs"]
 mod system;

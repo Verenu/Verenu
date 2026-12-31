@@ -51,7 +51,7 @@ pub fn snapshot() -> Vec<ModelPerformance> {
         .unwrap_or_default()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub fn restore(samples: Vec<ModelPerformance>) {
     if let Ok(mut known) = SAMPLES.get_or_init(Default::default).lock() {
         known.extend(samples.into_iter().map(|sample| (format!("{}/{}", sample.task, sample.id), sample)));

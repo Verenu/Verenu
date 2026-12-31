@@ -148,8 +148,10 @@ pub(crate) fn start_frontend_watchdog(app: &AppHandle, _readiness: FrontendReadi
     if !crate::pipeline::failover::offer_restored_capture_pill(app) {
         crate::pipeline::initialize_pill(app);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     if crate::lean_tray::is_continuation() {
+        #[cfg(target_os = "macos")]
+        crate::system::mac_app::warm_up();
         if crate::lean_tray::opens_window() {
             show_main_window(app);
         }

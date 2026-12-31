@@ -205,6 +205,45 @@ fn clipping_advice(stats: &InputLevelStats, gain: f32) -> &'static str {
     }
 }
 
+fn find_microphone(name: Option<String>) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
+    let host = cpal::default_host();
+    #[cfg(target_os = "macos")]
+    if let Some(found) = name.is_none().then(|| quick_default_microphone(&host)).flatten() {
+        return Ok(found);
+    }
+    let device = if let Some(name) = name {
+        host.input_devices()?
+            .find(|d| d.name().map(|n| n == name).unwrap_or(false))
+            .or_else(|| host.default_input_device())
+            .context("No input device available")?
+    } else {
+        host.default_input_device()
+            .context("No input device available")?
+    };
+    let config = device.default_input_config()?;
+    Ok((device, config))
+}
+
+/// The default microphone with the same format as `default_input_config`, about 20 ms sooner.
+/// cpal also opens an audio unit to learn which buffer sizes it allows, which a recording never
+/// uses. `None` if anything is unusual or changes meanwhile.
+#[cfg(target_os = "macos")]
+fn quick_default_microphone(host: &cpal::Host) -> Option<(cpal::Device, cpal::SupportedStreamConfig)> {
+    let format = crate::system::volume::default_input_format()?;
+    let device = host.default_input_device()?;
+    // Unchanged on both sides, so the device in between is the one that was asked.
+    if crate::system::volume::default_input_format()? != format {
+        return None;
+    }
+    let config = cpal::SupportedStreamConfig::new(
+        format.channels,
+        cpal::SampleRate(format.sample_rate),
+        cpal::SupportedBufferSize::Unknown,
+        cpal::SampleFormat::F32,
+    );
+    Some((device, config))
+}
+
 /// Cheap check that does not open or list devices.
 pub(crate) fn has_input_device() -> bool {
     cpal::default_host().default_input_device().is_some()
@@ -639,6 +678,7 @@ pub struct RecordingResult {
     pub termination: RecordingTermination,
     /// The on-disk recovery copy is incomplete.
     pub recovery_write_failed: bool,
+    pub speech_model: Option<crate::media::vad::SpeechModel>,
     /// Whether echo cancellation ran throughout, or `None` when it was off.
     #[cfg(target_os = "linux")]
     pub echo_outcome: Option<std::result::Result<(), crate::media::pipewire_echo::EchoProblem>>,
@@ -652,8 +692,8 @@ pub enum RecordingTermination {
     StreamError,
 }
 
-/// Samples, why capture ended, raw input level, and whether the recovery copy failed.
-type ProcessedAudio = (Vec<f32>, RecordingTermination, f32, bool);
+/// Samples, why capture ended, raw input level, whether the recovery copy failed, and the speech model.
+type ProcessedAudio = (Vec<f32>, RecordingTermination, f32, bool, Option<crate::media::vad::SpeechModel>);
 
 struct ProcessingWorker {
     stop: Arc<AtomicBool>,
@@ -844,7 +884,7 @@ impl RecordingSession {
         echo_cancellation: bool,
         realtime_sender: Option<crate::media::realtime_reuse::AudioSender>,
     ) -> Result<Self> {
-        #[cfg(target_os = "linux")]
+        #[cfg(lean_tray)]
         crate::lean_tray::recorded();
         // Started before the microphone, so the reference covers its first samples.
         #[cfg(target_os = "linux")]
@@ -857,17 +897,7 @@ impl RecordingSession {
         if echo_cancellation {
             anyhow::bail!("Echo cancellation is not available on this platform");
         }
-        let host = cpal::default_host();
-        let device = if let Some(name) = device_name {
-            host.input_devices()?
-                .find(|d| d.name().map(|n| n == name).unwrap_or(false))
-                .or_else(|| host.default_input_device())
-                .context("No input device available")?
-        } else {
-            host.default_input_device()
-                .context("No input device available")?
-        };
-        let config = device.default_input_config()?;
+        let (device, config) = find_microphone(device_name)?;
         let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(1);
         let (result_tx, result_rx) = mpsc::sync_channel(1);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
@@ -1177,7 +1207,7 @@ impl RecordingSession {
                     }
                 }
                 log_input_levels(&input_levels, gain);
-                (samples_16k, termination, input_levels.rms(), recovery_write_failed)
+                (samples_16k, termination, input_levels.rms(), recovery_write_failed, live_vad.into_model())
             });
             let worker = ProcessingWorker {
                 stop: Arc::clone(&stop_processing),
@@ -1268,7 +1298,7 @@ impl RecordingSession {
             raw_level_w.store(0f32.to_bits(), Ordering::Relaxed);
             stop_processing.store(true, Ordering::Relaxed);
 
-            let (samples_16k, termination, raw_rms, recovery_write_failed) = match worker.finish() {
+            let (samples_16k, termination, raw_rms, recovery_write_failed, speech_model) = match worker.finish() {
                 Ok(samples) => samples,
                 Err(_) => {
                     let _ =
@@ -1304,6 +1334,7 @@ impl RecordingSession {
                         raw_rms,
                         termination,
                         recovery_write_failed,
+                        speech_model,
                         #[cfg(target_os = "linux")]
                         echo_outcome: echo_cancellation
                             .then(|| echo_problem.get().map_or(Ok(()), |problem| Err(*problem))),
@@ -1878,7 +1909,7 @@ mod tests {
                     std::thread::yield_now();
                 }
                 drop(worker_retained);
-                (Vec::new(), super::RecordingTermination::Complete, 0.0, false)
+                (Vec::new(), super::RecordingTermination::Complete, 0.0, false, None)
             })),
         };
         drop(worker);
@@ -2076,6 +2107,19 @@ mod tests {
         assert!(clipping_advice(&hot_mic, 2.0).contains("lower the system microphone volume"));
         let unity = level_stats_for_sine(0.5, 1.0);
         assert!(clipping_advice(&unity, 1.0).contains("lower the system microphone volume"));
+    }
+
+    // Needs a microphone to compare anything; a machine without one passes.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_quick_format_is_the_one_cpal_finds() {
+        use cpal::traits::DeviceTrait;
+        let host = cpal::default_host();
+        let Some((device, quick)) = super::quick_default_microphone(&host) else { return };
+        let full = device.default_input_config().unwrap();
+        assert_eq!(quick.config(), full.config());
+        assert_eq!(quick.sample_format(), full.sample_format());
+        eprintln!("compared {quick:?} with {full:?}");
     }
 
     #[test]

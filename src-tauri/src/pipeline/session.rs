@@ -423,6 +423,8 @@ pub fn start_recording_session_ex_with_context(
     options: RecordingStartOptions,
     captured_context: Option<ResolvedContextIdentity>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let _urgent = crate::system::mac_app::Urgent::begin();
     open_recording(app, state, pill_state, handless, options, captured_context)
         // The recording before it may have left this to the new one.
         .inspect_err(|_| super::stages_transcription::note_recording_ended(app))

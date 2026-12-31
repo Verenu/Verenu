@@ -220,6 +220,13 @@ impl LiveSpeechDetector {
         self.speech_confirmed
     }
 
+    /// Its model for the next check, unless it never loaded or failed.
+    pub fn into_model(self) -> Option<SpeechModel> {
+        let mut vad = self.vad?;
+        transcribe_rs::vad::Vad::reset(&mut vad);
+        Some(SpeechModel(vad))
+    }
+
     /// Without the speech model `speech_active` stays false, which says nothing.
     pub fn has_model(&self) -> bool {
         self.vad.is_some()
@@ -253,15 +260,27 @@ fn gain_leniency_scale(active_gain: f32) -> f32 {
     }
 }
 
+/// A loaded speech model that remembers nothing it heard. Loading takes most of the time of
+/// a check, so the recording hands over the one it used.
+pub struct SpeechModel(transcribe_rs::vad::SileroVad);
+
+impl SpeechModel {
+    fn load() -> anyhow::Result<Self> {
+        // `scan_for_speech` compares the probabilities itself, so this threshold is not used.
+        transcribe_rs::vad::SileroVad::new(&staged_model_path()?, SPEECH_PROBABILITY_THRESHOLD)
+            .map(Self)
+            .map_err(|e| anyhow::anyhow!("failed to load Silero VAD model: {e}"))
+    }
+}
+
+/// Loads the speech model if there is none to reuse.
 pub fn analyze_speech_with_sensitivity(
+    model: Option<SpeechModel>,
     samples_16k: &[f32],
     active_gain: f32,
     sensitivity_level: u8,
 ) -> anyhow::Result<SpeechDetectionResult> {
-    let probability_threshold = speech_probability_threshold(sensitivity_level);
-    let model_path = staged_model_path()?;
-    let mut vad = transcribe_rs::vad::SileroVad::new(&model_path, probability_threshold)
-        .map_err(|e| anyhow::anyhow!("failed to load Silero VAD model: {e}"))?;
+    let SpeechModel(mut vad) = model.map_or_else(SpeechModel::load, Ok)?;
 
     scan_for_speech(samples_16k, active_gain, sensitivity_level, |frame| {
         vad.speech_probability(frame)
@@ -409,7 +428,7 @@ mod tests {
     #[test]
     fn analyze_speech_on_digital_silence_finds_no_speech() {
         let silence = vec![0.0f32; 16_000];
-        let result = analyze_speech_with_sensitivity(&silence, store::DEFAULT_MIC_GAIN, 0)
+        let result = analyze_speech_with_sensitivity(None, &silence, store::DEFAULT_MIC_GAIN, 0)
             .expect("model should load and run on staged path");
         assert!(!result.contains_speech);
     }
@@ -431,7 +450,7 @@ mod tests {
                 }
             })
             .collect();
-        let normal = analyze_speech_with_sensitivity(&clicks, store::DEFAULT_MIC_GAIN, 0)
+        let normal = analyze_speech_with_sensitivity(None, &clicks, store::DEFAULT_MIC_GAIN, 0)
             .expect("normal check");
         assert!(
             normal.contains_speech,
@@ -442,6 +461,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
     fn recorded_speech_is_clear_speech() {
         let wav = include_bytes!("../../../resources/model-speed-sample.wav");
         let speech: Vec<f32> = hound::WavReader::new(wav.as_slice())
@@ -450,6 +470,15 @@ mod tests {
             .map(|sample| f32::from(sample.expect("sample")) / 32_768.0)
             .collect();
         assert!(has_clear_speech(&speech).expect("clear speech check"));
+
+        // The model of a recording starts over, as if it had heard nothing.
+        let mut recording = LiveSpeechDetector::new(store::DEFAULT_MIC_GAIN);
+        recording.push(&speech);
+        let SpeechModel(mut reused) = recording.into_model().expect("model");
+        let SpeechModel(mut fresh) = SpeechModel::load().expect("model");
+        for frame in speech.chunks_exact(FRAME_SAMPLES) {
+            assert_eq!(reused.speech_probability(frame).unwrap(), fresh.speech_probability(frame).unwrap());
+        }
     }
 
     #[test]
@@ -665,7 +694,7 @@ mod tests {
             assert_matches_full_scan(&probabilities);
             for (gain, level) in [(store::DEFAULT_MIC_GAIN, 0), (store::MAX_MIC_GAIN, 4)] {
                 assert_eq!(
-                    analyze_speech_with_sensitivity(samples, gain, level)
+                    analyze_speech_with_sensitivity(None, samples, gain, level)
                         .expect("scan")
                         .contains_speech,
                     full_scan_verdict(&probabilities, gain, level),

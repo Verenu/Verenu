@@ -135,7 +135,7 @@ pub fn since_last_paste() -> SinceLastPaste {
 
 /// Returns once nobody has used the keyboard or mouse for `pause`. False when this system
 /// cannot tell, or soon after `goes_on` says no. Blocks, and learns nothing but that moment.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub fn wait_for_pause(pause: Duration, goes_on: impl Fn() -> bool) -> bool {
     system::wait_for_pause(pause, goes_on).unwrap_or(false)
 }
@@ -379,6 +379,18 @@ mod system {
             });
         if spawned.is_err() {
             RUNNING.store(false, Ordering::Release);
+        }
+    }
+
+    /// Asks again as soon as the pause could be over, and looks at `goes_on` in between.
+    #[cfg(lean_tray)]
+    pub(super) fn wait_for_pause(pause: Duration, goes_on: impl Fn() -> bool) -> Option<bool> {
+        loop {
+            let left = pause.saturating_sub(last_input_age()?);
+            if left.is_zero() || !goes_on() {
+                return Some(left.is_zero());
+            }
+            std::thread::sleep(left.min(Duration::from_secs(1)));
         }
     }
 

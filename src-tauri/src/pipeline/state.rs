@@ -411,7 +411,7 @@ pub(crate) fn is_dictating(app: &AppHandle) -> bool {
 
 /// Whether nothing of a dictation is left to do or to offer: none runs, the pill has left,
 /// and no recording waits for Undo or Retry.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn rests(app: &AppHandle) -> bool {
     let fresh = |at: std::time::Instant, window| at.elapsed() < window;
     !super::pill::is_on_screen()

@@ -167,7 +167,7 @@ use gates::{
 };
 #[cfg(desktop)]
 pub(crate) use pill::initialize_pill;
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) use pill::pill_is_page;
 #[cfg(native_pill)]
 pub(crate) use pill::replace_pill;
@@ -328,8 +328,10 @@ pub async fn transcribe_input_only(app: AppHandle, state: SharedState) -> anyhow
         rms,
         raw_rms,
         stream_error,
+        speech_model,
         ..
     } = stopped_capture;
+    drop(speech_model);
     let gate_rms = effective_recording_rms(rms, raw_rms, active_gain);
     if stream_error {
         telemetry.input_health("capture_stream_failed");
@@ -776,6 +778,7 @@ async fn work_on_recording(recording: StoppedRecording) {
             raw_rms: rms,
             stream_error: false,
             recovery_write_failed: false,
+            speech_model: None,
         })
     } else if let Some(session) = session {
         stop_and_capture_audio(&app, session, exclusive_mic_session_id).await
@@ -801,6 +804,7 @@ async fn work_on_recording(recording: StoppedRecording) {
         mut raw_rms,
         stream_error,
         recovery_write_failed,
+        speech_model,
     } = stopped_capture;
     if recovery_write_failed {
         ids.recovery = None;
@@ -968,6 +972,7 @@ async fn work_on_recording(recording: StoppedRecording) {
     let vad_handle = tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
         let result = crate::media::vad::analyze_speech_with_sensitivity(
+            speech_model,
             &vad_samples,
             active_gain,
             sensitivity_level,

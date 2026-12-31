@@ -49,7 +49,7 @@ impl Grant {
 }
 
 /// Access until a certain time is never on disk. This is for the next copy of the same process.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 #[derive(Debug, serde::Deserialize, Serialize)]
 pub(crate) struct Kept {
     digest: Digest,
@@ -208,9 +208,24 @@ impl AppAccess {
         Ok(Self(Arc::new(Mutex::new(Store { grants, undeleted: HashMap::new(), recording: None, database }))))
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     pub(crate) fn kept(&self) -> Vec<Kept> {
-        self.lock().grants.iter().filter_map(|(digest, grant)| Some(Kept {
+        Self::kept_of(&self.lock())
+    }
+
+    /// The same, at the very end. Whoever wants to give or take access from here on waits
+    /// until this copy is gone, instead of being told that it worked.
+    #[cfg(lean_tray)]
+    pub(crate) fn kept_for_good(&self) -> Vec<Kept> {
+        let store = self.lock();
+        let kept = Self::kept_of(&store);
+        std::mem::forget(store);
+        kept
+    }
+
+    #[cfg(lean_tray)]
+    fn kept_of(store: &Store) -> Vec<Kept> {
+        store.grants.iter().filter_map(|(digest, grant)| Some(Kept {
             digest: *digest,
             id: grant.id.clone(),
             name: grant.name.clone(),
@@ -223,7 +238,7 @@ impl AppAccess {
         })).collect()
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     pub(crate) fn restore(&self, kept: Vec<Kept>) {
         let mut store = self.lock();
         for grant in kept {
@@ -244,7 +259,7 @@ impl AppAccess {
     }
 
     /// Whether ended access is still on disk. It would come back with the next copy.
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     pub(crate) fn has_undeleted(&self) -> bool {
         !self.lock().undeleted.is_empty()
     }
@@ -393,7 +408,7 @@ impl AppAccess {
 
 pub(crate) fn manage(app: &AppHandle) -> anyhow::Result<()> {
     let access = AppAccess::open(&crate::app_data_dir().join("agent-grants.db"))?;
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     access.restore(crate::lean_tray::access());
     app.manage(access);
     Ok(())
@@ -484,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     fn temporary_grants_reach_the_next_copy_and_still_expire() {
         let path = TempDatabase::new();
         let mut access = AppAccess::open(&path.0).unwrap();

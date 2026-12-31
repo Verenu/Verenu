@@ -28,8 +28,9 @@ The script measures four states, three times each a second apart, and keeps the
 middle one:
 
 1. 20 seconds after a fresh launch, with the window open
-2. 30 seconds after closing the window to the tray. On Linux, Verenu turns into
-   a fresh copy without the web engine about 15 seconds after the window closes
+2. 30 seconds after closing the window to the tray. On Linux and
+   macOS, Verenu turns into a fresh copy without the web engine about 15 seconds
+   after the window closes
 3. 5 seconds after a dictation through the mock provider
 4. 3 minutes after that
 

@@ -105,7 +105,7 @@ pub(crate) fn manage(app: &AppHandle) {
     app.manage(AppDictations::default());
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn has_sessions(app: &AppHandle) -> bool {
     app.try_state::<AppDictations>().is_some_and(|sessions| sessions.lock().iter().any(|session| !session.expired(Instant::now())))
 }
@@ -189,6 +189,8 @@ pub(crate) async fn start(
 }
 
 fn open(app: &AppHandle, session: &AppSession) -> Result<(), StartError> {
+    #[cfg(target_os = "macos")]
+    let _urgent = crate::system::mac_app::Urgent::begin();
     if is_busy(app)
         || app
             .state::<AppDictations>()

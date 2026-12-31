@@ -247,13 +247,15 @@ fn confirm_current_windows_mute() -> Result<bool, String> {
 #[cfg(target_os = "macos")]
 mod macos {
     use coreaudio::sys::{
-        kAudioDevicePropertyHogMode, kAudioDevicePropertyMute, kAudioDevicePropertyVolumeScalar,
-        kAudioHardwareNoError, kAudioHardwarePropertyDefaultInputDevice,
+        kAudioDevicePropertyHogMode, kAudioDevicePropertyMute, kAudioDevicePropertyStreamFormat,
+        kAudioDevicePropertyVolumeScalar, kAudioFormatFlagIsFloat, kAudioFormatFlagIsPacked,
+        kAudioFormatLinearPCM, kAudioHardwareNoError, kAudioHardwarePropertyDefaultInputDevice,
         kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyElementMaster,
-        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
-        AudioDeviceID, AudioObjectGetPropertyData, AudioObjectHasProperty,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput,
+        kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject, AudioDeviceID,
+        AudioObjectGetPropertyData, AudioObjectHasProperty,
         AudioObjectIsPropertySettable, AudioObjectPropertyAddress, AudioObjectSetPropertyData,
-        Boolean, OSStatus,
+        AudioStreamBasicDescription, Boolean, OSStatus,
     };
     use std::mem;
     use std::ptr::null;
@@ -556,6 +558,35 @@ mod macos {
         }
     }
 
+    pub(super) fn default_input_format() -> Option<super::DefaultInputFormat> {
+        let device_id = default_input_device().ok()?;
+        let address =
+            property_address(kAudioDevicePropertyStreamFormat, kAudioObjectPropertyScopeInput);
+        let mut format: AudioStreamBasicDescription = unsafe { mem::zeroed() };
+        let mut data_size = mem::size_of::<AudioStreamBasicDescription>() as u32;
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                device_id,
+                &address as *const _,
+                0,
+                null(),
+                &mut data_size,
+                &mut format as *mut _ as *mut _,
+            )
+        };
+        let flags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+        let floats = format.mFormatID == kAudioFormatLinearPCM
+            && format.mFormatFlags & flags == flags
+            && format.mBitsPerChannel == 32;
+        let usable = format.mSampleRate >= 1.0 && format.mChannelsPerFrame > 0;
+        (status == kAudioHardwareNoError as OSStatus && floats && usable)
+            .then_some(super::DefaultInputFormat {
+                device_id,
+                sample_rate: format.mSampleRate as u32,
+                channels: format.mChannelsPerFrame as u16,
+            })
+    }
+
     fn get_i32_property(
         device_id: AudioDeviceID,
         selector: u32,
@@ -840,6 +871,20 @@ pub fn unmute() {
     if let Err(err) = muted.end(restore_windows_endpoint) {
         log::warn!("Failed to unmute system audio; restoration will be retried: {err}");
     }
+}
+
+#[cfg(target_os = "macos")]
+#[derive(PartialEq, Eq)]
+pub(crate) struct DefaultInputFormat {
+    device_id: u32,
+    pub(crate) sample_rate: u32,
+    pub(crate) channels: u16,
+}
+
+/// How the default microphone gives its sound, if that is ordinary 32-bit floats.
+#[cfg(target_os = "macos")]
+pub(crate) fn default_input_format() -> Option<DefaultInputFormat> {
+    macos::default_input_format()
 }
 
 #[cfg(target_os = "macos")]

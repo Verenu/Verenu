@@ -28,6 +28,45 @@ static RUNTIME_DOCK_ICON: OnceLock<Mutex<Vec<u8>>> = OnceLock::new();
 
 static ACCESSIBILITY_VERIFIED: AtomicBool = AtomicBool::new(false);
 
+extern "C" {
+    fn qos_class_self() -> u32;
+    fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+}
+
+/// While this lives, macOS treats what the thread does as something the user waits for.
+/// Otherwise each question to a system service takes longer on a Mac that has little to do.
+pub(crate) struct Urgent(u32);
+
+impl Urgent {
+    const USER_INTERACTIVE: u32 = 0x21;
+    const DEFAULT: u32 = 0x15;
+
+    pub(crate) fn begin() -> Self {
+        let before = unsafe { qos_class_self() };
+        unsafe { pthread_set_qos_class_self_np(Self::USER_INTERACTIVE, 0) };
+        // A thread cannot go back to having no class.
+        Self(if before == 0 { Self::DEFAULT } else { before })
+    }
+}
+
+impl Drop for Urgent {
+    fn drop(&mut self) {
+        unsafe { pthread_set_qos_class_self_np(self.0, 0) };
+    }
+}
+
+/// Uses once what every dictation starts with, so the first one after a quiet restart does
+/// not wait for it. Only looks: it asks the user nothing, changes nothing, and opens nothing.
+pub(crate) fn warm_up() {
+    std::thread::spawn(|| {
+        crate::commands::check_accessibility_permission(false);
+        microphone_permission_status();
+        crate::media::audio::has_input_device();
+        // Not through the cache, which tells the next one who asks that the list is new.
+        crate::system::apps::list_installed_apps();
+    });
+}
+
 pub fn mark_accessibility_verified() {
     ACCESSIBILITY_VERIFIED.store(true, Ordering::SeqCst);
 }
@@ -768,4 +807,23 @@ unsafe fn nsstring_to_string(ns: *mut AnyObject) -> Option<String> {
         return None;
     }
     Some(CStr::from_ptr(utf8).to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_is_only_urgent_while_somebody_waits() {
+        std::thread::spawn(|| {
+            unsafe { pthread_set_qos_class_self_np(Urgent::DEFAULT, 0) };
+            let outer = Urgent::begin();
+            drop(Urgent::begin());
+            assert_eq!(unsafe { qos_class_self() }, Urgent::USER_INTERACTIVE);
+            drop(outer);
+            assert_eq!(unsafe { qos_class_self() }, Urgent::DEFAULT);
+        })
+        .join()
+        .unwrap();
+    }
 }

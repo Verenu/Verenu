@@ -37,7 +37,7 @@ struct MuteOwners {
     /// Other devices that were told yes, or are about to be.
     promised: usize,
     /// This process turns into its next copy, which would not know of a mute.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(lean_tray), allow(dead_code))]
     leaving: bool,
 }
 
@@ -51,7 +51,7 @@ impl MuteOwners {
         !self.leaving
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     fn leave(&mut self) -> bool {
         self.leaving = self.promised == 0 && self.remote.is_empty();
         self.leaving
@@ -111,7 +111,7 @@ mod mute_tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     fn a_mute_that_was_promised_holds_a_restart_back_and_none_is_promised_during_one() {
         let mut owners = MuteOwners::default();
         assert!(owners.promise());
@@ -309,12 +309,12 @@ impl Drop for RemoteMutePromise {
 }
 
 /// Promises nothing from now on. False while another device wants this one to be silent.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn refuse_remote_mutes() -> bool {
     MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).leave()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn allow_remote_mutes() {
     MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner()).leaving = false;
 }

@@ -48,6 +48,9 @@ pub(crate) const MAX_ACTIVE_MUTE_LEASES: usize = 64;
 pub(crate) fn pairing_busy(has_pending: bool, in_progress: &AtomicBool) -> bool {
     has_pending || in_progress.load(Ordering::Acquire)
 }
+/// No pairing may begin, as this process is about to turn into its next copy. A device that
+/// ends one is still heard.
+static PAIRING_HELD: AtomicBool = AtomicBool::new(false);
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(180);
 const PAIRING_PROMPT_LIFETIME: Duration = Duration::from_secs(180);
 const MAX_BACKOFF: Duration = Duration::from_secs(600);
@@ -993,6 +996,30 @@ impl SyncManager {
         }
     }
 
+    /// Tells every device that wants to pair that this one is busy, until `allow_pairing`.
+    /// False if one is pairing already, or if a wrong code still counts.
+    #[cfg(lean_tray)]
+    pub(crate) fn hold_pairing(&self) -> bool {
+        // Whoever starts pairing looks at all of this while holding this lock.
+        self.inner.pending.try_lock().is_ok_and(|pending| {
+            let free = !pairing_busy(pending.is_some(), &self.inner.pairing_in_progress) && self.inner.limits.codes_are_settled();
+            PAIRING_HELD.store(free, Ordering::Release);
+            free
+        })
+    }
+
+    #[cfg(lean_tray)]
+    pub(crate) fn allow_pairing(&self) {
+        PAIRING_HELD.store(false, Ordering::Release);
+    }
+
+    /// Whether the user or another device is in the middle of pairing, or a wrong code still
+    /// counts. The next copy of this process would forget it.
+    #[cfg(lean_tray)]
+    pub(crate) fn is_pairing(&self) -> bool {
+        !self.inner.limits.codes_are_settled() || self.inner.pending.try_lock().map_or(true, |pending| pairing_busy(pending.is_some(), &self.inner.pairing_in_progress))
+    }
+
     pub async fn start_pairing(&self, peer_uuid: String) -> Result<String> {
         let target = self
             .inner
@@ -1050,7 +1077,7 @@ impl SyncManager {
         let generation;
         {
             let mut pending = self.inner.pending.lock().await;
-            if pairing_busy(pending.is_some(), &self.inner.pairing_in_progress) {
+            if PAIRING_HELD.load(Ordering::Acquire) || pairing_busy(pending.is_some(), &self.inner.pairing_in_progress) {
                 return Err(anyhow!("a pairing is already in progress"));
             }
             generation = self
@@ -1464,12 +1491,6 @@ impl SyncManager {
             });
         }
         Ok(())
-    }
-
-    /// A code is on screen here or on the other device.
-    #[cfg(target_os = "linux")]
-    pub fn is_pairing(&self) -> bool {
-        self.inner.pairing_status.lock().is_ok_and(|pairing| pairing.as_ref().is_some_and(|pairing| pairing.phase != "failed"))
     }
 
     pub async fn cancel_pairing(&self) -> Result<()> {
@@ -2493,7 +2514,7 @@ async fn handle_incoming_pairing(
     let generation;
     {
         let mut pending = inner.pending.lock().await;
-        if pairing_busy(pending.is_some(), &inner.pairing_in_progress) {
+        if PAIRING_HELD.load(Ordering::Acquire) || pairing_busy(pending.is_some(), &inner.pairing_in_progress) {
             let _ = send_message(&mut tls, Message::PairBusy).await;
             return;
         }

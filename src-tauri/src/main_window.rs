@@ -31,7 +31,7 @@ static STAGE: Mutex<Stage> = Mutex::new(Stage { opening: false, leaving: false, 
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 
 /// A window must not open in a process that is about to turn into its next copy.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(lean_tray), allow(dead_code))]
 struct Stage {
     opening: bool,
     leaving: bool,
@@ -64,7 +64,7 @@ struct Frame {
 }
 
 /// What a fresh copy of the process needs so the next window is the same as without it.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Kept {
@@ -74,7 +74,7 @@ pub(crate) struct Kept {
     frame: Option<Frame>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn kept() -> Kept {
     Kept {
         waiting: lock(&WAITING).iter().map(|(event, payload)| (event.to_string(), payload.clone())).collect(),
@@ -84,7 +84,7 @@ pub(crate) fn kept() -> Kept {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn restore_kept(kept: Kept) {
     *lock(&WAITING) = kept.waiting;
     *lock(&KEPT) = kept.memory;
@@ -181,14 +181,14 @@ pub(crate) fn show(app: &AppHandle) {
 
 /// Keeps the window closed until the next copy of this process, or `stay`. False if there
 /// is one, or one is opening.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn leave(app: &AppHandle) -> bool {
     let mut stage = lock(&STAGE);
     stage.leaving = !stage.opening && page_is_gone(app);
     stage.leaving
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn stay(app: &AppHandle) {
     let wanted = {
         let mut stage = lock(&STAGE);
@@ -200,7 +200,7 @@ pub(crate) fn stay(app: &AppHandle) {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn is_wanted() -> bool {
     lock(&STAGE).wanted
 }
@@ -344,7 +344,7 @@ pub(crate) fn retire(app: &AppHandle) {
             }
             stop_what_the_page_started();
             log::info!("the main window and its page were closed");
-            #[cfg(target_os = "linux")]
+            #[cfg(lean_tray)]
             crate::lean_tray::settle(&owner, crate::lean_tray::Occasion::Window);
         });
     });

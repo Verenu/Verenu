@@ -37,6 +37,10 @@ pub(crate) struct Agent {
     gate: Arc<tokio::sync::Semaphore>,
 }
 
+/// Lets one request at a time change something.
+#[cfg(lean_tray)]
+struct Gate(Arc<tokio::sync::Semaphore>);
+
 impl Agent {
     pub(crate) fn app(&self) -> &AppHandle {
         &self.app
@@ -89,43 +93,103 @@ struct Identity {
 }
 
 /// Lets apps that found this run find its fresh copy at the same place, with the same secret.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(lean_tray), allow(dead_code))]
 #[derive(serde::Deserialize, Serialize)]
 pub(crate) struct Kept {
     port: u16,
     instance: String,
     secret: String,
     denied: VecDeque<TokenDigest>,
+    /// The file that takes connections. Those that come in between wait for the next copy.
+    #[serde(default)]
+    listener: Option<i32>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(lean_tray), allow(dead_code))]
 struct Port(u16);
 
-#[cfg(target_os = "linux")]
-pub(crate) fn kept(app: &AppHandle) -> Option<Kept> {
+/// A second hold on what takes the connections.
+#[cfg(lean_tray)]
+struct Entrance(std::net::TcpListener);
+
+#[cfg(lean_tray)]
+impl Kept {
+    /// Programs started from here do not get the port. None if there is no such file.
+    pub(crate) fn keep_from_children(&self) -> Option<i32> {
+        let number = self.listener.filter(|number| *number > 2)?;
+        (unsafe { libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC) } >= 0).then_some(number)
+    }
+
+    /// None if the file is not what it should be, so it has to be opened again.
+    fn entrance(&self) -> Option<std::net::TcpListener> {
+        use std::os::fd::{FromRawFd, IntoRawFd};
+        let number = self.keep_from_children()?;
+        unsafe {
+            let listener = std::net::TcpListener::from_raw_fd(number);
+            if listener.local_addr().is_ok_and(|address| address.port() == self.port && address.ip().is_loopback()) {
+                return Some(listener);
+            }
+            // Whatever it is, it belongs to somebody else.
+            let _ = listener.into_raw_fd();
+            None
+        }
+    }
+}
+
+/// The token in the environment. The next copy must not find it once the user took its access away.
+pub(crate) const TOKEN: &str = "VERENU_AGENT_TOKEN";
+static REVOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(lean_tray)]
+pub(crate) fn token_is_revoked() -> bool {
+    REVOKED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// What has to stay open for the next copy. Needs no lock.
+#[cfg(lean_tray)]
+pub(crate) fn kept_listener(app: &AppHandle) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    Some(app.try_state::<Entrance>()?.0.as_raw_fd())
+}
+
+/// `last` if this copy ends right after it. Whoever wants to change something then waits
+/// until it is gone.
+#[cfg(lean_tray)]
+pub(crate) fn kept(app: &AppHandle, last: bool) -> Option<Kept> {
     let identity = app.try_state::<Arc<Identity>>()?;
     let approvals = app.try_state::<Arc<Mutex<Approvals>>>()?;
     let approvals = approvals.lock().ok()?;
-    Some(Kept {
+    let kept = Kept {
         port: app.try_state::<Port>()?.0,
         instance: identity.instance.clone(),
         secret: identity.secret.clone(),
         denied: approvals.denied.clone(),
-    })
+        listener: kept_listener(app),
+    };
+    if last {
+        std::mem::forget(approvals);
+    }
+    Some(kept)
 }
 
 /// Asks the user nothing new until `ask_again`, or for good if this process turns into its
 /// next copy. False while the user has a request to answer, or refused one a moment ago: the
 /// limits on new requests count from there and must not start over.
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn stop_asking(app: &AppHandle) -> bool {
-    app.try_state::<Arc<Mutex<Approvals>>>().is_none_or(|approvals| approvals.lock().is_ok_and(|mut approvals| approvals.stop(Instant::now())))
+    let (Some(approvals), Some(gate)) = (app.try_state::<Arc<Mutex<Approvals>>>(), app.try_state::<Gate>()) else { return true };
+    // A change that another program asked for has to end first. The next one is told to try again.
+    let (Ok(mut approvals), Ok(permit)) = (approvals.lock(), gate.0.clone().try_acquire_owned()) else { return false };
+    let stopped = approvals.stop(Instant::now());
+    approvals.closed = stopped.then_some(permit);
+    stopped
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(lean_tray)]
 pub(crate) fn ask_again(app: &AppHandle) {
     if let Some(Ok(mut approvals)) = app.try_state::<Arc<Mutex<Approvals>>>().as_ref().map(|approvals| approvals.lock()) {
         approvals.stopped = false;
+        approvals.closed = None;
     }
 }
 
@@ -213,6 +277,9 @@ struct Approvals {
     prompts: VecDeque<Instant>,
     /// This process turns into its next copy, which would not know of a new request.
     stopped: bool,
+    /// Keeps changes away for as long.
+    #[cfg(lean_tray)]
+    closed: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
 struct Pending {
@@ -251,7 +318,7 @@ impl Client {
 }
 
 impl Approvals {
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     fn stop(&mut self, now: Instant) -> bool {
         self.expire(now);
         self.stopped = !(self.pending.is_some()
@@ -379,6 +446,7 @@ pub fn agent_revoke_all(app: AppHandle) -> Result<(), String> {
     let mut approvals = state.lock().map_err(|_| "Agent access unavailable")?;
     approvals.pending = None;
     approvals.legacy_token = None;
+    REVOKED.store(true, std::sync::atomic::Ordering::Release);
     let deleted = app_access::store(&app)?.revoke_all(|| app_dictation::owner_revoked(&app, None));
     app_access::emit_changed(&app);
     deleted
@@ -437,8 +505,17 @@ fn required_scopes(request: &Request) -> Vec<&'static str> {
 }
 
 pub fn start(app: AppHandle) -> anyhow::Result<()> {
+    // Taken over first, so whatever goes wrong from here on also closes the port.
+    #[cfg(lean_tray)]
+    let kept = crate::lean_tray::agents();
+    #[cfg(not(lean_tray))]
+    let kept: Option<Kept> = None;
+    #[cfg(lean_tray)]
+    let entrance = kept.as_ref().and_then(Kept::entrance);
+    #[cfg(not(lean_tray))]
+    let entrance = None;
     let access = app_access::store(&app).map_err(anyhow::Error::msg)?;
-    let token = std::env::var("VERENU_AGENT_TOKEN").ok();
+    let token = std::env::var(TOKEN).ok();
     let port: u16 = if let Some(ref token) = token {
         anyhow::ensure!(
             valid_token(token),
@@ -450,37 +527,41 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     } else {
         0
     };
-    #[cfg(target_os = "linux")]
-    let kept = crate::lean_tray::agents();
-    #[cfg(not(target_os = "linux"))]
-    let kept: Option<Kept> = None;
     let bind = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
     // Another program can have taken the port meanwhile. Then this run gets a new secret too.
-    let kept = kept.and_then(|kept| bind(kept.port).ok().map(|listener| (listener, kept)));
+    let kept = kept.and_then(|kept| entrance.or_else(|| bind(kept.port).ok()).map(|listener| (listener, kept)));
     let (listener, identity, denied) = match kept {
         Some((listener, kept)) => (listener, Identity { instance: kept.instance, secret: kept.secret }, kept.denied),
         None => (bind(port)?, Identity::new(), VecDeque::new()),
     };
     listener.set_nonblocking(true)?;
     let actual_port = listener.local_addr()?.port();
+    #[cfg(lean_tray)]
+    let entrance = Entrance(listener.try_clone()?);
+    let listener = {
+        let _runtime = tauri::async_runtime::handle().inner().enter();
+        LimitedListener::new(tokio::net::TcpListener::from_std(listener)?, MAX_CONNECTIONS, IDLE_LIMIT)
+    };
     app.manage(Port(actual_port));
     let identity = Arc::new(identity);
     publish_discovery(actual_port, &identity)?;
     app.manage(identity.clone());
     let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, denied, ..Default::default() }));
     app.manage(approvals.clone());
+    // Last, so a server that could not start leaves nothing open.
+    #[cfg(lean_tray)]
+    app.manage(entrance);
+    let gate = Arc::new(tokio::sync::Semaphore::new(1));
+    #[cfg(lean_tray)]
+    app.manage(Gate(gate.clone()));
     let state = Agent {
         app,
         identity,
         access,
         approvals,
-        gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        gate,
     };
     tauri::async_runtime::spawn(async move {
-        let listener = match tokio::net::TcpListener::from_std(listener) {
-            Ok(l) => LimitedListener::new(l, MAX_CONNECTIONS, IDLE_LIMIT),
-            Err(_) => return,
-        };
         let routes = Router::new()
             .route("/v1/invoke", post(invoke))
             .route("/v1/status", get(status).post(status))
@@ -1429,6 +1510,28 @@ mod tests {
             .unwrap();
         drop(permit);
     }
+    #[cfg(lean_tray)]
+    #[test]
+    fn the_next_copy_takes_over_the_open_port_and_nothing_else() {
+        use std::os::fd::{AsRawFd, IntoRawFd};
+        let entrance = |port, listener| {
+            Kept { port, instance: String::new(), secret: String::new(), denied: VecDeque::new(), listener }.entrance()
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let number = listener.into_raw_fd();
+        // A program that calls in between is answered by the next copy.
+        let waiting = std::net::TcpStream::connect(address).unwrap();
+        let next = entrance(address.port(), Some(number)).unwrap();
+        assert_eq!(next.accept().unwrap().1, waiting.local_addr().unwrap());
+        assert!(entrance(address.port() ^ 1, Some(number)).is_none());
+        let stray = std::fs::File::open("/dev/null").unwrap();
+        assert!(entrance(address.port(), Some(stray.as_raw_fd())).is_none());
+        assert!(entrance(address.port(), None).is_none());
+        assert_eq!(next.local_addr().unwrap(), address);
+        assert!(stray.metadata().is_ok());
+    }
+
     #[test]
     fn commands_have_explicit_permission_classification() {
         let commands = registry!(describe, unused_app, unused_request);
@@ -1655,7 +1758,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     fn no_request_is_taken_on_during_a_restart_and_an_open_one_holds_it_back() {
         let now = Instant::now();
         let mut approvals = Approvals::default();

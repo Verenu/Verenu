@@ -12,14 +12,16 @@
 //!
 //! What only lives in memory travels along in an unnamed file that is never on disk.
 use serde::{Deserialize, Serialize};
-use std::fs::File;
-use std::io::{Read, Seek, Write};
 use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd, RawFd};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::AppHandle;
+
+#[cfg_attr(target_os = "linux", path = "lean_tray/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "lean_tray/macos.rs")]
+mod system;
 
 const VARIABLE: &str = "VERENU_LEAN_TRAY";
 /// What left memory behind.
@@ -71,33 +73,6 @@ static INSTANCE: Mutex<Option<[OwnedFd; 2]>> = Mutex::new(None);
 static ARRIVED: OnceLock<Mutex<Luggage>> = OnceLock::new();
 static PACKED: AtomicI32 = AtomicI32::new(-1);
 
-/// The pipe and the folder that an AppImage's launcher left open in this process. It takes
-/// the program away again as soon as they are closed.
-static MOUNT: OnceLock<Vec<(RawFd, PathBuf)>> = OnceLock::new();
-
-/// What this process was started with and holds the folder of the AppImage in place.
-fn mount(folder: &Path) -> Vec<(RawFd, PathBuf)> {
-    let Ok(files) = std::fs::read_dir("/proc/self/fd") else { return Vec::new() };
-    files
-        .flatten()
-        .filter_map(|file| {
-            let number: RawFd = file.file_name().to_str()?.parse().ok()?;
-            let target = std::fs::read_link(file.path()).ok()?;
-            let given = number > 2 && unsafe { libc::fcntl(number, libc::F_GETFD) } == 0;
-            (given && (target.starts_with(folder) || target.to_string_lossy().starts_with("pipe:"))).then_some((number, target))
-        })
-        .collect()
-}
-
-/// Lets the next copy have them too, unless a number belongs to something else by now.
-fn pass_on(mount: &[(RawFd, PathBuf)]) {
-    for (number, target) in mount {
-        if std::fs::read_link(format!("/proc/self/fd/{number}")).is_ok_and(|now| now == *target) {
-            unsafe { libc::fcntl(*number, libc::F_SETFD, 0) };
-        }
-    }
-}
-
 /// Whether this copy continues an earlier one, so it is not a launch.
 pub(crate) fn is_continuation() -> bool {
     ARRIVED.get().is_some()
@@ -124,18 +99,12 @@ pub(crate) fn after_dictations(app: &AppHandle) {
 
 /// Reads what the copy before left. Runs before any thread starts.
 pub(crate) fn arrive() {
-    if let Some(folder) = std::env::var_os("APPDIR").filter(|folder| !folder.is_empty()) {
-        let _ = MOUNT.set(mount(Path::new(&folder)));
-    }
+    system::started();
     let Some(value) = std::env::var_os(VARIABLE) else { return };
     std::env::remove_var(VARIABLE);
     let mut numbers = value.to_str().unwrap_or_default().split(',').map_while(|value| value.parse::<RawFd>().ok()).filter(|number| *number > 2);
     let Some(number) = numbers.next() else { return };
-    // Only a file from `pack` counts, not whatever a stray variable points to.
-    let is_ours = std::fs::read_link(format!("/proc/self/fd/{number}")).is_ok_and(|path| path.to_string_lossy().starts_with("/memfd:verenu"));
-    if !is_ours {
-        return;
-    }
+    let Some(text) = system::load(number) else { return };
     if let (Some(lock), Some(listener)) = (numbers.next(), numbers.next()) {
         // A program started from here must not hold on to them.
         let files = [lock, listener].map(|number| unsafe {
@@ -144,15 +113,17 @@ pub(crate) fn arrive() {
         });
         *INSTANCE.lock().unwrap_or_else(|error| error.into_inner()) = Some(files);
     }
-    let mut text = Vec::new();
-    let read = unsafe { File::from_raw_fd(number) }.read_to_end(&mut text);
-    let luggage = match read.map_err(|error| error.to_string()).and_then(|_| serde_json::from_slice(&text).map_err(|error| error.to_string())) {
+    let luggage: Luggage = match text.map_err(|error| error.to_string()).and_then(|text| serde_json::from_slice(&text).map_err(|error| error.to_string())) {
         Ok(luggage) => luggage,
         Err(error) => {
             eprintln!("Verenu could not read what the copy before left: {error}");
             Luggage::default()
         }
     };
+    // Nor may it hold on to the port for other apps, which only starts to be served later.
+    if let Some(agents) = &luggage.agents {
+        agents.keep_from_children();
+    }
     let _ = ARRIVED.set(Mutex::new(luggage));
 }
 
@@ -218,7 +189,7 @@ pub(crate) fn settle(app: &AppHandle, occasion: Occasion) {
                 return;
             }
             // The next window starts this again when it closes.
-            if !crate::main_window::page_is_gone(&app) || executable().is_none() {
+            if !crate::main_window::page_is_gone(&app) || system::executable().is_none() {
                 break;
             }
             quiet = if nothing_would_be_lost(&app) { quiet + CHECK_EVERY } else { Duration::ZERO };
@@ -258,16 +229,21 @@ pub(crate) fn settle(app: &AppHandle, occasion: Occasion) {
 /// Ends this copy, unless something began in the meantime. From here on nothing that the
 /// user or another program starts is taken on and then forgotten: it waits for the next copy.
 fn depart(app: &AppHandle) -> std::io::Result<bool> {
+    // An update can have replaced the program while Verenu waited for a quiet moment.
+    if system::executable().is_none() {
+        return Ok(false);
+    }
     type Hold = (fn(&AppHandle) -> bool, fn(&AppHandle));
-    let holds: [Hold; 5] = [
+    let holds: [Hold; 6] = [
         (crate::instance_handoff::pause, crate::instance_handoff::resume),
         (crate::main_window::leave, crate::main_window::stay),
         (|_| crate::media::sound::refuse_remote_mutes(), |_| crate::media::sound::allow_remote_mutes()),
         (crate::agent_api::stop_asking, crate::agent_api::ask_again),
         (|app| nothing_would_be_lost(app) && crate::pipeline::hold_new_dictations(app), crate::pipeline::allow_new_dictations),
+        (hold_pairing, |app| { sync(app).inspect(|sync| sync.allow_pairing()); }),
     ];
     let held = holds.iter().take_while(|(hold, _)| hold(app)).count();
-    let packed = if held == holds.len() { pack(app).map(Some) } else { Ok(None) };
+    let packed = if held == holds.len() { pack(app, false).map(Some) } else { Ok(None) };
     if let Ok(Some(file)) = packed {
         PACKED.store(file.into_raw_fd(), Ordering::Release);
         app.exit(0);
@@ -277,10 +253,12 @@ fn depart(app: &AppHandle) -> std::io::Result<bool> {
     packed.map(|_| false)
 }
 
-/// The running program. None if an update has replaced it on disk: that must not start
-/// behind the user's back.
-fn executable() -> Option<PathBuf> {
-    std::fs::read_link("/proc/self/exe").ok().filter(|path| path.is_file())
+fn sync(app: &AppHandle) -> Option<tauri::State<'_, crate::sync::SyncManager>> {
+    tauri::Manager::try_state(app)
+}
+
+fn hold_pairing(app: &AppHandle) -> bool {
+    sync(app).is_none_or(|sync| sync.hold_pairing())
 }
 
 fn nothing_would_be_lost(app: &AppHandle) -> bool {
@@ -291,7 +269,7 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
         && !crate::system::local_model_download_running(app)
         && !crate::system::local_model_loaded(app)
         && !crate::app_dictation::has_sessions(app)
-        && !tauri::Manager::try_state::<crate::sync::SyncManager>(app).is_some_and(|sync| sync.is_pairing())
+        && !sync(app).is_some_and(|sync| sync.is_pairing())
         && !crate::app_access::store(app).is_ok_and(|access| access.has_undeleted())
         && !crate::api::auto_learn::is_watching()
         // The next dictation may continue the text of the last one.
@@ -299,28 +277,29 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
         && !crate::system::diagnostics::should_sample_resources()
 }
 
-fn pack(app: &AppHandle) -> std::io::Result<OwnedFd> {
+/// `last` if this copy ends right after it.
+fn pack(app: &AppHandle, last: bool) -> std::io::Result<OwnedFd> {
     use tauri::Manager;
-    let luggage = Luggage {
+    // Both stay locked if this is the last time, so they come last, and in the order in
+    // which everybody else takes them.
+    let shared = || {
+        let agents = crate::agent_api::kept(app, last);
+        let access = crate::app_access::store(app).map(|access| if last { access.kept_for_good() } else { access.kept() });
+        (agents, access.unwrap_or_default())
+    };
+    let mut luggage = Luggage {
         window: crate::main_window::kept(),
         open_window: crate::main_window::is_wanted(),
         checks: crate::background_checks::kept(),
-        access: crate::app_access::store(app).map(|access| access.kept()).unwrap_or_default(),
-        agents: crate::agent_api::kept(app),
         diagnostics: crate::system::diagnostics::kept(),
         dictations: crate::system::dictation_records::recent().into_iter().rev().collect(),
         models: crate::model_performance::snapshot(),
         only_wav: crate::api::upload::only_wav(),
         sensitivity: app.state::<crate::pipeline::SharedState>().lock().map(|state| state.adaptive_sensitivity_level).unwrap_or_default(),
+        ..Luggage::default()
     };
-    let number = unsafe { libc::memfd_create(c"verenu".as_ptr(), libc::MFD_CLOEXEC) };
-    if number < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let mut file = unsafe { File::from_raw_fd(number) };
-    file.write_all(&serde_json::to_vec(&luggage)?)?;
-    file.rewind()?;
-    Ok(file.into())
+    (luggage.agents, luggage.access) = shared();
+    system::store(&serde_json::to_vec(&luggage)?)
 }
 
 /// The last thing the exit handler does. Returns only if it did not work.
@@ -329,23 +308,27 @@ pub(crate) fn leave(app: &AppHandle) {
     if packed < 0 {
         return;
     }
-    // Something may have changed since, such as a wish for the window.
-    let mut files = vec![pack(app).map_or(packed, IntoRawFd::into_raw_fd)];
-    files.extend(crate::instance_handoff::keep(app).into_iter().flatten().map(IntoRawFd::into_raw_fd));
-    unsafe {
-        // Everything else closes with this copy, as libraries do not mark all their files.
-        libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC);
-        for file in &files {
-            libc::fcntl(*file, libc::F_SETFD, 0);
+    // Something may have changed since, such as a wish for the window. What was packed before
+    // can hold access that was taken away since, so without this the next copy starts anew.
+    let mut files = Vec::new();
+    match pack(app, true) {
+        Ok(file) => {
+            files.push(file.into_raw_fd());
+            files.extend(crate::instance_handoff::keep(app).into_iter().flatten().map(IntoRawFd::into_raw_fd));
         }
+        Err(error) => log::error!("Verenu starts anew, nothing could be kept: {error}"),
     }
-    pass_on(MOUNT.get().map(Vec::as_slice).unwrap_or_default());
-    let error = become_next(executable(), &files);
+    let entrance = crate::agent_api::kept_listener(app).filter(|_| !files.is_empty());
+    system::close_all_files();
+    for file in files.iter().chain(&entrance) {
+        unsafe { libc::fcntl(*file, libc::F_SETFD, 0) };
+    }
+    let error = become_next(system::executable(), &files);
     log::error!("could not turn into a fresh copy: {error}");
 }
 
-/// An update can take the program away at the last moment. The one that runs can always
-/// start again, only its name in the process list is then a different one.
+/// An update can take the program away at the last moment. On Linux the one that runs can
+/// always start again.
 fn become_next(program: Option<PathBuf>, files: &[RawFd]) -> std::io::Error {
     use std::os::unix::process::CommandExt;
     let start = |program: PathBuf| {
@@ -355,15 +338,16 @@ fn become_next(program: Option<PathBuf>, files: &[RawFd]) -> std::io::Error {
             command.arg0(name);
         }
         command.args(arguments).env(VARIABLE, files.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
-        crate::relaunch::hand_over_children(&mut command);
-        crate::system::plain_theme::ask_for(&mut command);
+        if crate::agent_api::token_is_revoked() {
+            command.env_remove(crate::agent_api::TOKEN);
+        }
+        system::prepare(&mut command);
         command.exec()
     };
-    if let Some(program) = program {
-        let error = start(program);
-        log::warn!("could not start the program on disk again: {error}");
-    }
-    start("/proc/self/exe".into())
+    let error = program.map_or_else(|| std::io::ErrorKind::NotFound.into(), start);
+    let Some(program) = system::running() else { return error };
+    log::warn!("could not start the program on disk again: {error}");
+    start(program)
 }
 
 #[cfg(test)]
@@ -374,12 +358,18 @@ mod tests {
     #[test]
     fn child_process() {
         match std::env::var_os("VERENU_LEAN_TEST") {
+            Some(port) if port.to_str().is_some_and(|port| port.starts_with("port ")) => {
+                let port = port.to_str().unwrap()[5..].parse().unwrap();
+                arrive();
+                println!("\nchild: closes the port {}", unsafe { libc::fcntl(port, libc::F_GETFD) } == libc::FD_CLOEXEC);
+            }
             Some(_) if std::env::var_os(VARIABLE).is_some() => println!("\nchild: arrived with {}", std::env::var(VARIABLE).unwrap()),
             Some(_) => panic!("{}", become_next(Some("/nonexistent/verenu".into()), &[7, 8])),
             None => {}
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_program_that_is_gone_from_disk_still_starts_again() {
         let name = format!("{}::child_process", module_path!().split_once("::").unwrap().1);
@@ -392,22 +382,24 @@ mod tests {
     }
 
     #[test]
-    fn what_keeps_an_appimage_mounted_is_passed_on() {
+    fn programs_started_early_do_not_get_the_port() {
         use std::os::fd::AsRawFd;
-        let flags = |number| unsafe { libc::fcntl(number, libc::F_GETFD) };
-        let folder = std::env::temp_dir().join(format!("verenu-mount-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let (given, own) = (File::open(&folder).unwrap(), File::open(&folder).unwrap());
-        // As the launcher of an AppImage leaves it. Rust closes its own files on `exec`.
-        unsafe { libc::fcntl(given.as_raw_fd(), libc::F_SETFD, 0) };
-        let mut found = mount(&folder);
-        found.retain(|(_, target)| *target == folder);
-        assert_eq!(found, [(given.as_raw_fd(), folder.clone())]);
-
-        unsafe { libc::fcntl(given.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-        pass_on(&[found[0].clone(), (own.as_raw_fd(), "/somewhere/else".into())]);
-        assert_eq!((flags(given.as_raw_fd()), flags(own.as_raw_fd())), (0, libc::FD_CLOEXEC));
-        std::fs::remove_dir(&folder).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.as_raw_fd();
+        let agents = serde_json::json!({ "port": 1, "instance": "", "secret": "", "denied": [], "listener": port });
+        let luggage = system::store(serde_json::json!({ "agents": agents }).to_string().as_bytes()).unwrap();
+        // Both reach the next copy, like in `become_next`.
+        for number in [port, luggage.as_raw_fd()] {
+            unsafe { libc::fcntl(number, libc::F_SETFD, 0) };
+        }
+        let name = format!("{}::child_process", module_path!().split_once("::").unwrap().1);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env("VERENU_LEAN_TEST", format!("port {port}"))
+            .env(VARIABLE, luggage.as_raw_fd().to_string())
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&output.stdout).contains("child: closes the port true"), "{output:?}");
     }
 
     #[test]

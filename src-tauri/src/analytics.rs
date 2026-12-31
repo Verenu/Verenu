@@ -520,7 +520,7 @@ pub(crate) fn refresh(app: &tauri::AppHandle) {
 /// Reports this launch and the settings in effect. Safe to call more than once.
 pub(crate) fn announce_launch(app: &tauri::AppHandle) {
     use tauri::Manager;
-    #[cfg(target_os = "linux")]
+    #[cfg(lean_tray)]
     if crate::lean_tray::is_continuation() {
         return;
     }

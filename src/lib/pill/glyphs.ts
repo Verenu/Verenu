@@ -29,6 +29,39 @@ const piece = (x1: number, y1: number, x2: number, y2: number, n: number, i: num
     x1 + ((x2 - x1) * (i + 1)) / n, y1 + ((y2 - y1) * (i + 1)) / n, thickness);
 
 const clock = (i: number) => Math.PI - ((i + 0.5) * Math.PI * 2) / STROKES;
+/** How far the strokes of the ring are from its centre. */
+const RADIUS = 6.2;
+/** Short lines that a bent stroke is drawn with. */
+const BITS = 5;
+/** Seconds in which strokes bend into the ring, or out of it. */
+export const BEND_TIME = 0.12;
+export type Point = readonly [x: number, y: number];
+/**
+ * A stroke on the ring follows the circle, and passes its light on to the next one. `bend` of 1
+ * is the full circle, 0 a straight line. The points make one line. `light` is the glow of each
+ * short line between them, to lay over it as strong as `flow`: with less bend nothing jumps.
+ */
+export function bent(i: number, x: number, y: number, angle: number, half: number, bend: number, glow: (i: number) => number) {
+  const radius = Math.hypot(x, y), around = Math.atan2(y, x);
+  const along = Math.sin(angle - around), way = Math.sign(along) || 1;
+  const round = bend * Math.max(0, 1 - Math.abs(radius - RADIUS) / 1.5) * along * along;
+  const points = Array.from({ length: BITS + 1 }, (_, edge): Point => {
+    const part = (edge / BITS) * 2 - 1;
+    const on = around + (way * part * half) / Math.max(1, radius);
+    const sx = x + Math.cos(angle) * part * half, sy = y + Math.sin(angle) * part * half;
+    return [sx + (Math.cos(on) * radius - sx) * round, sy + (Math.sin(on) * radius - sy) * round];
+  });
+  // How much of its share of the circle the stroke fills.
+  const full = Math.min(1, (half * STROKES) / (Math.PI * RADIUS));
+  const light = Array.from({ length: BITS }, (_, bit) => {
+    const middle = ((bit + 0.5) / BITS * 2 - 1) * way * full;
+    // The strokes are numbered against the clock.
+    const next = (i + (middle > 0 ? STROKES - 1 : 1)) % STROKES;
+    return glow(i) + ((glow(next) - glow(i)) * Math.abs(middle)) / 2;
+  });
+  return { points, light, flow: round * full };
+}
+
 /** Where a stroke comes on the clock, counted clockwise from twelve. */
 export const clockwise = (i: number) => (20 - i) % STROKES;
 
@@ -41,9 +74,9 @@ export function createGlyphs(bar = 3, pitch = 5): Record<GlyphName, Float64Array
     // The middle six, where there is only room for a short stack.
     stack: glyph((i) => [0, offset(Math.min(8, Math.max(3, i))), 0, 0, bar, i < 3 || i > 8 ? 0 : 1]),
     // Twelve dots that join into a ring as a model loads.
-    dial: glyph((i) => [Math.cos(clock(i)) * 6.2, Math.sin(clock(i)) * 6.2, clock(i) - Math.PI / 2, 0, 1.8]),
+    dial: glyph((i) => [Math.cos(clock(i)) * 6.2, Math.sin(clock(i)) * 6.2, clock(i) - Math.PI / 2, 0, 1.6]),
     spokes: glyph((i) => [Math.cos(clock(i)) * 5.8, Math.sin(clock(i)) * 5.8, clock(i), 1.2, 1.6]),
-    ring: glyph((i) => [Math.cos(clock(i)) * 6.2, Math.sin(clock(i)) * 6.2, clock(i) - Math.PI / 2, 1.62, 1.8]),
+    ring: glyph((i) => [Math.cos(clock(i)) * 6.2, Math.sin(clock(i)) * 6.2, clock(i) - Math.PI / 2, 1.62, 1.6]),
     check: glyph((i) => i < 4 ? piece(-5, 0.3, -1.6, 3.8, 4, i, 2) : piece(-1.6, 3.8, 5.2, -3.8, 8, i - 4, 2)),
     bang: glyph((i) => i < 9 ? piece(0, -5.6, 0, 1.1, 9, i, 2.1) : [0, 5.2, Math.PI / 2, 0.05, 2.4]),
     flat: glyph((i) => piece(-5.5, 0, 5.5, 0, 12, i, 2)),

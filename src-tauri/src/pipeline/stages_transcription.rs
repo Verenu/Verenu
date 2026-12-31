@@ -18,6 +18,7 @@ pub(crate) struct StoppedCapture {
     pub(crate) raw_rms: f32,
     pub(crate) recovery_write_failed: bool,
     pub(crate) stream_error: bool,
+    pub(crate) speech_model: Option<crate::media::vad::SpeechModel>,
 }
 
 pub(crate) const AUDIO_STREAM_ERROR_MESSAGE: &str =
@@ -80,6 +81,7 @@ pub(super) async fn stop_and_capture_audio(
         raw_rms,
         termination,
         recovery_write_failed,
+        speech_model,
         #[cfg(target_os = "linux")]
         echo_outcome,
     } = match stop_result {
@@ -141,6 +143,7 @@ pub(super) async fn stop_and_capture_audio(
         rms,
         raw_rms,
         recovery_write_failed,
+        speech_model,
         stream_error: termination == audio::RecordingTermination::StreamError,
     })
 }

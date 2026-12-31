@@ -9,7 +9,7 @@ import { cardRows, MAX_ROWS, rowTime, troubleOf, troubleText, type Row } from '.
 import { isListening, isWorking, type PillView } from './controller';
 import type { PillEdge } from './edge';
 import { noticeOf } from './notices';
-import { clockwise, createGlyphs, FIELDS, STROKES, type GlyphName } from './glyphs';
+import { bent, clockwise, createGlyphs, FIELDS, STROKES, BEND_TIME, type GlyphName, type Point } from './glyphs';
 import {
   ANCHORS, BUTTONS, CANVAS_H, CANVAS_W, EDGE_GAP, LINE, RADIUS, ROW as ROW_H, TIME_W, describe, ellipsis, held, resized,
   type ButtonName, type Layout, type Tone,
@@ -221,6 +221,7 @@ export function createPillEngine(
     const bars = l.glyph === 'row' || l.glyph === 'column' || l.glyph === 'stack';
     voicing = isListening(state) && bars;
     chasing = l.glyph === 'spokes' ? 0.95 : l.glyph === 'ring' ? 0.8 : 0;
+    circling = l.glyph === 'ring' || l.glyph === 'dial';
     if (l.glyph === 'dial') {
       if (!filling) filled = 0;
       filling = true;
@@ -737,6 +738,10 @@ export function createPillEngine(
   }
 
   /* ---------- signals that move the strokes ---------- */
+  /** The strokes make up a circle, also while it fades away. */
+  let circling = false;
+  /** How much they bend for it, from 0 to 1. */
+  let circle = 0;
   let turn = 0;
   let spoken = 0;
   function sampleVoice(now: number, dt: number) {
@@ -818,22 +823,39 @@ export function createPillEngine(
     paint.fill();
     paint.save();
     paint.clip();
-    paint.lineCap = 'round';
+    paint.lineCap = paint.lineJoin = 'round';
     const cx = within(p[CX] + offX, x - sx, w) + sx;
     const cy = within(p[CY] + offY, y - sy, h) + sy;
-    for (let i = 0; i < STROKES; i++) {
-      const glow = Math.max(0, Math.min(1, p[GLOW + i])) * p[VEIL];
-      if (glow < 0.02) continue;
-      const half = Math.max(0.02, p[HALF + i]);
-      const dx = Math.cos(p[ANGLE + i]) * half;
-      const dy = Math.sin(p[ANGLE + i]) * half;
+    const glowOf = (i: number) => Math.max(0, Math.min(1, p[GLOW + i])) * p[VEIL];
+    const stroke = (points: readonly Point[], glow: number, alpha = 1) => {
       // Mixed with the body instead of see-through, so touching ends never show.
       paint.strokeStyle = `rgb(${mixed(0, glow)},${mixed(1, glow)},${mixed(2, glow)})`;
-      paint.lineWidth = Math.max(0.5, p[THICK + i]);
+      paint.globalAlpha = alpha;
       paint.beginPath();
-      paint.moveTo(cx + p[X + i] - dx, cy + p[Y + i] - dy);
-      paint.lineTo(cx + p[X + i] + dx, cy + p[Y + i] + dy);
+      points.forEach(([x, y], at) => {
+        const [fromX, fromY] = points[at - 1] ?? [x, y];
+        // On a Mac, WebKit joins plain lines of one style and drops their round ends. With a
+        // point halfway this is no plain line.
+        if (at) paint.lineTo(cx + (fromX + x) / 2, cy + (fromY + y) / 2);
+        paint[at ? 'lineTo' : 'moveTo'](cx + x, cy + y);
+      });
       paint.stroke();
+    };
+    for (let i = 0; i < STROKES; i++) {
+      const glow = glowOf(i);
+      if (glow < 0.02) continue;
+      const half = Math.max(0.02, p[HALF + i]);
+      const x = p[X + i], y = p[Y + i], angle = p[ANGLE + i];
+      paint.lineWidth = Math.max(0.5, p[THICK + i]);
+      if (circle > 0) {
+        const { points, light, flow } = bent(i, x, y, angle, half, circle, glowOf);
+        stroke(points, glow);
+        if (flow > 0) light.forEach((glow, bit) => stroke(points.slice(bit, bit + 2), glow, flow));
+        paint.globalAlpha = 1;
+      } else {
+        const dx = Math.cos(angle) * half, dy = Math.sin(angle) * half;
+        stroke([[x - dx, y - dy], [x + dx, y + dy]], glow);
+      }
     }
     paint.restore();
     const hair = Math.max(1, Math.round(scale)) / scale;
@@ -921,6 +943,7 @@ export function createPillEngine(
     else if (chasing) sampleWork(dt);
     const waiting = state !== 'idle' && !swapping && openGates(now);
     const still = springs.advance(dt);
+    circle = Math.max(0, Math.min(1, circle + (circling ? dt : -dt) / BEND_TIME));
     const counting = tellTime(now);
     if (swapping && p[swapping] < HIDDEN) {
       const markFaded = swapping === VEIL;
@@ -939,7 +962,7 @@ export function createPillEngine(
       onHidden?.();
       return;
     }
-    const alive = !still || waiting || swapping || voicing || filling || chasing > 0;
+    const alive = !still || waiting || swapping || voicing || filling || chasing > 0 || circle !== (circling ? 1 : 0);
     raf = alive ? requestAnimationFrame(tick) : 0;
     // Nothing moves, so the time alone needs only as many frames as it has digits.
     if (!alive && counting) countTimer = setTimeout(wake, 100);
