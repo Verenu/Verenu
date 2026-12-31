@@ -34,7 +34,7 @@ afterEach(() => {
 it('reconstructs initial state after listeners register and uses two idle polls per minute', async () => {
   stop = startSyncListeners();
   await vi.advanceTimersByTimeAsync(0);
-  expect(handlers.size).toBe(5);
+  expect(handlers.size).toBe(6);
   expect(ipc.invoke).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(ipc.invoke).toHaveBeenCalledTimes(3);
@@ -110,4 +110,19 @@ it('announces a new pair once, and not a device that was paired again or failed'
   result({ uuid: 'a', ok: true, message: 'Paired with Laptop' });
   expect(syncStore.paired).toEqual({ uuid: 'a', name: 'Laptop', muting: true });
   syncStore.paired = null;
+});
+
+it('shows how far a big sync is without asking for the whole status again', async () => {
+  const peer = { uuid: 'a', name: 'Laptop', state: 'syncing' };
+  ipc.invoke.mockResolvedValue({ pairing: null, peers: [peer, { ...peer, uuid: 'b' }] });
+  stop = startSyncListeners();
+  await vi.advanceTimersByTimeAsync(0);
+  ipc.invoke.mockClear();
+  const tell = (payload: object) => (handlers.get('verenu:sync-catch-up') as unknown as (event: { payload: object }) => void)({ payload });
+  tell({ uuid: 'b', catch_up: { percent: 7, records: 9000, done: false } });
+  tell({ uuid: 'gone', catch_up: { percent: 9, records: 1, done: false } });
+  expect(syncStore.status?.peers.map((device) => device.catch_up?.percent)).toEqual([undefined, 7]);
+  tell({ uuid: 'b', catch_up: null });
+  expect(syncStore.status?.peers[1].catch_up).toBeNull();
+  expect(ipc.invoke).not.toHaveBeenCalled();
 });

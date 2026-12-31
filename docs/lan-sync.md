@@ -311,6 +311,43 @@ up to a day, or at once on another network. On a connection:
 - If both devices dial at the same moment, both keep the connection opened by the
   device with the smaller identifier. Otherwise the newer one replaces the older.
 
+### A sync that is much bigger than normal
+
+When a device has much more to catch up on than usual, **Settings > Sync** shows a bar on the
+row of the device it syncs with, on both ends, and one notification says that it has started.
+The code is in `catch_up.rs` and `catching_up.rs`.
+
+- **What counts as big.** 3,000 records left to send and get together (`BIG`), counted, not
+  guessed from how long a device was away. A dictation is two to four records: its text and
+  one for each provider call. So the limit is about 1,000 dictations. On top of that, nothing
+  is shown before it has run for two seconds. An ordinary sync, the first one after an update,
+  and pairing two devices again that share their history stay far below.
+- **Counting.** Only old changes that go out as a backfill count. The sender counts them with
+  one query that steps through the log and keeps nothing, after the two have found out what
+  they share. It says the number once, in a note of up to five bytes, just before the first page.
+  Fewer than 100 records leave without it, so small syncs cost what they did before.
+  From then on each device subtracts what was saved, so there are no progress messages.
+  A new link sends the number again. If a third device brings part of the same data meanwhile, the
+  sender counts again, at most every 5 seconds and only if it has other paired devices, and sends the new number only if it is off by more than 5%.
+- **The bar.** It covers a share of what is left with each record, so new work slows it down and
+  never moves it back. It shows at most 99% until both devices have everything, and then says so for six seconds.
+- **Unknown amounts.** A version without this ignores the number and does not send one. The device with this version then
+  shows a bar without a percent once 3,000 records have arrived, and how many there are so far.
+  In the other direction it knows what it sends itself.
+- **Interruptions.** The state is saved with the pair (`sync_peers.catch_up`), in the same
+  transaction as the changes for the device that receives. A new connection, another route, and a restart go on from
+  there. While the other device is away, the row says where it stopped. A failure shows its reason
+  instead.
+- **Several devices.** Each row has its own bar with its own numbers, and nothing adds them up.
+- **The notification.** One for each catch-up, noted in the database, so a retry or a restart does not repeat it. A
+  second device that catches up at the same time, or within an hour after the first, is covered by the same one. It names the
+  other device and never anything from your dictations. Nobody gets it who has Verenu in front of them, and a system
+  that does not allow notifications shows none. Verenu does not ask for the permission because of this. A click opens
+  **Settings > Sync**, on Linux for up to an hour and as long as the same copy of Verenu runs.
+- **Android.** The notification appears if the app is in the background and still running. Android can
+  pause or end an app there at any time. The sync then stops, nothing is lost, and it goes on
+  from the same place when Verenu runs again, without a second notification.
+
 ### Limits
 
 `limits.rs` says how often a device may ask another one for something. Each kind of request
@@ -658,7 +695,7 @@ rows rather than re-pairing before each session.
 
 `npm run bench:sync` runs the real `SyncManager` of two devices in two Linux
 network namespaces joined by a virtual cable, and counts every byte and packet
-on that cable, including IP, UDP, TCP, and TLS. Four scenarios use a third device
+on that cable, including IP, UDP, TCP, and TLS. Five scenarios use a third device
 (`sync-bench-three.mjs`), with a cable between each two. netem shapes the cable, so the PC's
 own network is not touched. Data directories are temporary. The dictated text is
 a public-domain book, downloaded once to `~/.cache/verenu/sync-bench/`.
@@ -667,6 +704,7 @@ a public-domain book, downloaded once to `~/.cache/verenu/sync-bench/`.
 |---|---|---|---|
 | `perfect` | 0.4 ms | unlimited | 0 |
 | `rtt` | 1 s | unlimited | 0 |
+| `narrow` | 40 ms | 150 kbit/s | 0 |
 | `onebar` | 300 ms | 100 kbit/s | 3% |
 | `quarter` | 800 ms | 20 kbit/s | 10% |
 
@@ -691,6 +729,8 @@ On `rtt` the time in seconds equals the number of round trips.
 | `introduce` | The same three devices: both tap at once, one says no, the three are never on together, no direct way exists for a while, and the pair with the PC is removed before the second tap |
 | `mixed` | The same with `--other`, an older build, on device `--old` 0, 1 (the PC), or 2 |
 | `words` | The total on Home of the same three devices: deletes on each one offline and the same one on all three, a crash halfway, history cleaned up on one, and an old backup. With `--other`, all three start on the older build, one repairs its number, and they update one at a time, with device `--old` last |
+| `big` | A first sync with `--history` dictations, and what both pages show of it. `--break cut`, `restart` or `route` does that halfway. Without it, the second device is then offline for 2,500 and for 60 dictations, and the two are paired again. With `--other`, one of them is older |
+| `bigthree` | A phone comes back and gets the same 1,500 dictations from a laptop and a PC at once |
 | `detour` | Sync now without a signal, then UDP is blocked while the pair uses it, then the signal is gone |
 
 `--wall udp` blocks UDP, and `--wall answers` only lets replies in, like most

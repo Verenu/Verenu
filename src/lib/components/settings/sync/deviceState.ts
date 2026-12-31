@@ -97,7 +97,8 @@ export function describeDevice(device: PairedDevice, now: number): DeviceView {
   const raw = device.error ? extractIpcErrorMessage(device.error) : '';
   const view = (tone: SyncTone, label: string, problem: DeviceView['problem'] = null, note = ''): DeviceView => ({ tone, label, problem, note, raw });
 
-  if (device.state === 'syncing') return view('busy', 'Syncing');
+  const catching = !!device.catch_up && !device.catch_up.done;
+  if (device.state === 'syncing' || (catching && device.state === 'synced')) return view('busy', catching ? 'Catching up' : 'Syncing');
   if (device.state === 'connecting') return view('busy', 'Connecting');
   if (device.state === 'synced') return view('ok', 'In sync');
   if (device.state === 'error') {
@@ -111,11 +112,37 @@ export function describeDevice(device: PairedDevice, now: number): DeviceView {
   if (device.reason) {
     const note = whereabouts(device.reason, device.name);
     // Two devices that never got through to each other need a look at the network.
-    if (last === null) return view('warn', 'Never connected', { cause: note, next: 'Check that both are on the same network and that no firewall blocks Verenu.', ...RETRY });
+    if (last === null && !device.catch_up) return view('warn', 'Never connected', { cause: note, next: 'Check that both are on the same network and that no firewall blocks Verenu.', ...RETRY });
     return view('quiet', device.reason === 'not_open' ? 'Verenu is not open there' : 'Not reachable right now', null, note);
   }
   if (device.online) return view('ok', 'Connected');
-  return view('quiet', last === null ? 'Waiting for the first sync' : 'Offline');
+  return view('quiet', last === null && !device.catch_up ? 'Waiting for the first sync' : 'Offline');
+}
+
+export interface CatchUpView {
+  /** From 0 to 1, or `null` while nobody knows how much there is. */
+  value: number | null;
+  /** Without a percent, where only a word or two fit. */
+  short: string;
+  text: string;
+  done: boolean;
+  /** The other device is away. It goes on by itself. */
+  paused: boolean;
+}
+
+/** A sync that is much bigger than normal. A failure has its own explanation and hides it. */
+export function describeCatchUp(device: PairedDevice, now: number): CatchUpView | null {
+  const { catch_up: state, name } = device;
+  if (!state || needsAction(describeDevice(device, now).tone)) return null;
+  if (state.done) return { value: 1, short: 'Caught up', text: 'All caught up', done: true, paused: false };
+  const count = `${state.records.toLocaleString('en-US')} ${state.records === 1 ? 'change' : 'changes'}`;
+  const share = state.percent === null ? '' : `${state.percent}%`;
+  if (device.state === 'offline') {
+    return { value: null, short: '', text: `Stopped ${share ? `at ${share}` : `after ${count}`}. Goes on by itself when ${name} is back.`, done: false, paused: true };
+  }
+  if (!share) return { value: null, short: 'Catching up', text: `More to sync than normal. ${count} so far.`, done: false, paused: false };
+  // A device can have a little more than it said.
+  return { value: state.percent! / 100, short: `Catching up, ${share}`, text: `More to sync than normal. ${share} done${state.records ? `, ${count} left` : ''}.`, done: false, paused: false };
 }
 
 /** Linked through another device, which only passes on how to find each other and no data. */
@@ -157,6 +184,8 @@ export function describeLink({ name, via, state }: Introduction): LinkView {
 /** One short line for a list of devices, where the name is already on screen. */
 export function shortState(device: PairedDevice, now: number): string {
   const { tone, label } = describeDevice(device, now);
+  const catchUp = describeCatchUp(device, now)?.short;
+  if (catchUp) return catchUp;
   if (tone === 'busy' || needsAction(tone) || !parseSyncTime(device.last_sync_at)) return label;
   const synced = `synced ${relativeTime(device.last_sync_at, now)}`;
   return tone === 'ok' ? synced[0].toUpperCase() + synced.slice(1) : `Offline, ${synced}`;

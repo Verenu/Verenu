@@ -269,7 +269,7 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
         && !crate::system::local_model_download_running(app)
         && !crate::system::local_model_loaded(app)
         && !crate::app_dictation::has_sessions(app)
-        && !sync(app).is_some_and(|sync| sync.is_pairing())
+        && !sync(app).is_some_and(|sync| sync.is_pairing() || sync.is_catching_up())
         && !crate::app_access::store(app).is_ok_and(|access| access.has_undeleted())
         && !crate::api::auto_learn::is_watching()
         // The next dictation may continue the text of the last one.

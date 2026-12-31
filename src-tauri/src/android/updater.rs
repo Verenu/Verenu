@@ -63,6 +63,15 @@ pub async fn notify(app: &AppHandle, version: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Says that a big sync has started, unless the app is on screen or notifications are off.
+pub async fn notify_sync(app: &AppHandle, title: &str, text: &str) -> Result<(), String> {
+    app.state::<AndroidUpdater<tauri::Wry>>()
+        .0
+        .run_mobile_plugin_async("notifySync", serde_json::json!({ "title": title, "text": text }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Runs the shared update check for `VerenuUpdateJob`, with or without the app
 /// open. Returns the version to announce, or null.
 #[no_mangle]

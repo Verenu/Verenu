@@ -8,6 +8,7 @@
 //                               [--wall udp|answers]             a firewall that stops packets
 //                               [--icon file.png]                the icon in the `app` scenario
 //                               [--old 0|1|2]                    which device runs `--other` in `mixed`
+//                               [--break cut|restart|route]      what happens during the first sync of `big`
 //                               [--retries 41] [--receipts 2352]   more records in `first` and `cut`
 //
 // Two devices run in separate network namespaces joined by a virtual cable. netem shapes
@@ -22,7 +23,8 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { introduce, mixed, through, words } from './sync-bench-three.mjs';
+import { big, bigthree } from './sync-bench-big.mjs';
+import { introduce, join as joinThree, mixed, through, words } from './sync-bench-three.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CORPUS = {
@@ -34,6 +36,8 @@ const CORPUS = {
 const LINKS = {
   perfect: { netem: 'delay 0.2ms', rttMs: 0.4 },
   rtt: { netem: 'delay 500ms limit 100000', rttMs: 1000 },
+  // Wide enough for everything, and slow enough to change something halfway through a first sync.
+  narrow: { netem: 'delay 20ms rate 150kbit limit 200', rttMs: 40 },
   onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
   quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
 };
@@ -848,7 +852,7 @@ class Lab {
     const reps = Number(args.reps ?? 10);
     const history = Number(args.history ?? 2000);
     const limit = Number(args.limit ?? 1200) * 1000;
-    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby', 'limits', 'through', 'introduce', 'mixed', 'words'].includes(name));
+    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby', 'limits', 'through', 'introduce', 'mixed', 'words', 'big', 'bigthree'].includes(name));
     if (steady.length) {
       await this.settledPair(Number(args.seed ?? 1), {});
       this.shape(LINKS[link].netem);
@@ -874,6 +878,8 @@ class Lab {
     for (const three of [through, introduce, mixed, words]) {
       if (scenarios.includes(three.name)) { await three(this, { Device, ADDRESSES, args, history, sleep, sh }); await this.teardown(); }
     }
+    if (scenarios.includes('big')) { await big(this, { ADDRESSES, args, history, sleep, sh, LINKS }); await this.teardown(); }
+    if (scenarios.includes('bigthree')) { await bigthree(this, { Device, ADDRESSES, args, history, sleep, sh }, joinThree); await this.teardown(); }
     if (scenarios.includes('cut')) { await this.first('cut', history, limit, true); await this.teardown(); }
   }
 }

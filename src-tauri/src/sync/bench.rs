@@ -317,7 +317,7 @@ impl Bench {
                 let snapshot = self.sync.snapshot();
                 let problem = snapshot.start_trouble.map(super::failure::Reason::as_str);
                 let peers = snapshot.peers.into_iter()
-                    .map(|peer| json!({ "uuid": peer.uuid, "introduced_by": peer.introduced_by, "state": peer.state, "reason": peer.reason, "error": peer.error, "last_sync_at": peer.last_sync_at, "route": peer.route }))
+                    .map(|peer| json!({ "uuid": peer.uuid, "introduced_by": peer.introduced_by, "state": peer.state, "reason": peer.reason, "error": peer.error, "last_sync_at": peer.last_sync_at, "route": peer.route, "catch_up": peer.catch_up }))
                     .collect::<Vec<_>>();
                 json!({ "introductions": snapshot.introductions, "limits": self.sync.limits_used(), "problem": problem, "peers": peers, "nearby": snapshot.discovered.len(), "pairing": snapshot.pairing.map(|pairing| json!({ "phase": pairing.phase, "error": pairing.error })) })
             }

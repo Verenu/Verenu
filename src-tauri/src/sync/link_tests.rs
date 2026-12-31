@@ -7,6 +7,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::watch;
 
+use super::catch_up::View;
 use super::link::{self, Event, Handle};
 use super::store as sync_store;
 use super::tests::{count, pair_test_dbs, test_db, TestHost};
@@ -72,13 +73,15 @@ impl Device {
 }
 
 /// A running link between two devices.
-pub(super) struct Joined { handles: [Handle; 2], bytes: Arc<[AtomicU64; 2]>, messages: Arc<AtomicUsize>, settled: watch::Receiver<[bool; 2]>, tasks: Vec<tokio::task::JoinHandle<anyhow::Result<()>>>, applied: Arc<Mutex<[usize; 2]>> }
+pub(super) struct Joined { handles: [Handle; 2], bytes: Arc<[AtomicU64; 2]>, messages: Arc<AtomicUsize>, settled: watch::Receiver<[bool; 2]>, tasks: Vec<tokio::task::JoinHandle<anyhow::Result<()>>>, applied: Arc<Mutex<[usize; 2]>>,
+    /// What each device showed of a big sync.
+    seen: Arc<Mutex<[Vec<View>; 2]>> }
 
 impl Joined {
     pub(super) fn total(&self) -> u64 { self.bytes.iter().map(|bytes| bytes.load(Ordering::SeqCst)).sum() }
 
     pub async fn flush(&self) {
-        for _ in 0..2 { for handle in &self.handles { tokio::time::timeout(Duration::from_secs(20), handle.flush()).await.expect("flush timed out").unwrap(); } }
+        for _ in 0..2 { for handle in &self.handles { tokio::time::timeout(Duration::from_secs(60), handle.flush()).await.expect("flush timed out").unwrap(); } }
     }
 
     /// Waits a moment for the pipe to break, and closes the link if it holds.
@@ -116,13 +119,14 @@ pub(super) fn join_until(a: &Device, b: &Device, limit: u64) -> Joined {
     let (settled_tx, settled) = watch::channel([false; 2]);
     let settled_tx = Arc::new(settled_tx);
     let applied = Arc::new(Mutex::new([0; 2]));
+    let seen: Arc<Mutex<[Vec<View>; 2]>> = Arc::default();
     let mut handles = Vec::new();
     let mut tasks = Vec::new();
     for (index, (device, peer, stream)) in [(a, b, near), (b, a, far)].into_iter().enumerate() {
         let (handle, control) = link::control(Box::new(|| Some(Duration::from_millis(1))), link::Setup::default());
         handles.push(handle);
         let (db, host, peer, changed) = (device.db.clone(), device.host.clone(), peer.uuid, device.changed.subscribe());
-        let (settled_tx, applied) = (settled_tx.clone(), applied.clone());
+        let (settled_tx, applied, seen) = (settled_tx.clone(), applied.clone(), seen.clone());
         let changed_tx = device.changed.clone();
         let when_ready = device.when_ready.clone();
         tasks.push(tokio::spawn(async move {
@@ -131,12 +135,13 @@ pub(super) fn join_until(a: &Device, b: &Device, limit: u64) -> Joined {
                 Event::Busy => { settled_tx.send_modify(|settled| settled[index] = false); }
                 // The app notices every commit. Other links of this device then relay it.
                 Event::Applied(summary) => { applied.lock().unwrap()[index] += summary.applied; changed_tx.send_modify(|count| *count += 1); }
+                Event::CatchUp { view, .. } => seen.lock().unwrap()[index].push(view),
                 Event::Letters(_) => changed_tx.send_modify(|count| *count += 1),
                 Event::Ready => if let Some(term) = when_ready.lock().unwrap().take() { db::insert_dictionary_entry_returning(&db, term, None, None).unwrap(); }
             }).await
         }));
     }
-    Joined { handles: handles.try_into().ok().unwrap(), bytes, messages, settled, tasks, applied }
+    Joined { handles: handles.try_into().ok().unwrap(), bytes, messages, settled, tasks, applied, seen }
 }
 
 pub(super) fn join(a: &Device, b: &Device) -> Joined { join_until(a, b, u64::MAX) }
@@ -730,4 +735,116 @@ async fn builds_with_other_link_formats_still_talk_and_know_each_other() {
             assert_eq!(peer_fingerprint(accepted.get_ref().1.peer_certificates().unwrap()).unwrap(), own.cert_fingerprint());
         }
     }
+}
+
+/// The percentages one device showed, checked to never go back, and whether it said that it was done.
+fn percents(views: &[View], from: u8) -> (Vec<u8>, bool) {
+    let found: Vec<u8> = views.iter().filter(|view| !view.done).map(|view| view.percent.expect("the other device said how much there is")).collect();
+    assert!(found.iter().all(|percent| *percent < 100) && std::iter::once(&from).chain(&found).is_sorted(), "from {from}: {found:?}");
+    assert!(views.iter().rev().skip(1).all(|view| !view.done));
+    (found, views.last().is_some_and(|view| view.done))
+}
+
+fn fill(device: &Device, dictations: usize) {
+    for index in 0..dictations { device.dictate(&format!("entry {index} {RAW} {}", index * 7919), &format!("Entry {index}. {CLEAN}")); }
+}
+
+#[tokio::test]
+async fn a_big_sync_shows_how_far_it_is_and_goes_on_after_a_cut() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    fill(&a, 1100);
+    // One dictation makes two or three records, so this is over the limit.
+    assert!(a.count("SELECT (SELECT COUNT(*) FROM transcriptions)+(SELECT COUNT(*) FROM api_calls)") >= i64::from(super::catch_up::BIG));
+    fill(&b, 5);
+
+    // About half of it.
+    let limit = 5000;
+    let link = join_until(&a, &b, limit);
+    let seen = link.seen.clone();
+    let cut = async { while link.bytes.iter().map(|bytes| bytes.load(Ordering::SeqCst)).sum::<u64>() < limit { tokio::time::sleep(Duration::from_millis(20)).await; } };
+    tokio::time::timeout(Duration::from_secs(60), cut).await.expect("the link reaches its limit");
+    link.breaks().await;
+    let before = seen.lock().unwrap().clone();
+    // The cut may come before the first device has written its first burst and says anything.
+    let [_, last] = before.each_ref().map(|views| { let (found, done) = percents(views, 0); assert!(!done); found.last().copied() });
+    let last = last.expect("something to see");
+    assert!(last > 0);
+
+    // A new link knows only what the database knows, as after a restart.
+    let saved = catch_up_percent(&b);
+    assert!(saved >= last, "{saved} after {last}");
+    let link = join(&a, &b);
+    link.flush().await;
+    let seen = link.seen.lock().unwrap().clone();
+    // The device that only sends saves less often, and counts again before it goes on.
+    assert!(percents(&seen[0], 0).1);
+    assert!(percents(&seen[1], last).1);
+    assert_eq!(a.contents(), b.contents());
+
+    // The rest of the day is quiet.
+    link.seen.lock().unwrap().iter_mut().for_each(Vec::clear);
+    for index in 0..60 { a.dictate(&format!("later {index}"), CLEAN); }
+    link.flush().await;
+    assert!(link.seen.lock().unwrap().iter().all(Vec::is_empty));
+    link.close().await;
+
+    // Pairing again: both have all of it, so nothing is shown.
+    for (device, other) in [(&a, B), (&b, A)] { sync_store::remove_peer(&device.db.lock().unwrap(), other).unwrap(); }
+    a.pair(&b);
+    for (device, other) in [(&a, B), (&b, A)] { super::ledger::forget(&device.db.lock().unwrap(), other).unwrap(); }
+    let link = join(&a, &b);
+    link.flush().await;
+    assert!(link.seen.lock().unwrap().iter().all(Vec::is_empty), "{:?}", link.seen.lock().unwrap());
+    assert!(link.total() < 2000, "{} bytes", link.total());
+    link.close().await;
+}
+
+fn catch_up_percent(device: &Device) -> u8 {
+    let peer = if device.uuid == A { B } else { A };
+    super::catch_up::load(&device.db.lock().unwrap(), peer).unwrap().view().unwrap().percent.unwrap()
+}
+
+#[tokio::test]
+async fn a_device_that_does_not_say_how_much_is_left_gets_no_percent() {
+    let (mut a, b) = (Device::new(A), Device::new(B));
+    // B takes A for a version that would not understand the number, so it does not send one.
+    let mut older = TestHost::new(A);
+    older.set_data_versions((2, 1));
+    a.host = Arc::new(older);
+    a.pair(&b);
+    fill(&b, 1200);
+    let link = join(&a, &b);
+    link.flush().await;
+    let seen = link.seen.lock().unwrap().clone();
+    let (last, views) = seen[0].split_last().expect("something to see");
+    assert!(last.done && !views.is_empty());
+    assert!(views.iter().all(|view| view.percent.is_none() && view.records >= super::catch_up::BIG), "{views:?}");
+    assert!(percents(&seen[1], 0).1, "the device that sends knows");
+    assert_eq!(a.contents(), b.contents());
+    link.close().await;
+}
+
+/// What is counted is what is sent, from any place on.
+#[test]
+fn the_count_agrees_with_what_is_sent() {
+    let a = Device::new(A);
+    a.pair(&Device::new(B));
+    fill(&a, 40);
+    for word in ["Gdynia", "Sopot", "Oliwa"] { a.word(word); }
+    for id in [3, 9] { a.delete_dictation(id); }
+    let conn = a.db.lock().unwrap();
+    let mut place = super::ledger::Backfill::new(0, super::ledger::log_head(&conn).unwrap());
+    let mut lefts = vec![place.left(&conn, B).unwrap()];
+    let mut sent = Vec::new();
+    while !place.done() {
+        let mut next = place;
+        sent.push(next.next(&conn, B, 7).unwrap().len() as u32);
+        place = next;
+        lefts.push(place.left(&conn, B).unwrap());
+    }
+    assert_eq!(lefts.last(), Some(&0));
+    // An entry whose row is gone is counted and not sent. The first page also has the Context that
+    // every device starts with, which is in no log.
+    for (index, pair) in lefts.windows(2).enumerate() { assert!((pair[0] - pair[1]).abs_diff(sent[index]) <= 1, "page {index}: {sent:?} of {lefts:?}"); }
 }

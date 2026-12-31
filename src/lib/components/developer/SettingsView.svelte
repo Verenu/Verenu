@@ -71,9 +71,9 @@
     await invoke('set_storage_full_simulation', { enabled: false }).catch(() => {});
     storageFull = false; message = 'Everything is back to normal.'; void checkStatus().catch(() => {});
   }
-  async function notify() {
+  async function notify(notificationType: 'service' | 'sync') {
     if (!(await ensureNotificationPermission())) { message = 'Notification permission not granted.'; return; }
-    await invoke('test_notifications', { notificationType: 'service' }).then(() => { message = 'Notification sent.'; }).catch((error) => { message = `Notification failed: ${String(error).slice(0, 100)}`; });
+    await invoke('test_notifications', { notificationType }).then(() => { message = 'Notification sent.'; }).catch((error) => { message = `Notification failed: ${String(error).slice(0, 100)}`; });
   }
   async function providerStatus() {
     statusRaw = '';
@@ -118,7 +118,8 @@
   </Group>
 
   <Group title="Try the real thing">
-    <Row label="System notification" description="Asks for permission the first time." target="developer-notifications"><button type="button" class="btn-ghost btn-compact" onclick={() => void notify()}>Send</button></Row>
+    <Row label="System notification" description="Asks for permission the first time." target="developer-notifications"><button type="button" class="btn-ghost btn-compact" onclick={() => void notify('service')}>Send</button></Row>
+    <Row label="Large sync notification" description="Click it to check that it opens Sync." target="developer-notifications-sync"><button type="button" class="btn-ghost btn-compact" onclick={() => void notify('sync')}>Send</button></Row>
     <Row label="Installer" description={appStore.updateReinstall.message || 'Downloads and installs the newest version again.'} target="developer-installer"><button type="button" class="btn-ghost btn-compact" disabled={appStore.updateInstalling || appStore.updateInstalled || appStore.updateChannelChanging} onclick={() => void reinstallLatestUpdate(appStore.updateReinstall)}>Reinstall latest</button></Row>
     <Row label="Provider status" description="Shows the raw answer from the status service." target="developer-status">
       <button type="button" class="btn-ghost btn-compact" onclick={() => void providerStatus()}>Check providers</button>

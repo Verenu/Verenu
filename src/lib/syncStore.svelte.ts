@@ -41,6 +41,16 @@ export interface PairedDevice {
   introduced_by?: string | null;
   /** It did not let this device silence it the last time. */
   refuses_mute?: boolean;
+  /** Only while a sync is much bigger than normal, and for a moment after it. */
+  catch_up?: CatchUp | null;
+}
+
+export interface CatchUp {
+  /** From 0 to 99 while something is left. `null` if the other device does not say how much there is. */
+  percent: number | null;
+  /** Changes left, or changes that have arrived so far without a percent. */
+  records: number;
+  done: boolean;
 }
 
 /**
@@ -164,6 +174,10 @@ export function startSyncListeners(): () => void {
     }),
     listen('verenu:sync-status', () => {
       poll.request();
+    }),
+    listen<{ uuid: string; catch_up: CatchUp | null }>('verenu:sync-catch-up', ({ payload }) => {
+      const peer = syncStore.status?.peers.find((device) => device.uuid === payload.uuid);
+      if (peer) peer.catch_up = payload.catch_up;
     }),
     listen<{ uuid: string; name: string }>('verenu:sync-pair-request', () => {
       poll.request();

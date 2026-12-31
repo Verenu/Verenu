@@ -70,3 +70,14 @@ export function pillRect(): DOMRect | null {
   const [left, top, right, bottom] = (bridge()?.pillRect() ?? '').split(',').map(Number);
   return [left, top, right, bottom].every(Number.isFinite) && right > left ? new DOMRect(left, top, right - left, bottom - top) : null;
 }
+
+/** Runs `show` when someone taps the notification about a big sync, also if that is what opened the app. */
+export function onShowSync(show: () => void): () => void {
+  const asked = () => {
+    const insets = (window as unknown as { VerenuInsets?: { takeShowSync?(): boolean } }).VerenuInsets;
+    if (insets?.takeShowSync?.()) show();
+  };
+  asked();
+  window.addEventListener('verenu-show-sync', asked);
+  return () => window.removeEventListener('verenu-show-sync', asked);
+}
