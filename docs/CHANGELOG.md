@@ -47,6 +47,7 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - After an update, Verenu says once which version you are on and what is new. If an update fails or you cancel the password, it says what happened in plain words and keeps running.
 - Nightly releases now include an Android APK for ARM64 phones. Stable releases do not yet.
 - Verenu for Android checks for a new nightly about once a day, even when it is closed, and shows a notification. Tapping it opens Verenu, which downloads the update and hands it to Android to install.
+- Fixed Verenu for Android refusing an update and telling you to uninstall it when its signing key had been handed over to a new one. It now says that only when the key really does not match.
 - Verenu for Android stays on beta updates until a stable Android build exists. The switch then unlocks by itself.
 - Setup no longer switches you from on-device speech to Groq when you pick a language that no speech model on your device understands. It stays on that step and says so, and you pick another language or a cloud service.
 - Setup asks before it downloads a speech model for another language. Before, changing the language could start one at once.
