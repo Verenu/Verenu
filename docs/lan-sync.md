@@ -4,8 +4,9 @@ Verenu pairs devices on the same local network without an account or cloud
 server. Discovery uses mDNS. Data travels over TLS, and paired devices verify
 the certificate fingerprint recorded during the code-based SPAKE2 exchange.
 If discovery fails to start, saved connections continue to sync and Verenu
-retries discovery periodically. Nearby advertisements follow supported LAN
-interface addresses as they appear and disappear.
+retries discovery periodically. A device shows itself only while its Sync page is
+open, as described in "What strangers on the network see". That advertisement follows
+supported LAN interface addresses as they appear and disappear.
 LAN and Tailscale routes advertising the same device identity appear as one
 device. After pairing, Verenu remembers discovered routes locally and retries
 them when another route cannot connect, including when discovery is unavailable.
@@ -19,6 +20,26 @@ remote-removal behavior until they are paired again.
 The approval wait uses the full three-minute pairing deadline. The responder
 only sends pairing confirmation after peer trust and initial settings stamps
 are committed together.
+
+## What strangers on the network see
+
+Nothing says who a device is unless its **Settings > Sync** page is open (`nearby.rs`).
+
+- **The page.** While it is on the screen, it tells the Rust side so every ten seconds. Each
+  time counts for 30 seconds. A closed page, a hidden window, or a phone app in the background
+  ends this at once, and a crash or a reload ends it when the 30 seconds are over.
+- **Visible.** Until then, mDNS shows the device's ID, name, address, port, and Tailscale
+  address to the local network. Older versions need all of these to pair.
+- **Not visible.** The mDNS entry is gone and the device refuses each request to pair, also
+  from somebody who knows its address or has its Tailscale details. The other side reads "Open
+  Settings > Sync on it, then try again." A pairing whose code is already on the screen goes on
+  until its own deadline.
+- **Looking around.** Verenu asks mDNS who else is there while the page is open or a device
+  is paired. The question holds no name and no ID. A device without a pair whose page is closed
+  sends nothing. Paired devices keep looking because older versions are only found
+  this way after a change of address, and they still show themselves all the time.
+- **The port.** Verenu still listens on its sync port. Somebody who scans ports and connects
+  gets the device's certificate, which contains its ID. It does not contain its name.
 
 ## Staying paired
 
@@ -52,6 +73,32 @@ tell a sleeping device from a firewall.
 macOS answers "no route to host" at once when Verenu may not use the local network, and
 also for some devices that are gone. Verenu then sends one byte to a multicast address. It
 needs no other device, so the same answer there means the permission.
+
+## Device names
+
+`names.rs` picks the name until somebody types one in Settings:
+
+| System | Name |
+|---|---|
+| macOS | The computer name from System Settings |
+| Windows | The hostname, or "Windows PC" or "Windows laptop" if the installer made it up, as in `DESKTOP-4F7K2QX` |
+| Linux | The pretty hostname, then the hostname without its domain, else "Linux PC" or "Linux laptop" |
+| Android | The device name from the settings, then the name it is sold under, then a readable model, else for example "Samsung phone" |
+
+"localhost", ".local", and bare model codes never appear if there is something better.
+
+A name that somebody typed is never changed. Verenu remembers from now on whether it made the
+name itself (`sync_made_name`). For a name from an older version it cannot know, so it only
+replaces "localhost" and names that are this computer's hostname, with or without an ending
+such as ".local".
+
+Paired devices hear a new name over the encrypted line, in one packet, and answer it. The same
+name is not told twice while Verenu runs. A version that does not know the packet gets it three
+times. Older versions send their name at the start of a session. A pair that only gets through
+on a TLS connection keeps the name from pairing.
+
+If two devices have the same name, each is shown with four characters of its ID, such as
+"Windows PC (4F2A)". This is only for display. It looks the same on every device.
 
 ## What syncs
 
@@ -169,6 +216,34 @@ details. The devices then find the rest themselves (`office.rs`):
 Versions that do not know the packet ignore it. They get it three times and are then left
 alone, and the pair stays on the addresses it knew before. A pair that only gets through on
 a TLS connection does not tell addresses either.
+
+### Finding each other when every address changed
+
+Two devices can both get new addresses while they are apart, for example from a new router.
+Then no known address answers. The second attempt in a row without an answer therefore also
+goes to a multicast group on the local network, `239.255.86.82` port `38686`, and so do the
+third, fifth, ninth, and so on. A device that stays off for a day costs 8 such packets.
+
+The packet is the same call or 11-byte question that a known address would get. Only the
+paired device can read it, and it answers directly. Nobody else can tell from it who sent it
+or for whom it is: it has no name, no ID, and no Tailscale address, and it leaves from a random
+port. A stranger does see that some device at this address uses Verenu. The packet does not
+leave the local network.
+
+Versions up to 0.21.0 noted no addresses at all, because every device was visible all the
+time. A device that knows no address that works for a paired one, and has no key to call it either, asks the same group for it, with 27
+bytes: a random number, its port, and a hash over those and the certificate fingerprints of
+both devices. The other device recognizes itself by the hash. Somebody who has connected to
+both devices before and kept their certificates could do the same, but learns no more than by
+connecting to this address again, since a certificate has the device's ID in it. The device then connects, which still takes
+the right certificate. This happens after 0, 5, 15, and 45 seconds and then every 10 minutes,
+again from the start after a change of network, and ends once the two have met. If only one of
+the two was updated, the older one cannot see it any more, so the newer one makes the contact.
+
+This does not work across networks, on Wi-Fi that keeps its devices apart, or through a
+firewall on the receiving device that blocks the group. A firewall on the sending device that
+only lets answers in can block the answer. Android only hears the group while Verenu is on the
+screen. An older version does not listen to the group, and is found through mDNS as before.
 
 ### Starting without a connection
 
@@ -357,6 +432,8 @@ Both devices must be running Verenu and connected to Tailscale. Firewalls and
 tailnet access rules must allow the shown sync port from the other device, for
 TCP and UDP. With TCP alone, sync works but stays on a connection. If only one of
 the two devices can be reached from outside, that is enough.
+Keep **Settings > Sync** open on both until the code is accepted. A device whose page is closed
+refuses to pair through Tailscale too.
 If the address changes, the devices tell each other. If both are unreachable at the old
 address at once, copy fresh details and update the connection on one of them. Do not expose the browser development backend.
 
@@ -453,6 +530,7 @@ On `rtt` the time in seconds equals the number of round trips.
 | `restart` | One app is killed, misses 3 dictations and 2 words, and starts again |
 | `update` | Two devices pair on `--other`, an older build, and update to `--binary` one after the other. Then one key cannot be read for a while, and then it is gone |
 | `routes` | Two devices pair over Tailscale with discovery blocked. Then both are at home, one leaves and comes back, and the network at home breaks. With `--other`, an older build, only the arrival counts |
+| `nearby` | Two devices on one Wi-Fi, with a recording of what a stranger there sees. The page opens, closes, and crashes, a pairing outlives its page, and then both devices get new addresses at once with mDNS blocked |
 | `detour` | Sync now without a signal, then UDP is blocked while the pair uses it, then the signal is gone |
 
 `--wall udp` blocks UDP, and `--wall answers` only lets replies in, like most
@@ -460,7 +538,7 @@ home routers. Other useful options are `--link onebar,quarter`, `--scenario edit
 `--history 2000`, `--retries 41` and `--receipts 2352` for more usage records in
 `first` and `cut`, `--out result.json`, and `--log debug`. With `--log`
 and `--keep`, each device leaves its log in `data/logs`. It needs Linux with
-`unshare`, `tc`, `nft`, and `Xvfb`, and no root. A run fails if the two devices
+`unshare`, `tc`, `nft`, `Xvfb`, and, for `nearby`, `tcpdump`, and no root. A run fails if the two devices
 do not hold the same data at the end.
 
 ## Physical two-device check

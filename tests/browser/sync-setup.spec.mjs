@@ -63,7 +63,7 @@ test('Tailscale setup is a disclosure that copies, validates, and fits', async (
   await expect(panel.getByRole('button', { name: 'Copy details' })).toBeVisible({ timeout: 4000 });
 
   await page.getByRole('button', { name: 'Not showing up?' }).click();
-  await expect(page.locator('#sync-tips').getByText(/Keep Verenu open on both devices/)).toBeVisible();
+  await expect(page.locator('#sync-tips').getByText(/Open Settings > Sync on both devices/)).toBeVisible();
   await expect(page.locator('#sync-tips').getByText(/TCP and UDP port 48211/)).toBeVisible();
   const fit = await fitsWidth(page.locator('[data-setting-target="sync-tailscale"]'));
   expect(fit, 'Setup fits its container').toEqual({ scrolls: false, overflowing: [] });
@@ -183,7 +183,7 @@ test('Pairing dialog walks through connecting, code, and verifying', async ({ pa
 
 test('A newly paired device announces itself and needs nothing more', async ({ page }) => {
   await openSync(page, snapshot({ peers: [], discovered: [] }));
-  await expect(page.getByText('Looking for devices on your network')).toBeVisible();
+  await expect(page.getByText('Looking for devices with this page open')).toBeVisible();
   const fresh = { uuid: 'synthetic-new', name: 'Pixel Fold', added_at: ago(0), last_sync_at: null, state: 'connecting', error: null, online: false, connection_address: '100.64.0.7:48211' };
   await setStatus(page, snapshot({ peers: [fresh] }));
   await expect(page.getByRole('status').filter({ hasText: 'Paired with Pixel Fold.' })).toBeVisible();

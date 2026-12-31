@@ -34,7 +34,7 @@ const LINKS = {
   onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
   quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
 };
-const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update', 'routes'];
+const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update', 'routes', 'nearby'];
 const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'];
 const ADDRESSES = ['100.64.0.1', '100.64.0.2'];
 const HOME = ['192.168.50.1', '192.168.50.2'];
@@ -133,6 +133,9 @@ class Device {
     });
   }
 
+  /** What the Sync page says while it is open. Older builds have no such page. */
+  page(open) { return this.has_page ? this.send('page', { open }) : null; }
+
   async query(sql) { return (await this.send('query', { sql })).value; }
 
   /** Bytes and packets this device has put on the link, headers included. */
@@ -210,8 +213,10 @@ class Lab {
   /** Pairs the way a person does it: details from one device, code typed on the other. */
   async connect() {
     const [a, b] = this.pair;
+    await b.page(true);
     const { code } = await a.send('pair', { details: `verenu-sync://${b.uuid}@${ADDRESSES[1]}:${b.port}` });
     const accepted = await b.send('accept', { code });
+    await b.page(false);
     if (accepted.error) throw new Error(accepted.error);
     return accepted.at;
   }
@@ -497,6 +502,7 @@ class Lab {
     const before = await Promise.all([a, b].map((device) => device.query('SELECT COUNT(*) FROM transcriptions')));
     await restart(a, (file) => fs.rmSync(file));
     await expect(a, 'key is gone', ({ problem, peers: [peer] }) => problem === 'key_missing' && peer.reason === 'key_missing', 5000);
+    await b.page(true);
     const start = await a.send('pair again', { uuid: b.uuid });
     await expect(b, 'the other device notices the new key', ({ peers: [peer] }) => peer.reason === 'key_changed');
     const accepted = start.error ? start : await b.send('accept', { code: start.code });
@@ -563,12 +569,125 @@ class Lab {
     this.shape(LINKS.perfect.netem);
   }
 
+  /** Two devices on the same Wi-Fi. What a stranger there sees is written to a file and searched.
+      Then both get new addresses at once, with multicast DNS blocked. */
+  async nearby() {
+    sh(`ip link add eth0 type veth peer name eth0 netns ${this.peer.pid}`);
+    const home = (last) => [0, 1].forEach((index) => this.inside(index, `ip addr flush dev eth0; ip addr add 192.168.50.${last + index}/24 dev eth0; ip link set eth0 up; ip route replace default dev eth0`));
+    [0, 1].forEach((index) => this.inside(index, 'nft add rule inet bench out oifname eth0 counter name sent'));
+    home(1);
+    this.shape('loss 100%');
+    await this.devices(Number(args.seed ?? 1), { history: 60, peerHistory: 20, terms: 40 });
+    const [a, b] = this.pair;
+    const record = (step, ok, more = {}) => this.record({ scenario: 'nearby', step, missed: ok ? 0 : 1, ...more });
+    const until = async (wanted, limit) => { const started = Date.now(); while (Date.now() - started < limit) { if (await wanted()) return Date.now() - started; await sleep(100); } return null; };
+    const sees = async (device) => (await device.send('status')).nearby > 0;
+    const file = path.join(this.root, 'seen.pcap');
+    const listen = async () => { const process = spawn('tcpdump', ['-Z', 'root', '-i', 'eth0', '-U', '-w', file, 'not arp and not icmp'], { stdio: 'ignore' }); await sleep(1000); if (process.exitCode !== null) throw new Error('tcpdump did not start'); return process; };
+    /** Whether anything on the network said who is there, and to whom packets went. */
+    const heard = async (process) => {
+      await sleep(300);
+      process.kill('SIGINT');
+      await once(process, 'exit');
+      const bytes = fs.readFileSync(file);
+      const told = [a.uuid, b.uuid, a.name, b.name, '100.64.0.'].filter((secret) => bytes.includes(secret)).length;
+      const lines = execFileSync('tcpdump', ['-Z', 'root', '-nr', file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean);
+      return { told, packets: lines.length, everyone: lines.filter((line) => line.includes('239.255.86.82')).length, mdns: lines.filter((line) => line.includes('224.0.0.251')).length };
+    };
+
+    let ear = await listen();
+    await sleep(10_000);
+    let network = await heard(ear);
+    record('no pair, no page: silent', network.packets === 0 || (!!args.other && !network.told), network);
+    await this.shape('delay 1ms');
+    await a.send('pair', { details: `verenu-sync://${b.uuid}@${ADDRESSES[1]}:${b.port}` });
+    let pairing;
+    await until(async () => { pairing = (await a.send('status')).pairing; return pairing?.error; }, 10_000);
+    record('refused by address while the page is closed', !!pairing?.error?.includes('Open Settings > Sync') && !(await a.query('SELECT COUNT(*) FROM sync_peers')), { error: pairing?.error });
+    this.shape('loss 100%');
+
+    // The first device's page stays open until they are paired. It does not look around without.
+    await a.page(true);
+    const watching = setInterval(() => a.page(true), 10_000);
+    ear = await listen();
+    await b.page(true);
+    const seen = await until(() => sees(a), 15_000);
+    network = await heard(ear);
+    record('visible with the page open', seen !== null && network.told > 0, { ms: seen, ...network });
+    await b.page(false);
+    const gone = await until(async () => !await sees(a), 15_000);
+    record('gone when it closes', gone !== null, { ms: gone });
+    await b.page(true);
+    const back = await until(() => sees(a), 15_000);
+    const forgotten = await until(async () => !await sees(a), 45_000);
+    record('gone when the page crashes', back !== null && forgotten > 20_000 && forgotten < 35_000, { ms: forgotten });
+
+    await b.page(true);
+    await until(() => sees(a), 15_000);
+    const { code } = await a.send('pair', { nearby: b.uuid });
+    await until(async () => (await b.send('status')).pairing?.phase === 'awaiting_code', 10_000);
+    await b.page(false);
+    await sleep(35_000);
+    const accepted = await b.send('accept', { code });
+    record('a code on the screen survives leaving the page', !accepted.error && await this.converge(60_000), { error: accepted.error });
+
+    clearInterval(watching);
+    await a.page(false);
+    [0, 1].forEach((index) => this.inside(index, "nft 'add chain inet bench home { type filter hook input priority 0; udp dport 5353 drop; }'"));
+    await sleep(5000);
+    ear = await listen();
+    await sleep(60_000);
+    record('an idle minute, both pages closed', !(network = await heard(ear)).told, network);
+    const both = async (step) => {
+      ear = await listen();
+      const before = this.counters();
+      home(step === 'both moved' ? 11 : 21);
+      const started = Date.now();
+      const arrival = [];
+      for (const [from, to] of [[a, b], [b, a]]) {
+        const { uuid } = await from.send('dictate');
+        const seen = await to.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: 60_000 });
+        arrival.push(seen.at ? Date.now() - started : null);
+      }
+      const { up, down } = this.traffic(before);
+      const network = await heard(ear);
+      record(step, !arrival.includes(null) && !network.told, { arrival, bytes: up + down, ...network });
+    };
+    await both('both moved');
+    await sleep(3000);
+    await both('both moved again');
+
+    // As after an update of both devices from a version that noted no addresses.
+    await Promise.all(this.pair.map((device) => device.crash()));
+    this.pair.forEach((device) => {
+      const data = path.join(device.directory, 'data');
+      const files = fs.readdirSync(data, { recursive: true }).map((file) => path.join(data, file));
+      for (const file of files.filter((file) => file.endsWith('settings.json'))) {
+        const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+        delete settings.sync_discovered_routes;
+        fs.writeFileSync(file, JSON.stringify(settings));
+      }
+      const db = files.find((file) => file.endsWith('.db'));
+      execFileSync('sqlite3', [db, 'DELETE FROM sync_lines']);
+    });
+    ear = await listen();
+    const restarted = Date.now();
+    await Promise.all(this.pair.map((device) => device.again()));
+    const { uuid } = await b.send('dictate');
+    const found = await a.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: 60_000 });
+    network = await heard(ear);
+    record('found without any address', !!found.at && !network.told, { ms: found.at ? Date.now() - restarted : null, ...network });
+    record('end', await this.converge(30_000));
+    sh('ip link del eth0');
+    this.shape(LINKS.perfect.netem);
+  }
+
   async run(link, scenarios) {
     this.link = link;
     const reps = Number(args.reps ?? 10);
     const history = Number(args.history ?? 2000);
     const limit = Number(args.limit ?? 1200) * 1000;
-    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes'].includes(name));
+    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby'].includes(name));
     if (steady.length) {
       await this.settledPair(Number(args.seed ?? 1), {});
       this.shape(LINKS[link].netem);
@@ -589,6 +708,7 @@ class Lab {
     if (scenarios.includes('first')) { await this.first('first', history, limit, false); await this.teardown(); }
     if (scenarios.includes('update')) { await this.update(); await this.teardown(); }
     if (scenarios.includes('routes')) { await this.routes(); await this.teardown(); }
+    if (scenarios.includes('nearby')) { await this.nearby(); await this.teardown(); }
     if (scenarios.includes('cut')) { await this.first('cut', history, limit, true); await this.teardown(); }
   }
 }

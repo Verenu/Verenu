@@ -112,7 +112,7 @@
 
   <div class="own">
     <button type="button" class="ph-row" aria-haspopup="dialog" data-setting-target="sync-this-device" onclick={() => open('name')}>
-      <span class="ph-row-label">This device's name</span><span class="ph-row-value">{name}</span><Icon name="chevronRight" size={18} />
+      <span class="ph-row-label">This device's name{#if status?.this_device.shown_as}<small>Shows as {status.this_device.shown_as}, because another has the same name</small>{/if}</span><span class="ph-row-value">{name}</span><Icon name="chevronRight" size={18} />
     </button>
     {@render muting()}
     <button type="button" class="ph-row" aria-haspopup="dialog" onclick={() => open('what')}><span class="ph-row-label">What syncs</span><Icon name="chevronRight" size={18} /></button>
@@ -120,7 +120,7 @@
 </div>
 
 {#if adding}
-  <Dialog title="Add a device" description="Open Verenu on both, on the same network." onclose={() => (sheet = null)}>
+  <Dialog title="Add a device" description="Open Settings > Sync on both, on the same network." onclose={() => (sheet = null)}>
     <div class="notices">{@render notices()}</div>
     {#each nearby as found (found.uuid)}
       <button type="button" class="ph-option" aria-label="Pair with {found.name}" disabled={!!startingUuid || pairing} onclick={() => { haptic('light'); onpair(found); }}>

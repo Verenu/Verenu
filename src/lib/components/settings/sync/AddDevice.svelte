@@ -37,7 +37,7 @@
         <button type="button" class="btn-primary btn-compact" aria-describedby="sync-found-{device.uuid}" onclick={() => onpair(device)} disabled={!!busyUuid || pairing}>{busyUuid === device.uuid ? 'Starting…' : 'Pair'}</button>
       </div>
     {:else}
-      <div class="looking" role="status"><span class="pulse" aria-hidden="true"></span>Looking for devices on your network</div>
+      <div class="looking" role="status"><span class="pulse" aria-hidden="true"></span>Looking for devices with this page open</div>
     {/each}
   </div>
 {/snippet}
@@ -47,7 +47,7 @@
     <ol class="steps">
       <li>
         <span class="num" aria-hidden="true">1</span>
-        <div><strong>Open Verenu on the other device</strong><p>Keep both devices on the same Wi-Fi or network.</p></div>
+        <div><strong>Open Settings > Sync on the other device</strong><p>Leave it open there, on the same Wi-Fi or network.</p></div>
       </li>
       <li>
         <span class="num" aria-hidden="true">2</span>

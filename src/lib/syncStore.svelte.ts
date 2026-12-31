@@ -8,6 +8,8 @@ export interface SyncDeviceInfo {
   name: string;
   port?: number;
   tailscale_ips?: string[];
+  /** How the other devices show this one, if another has the same name. */
+  shown_as?: string | null;
 }
 
 export interface DiscoveredDevice {
@@ -71,6 +73,40 @@ export async function refreshSyncStatus(): Promise<void> {
     console.error('Failed to load sync status:', error);
     syncStore.loaded = true;
   }
+}
+
+/** Well within the 30 seconds that Rust waits before it takes the page for closed. */
+const PAGE_RENEWAL_MS = 10_000;
+
+let saying: Promise<unknown> | null = null;
+
+/**
+ * Keeps this device visible for pairing while the Sync page is on screen. Rust forgets it soon
+ * after the page falls silent, so a crash or a reload cannot leave it on.
+ */
+export function announceSyncPage(): () => void {
+  let open = false;
+  const say = (next: boolean) => {
+    if (!next && !open) return;
+    open = next;
+    // One after the other: a late "open" must not undo a "closed".
+    const tell = () => invoke('sync_page_open', { open: next }).catch(() => { /* Then the device is not visible. */ });
+    const said: Promise<unknown> = saying ? saying.then(tell) : tell();
+    saying = said;
+    void said.then(() => { if (saying === said) saying = null; });
+  };
+  const look = () => say(document.visibilityState !== 'hidden');
+  const leave = () => say(false);
+  look();
+  const timer = setInterval(look, PAGE_RENEWAL_MS);
+  document.addEventListener('visibilitychange', look);
+  window.addEventListener('pagehide', leave);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', look);
+    window.removeEventListener('pagehide', leave);
+    leave();
+  };
 }
 
 export function thisDeviceName(): string {
