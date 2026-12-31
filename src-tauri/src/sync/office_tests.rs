@@ -743,6 +743,22 @@ async fn a_device_that_sends_too_much_waits_and_loses_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_last_of_many_moves_is_saved_once_there_is_room() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    meet(&a, &b);
+    let net = Net::new(1, 0.0, Duration::from_millis(2));
+    let (left, right) = (App::start_with(&net, &a, address(1), Limits::small(false)), App::start(&net, &b, address(2)));
+    left.call(&b, &[address(2)]);
+    settle(&[&left, &right]).await;
+    for place in 10..20 { right.move_to(&net, address(place)); arrives(&b, &a, &format!("Word{place}")).await; }
+    let saved = || a.count(&format!("SELECT COUNT(*) FROM sync_lines WHERE address = '{}'", address(19)));
+    assert_eq!(saved(), 0, "saved without a limit");
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    arrives(&b, &a, "Gdynia").await;
+    assert_eq!(saved(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn strangers_cannot_get_in_the_way() {
     let (a, b) = (Device::new(A), Device::new(B));
     meet(&a, &b);

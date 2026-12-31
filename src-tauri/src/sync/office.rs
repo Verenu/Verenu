@@ -103,6 +103,8 @@ struct Contact {
     id: u64,
     key: [u8; 32],
     addresses: Vec<SocketAddr>,
+    /// It moved, and that is not saved yet.
+    moved: bool,
     arrivals: mpsc::UnboundedSender<Arrival>,
     phase: Phase,
     since: Instant,
@@ -228,7 +230,7 @@ impl Office {
         self.drop_contact(peer);
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         let (arrivals, arriving) = mpsc::unbounded_channel();
-        self.contacts.insert(peer.to_string(), Contact { id, key, addresses, arrivals, phase, since: now, trouble: false, silent: false, knocks: None, closed: Vec::new(), race: None, tell: None, missed: 0, unreadable: 0, ending: None });
+        self.contacts.insert(peer.to_string(), Contact { id, key, addresses, moved: false, arrivals, phase, since: now, trouble: false, silent: false, knocks: None, closed: Vec::new(), race: None, tell: None, missed: 0, unreadable: 0, ending: None });
         self.news.push(News::Start { peer: peer.to_string(), id, first, arrivals: arriving });
     }
 
@@ -494,8 +496,12 @@ impl Office {
             contact.addresses.insert(0, from);
             line.way = Way::default();
             if heard.echo { contact.knocks = Some(Knocks::new(true, now)); }
-            // It is answered where it is now either way. The news is saved, which costs more.
-            if self.limits.allow(Kind::Move, peer) { self.news.push(News::Moved { peer: peer.to_string(), address: from }); }
+            contact.moved = true;
+        }
+        // It is answered where it is now either way. The news is saved, which costs more.
+        if contact.moved && contact.addresses[0] == from && self.limits.allow(Kind::Move, peer) {
+            contact.moved = false;
+            self.news.push(News::Moved { peer: peer.to_string(), address: from });
         }
         if let Some((reply, unused_port)) = heard.reply.filter(|_| !avoided) { self.out.push((reply, from, unused_port)); }
         if heard.reachable { contact.knocks = None; }

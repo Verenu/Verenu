@@ -69,6 +69,10 @@ const ANSWERS_ABOUT_APPS: u32 = 2;
 /// Questions without an answer yet, in either direction. One at a time where nothing tells
 /// that the answers before it arrived.
 const MOST_QUESTIONS: usize = 24;
+/// Messages without a confirmation. A device that keeps to the rules stays far below.
+const MOST_UNANSWERED: usize = 2048;
+/// How long a small part of a message may wait for a device that has stopped reading.
+const STUCK: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Hello {
@@ -573,8 +577,9 @@ where S: AsyncRead + AsyncWrite + Unpin {
             while length > 0x7f { message.push(length as u8 | 0x80); length >>= 7; }
             message.push(length as u8);
             message.extend_from_slice(&frame);
-            writer.write_all(&message).await?;
-            writer.flush().await?;
+            // Whoever stops reading must not let messages pile up here.
+            for part in message.chunks(16 << 10) { tokio::time::timeout(STUCK, writer.write_all(part)).await.map_err(|_| ended())??; }
+            tokio::time::timeout(STUCK, writer.flush()).await.map_err(|_| ended())??;
         }
         let _ = writer.shutdown().await;
         Ok::<(), anyhow::Error>(())
@@ -644,7 +649,7 @@ async fn work(
         session.answer_asks();
         session.report(&mut event);
         let held = session.held.due();
-        let owed = session.owes.map(|at| at + LAZY_ACK);
+        let owed = session.owes.filter(|_| !session.is_full()).map(|at| at + LAZY_ACK);
         let chores = session.kept_house + if session.waits_for_history() { CHORES } else { HOUSEKEEPING };
         let deadline = [owed, used.map(|at| at + REST_AFTER), session.paused].into_iter().flatten().fold(chores, Instant::min);
         tokio::select! {
@@ -774,10 +779,15 @@ impl<'a> Session<'a> {
         (bytes(self.unanswered.range(..asked)), bytes(self.unanswered.range(asked..)))
     }
 
+    /// The other device has far more to confirm than this one ever sends ahead.
+    fn is_full(&self) -> bool { self.unanswered.len() >= MOST_UNANSWERED }
+
     /// The next message worth sending now, or none.
     fn next_frame(&mut self) -> Result<Option<Vec<u8>>> {
         let mut frame = Frame::default();
         self.paused = None;
+        // Receipts add up into the next one, so nothing is missing later.
+        if self.is_full() { return Ok(None); }
         if !self.greeted {
             frame.hello = Some(self.hello()?);
             self.greeted = true;

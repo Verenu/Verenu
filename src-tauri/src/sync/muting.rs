@@ -210,7 +210,7 @@ where
 }
 
 fn handoff_to_mute_lease(
-    incoming: tokio::sync::OwnedSemaphorePermit,
+    incoming: impl Sized,
     lease_slots: &Arc<Semaphore>,
 ) -> Option<tokio::sync::OwnedSemaphorePermit> {
     let lease = lease_slots.clone().try_acquire_owned().ok()?;
@@ -484,7 +484,7 @@ pub(super) async fn receive(
     mut tls: TlsStream<tokio::net::TcpStream>,
     uuid: String,
     fingerprint: String,
-    incoming_permit: tokio::sync::OwnedSemaphorePermit,
+    incoming_permit: (tokio::sync::OwnedSemaphorePermit, (Seat, Option<Seat>)),
 ) {
     if !trusted(&inner, &uuid, &fingerprint) {
         return;

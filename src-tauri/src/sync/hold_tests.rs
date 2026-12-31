@@ -175,3 +175,30 @@ fn a_connection_is_done_only_when_the_other_device_has_saved_everything() {
     drop((left, right));
     assert_eq!(a.contents(), b.contents());
 }
+
+/// It asks for a receipt every time and never confirms one. Afterwards it does, and nothing is missing.
+#[test]
+fn receipts_that_nobody_confirms_do_not_pile_up() {
+    let (a, b) = devices(0, 0);
+    let (mut left, mut right) = (session(&a, B), session(&b, A));
+    (left.line, right.line) = (None, None);
+    let mut unread = Vec::new();
+    for _ in 0..MOST_UNANSWERED + 500 {
+        let message = right.write(Frame { want_ack: true, ..Frame::default() }).unwrap();
+        let frame = left.read(message).unwrap();
+        left.take(frame, &mut |_| {}).unwrap();
+        while let Some(message) = left.next_frame().unwrap() { unread.push(message); }
+    }
+    assert_eq!((left.unanswered.len(), unread.len()), (MOST_UNANSWERED, MOST_UNANSWERED));
+    a.word("Gdynia");
+    left.look = true;
+    for message in unread { let frame = right.read(message).unwrap(); right.take(frame, &mut |_| {}).unwrap(); }
+    right.answer_now = true;
+    for _ in 0..10 {
+        while let Some(message) = right.next_frame().unwrap() { let frame = left.read(message).unwrap(); left.take(frame, &mut |_| {}).unwrap(); }
+        while let Some(message) = left.next_frame().unwrap() { let frame = right.read(message).unwrap(); right.take(frame, &mut |_| {}).unwrap(); }
+    }
+    assert!(left.unanswered.len() < 10 && right.unanswered.len() < 10, "{} {}", left.unanswered.len(), right.unanswered.len());
+    drop((left, right));
+    assert_eq!(b.count("SELECT COUNT(*) FROM dictionary WHERE term = 'Gdynia'"), 1);
+}

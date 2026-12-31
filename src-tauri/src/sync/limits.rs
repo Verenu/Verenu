@@ -208,6 +208,9 @@ impl Limits {
     /// Room for one more connection from `address`, which is `known` if a paired device uses it.
     pub fn sit_down(&self, address: IpAddr, known: bool) -> Option<Seat> { sit(&self.callers, address.to_string(), if known { KNOWN_SEATS } else { SEATS }) }
 
+    /// The same for a paired device, which may come from several addresses.
+    pub fn sit_down_device(&self, device: &str) -> Option<Seat> { sit(&self.callers, device.to_string(), KNOWN_SEATS) }
+
     pub fn start_mute(&self, device: &str) -> Option<Seat> { sit(&self.mutes, device.to_string(), MOST_MUTES) }
 
     fn codes<T>(&self, use_them: impl FnOnce(&mut Budget, Instant) -> T) -> T {
@@ -306,6 +309,10 @@ mod tests {
         assert!(limits.sit_down(ip(2), false).is_some());
         seats.pop();
         assert!(limits.sit_down(ip(1), false).is_some(), "a place that was left is free again");
+        drop(seats);
+        let seats: Vec<_> = (0..10).filter_map(|_| limits.sit_down_device("noisy")).collect();
+        assert!(seats.len() + RESERVED <= crate::sync::manager::MAX_INCOMING_CONNECTIONS, "others still get in");
+        assert!(limits.sit_down_device("quiet").is_some());
         drop(seats);
         assert!(lock(&limits.callers).is_empty());
         assert_eq!((0..10).filter_map(|_| limits.start_mute("noisy")).collect::<Vec<_>>().len(), 4);
