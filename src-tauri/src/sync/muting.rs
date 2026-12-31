@@ -2,6 +2,8 @@ use super::*;
 
 const HEARTBEAT: Duration = Duration::from_secs(1);
 const LEASE_TIMEOUT: Duration = Duration::from_secs(4);
+/// Heartbeats that may arrive within one second, for example after a stall. They come once a second.
+const MOST_HEARTBEATS: u32 = 30;
 const BUSY_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_TRANSPORT_RETRY_EXPONENT: u32 = 3;
 const STATE_CHECK: Duration = Duration::from_millis(100);
@@ -211,7 +213,7 @@ where
 }
 
 fn handoff_to_mute_lease(
-    incoming: tokio::sync::OwnedSemaphorePermit,
+    incoming: impl Sized,
     lease_slots: &Arc<Semaphore>,
 ) -> Option<tokio::sync::OwnedSemaphorePermit> {
     let lease = lease_slots.clone().try_acquire_owned().ok()?;
@@ -284,6 +286,11 @@ impl SyncManager {
         let mut rejected_routes = std::collections::HashSet::new();
         let mut transport_failures = 0u32;
         loop {
+            if !self.inner.limits.allow(Kind::OwnMute, uuid) {
+                let goes_on = || sender_is_authorized(|| enabled(&self.inner.app) && same_recording(&self.inner.app, &active), || trusted(&self.inner, uuid, &peer.cert_fp));
+                if wait_for_busy_retry(goes_on, BUSY_RETRY_DELAY).await { continue; }
+                return Ok(());
+            }
             let addresses = self.addr_candidates_for_peer(uuid)?;
             let connector_for_candidates = connector.clone();
             let peer_uuid = uuid.to_string();
@@ -499,7 +506,7 @@ pub(super) async fn receive(
     mut tls: TlsStream<tokio::net::TcpStream>,
     uuid: String,
     fingerprint: String,
-    incoming_permit: tokio::sync::OwnedSemaphorePermit,
+    incoming_permit: limits::Place,
 ) {
     if !trusted(&inner, &uuid, &fingerprint) {
         return;
@@ -516,7 +523,9 @@ pub(super) async fn receive(
         .await;
         return;
     }
-    let Some(_lease_permit) = handoff_to_mute_lease(incoming_permit, &inner.mute_lease_slots)
+    // The other device asks again after a second.
+    let seat = if inner.limits.allow(Kind::Mute, &uuid) { inner.limits.start_mute(&uuid) } else { None };
+    let Some((_seat, _lease_permit)) = seat.and_then(|seat| Some((seat, handoff_to_mute_lease(incoming_permit, &inner.mute_lease_slots)?)))
     else {
         log::debug!("sync: active mute lease limit reached");
         let _ = send_message(
@@ -581,17 +590,28 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
     lease_timeout: Duration,
     state_check: Duration,
 ) {
+    let mut checked: Option<Instant> = None;
+    let mut heard = (Instant::now(), 0);
     loop {
-        if !consent() || last_heartbeat.elapsed() >= lease_timeout {
-            return;
+        if last_heartbeat.elapsed() >= lease_timeout { return; }
+        // Costs a look into the database, so not for each of many messages.
+        if checked.is_none_or(|at| at.elapsed() >= state_check) {
+            if !consent() { return; }
+            checked = Some(Instant::now());
         }
-        let read = read_message(stream);
+        let read = super::super::protocol::read_mute_control(stream);
         tokio::pin!(read);
         loop {
             tokio::select! {
                 message = &mut read => {
                     match message {
-                        Ok(Message::DictationMuteHeartbeat) => *last_heartbeat = Instant::now(),
+                        Ok(Message::DictationMuteHeartbeat) => {
+                            *last_heartbeat = Instant::now();
+                            if heard.0.elapsed() >= Duration::from_secs(1) { heard = (Instant::now(), 0); }
+                            heard.1 += 1;
+                            // Even reading one costs something, so whoever overdoes it is let go.
+                            if heard.1 > MOST_HEARTBEATS { return; }
+                        }
                         _ => return,
                     }
                     break;
@@ -753,6 +773,36 @@ mod tests {
             Duration::from_millis(5),
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_pile_of_heartbeats_does_not_hold_up_the_end() {
+        crate::legal_consent::enable_test_consent();
+        for (count, released) in [(20u32, true), (2000, false)] {
+            let (mut near, mut far) = tokio::io::duplex(1 << 20);
+            for _ in 0..count { send_message(&mut far, Message::DictationMuteHeartbeat).await.unwrap(); }
+            send_message(&mut far, Message::SyncDone).await.unwrap();
+            let asked = std::cell::Cell::new(0);
+            let started = Instant::now();
+            wait_for_release(&mut near, || { asked.set(asked.get() + 1); true }, &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
+            assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+            assert!(asked.get() < 12, "the database was asked {} times", asked.get());
+            // Nothing is left of the short pile. Of the long one, most was never read.
+            let left = tokio::time::timeout(Duration::from_millis(50), read_message(&mut near)).await;
+            assert_eq!(left.is_err(), released);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_big_message_ends_a_mute_at_its_header() {
+        use tokio::io::AsyncWriteExt;
+        for header in [1u32 << 20, 1 << 31 | 64] {
+            let (mut near, mut far) = tokio::io::duplex(64);
+            far.write_all(&header.to_be_bytes()).await.unwrap();
+            let started = Instant::now();
+            wait_for_release(&mut near, || true, &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
+            assert!(started.elapsed() < Duration::from_secs(1), "it waited for the rest");
+        }
     }
 
     #[tokio::test]

@@ -28,6 +28,7 @@ use super::compat::{self, Build};
 use super::engine::{self, ApplySummary, SyncHost};
 use super::failure::{Failure, Reason};
 use super::ledger::{self, Backfill, Item, Position};
+use super::limits::{Kind, Quota};
 use super::protocol::SyncOp;
 use super::store as sync_store;
 use super::wire::{self, Damaged, Patch, Wire};
@@ -68,6 +69,11 @@ const ANSWERS_ABOUT_APPS: u32 = 2;
 /// Questions without an answer yet, in either direction. One at a time where nothing tells
 /// that the answers before it arrived.
 const MOST_QUESTIONS: usize = 24;
+/// Messages without a confirmation. A device that keeps to the rules stays far below.
+const MOST_UNANSWERED: usize = 2048;
+/// How long a small part of a message may wait for a device that has stopped reading, or all
+/// others for one that confirms nothing. Then the link starts over.
+const STUCK: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Hello {
@@ -146,6 +152,12 @@ impl Frame {
     /// Nothing but a page of old history.
     fn is_page(&self) -> bool {
         self.page.is_some() && self.hello.is_none() && !self.bye && self.acked == 0 && self.items.is_empty() && self.live.is_none() && self.cache.is_none() && self.wants.is_empty() && self.apps.is_none()
+    }
+
+    /// Which budget of the sender it counts against.
+    fn kind(&self) -> Kind {
+        let changes = self.hello.is_some() || !self.items.is_empty() || self.live.is_some() || !self.wants.is_empty() || self.apps.is_some();
+        if changes { Kind::Changes } else { Kind::History }
     }
 
     fn has_content(&self) -> bool {
@@ -320,6 +332,8 @@ pub struct Setup {
     /// Whether to train on shared history first. Turned off by each attempt until the other
     /// device has understood it, so a pair whose histories differ tries only once.
     pub teach: Arc<AtomicBool>,
+    /// What this device and the other one may still ask of each other.
+    pub quota: Quota,
 }
 
 /// The app's side of a running link.
@@ -532,6 +546,11 @@ struct Session<'a> {
     looking_up: Option<oneshot::Receiver<Vec<u8>>>,
     answer: Option<Vec<u8>>,
 
+    /// Something waits until this device may send it.
+    paused: Option<Instant>,
+    /// Since when nothing may be sent, because too little is confirmed.
+    full: Option<Instant>,
+
     asks: Vec<(u64, oneshot::Sender<()>)>,
     settled: bool,
     kept_house: Instant,
@@ -561,8 +580,9 @@ where S: AsyncRead + AsyncWrite + Unpin {
             while length > 0x7f { message.push(length as u8 | 0x80); length >>= 7; }
             message.push(length as u8);
             message.extend_from_slice(&frame);
-            writer.write_all(&message).await?;
-            writer.flush().await?;
+            // Whoever stops reading must not let messages pile up here.
+            for part in message.chunks(16 << 10) { tokio::time::timeout(STUCK, writer.write_all(part)).await.map_err(|_| ended())??; }
+            tokio::time::timeout(STUCK, writer.flush()).await.map_err(|_| ended())??;
         }
         let _ = writer.shutdown().await;
         Ok::<(), anyhow::Error>(())
@@ -609,6 +629,8 @@ async fn work(
     mut changed: watch::Receiver<u64>, mut control: Control, mut event: impl FnMut(Event),
 ) -> Result<bool> {
     let mut used = Some(Instant::now());
+    // The other device sent too much, and what it sends next waits until then.
+    let mut slowed: Option<Instant> = None;
     loop {
         // Packing takes a while and never waits for anything. Whoever passes messages on usually
         // shares this thread and needs a turn after each one. Otherwise they leave only when all
@@ -630,9 +652,9 @@ async fn work(
         session.answer_asks();
         session.report(&mut event);
         let held = session.held.due();
-        let owed = session.owes.map(|at| at + LAZY_ACK);
+        let owed = session.owes.filter(|_| !session.is_full()).map(|at| at + LAZY_ACK);
         let chores = session.kept_house + if session.waits_for_history() { CHORES } else { HOUSEKEEPING };
-        let deadline = [owed, used.map(|at| at + REST_AFTER)].into_iter().flatten().fold(chores, Instant::min);
+        let deadline = [owed, used.map(|at| at + REST_AFTER), session.paused, session.full.map(|at| at + STUCK)].into_iter().flatten().fold(chores, Instant::min);
         tokio::select! {
             biased;
             _ = control.stop.wait_for(|stop| *stop) => {
@@ -641,11 +663,12 @@ async fn work(
                 depart(Departure::Message(session.write(Frame { bye: true, ..Frame::default() })?));
                 return Ok(true);
             }
-            arrival = arrivals.next() => match arrival {
+            arrival = arrivals.next(), if slowed.is_none() => match arrival {
                 None => { session.save_held(&mut event)?; return Ok(false); }
                 Some(Arrival::Message(message)) => {
                     used = Some(Instant::now());
                     let frame = session.read(message)?;
+                    slowed = session.setup.quota.spend(frame.kind());
                     let (saved, goes_on) = session.take(frame, &mut event)?;
                     for _ in 0..saved { depart(Departure::Saved); }
                     if !goes_on { return Ok(true); }
@@ -656,6 +679,7 @@ async fn work(
                 }
                 Some(Arrival::Trouble(trouble)) => if let Some(line) = &mut session.line { line.trouble = trouble; },
             },
+            () = async { match slowed { Some(until) => tokio::time::sleep_until(until).await, None => std::future::pending().await } } => slowed = None,
             result = changed.changed() => {
                 result?;
                 session.look = true;
@@ -731,7 +755,7 @@ impl<'a> Session<'a> {
             look: early.is_some(),
             sent: 0, unanswered: VecDeque::new(), window: Window { limit: 12 << 10, fastest: None }, round_trip, row_bytes: 60.0,
             position, received: 0, confirmed: 0, held: Held::default(), tally: Tally::new(), owes: None, answer_now: false,
-            badges: host.badges(), asked: VecDeque::new(), questions: VecDeque::new(), looking_up: None, answer: None,
+            badges: host.badges(), asked: VecDeque::new(), questions: VecDeque::new(), looking_up: None, answer: None, paused: None, full: None,
             asks: Vec::new(), settled: false, kept_house: Instant::now(),
         })
     }
@@ -758,9 +782,17 @@ impl<'a> Session<'a> {
         (bytes(self.unanswered.range(..asked)), bytes(self.unanswered.range(asked..)))
     }
 
+    /// The other device has far more to confirm than this one ever sends ahead.
+    fn is_full(&self) -> bool { self.unanswered.len() >= MOST_UNANSWERED }
+
     /// The next message worth sending now, or none.
     fn next_frame(&mut self) -> Result<Option<Vec<u8>>> {
         let mut frame = Frame::default();
+        self.paused = None;
+        // Receipts add up into the next one, so nothing is missing later.
+        if !self.is_full() { self.full = None; }
+        else if self.full.get_or_insert_with(Instant::now).elapsed() < STUCK { return Ok(None); }
+        else { return Err(ended()); }
         if !self.greeted {
             frame.hello = Some(self.hello()?);
             self.greeted = true;
@@ -769,7 +801,16 @@ impl<'a> Session<'a> {
         let room = self.line.map_or(in_flight < self.window.limit, |line| !line.trouble && in_flight + unasked < line.window);
         if (self.line.is_none() || self.their.is_some()) && std::mem::take(&mut self.wants) { frame.wants = ledger::wanted(&*self.conn()?, &self.peer)?; }
         self.look |= !self.wanted.is_empty();
-        if self.look && room && (self.their.is_some() || self.early.is_some()) { self.add_changes(&mut frame)?; }
+        if self.look && room && (self.their.is_some() || self.early.is_some()) {
+            // What waits here leaves together with everything that changes until then.
+            match self.setup.quota.left(Kind::OwnChanges) {
+                Ok(_) => {
+                    self.add_changes(&mut frame)?;
+                    if frame.live.is_some() || !frame.items.is_empty() { self.setup.quota.spend(Kind::OwnChanges); }
+                }
+                Err(at) => self.paused = Some(at),
+            }
+        }
         if self.their.is_some() && room {
             if self.backfill.is_none() { self.add_cache(&mut frame)?; } else if frame.live.is_none() { self.add_page(&mut frame)?; }
         }
@@ -795,12 +836,23 @@ impl<'a> Session<'a> {
         let Some(badges) = self.badges.as_ref().filter(|_| idle && self.their.is_some_and(|their| their.data.0 >= ANSWERS_ABOUT_APPS)) else { return };
         let answers: Vec<_> = self.answer.take().into_iter().collect();
         if answers.is_empty() && self.looking_up.is_none() {
-            self.looking_up = self.questions.pop_front().map(|question| badges.answer(question));
+            // Looking up an icon is work. A question that comes too early is answered later.
+            if !self.questions.is_empty() {
+                match self.setup.quota.left(Kind::App) {
+                    Ok(_) => { self.setup.quota.spend(Kind::App); self.looking_up = self.questions.pop_front().map(|question| badges.answer(question)); }
+                    Err(at) => self.paused = Some(at),
+                }
+            }
         }
         let most = if self.line.is_some() { MOST_QUESTIONS } else { 1 };
+        let most = match self.setup.quota.left(Kind::OwnApp) {
+            Ok(left) => most.min(left + self.asked.len()),
+            Err(at) => { self.paused = Some(self.paused.map_or(at, |other| other.min(at))); 0 }
+        };
         let mut questions = Vec::new();
         for (id, question) in badges.questions(&self.peer, self.connection, most.saturating_sub(self.asked.len())) {
             questions.push(question);
+            self.setup.quota.spend(Kind::OwnApp);
             self.asked.push_back(id);
         }
         if !questions.is_empty() || !answers.is_empty() { frame.apps = Some(AppTalk { questions, answers }); }
