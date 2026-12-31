@@ -5,8 +5,9 @@
   import { icons } from '../../../icons';
   import { unfold } from '../../../motion';
   import type { PairedDevice } from '../../../syncStore.svelte';
+  import CatchUp from './CatchUp.svelte';
   import ConnectionEditor from './ConnectionEditor.svelte';
-  import { REFUSES_MUTE, describeDevice, deviceIcon, howToAllowMute, relativeTime, type NextStep } from './deviceState';
+  import { REFUSES_MUTE, describeCatchUp, describeDevice, deviceIcon, howToAllowMute, relativeTime, type NextStep } from './deviceState';
 
   let { device, now, mutes, syncing, blocked, removing, editing, onsync, onstep, onedit, onremove, onsaved }: {
     device: PairedDevice;
@@ -27,6 +28,7 @@
   } = $props();
 
   const view = $derived(describeDevice(device, now));
+  const catchUp = $derived(describeCatchUp(device, now));
   const working = $derived(syncing || device.state === 'syncing');
   const route = $derived(device.route === 'tailscale' ? 'through Tailscale' : device.route === 'lan' ? 'on this network' : '');
   const time = $derived(device.last_sync_at ? `Last synced ${relativeTime(device.last_sync_at, now)}${route ? `, ${route}` : ''}` : route ? `Never synced, ${route}` : 'Never synced');
@@ -64,6 +66,10 @@
       />
     </div>
   </div>
+
+  {#if catchUp}
+    <div class="problem" transition:unfold><div class="catch-up"><CatchUp view={catchUp} name={device.name} /></div></div>
+  {/if}
 
   {#if view.problem}
     <div class="problem" transition:unfold>
@@ -111,6 +117,7 @@
   .problem p { color: var(--ink-soft); font-size: 13px; line-height: 1.5; margin: 0; max-width: 60ch; overflow-wrap: anywhere; padding-top: 8px; text-wrap: pretty; }
   .problem strong { color: var(--warning); font-weight: 500; }
   .problem strong :global(svg) { display: inline-block; margin-right: 6px; vertical-align: -2px; }
+  .catch-up { padding-top: 10px; }
   .problem-actions { align-items: flex-start; display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 0 4px; }
   .problem-actions :global(.disclosure) { min-width: 0; }
   .raw { color: var(--ink-mute); display: block; font-family: var(--mono); font-size: var(--fs-caption); line-height: 1.5; overflow-wrap: anywhere; padding: 4px 0; user-select: text; }

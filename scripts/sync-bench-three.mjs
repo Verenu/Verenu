@@ -13,7 +13,7 @@ const COUNTS = `SELECT COUNT(*)||' dictations, '||COUNT(DISTINCT uuid)||' differ
 const total = async (device) => await device.query(TOTALS[0]) ?? await device.query(TOTALS[1]);
 
 /** Adds the third device and its two cables. Only addresses like Tailscale's, and no discovery. */
-async function join(lab, { Device, ADDRESSES, args, sleep, sh }, sizes, binaries) {
+export async function join(lab, { Device, ADDRESSES, args, sleep, sh }, sizes, binaries) {
   const seed = Number(args.seed ?? 1);
   if (!lab.third) {
     lab.third = spawn('unshare', ['-n', 'sleep', 'infinity'], { stdio: 'ignore' });

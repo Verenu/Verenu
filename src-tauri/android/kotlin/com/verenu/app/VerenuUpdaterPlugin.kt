@@ -21,6 +21,12 @@ internal class UpdateNoticeArgs {
   lateinit var version: String
 }
 
+@InvokeArg
+internal class SyncNoticeArgs {
+  lateinit var title: String
+  lateinit var text: String
+}
+
 @TauriPlugin
 class VerenuUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
   private fun directory() = File(activity.cacheDir, VerenuUpdatePolicy.DOWNLOAD_DIRECTORY)
@@ -50,6 +56,16 @@ class VerenuUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
   fun notify(invoke: Invoke) {
     VerenuUpdateNotice.show(activity, invoke.parseArgs(UpdateNoticeArgs::class.java).version)
     invoke.resolve()
+  }
+
+  @Command
+  fun notifySync(invoke: Invoke) {
+    val args = invoke.parseArgs(SyncNoticeArgs::class.java)
+    activity.runOnUiThread {
+      // Someone who looks at Verenu sees the bar.
+      if (!activity.hasWindowFocus()) VerenuSyncNotice.show(activity, args.title, args.text)
+      invoke.resolve()
+    }
   }
 
   @Suppress("DEPRECATION")

@@ -41,6 +41,7 @@
     <string name="verenu_dictate_not_stopped">The recording ended before you tapped Stop, so Verenu did not send any text.</string>
     <string name="verenu_dictate_not_saved">Verenu could not save your choice. Try again.</string>
     <string name="verenu_dictate_failed">Something went wrong in Verenu. Try again.</string>
+    <string name="verenu_sync_channel">Sync</string>
     <string name="verenu_updates_channel">Updates</string>
     <string name="verenu_update_title">Verenu update available</string>
     <string name="verenu_update_text">Version v%1$s is ready. Open Verenu to update.</string>

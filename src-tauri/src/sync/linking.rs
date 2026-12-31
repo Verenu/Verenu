@@ -418,6 +418,7 @@ impl SyncManager {
             Event::Busy => note(PeerState::Syncing),
             Event::Applied(summary) => self.announce(summary),
             Event::Letters(news) => self.hear_letters(news),
+            Event::CatchUp { started, view } => self.show_catch_up(peer, started, view),
         }
     }
 

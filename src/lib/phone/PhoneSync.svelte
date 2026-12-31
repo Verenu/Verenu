@@ -3,13 +3,15 @@
   import Dialog from '../components/Dialog.svelte';
   import Disclosure from '../components/Disclosure.svelte';
   import Icon from '../components/Icon.svelte';
+  import CatchUp from '../components/settings/sync/CatchUp.svelte';
   import ConnectionEditor from '../components/settings/sync/ConnectionEditor.svelte';
-  import { REFUSES_MUTE, describeDevice, deviceIcon, howToAllowMute, needsAction, relativeTime, shortState, type NextStep, type SyncSummary } from '../components/settings/sync/deviceState';
+  import { REFUSES_MUTE, describeCatchUp, describeDevice, deviceIcon, howToAllowMute, needsAction, relativeTime, shortState, type NextStep, type SyncSummary } from '../components/settings/sync/deviceState';
   import LinkDevices from '../components/settings/sync/LinkDevices.svelte';
   import PairingTips from '../components/settings/sync/PairingTips.svelte';
   import TailscalePair from '../components/settings/sync/TailscalePair.svelte';
   import WhatSyncs from '../components/settings/sync/WhatSyncs.svelte';
   import type { DiscoveredDevice, Introduction, PairedDevice, SyncStatus } from '../syncStore.svelte';
+  import { unfold } from '../motion';
   import { haptic } from './native';
 
   /** Sync on a phone: does it work, which devices, and one way to add another. The rest waits in sheets. */
@@ -100,9 +102,10 @@
   <div data-setting-target="sync-paired">
     {#each peers as peer (peer.uuid)}
       {@const state = describeDevice(peer, now)}
+      {@const catchUp = describeCatchUp(peer, now)}
       <button type="button" class="ph-row device" aria-haspopup="dialog" onclick={() => { haptic('light'); onlook(); show(peer); }}>
         <Icon name={deviceIcon(peer.name)} size={22} />
-        <span class="ph-row-label">{peer.name}<small class:warn={state.tone === 'warn'} class:bad={state.tone === 'bad'}>{shortState(peer, now)}</small>{#if mutes && peer.refuses_mute}<small class="warn">{REFUSES_MUTE}</small>{/if}</span>
+        <span class="ph-row-label">{peer.name}<small class:warn={state.tone === 'warn'} class:bad={state.tone === 'bad'}>{shortState(peer, now)}</small>{#if mutes && peer.refuses_mute}<small class="warn">{REFUSES_MUTE}</small>{/if}{#if catchUp && !catchUp.paused}<span class="bar" transition:unfold><CatchUp view={catchUp} name={peer.name} plain /></span>{/if}</span>
         <Icon name="chevronRight" size={18} />
       </button>
     {/each}
@@ -169,6 +172,7 @@
     description="{view.label}.{device.last_sync_at ? ` Last synced ${relativeTime(device.last_sync_at, now)}${device.route === 'tailscale' ? ', through Tailscale' : ''}.` : ''}"
     onclose={() => { if (editing) editing = false; else openUuid = ''; }}
   >
+    {@const catchUp = describeCatchUp(device, now)}
     {#if !confirming}<div class="notices">{@render notices()}</div>{/if}
     {#if editing}
       <ConnectionEditor {device} onclose={() => (editing = false)} onsaved={() => { editing = false; onsaved(device); }} />
@@ -178,6 +182,7 @@
         <p class="problem">{problem.cause} {problem.next}</p>
         {#if problem.step !== 'retry'}<button type="button" class="ph-btn main wide" disabled={!!startingUuid} onclick={() => { if (problem.step === 'update' || problem.step === 'pair') openUuid = ''; onstep(device, problem.step); }}>{problem.stepLabel}</button>{/if}
       {/if}
+      {#if catchUp}<div class="progress"><CatchUp view={catchUp} name={device.name} /></div>{/if}
       {#if view.note}<p class="problem">{view.note}</p>{/if}
       {#if mutes && device.refuses_mute}<p class="problem">{REFUSES_MUTE}. {howToAllowMute(device.name)}</p>{/if}
       {#if !view.problem || view.problem.step === 'retry'}
@@ -207,6 +212,9 @@
   .looking { display: flex; align-items: center; gap: 14px; min-height: 56px; margin: 0; color: var(--ink-mute); font-size: 16px; }
   .looking i { width: 8px; height: 8px; margin: 0 7px; border-radius: 50%; background: var(--voice); animation: look 1.5s ease-in-out infinite alternate; }
   .other { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
+  .bar { display: block; padding-top: 8px; }
+  .progress { margin-bottom: 16px; }
+  .progress :global(p) { font-size: 15px; }
   .problem { margin: 0 0 14px; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
   .wide { width: 100%; }
   .actions { margin-top: 10px; }

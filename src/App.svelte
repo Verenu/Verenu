@@ -55,7 +55,7 @@
   import { isAndroid } from './lib/platform';
   import PhoneShell from './lib/phone/PhoneShell.svelte';
   import { startBack } from './lib/phone/back';
-  import { setNativeTheme } from './lib/phone/native';
+  import { onShowSync, setNativeTheme } from './lib/phone/native';
   import { isObserverLoopNotice } from './lib/frontendLog';
   import { startPill } from './lib/phone/pill';
   import { phone } from './lib/phone/phone.svelte';
@@ -312,13 +312,13 @@
   }
 
   function openNotificationDestination(destination: string) {
-    if (destination === 'models') {
+    if (destination === 'models' || destination === 'sync') {
       appStore.settingsAnimDir = directionFromOrder(
         appStore.settingsSection,
-        'models',
+        destination,
         SETTINGS_SECTION_ORDER,
       );
-      appStore.settingsSection = 'models';
+      appStore.settingsSection = destination;
       appStore.settingsMobileList = false;
       appStore.settingsOpen = true;
       return;
@@ -666,9 +666,11 @@
 
     let stopInsets = () => {};
     let stopBack = () => {};
+    let stopShowSync = () => {};
     let stopPill = () => {};
     if (isAndroid) {
       stopBack = startBack();
+      stopShowSync = onShowSync(() => openNotificationDestination('sync'));
       stopPill = startPill();
       const applyInsets = () => {
         const px = Number((window as any).VerenuInsets?.bottomInsetCssPx?.());
@@ -713,6 +715,7 @@
       window.removeEventListener('verenu:refresh-agent-appearance', refreshAgentAppearance);
       stopInsets();
       stopBack();
+      stopShowSync();
       stopPill();
       if (cleanupFn) cleanupFn();
       if (stopNotificationClickListener) stopNotificationClickListener();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Introduction, PairedDevice, SyncReason, SyncStatus } from '../../../syncStore.svelte';
-import { describeDevice, describeLink, deviceIcon, relativeTime, shortState, summarize } from './deviceState';
+import { describeCatchUp, describeDevice, describeLink, deviceIcon, relativeTime, shortState, summarize } from './deviceState';
 
 const NOW = Date.UTC(2026, 5, 15, 12);
 const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
@@ -100,5 +100,28 @@ describe('devices linked through another one', () => {
     for (const state of ['known', 'asks', 'asked', 'answered', 'gone', 'full'] as const) expect(link(state).text).toContain('Studio PC');
     expect((['known', 'asks', 'asked', 'answered', 'declined', 'expired', 'gone', 'full', 'unmet'] as const).map((state) => link(state).action))
       .toEqual(['Link', 'Link', null, null, 'Ask again', 'Ask again', null, 'Ask again', 'Ask again']);
+  });
+});
+
+describe('describeCatchUp', () => {
+  const catching = (over: Partial<PairedDevice>, percent: number | null = 43, records = 7900, done = false) =>
+    describeCatchUp(peer({ state: 'syncing', catch_up: { percent, records, done }, ...over }), NOW);
+  it('says how much is done, or honestly that nobody knows', () => {
+    expect(describeCatchUp(peer(), NOW)).toBeNull();
+    expect(catching({})).toMatchObject({ value: 0.43, text: 'More to sync than normal. 43% done, 7,900 changes left.', paused: false });
+    expect(catching({}, 99, 0)?.text).toBe('More to sync than normal. 99% done.');
+    expect(catching({}, null, 5400)).toMatchObject({ value: null, text: 'More to sync than normal. 5,400 changes so far.' });
+    expect(catching({ state: 'synced' }, 100, 0, true)).toMatchObject({ value: 1, done: true, text: 'All caught up' });
+  });
+  it('waits for a device that is away, and leaves a failure to its own explanation', () => {
+    const away = { state: 'offline', reason: 'offline', online: false, last_sync_at: null } as const;
+    expect(catching(away)).toMatchObject({ paused: true, text: 'Stopped at 43%. Goes on by itself when Work laptop is back.' });
+    expect(describeDevice(peer({ ...away, catch_up: { percent: 43, records: 5, done: false } }), NOW).tone).toBe('quiet');
+    expect(catching({ state: 'error', reason: 'interrupted', error: 'x' })).toBeNull();
+  });
+  it('names the state in the device list', () => {
+    expect(shortState(peer({ state: 'syncing', catch_up: { percent: 7, records: 9000, done: false } }), NOW)).toBe('Catching up, 7%');
+    expect(describeDevice(peer({ state: 'synced', catch_up: { percent: 7, records: 9000, done: false } }), NOW)).toMatchObject({ tone: 'busy', label: 'Catching up' });
+    expect(describeDevice(peer({ state: 'synced', catch_up: { percent: 100, records: 0, done: true } }), NOW).label).toBe('In sync');
   });
 });

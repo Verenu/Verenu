@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use super::badges::{self, Badges};
+use super::catch_up::{self, CatchUp, View, Way};
 use super::compare::{self, Comparison};
 use super::compat::{self, Build};
 use super::engine::{self, ApplySummary, SyncHost};
@@ -58,6 +59,14 @@ const LONGEST_QUEUE: Duration = Duration::from_millis(1500);
 const LAZY_ACK: Duration = Duration::from_secs(300);
 /// A compressor takes more than 5 MB. One that has nothing to do for this long gives most of it back.
 const REST_AFTER: Duration = Duration::from_secs(5);
+/// What the pages show of a long sync changes at most this often, and a device that only sends
+/// saves it this often.
+const SHOW_EVERY: Duration = Duration::from_millis(500);
+const SAVE_EVERY: Duration = Duration::from_secs(2);
+/// During a big sync, how often to look whether another device has brought part of it meanwhile.
+const COUNT_AGAIN: Duration = Duration::from_secs(5);
+/// After a new greeting, how long a device that still had something to send may take to start.
+const START_WITHIN: Duration = Duration::from_secs(10);
 const HOUSEKEEPING: Duration = Duration::from_secs(6 * 3600);
 /// The shortest time between two rounds of small jobs.
 const CHORES: Duration = Duration::from_secs(10);
@@ -139,6 +148,8 @@ const ANSWER: u8 = 2;
 /// See `introductions`.
 const LETTERS: u8 = 3;
 const RECEIPT: u8 = 4;
+/// How many old changes are about to follow. See `catch_up`.
+const SIZE: u8 = 5;
 const MOST_NOTE: usize = if introductions::MOST_BYTES > compare::MOST_BYTES { introductions::MOST_BYTES } else { compare::MOST_BYTES } + 1;
 
 /// One message. Every part is optional and an absent part costs a fraction of a bit.
@@ -328,6 +339,8 @@ pub enum Event<'a> {
     Busy,
     /// Letters arrived.
     Letters(introductions::News),
+    /// How far a sync is that is much bigger than normal, and when it began.
+    CatchUp { started: i64, view: View },
 }
 
 /// Tells how long an answer takes on this connection, if the system knows.
@@ -415,6 +428,8 @@ struct Sent {
     items: Vec<Item>, contexts: Vec<String>,
     /// Nobody's reason to wait.
     aside: bool,
+    /// Changes in a page of old history.
+    old: u32,
 }
 
 /// Pages that have arrived and are not saved or confirmed yet.
@@ -546,6 +561,15 @@ struct Session<'a> {
     /// Where changes sent along with the greeting started.
     early: Option<i64>,
     backfill: Option<Backfill>,
+    catch_up: CatchUp,
+    /// Whether what `backfill` has left is counted, and whether the other device said the same of its own.
+    counted: bool,
+    counted_at: Instant,
+    was_told: bool,
+    greeted_at: Option<Instant>,
+    /// What the pages show, and when that and what is saved last changed.
+    shown: Option<(View, Instant)>,
+    catch_up_saved: Instant,
     /// The first page tells the other device where changes continue. Until it is sent, the
     /// other device would drop them.
     unopened: bool,
@@ -688,11 +712,13 @@ async fn work(
             used = None;
         }
         session.answer_asks();
-        session.report(&mut event);
+        session.report(&mut event)?;
         let held = session.held.due();
         let owed = session.owes.filter(|_| !session.is_full()).map(|at| at + LAZY_ACK);
+        // A little late, so that `report` agrees that it is time. Past that it must not wake anyone.
+        let gives_up = session.gives_up_at().map(|at| at + Duration::from_millis(50)).filter(|at| *at > Instant::now());
         let chores = session.kept_house + if session.waits_for_history() { CHORES } else { HOUSEKEEPING };
-        let deadline = [owed, used.map(|at| at + REST_AFTER), session.paused, session.full.map(|at| at + STUCK)].into_iter().flatten().fold(chores, Instant::min);
+        let deadline = [owed, used.map(|at| at + REST_AFTER), session.paused, session.full.map(|at| at + STUCK), gives_up].into_iter().flatten().fold(chores, Instant::min);
         tokio::select! {
             biased;
             _ = control.stop.wait_for(|stop| *stop) => {
@@ -766,7 +792,7 @@ impl<'a> Session<'a> {
     /// Sends up to `early` waiting changes along with the greeting, if this device goes first.
     fn new(db: &'a DbHandle, host: &'a dyn SyncHost, peer: &str, early: Option<usize>, line: Option<Line>, round_trip: RoundTrip, setup: Setup) -> Result<Self> {
         let own = host.device_uuid();
-        let (position, early) = {
+        let (position, early, catch_up) = {
             let conn = lock(db)?;
             let tx = conn.unchecked_transaction()?;
             // Unpairing may have come after the certificate was checked.
@@ -779,8 +805,9 @@ impl<'a> Session<'a> {
                 _ => false,
             };
             let position = ledger::position(&tx, peer)?;
+            let catch_up = catch_up::load(&tx, peer)?;
             tx.commit()?;
-            (position, early.then_some(acked))
+            (position, early.then_some(acked), catch_up)
         };
         let (out, inn) = Wire::pair(&own, peer);
         Ok(Self {
@@ -790,7 +817,7 @@ impl<'a> Session<'a> {
             line, setup, taught: None,
             connection: i64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into().expect("eight bytes")), wants: true, wanted: Vec::new(),
             greeted: false, their: None,
-            live: early.unwrap_or(0), told: early.unwrap_or(0), live_from: early, early, backfill: None, unopened: false, cache: None, cache_from: None,
+            live: early.unwrap_or(0), told: early.unwrap_or(0), live_from: early, early, backfill: None, catch_up, counted: false, counted_at: Instant::now(), was_told: false, greeted_at: None, shown: None, catch_up_saved: Instant::now(), unopened: false, cache: None, cache_from: None,
             look: early.is_some(),
             sent: 0, unanswered: VecDeque::new(), window: Window { limit: 12 << 10, fastest: None }, round_trip, row_bytes: 60.0,
             position, received: 0, confirmed: 0, held: Held::default(), tally: Tally::new(), owes: None, answer_now: false,
@@ -855,7 +882,14 @@ impl<'a> Session<'a> {
             }
         }
         if self.their.is_some() && room {
-            if self.backfill.is_none() { self.add_cache(&mut frame)?; } else if frame.live.is_none() && self.comparison.is_none() { self.add_page(&mut frame)?; }
+            if self.backfill.is_none() { self.add_cache(&mut frame)?; } else if frame.live.is_none() && self.comparison.is_none() {
+                match self.size_note()? {
+                    Some(note) if !frame.has_content() => return self.write(Frame { note: Some(note), ..Frame::default() }).map(Some),
+                    // It has to leave before the first page does.
+                    Some(note) => self.notes.push_front(note),
+                    None => self.add_page(&mut frame)?,
+                }
+            }
         }
         // An ask is answered once everything sent up to here is confirmed.
         let complete = !self.look && self.backfill.is_none() && self.their.is_some() && (room || self.line.is_none());
@@ -901,6 +935,49 @@ impl<'a> Session<'a> {
         }))
     }
 
+    /// Counts what is left to send, once, and says so to devices that may know what it means.
+    fn size_note(&mut self) -> Result<Option<Note>> {
+        let Some(backfill) = self.backfill.filter(|_| !self.counted) else { return Ok(None) };
+        let left = {
+            let conn = self.conn()?;
+            let left = backfill.left(&conn, &self.peer)?;
+            self.catch_up.expect(Way::Send, left, sync_store::now_ms());
+            catch_up::save(&conn, &self.peer, &self.catch_up)?;
+            left
+        };
+        (self.counted, self.counted_at) = (true, Instant::now());
+        Ok(self.their.filter(|their| their.data.0 >= introductions::SINCE).map(|_| [&[SIZE], &catch_up::pack(left)[..]].concat()))
+    }
+
+    /// What two devices both have for a third one leaves only once, so less may be left than was
+    /// counted. The other device hears of it when that makes a difference. `records` are in the
+    /// message that is about to go.
+    fn count_again(&mut self, records: usize) -> Result<()> {
+        let Some(backfill) = self.backfill.filter(|_| self.catch_up.view().is_some() && self.counted_at.elapsed() >= COUNT_AGAIN) else { return Ok(()) };
+        self.counted_at = Instant::now();
+        let left = {
+            let conn = self.conn()?;
+            // With one paired device, there is nobody else to bring anything.
+            let others: bool = conn.query_row("SELECT COUNT(*) > 1 FROM sync_peers", [], |r| r.get(0))?;
+            if !others { return Ok(()); }
+            backfill.left(&conn, &self.peer)?
+        };
+        let on_the_way = self.unanswered.iter().map(|sent| sent.old).sum::<u32>() + records as u32;
+        let before = self.catch_up.left(Way::Send);
+        if left + on_the_way >= before - before / 20 { return Ok(()); }
+        self.catch_up.expect(Way::Send, left + on_the_way, sync_store::now_ms());
+        if self.their.is_some_and(|their| their.data.0 >= introductions::SINCE) { self.notes.push_back([&[SIZE], &catch_up::pack(left)[..]].concat()); }
+        Ok(())
+    }
+
+    /// Old changes were saved. `ended` if they were the last.
+    fn note_page(&mut self, conn: &rusqlite::Connection, records: usize, ended: bool) -> Result<()> {
+        let records = u32::try_from(records).unwrap_or(u32::MAX);
+        if self.was_told { self.catch_up.passed(Way::Get, records); } else { self.catch_up.arrived_uncounted(records, sync_store::now_ms()); }
+        if ended { self.catch_up.through(Way::Get); }
+        catch_up::save(conn, &self.peer, &self.catch_up)
+    }
+
     fn hear_note(&mut self, note: &[u8], event: &mut impl FnMut(Event)) -> Result<()> {
         let Some((&kind, note)) = note.split_first() else { return Ok(()) };
         let reply = match kind {
@@ -930,6 +1007,14 @@ impl<'a> Session<'a> {
             RECEIPT => {
                 introductions::delivered(&*self.conn()?, &self.peer, note)?;
                 (self.posted, self.mail) = (false, true);
+                None
+            }
+            SIZE => {
+                if let Some(left) = catch_up::unpack(note) {
+                    self.was_told = true;
+                    self.catch_up.expect(Way::Get, left, sync_store::now_ms());
+                    catch_up::save(&*self.conn()?, &self.peer, &self.catch_up)?;
+                }
                 None
             }
             _ => None,
@@ -1002,6 +1087,7 @@ impl<'a> Session<'a> {
         self.live = head;
         self.live_from = Some(head);
         self.unopened = true;
+        self.counted = false;
     }
 
     /// Rows for one message: a quarter of the window, so that messages keep flowing, but
@@ -1032,6 +1118,7 @@ impl<'a> Session<'a> {
         self.backfill = (!place.done()).then_some(place);
         self.told = self.told.max(place.high);
         self.unopened = false;
+        self.count_again(ops.len())?;
         frame.page = Some(Page { place, ops });
         Ok(())
     }
@@ -1130,6 +1217,7 @@ impl<'a> Session<'a> {
             number: self.sent, bytes: message.len(), rows, at: Instant::now(), asked: frame.want_ack,
             reaches: (self.backfill.is_none() && (self.their.is_some() || self.early.is_some())).then_some(self.told),
             aside: frame.is_aside(),
+            old: frame.page.as_ref().map_or(0, |page| page.ops.len() as u32),
             contexts: ops().map(|change| &change.op).filter(|op| op.table == "contexts" && !op.is_delete()).map(|op| op.row_uuid.clone()).collect(),
             items: frame.items,
         });
@@ -1200,6 +1288,7 @@ impl<'a> Session<'a> {
                 position.backfill = (!place.done()).then_some(place);
             }
             ledger::save_position(&tx, &self.peer, &position)?;
+            self.note_page(&tx, held.rows, position.backfill.is_none())?;
             tx.commit()?;
             self.position = position;
             summary
@@ -1257,6 +1346,7 @@ impl<'a> Session<'a> {
                 }
             }
             if let Some(page) = frame.page {
+                self.note_page(&tx, page.ops.len(), page.place.done())?;
                 let ops = self.whole(&tx, page.ops)?;
                 summary.merge(ledger::apply(&tx, self.host, &self.peer, ops)?);
                 position.live = position.live.max(page.place.high);
@@ -1306,6 +1396,7 @@ impl<'a> Session<'a> {
             ledger::unsend_shapes(&tx, &self.peer, self.connection)?;
         }
         self.backfill = hello.position.backfill;
+        (self.counted, self.was_told, self.greeted_at) = (false, false, Some(Instant::now()));
         self.unopened = false;
         self.comparison = None;
         self.mail = true;
@@ -1315,6 +1406,11 @@ impl<'a> Session<'a> {
             // Both may have got the same from a third device, or from each other long ago.
             if from == 0 && hello.data.0 >= introductions::SINCE && head.min(hello.head) >= compare::WORTH_IT { self.comparison = Some(Comparison::new(&tx, self.turn)?); }
             self.start_backfill(head);
+        }
+        if self.backfill.is_none() && self.catch_up.left(Way::Send) > 0 {
+            // The last messages were saved over there, and the connection ended before it said so.
+            self.catch_up.through(Way::Send);
+            catch_up::save(&tx, &self.peer, &self.catch_up)?;
         }
         self.cache = hello.cache;
         self.cache_from = hello.cache;
@@ -1329,17 +1425,26 @@ impl<'a> Session<'a> {
     fn answered(&mut self, count: u64) -> Result<()> {
         let up_to = self.unanswered.front().map_or(0, |sent| sent.number - 1) + count;
         let (mut reached, mut items, mut contexts) = (None, Vec::new(), Vec::new());
-        let mut bytes = 0;
+        let (mut bytes, mut old) = (0, 0);
         while let Some(sent) = self.unanswered.pop_front_if(|sent| sent.number <= up_to) {
             bytes += sent.bytes;
             if sent.asked { self.window.answered(std::mem::take(&mut bytes), sent.at.elapsed(), (self.round_trip)()); }
             items.extend(sent.items);
             contexts.extend(sent.contexts);
+            old += sent.old;
             reached = sent.reaches.or(reached);
+        }
+        if self.catch_up.left(Way::Send) > 0 && self.counted {
+            self.catch_up.passed(Way::Send, old);
+            if self.backfill.is_none() && !self.unanswered.iter().any(|sent| sent.old > 0) { self.catch_up.through(Way::Send); }
         }
         {
             let conn = self.conn()?;
             let tx = conn.unchecked_transaction()?;
+            if old > 0 && self.catch_up_saved.elapsed() >= SAVE_EVERY {
+                catch_up::save(&tx, &self.peer, &self.catch_up)?;
+                self.catch_up_saved = Instant::now();
+            }
             ledger::note_sent(&tx, &self.peer, &items)?;
             ledger::note_everywhere(&tx, &self.peer, &contexts)?;
             if let Some(reached) = reached { sync_store::set_peer_send_position(&tx, &self.peer, reached, false)?; }
@@ -1375,17 +1480,43 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    fn report(&mut self, event: &mut impl FnMut(Event)) {
+    fn report(&mut self, event: &mut impl FnMut(Event)) -> Result<()> {
         // Whoever hears this may close the connection for a line, and the other device would have
         // to get everything again that it has not saved. A connection confirms small changes
         // only later, so those do not count.
         let waits = |sent: &Sent| if self.line.is_some() { !sent.aside } else { sent.asked };
         let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none() && self.held.pages.is_empty() && !self.unanswered.iter().any(waits);
+        self.report_catch_up(settled, event)?;
         if settled != self.settled && self.their.is_some() {
             self.settled = settled;
             event(if settled { Event::Settled } else { Event::Busy });
         }
         if settled { self.tally.log("complete"); self.tally = Tally::new(); }
+        Ok(())
+    }
+
+    /// When a device that said it has more to send counts as having nothing after all.
+    fn gives_up_at(&self) -> Option<Instant> {
+        self.greeted_at.map(|at| at + START_WITHIN).filter(|_| self.catch_up.left(Way::Get) > 0 && self.position.backfill.is_none())
+    }
+
+    fn report_catch_up(&mut self, settled: bool, event: &mut impl FnMut(Event)) -> Result<()> {
+        if !self.catch_up.is_on() { return Ok(()); }
+        let started = self.catch_up.started;
+        if settled && self.catch_up.left(Way::Send) == 0 && self.gives_up_at().is_none_or(|at| at <= Instant::now()) {
+            let seen = self.catch_up.finish();
+            catch_up::save(&*self.conn()?, &self.peer, &self.catch_up)?;
+            self.shown = None;
+            if seen { event(Event::CatchUp { started, view: View { percent: Some(100), records: 0, done: true } }); }
+            return Ok(());
+        }
+        let Some(view) = self.catch_up.view() else { return Ok(()) };
+        let news = self.shown.is_none_or(|(shown, at)| at.elapsed() >= SHOW_EVERY && (shown.percent != view.percent || view.percent.is_none() && shown.records != view.records));
+        if news {
+            self.shown = Some((view, Instant::now()));
+            event(Event::CatchUp { started, view });
+        }
+        Ok(())
     }
 }
 

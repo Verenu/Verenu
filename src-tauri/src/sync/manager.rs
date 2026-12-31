@@ -15,6 +15,8 @@ use crate::commands::validate_setting;
 use crate::data::store::{self, SettingsHandle};
 use crate::DbHandle;
 
+#[path = "catching_up.rs"]
+mod catching_up;
 #[path = "introducing.rs"]
 mod introducing;
 #[path = "lines.rs"]
@@ -197,6 +199,10 @@ pub(crate) struct Inner {
     pub limits: Arc<Limits>,
     /// When requests to link were last checked for their age.
     pub introductions_checked: Mutex<Option<Instant>>,
+    /// What the Sync page shows of a sync that is much bigger than normal.
+    catching_up: Mutex<HashMap<String, catching_up::Shown>>,
+    /// When the catch-up began that a notification was last considered for.
+    catch_ups_told: Mutex<HashMap<String, i64>>,
     pub(super) links: linking::Links,
 }
 
@@ -370,6 +376,8 @@ pub struct PeerDto {
     pub introduced_by: Option<String>,
     /// It did not let this device silence it the last time.
     pub refuses_mute: bool,
+    /// How far a sync is that is much bigger than normal.
+    pub catch_up: Option<super::catch_up::View>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -435,6 +443,8 @@ impl SyncManager {
             mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
             limits: Arc::default(),
             introductions_checked: Mutex::new(None),
+            catching_up: Mutex::default(),
+            catch_ups_told: Mutex::default(),
             links: linking::Links::default(),
         }) }
     }
@@ -508,6 +518,8 @@ impl SyncManager {
             mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
             limits: Arc::default(),
             introductions_checked: Mutex::new(None),
+            catching_up: Mutex::default(),
+            catch_ups_told: Mutex::default(),
             links: linking::Links::default(),
         });
         let manager = SyncManager { inner };
@@ -968,6 +980,7 @@ impl SyncManager {
                     reason: state.reason.map(Reason::as_str),
                     online,
                     refuses_mute: peer.refuses_mute,
+                    catch_up: self.catch_up_of(&peer.device_uuid),
                 }
             })
             .collect();

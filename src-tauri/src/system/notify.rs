@@ -13,14 +13,17 @@ static WINDOWS_TOAST_SHORTCUT_ICON: std::sync::Mutex<Option<std::path::PathBuf>>
 enum NotificationDestination {
     Home,
     Models,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    Sync,
 }
 
 impl NotificationDestination {
-    #[cfg(windows)]
+    #[cfg(desktop)]
     const fn event_payload(self) -> &'static str {
         match self {
             Self::Home => "home",
             Self::Models => "models",
+            Self::Sync => "sync",
         }
     }
 }
@@ -33,7 +36,7 @@ fn show(
 ) -> Result<(), String> {
     let body = body.into();
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
     let _ = destination;
 
     #[cfg(windows)]
@@ -47,9 +50,20 @@ fn show(
 
     #[cfg(target_os = "linux")]
     let result = {
-        let _ = app;
-        show_linux(linux_notification(title, &body))
+        let mut notification = linux_notification(title, &body);
+        if matches!(destination, NotificationDestination::Sync) {
+            let app = app.clone();
+            notification.action("default", "Open");
+            show_linux(notification, Some(Box::new(move || open(&app, destination))))
+        } else {
+            show_linux(notification, None)
+        }
     };
+    #[cfg(target_os = "macos")]
+    if matches!(destination, NotificationDestination::Sync) {
+        show_macos(app, title, &body, destination);
+        return Ok(());
+    }
     #[cfg(not(target_os = "linux"))]
     let result = app.notification().builder().title(title).body(body).show();
     if let Err(err) = result {
@@ -58,6 +72,36 @@ fn show(
     }
     Ok(())
 }
+
+/// Someone clicked a notification.
+#[cfg(desktop)]
+fn open(app: &AppHandle, destination: NotificationDestination) {
+    crate::show_main_window(app);
+    crate::main_window::tell(app, "verenu:notification-clicked", destination.event_payload());
+}
+
+/// The same notification as the plugin's, which cannot tell where a click should lead.
+#[cfg(target_os = "macos")]
+fn show_macos(app: &AppHandle, title: &str, body: &str, destination: NotificationDestination) {
+    let _ = notify_rust::set_application(if tauri::is_dev() { "com.apple.Terminal" } else { &app.config().identifier });
+    let mut notification = notify_rust::Notification::new();
+    notification.summary(title).body(body).auto_icon();
+    let app = app.clone();
+    // Waits until someone clicks it or closes it.
+    std::thread::spawn(move || {
+        let waited = notification.show().and_then(|handle| handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+            if response.is_default_action() { open(&app, destination); }
+        }));
+        if let Err(error) = waited { log::debug!("notify: notification click listener failed: {error}"); }
+    });
+}
+
+/// How long a click on a notification still opens the page it is about.
+#[cfg(target_os = "linux")]
+const CLICKABLE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+#[cfg(target_os = "linux")]
+type Clicked = Box<dyn FnOnce() + Send>;
 
 #[cfg(target_os = "linux")]
 fn linux_notification(title: &str, body: &str) -> notify_rust::Notification {
@@ -72,23 +116,33 @@ fn linux_notification(title: &str, body: &str) -> notify_rust::Notification {
 }
 
 #[cfg(target_os = "linux")]
-fn show_linux(notification: notify_rust::Notification) -> Result<(), String> {
+fn show_linux(notification: notify_rust::Notification, clicked: Option<Clicked>) -> Result<(), String> {
     // notify-rust's blocking API shares one runtime between calls and leaves the
     // connection open on it. This runtime closes it when it ends. It needs its
     // own thread, because callers may already be on a Tokio worker. Waiting also
     // lets us return the daemon's acknowledgement instead of the plugin's
     // fire-and-forget success, so failed update/service sends can retry.
+    let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|err| err.to_string())?
-            .block_on(notification.show_async())
-            .map(|_| ())
-            .map_err(|err| err.to_string())
-    })
-    .join()
-    .map_err(|_| "Linux notification delivery thread failed.".to_owned())?
+        let waits = clicked.is_some();
+        let tell_early = tell.clone();
+        let result = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| error.to_string()).and_then(|runtime| {
+            runtime.block_on(async move {
+                let handle = notification.show_async().await.map_err(|error| error.to_string())?;
+                let Some(clicked) = clicked else { return Ok(()) };
+                let _ = tell_early.send(Ok(()));
+                let answer = handle.wait_for_action_async(|response: &notify_rust::NotificationResponse| {
+                    if response.is_default_action() { clicked(); }
+                });
+                let _ = tokio::time::timeout(CLICKABLE, answer).await;
+                Ok(())
+            })
+        });
+        // Without a click to wait for, the connection is closed by now. After an early answer
+        // nobody listens here any more.
+        if !waits || result.is_err() { let _ = tell.send(result); }
+    });
+    told.recv().map_err(|_| "Linux notification delivery thread failed.".to_owned())?
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -141,6 +195,39 @@ mod linux_tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "requires an isolated D-Bus session via dbus-run-session"]
+    async fn a_click_opens_the_page_and_ends_the_connection() {
+        let server = zbus::connection::Builder::session()
+            .name("org.freedesktop.Notifications")
+            .serve_at("/org/freedesktop/Notifications", NotificationServer { reject: Arc::default(), received: Arc::default() })
+            .build()
+            .await
+            .unwrap();
+        let bus = zbus::fdo::DBusProxy::new(&server).await.unwrap();
+        let connections = bus.list_names().await.unwrap().len();
+        let clicks = Arc::new(Mutex::new(0));
+        let send = |clicks: &Arc<Mutex<i32>>| {
+            let clicks = clicks.clone();
+            let mut notification = linux_notification("Catching up", "Synthetic sync.");
+            notification.action("default", "Open");
+            show_linux(notification, Some(Box::new(move || *clicks.lock().unwrap() += 1))).unwrap();
+        };
+        for (signal, wanted) in [("ActionInvoked", 1), ("NotificationClosed", 1)] {
+            send(&clicks);
+            assert!(bus.list_names().await.unwrap().len() > connections, "it listens for a click");
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while bus.list_names().await.unwrap().len() > connections {
+                    let (path, interface) = ("/org/freedesktop/Notifications", "org.freedesktop.Notifications");
+                    if signal == "ActionInvoked" { server.emit_signal(None::<()>, path, interface, signal, &(1u32, "default")).await.unwrap(); }
+                    else { server.emit_signal(None::<()>, path, interface, signal, &(1u32, 2u32)).await.unwrap(); }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }).await.expect("the listener ends");
+            assert_eq!(*clicks.lock().unwrap(), wanted);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires an isolated D-Bus session via dbus-run-session"]
     async fn linux_notification_delivery_from_tokio() {
         let reject = Arc::new(AtomicBool::new(false));
         let received = Arc::new(Mutex::new(Vec::new()));
@@ -162,7 +249,7 @@ mod linux_tests {
         show_linux(linux_notification(
             "Model ready",
             "Synthetic model is ready.",
-        ))
+        ), None)
         .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while bus.list_names().await.unwrap().len() > connections {
@@ -185,7 +272,7 @@ mod linux_tests {
         let error = show_linux(linux_notification(
             "Verenu service notice",
             "Synthetic notice.",
-        ))
+        ), None)
         .unwrap_err();
         assert!(error.contains("Synthetic delivery rejection"), "{error}");
         assert_eq!(received.lock().unwrap().len(), 1);
@@ -193,7 +280,7 @@ mod linux_tests {
         show_linux(linux_notification(
             "Verenu service notice",
             "Synthetic notice.",
-        ))
+        ), None)
         .unwrap();
         assert_eq!(received.lock().unwrap().len(), 2);
         drop(bus);
@@ -201,7 +288,7 @@ mod linux_tests {
         assert!(show_linux(linux_notification(
             "Verenu update available",
             "Synthetic update."
-        ))
+        ), None)
         .is_err());
     }
 }
@@ -259,6 +346,26 @@ pub fn notify_link_request(app: &AppHandle, name: &str, via: &str) {
     let title = format!("Link with {name}?");
     // Linux waits for the notification service to answer.
     std::thread::spawn(move || { let _ = show(&app, &title, body, NotificationDestination::Home); });
+}
+
+/// A sync with `name` has started that is much bigger than normal.
+pub fn notify_catch_up(app: &AppHandle, name: &str) {
+    let name = if name.is_empty() { "your other device" } else { name };
+    let title = format!("Catching up with {name}");
+    let body = "There is more to sync than normal. You can keep using Verenu meanwhile.";
+    #[cfg(target_os = "android")]
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = crate::android::updater::notify_sync(&app, &title, body).await { log::debug!("notify: {error}"); }
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let app = app.clone();
+        // Linux waits for the notification service to answer.
+        std::thread::spawn(move || { let _ = show(&app, &title, body, NotificationDestination::Sync); });
+    }
 }
 
 pub fn notify_update_available(app: &AppHandle, version: &str) -> Result<(), String> {
@@ -340,13 +447,11 @@ fn show_windows(
 
     let handle = notification.show().map_err(|err| err.to_string())?;
     let app = app.clone();
-    let destination = destination.event_payload();
     std::thread::spawn(move || {
         if let Err(err) =
             handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
                 if response.is_default_action() {
-                    crate::show_main_window(&app);
-                    crate::main_window::tell(&app, "verenu:notification-clicked", destination);
+                    open(&app, destination);
                 }
             })
         {

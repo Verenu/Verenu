@@ -68,7 +68,7 @@ pub(crate) fn ensure_schema(conn: &Connection) -> Result<()> {
 
 /// Forgets everything about what a device has, for a new pairing.
 pub fn forget(conn: &Connection, peer: &str) -> Result<()> {
-    conn.execute("UPDATE sync_peers SET position=NULL, cache_position=0 WHERE device_uuid=?1", [peer])?;
+    conn.execute("UPDATE sync_peers SET position=NULL, cache_position=0, catch_up=NULL WHERE device_uuid=?1", [peer])?;
     conn.execute("DELETE FROM sync_known_items WHERE device_uuid=?1", [peer])?;
     forget_shapes(conn, peer)?;
     conn.execute("UPDATE sync_log SET known_by=NULL WHERE instr(known_by, ?1) > 0", [tag(peer)])?;
@@ -122,6 +122,17 @@ const HISTORY_DELETES: u8 = REST + 1;
 const HISTORY_ROWS: u8 = REST + 2;
 const DONE: u8 = REST + 3;
 
+/// The part of a backfill that a log entry belongs to.
+fn rank_of(table: &str, op: &str, history: bool) -> u8 {
+    match (history, op) {
+        (true, "upsert") => HISTORY_ROWS,
+        (true, "delete") => HISTORY_DELETES,
+        _ if table == "user_deleted_transcription" || table == "deleted_words" => HISTORY_DELETES,
+        (_, "upsert") => LIBRARY.iter().position(|name| *name == table).map_or(REST, |rank| rank as u8),
+        _ => REST,
+    }
+}
+
 fn entry_from(r: &rusqlite::Row) -> rusqlite::Result<LogEntry> {
     Ok(LogEntry { seq: r.get(0)?, table_name: r.get(1)?, row_uuid: r.get(2)?, op: r.get(3)?, ts_ms: r.get(4)?, origin: r.get(5)?, origin_seq: r.get(6)? })
 }
@@ -161,6 +172,28 @@ pub fn changes(conn: &Connection, peer: &str, from: i64, limit: usize) -> Result
 impl Backfill {
     pub fn new(low: i64, high: i64) -> Self { Self { low, high, rank: 0, seq: low } }
     pub fn done(&self) -> bool { self.rank >= DONE }
+
+    /// How many changes [`Self::next`] still has. Steps through the log and keeps nothing.
+    pub fn left(&self, conn: &Connection, peer: &str) -> Result<u32> {
+        let mut statement = conn.prepare_cached(&format!(
+            "SELECT seq, table_name, op, table_name IN {HISTORY} FROM sync_log AS entry
+             WHERE seq > ?1 AND seq <= ?2 AND table_name NOT IN {CACHE} AND (known_by IS NULL OR instr(known_by, ?3) = 0)
+               AND NOT EXISTS (SELECT 1 FROM sync_log AS newer WHERE newer.table_name = entry.table_name
+                                 AND newer.row_uuid = entry.row_uuid AND newer.seq > entry.seq)"))?;
+        let mut rows = statement.query(params![self.low, self.high, tag(peer)])?;
+        let mut left = 0;
+        while let Some(row) = rows.next()? {
+            let seq: i64 = row.get(0)?;
+            let rank = rank_of(row.get_ref(1)?.as_str()?, row.get_ref(2)?.as_str()?, row.get(3)?);
+            let waits = match rank.cmp(&self.rank) {
+                std::cmp::Ordering::Less => false,
+                std::cmp::Ordering::Equal => if rank == HISTORY_ROWS && self.seq != self.low { seq < self.seq } else { seq > self.seq },
+                std::cmp::Ordering::Greater => true,
+            };
+            left += u32::from(waits);
+        }
+        Ok(left)
+    }
 
     /// The library first, then history from the newest dictation back.
     pub fn next(&mut self, conn: &Connection, peer: &str, limit: usize) -> Result<Vec<SyncOp>> {

@@ -1,4 +1,5 @@
 pub(crate) mod badges;
+pub(crate) mod catch_up;
 pub(crate) mod compat;
 pub(crate) mod compare;
 pub(crate) mod engine;
