@@ -59,9 +59,9 @@ holds a multicast lock while the activity is visible, and releases it on stop.
 - Never steals focus (`FLAG_NOT_FOCUSABLE` + `FLAG_NOT_TOUCH_MODAL`) and never
   replaces the keyboard — it is not an IME.
 - The pill is one capsule drawn with twelve strokes that change shape: a
-  microphone at rest, voice bars, a busy mark, a check. It has no text. While
-  you dictate it opens to show a cancel cross and a check. On the left and right
-  edges it stands upright.
+  microphone at rest, voice bars, a busy mark, a check. Its only text
+  is the name of a device that keeps the phone quiet. While you dictate it opens
+  to show a cancel cross and a check. On the left and right edges it stands upright.
 - Tap to start and tap the check to finish. Or hold it still, talk, and let go.
 - Move it with a drag. If the thumb moves within 0.6 seconds of a hold, the drag
   wins and that short recording is dropped. Later than that, the pill comes along
@@ -75,6 +75,13 @@ holds a multicast lock while the activity is visible, and releases it on stop.
 - An error is a red mark on the pill, then a retry arrow, and a notification with
   the reason and **Try again**. Both leave after 6 seconds. Without notification
   permission the reason is a toast.
+- While another device keeps the phone quiet, the pill shows a speaker with a cross.
+  Without a keyboard it says "Muted by" and the name for two seconds at the dock
+  position, or where a pill with a fixed position always is, and then folds to the mark. With a keyboard it sits beside the
+  microphone, which still dictates. A tap turns the sound back on for the rest of
+  that dictation (`POST /v1/unmute`). The name is `mutedBy` in the bridge state. It
+  shows only while `VerenuAudioMute` really holds the media volume, and never on the
+  lock screen.
 - Settings -> General -> Pill position has these choices:
   - **On the keyboard's mic button** (`android_pill_cover_keyboard_mic`, the
     default) for keyboards that have one. Other keyboards use the saved position.

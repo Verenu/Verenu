@@ -43,6 +43,10 @@ data class BridgeStateSnapshot(
     val hidePillOffline: Boolean = true,
     val appearanceMode: String = "system",
     val audioMuteRequested: Boolean = false,
+    /** The devices whose dictation keeps this one silent, or null. */
+    val mutedBy: String? = null,
+    /** Tells a tap on their name apart from a dictation that begins after it. */
+    val nextMute: Long = 0,
     val syncMutingEnabled: Boolean = false,
 )
 
@@ -150,6 +154,8 @@ class VerenuBridge(appContext: Context) {
             hidePillOffline = json.optBoolean("hidePillOffline", true),
             appearanceMode = json.optString("appearanceMode", "system"),
             audioMuteRequested = json.optBoolean("audioMuteRequested", false),
+            mutedBy = if (json.isNull("mutedBy")) null else json.optString("mutedBy").ifBlank { null },
+            nextMute = json.optLong("nextMute", 0),
             syncMutingEnabled = json.optBoolean("syncMutingEnabled", false),
             overlay = BridgeOverlay(
                 state = overlay?.optString("state", "hidden") ?: "hidden",
@@ -194,6 +200,9 @@ class VerenuBridge(appContext: Context) {
                 .put("hasEditableFocus", hasEditableFocus)
                 .put("supportsSetText", supportsSetText),
         )
+
+    /** Turns the sound back on for the rest of the dictations that keep this device silent. */
+    fun unmute(nextMute: Long): Boolean = request("POST", "/v1/unmute", JSONObject().put("nextMute", nextMute))?.optBoolean("ok") == true
 
     fun reportServiceFailure(): JSONObject? = request("POST", "/v1/recording/service-failed")
 

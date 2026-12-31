@@ -128,6 +128,12 @@ fn capsule(engine: &Engine) -> Round {
 
 /// Where a button is on the canvas now, as x, y, width and height.
 pub(super) fn button_box(engine: &Engine, button: Button) -> [f64; 4] {
+    if button == Button::Unmute {
+        // The whole capsule is this button.
+        let Round { x, y, w, h, .. } = capsule(engine);
+        let [cx, cy] = tilted(engine).map([x + w / 2.0, y + h / 2.0]);
+        return [cx - w / 2.0, cy - h / 2.0, w, h];
+    }
     let o = BUTTON + button as usize * 3;
     let p = &engine.springs.position;
     let [ox, oy] = inside(engine);
@@ -290,13 +296,15 @@ impl Scene<'_> {
         if face <= 0.0 {
             return;
         }
-        let quiet = matches!(button, Button::Dismiss | Button::Cancel | Button::More);
+        let quiet = matches!(button, Button::Dismiss | Button::Cancel | Button::More | Button::Unmute);
         if quiet {
             canvas.fill(pressed, Round::circle(cx, cy, 12.0), Paint { color: ink, alpha: hover * over * face });
         } else {
             canvas.fill(pressed, Round::circle(cx, cy, 11.0), Paint { color: mix(ink, body, 0.14 * over), alpha: face });
         }
         let (path, shape, paint) = match button {
+            // Its icon is the speaker, which the strokes draw.
+            Button::Unmute => return,
             Button::Confirm => (icons::CHECK, SMALL, Paint::solid(body)),
             Button::Dismiss | Button::Cancel => (icons::CROSS, SMALL, Paint { color: ink, alpha: QUIET }),
             Button::More => (icons::CHEVRON_UP, PLAIN, Paint::solid(ink)),

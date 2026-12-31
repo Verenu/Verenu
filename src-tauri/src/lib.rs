@@ -1025,6 +1025,7 @@ pub fn run() {
             #[cfg(all(feature = "native-testing", debug_assertions, desktop))]
             commands::native_test_pill,
             commands::hide_dictation_pill,
+            commands::overrule_mutes,
             commands::get_installed_apps,
             commands::get_app_icon,
             commands::get_app_badge_names,

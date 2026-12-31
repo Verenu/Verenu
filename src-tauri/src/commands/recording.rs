@@ -518,6 +518,16 @@ pub fn hide_dictation_pill(app: AppHandle, expected_state: Option<String>) -> Re
     Ok(())
 }
 
+/// Ends the mute that other devices asked for, for the rest of their dictations.
+#[tauri::command]
+pub fn overrule_mutes(app: AppHandle) -> Result<(), String> {
+    let sync = app.try_state::<crate::sync::SyncManager>().ok_or("Sync has not started")?.inner().clone();
+    let clicked = sync.next_mute();
+    // Reaches the sound system and the window, which can take a moment.
+    tauri::async_runtime::spawn_blocking(move || sync.overrule_mutes(clicked));
+    Ok(())
+}
+
 /// Whether this desktop lets Verenu choose the pill's screen edge.
 #[tauri::command]
 pub fn pill_placement_support() -> bool {

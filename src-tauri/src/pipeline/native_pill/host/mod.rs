@@ -777,6 +777,8 @@ impl Host {
 /// Does what a button or the end of a message calls for, and tells the pill how it went.
 fn carry_out(app: AppHandle, command: Command) {
     use crate::commands;
+    // Now, because it is about who asks for silence at the time of the click.
+    let unmuted = (command == Command::Unmute).then(|| commands::overrule_mutes(app.clone()));
     tauri::async_runtime::spawn(async move {
         let state = || app.state::<crate::pipeline::SharedState>();
         let done = match &command {
@@ -788,6 +790,7 @@ fn carry_out(app: AppHandle, command: Command) {
             Command::Resume => commands::resume_cancelled_capture(app.clone(), state()).await,
             Command::DismissCancelled => commands::dismiss_cancelled_capture(app.clone(), state()).await,
             Command::Copy => commands::copy_paste_failure_to_clipboard(state()).await,
+            Command::Unmute => unmuted.unwrap_or(Ok(())),
         };
         send(Message::Finished { command, worked: done.is_ok() });
     });

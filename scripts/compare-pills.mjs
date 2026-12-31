@@ -96,8 +96,12 @@ const STATES = {
   'paste-failed': (s) => s.state(1, 'paste_failed', { message: 'Not pasted' }).then(501, 'hover', true).then(1201, 'over', 'copy'),
   copied: (s) => s.state(1, 'copied', { message: 'Copied last dictation' }),
   warning: (s) => s.state(1, 'clipboard_warning', { message: 'Hold to talk' }),
+  silenced: (s) => s.state(1, 'muted', { message: 'Fold requested mute' }),
+  'silenced-hover': (s) => s.state(1, 'muted', { message: 'Fold requested mute' }).then(501, 'hover', true).then(1201, 'over', 'unmute'),
+  'silenced-by-two': (s) => s.state(1, 'muted', { message: 'Fold and MonkesMac requested mute' }).then(501, 'hover', true),
+  unmuted: (s) => s.state(1, 'muted', { message: 'Fold requested mute' }).state(1001, 'unmuted'),
 };
-const SHOT = { 'recording-context': 1200, 'recording-muted': 3200, 'handsfree-muted': 3200, 'handsfree-weak': 6400, transcribing: 1200, done: 1100, 'done-open': 1300, 'done-all': 1600 };
+const SHOT = { 'recording-context': 1200, 'recording-muted': 3200, 'handsfree-muted': 3200, 'handsfree-weak': 6400, transcribing: 1200, done: 1100, 'done-open': 1300, 'done-all': 1600, unmuted: 1600 };
 
 function states() {
   const list = [];
@@ -107,7 +111,7 @@ function states() {
   };
   for (const name of Object.keys(STATES)) for (const theme of ['light', 'dark']) add(name, 'bottom', theme, 2);
   for (const name of Object.keys(STATES)) add(name, 'bottom', 'dark', 1);
-  for (const edge of ['top', 'left', 'right']) for (const name of ['recording', 'recording-open', 'handsfree', 'handsfree-muted', 'transcribing-slow', 'cleaning-open', 'error', 'error-open']) add(name, edge, edge === 'top' ? 'light' : 'dark', 2);
+  for (const edge of ['top', 'left', 'right']) for (const name of ['recording', 'recording-open', 'handsfree', 'handsfree-muted', 'transcribing-slow', 'cleaning-open', 'error', 'error-open', 'silenced-hover']) add(name, edge, edge === 'top' ? 'light' : 'dark', 2);
   for (const ratio of [1.25, 1.5, 3]) for (const name of ['recording', 'handsfree', 'cleaning-open', 'error']) add(name, 'bottom', 'light', ratio);
   for (const name of ['recording', 'handsfree', 'error']) add(name, 'bottom', 'dark', 2, 1.5);
   for (const theme of ['teal', 'tokyo']) for (const name of ['recording', 'handsfree-muted', 'error-open', 'done']) add(name, 'bottom', theme, 2);

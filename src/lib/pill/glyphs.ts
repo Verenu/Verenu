@@ -8,7 +8,8 @@ export const STROKES = 12;
 export const FIELDS = 6;
 
 export type GlyphName =
-  | 'row' | 'column' | 'stack' | 'dial' | 'spokes' | 'ring' | 'check' | 'bang' | 'flat' | 'broken' | 'micoff';
+  | 'row' | 'column' | 'stack' | 'dial' | 'spokes' | 'ring' | 'check' | 'bang' | 'flat' | 'broken' | 'micoff'
+  | 'silent' | 'sound';
 type Stroke = [x: number, y: number, angle: number, half: number, thickness: number, strength?: number];
 
 const glyph = (stroke: (i: number) => Stroke) => {
@@ -65,6 +66,24 @@ export function bent(i: number, x: number, y: number, angle: number, half: numbe
 /** Where a stroke comes on the clock, counted clockwise from twelve. */
 export const clockwise = (i: number) => (20 - i) % STROKES;
 
+/** A loudspeaker, open towards its right side. */
+const SPEAKER: readonly (readonly [number, number])[] = [[-7, -2.3], [-4.4, -2.3], [-1, -5.2], [-1, 0], [-1, 5.2], [-4.4, 2.3], [-7, 2.3], [-7, -2.3]];
+/** The strokes beside it: a cross while it is silent, and the waves that the cross turns into. */
+const CROSS: readonly (readonly [number, number, number, number])[] = [[2, -2.5, 4.5, 0], [4.5, 0, 7, 2.5], [7, -2.5, 4.5, 0], [4.5, 0, 2, 2.5], [4.5, 0, 4.5, 0]];
+const WAVES: readonly (readonly [number, number, number])[] = [[4.4, -0.75, 0], [4.4, 0, 0.75], [8, -0.85, -0.28], [8, -0.28, 0.28], [8, 0.28, 0.85]];
+const speaker = (i: number, silent: boolean): Stroke => {
+  // Quieter than the marks of a dictation, because it is not about one.
+  const strength = silent ? 0.74 : 1;
+  const drawn = (x1: number, y1: number, x2: number, y2: number): Stroke => {
+    const [x, y, angle, half, thickness] = line(x1, y1, x2, y2, 1.6);
+    return [x, y, angle, half, thickness, strength];
+  };
+  if (i < 7) return drawn(...SPEAKER[i], ...SPEAKER[i + 1]);
+  if (silent) return drawn(...CROSS[i - 7]);
+  const [radius, from, to] = WAVES[i - 7];
+  return drawn(Math.cos(from) * radius - 1, Math.sin(from) * radius, Math.cos(to) * radius - 1, Math.sin(to) * radius);
+};
+
 /** `bar` and `pitch` come from the monitor's pixel grid, so bars stay crisp. */
 export function createGlyphs(bar = 3, pitch = 5): Record<GlyphName, Float64Array> {
   const offset = (i: number) => (i - (STROKES - 1) / 2) * pitch;
@@ -90,5 +109,7 @@ export function createGlyphs(bar = 3, pitch = 5): Record<GlyphName, Float64Array
       if (i === 7) return [0, -2.7, Math.PI / 2, 2, 4.4];
       return piece(-6.6, -6.6, 6.6, 6.6, 4, i - 8, 1.6);
     }),
+    silent: glyph((i) => speaker(i, true)),
+    sound: glyph((i) => speaker(i, false)),
   };
 }

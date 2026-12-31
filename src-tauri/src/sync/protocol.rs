@@ -20,6 +20,8 @@ const FRAME_MEMORY_PERMITS: u32 = (FRAME_MEMORY_BUDGET_BYTES / FRAME_MEMORY_UNIT
 const OUTGOING_MEMORY_PERMITS: u32 = FRAME_MEMORY_PERMITS + 1;
 const MUTE_CONTROL_MEMORY_PERMITS: usize = 64;
 const MAX_MUTE_DEVICE_UUID_BYTES: usize = 128;
+/// A UUID with room to spare. Longer ones are ignored.
+pub(crate) const MAX_MUTE_DICTATION_BYTES: usize = 64;
 const MAX_MUTE_CONTROL_BYTES: usize = 1024;
 
 pub const MESSAGE_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -236,6 +238,9 @@ pub struct OpsBatch {
 pub enum Message {
     DictationMute {
         device_uuid: String,
+        /// Random, and the same for every request of one dictation. Older versions do not send it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dictation: Option<String>,
     },
     DictationMuteAck {
         enabled: bool,
@@ -321,7 +326,9 @@ async fn send_message_with_budgets<W: AsyncWrite + Unpin>(
     control_budget: Arc<Semaphore>,
 ) -> Result<()> {
     let is_mute_control = match &message {
-        Message::DictationMute { device_uuid } => device_uuid.len() <= MAX_MUTE_DEVICE_UUID_BYTES,
+        Message::DictationMute { device_uuid, dictation } => {
+            device_uuid.len() <= MAX_MUTE_DEVICE_UUID_BYTES && dictation.as_ref().is_none_or(|id| id.len() <= MAX_MUTE_DICTATION_BYTES)
+        }
         Message::DictationMuteAck { .. }
         | Message::DictationMuteHeartbeat
         | Message::DictationMuteEnd => true,
@@ -597,6 +604,24 @@ mod tests {
         assert_eq!(bulk.available_permits(), 1);
     }
 
+    #[test]
+    fn a_mute_names_its_dictation_only_if_there_is_a_name_and_older_versions_can_read_it() {
+        /// The request as 0.18.0 knows it.
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum Older {
+            DictationMute { device_uuid: String },
+        }
+        let ask = |dictation: Option<&str>| Message::DictationMute { device_uuid: "fold".into(), dictation: dictation.map(str::to_string) };
+        assert_eq!(serde_json::to_string(&ask(None)).unwrap(), r#"{"type":"dictation_mute","device_uuid":"fold"}"#);
+        let named = serde_json::to_string(&ask(Some("one"))).unwrap();
+        let Older::DictationMute { device_uuid } = serde_json::from_str(&named).unwrap();
+        assert_eq!(device_uuid, "fold");
+        assert!(matches!(serde_json::from_str(&named).unwrap(), Message::DictationMute { dictation: Some(id), .. } if id == "one"));
+        let older = r#"{"type":"dictation_mute","device_uuid":"fold"}"#;
+        assert!(matches!(serde_json::from_str(older).unwrap(), Message::DictationMute { dictation: None, .. }));
+    }
+
     #[tokio::test]
     async fn inbound_small_frames_share_a_bounded_budget() {
         let bulk = Arc::new(Semaphore::new(1));
@@ -786,6 +811,7 @@ mod tests {
             &mut sink,
             Message::DictationMute {
                 device_uuid: "\0".repeat(super::MAX_MUTE_DEVICE_UUID_BYTES),
+                dictation: Some(uuid::Uuid::new_v4().to_string()),
             },
             false,
             bulk.clone(),
@@ -797,6 +823,7 @@ mod tests {
             &mut sink,
             Message::DictationMute {
                 device_uuid: "x".repeat(super::MAX_MUTE_DEVICE_UUID_BYTES + 1),
+                dictation: None,
             },
             false,
             bulk.clone(),

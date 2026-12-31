@@ -13,7 +13,9 @@ export type PillState =
   | 'idle' | 'recording' | 'handsfree'
   | 'loading_model' | 'transcribing' | 'cleaning' | 'pasting'
   | 'done' | 'error' | 'cancelled' | 'interrupted'
-  | 'paste_failed' | 'copied' | 'clipboard_warning';
+  | 'paste_failed' | 'copied' | 'clipboard_warning'
+  /** Another device dictates and keeps this one silent, or the user has just ended that. */
+  | 'muted' | 'unmuted';
 
 export type PillView = {
   state: PillState;
@@ -47,13 +49,16 @@ export type PillView = {
 
 export type PillCommand =
   | 'hide_dictation_pill' | 'stop_handless_mode' | 'stop_recording' | 'retry_transcription'
-  | 'resume_cancelled_capture' | 'dismiss_cancelled_capture' | 'copy_paste_failure_to_clipboard' | 'move_pill';
+  | 'resume_cancelled_capture' | 'dismiss_cancelled_capture' | 'copy_paste_failure_to_clipboard' | 'move_pill'
+  | 'overrule_mutes';
 
 const STAGE_MIN_MS = 400;
 /** A shortcut that begins like the dictation key should not flash the pill. */
 export const TAP_DELAY_MS = 140;
 export const DONE_MS = 1100;
 const COPIED_MS = 1500;
+/** Long enough to see that the sound is back. */
+const UNMUTED_MS = 800;
 const NOTICE_MS = 5000;
 const ACTIONABLE_MS = 10000;
 /** People pause before they speak, so silence is not a problem right away. */
@@ -74,6 +79,7 @@ const savedAll = {
   get() { try { return localStorage.getItem(ALL_KEY) === '1'; } catch { return false; } },
   set(all: boolean) { try { localStorage.setItem(ALL_KEY, all ? '1' : '0'); } catch {} },
 };
+const isAboutMuting = (state: PillState) => state === 'muted' || state === 'unmuted';
 const isCancelled = (state: PillState) => state === 'cancelled' || state === 'interrupted';
 
 export function createPillController({ change, invoke, listen, loads = loadTimes }: {
@@ -124,7 +130,8 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
   function leaveAfter(ms: number) {
     leaveMs = ms;
     timers.set('leave', () => {
-      if (held) leaveAfter(250);
+      // Whoever has just pressed the pill still points at it.
+      if (held && view.state !== 'unmuted') leaveAfter(250);
       else dismiss();
     }, ms);
   }
@@ -197,7 +204,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
     view.demo = incoming === 'preview';
     switch (incoming) {
       case 'recording':
-        if (view.state === 'idle') timers.set('appear', () => show('recording'), TAP_DELAY_MS);
+        if (view.state === 'idle' || isAboutMuting(view.state)) timers.set('appear', () => show('recording'), TAP_DELAY_MS);
         else show('recording');
         return;
       case 'processing':
@@ -246,8 +253,14 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
         show(incoming);
         leaveAfter(NOTICE_MS);
         return;
-      case 'handsfree':
-        show('handsfree');
+      case 'handsfree': case 'muted':
+        show(incoming);
+        return;
+      case 'unmuted':
+        timers.clear('point');
+        view.open = false;
+        show('unmuted');
+        leaveAfter(UNMUTED_MS);
         return;
       default:
         leave();
@@ -283,6 +296,11 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
     },
   });
 
+  /** Done has been read by then. Trouble that came up under the pointer may not have been. */
+  const letGo = () => {
+    if (held && view.state !== 'unmuted' && timers.has('leave')) leaveAfter(Math.min(leaveMs, view.state === 'done' ? 900 : NOTICE_MS));
+  };
+
   return {
     view: view as Readonly<PillView>,
     receive,
@@ -291,8 +309,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
     speechDetected: () => audio.speech(),
     /** Someone is pointing at the pill, so it opens and waits for them. */
     point(on: boolean) {
-      // Done has been read by then. Trouble that came up under the pointer may not have been.
-      if (held && !on && timers.has('leave')) leaveAfter(Math.min(leaveMs, view.state === 'done' ? 900 : NOTICE_MS));
+      if (!on) letGo();
       held = on;
       if (view.open === on) return timers.clear('point');
       if (view.state === 'idle') return;
@@ -300,7 +317,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
     },
     /** The pill went somewhere else, away from whoever was pointing at it. */
     leftPointer() {
-      if (held && timers.has('leave')) leaveAfter(Math.min(leaveMs, view.state === 'done' ? 900 : NOTICE_MS));
+      letGo();
       timers.clear('point');
       held = false;
       view.open = false;
@@ -310,6 +327,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
       savedAll.set(view.all);
       change(view);
     },
+    unmute: () => invoke('overrule_mutes').catch(() => {}),
     captureCleared() { if (isCancelled(view.state)) dismiss(); },
     confirm: () => invoke('stop_handless_mode').catch(() => {}),
     cancel: () => invoke('stop_recording').catch(() => dismiss()),

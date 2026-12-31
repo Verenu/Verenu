@@ -29,10 +29,15 @@ const PAD = 14;
 /** The explanation takes the first of these widths it fits in with `MAX_DETAIL` lines. */
 const DETAIL_W = [256, 344];
 const DETAIL_SIDE_W = [220, 272];
+/** Who silenced this device. Names are short enough already, unless their letters are very wide. */
+const MUTED_W = 320;
 export const MAX_DETAIL = 7;
 
-/** `sign` only looks like a button: it shows what is wrong with the microphone. */
-export const BUTTONS = ['dismiss', 'cancel', 'confirm', 'retry', 'resume', 'copy', 'more', 'sign'] as const;
+/**
+ * `sign` only looks like a button: it shows what is wrong with the microphone. `unmute` lies
+ * under the speaker and takes clicks on the whole capsule.
+ */
+export const BUTTONS = ['dismiss', 'cancel', 'confirm', 'retry', 'resume', 'copy', 'more', 'sign', 'unmute'] as const;
 export type ButtonName = (typeof BUTTONS)[number];
 export type Tone = 'ink' | 'voice' | 'danger' | 'warning';
 
@@ -45,7 +50,7 @@ export type LayoutInput = {
   note: string;
   /** The note names an app that is recording, so it is shown in full. */
   app?: boolean;
-  /** Shown beside the working glyph. */
+  /** Shown beside the working glyph, or above the speaker of a silenced device. */
   label: string;
   /** What went wrong, or what there is to choose. Its detail is only for an open pill. */
   notice?: Pick<Notice, 'text' | 'detail' | 'sign' | 'action'> | null;
@@ -202,6 +207,8 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
 
   if (input.notice) return notice(out, edge, input.notice, metrics);
 
+  if (state === 'muted' || state === 'unmuted') return speaker(out, edge, state === 'muted', input.label, metrics);
+
   switch (state) {
     case 'loading_model': out.glyph = 'dial'; break;
     case 'transcribing': out.glyph = 'spokes'; break;
@@ -220,6 +227,32 @@ export function describe(input: LayoutInput, metrics: Metrics): Layout {
   out.w = even(SHORT + out.tw + PAD);
   out.gx = mirror ? out.w - 16 : 16;
   out.tx = mirror ? PAD : SHORT;
+  return out;
+}
+
+/**
+ * Another device keeps this one silent. The speaker holds still under the pointer, and who it
+ * was opens on its inner side.
+ */
+function speaker(out: Layout, edge: PillEdge, silent: boolean, label: string, metrics: Metrics): Layout {
+  out.glyph = silent ? 'silent' : 'sound';
+  if (label) {
+    out.text = ellipsis(label, MUTED_W, metrics.text);
+    out.tw = metrics.text(out.text);
+    if (edge === 'left' || edge === 'right') {
+      out.w = even(Math.ceil(SHORT + out.tw + PAD));
+      out.gx = edge === 'right' ? out.w - 16 : 16;
+      out.tx = edge === 'right' ? PAD : SHORT;
+    } else {
+      out.w = even(Math.ceil(out.tw + 32));
+      out.h = SHORT + LINE + 4;
+      out.gx = out.w / 2;
+      out.gy = edge === 'top' ? 16 : out.h - 16;
+      out.tx = (out.w - out.tw) / 2;
+      out.ty = edge === 'top' ? SHORT - 3 : 7;
+    }
+  }
+  if (silent) out.buttons = { unmute: [out.gx - BUTTON / 2, out.gy - BUTTON / 2] };
   return out;
 }
 

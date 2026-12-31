@@ -18,7 +18,20 @@ internal object VerenuPillGlyphs {
     const val BAR = 1.9f
     const val PITCH = 4f
 
-    enum class Glyph { MIC, ROW, COLUMN, SPOKES, RING, CHECK, BANG, RETRY }
+    enum class Glyph { MIC, ROW, COLUMN, SPOKES, RING, CHECK, BANG, RETRY, SILENT, SOUND }
+
+    /** A loudspeaker, open towards its right side. Comes before [glyphs], which draws with it. */
+    private val SPEAKER = arrayOf(-7.0, -2.3, -4.4, -2.3, -1.0, -5.2, -1.0, 0.0, -1.0, 5.2, -4.4, 2.3, -7.0, 2.3, -7.0, -2.3)
+
+    /** The strokes beside it: a cross while it is silent, and the waves that the cross turns into. */
+    private val CROSS = arrayOf(
+        doubleArrayOf(2.0, -2.5, 4.5, 0.0), doubleArrayOf(4.5, 0.0, 7.0, 2.5),
+        doubleArrayOf(7.0, -2.5, 4.5, 0.0), doubleArrayOf(4.5, 0.0, 2.0, 2.5), doubleArrayOf(4.5, 0.0, 4.5, 0.0),
+    )
+    private val WAVES = arrayOf(
+        doubleArrayOf(4.4, -0.75, 0.0), doubleArrayOf(4.4, 0.0, 0.75),
+        doubleArrayOf(8.0, -0.85, -0.28), doubleArrayOf(8.0, -0.28, 0.28), doubleArrayOf(8.0, 0.28, 0.85),
+    )
 
     private val glyphs = Glyph.entries.associateWith(::build)
 
@@ -47,6 +60,16 @@ internal object VerenuPillGlyphs {
     private fun clock(i: Int) = PI - (i + 0.5) * PI * 2 / STROKES
     private fun offset(i: Int) = (i - (STROKES - 1) / 2.0) * PITCH
 
+    private fun speaker(i: Int, silent: Boolean): DoubleArray {
+        // Quieter than the marks of a dictation, because it is not about one.
+        val strength = if (silent) 0.74 else 1.0
+        return when {
+            i < 7 -> line(SPEAKER[i * 2], SPEAKER[i * 2 + 1], SPEAKER[i * 2 + 2], SPEAKER[i * 2 + 3], 1.5)
+            silent -> CROSS[i - 7].let { line(it[0], it[1], it[2], it[3], 1.5) }
+            else -> WAVES[i - 7].let { arc(it[0], it[1], it[2], 1, 0, 1.5) }.also { it[0] -= 1.0 }
+        }.also { it[5] = strength }
+    }
+
     private fun build(glyph: Glyph): FloatArray {
         val out = FloatArray(STROKES * FIELDS)
         for (i in 0 until STROKES) {
@@ -72,6 +95,8 @@ internal object VerenuPillGlyphs {
         Glyph.BANG ->
             if (i < 9) piece(0.0, -5.6, 0.0, 1.1, 9, i, 2.1)
             else stroke(0.0, 5.2, PI / 2, 0.05, 2.4)
+        Glyph.SILENT -> speaker(i, silent = true)
+        Glyph.SOUND -> speaker(i, silent = false)
         // The arc leaves its circle for a corner outside it, so the arrowhead does not run into it.
         Glyph.RETRY -> {
             val end = -0.26 * PI

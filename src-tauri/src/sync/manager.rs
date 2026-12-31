@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::net::TcpListener;
@@ -35,9 +35,10 @@ use super::failure::{local_network_is_off, Failure, Reason};
 use super::introductions::{self, Introduction};
 use super::identity::{self, DeviceIdentity, Trouble};
 use super::limits::{self, Kind, Limits, Quota, Seat};
+use super::mute_holders::{self, MuteHolders};
 use super::names;
 use super::pairing::{self, IdentityExchange};
-use super::protocol::{read_message, send_message, Hello, Message, PROTOCOL_VERSION};
+use super::protocol::{read_message, send_message, Hello, Message, MAX_MUTE_DICTATION_BYTES, PROTOCOL_VERSION};
 use super::store::{self as sync_store, SyncPeer};
 use super::transport;
 
@@ -177,6 +178,10 @@ pub(crate) struct Inner {
     pub pairing_generation: AtomicU64,
     pub sessions: Mutex<HashSet<String>>,
     pub mute_sessions: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// The recording that others are asked to be silent for, and what it is called in requests.
+    pub mute_dictation: Mutex<Option<(Weak<AtomicBool>, String)>>,
+    /// The devices that this one is silent for.
+    pub mute_holders: Mutex<MuteHolders>,
     pub discovered: Mutex<HashMap<String, DiscoveredDevice>>,
     pub status: Mutex<HashMap<String, PeerStatus>>,
     pub backoff: Mutex<HashMap<String, Backoff>>,
@@ -424,6 +429,8 @@ impl SyncManager {
             pairing_generation: AtomicU64::new(0),
             sessions: Mutex::new(HashSet::new()),
             mute_sessions: Mutex::new(HashMap::new()),
+            mute_dictation: Mutex::new(None),
+            mute_holders: Mutex::default(),
             discovered: Mutex::new(HashMap::new()),
             status: Mutex::new(HashMap::new()),
             backoff: Mutex::new(HashMap::new()),
@@ -499,6 +506,8 @@ impl SyncManager {
             pairing_generation: AtomicU64::new(0),
             sessions: Mutex::new(HashSet::new()),
             mute_sessions: Mutex::new(HashMap::new()),
+            mute_dictation: Mutex::new(None),
+            mute_holders: Mutex::default(),
             discovered: Mutex::new(HashMap::new()),
             status: Mutex::new(HashMap::new()),
             backoff: Mutex::new(HashMap::new()),
@@ -2429,8 +2438,8 @@ async fn handle_connection(
         _ => return,
     };
     match first {
-        Message::DictationMute { device_uuid } => {
-            muting::receive(inner, tls, device_uuid, peer_fp, permit).await;
+        Message::DictationMute { device_uuid, dictation } => {
+            muting::receive(inner, tls, device_uuid, dictation, peer_fp, permit).await;
         }
         Message::PairRequest {
             device_uuid,

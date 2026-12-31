@@ -809,6 +809,7 @@ impl Engine {
             said.detail.clear();
         }
         let label = match (self.state, self.view.loading) {
+            (State::Muted, _) if self.view.open => self.view.message.as_str(),
             (State::LoadingModel, Model::Speech) if self.slow => "Loading speech model",
             (State::LoadingModel, Model::Cleanup) if self.slow => "Loading cleanup model",
             (State::Transcribing, _) if self.slow || self.explain => "Transcribing",
@@ -912,6 +913,11 @@ impl Engine {
         }
         self.springs.aim(SHOWN, 1.0, Feel::Enter);
         self.interactive = live;
+        let spoken = match self.state {
+            State::Muted => Some(self.view.message.clone()),
+            State::Unmuted => Some("Unmuted".into()),
+            _ => spoken,
+        };
         let text = spoken.unwrap_or_else(|| if trouble.is_some() { trouble_text(trouble).into() } else { next.text.replace('\n', " ") });
         self.said.push(Said::Rest(Rest { rect: [ox, oy, next.w, next.h], interactive: live, text }));
         self.layout = Some(next);

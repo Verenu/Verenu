@@ -156,6 +156,17 @@ Already muted output stays muted, and restoration targets the original output
 device on desktop. Normal app exit also restores audio. An abrupt process kill
 on the receiving desktop cannot run restoration.
 
+While another device keeps this one silent, its pill shows a speaker mark that names the device
+(`mute_holders.rs`). It appears after 0.3 seconds, so a shortcut that was only tapped shows nothing,
+and not at all if the device was silent already. Clicking it ends the mutes of everyone who asks at
+that moment, and what was paused goes on. The click stays on the device. The connection and its
+heartbeats go on, so the other device sees neither a refusal nor a failure and does not ask again.
+
+A click holds until the dictation ends. Each request carries a random ID for its dictation, used for
+nothing else and not stored, so a connection that breaks off and returns is still the same
+dictation. Older versions ignore the ID and send none. Theirs count as the same dictation if they
+return within 15 seconds and never said that the first one ended.
+
 On Android, the accessibility service applies temporary media volume changes
 through the existing bridge. Calls, alarms, and ringtone volume stay unchanged.
 The service preserves only the prior media volume it changed and respects
@@ -720,7 +731,7 @@ On `rtt` the time in seconds equals the number of round trips.
 | `first` | First pairing with 2,000 dictations |
 | `cut` | The same, with the signal gone for 20 seconds in the middle |
 | `restart` | One app is killed, misses 3 dictations and 2 words, and starts again |
-| `muting` | Every mix of the two muting settings, with each device speaking. Also a new pair, the permission taken back during a dictation, and pairing again. Only runs when named. With `--other`, the second device is an older build with one setting |
+| `muting` | Every mix of the two muting settings, with each device speaking. Also a new pair, the permission taken back during a dictation, pairing again, and a click that unmutes for the rest of a dictation. Only runs when named. With `--other`, the second device is an older build with one setting |
 | `update` | Two devices pair on `--other`, an older build, and update to `--binary` one after the other. Then one key cannot be read for a while, and then it is gone |
 | `routes` | Two devices pair over Tailscale with discovery blocked. Then both are at home, one leaves and comes back, and the network at home breaks. With `--other`, an older build, only the arrival counts |
 | `nearby` | Two devices on one Wi-Fi, with a recording of what a stranger there sees. The page opens, closes, and crashes, a pairing outlives its page, and then both devices get new addresses at once with mDNS blocked |

@@ -51,6 +51,15 @@ const args = Object.fromEntries(process.argv.slice(2).join('\0').split(/(?:^|\0)
 // Dictations come from these on both devices. Only the first device has the last one.
 const APPS = { firefox: 'Firefox', code: 'Code', slack: 'Slack', 'org.gnome.evolution': 'Evolution', 'sample-studio': 'Sample Studio' };
 const ONLY_ON_FIRST = 'sample-studio';
+/** A `wpctl` with one speaker, which is muted while the file is there. */
+const SPEAKER = `#!/bin/sh
+muted="$HOME/speaker-muted"
+case "$1" in
+  inspect) echo 'id 40, type PipeWire:Interface:Node' ;;
+  get-volume) if [ -e "$muted" ]; then echo 'Volume: 0.40 [MUTED]'; else echo 'Volume: 0.40'; fi ;;
+  set-mute) if [ "$3" = 1 ]; then : > "$muted"; else rm -f "$muted"; fi ;;
+esac
+`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const sh = (command) => execFileSync('bash', ['-c', command], { encoding: 'utf8' });
 const log = (text) => console.error(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
@@ -104,6 +113,10 @@ class Device {
       fs.writeFileSync(path.join(applications, `${id}.desktop`), `[Desktop Entry]\nType=Application\nName=${name}\nExec=${id}\nIcon=${icon}\n`);
     }
     fs.writeFileSync(path.join(directory, 'user-dirs.dirs'), 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n');
+    // Without a speaker there is nothing to mute.
+    const tools = path.join(directory, 'bin');
+    fs.mkdirSync(tools, { recursive: true });
+    fs.writeFileSync(path.join(tools, 'wpctl'), SPEAKER, { mode: 0o755 });
     const pipe = path.join(directory, 'replies');
     fs.rmSync(pipe, { force: true });
     execFileSync('mkfifo', [pipe]);
@@ -111,7 +124,7 @@ class Device {
     this.process = spawn(command, prefix, {
       stdio: ['pipe', fs.openSync(path.join(directory, 'log'), 'a'), fs.openSync(path.join(directory, 'log'), 'a')],
       env: {
-        PATH: process.env.PATH, HOME: directory, XDG_CONFIG_HOME: directory, XDG_RUNTIME_DIR: directory, TMPDIR: directory,
+        PATH: `${tools}:${process.env.PATH}`, HOME: directory, XDG_CONFIG_HOME: directory, XDG_RUNTIME_DIR: directory, TMPDIR: directory,
         LANG: 'C.UTF-8', GDK_BACKEND: 'x11', DISPLAY: process.env.DISPLAY, NO_AT_BRIDGE: '1', RUST_LOG: args.log ?? 'warn',
         VERENU_APP_DATA_DIR_OVERRIDE: path.join(directory, 'data'), VERENU_SYNC_BENCH_UUID: UUIDS[this.index], VERENU_SYNC_BENCH_SEED: String(seed * 10 + this.index + 1),
         // The app limits itself to two of these on Linux when it starts.
@@ -353,8 +366,7 @@ class Lab {
   async muting() {
     this.shape(LINKS[this.link].netem);
     await this.devices(Number(args.seed ?? 1), { contexts: 1, terms: 1, history: 1, peerHistory: 1 });
-    const older = !!args.other;
-    const names = ['first', older ? 'older second' : 'second'];
+    const names = ['first', args.other ? 'older second' : 'second'];
     const record = (step, ok, more = {}) => this.record({ scenario: 'muting', step, missed: ok ? 0 : 1, ...more });
     const state = (index) => this.pair[index].send('muting');
     const until = async (index, wanted, limit = 5000) => {
@@ -366,12 +378,15 @@ class Lab {
         await sleep(25);
       }
     };
+    // The first versions with this had one setting for both, and pairing turned nothing on.
+    let older = false;
     const choose = async (index, asks, allows) => {
       await this.pair[index].send('set', { key: 'sync_muting_enabled', value: asks });
       if (!(older && index)) await this.pair[index].send('set', { key: 'sync_mute_allowed', value: allows });
     };
 
     await this.connect();
+    older = !!args.other && (await until(1, ({ allows }) => allows === true, 2000)).ms === null;
     for (const index of older ? [0] : [0, 1]) {
       const { ms, seen } = await until(index, ({ asks, allows }) => asks === true && allows === true);
       record(`a new pair turns both on, ${names[index]} device`, ms !== null, seen);
@@ -405,6 +420,33 @@ class Lab {
 
     await choose(0, true, true);
     await choose(1, true, true);
+    // A click on the pill of the first device, while the second one speaks.
+    const speak = (on) => this.pair[1].send('speak', { on });
+    const stays = async (wanted, ms) => {
+      for (const started = Date.now(); Date.now() - started < ms; await sleep(25)) if (!wanted(await state(0))) return false;
+      return true;
+    };
+    await speak(true);
+    const named = await until(0, ({ by }) => !!by);
+    record('the muted device says who asked', named.ms !== null && named.seen.muted, { ms: named.ms });
+    await this.pair[0].send('unmute');
+    const clicked = await until(0, ({ muted, by }) => !muted && !by, 300);
+    record('a click unmutes at once', clicked.ms !== null, { ms: clicked.ms });
+    // Several heartbeats, and longer than the lease of a mute.
+    record('it stays unmuted for the rest of the dictation', await stays(({ muted, by }) => !muted && !by, 9000));
+    if (!older) record('the click does not look like a refusal', (await state(1)).refused === false);
+    this.cut();
+    await sleep(9000);
+    this.restore();
+    record('also after the connection broke and came back', await stays(({ muted, by }) => !muted && !by, 12000));
+    await speak(false);
+    await sleep(500);
+    await speak(true);
+    const next = await until(0, ({ muted, by }) => muted && !!by);
+    record('the next dictation mutes again', next.ms !== null, { ms: next.ms });
+    await speak(false);
+    await until(0, ({ muted, by }) => !muted && !by);
+
     await this.pair[0].send('set', { key: 'sync_pause_media', value: false });
     await this.pair[1].send('speak', { on: true });
     const onlyMuted = await until(0, (seen) => seen.muted);
