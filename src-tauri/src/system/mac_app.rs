@@ -62,7 +62,8 @@ pub(crate) fn warm_up() {
         crate::commands::check_accessibility_permission(false);
         microphone_permission_status();
         crate::media::audio::has_input_device();
-        crate::system::apps::list_installed_apps_cached_with_status();
+        // Not through the cache, which tells the next one who asks that the list is new.
+        crate::system::apps::list_installed_apps();
     });
 }
 

@@ -205,64 +205,43 @@ fn clipping_advice(stats: &InputLevelStats, gain: f32) -> &'static str {
     }
 }
 
-type FoundMicrophone = (cpal::Device, cpal::SupportedStreamConfig);
-
-/// Which microphone to record with.
-pub(crate) enum Microphone {
-    Named(Option<String>),
+fn find_microphone(name: Option<String>) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
+    let host = cpal::default_host();
     #[cfg(target_os = "macos")]
-    Ahead(Option<String>, std::thread::JoinHandle<Result<FoundMicrophone>>),
+    if let Some(found) = name.is_none().then(|| quick_default_microphone(&host)).flatten() {
+        return Ok(found);
+    }
+    let device = if let Some(name) = name {
+        host.input_devices()?
+            .find(|d| d.name().map(|n| n == name).unwrap_or(false))
+            .or_else(|| host.default_input_device())
+            .context("No input device available")?
+    } else {
+        host.default_input_device()
+            .context("No input device available")?
+    };
+    let config = device.default_input_config()?;
+    Ok((device, config))
 }
 
-impl Microphone {
-    /// Starts to look for it now, without opening it. On a Mac that takes as long as the
-    /// questions about permissions, so both can happen at once.
-    #[cfg(target_os = "macos")]
-    pub(crate) fn ahead(name: Option<String>) -> Self {
-        let wanted = name.clone();
-        let search = std::thread::spawn(move || {
-            let _urgent = crate::system::mac_app::Urgent::begin();
-            Self::find(wanted)
-        });
-        Self::Ahead(name, search)
+/// The default microphone with the same format as `default_input_config`, about 20 ms sooner.
+/// cpal also opens an audio unit to learn which buffer sizes it allows, which a recording never
+/// uses. `None` if anything is unusual or changes meanwhile.
+#[cfg(target_os = "macos")]
+fn quick_default_microphone(host: &cpal::Host) -> Option<(cpal::Device, cpal::SupportedStreamConfig)> {
+    let format = crate::system::volume::default_input_format()?;
+    let device = host.default_input_device()?;
+    // Unchanged on both sides, so the device in between is the one that was asked.
+    if crate::system::volume::default_input_format()? != format {
+        return None;
     }
-
-    fn found(self) -> Result<FoundMicrophone> {
-        match self {
-            Self::Named(name) => Self::find(name),
-            #[cfg(target_os = "macos")]
-            Self::Ahead(name, search) => match search.join() {
-                Ok(Ok(found)) if Self::is_still_right(name.as_deref(), &found.0) => Ok(found),
-                // Unplugged, or another one is the default now.
-                _ => Self::find(name),
-            },
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn is_still_right(name: Option<&str>, device: &cpal::Device) -> bool {
-        // One that was unplugged has no name any more.
-        let Ok(found) = device.name() else { return false };
-        match name {
-            Some(name) => found == name,
-            None => default_input_device_name().is_some_and(|current| current == found),
-        }
-    }
-
-    fn find(name: Option<String>) -> Result<FoundMicrophone> {
-        let host = cpal::default_host();
-        let device = if let Some(name) = name {
-            host.input_devices()?
-                .find(|d| d.name().map(|n| n == name).unwrap_or(false))
-                .or_else(|| host.default_input_device())
-                .context("No input device available")?
-        } else {
-            host.default_input_device()
-                .context("No input device available")?
-        };
-        let config = device.default_input_config()?;
-        Ok((device, config))
-    }
+    let config = cpal::SupportedStreamConfig::new(
+        format.channels,
+        cpal::SampleRate(format.sample_rate),
+        cpal::SupportedBufferSize::Unknown,
+        cpal::SampleFormat::F32,
+    );
+    Some((device, config))
 }
 
 /// Cheap check that does not open or list devices.
@@ -883,28 +862,8 @@ impl RecordingSession {
         echo_cancellation: bool,
         realtime_sender: Option<crate::media::realtime_reuse::AudioSender>,
     ) -> Result<Self> {
-        Self::start_with(
-            Microphone::Named(device_name),
-            noise_reduction,
-            gain,
-            durable,
-            max_output_samples,
-            echo_cancellation,
-            realtime_sender,
-        )
-    }
-
-    pub(crate) fn start_with(
-        microphone: Microphone,
-        noise_reduction: bool,
-        gain: f32,
-        durable: Option<Box<dyn DurableSink>>,
-        max_output_samples: Option<usize>,
-        echo_cancellation: bool,
-        realtime_sender: Option<crate::media::realtime_reuse::AudioSender>,
-    ) -> Result<Self> {
         Self::start_inner(
-            microphone,
+            device_name,
             noise_reduction,
             gain,
             durable,
@@ -916,7 +875,7 @@ impl RecordingSession {
     }
 
     fn start_inner(
-        microphone: Microphone,
+        device_name: Option<String>,
         noise_reduction: bool,
         gain: f32,
         durable: Option<Box<dyn DurableSink>>,
@@ -937,7 +896,7 @@ impl RecordingSession {
         if echo_cancellation {
             anyhow::bail!("Echo cancellation is not available on this platform");
         }
-        let (device, config) = microphone.found()?;
+        let (device, config) = find_microphone(device_name)?;
         let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(1);
         let (result_tx, result_rx) = mpsc::sync_channel(1);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
@@ -2146,6 +2105,19 @@ mod tests {
         assert!(clipping_advice(&hot_mic, 2.0).contains("lower the system microphone volume"));
         let unity = level_stats_for_sine(0.5, 1.0);
         assert!(clipping_advice(&unity, 1.0).contains("lower the system microphone volume"));
+    }
+
+    // Needs a microphone to compare anything; a machine without one passes.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_quick_format_is_the_one_cpal_finds() {
+        use cpal::traits::DeviceTrait;
+        let host = cpal::default_host();
+        let Some((device, quick)) = super::quick_default_microphone(&host) else { return };
+        let full = device.default_input_config().unwrap();
+        assert_eq!(quick.config(), full.config());
+        assert_eq!(quick.sample_format(), full.sample_format());
+        eprintln!("compared {quick:?} with {full:?}");
     }
 
     #[test]

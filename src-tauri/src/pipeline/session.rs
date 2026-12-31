@@ -451,9 +451,6 @@ fn open_recording(
     };
 
     #[cfg(target_os = "macos")]
-    let microphone = audio::Microphone::ahead(audio_config.device.clone());
-
-    #[cfg(target_os = "macos")]
     {
         // Setup tests dictation inside Verenu itself, which types into no other app, and asks for
         // Accessibility after that test. Pasting still checks it.
@@ -494,8 +491,6 @@ fn open_recording(
 
     let device = audio_config.device;
     let use_default_input_device = device.is_none();
-    #[cfg(not(target_os = "macos"))]
-    let microphone = audio::Microphone::Named(device);
     let nvidia_reuse = audio_config.noise_reduction && audio_config.nvidia_reuse_enabled
         && !audio_config.nvidia_reuse_realtime_enabled
         && crate::media::nvidia_reuse::selected_and_ready();
@@ -643,8 +638,8 @@ fn open_recording(
         mute_claim.map(|claim| claim.task()),
         crate::media::mute_gate::MUTE_CONFIRM_TIMEOUT,
         || {
-            audio::RecordingSession::start_with(
-                microphone,
+            audio::RecordingSession::start(
+                device,
                 noise_reduction,
                 mic_gain,
                 durable_sink,
