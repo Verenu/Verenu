@@ -1633,3 +1633,17 @@ pub(crate) fn is_holding() -> bool {
         android_mute_requested()
     }
 }
+
+/// Whether the current output is silent, or `None` if it does not say.
+pub(crate) fn is_output_muted() -> Option<bool> {
+    #[cfg(windows)]
+    let muted = confirm_current_windows_mute();
+    #[cfg(target_os = "macos")]
+    let muted = macos::confirm_current_mute();
+    #[cfg(target_os = "linux")]
+    let muted = linux::default_sink().map(|(_, muted)| muted);
+    // The service that shows the pill on Android looks at this itself.
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    let muted = Err::<bool, String>("not asked here".into());
+    muted.ok()
+}

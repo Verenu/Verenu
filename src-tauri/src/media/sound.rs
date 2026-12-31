@@ -299,6 +299,13 @@ pub fn remote_mute(owner: u64, pause: bool, wanted: impl FnOnce() -> bool) -> bo
     crate::system::volume::mute() != MuteOutcome::Failed && crate::system::volume::is_holding()
 }
 
+/// Whether the user has turned the sound on in the system's own settings, or switched to another
+/// output, while a device still wants silence. Verenu does not mute that again.
+pub fn is_heard_despite_mute() -> bool {
+    let owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+    owners.muted() && crate::system::volume::is_output_muted() == Some(false)
+}
+
 /// Does nothing for a device that silences nothing.
 pub fn release_remote_mute(owner: u64) {
     let mut owners = MUTE_OWNERS.lock().unwrap_or_else(|e| e.into_inner());

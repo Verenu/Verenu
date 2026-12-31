@@ -1269,26 +1269,45 @@ fn end_muted_pill(app: &AppHandle) {
             snapshot.set_state("idle", None);
         }
     });
-    let Some(pill) = PillWindow::find(app).filter(|_| REVEAL_GEN.load(Ordering::SeqCst) == generation) else {
+    let Some(pill) = PillWindow::find(app).filter(|_| forget_buttons(generation)) else {
         return;
     };
-    if let Ok(mut input) = PILL_INPUT.lock() {
-        input.rect = None;
+    // From what is noted by now. A newer pill can have buttons already.
+    #[cfg(target_os = "linux")]
+    apply_linux_input_region(&pill);
+    #[cfg(not(target_os = "linux"))]
+    if clickable_rect().is_none() {
+        super::pill_pointer::close(&pill);
+        set_native_click_through(&pill, true);
     }
-    apply_pill_hit_testing(&pill, false);
     #[cfg(target_os = "linux")]
     unmap_after_exit(app, generation);
+}
+
+/// Returns false if something newer than `generation` is shown, whose buttons these are then.
+fn forget_buttons(generation: u64) -> bool {
+    // A pill publishes itself under this lock before it says where its buttons are.
+    let _published = CURRENT_PILL_SNAPSHOT.lock();
+    let is_latest = REVEAL_GEN.load(Ordering::SeqCst) == generation;
+    if let Some(mut input) = PILL_INPUT.lock().ok().filter(|_| is_latest) {
+        *input = PillInput { interactive: false, rect: None };
+    }
+    is_latest
 }
 
 /// Hides the pill once its exit has played. The frontend passes the state it
 /// dismissed, so a dictation that started in the meantime keeps its pill.
 pub(crate) fn dismiss_pill(app: &AppHandle, expected_state: Option<&str>) {
     if expected_state == Some("unmuted") {
-        // Nobody waits for this one to go, so a dictation can start in the same moment.
-        let _order = MUTED_PILL.lock().unwrap_or_else(|error| error.into_inner());
-        if current_pill_state() == "unmuted" {
-            end_muted_pill(app);
-        }
+        // Nobody waits for this one to go, so a dictation can start in the same moment. Not on
+        // the UI thread, which whoever holds the lock may be waiting for.
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _order = MUTED_PILL.lock().unwrap_or_else(|error| error.into_inner());
+            if current_pill_state() == "unmuted" {
+                end_muted_pill(&app);
+            }
+        });
         return;
     }
     let current = current_pill_state();

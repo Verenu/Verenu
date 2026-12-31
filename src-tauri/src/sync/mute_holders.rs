@@ -24,7 +24,8 @@ struct Holder {
     overruled: bool,
 }
 
-/// Outlives the connection, because the other device goes on asking.
+/// Outlives the connection, because the other device goes on asking. One that says which dictation
+/// it is for stays until that device asks for another one: it can turn its mute off and on again.
 struct Overruled {
     dictation: Option<String>,
     /// When the connection broke off, if it has.
@@ -70,6 +71,12 @@ impl MuteHolders {
         }
     }
 
+    /// Something can be heard here again, though nobody took their mute back: the user has turned
+    /// the sound on in the system's own settings.
+    pub(crate) fn heard(&mut self) {
+        self.holders.iter_mut().for_each(|holder| holder.silent_since = None);
+    }
+
     /// `ended` is false if the connection only broke off. The dictation may go on then.
     pub(crate) fn leave(&mut self, id: u64, ended: bool, now: Instant) {
         let Some(at) = self.holders.iter().position(|holder| holder.id == id) else { return };
@@ -78,16 +85,26 @@ impl MuteHolders {
         let Some(overruled) = self.overruled.get_mut(&gone.device).filter(|overruled| overruled.dictation == gone.dictation) else { return };
         let goes_on = |holder: &Holder| holder.device == gone.device && holder.dictation == gone.dictation && holder.overruled;
         if ended {
-            self.overruled.remove(&gone.device);
+            if gone.dictation.is_none() {
+                self.overruled.remove(&gone.device);
+            }
         } else if gone.overruled && !self.holders.iter().any(goes_on) {
             overruled.dropped = Some(now);
         }
     }
 
-    /// The user wants to hear something, whoever asked for silence. Returns the mutes to end.
-    pub(crate) fn overrule(&mut self) -> Vec<u64> {
+    /// Everyone who asks for silence now has a smaller number than this, and whoever comes later a
+    /// larger one.
+    pub(crate) fn next(&self) -> u64 {
+        self.holders.iter().map(|holder| holder.id + 1).max().unwrap_or(0)
+    }
+
+    /// The user wants to hear something, whoever asked for silence `before` that. The click takes
+    /// a moment to get here, and a dictation that began meanwhile is another one. Returns the
+    /// mutes to end.
+    pub(crate) fn overrule(&mut self, before: u64) -> Vec<u64> {
         let mut ended = Vec::new();
-        for holder in self.holders.iter_mut().filter(|holder| !holder.overruled) {
+        for holder in self.holders.iter_mut().filter(|holder| !holder.overruled && holder.id < before) {
             holder.overruled = true;
             self.overruled.insert(holder.device.clone(), Overruled { dictation: holder.dictation.clone(), dropped: None });
             ended.push(holder.id);
@@ -184,8 +201,8 @@ mod tests {
     fn a_click_holds_for_the_rest_of_the_dictation_and_not_for_the_next() {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         silence(&mut holders, 1, "Fold", Some("a"), now);
-        assert_eq!(holders.overrule(), [1]);
-        assert_eq!(holders.overrule(), [] as [u64; 0], "a second click has nothing left to do");
+        assert_eq!(holders.overrule(holders.next()), [1]);
+        assert_eq!(holders.overrule(holders.next()), [] as [u64; 0], "a second click has nothing left to do");
         assert_eq!(holders.describe(now + LATER), None);
         // The connection breaks off and comes back, however long that takes.
         holders.leave(1, false, now);
@@ -201,7 +218,7 @@ mod tests {
     fn an_older_version_is_recognized_by_how_soon_it_returns() {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         silence(&mut holders, 1, "Fold", None, now);
-        holders.overrule();
+        holders.overrule(holders.next());
         // Its new connection can come before the old one is given up.
         assert!(!silence(&mut holders, 2, "Fold", None, now));
         holders.leave(1, false, now);
@@ -210,11 +227,11 @@ mod tests {
         holders.leave(3, false, now);
         assert!(silence(&mut holders, 4, "Fold", None, now + Duration::from_secs(16)));
         // Once it says that its dictation is over, the next one counts at once.
-        holders.overrule();
+        holders.overrule(holders.next());
         holders.leave(4, true, now);
         assert!(silence(&mut holders, 5, "Fold", None, now));
         // Also while a connection from before is still waiting to be given up.
-        holders.overrule();
+        holders.overrule(holders.next());
         assert!(!silence(&mut holders, 6, "Fold", None, now));
         holders.leave(6, true, now);
         holders.leave(5, false, now);
@@ -226,7 +243,7 @@ mod tests {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         silence(&mut holders, 1, "Fold", Some("a"), now);
         silence(&mut holders, 2, "Laptop", Some("b"), now);
-        assert_eq!(holders.overrule(), [1, 2]);
+        assert_eq!(holders.overrule(holders.next()), [1, 2]);
         assert!(silence(&mut holders, 3, "Tablet", Some("c"), now));
         assert_eq!(holders.describe(now + LATER).unwrap(), "Tablet requested mute");
         holders.leave(1, true, now);
@@ -238,7 +255,7 @@ mod tests {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         assert!(holders.arrive(1, "Fold", "Fold", None, now));
         assert!(holders.wants_silence(1));
-        assert_eq!(holders.overrule(), [1]);
+        assert_eq!(holders.overrule(holders.next()), [1]);
         assert!(!holders.wants_silence(1));
         holders.silenced(1, Some(now));
         assert_eq!(holders.describe(now + LATER), None);
@@ -249,14 +266,46 @@ mod tests {
     fn the_late_end_of_one_dictation_does_not_undo_a_click_on_the_next() {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         silence(&mut holders, 1, "Fold", Some("a"), now);
-        holders.overrule();
+        holders.overrule(holders.next());
         silence(&mut holders, 2, "Fold", Some("b"), now);
-        assert_eq!(holders.overrule(), [2]);
+        assert_eq!(holders.overrule(holders.next()), [2]);
         holders.leave(1, true, now);
         holders.leave(2, false, now);
         assert!(!silence(&mut holders, 3, "Fold", Some("b"), now));
         holders.leave(3, true, now);
         assert!(silence(&mut holders, 4, "Fold", Some("c"), now));
+    }
+
+    #[test]
+    fn a_click_that_arrives_late_spares_a_dictation_that_began_after_it() {
+        let (mut holders, now) = (MuteHolders::default(), Instant::now());
+        silence(&mut holders, 1, "Fold", Some("a"), now);
+        let clicked = holders.next();
+        holders.leave(1, true, now);
+        silence(&mut holders, 2, "Fold", Some("b"), now);
+        assert_eq!(holders.overrule(clicked), [] as [u64; 0]);
+        assert_eq!(holders.describe(now + LATER).unwrap(), "Fold requested mute");
+        assert_eq!(holders.overrule(holders.next()), [2]);
+    }
+
+    #[test]
+    fn a_device_that_turns_its_mute_off_and_on_stays_overruled_for_that_dictation() {
+        let (mut holders, now) = (MuteHolders::default(), Instant::now());
+        silence(&mut holders, 1, "Fold", Some("a"), now);
+        holders.overrule(holders.next());
+        holders.leave(1, true, now);
+        assert!(!silence(&mut holders, 2, "Fold", Some("a"), now));
+        assert!(silence(&mut holders, 3, "Fold", Some("b"), now));
+    }
+
+    #[test]
+    fn sound_that_was_turned_on_elsewhere_ends_the_message_until_the_next_mute() {
+        let (mut holders, now) = (MuteHolders::default(), Instant::now());
+        silence(&mut holders, 1, "Fold", Some("a"), now);
+        holders.heard();
+        assert_eq!(holders.describe(now + LATER), None);
+        silence(&mut holders, 2, "Laptop", Some("b"), now);
+        assert_eq!(holders.describe(now + LATER).unwrap(), "Laptop requested mute");
     }
 
     #[test]

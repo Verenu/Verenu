@@ -77,7 +77,7 @@ holds a multicast lock while the activity is visible, and releases it on stop.
   permission the reason is a toast.
 - While another device keeps the phone quiet, the pill shows a speaker with a cross.
   Without a keyboard it says "Muted by" and the name for two seconds at the dock
-  position, and then folds to the mark. With a keyboard it sits beside the
+  position, or where a pill with a fixed position always is, and then folds to the mark. With a keyboard it sits beside the
   microphone, which still dictates. A tap turns the sound back on for the rest of
   that dictation (`POST /v1/unmute`). The name is `mutedBy` in the bridge state. It
   shows only while `VerenuAudioMute` really holds the media volume, and never on the

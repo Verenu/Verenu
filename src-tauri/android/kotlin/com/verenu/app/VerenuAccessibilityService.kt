@@ -181,6 +181,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
 
     /** Who keeps this phone silent, as the app last said. On the main thread. */
     private var mutedBy: String? = null
+    private var nextMute = 0L
     /** The sound was turned back on just now. */
     private var heard = false
     /** When the app answered that. A state read before then still names the device. */
@@ -648,12 +649,13 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     override fun onPillUnmute() {
         if (heard || mutedBy == null) return
         heard = true
+        val tapped = nextMute
         unmuteAnsweredAtMs = Long.MAX_VALUE
         applyOverlayPresentation()
         mainHandler.postDelayed(endHeard, HEARD_MS)
         runOnBridge {
             try {
-                bridge.unmute()
+                bridge.unmute(tapped)
             } finally {
                 // If it did not work, the next state names the device again.
                 unmuteAnsweredAtMs = SystemClock.elapsedRealtime()
@@ -1880,7 +1882,10 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             backendWasUp = up
             val who = snapshot?.mutedBy?.takeIf { VerenuAudioMute.holds(this) }
             mainHandler.post {
-                if (!heard && askedAtMs > unmuteAnsweredAtMs) showMutedBy(who)
+                if (!heard && askedAtMs > unmuteAnsweredAtMs) {
+                    nextMute = snapshot?.nextMute ?: 0
+                    showMutedBy(who)
+                }
                 // It has no keyboard to follow, so nothing else puts it in its place.
                 if (mutedAlone()) refreshOverlayVisibility()
             }

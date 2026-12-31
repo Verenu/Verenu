@@ -341,7 +341,7 @@ impl Bench {
                 json!({ "muted": crate::media::sound::is_muted_by_others(), "pauses": crate::media::sound::pauses_for_others(), "asks": settings.get("sync_muting_enabled"), "allows": settings.get("sync_mute_allowed"), "refused": peer["refuses_mute"], "by": self.sync.muted_by() })
             }
             // A click on the pill that says who muted this device.
-            "unmute" => { self.sync.overrule_mutes(); json!({}) }
+            "unmute" => { self.sync.overrule_mutes(self.sync.next_mute()); json!({}) }
             "unpair" => match tauri::async_runtime::block_on(self.sync.remove_device(text("uuid"))) {
                 Ok(()) => json!({}),
                 Err(error) => json!({ "error": format!("{error:#}") }),

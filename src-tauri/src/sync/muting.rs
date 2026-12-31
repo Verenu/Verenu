@@ -236,10 +236,10 @@ fn handoff_to_mute_lease(
 }
 
 impl SyncManager {
-    /// The user wants to hear something here, for the rest of the dictations that silence this
-    /// device now. The others are not told: they would only show it as a refusal.
-    pub(crate) fn overrule_mutes(&self) {
-        let ended = self.inner.holders().overrule();
+    /// The user wants to hear something here, for the rest of the dictations that silenced this
+    /// device when they clicked. The others are not told: they would only show it as a refusal.
+    pub(crate) fn overrule_mutes(&self, before: u64) {
+        let ended = self.inner.holders().overrule(before);
         if ended.is_empty() {
             return;
         }
@@ -247,6 +247,11 @@ impl SyncManager {
         for id in ended {
             crate::media::sound::release_remote_mute(id);
         }
+    }
+
+    /// What a click at this moment is about, for `overrule_mutes`.
+    pub(crate) fn next_mute(&self) -> u64 {
+        self.inner.holders().next()
     }
 
     /// Who keeps this device silent. A phone's pill asks for it instead of being told.
@@ -518,6 +523,10 @@ impl Inner {
 fn show_holders(inner: &Arc<Inner>) {
     let inner = inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let is_named = inner.holders().describe(Instant::now()).is_some();
+        if is_named && crate::media::sound::is_heard_despite_mute() {
+            inner.holders().heard();
+        }
         crate::pipeline::show_muted_pill(&inner.app, || inner.holders().describe(Instant::now()));
     });
 }

@@ -788,7 +788,7 @@ fn carry_out(app: AppHandle, command: Command) {
             Command::Resume => commands::resume_cancelled_capture(app.clone(), state()).await,
             Command::DismissCancelled => commands::dismiss_cancelled_capture(app.clone(), state()).await,
             Command::Copy => commands::copy_paste_failure_to_clipboard(state()).await,
-            Command::Unmute => commands::overrule_mutes(app.clone()).await,
+            Command::Unmute => commands::overrule_mutes(app.clone()),
         };
         send(Message::Finished { command, worked: done.is_ok() });
     });
