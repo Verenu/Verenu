@@ -466,6 +466,98 @@ mod platform {
             _ => MediaPlaybackState::Stopped,
         })
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+        use windows::Media::Playback::MediaPlayer;
+        use windows::Media::{
+            MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls,
+            SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
+        };
+
+        fn soon(what: &str, check: impl Fn() -> bool) {
+            let started = Instant::now();
+            while !check() {
+                assert!(started.elapsed() < Duration::from_secs(10), "{what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+
+        fn listed(state: MediaPlaybackState) -> bool {
+            let sessions = || -> windows::core::Result<bool> {
+                let sessions = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get()?.GetSessions()?;
+                Ok((0..sessions.Size()?).any(|index| sessions.GetAt(index).and_then(|session| playback_state(&session)).is_ok_and(|now| now == state)))
+            };
+            sessions().unwrap()
+        }
+
+        /// Registers a player with Windows. Only in CI, because it would also pause what plays on a real desktop.
+        #[test]
+        fn a_real_media_session_is_paused_and_only_resumed_when_nobody_touched_it() {
+            if std::env::var_os("CI").is_none() {
+                return;
+            }
+            let _com = ComGuard::new();
+            let player = MediaPlayer::new().unwrap();
+            player.CommandManager().unwrap().SetIsEnabled(false).unwrap();
+            let controls = player.SystemMediaTransportControls().unwrap();
+            let show = |status| controls.SetPlaybackStatus(status).unwrap();
+            controls.SetIsEnabled(true).unwrap();
+            controls.SetIsPlayEnabled(true).unwrap();
+            controls.SetIsPauseEnabled(true).unwrap();
+            let display = controls.DisplayUpdater().unwrap();
+            display.SetType(MediaPlaybackType::Music).unwrap();
+            display.MusicProperties().unwrap().SetTitle(&"Fixture".into()).unwrap();
+            display.Update().unwrap();
+            let plays = Arc::new(AtomicUsize::new(0));
+            controls.ButtonPressed(&TypedEventHandler::new({
+                let plays = plays.clone();
+                move |controls: windows::core::Ref<'_, SystemMediaTransportControls>, pressed: windows::core::Ref<'_, SystemMediaTransportControlsButtonPressedEventArgs>| {
+                    let controls = controls.ok()?;
+                    match pressed.ok()?.Button()? {
+                        SystemMediaTransportControlsButton::Play => {
+                            plays.fetch_add(1, Ordering::SeqCst);
+                            controls.SetPlaybackStatus(MediaPlaybackStatus::Playing)
+                        }
+                        SystemMediaTransportControlsButton::Pause => controls.SetPlaybackStatus(MediaPlaybackStatus::Paused),
+                        _ => Ok(()),
+                    }
+                }
+            })).unwrap();
+            show(MediaPlaybackStatus::Playing);
+            soon("Windows lists the player", || listed(MediaPlaybackState::Playing));
+            assert!(!another_app_records().unwrap());
+
+            let quiet = |on: bool| {
+                let sessions = {
+                    let mut state = pause_state();
+                    state.others = on;
+                    state.released()
+                };
+                if on { pause_playing_sessions().unwrap() } else { restore_sessions(sessions) }
+            };
+            quiet(true);
+            soon("it pauses", || listed(MediaPlaybackState::Paused));
+            quiet(false);
+            soon("it plays on", || listed(MediaPlaybackState::Playing));
+            assert_eq!(plays.load(Ordering::SeqCst), 1);
+
+            quiet(true);
+            for (by_hand, state) in [(MediaPlaybackStatus::Playing, MediaPlaybackState::Playing), (MediaPlaybackStatus::Paused, MediaPlaybackState::Paused)] {
+                soon("it is paused or played", || !listed(state));
+                show(by_hand);
+                soon("Windows passes that on", || listed(state));
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            quiet(false);
+            std::thread::sleep(Duration::from_millis(500));
+            assert_eq!(plays.load(Ordering::SeqCst), 1, "played and paused by hand");
+            assert!(listed(MediaPlaybackState::Paused));
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
