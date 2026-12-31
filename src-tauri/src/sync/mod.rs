@@ -4,6 +4,7 @@ pub(crate) mod engine;
 pub(crate) mod failure;
 pub(crate) mod identity;
 pub(crate) mod ledger;
+pub(crate) mod limits;
 pub(crate) mod line;
 pub(crate) mod link;
 pub(crate) mod local_apps;

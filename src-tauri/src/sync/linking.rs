@@ -163,6 +163,9 @@ impl Links {
     pub fn listen(&self) -> watch::Receiver<u64> { self.changed.subscribe() }
     pub fn remember(&self, peer: &str, address: SocketAddr) { self.reached.lock().expect("reached lock").insert(peer.to_string(), address); }
 
+    /// Whether a paired device was reached at this address.
+    pub fn knows(&self, address: IpAddr) -> bool { self.reached.lock().expect("reached lock").values().any(|reached| reached.ip() == address) }
+
     pub fn last_address(&self, peer: &str) -> Option<SocketAddr> { self.reached.lock().expect("reached lock").get(peer).copied() }
 
     pub(super) fn replace(&self, peer: &str, link: Running) {
@@ -357,7 +360,7 @@ impl SyncManager {
         let links = &self.inner.links;
         let id = links.next_id.fetch_add(1, Ordering::Relaxed);
         let own = socket.try_clone().ok();
-        let (handle, control) = link::control(Box::new(move || own.as_ref().and_then(path::look).map(|path| path.round_trip)), links.lines.setup(&peer.device_uuid));
+        let (handle, control) = link::control(Box::new(move || own.as_ref().and_then(path::look).map(|path| path.round_trip)), links.lines.setup(&peer.device_uuid, Quota::new(&self.inner.limits, &peer.device_uuid)));
         {
             let mut running = links.lock();
             if let Some(other) = running.get(&peer.device_uuid) {

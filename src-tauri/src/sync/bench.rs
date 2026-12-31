@@ -305,7 +305,7 @@ impl Bench {
                 let peers = snapshot.peers.into_iter()
                     .map(|peer| json!({ "state": peer.state, "reason": peer.reason, "error": peer.error, "last_sync_at": peer.last_sync_at, "route": peer.route }))
                     .collect::<Vec<_>>();
-                json!({ "problem": problem, "peers": peers, "nearby": snapshot.discovered.len(), "pairing": snapshot.pairing.map(|pairing| json!({ "phase": pairing.phase, "error": pairing.error })) })
+                json!({ "limits": self.sync.limits_used(), "problem": problem, "peers": peers, "nearby": snapshot.discovered.len(), "pairing": snapshot.pairing.map(|pairing| json!({ "phase": pairing.phase, "error": pairing.error })) })
             }
             "digest" => json!({ "digest": digest(&self.reader()) }),
             other => panic!("unknown bench command {other}"),

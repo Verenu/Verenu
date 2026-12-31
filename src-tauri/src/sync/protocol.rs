@@ -456,6 +456,14 @@ pub async fn read_message_with_timeout<R: AsyncRead + Unpin>(
     }
 }
 
+/// Refuses everything that is compressed or bigger than a message about muting, by its header.
+/// Has no time limit, and does not check whether the network may be used.
+pub async fn read_mute_control<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Message> {
+    let nothing_big = Arc::new(Semaphore::new(0));
+    nothing_big.close();
+    read_message_with_budgets(reader, nothing_big, incoming_small_frame_memory()).await
+}
+
 async fn read_message_inner<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Message> {
     read_message_with_budgets(reader, frame_memory(), incoming_small_frame_memory()).await
 }
@@ -474,7 +482,7 @@ async fn read_message_with_budgets<R: AsyncRead + Unpin>(
         return Err(anyhow!("peer sent oversized message: {len} bytes"));
     }
     let expanded_len = if compressed {
-        if len < 4 {
+        if len < 4 || bulk_budget.is_closed() {
             return Err(anyhow!("invalid compressed frame"));
         }
         reader.read_exact(&mut len_bytes).await?;

@@ -8,7 +8,7 @@ const RAW: &str = "so um can you send the kitchen measurements to the carpenter 
 const CLEAN: &str = "Can you send the kitchen measurements to the carpenter before Friday?";
 
 fn session<'a>(device: &'a Device, peer: &'static str) -> Session<'a> {
-    let setup = Setup { card: None, teach: Arc::default() };
+    let setup = Setup { card: None, teach: Arc::default(), ..Setup::default() };
     let line = Some(Line { trouble: false, window: 31 * super::super::line::PACKET, round_trip: None });
     Session::new(&device.db, device.host.as_ref(), peer, None, line, Box::new(|| None), setup).unwrap()
 }
@@ -174,4 +174,36 @@ fn a_connection_is_done_only_when_the_other_device_has_saved_everything() {
     assert!(waited > 0 && settled(&mut left) && settled(&mut right), "waited {waited} times");
     drop((left, right));
     assert_eq!(a.contents(), b.contents());
+}
+
+/// It asks for a receipt every time and never confirms one. Afterwards it does, and nothing is missing.
+#[tokio::test(start_paused = true)]
+async fn receipts_that_nobody_confirms_do_not_pile_up() {
+    let (a, b) = devices(0, 0);
+    let (mut left, mut right) = (session(&a, B), session(&b, A));
+    (left.line, right.line) = (None, None);
+    let mut unread = Vec::new();
+    for _ in 0..MOST_UNANSWERED + 500 {
+        let message = right.write(Frame { want_ack: true, ..Frame::default() }).unwrap();
+        let frame = left.read(message).unwrap();
+        left.take(frame, &mut |_| {}).unwrap();
+        while let Some(message) = left.next_frame().unwrap() { unread.push(message); }
+    }
+    assert_eq!((left.unanswered.len(), unread.len()), (MOST_UNANSWERED, MOST_UNANSWERED));
+    a.word("Gdynia");
+    left.look = true;
+    tokio::time::advance(STUCK / 2).await;
+    assert!(left.next_frame().unwrap().is_none());
+    for message in unread { let frame = right.read(message).unwrap(); right.take(frame, &mut |_| {}).unwrap(); }
+    right.answer_now = true;
+    for _ in 0..10 {
+        while let Some(message) = right.next_frame().unwrap() { let frame = left.read(message).unwrap(); left.take(frame, &mut |_| {}).unwrap(); }
+        while let Some(message) = left.next_frame().unwrap() { let frame = right.read(message).unwrap(); right.take(frame, &mut |_| {}).unwrap(); }
+    }
+    assert!(left.unanswered.len() < 10 && right.unanswered.len() < 10, "{} {}", left.unanswered.len(), right.unanswered.len());
+    assert_eq!(b.count("SELECT COUNT(*) FROM dictionary WHERE term = 'Gdynia'"), 1);
+    // With a device that never does, the link starts over.
+    while left.next_frame().unwrap().is_some() || !left.is_full() { left.answer_now = true; }
+    tokio::time::advance(STUCK).await;
+    assert!(left.next_frame().is_err());
 }

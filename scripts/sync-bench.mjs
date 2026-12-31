@@ -16,6 +16,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -34,7 +35,7 @@ const LINKS = {
   onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
   quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
 };
-const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update', 'routes', 'nearby'];
+const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update', 'routes', 'nearby', 'limits'];
 const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'];
 const ADDRESSES = ['100.64.0.1', '100.64.0.2'];
 const HOME = ['192.168.50.1', '192.168.50.2'];
@@ -241,6 +242,8 @@ class Lab {
   }
 
   async teardown() {
+    const used = await Promise.all(this.pair.map(async (device) => (await device.send('status')).limits).map((asked) => asked.catch(() => null)));
+    if (used.some(Boolean)) this.record({ scenario: 'limits used at most, in percent', used });
     await Promise.all(this.pair.map((device) => device.stop()));
     if (args.keep) log(`kept ${this.root}`); else fs.rmSync(this.root, { recursive: true, force: true });
   }
@@ -682,12 +685,79 @@ class Lab {
     this.shape(LINKS.perfect.netem);
   }
 
+  /** A stranger floods one device with connections and packets while a pair syncs. Then somebody
+      guesses codes. The pair has to stay as quick as before, and to stay a pair. */
+  async limits() {
+    await this.settledPair(Number(args.seed ?? 1), { history: 60, peerHistory: 20, terms: 40 });
+    const [a, b] = this.pair;
+    sh('ip addr add 100.64.0.9/24 dev link0');
+    const record = (step, ok, more = {}) => this.record({ scenario: 'limits', step, missed: ok ? 0 : 1, ...more });
+    const dictate = async () => {
+      const times = [];
+      for (let turn = 0; turn < 10; turn++) {
+        const [from, to] = turn % 2 ? [a, b] : [b, a];
+        const { at, uuid } = await from.send('dictate');
+        const seen = await to.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: 20_000 });
+        times.push(seen.at ? Math.round((seen.at - at) / 1000) : null);
+        await sleep(700);
+      }
+      return times;
+    };
+    const usage = () => b.send('usage');
+    const calm = await dictate();
+    const before = await usage();
+    let opened = 0;
+    let refused = 0;
+    const sockets = new Set();
+    const open = () => {
+      if (sockets.size >= 200) return;
+      const socket = net.connect({ host: ADDRESSES[1], port: b.port, localAddress: '100.64.0.9' });
+      sockets.add(socket);
+      opened += 1;
+      socket.on('error', () => {});
+      socket.on('close', () => { sockets.delete(socket); refused += 1; });
+    };
+    const knocking = setInterval(() => { for (let count = 0; count < 5; count++) open(); }, 10);
+    const { createSocket } = await import('node:dgram');
+    const udp = createSocket('udp4');
+    await new Promise((resolve) => udp.bind(0, '100.64.0.9', resolve));
+    const junk = setInterval(() => { for (let count = 0; count < 20; count++) { const packet = Buffer.alloc(120, count); packet[0] = count % 2 ? 0xc0 : 7; udp.send(packet, b.port, ADDRESSES[1]); } }, 10);
+    const flooded = await dictate();
+    clearInterval(knocking);
+    clearInterval(junk);
+    udp.close();
+    const after = await usage();
+    for (const socket of sockets) socket.destroy();
+    record('flooded by a stranger', !flooded.includes(null), { calm, flooded, opened, refused, memory_kb: [before.memory_kb, after.memory_kb], cpu_ms: after.cpu_ms - before.cpu_ms });
+
+    const pairs = () => Promise.all([a, b].map((device) => device.query('SELECT COUNT(*) FROM sync_peers')));
+    const answers = [];
+    for (let guess = 1; guess <= 7; guess++) {
+      await b.page(true);
+      // It forgets its own count, as an attacker would.
+      if (guess === 6) { await a.stop(); await a.again(); await sleep(1500); }
+      const start = await a.send('pair again', { uuid: b.uuid });
+      if (start.error) { answers.push(start.error); continue; }
+      let phase;
+      for (let wait = 0; wait < 60; wait++) {
+        phase = (await a.send('status')).pairing;
+        if ((await b.send('status')).pairing?.phase === 'awaiting_code' || phase?.error) break;
+        await sleep(100);
+      }
+      answers.push(phase?.error ?? (await b.send('accept', { code: start.code === '000000' ? '000001' : '000000' })).error);
+      await sleep(300);
+    }
+    await b.page(false);
+    record('five wrong codes, then no more', answers.slice(0, 5).every((answer) => answer && !answer.includes('Too many')) && answers.slice(5).every((answer) => answer?.includes('Too many wrong codes')), { answers });
+    record('still a pair', !(await dictate()).includes(null) && (await pairs()).every((count) => count === 1) && await this.converge(20_000));
+  }
+
   async run(link, scenarios) {
     this.link = link;
     const reps = Number(args.reps ?? 10);
     const history = Number(args.history ?? 2000);
     const limit = Number(args.limit ?? 1200) * 1000;
-    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby'].includes(name));
+    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby', 'limits'].includes(name));
     if (steady.length) {
       await this.settledPair(Number(args.seed ?? 1), {});
       this.shape(LINKS[link].netem);
@@ -709,6 +779,7 @@ class Lab {
     if (scenarios.includes('update')) { await this.update(); await this.teardown(); }
     if (scenarios.includes('routes')) { await this.routes(); await this.teardown(); }
     if (scenarios.includes('nearby')) { await this.nearby(); await this.teardown(); }
+    if (scenarios.includes('limits')) { await this.limits(); await this.teardown(); }
     if (scenarios.includes('cut')) { await this.first('cut', history, limit, true); await this.teardown(); }
   }
 }
