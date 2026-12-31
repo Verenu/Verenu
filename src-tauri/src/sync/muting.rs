@@ -665,7 +665,7 @@ pub(super) async fn receive(
         let apply = Arc::new(move |muted| {
             if muted {
                 let silent = crate::media::sound::remote_mute(id, pause, || holders.holders().wants_silence(id));
-                holders.holders().silenced(id, silent.then(Instant::now));
+                holders.holders().silenced(id, silent, Instant::now());
             } else {
                 crate::media::sound::release_remote_mute(id);
             }

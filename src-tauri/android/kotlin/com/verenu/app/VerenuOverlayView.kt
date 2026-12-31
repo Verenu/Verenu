@@ -657,7 +657,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
 
     private var leaving: (() -> Unit)? = null
 
-    private fun finishLeaving() {
+    /** Also ends it early. */
+    fun finishLeaving() {
         val end = leaving ?: return
         leaving = null
         stop()

@@ -67,13 +67,16 @@ impl MuteHolders {
         self.holders.iter().any(|holder| holder.id == id && !holder.overruled)
     }
 
-    /// Its mute has reached the speakers, which were silent already if there is no `since`.
-    pub(crate) fn silenced(&mut self, id: u64, since: Option<Instant>) {
-        self.heard &= since.is_none();
-        // Whoever found it silent already, and turned out not to be alone, is behind this one too.
+    /// Its mute has reached the speakers. They are not `silent` because of it if they were already
+    /// silent, or if the user listens on another output.
+    pub(crate) fn silenced(&mut self, id: u64, silent: bool, now: Instant) {
+        self.heard &= !silent;
+        // One mute is for everyone who asks: also for those who found the device silent already,
+        // and for this one if it only missed that mute.
+        let shares = self.holds();
         for holder in &mut self.holders {
-            if holder.id == id || since.is_some() && holder.silent_since.is_none() {
-                holder.silent_since = since;
+            if holder.silent_since.is_none() && (silent || shares && holder.id == id) {
+                holder.silent_since = Some(now);
             }
         }
     }
@@ -180,7 +183,7 @@ mod tests {
     fn silence(holders: &mut MuteHolders, id: u64, device: &str, dictation: Option<&str>, now: Instant) -> bool {
         let gets_it = holders.arrive(id, device, device, dictation.map(str::to_string), now);
         if gets_it {
-            holders.silenced(id, Some(now));
+            holders.silenced(id, true, now);
         }
         gets_it
     }
@@ -272,7 +275,7 @@ mod tests {
         assert!(holders.wants_silence(1));
         assert_eq!(holders.overrule(holders.next()), [1]);
         assert!(!holders.wants_silence(1));
-        holders.silenced(1, Some(now));
+        holders.silenced(1, true, now);
         assert_eq!(holders.describe(now + LATER), None);
         assert!(!holders.wants_silence(9), "gone already");
     }
@@ -330,10 +333,23 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_asks_while_another_output_is_used_counts_after_the_switch_back() {
+        let (mut holders, now) = (MuteHolders::default(), Instant::now());
+        silence(&mut holders, 1, "Fold", Some("a"), now);
+        holders.is_heard(true);
+        assert!(holders.arrive(2, "Laptop", "Laptop", None, now));
+        holders.silenced(2, false, now);
+        assert_eq!(holders.describe(now + LATER), None);
+        holders.is_heard(false);
+        holders.leave(1, true, now);
+        assert_eq!(holders.describe(now + LATER).unwrap(), "Laptop requested mute");
+    }
+
+    #[test]
     fn a_device_that_was_silent_already_has_nothing_to_say() {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         assert!(holders.arrive(1, "Fold", "Fold", None, now));
-        holders.silenced(1, None);
+        holders.silenced(1, false, now);
         assert_eq!(holders.describe(now + LATER), None);
     }
 
@@ -341,14 +357,14 @@ mod tests {
     fn long_and_missing_names_leave_room_for_the_rest() {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         holders.arrive(1, "one", &"Long name ".repeat(9), None, now);
-        holders.silenced(1, Some(now));
+        holders.silenced(1, true, now);
         assert_eq!(holders.describe(now + LATER).unwrap(), "Long name Long name Long name… requested mute");
         holders.arrive(2, "two", " ", None, now);
-        holders.silenced(2, Some(now));
+        holders.silenced(2, true, now);
         assert_eq!(holders.describe(now + LATER).unwrap(), "Long name Long… and Another device requested mute");
         holders.leave(1, true, now);
         holders.arrive(3, "three", "Kitchen computer (AB12)", None, now);
-        holders.silenced(3, Some(now));
+        holders.silenced(3, true, now);
         assert_eq!(holders.describe(now + LATER).unwrap(), "Another device and Kitchen… (AB12) requested mute");
     }
 }

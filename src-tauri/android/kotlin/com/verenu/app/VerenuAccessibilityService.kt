@@ -239,7 +239,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         override fun onReceive(context: Context, intent: Intent) {
             val alone = mutedAlone()
             screenOff = true
-            if (alone) hideOverlay(atOnce = true)
+            if (alone || overlay == null) hideOverlay(atOnce = true)
         }
     }
 
@@ -1219,8 +1219,13 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         }
     }
 
-    /** [sink] is for a pill dropped on the hide area, which goes down into it. */
-    /** [atOnce] is for a screen that must not show it for another moment, so it does not move away. */
+    /** The overlay on its way off the screen. */
+    private var leavingOverlay: VerenuOverlayView? = null
+
+    /**
+     * [sink] is for a pill dropped on the hide area, which goes down into it. [atOnce] is for a
+     * screen that must not show it for another moment, so it does not move away.
+     */
     private fun hideOverlay(sink: Boolean = false, atOnce: Boolean = false) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post { hideOverlay(sink, atOnce) }
@@ -1234,21 +1239,15 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         hideArea = null
         area?.hide()
         hideHit = VerenuHideZone.Hit.OUTSIDE
+        if (atOnce) leavingOverlay?.finishLeaving()
         val view = overlay ?: return
         overlay = null
         overlayParams = null
         overlayAttached = false
         spot = null
-        if (atOnce) {
-            area?.detach()
-            try {
-                windowManager.removeViewImmediate(view)
-            } catch (e: Exception) {
-                Log.w(TAG, "overlay already detached", e)
-            }
-            return
-        }
+        leavingOverlay = view
         view.animateOut(sink) {
+            if (leavingOverlay === view) leavingOverlay = null
             if (sink) mainHandler.postDelayed({ area?.detach() }, SINK_MS * 2) else area?.detach()
             try {
                 windowManager.removeView(view)
@@ -1256,6 +1255,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
                 Log.w(TAG, "overlay already detached", e)
             }
         }
+        if (atOnce) view.finishLeaving()
     }
 
     private fun shownState(): VerenuOverlayView.State =
