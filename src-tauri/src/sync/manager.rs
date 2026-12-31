@@ -365,7 +365,7 @@ pub struct PeerDto {
     pub route: Option<&'static str>,
     /// The device that introduced the two, until they have met directly.
     pub introduced_by: Option<String>,
-    /// It did not let this device mute it the last time.
+    /// It did not let this device silence it the last time.
     pub refuses_mute: bool,
 }
 

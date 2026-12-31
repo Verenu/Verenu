@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <instrumentation android:name="com.verenu.app.MuteLifecycleInstrumentation"
     android:targetPackage="com.verenu.app" />
+  <instrumentation android:name="com.verenu.app.PauseMediaInstrumentation"
+    android:targetPackage="com.verenu.app" />
 </manifest>

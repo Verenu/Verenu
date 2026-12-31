@@ -126,14 +126,16 @@ retain an unresolved marker for later repair.
 
 ## Transfer and merge behavior
 
-### Muting the other devices
+### Silencing the other devices
 
-Two settings in **Settings > Sync** control this, and both stay on their device:
+These settings in **Settings > Sync** control this, and all stay on their device:
 
-- **Mute my other devices while I dictate** (`sync_muting_enabled`) makes this device ask.
-- **Let my other devices mute this one** (`sync_mute_allowed`) is the consent to be muted.
+- **Silence my other devices while I dictate** (`sync_muting_enabled`) makes this device ask.
+- **Let my other devices silence this one** (`sync_mute_allowed`) is the consent to be silenced.
+- **When silenced** (`sync_pause_media`) picks between pausing and only muting.
+  Pausing is the default, and the device that asks knows nothing about it.
 
-Both are off until a device is paired for the first time. That turns both on, on each side,
+The first two are off until a device is paired for the first time. That turns both on, on each side,
 and the message about the new pair has the two switches. Pairing the same device again changes
 nothing. Older versions had one setting for both directions, and an update copies its
 value to the second one.
@@ -161,6 +163,21 @@ volume changes made while muted. After a service or process restart, it restores
 that saved level when media volume is still zero. Keep Verenu and its
 accessibility service running; Android can suspend background apps. Bridge
 polling adds a short delay to applying and releasing mute.
+
+A silenced device always mutes its output. Unless it is set to only mute, it also pauses what plays:
+
+| System | How | Calls |
+| --- | --- | --- |
+| Linux | MPRIS players that are playing | A player whose program records from a microphone is left alone. So is every player when PipeWire cannot say who records, or a recorder cannot be told apart, such as one in a sandbox |
+| Windows | System media sessions that are playing | Nothing is paused while another program records from a microphone. Windows does not say which program a session belongs to |
+| Android | Temporary audio focus, so apps pause and resume by themselves. Android gives it only while the screen is on, so with the screen off the phone only mutes | Focus is not taken during a call or while any app records. The call keeps its sound |
+| macOS | Not possible. No public interface controls other apps, and the media key only toggles | Muted |
+
+Verenu resumes only what it paused itself, after the last device that asked is done or gone. On Linux
+and Windows it watches each player it paused. One that plays or stops in the meantime was changed by
+someone, and is not resumed. A player that pauses again while it is already paused reports nothing,
+so Verenu cannot notice that. A dictation on the device itself uses the same media controls with its
+own setting and does not look for calls.
 
 The SQLite change log tracks stable row identifiers and last-writer-wins stamps.
 Every change is a row in it, deletes included. The log keeps the newest entry of

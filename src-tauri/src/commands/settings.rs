@@ -215,6 +215,7 @@ setting_specs! {
     SYNC_ENABLED: Bool = false,
     SYNC_MUTING_ENABLED: Bool = false,
     SYNC_MUTE_ALLOWED: Bool = false,
+    SYNC_PAUSE_MEDIA: Bool = false,
     PROVIDER_MODEL_CACHE: ProviderModelCache = false,
 }
 
@@ -1510,6 +1511,7 @@ pub struct AllSettings {
     pub sync_enabled: Option<bool>,
     pub sync_muting_enabled: Option<bool>,
     pub sync_mute_allowed: Option<bool>,
+    pub sync_pause_media: Option<bool>,
     pub sync_peer_addresses: Option<serde_json::Value>,
     pub sync_discovered_routes: Option<serde_json::Value>,
     pub ruin_accessibility: Option<bool>,
@@ -1626,6 +1628,7 @@ all_settings! {
     sync_enabled = bool_val(store::SYNC_ENABLED),
     sync_muting_enabled = bool_val(store::SYNC_MUTING_ENABLED),
     sync_mute_allowed = bool_val(store::SYNC_MUTE_ALLOWED),
+    sync_pause_media = bool_val(store::SYNC_PAUSE_MEDIA),
     sync_peer_addresses = json_val(store::SYNC_PEER_ADDRESSES),
     sync_discovered_routes = json_val(store::SYNC_DISCOVERED_ROUTES),
     ruin_accessibility = bool_val(store::RUIN_ACCESSIBILITY),

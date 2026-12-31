@@ -343,7 +343,7 @@ class Lab {
     this.record({ scenario: 'idle', seconds, total: Math.round((moved.up + moved.down) * scale), out: Math.round(moved.up * scale), back: Math.round(moved.down * scale), packets: Math.round(moved.packets * scale) });
   }
 
-  /** Every mix of "mute the others" and "let the others mute this one", spoken on each device in
+  /** Every mix of "silence the others" and "let the others silence this one", spoken on each device in
       turn. An older second device has a single setting for both. */
   async muting() {
     this.shape(LINKS[this.link].netem);
@@ -382,9 +382,10 @@ class Lab {
         let ok;
         let ms;
         if (asks && allows) {
-          ({ ms } = await until(to, ({ muted }) => muted));
+          let seen;
+          ({ ms, seen } = await until(to, ({ muted }) => muted));
           // The answer is there as soon as the mute is, and nobody may show an old refusal.
-          ok = ms !== null && (older && from === 1 || (await until(from, ({ refused }) => refused === false)).ms !== null);
+          ok = ms !== null && (older && to === 1 || seen.pauses) && (older && from === 1 || (await until(from, ({ refused }) => refused === false)).ms !== null);
         } else {
           const told = !asks || (older && from === 1) || (await until(from, ({ refused }) => refused === true)).ms !== null;
           await sleep(400);
@@ -399,6 +400,12 @@ class Lab {
 
     await choose(0, true, true);
     await choose(1, true, true);
+    await this.pair[0].send('set', { key: 'sync_pause_media', value: false });
+    await this.pair[1].send('speak', { on: true });
+    const onlyMuted = await until(0, (seen) => seen.muted);
+    record('a device that only mutes does not pause', onlyMuted.ms !== null && !onlyMuted.seen.pauses);
+    await this.pair[1].send('speak', { on: false });
+    await until(0, (seen) => !seen.muted);
     await this.pair[0].send('speak', { on: true });
     const muted = await until(1, (seen) => seen.muted);
     await choose(1, false, false);
