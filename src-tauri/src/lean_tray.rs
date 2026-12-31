@@ -249,6 +249,7 @@ fn depart(app: &AppHandle) -> std::io::Result<bool> {
 }
 
 fn nothing_would_be_lost(app: &AppHandle) -> bool {
+    use tauri::Manager;
     crate::pipeline::rests(app)
         // The web pill needs the engine too.
         && !crate::pipeline::pill_is_page(app)
@@ -256,6 +257,7 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
         && !crate::system::local_model_download_running(app)
         && !crate::system::local_model_loaded(app)
         && !crate::app_dictation::has_sessions(app)
+        && !app.try_state::<crate::sync::SyncManager>().is_some_and(|sync| sync.is_pairing())
         && !crate::app_access::store(app).is_ok_and(|access| access.has_undeleted())
         && !crate::api::auto_learn::is_watching()
         // The next dictation may continue the text of the last one.
@@ -266,18 +268,25 @@ fn nothing_would_be_lost(app: &AppHandle) -> bool {
 /// `last` if this copy ends right after it.
 fn pack(app: &AppHandle, last: bool) -> std::io::Result<OwnedFd> {
     use tauri::Manager;
-    let luggage = Luggage {
+    // Both stay locked if this is the last time, so they come last, and in the order in
+    // which everybody else takes them.
+    let shared = || {
+        let agents = crate::agent_api::kept(app, last);
+        let access = crate::app_access::store(app).map(|access| if last { access.kept_for_good() } else { access.kept() });
+        (agents, access.unwrap_or_default())
+    };
+    let mut luggage = Luggage {
         window: crate::main_window::kept(),
         open_window: crate::main_window::is_wanted(),
         checks: crate::background_checks::kept(),
-        access: crate::app_access::store(app).map(|access| if last { access.kept_for_good() } else { access.kept() }).unwrap_or_default(),
-        agents: crate::agent_api::kept(app),
         diagnostics: crate::system::diagnostics::kept(),
         dictations: crate::system::dictation_records::recent().into_iter().rev().collect(),
         models: crate::model_performance::snapshot(),
         only_wav: crate::api::upload::only_wav(),
         sensitivity: app.state::<crate::pipeline::SharedState>().lock().map(|state| state.adaptive_sensitivity_level).unwrap_or_default(),
+        ..Luggage::default()
     };
+    (luggage.agents, luggage.access) = shared();
     system::store(&serde_json::to_vec(&luggage)?)
 }
 
@@ -287,11 +296,19 @@ pub(crate) fn leave(app: &AppHandle) {
     if packed < 0 {
         return;
     }
-    // Something may have changed since, such as a wish for the window.
-    let mut files = vec![pack(app, true).map_or(packed, IntoRawFd::into_raw_fd)];
-    files.extend(crate::instance_handoff::keep(app).into_iter().flatten().map(IntoRawFd::into_raw_fd));
+    // Something may have changed since, such as a wish for the window. What was packed before
+    // can hold access that was taken away since, so without this the next copy starts anew.
+    let mut files = Vec::new();
+    match pack(app, true) {
+        Ok(file) => {
+            files.push(file.into_raw_fd());
+            files.extend(crate::instance_handoff::keep(app).into_iter().flatten().map(IntoRawFd::into_raw_fd));
+        }
+        Err(error) => log::error!("Verenu starts anew, nothing could be kept: {error}"),
+    }
+    let entrance = crate::agent_api::kept_listener(app).filter(|_| !files.is_empty());
     system::close_all_files();
-    for file in &files {
+    for file in files.iter().chain(&entrance) {
         unsafe { libc::fcntl(*file, libc::F_SETFD, 0) };
     }
     let error = become_next(system::executable(), &files);

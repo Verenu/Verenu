@@ -1081,6 +1081,12 @@ impl SyncManager {
         }
     }
 
+    /// Whether the user or another device is in the middle of pairing.
+    #[cfg(lean_tray)]
+    pub(crate) fn is_pairing(&self) -> bool {
+        self.inner.pending.try_lock().map_or(true, |pending| pairing_busy(pending.is_some(), &self.inner.pairing_in_progress))
+    }
+
     pub async fn start_pairing(&self, peer_uuid: String) -> Result<String> {
         let target = self
             .inner

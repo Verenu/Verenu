@@ -100,22 +100,68 @@ pub(crate) struct Kept {
     instance: String,
     secret: String,
     denied: VecDeque<TokenDigest>,
+    /// The token from the environment is still there, but the user took its access away.
+    #[serde(default)]
+    revoked: bool,
+    /// The file that takes connections. Those that come in between wait for the next copy.
+    #[serde(default)]
+    listener: Option<i32>,
 }
 
 #[cfg_attr(not(lean_tray), allow(dead_code))]
 struct Port(u16);
 
+/// A second hold on what takes the connections.
 #[cfg(lean_tray)]
-pub(crate) fn kept(app: &AppHandle) -> Option<Kept> {
+struct Entrance(std::net::TcpListener);
+
+#[cfg(lean_tray)]
+impl Kept {
+    /// None if the file is not what it should be, so it has to be opened again.
+    fn entrance(&self) -> Option<std::net::TcpListener> {
+        use std::os::fd::{FromRawFd, IntoRawFd};
+        let number = self.listener.filter(|number| *number > 2)?;
+        unsafe {
+            if libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
+                return None;
+            }
+            let listener = std::net::TcpListener::from_raw_fd(number);
+            if listener.local_addr().is_ok_and(|address| address.port() == self.port && address.ip().is_loopback()) {
+                return Some(listener);
+            }
+            // Whatever it is, it belongs to somebody else.
+            let _ = listener.into_raw_fd();
+            None
+        }
+    }
+}
+
+/// What has to stay open for the next copy. Needs no lock.
+#[cfg(lean_tray)]
+pub(crate) fn kept_listener(app: &AppHandle) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    Some(app.try_state::<Entrance>()?.0.as_raw_fd())
+}
+
+/// `last` if this copy ends right after it. Whoever wants to change something then waits
+/// until it is gone.
+#[cfg(lean_tray)]
+pub(crate) fn kept(app: &AppHandle, last: bool) -> Option<Kept> {
     let identity = app.try_state::<Arc<Identity>>()?;
     let approvals = app.try_state::<Arc<Mutex<Approvals>>>()?;
     let approvals = approvals.lock().ok()?;
-    Some(Kept {
+    let kept = Kept {
         port: app.try_state::<Port>()?.0,
         instance: identity.instance.clone(),
         secret: identity.secret.clone(),
         denied: approvals.denied.clone(),
-    })
+        revoked: approvals.revoked,
+        listener: kept_listener(app),
+    };
+    if last {
+        std::mem::forget(approvals);
+    }
+    Some(kept)
 }
 
 /// Asks the user nothing new until `ask_again`, or for good if this process turns into its
@@ -216,6 +262,8 @@ const MAX_REMEMBERED_DENIALS: usize = 64;
 struct Approvals {
     pending: Option<Pending>,
     legacy_token: Option<String>,
+    /// The user took the access of `legacy_token` away.
+    revoked: bool,
     /// Tokens the user denied. They are not asked about again in this run.
     denied: VecDeque<TokenDigest>,
     /// When requests were denied, withdrawn or left to expire.
@@ -392,6 +440,7 @@ pub fn agent_revoke_all(app: AppHandle) -> Result<(), String> {
     let mut approvals = state.lock().map_err(|_| "Agent access unavailable")?;
     approvals.pending = None;
     approvals.legacy_token = None;
+    approvals.revoked = true;
     let deleted = app_access::store(&app)?.revoke_all(|| app_dictation::owner_revoked(&app, None));
     app_access::emit_changed(&app);
     deleted
@@ -468,19 +517,26 @@ pub fn start(app: AppHandle) -> anyhow::Result<()> {
     #[cfg(not(lean_tray))]
     let kept: Option<Kept> = None;
     let bind = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
+    let revoked = kept.as_ref().is_some_and(|kept| kept.revoked);
+    #[cfg(lean_tray)]
+    let entrance = |kept: &Kept| kept.entrance();
+    #[cfg(not(lean_tray))]
+    let entrance = |_: &Kept| None;
     // Another program can have taken the port meanwhile. Then this run gets a new secret too.
-    let kept = kept.and_then(|kept| bind(kept.port).ok().map(|listener| (listener, kept)));
+    let kept = kept.and_then(|kept| entrance(&kept).or_else(|| bind(kept.port).ok()).map(|listener| (listener, kept)));
     let (listener, identity, denied) = match kept {
         Some((listener, kept)) => (listener, Identity { instance: kept.instance, secret: kept.secret }, kept.denied),
         None => (bind(port)?, Identity::new(), VecDeque::new()),
     };
     listener.set_nonblocking(true)?;
+    #[cfg(lean_tray)]
+    app.manage(Entrance(listener.try_clone()?));
     let actual_port = listener.local_addr()?.port();
     app.manage(Port(actual_port));
     let identity = Arc::new(identity);
     publish_discovery(actual_port, &identity)?;
     app.manage(identity.clone());
-    let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token, denied, ..Default::default() }));
+    let approvals = Arc::new(Mutex::new(Approvals { legacy_token: token.filter(|_| !revoked), revoked, denied, ..Default::default() }));
     app.manage(approvals.clone());
     let gate = Arc::new(tokio::sync::Semaphore::new(1));
     #[cfg(lean_tray)]
@@ -1442,6 +1498,28 @@ mod tests {
             .unwrap();
         drop(permit);
     }
+    #[cfg(lean_tray)]
+    #[test]
+    fn the_next_copy_takes_over_the_open_port_and_nothing_else() {
+        use std::os::fd::{AsRawFd, IntoRawFd};
+        let entrance = |port, listener| {
+            Kept { port, instance: String::new(), secret: String::new(), denied: VecDeque::new(), revoked: false, listener }.entrance()
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let number = listener.into_raw_fd();
+        // A program that calls in between is answered by the next copy.
+        let waiting = std::net::TcpStream::connect(address).unwrap();
+        let next = entrance(address.port(), Some(number)).unwrap();
+        assert_eq!(next.accept().unwrap().1, waiting.local_addr().unwrap());
+        assert!(entrance(address.port() ^ 1, Some(number)).is_none());
+        let stray = std::fs::File::open("/dev/null").unwrap();
+        assert!(entrance(address.port(), Some(stray.as_raw_fd())).is_none());
+        assert!(entrance(address.port(), None).is_none());
+        assert_eq!(next.local_addr().unwrap(), address);
+        assert!(stray.metadata().is_ok());
+    }
+
     #[test]
     fn commands_have_explicit_permission_classification() {
         let commands = registry!(describe, unused_app, unused_request);

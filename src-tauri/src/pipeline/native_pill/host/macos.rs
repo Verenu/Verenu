@@ -365,8 +365,9 @@ impl Surface {
     /// Puts the names and buttons where the pill has them now.
     pub(super) fn follow(&mut self, pill: &Pill) {
         let engine = pill.engine();
-        if self.label != pill.label() {
-            self.label = pill.label().to_string();
+        let label = speech::describe(pill);
+        if self.label != label {
+            self.label = label;
             let _: () = unsafe { msg_send![&self.view, setAccessibilityLabel: &*NSString::from_str(&self.label)] };
         }
         let mut shown = Vec::new();
