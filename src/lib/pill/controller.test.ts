@@ -394,7 +394,9 @@ it('ends a mute, and then leaves from under the pointer', () => {
   expect(invoke).toHaveBeenLastCalledWith('overrule_mutes');
   send({ state: 'unmuted' });
   expect(pill.view).toMatchObject({ state: 'unmuted', open: false });
-  vi.advanceTimersByTime(800);
+  vi.advanceTimersByTime(700);
+  pill.point(false);
+  vi.advanceTimersByTime(100);
   expect(pill.view.state).toBe('idle');
   expect(invoke).toHaveBeenLastCalledWith('hide_dictation_pill', { expectedState: 'unmuted' });
 });

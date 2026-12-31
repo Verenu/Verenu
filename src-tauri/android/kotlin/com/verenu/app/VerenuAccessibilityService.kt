@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -231,6 +232,16 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     @Volatile private var appearanceMode = "system"
     @Volatile private var backendWasUp = false
 
+    /** The next thing on the screen can be the lock screen, where no name belongs. */
+    @Volatile private var screenOff = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val alone = mutedAlone()
+            screenOff = true
+            if (alone) hideOverlay()
+        }
+    }
+
     override fun onServiceConnected() {
         bridge = VerenuBridge(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -238,6 +249,9 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         running = this
         ContextCompat.registerReceiver(
             this, retryReceiver, IntentFilter(VerenuPillNotices.ACTION_RETRY), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        ContextCompat.registerReceiver(
+            this, screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         deviceLocked = isDeviceLocked()
         loadPlacementPrefs()
@@ -269,6 +283,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         if (running === this) running = null
         try {
             unregisterReceiver(retryReceiver)
+            unregisterReceiver(screenReceiver)
         } catch (_: IllegalArgumentException) {
             // It never connected.
         }
@@ -629,7 +644,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     private fun canDictate() = keyboardVisible && !keyboardLeaving && hasEditableFocus && (online || !hidePillOffline)
 
     /** Another device keeps this one silent, and there is nothing here to dictate into. */
-    private fun mutedAlone() = mutedBy != null && !deviceLocked && !canDictate() &&
+    private fun mutedAlone() = mutedBy != null && !deviceLocked && !screenOff && !canDictate() &&
         overlayState == VerenuOverlayView.State.IDLE && !holdRelease.startInFlight
 
     /** Shows who keeps this phone silent, or that nobody does any more. */
@@ -888,7 +903,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         moveTo(restingSpot(), VerenuPillMotion.FOLLOW)
     }
 
-    private fun shownMute() = mutedBy?.takeUnless { deviceLocked }
+    private fun shownMute() = mutedBy?.takeUnless { deviceLocked || screenOff }
         ?.let { VerenuOverlayView.Muted(it, heard, alone = !canDictate()) }
 
     private fun refreshCover(view: VerenuOverlayView, preferPrediction: Boolean = false) {
@@ -1882,6 +1897,9 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             backendWasUp = up
             val who = snapshot?.mutedBy?.takeIf { VerenuAudioMute.holds(this) }
             mainHandler.post {
+                // The answer can take seconds, and the phone can have been locked meanwhile.
+                syncDeviceLockState()
+                screenOff = getSystemService(PowerManager::class.java)?.isInteractive == false
                 if (!heard && askedAtMs > unmuteAnsweredAtMs) {
                     nextMute = snapshot?.nextMute ?: 0
                     showMutedBy(who)

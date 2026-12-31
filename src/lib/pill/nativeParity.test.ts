@@ -129,7 +129,7 @@ const SCENARIOS: Scenario[] = [
   story('another device silences this one, and a click ends it')
     .state(1, 'muted', { message: 'Fold requested mute' }).then(601, 'hover', true)
     .more(1201, { message: 'Fold and Laptop requested mute' }).then(1901, 'hover', false).more(2201, { message: 'Laptop requested mute' }).then(2401, 'hover', true)
-    .then(2901, 'press', 'unmute').state(2921, 'unmuted').end(4600),
+    .then(2901, 'press', 'unmute').state(2921, 'unmuted').then(3601, 'hover', false).end(4600),
   story('a dictation on a silenced device', { edge: 'right', scale: 1.25, ratio: 1.25 })
     .state(1, 'muted', { message: 'A device with a name that is far too long for a pill requested mute' }).then(401, 'hover', true)
     .state(1001, 'recording').state(1061, 'idle').state(1401, 'muted', { message: 'Fold requested mute' })

@@ -296,6 +296,11 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
     },
   });
 
+  /** Done has been read by then. Trouble that came up under the pointer may not have been. */
+  const letGo = () => {
+    if (held && view.state !== 'unmuted' && timers.has('leave')) leaveAfter(Math.min(leaveMs, view.state === 'done' ? 900 : NOTICE_MS));
+  };
+
   return {
     view: view as Readonly<PillView>,
     receive,
@@ -304,8 +309,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
     speechDetected: () => audio.speech(),
     /** Someone is pointing at the pill, so it opens and waits for them. */
     point(on: boolean) {
-      // Done has been read by then. Trouble that came up under the pointer may not have been.
-      if (held && !on && timers.has('leave')) leaveAfter(Math.min(leaveMs, view.state === 'done' ? 900 : NOTICE_MS));
+      if (!on) letGo();
       held = on;
       if (view.open === on) return timers.clear('point');
       if (view.state === 'idle') return;
@@ -313,7 +317,7 @@ export function createPillController({ change, invoke, listen, loads = loadTimes
     },
     /** The pill went somewhere else, away from whoever was pointing at it. */
     leftPointer() {
-      if (held && timers.has('leave')) leaveAfter(Math.min(leaveMs, view.state === 'done' ? 900 : NOTICE_MS));
+      letGo();
       timers.clear('point');
       held = false;
       view.open = false;

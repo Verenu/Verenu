@@ -66,8 +66,11 @@ impl MuteHolders {
 
     /// Its mute has reached the speakers, which were silent already if there is no `since`.
     pub(crate) fn silenced(&mut self, id: u64, since: Option<Instant>) {
-        if let Some(holder) = self.holders.iter_mut().find(|holder| holder.id == id) {
-            holder.silent_since = since;
+        // Whoever still asked after the sound was turned on elsewhere is behind this one as well.
+        for holder in &mut self.holders {
+            if holder.id == id || since.is_some() && holder.silent_since.is_none() {
+                holder.silent_since = since;
+            }
         }
     }
 
@@ -305,7 +308,9 @@ mod tests {
         holders.heard();
         assert_eq!(holders.describe(now + LATER), None);
         silence(&mut holders, 2, "Laptop", Some("b"), now);
-        assert_eq!(holders.describe(now + LATER).unwrap(), "Laptop requested mute");
+        assert_eq!(holders.describe(now + LATER).unwrap(), "Fold and Laptop requested mute");
+        holders.leave(2, true, now);
+        assert_eq!(holders.describe(now + LATER).unwrap(), "Fold requested mute", "it is still silent for this one");
     }
 
     #[test]

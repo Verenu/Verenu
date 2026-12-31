@@ -434,8 +434,9 @@ impl Controller {
     }
 
     /// Done has been read by then. Trouble that came up under the pointer may not have been.
+    /// Nobody waits for the sound to be back twice.
     fn let_go(&mut self, now: f64) {
-        if self.held && self.has(Timer::Leave) {
+        if self.held && self.view.state != State::Unmuted && self.has(Timer::Leave) {
             let most = if self.view.state == State::Done { 900.0 } else { NOTICE_MS };
             self.leave_after(now, self.leave_ms.min(most));
         }
