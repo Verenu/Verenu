@@ -311,6 +311,42 @@ up to a day, or at once on another network. On a connection:
 - If both devices dial at the same moment, both keep the connection opened by the
   device with the smaller identifier. Otherwise the newer one replaces the older.
 
+### Limits
+
+`limits.rs` says how often a device may ask another one for something. Each kind of request
+has a budget that fills up again by itself. The receiver counts for itself and does not trust
+the sender. The sender uses about half of what the receiver allows, so two normal devices never
+meet a limit.
+
+| What | Counted for | At once | Then |
+|---|---|---|---|
+| Messages with changes | paired device | 600 | 40 a second |
+| Old history and receipts | paired device | 4,000 | 400 a second |
+| Questions about app icons | paired device | 200 | 2 a second |
+| Mutes | paired device | 40, and 4 that overlap | 1 a second |
+| Calls | paired device and address | 20 | 1 a second |
+| Connections | paired device and address | 60 | 2 a second |
+| Unreadable packets | address | 100 | 10 a second |
+| Requests to pair | address | 6 | 1 every 20 seconds |
+| Wrong pairing codes | this device | 5 | 1 every 5 minutes |
+
+- **Over a limit.** A message that came too early is still saved, and the next one is read
+  later. A question is answered later, a mute is asked for again, and a call or connection is
+  repeated. Nothing is dropped for good and nothing is unpaired. Verenu shows nothing, because
+  there is nothing to do.
+- **Holding back.** Changes that wait for the sender's own budget leave together in one message.
+- **Room for others.** One unknown address can have 3 open connections, and 2 of the 8 places
+  stay free for addresses where a paired device was reached. All unknown addresses together
+  start 5 calls a second, which does not count against known ones.
+- **Codes.** Each attempt counts before the code is checked, also when the other side breaks
+  off, and a correct one is given back. That allows about 290 of a million codes a day, and each
+  one still needs somebody at one of the devices. The count starts over with the app.
+- **Memory.** The budgets are in memory: at most 256 for devices and 256 for addresses. When a
+  table is full, the least used budget goes first, so a flood of addresses does not clear the
+  one that did too much. The list of devices nearby ends at 64.
+
+A first sync of 2,000 dictations and a resync of 1,500 use at most 1% of each data limit.
+
 ### The format
 
 `wire.rs` writes every change with each field guessed from the ones before it,
@@ -560,6 +596,7 @@ On `rtt` the time in seconds equals the number of round trips.
 | `update` | Two devices pair on `--other`, an older build, and update to `--binary` one after the other. Then one key cannot be read for a while, and then it is gone |
 | `routes` | Two devices pair over Tailscale with discovery blocked. Then both are at home, one leaves and comes back, and the network at home breaks. With `--other`, an older build, only the arrival counts |
 | `nearby` | Two devices on one Wi-Fi, with a recording of what a stranger there sees. The page opens, closes, and crashes, a pairing outlives its page, and then both devices get new addresses at once with mDNS blocked |
+| `limits` | A stranger opens connections and sends junk as fast as it can while a pair syncs, and then somebody guesses codes. Each scenario also ends with how much of every limit was used |
 | `detour` | Sync now without a signal, then UDP is blocked while the pair uses it, then the signal is gone |
 
 `--wall udp` blocks UDP, and `--wall answers` only lets replies in, like most

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use super::badges::Badges;
 use super::compat::{self, Build};
 use super::ledger::Item;
+use super::limits::Kind;
 use super::protocol::{
     read_message, send_message, DeviceStatsDto, DictionaryCorrectionRow, Hello, Message, OpsBatch,
     PullRequest, SettingRecord, StatsExchange, SyncOp, OPS_PER_BATCH, PROTOCOL_VERSION,
@@ -206,6 +207,8 @@ pub trait SyncHost: Send + Sync {
     fn settings_payload(&self) -> Result<Vec<SettingRecord>>;
     /// Names and icons of apps, if this device exchanges them.
     fn badges(&self) -> Option<Arc<Badges>> { None }
+    /// Counts a message from `peer`, and tells when the next one may be read.
+    fn pace(&self, _peer: &str, _kind: Kind) -> Option<tokio::time::Instant> { None }
     /// Whether this version accepts the value. A newer one may offer more choices.
     fn check_setting(&self, _key: &str, _value: &serde_json::Value) -> Result<(), String> { Ok(()) }
     fn apply_remote_setting(&self, key: &str, value: &serde_json::Value) -> Result<(), String>;
@@ -4211,6 +4214,8 @@ where
     loop {
         match read_message(stream).await? {
             Message::Ops(batch) => {
+                // Without the database, so that nobody else waits.
+                if let Some(until) = host.pace(&peer.device_uuid, if snapshot { Kind::History } else { Kind::Changes }) { tokio::time::sleep_until(until).await; }
                 let OpsBatch {
                     ops, cursor, done, ..
                 } = batch;

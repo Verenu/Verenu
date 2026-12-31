@@ -29,6 +29,7 @@ use super::badges::Badges;
 use super::engine::{self, SyncHost};
 use super::failure::{local_network_is_off, Failure, Reason};
 use super::identity::{self, DeviceIdentity, Trouble};
+use super::limits::{self, Kind, Limits, Quota, Seat};
 use super::names;
 use super::pairing::{self, IdentityExchange};
 use super::protocol::{read_message, send_message, Hello, Message, PROTOCOL_VERSION};
@@ -37,6 +38,8 @@ use super::transport;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Devices that the Sync page can list as nearby.
+const MOST_NEARBY: usize = 64;
 pub(crate) const MAX_INCOMING_CONNECTIONS: usize = 8;
 pub(crate) const MAX_ACTIVE_MUTE_LEASES: usize = 64;
 pub(crate) fn pairing_busy(has_pending: bool, in_progress: &AtomicBool) -> bool {
@@ -185,6 +188,7 @@ pub(crate) struct Inner {
     pub starting: AtomicBool,
     pub incoming_slots: Arc<Semaphore>,
     pub mute_lease_slots: Arc<Semaphore>,
+    pub limits: Arc<Limits>,
     pub(super) links: linking::Links,
 }
 
@@ -194,7 +198,7 @@ pub(crate) enum PendingPairing {
         peer_name: String,
         spake_msg: Vec<u8>,
         stream: Box<TlsStream<tokio::net::TcpStream>>,
-        permit: tokio::sync::OwnedSemaphorePermit,
+        permit: limits::Place,
         created: Instant,
         generation: u64,
     },
@@ -417,6 +421,7 @@ impl SyncManager {
             starting: AtomicBool::new(false),
             incoming_slots: Arc::new(Semaphore::new(MAX_INCOMING_CONNECTIONS)),
             mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
+            limits: Arc::default(),
             links: linking::Links::default(),
         }) }
     }
@@ -488,6 +493,7 @@ impl SyncManager {
             starting: AtomicBool::new(false),
             incoming_slots: Arc::new(Semaphore::new(MAX_INCOMING_CONNECTIONS)),
             mute_lease_slots: Arc::new(Semaphore::new(MAX_ACTIVE_MUTE_LEASES)),
+            limits: Arc::default(),
             links: linking::Links::default(),
         });
         let manager = SyncManager { inner };
@@ -645,7 +651,13 @@ impl SyncManager {
         let listener_task = tauri::async_runtime::spawn(async move {
             loop {
                 match listener.accept().await {
-                    Ok((tcp, _)) => {
+                    Ok((tcp, from)) => {
+                        // Before anything that costs time or memory.
+                        let address = from.ip();
+                        let known = accept_inner.links.knows(address);
+                        let full = !known && accept_inner.incoming_slots.available_permits() <= limits::RESERVED;
+                        if full || !accept_inner.limits.allow_address(Kind::Connect, address) { continue; }
+                        let Some(seat) = accept_inner.limits.sit_down(address, known) else { continue };
                         let Ok(consent) = crate::legal_consent::network_permit().await else { continue; };
                         let permit = match accept_inner.incoming_slots.clone().try_acquire_owned() {
                             Ok(permit) => permit,
@@ -668,7 +680,7 @@ impl SyncManager {
                             drop(consent);
                             match result {
                                 Ok(tls) => {
-                                    handle_connection(inner, tls, permit, generation).await;
+                                    handle_connection(inner, tls, address, seat, permit, generation).await;
                                 }
                                 Err(err) => {
                                     log::debug!("sync: tls accept failed: {err}");
@@ -841,6 +853,12 @@ impl SyncManager {
             .unwrap_or_default()
     }
 
+    /// How much of each limit was used at most, in percent.
+    #[cfg(test)]
+    pub fn limits_used(&self) -> std::collections::BTreeMap<String, u32> {
+        self.inner.limits.used.lock().unwrap().iter().map(|(kind, used)| (format!("{kind:?}"), (used * 100.0).ceil() as u32)).collect()
+    }
+
     pub fn device_info(&self) -> DeviceInfoDto {
         let guard = self.inner.identity.read().expect("identity lock");
         match guard.as_ref() {
@@ -1011,6 +1029,7 @@ impl SyncManager {
     }
 
     async fn start_pairing_target(&self, target: DiscoveredDevice, route: Option<SocketAddr>) -> Result<String> {
+        if !self.inner.limits.may_try_code() { return Err(anyhow!(limits::TOO_MANY_CODES)); }
         let peer_uuid = target.uuid.clone();
         let generation;
         {
@@ -1163,8 +1182,10 @@ impl SyncManager {
             )
             .await?
             {
-                Message::PairAccept { spake_msg } => spake_msg,
-                Message::PairReject { reason } if reason == nearby::PAGE_CLOSED => return Err(anyhow!(reason)),
+                // Whoever answers has made one guess at the code, whatever comes next.
+                Message::PairAccept { spake_msg } if self.inner.limits.try_code() => spake_msg,
+                Message::PairAccept { .. } => return Err(anyhow!(limits::TOO_MANY_CODES)),
+                Message::PairReject { reason } if [nearby::PAGE_CLOSED, limits::TOO_MANY_TRIES, limits::TOO_MANY_CODES].contains(&reason.as_str()) => return Err(anyhow!(reason)),
                 Message::PairReject { reason } => return Err(anyhow!("rejected: {reason}")),
                 Message::PairBusy => {
                     return Err(anyhow!(
@@ -1181,6 +1202,7 @@ impl SyncManager {
         let outcome = tokio::time::timeout(PAIRING_TIMEOUT, exchange)
             .await
             .map_err(|_| anyhow!("{} didn't complete the pairing in time", target.name))??;
+        self.inner.limits.code_was_right();
         self.complete_pairing(outcome, generation).await?;
         self.remember_routes(&target.uuid, &candidates, false);
         Ok(())
@@ -1270,6 +1292,11 @@ impl SyncManager {
                 return Err(err);
             }
         };
+        // Another attempt may have used up the last one since the request came in.
+        if !self.inner.limits.try_code() {
+            self.restore_incoming_pairing(PendingPairing::Incoming { peer_uuid, peer_name, spake_msg, stream, permit, created, generation }).await;
+            return Err(anyhow!(limits::TOO_MANY_CODES));
+        }
         let result = match tokio::time::timeout(
             PAIRING_TIMEOUT,
             pairing::responder_exchange(&mut stream, &cipher, responder_msg, &identity, &peer_uuid),
@@ -1281,6 +1308,7 @@ impl SyncManager {
         };
         match result {
             Ok(outcome) => {
+                self.inner.limits.code_was_right();
                 let route = stream.get_ref().0.peer_addr().ok().and_then(|peer| {
                     outcome.sync_port.filter(|port| *port != 0).map(|port| SocketAddr::new(peer.ip(), port))
                 });
@@ -2186,10 +2214,6 @@ fn state_string(state: PeerState) -> String {
     }
 }
 
-fn paired_set(peers: Vec<SyncPeer>) -> HashSet<String> {
-    peers.into_iter().map(|p| p.device_uuid).collect()
-}
-
 fn conn_peers(db: &DbHandle) -> Vec<SyncPeer> {
     let conn = match db.lock() {
         Ok(conn) => conn,
@@ -2224,7 +2248,9 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
             None => return,
         }
     };
-    if uuid == self_uuid || uuid.is_empty() {
+    // An entry is taken off the list by its instance name, so the two have to agree.
+    let instance = info.get_fullname().split('.').next().unwrap_or("");
+    if uuid == self_uuid || uuid.is_empty() || instance.strip_prefix("verenu-").unwrap_or(instance) != uuid {
         return;
     }
     let name = info
@@ -2239,6 +2265,8 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
         port,
     );
 
+    // Asked before the list is locked, which others wait for.
+    let paired = inner.db.lock().is_ok_and(|conn| sync_store::get_peer(&conn, &uuid).is_ok_and(|peer| peer.is_some()));
     let changed = {
         let mut map = match inner.discovered.lock() {
             Ok(map) => map,
@@ -2256,6 +2284,8 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
                 entry.last_seen_ms = now_ms_u64();
                 changed
             }
+            // Anyone can announce as many devices as they like.
+            None if map.len() >= MOST_NEARBY && !paired => return,
             None => {
                 map.insert(
                     uuid.clone(),
@@ -2275,12 +2305,11 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
         inner.emit_devices_changed();
     }
 
-    let paired = paired_set(conn_peers(&inner.db));
     // A line that runs over another network may be faster here.
-    if changed && paired.contains(&uuid) { inner.links.lines.learn(&uuid, connection_candidates(&addresses, port, &uuid)); }
+    if changed && paired { inner.links.lines.learn(&uuid, connection_candidates(&addresses, port, &uuid)); }
     // Versions before this one cannot see this device while its page is closed, so they wait for it.
     let hidden = !inner.page.lock().expect("page lock").is_open(Instant::now());
-    if !paired.contains(&uuid) || !(hidden || should_auto_initiate(&self_uuid, &uuid)) {
+    if !paired || !(hidden || should_auto_initiate(&self_uuid, &uuid)) {
         return;
     }
     let due = inner
@@ -2304,6 +2333,8 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
 async fn handle_connection(
     inner: Arc<Inner>,
     mut tls: TlsStream<tokio::net::TcpStream>,
+    address: IpAddr,
+    seat: Seat,
     permit: tokio::sync::OwnedSemaphorePermit,
     generation: u64,
 ) {
@@ -2320,6 +2351,21 @@ async fn handle_connection(
             return;
         }
     };
+    // A paired device has proven who it is, and counts for itself from here on.
+    let paired = conn_peers(&inner.db).into_iter().find(|peer| peer.cert_fp == peer_fp);
+    if let Some(peer) = &paired {
+        inner.limits.give_back(Kind::Connect, address);
+        if !inner.limits.allow(Kind::Connect, &peer.device_uuid) { return log::debug!("sync: {} connects too often", peer.device_uuid); }
+    }
+    let device_seat = match &paired {
+        Some(peer) => match inner.limits.sit_down_device(&peer.device_uuid) {
+            Some(seat) => Some(seat),
+            None => return log::debug!("sync: {} has too many connections", peer.device_uuid),
+        },
+        None => None,
+    };
+    // Kept for as long as the connection takes one of the few places.
+    let permit = (permit, seat, device_seat);
     if tls.get_ref().1.alpn_protocol() == Some(transport::LINK) {
         transport::keep_open(tls.get_ref().0);
         super::path::retry_within(&socket2::SockRef::from(tls.get_ref().0), linking::RETRY);
@@ -2392,7 +2438,7 @@ async fn handle_incoming_pairing(
     peer_name: String,
     protocol: u32,
     spake_msg: Vec<u8>,
-    permit: tokio::sync::OwnedSemaphorePermit,
+    permit: limits::Place,
 ) {
     if protocol != PROTOCOL_VERSION {
         let _ = send_message(
@@ -2408,6 +2454,14 @@ async fn handle_incoming_pairing(
     if !inner.page.lock().expect("page lock").is_open(Instant::now()) {
         log::info!("sync: a pairing request was refused, because the Sync page is not open");
         let _ = send_message(&mut tls, Message::PairReject { reason: nearby::PAGE_CLOSED.to_string() }).await;
+        return;
+    }
+    let Ok(address) = tls.get_ref().0.peer_addr().map(|from| from.ip()) else { return };
+    let too_often = if !inner.limits.may_try_code() { Some(limits::TOO_MANY_CODES) }
+        else if !inner.limits.allow_address(Kind::Pair, address) { Some(limits::TOO_MANY_TRIES) } else { None };
+    if let Some(reason) = too_often {
+        log::info!("sync: a pairing request was refused, because there were too many");
+        let _ = send_message(&mut tls, Message::PairReject { reason: reason.to_string() }).await;
         return;
     }
     let peer_name = Some(names::tidy(&peer_name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "Verenu device".to_string());
@@ -2573,6 +2627,7 @@ pub(crate) struct ManagerHost {
     uuid: String,
     installed_apps: OnceLock<Vec<crate::system::apps::InstalledApp>>,
     badges: Arc<Badges>,
+    limits: Arc<Limits>,
 }
 
 impl ManagerHost {
@@ -2592,12 +2647,15 @@ impl ManagerHost {
             uuid,
             installed_apps: OnceLock::new(),
             badges: inner.badges.clone(),
+            limits: inner.limits.clone(),
         }
     }
 }
 
 impl SyncHost for ManagerHost {
     fn badges(&self) -> Option<Arc<Badges>> { Some(self.badges.clone()) }
+
+    fn pace(&self, peer: &str, kind: Kind) -> Option<tokio::time::Instant> { Quota::new(&self.limits, peer).spend(kind) }
 
     fn device_uuid(&self) -> String {
         self.uuid.clone()
