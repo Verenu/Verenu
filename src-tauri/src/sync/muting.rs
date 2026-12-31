@@ -264,6 +264,11 @@ impl SyncManager {
         let mut rejected_routes = std::collections::HashSet::new();
         let mut transport_failures = 0u32;
         loop {
+            if !self.inner.limits.allow(Kind::OwnMute, uuid) {
+                let goes_on = || sender_is_authorized(|| enabled(&self.inner.app) && same_recording(&self.inner.app, &active), || trusted(&self.inner, uuid, &peer.cert_fp));
+                if wait_for_busy_retry(goes_on, BUSY_RETRY_DELAY).await { continue; }
+                return Ok(());
+            }
             let addresses = self.addr_candidates_for_peer(uuid)?;
             let connector_for_candidates = connector.clone();
             let peer_uuid = uuid.to_string();
@@ -496,7 +501,9 @@ pub(super) async fn receive(
         .await;
         return;
     }
-    let Some(_lease_permit) = handoff_to_mute_lease(incoming_permit, &inner.mute_lease_slots)
+    // The other device asks again after a second.
+    let seat = if inner.limits.allow(Kind::Mute, &uuid) { inner.limits.start_mute(&uuid) } else { None };
+    let Some((_seat, _lease_permit)) = seat.and_then(|seat| Some((seat, handoff_to_mute_lease(incoming_permit, &inner.mute_lease_slots)?)))
     else {
         log::debug!("sync: active mute lease limit reached");
         let _ = send_message(
@@ -571,7 +578,11 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
             tokio::select! {
                 message = &mut read => {
                     match message {
-                        Ok(Message::DictationMuteHeartbeat) => *last_heartbeat = Instant::now(),
+                        Ok(Message::DictationMuteHeartbeat) => {
+                            // They come once a second. Each one costs a look into the database.
+                            if last_heartbeat.elapsed() < state_check { tokio::time::sleep(state_check).await; }
+                            *last_heartbeat = Instant::now();
+                        }
                         _ => return,
                     }
                     break;

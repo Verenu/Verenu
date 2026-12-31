@@ -403,6 +403,8 @@ impl Line {
     }
 
     fn hear_part(&mut self, more: bool, low: u64, packet: &[u8], now: Instant) -> Option<Heard> {
+        // Nobody who waits for confirmations gets this far ahead, and the other device repeats it.
+        if self.handed.len() > 2 * WINDOW as usize { return None; }
         let number = near(self.expect, low, 6)?;
         let body = self.unsealed(0, number, 0, 1, packet)?;
         if number < self.expect || self.parts.contains_key(&number) {

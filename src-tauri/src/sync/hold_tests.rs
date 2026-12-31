@@ -8,7 +8,7 @@ const RAW: &str = "so um can you send the kitchen measurements to the carpenter 
 const CLEAN: &str = "Can you send the kitchen measurements to the carpenter before Friday?";
 
 fn session<'a>(device: &'a Device, peer: &'static str) -> Session<'a> {
-    let setup = Setup { card: None, teach: Arc::default() };
+    let setup = Setup { card: None, teach: Arc::default(), ..Setup::default() };
     let line = Some(Line { trouble: false, window: 31 * super::super::line::PACKET, round_trip: None });
     Session::new(&device.db, device.host.as_ref(), peer, None, line, Box::new(|| None), setup).unwrap()
 }

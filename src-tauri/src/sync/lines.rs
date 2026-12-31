@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::linking::{Carrier, Running};
 use super::nearby::Group;
 use super::*;
+use crate::sync::limits::Quota;
 use crate::sync::line::{Keys, MOST_PLACES};
 use crate::sync::link::{self, Arrival, Event, OtherHistory, Setup};
 use crate::sync::office::{News, Office, Order, Post, Target, EVERYONE};
@@ -50,8 +51,8 @@ impl Lines {
     fn order(&self, order: Order) { if let Some(desk) = &*self.desk.lock().expect("desk lock") { let _ = desk.orders.send(order); } }
 
     /// What a connection to this device needs to know.
-    pub fn setup(&self, peer: &str) -> Setup {
-        Setup { card: self.desk.lock().expect("desk lock").as_ref().filter(|desk| desk.open).map(|desk| desk.public), teach: self.teach(peer) }
+    pub fn setup(&self, peer: &str, quota: Quota) -> Setup {
+        Setup { card: self.desk.lock().expect("desk lock").as_ref().filter(|desk| desk.open).map(|desk| desk.public), teach: self.teach(peer), quota }
     }
 
     fn is_open(&self) -> bool { self.desk.lock().expect("desk lock").as_ref().is_some_and(|desk| desk.open) }
@@ -176,7 +177,7 @@ impl SyncManager {
         *self.inner.links.lines.group.lock().expect("group lock") = group.clone();
         let (orders, taken) = mpsc::unbounded_channel();
         let public = keys.public;
-        let office = Office::new(self.inner.db.clone(), self.device_uuid(), keys, self.inner.links.next_id.clone(), tokio::time::Instant::now());
+        let office = Office::new(self.inner.db.clone(), self.device_uuid(), keys, self.inner.links.next_id.clone(), self.inner.limits.clone(), tokio::time::Instant::now());
         let manager = self.clone();
         let task = tauri::async_runtime::spawn(office.run(taken, Mailbox { socket, group }, move |news| manager.hear_news(news)));
         self.inner.links.lines.here.lock().expect("here lock").clear();
@@ -290,7 +291,7 @@ impl SyncManager {
         let manager = self.clone();
         tauri::async_runtime::spawn(async move {
             let links = &manager.inner.links;
-            let (handle, control) = link::control(Box::new(|| None), Setup { card: None, teach: links.lines.teach(&peer) });
+            let (handle, control) = link::control(Box::new(|| None), Setup { card: None, teach: links.lines.teach(&peer), quota: Quota::new(&manager.inner.limits, &peer) });
             let host = ManagerHost::new(&manager.inner);
             let depart = |departure| links.lines.order(Order::Depart(peer.clone(), id, departure));
             let (mut greeted, mut settled) = (false, false);

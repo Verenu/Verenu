@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::line::{self, Call, Caller, Fact, Heard, Keys, Line, Way, ANSWER, CALL, MOST_PLACES, RECALL};
+use super::limits::{Kind, Limits};
 use super::link::{Arrival, Departure};
 use super::manager::listener_port_for_uuid;
 use super::store::{self as sync_store, LineKey};
@@ -191,6 +192,7 @@ pub struct Office {
     contacts: HashMap<String, Contact>,
     ways: HashMap<String, Way>,
     calls: (f64, Instant),
+    limits: Arc<Limits>,
     recalled: HashMap<String, Instant>,
     facts: Facts,
     news: Vec<News>,
@@ -199,8 +201,8 @@ pub struct Office {
 }
 
 impl Office {
-    pub fn new(db: DbHandle, own: String, keys: Keys, ids: Arc<AtomicU64>, now: Instant) -> Self {
-        Self { db, own, keys, ids, contacts: HashMap::new(), ways: HashMap::new(), calls: (MOST_CALLS, now), recalled: HashMap::new(), facts: Facts::default(), news: Vec::new(), out: Vec::new() }
+    pub fn new(db: DbHandle, own: String, keys: Keys, ids: Arc<AtomicU64>, limits: Arc<Limits>, now: Instant) -> Self {
+        Self { db, own, keys, ids, contacts: HashMap::new(), ways: HashMap::new(), calls: (MOST_CALLS, now), limits, recalled: HashMap::new(), facts: Facts::default(), news: Vec::new(), out: Vec::new() }
     }
 
     /// Calls a device. If a call is already under way, it only learns the new addresses.
@@ -374,6 +376,9 @@ impl Office {
         }
     }
 
+    /// Whether a paired device was last heard or is looked for at this address.
+    fn knows(&self, from: SocketAddr) -> bool { self.contacts.values().any(|contact| contact.addresses.iter().any(|address| address.ip() == from.ip())) }
+
     fn hear_call(&mut self, packet: &[u8], from: SocketAddr, now: Instant) {
         let recall = packet[0] == RECALL;
         let Some(start) = packet.get(1..33).and_then(|start| <[u8; 32]>::try_from(start).ok()) else { return };
@@ -384,11 +389,16 @@ impl Office {
                 _ => {}
             }
         }
-        let (left, at) = self.calls;
-        let left = (left + (now - at).as_secs_f64() * CALLS_A_SECOND).min(MOST_CALLS);
-        self.calls = (left, now);
-        if left < 1.0 { return; }
-        self.calls.0 -= 1.0;
+        // Finding out who calls takes the database and some work. Addresses can be made up, so
+        // all strangers together have a limit too, and cannot use up what paired devices need.
+        if !self.limits.allow_address(Kind::Call, from.ip()) { return; }
+        if !self.knows(from) {
+            let (left, at) = self.calls;
+            let left = (left + (now - at).as_secs_f64() * CALLS_A_SECOND).min(MOST_CALLS);
+            self.calls = (left, now);
+            if left < 1.0 { return; }
+            self.calls.0 -= 1.0;
+        }
         let known = { let Ok(conn) = self.db.lock() else { return }; sync_store::line_keys(&conn).unwrap_or_default() };
         let Some((key, caller)) = known.into_iter().find_map(|key| Caller::hear(&self.keys, &key.key, packet).map(|caller| (key, caller))) else { return };
         let peer = key.device_uuid;
@@ -406,6 +416,8 @@ impl Office {
             }
             addresses.extend(contact.addresses.iter().filter(|address| **address != from));
         }
+        // The caller repeats its call, so this only makes it wait.
+        if !self.limits.allow(Kind::Call, &peer) { return; }
         let new = { let Ok(conn) = self.db.lock() else { return }; sync_store::note_call(&conn, &peer, caller.ts_ms as i64).unwrap_or(false) };
         if !new { return; }
         let mut caller = caller;
@@ -442,6 +454,8 @@ impl Office {
     }
 
     fn hear_line(&mut self, message: bool, packet: &[u8], from: SocketAddr, now: Instant) {
+        let stranger = !self.knows(from);
+        if stranger && !self.limits.has_left(Kind::Noise, from.ip()) { return; }
         let mut order: Vec<&String> = self.contacts.keys().collect();
         order.sort_by_key(|peer| self.contacts[*peer].addresses[0] != from);
         let order: Vec<String> = order.into_iter().cloned().collect();
@@ -453,6 +467,7 @@ impl Office {
             let from = whereabouts(peer, from, Some(contact.addresses[0]));
             return self.heard(&peer.clone(), heard, from, now);
         }
+        if stranger { self.limits.allow_address(Kind::Noise, from.ip()); }
         // A device that this one has a line with speaks on another one.
         let Some(peer) = order.first().filter(|_| message) else { return };
         let contact = self.contacts.get_mut(peer).expect("listed above");
@@ -467,7 +482,9 @@ impl Office {
         self.news.push(News::Lost { peer: peer.to_string() });
     }
 
-    fn heard(&mut self, peer: &str, heard: Heard, from: SocketAddr, now: Instant) {
+    fn heard(&mut self, peer: &str, mut heard: Heard, from: SocketAddr, now: Instant) {
+        // Without an answer, the other device tells it again.
+        if (heard.name.is_some() || heard.places.is_some()) && !self.limits.allow(Kind::Fact, peer) { (heard.name, heard.places, heard.reply) = (None, None, None); }
         let contact = self.contacts.get_mut(peer).expect("it just spoke");
         let Phase::Talking { line, .. } = &mut contact.phase else { return };
         // Going on where this device cannot be called would only bring the other one back there.
@@ -477,7 +494,8 @@ impl Office {
             contact.addresses.insert(0, from);
             line.way = Way::default();
             if heard.echo { contact.knocks = Some(Knocks::new(true, now)); }
-            self.news.push(News::Moved { peer: peer.to_string(), address: from });
+            // It is answered where it is now either way. The news is saved, which costs more.
+            if self.limits.allow(Kind::Move, peer) { self.news.push(News::Moved { peer: peer.to_string(), address: from }); }
         }
         if let Some((reply, unused_port)) = heard.reply.filter(|_| !avoided) { self.out.push((reply, from, unused_port)); }
         if heard.reachable { contact.knocks = None; }

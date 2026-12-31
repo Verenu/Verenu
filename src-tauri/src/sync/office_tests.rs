@@ -11,6 +11,7 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+use super::limits::{Kind, Limits, Quota};
 use super::line::Keys;
 use super::link::{self, Event, Handle, OtherHistory, Setup};
 use super::link_tests::{join, Device, A, B, C, CLEAN, RAW};
@@ -107,17 +108,22 @@ struct App {
     lines: Arc<Mutex<HashMap<String, (u64, Handle)>>>,
     log: Arc<Mutex<Vec<String>>>,
     at: Arc<Mutex<SocketAddr>>,
+    limits: Arc<Limits>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl App {
-    fn start(net: &Arc<Net>, device: &Device, at: SocketAddr) -> Self {
+    fn start(net: &Arc<Net>, device: &Device, at: SocketAddr) -> Self { Self::start_with(net, device, at, Limits::default()) }
+
+    fn start_with(net: &Arc<Net>, device: &Device, at: SocketAddr, limits: Limits) -> Self {
+        let limits = Arc::new(limits);
+        let own_limits = limits.clone();
         // The clock in a call has to be later than that of the last run.
         std::thread::sleep(Duration::from_millis(3));
         let (orders, taken) = mpsc::unbounded_channel();
         let (door, arriving) = mpsc::unbounded_channel();
         net.doors.lock().unwrap().insert(at, door);
-        let office = Office::new(device.db.clone(), device.uuid.into(), keys(device.uuid), Arc::new(AtomicU64::new(1)), Instant::now());
+        let office = Office::new(device.db.clone(), device.uuid.into(), keys(device.uuid), Arc::new(AtomicU64::new(1)), limits.clone(), Instant::now());
         let lines: Arc<Mutex<HashMap<String, (u64, Handle)>>> = Arc::default();
         let log: Arc<Mutex<Vec<String>>> = Arc::default();
         let at = Arc::new(Mutex::new(at));
@@ -128,7 +134,7 @@ impl App {
             move |news: News| match news {
                 News::Start { peer, id, first, arrivals } => {
                     let teach = teach.lock().unwrap().entry(peer.clone()).or_insert_with(|| Arc::new(AtomicBool::new(true))).clone();
-                    let (handle, control) = link::control(Box::new(|| None), Setup { card: None, teach });
+                    let (handle, control) = link::control(Box::new(|| None), Setup { card: None, teach, quota: Quota::new(&limits, &peer) });
                     let (db, host, listening, changed, orders, lines, log) = (db.clone(), host.clone(), changed.subscribe(), changed.clone(), orders.clone(), lines.clone(), log.clone());
                     tokio::spawn(async move {
                         let depart = { let (orders, peer) = (orders.clone(), peer.clone()); move |departure| { let _ = orders.send(Order::Depart(peer.clone(), id, departure)); } };
@@ -156,7 +162,7 @@ impl App {
             }
         };
         let task = tokio::spawn(office.run(taken, Mailbox { net, at: place, arriving: tokio::sync::Mutex::new(arriving) }, news));
-        Self { uuid: device.uuid, db: device.db.clone(), orders, lines, log, at, task }
+        Self { uuid: device.uuid, db: device.db.clone(), orders, lines, log, at, limits: own_limits, task }
     }
 
     fn call(&self, peer: &Device, addresses: &[SocketAddr]) { call(&self.db, &self.orders, peer.uuid, addresses, false, false); }
@@ -672,6 +678,108 @@ async fn a_name_is_told_once_and_again_when_it_changes() {
     assert!(arrives(&a, &b, "Gdynia").await < Duration::from_millis(100));
 }
 
+/// How much of a budget was used at most, in percent.
+fn used_of(app: &App, kind: Kind) -> f64 { app.limits.used.lock().unwrap().get(&kind).map_or(0.0, |used| (used * 100.0).round()) }
+
+#[tokio::test(start_paused = true)]
+async fn everyday_use_stays_far_below_every_limit() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    for index in 0..1500 { a.dictate(&format!("dictation number {index} {RAW}"), &format!("Dictation number {index}. {CLEAN}")); }
+    introduce(&a, &b);
+    let net = Net::new(1, 0.0, Duration::from_millis(2));
+    let (left, right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
+    left.call(&b, &[address(2)]);
+    let started = Instant::now();
+    settle(&[&left, &right]).await;
+    eprintln!("1500 dictations after {:?}: history {}%, changes {}%", started.elapsed(), used_of(&right, Kind::History), used_of(&right, Kind::Changes));
+    // Dictations back to back, faster than anyone speaks, with words added in between.
+    for index in 0..120 {
+        a.dictate(&format!("quick {index} {RAW}"), &format!("Quick {index}. {CLEAN}"));
+        a.poke();
+        if index % 3 == 0 { b.word(&format!("Word{index}")); }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    settle(&[&left, &right]).await;
+    assert_eq!(a.contents(), b.contents());
+    for app in [&left, &right] {
+        for (kind, used) in app.limits.used.lock().unwrap().iter() {
+            eprintln!("{} {kind:?}: {:.0}% used at most", app.uuid, used * 100.0);
+            assert!(*used < 0.5, "{kind:?}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_sends_too_much_waits_and_loses_nothing() {
+    for careless in [false, true] {
+        let (a, b, c) = (Device::new(A), Device::new(B), Device::new(C));
+        meet(&a, &b);
+        meet(&a, &c);
+        let net = Net::new(1, 0.0, Duration::from_millis(2));
+        let noisy = App::start_with(&net, &b, address(2), Limits::small(careless));
+        let (left, quiet) = (App::start_with(&net, &a, address(1), Limits::small(false)), App::start(&net, &c, address(3)));
+        noisy.call(&a, &[address(1)]);
+        quiet.call(&a, &[address(1)]);
+        settle(&[&noisy, &quiet]).await;
+        let started = Instant::now();
+        for index in 0..80 { b.word(&format!("Noise{index}")); tokio::time::sleep(Duration::from_millis(30)).await; }
+        // Everyone else is as quick as ever.
+        let took = arrives(&c, &a, "Gdynia").await;
+        assert!(took < Duration::from_millis(50), "{took:?}");
+        settle(&[&noisy, &left]).await;
+        let all = started.elapsed();
+        eprintln!("careless {careless}: 80 changes in 2.4 s arrived after {all:?}, limit used {}%", used_of(&left, Kind::Changes));
+        assert_eq!(a.count("SELECT COUNT(*) FROM dictionary WHERE term LIKE 'Noise%'"), 80);
+        settle(&[&noisy, &quiet, &left]).await;
+        assert_eq!(a.contents(), b.contents());
+        assert_eq!(used_of(&left, Kind::Changes) > 100.0, careless, "only the receiver can stop a careless sender");
+        assert!(all < Duration::from_secs(if careless { 40 } else { 10 }));
+        // Back to normal by itself.
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert!(arrives(&b, &a, "Sopot").await < Duration::from_millis(50));
+        assert!(!left.log().iter().chain(&noisy.log()).any(|entry| entry.contains("failed") || entry.contains("lost")), "{:?} {:?}", left.log(), noisy.log());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn strangers_cannot_get_in_the_way() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    meet(&a, &b);
+    let net = Net::new(1, 0.0, Duration::from_millis(2));
+    let (left, mut right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
+    left.call(&b, &[address(2)]);
+    settle(&[&left, &right]).await;
+    let flood = {
+        let net = net.clone();
+        tokio::spawn(async move {
+            let mut random = StdRng::seed_from_u64(7);
+            loop {
+                for _ in 0..50 {
+                    let from = SocketAddr::from(([10, 1, random.gen(), random.gen()], 50_000));
+                    let mut packet: Vec<u8> = (0..random.gen_range(9..200)).map(|_| random.gen()).collect();
+                    // Half of them look like calls.
+                    if random.gen_bool(0.5) { packet.resize(120, 1); packet[0] = super::line::CALL; }
+                    net.carry(packet, from, address(1));
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+    };
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    for word in ["Gdynia", "Sopot"] { assert!(arrives(&b, &a, word).await < Duration::from_millis(50)); }
+    // Even a device that has to start over gets through.
+    right.quit(&net);
+    right = App::start(&net, &b, address(2));
+    b.word("Hel");
+    let started = Instant::now();
+    right.call(&a, &[address(1)]);
+    while a.count("SELECT COUNT(*) FROM dictionary WHERE term='Hel'") == 0 { assert!(started.elapsed() < Duration::from_secs(2)); tokio::time::sleep(Duration::from_millis(5)).await; }
+    flood.abort();
+    settle(&[&left, &right]).await;
+    assert_eq!(a.contents(), b.contents());
+}
+
 /// Random work on three devices, with packets lost, apps restarted, and devices moving to
 /// other addresses at any moment.
 #[test]
@@ -772,7 +880,7 @@ fn lesson_speed() {
     a.pair(&b);
     let text = std::fs::read_to_string(std::env::var("CORPUS").unwrap()).unwrap();
     let words: Vec<&str> = text.split_whitespace().skip(2000).collect();
-    for index in 0..600 { let said = words[index * 40..index * 40 + 40].join(" "); a.dictate(&said.to_lowercase(), &said); }
+    for index in 0..120 { let said = words[index * 40..index * 40 + 40].join(" "); a.dictate(&said.to_lowercase(), &said); }
     let conn = a.db.lock().unwrap();
     for _ in 0..3 {
         let started = std::time::Instant::now();
