@@ -1409,6 +1409,8 @@ impl SyncManager {
         // A link from an earlier pairing remembers positions that no longer hold.
         self.inner.links.close(&outcome.device_uuid);
         drop(_pairing_generation_guard);
+        // Whether to look around depends on whether there is anyone to look for.
+        self.update_nearby(false).await;
         if let Ok(routes) = self.addr_candidates_for_peer(&outcome.device_uuid) {
             self.remember_routes(&outcome.device_uuid, &routes, false);
         }
@@ -1513,6 +1515,7 @@ impl SyncManager {
                 .map_err(|_| anyhow!("status lock poisoned"))?;
             status.remove(&peer_uuid);
         }
+        self.update_nearby(false).await;
         self.inner.emit_devices_changed();
         Ok(())
     }
@@ -1739,7 +1742,9 @@ impl SyncManager {
         }
         self.check_for_changes();
         self.watch_links();
+        self.ask_for_lost_devices();
         let now = Instant::now();
+        let hidden = !self.inner.page.lock().expect("page lock").is_open(now);
         let device_uuid = self.device_uuid();
         let targets: Vec<String> = {
             let discovered = match self.inner.discovered.lock() {
@@ -1763,9 +1768,12 @@ impl SyncManager {
                         || self.addr_candidates_for_peer(&peer.device_uuid).is_ok_and(|routes| !routes.is_empty())
                 })
                 .filter(|peer| {
+                    // One of the two starts. If the other one cannot see this device, it is always this one.
+                    let waits_for_us = hidden && discovered.contains(&peer.device_uuid) && !should_auto_initiate(&device_uuid, &peer.device_uuid);
+                    let (starts, waits) = if waits_for_us { (&peer.device_uuid, &device_uuid) } else { (&device_uuid, &peer.device_uuid) };
                     automatic_session_due(
-                        &device_uuid,
-                        &peer.device_uuid,
+                        starts,
+                        waits,
                         pending.contains(&peer.device_uuid),
                         active.contains(&peer.device_uuid) || self.inner.links.has(&peer.device_uuid),
                         backoff
@@ -2283,7 +2291,9 @@ fn handle_resolved(inner: &Arc<Inner>, info: mdns_sd::ResolvedService) {
 
     // A line that runs over another network may be faster here.
     if changed && paired { inner.links.lines.learn(&uuid, connection_candidates(&addresses, port, &uuid)); }
-    if !paired || !should_auto_initiate(&self_uuid, &uuid) {
+    // Versions before this one cannot see this device while its page is closed, so they wait for it.
+    let hidden = !inner.page.lock().expect("page lock").is_open(Instant::now());
+    if !paired || !(hidden || should_auto_initiate(&self_uuid, &uuid)) {
         return;
     }
     let due = inner
@@ -2388,6 +2398,7 @@ async fn handle_connection(
             } else { false };
             drop(pending);
             if removed {
+                SyncManager { inner: inner.clone() }.update_nearby(false).await;
                 inner.emit_devices_changed();
                 log::info!("sync: removed by peer {device_uuid}");
             }

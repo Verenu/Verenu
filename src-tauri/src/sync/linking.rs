@@ -139,6 +139,13 @@ impl Default for Links {
 impl Links {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Running>> { self.running.lock().expect("links lock") }
     pub fn is_empty(&self) -> bool { self.lock().is_empty() }
+    /// Anyone can claim to be a paired device, so looking for the real one costs at most one connection in a while.
+    pub fn may_look_after(&self, peer: &str) -> bool {
+        let mut claims = self.claims.lock().expect("claims lock");
+        if claims.get(peer).is_some_and(|last| last.elapsed() < CLAIM_EVERY) { return false; }
+        claims.insert(peer.to_string(), Instant::now());
+        true
+    }
     pub fn has(&self, peer: &str) -> bool { self.lock().contains_key(peer) }
     pub fn handle(&self, peer: &str) -> Option<link::Handle> { self.lock().get(peer).map(|link| link.handle.clone()) }
     pub fn close(&self, peer: &str) {
@@ -499,12 +506,7 @@ fn look_after(inner: &Arc<Inner>, certificate: Option<&rustls::pki_types::Certif
     for peer in conn_peers(&inner.db) {
         let uuid = peer.device_uuid;
         if !certificate.windows(uuid.len()).any(|part| part == uuid.as_bytes()) { continue; }
-        {
-            // Anyone can make this claim, so it costs at most one connection in a while.
-            let mut claims = inner.links.claims.lock().expect("claims lock");
-            if claims.get(&uuid).is_some_and(|last| last.elapsed() < CLAIM_EVERY) { continue; }
-            claims.insert(uuid.clone(), Instant::now());
-        }
+        if !inner.links.may_look_after(&uuid) { continue; }
         let trigger = if inner.links.has(&uuid) { CONNECT } else { "automatic" };
         let manager = SyncManager { inner: inner.clone() };
         tauri::async_runtime::spawn(async move { let _ = manager.sync_to_peer(&uuid, trigger).await; });

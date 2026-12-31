@@ -659,6 +659,27 @@ class Lab {
     await both('both moved');
     await sleep(3000);
     await both('both moved again');
+
+    // As after an update of both devices from a version that noted no addresses.
+    await Promise.all(this.pair.map((device) => device.crash()));
+    this.pair.forEach((device) => {
+      const data = path.join(device.directory, 'data');
+      const files = fs.readdirSync(data, { recursive: true }).map((file) => path.join(data, file));
+      for (const file of files.filter((file) => file.endsWith('settings.json'))) {
+        const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+        delete settings.sync_discovered_routes;
+        fs.writeFileSync(file, JSON.stringify(settings));
+      }
+      const db = files.find((file) => file.endsWith('.db'));
+      execFileSync('sqlite3', [db, 'DELETE FROM sync_lines']);
+    });
+    ear = await listen();
+    const restarted = Date.now();
+    await Promise.all(this.pair.map((device) => device.again()));
+    const { uuid } = await b.send('dictate');
+    const found = await a.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: 60_000 });
+    network = await heard(ear);
+    record('found without any address', !!found.at && !network.told, { ms: found.at ? Date.now() - restarted : null, ...network });
     record('end', await this.converge(30_000));
     sh('ip link del eth0');
     this.shape(LINKS.perfect.netem);

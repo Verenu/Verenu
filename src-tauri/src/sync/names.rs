@@ -25,7 +25,7 @@ pub fn choose(stored: Option<&str>, made: Option<&str>, hostname: &str, automati
     let Some(stored) = stored.map(str::trim).filter(|name| !name.is_empty()) else { return (automatic.to_string(), true) };
     let ours = match made {
         Some(made) => made == stored,
-        None => stored == hostname || is_junk(stored),
+        None => stored == hostname || is_junk(stored) || same_computer(stored, hostname),
     };
     if ours { (automatic.to_string(), true) } else { (stored.to_string(), false) }
 }
@@ -65,7 +65,13 @@ fn is_installers(name: &str) -> bool {
 /// What nobody would type. Only for names from versions that did not note who made them.
 fn is_junk(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name == "localhost" || name == "this device" || [".local", ".lan", ".localdomain"].iter().any(|end| name.ends_with(end))
+    name == "localhost" || name == "this device"
+}
+
+/// Networks give the same hostname other endings: `sample-mac.local`, `sample-mac.lan`.
+fn same_computer(name: &str, hostname: &str) -> bool {
+    let bare = |name: &str| { let name = name.to_ascii_lowercase(); [".localdomain", ".local", ".lan"].iter().find_map(|end| name.strip_suffix(end).map(str::to_string)).unwrap_or(name) };
+    bare(name) == bare(hostname)
 }
 
 /// `SM-F956U` or `CPH2653`, as opposed to `Pixel 9 Pro` or `moto g84 5G`.
@@ -222,7 +228,9 @@ mod tests {
         // From an older version: this computer's hostname, or something nobody types.
         assert_eq!(choose(Some("sample-mac.local"), None), (new.clone(), true));
         assert_eq!(choose(Some("localhost"), None), (new.clone(), true));
-        assert_eq!(choose(Some("old-name.local"), None), (new.clone(), true));
+        assert_eq!(choose(Some("sample-mac.lan"), None), (new.clone(), true));
+        // Somebody may have typed this.
+        assert_eq!(choose(Some("Studio.local"), None), kept("Studio.local"));
         assert_eq!(choose(Some("Garden"), None), kept("Garden"));
         assert_eq!(choose(Some("old-name"), None), kept("old-name"));
         // Made by this version, and the computer has another name by now.

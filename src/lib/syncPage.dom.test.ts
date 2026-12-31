@@ -17,26 +17,40 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-it('keeps saying that the page is open, and says once that it is gone', () => {
+it('keeps saying that the page is open, and says once that it is gone', async () => {
   const stop = announceSyncPage();
   expect(said()).toEqual([true]);
-  vi.advanceTimersByTime(29_000);
+  await vi.advanceTimersByTimeAsync(29_000);
   expect(said()).toEqual([true, true, true]);
   stop();
-  vi.advanceTimersByTime(60_000);
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(said()).toEqual([true, true, true, false]);
 });
 
-it('is closed while the window is hidden or the app is in the background', () => {
+it('is closed while the window is hidden or the app is in the background', async () => {
   const stop = announceSyncPage();
   change('hidden');
-  vi.advanceTimersByTime(60_000);
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(said()).toEqual([true, false]);
   change('visible');
+  await vi.advanceTimersByTimeAsync(0);
   expect(said()).toEqual([true, false, true]);
   window.dispatchEvent(new Event('pagehide'));
+  await vi.advanceTimersByTimeAsync(0);
   expect(said()).toEqual([true, false, true, false]);
   stop();
+});
+
+it('never lets a slow "open" overtake the "closed" after it', async () => {
+  let arrive = () => {};
+  invoke.mockImplementationOnce(() => new Promise((done) => { arrive = () => done(undefined); }));
+  const stop = announceSyncPage();
+  stop();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(said()).toEqual([true]);
+  arrive();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(said()).toEqual([true, false]);
 });
 
 it('shows what to do when the other device refuses', () => {

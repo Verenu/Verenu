@@ -25,13 +25,43 @@ const LONGEST_DETOUR: Duration = Duration::from_secs(24 * 3600);
 /// The app looks around more often than this unless the device was asleep.
 const ASLEEP: Duration = Duration::from_secs(20);
 
+/// "Where are you?", to a paired device that no known address leads to. Versions up to 0.21.0
+/// looked for each other all the time and noted no address, so after an update of both devices
+/// neither would know where the other one is. Only the other device can tell who asks for whom.
+const WHERE: u8 = 0xc8;
+const WHERE_LENGTH: usize = 27;
+/// Pauses between two of these packets. The last one repeats.
+const ASK_AGAIN: [Duration; 4] = [Duration::from_secs(5), Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(600)];
+/// Anyone can send such packets, and each one that is looked at costs a little work.
+const LISTEN_EVERY: Duration = Duration::from_millis(200);
+
+/// `from` and `to` are the fingerprints that the two devices noted when they were paired.
+fn where_are_you(from: &str, to: &str, port: u16, nonce: [u8; 8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let head = [&[WHERE], &nonce[..], &port.to_be_bytes()].concat();
+    let proof = Sha256::digest([b"verenu where are you", &head[..], from.as_bytes(), b"|", to.as_bytes()].concat());
+    [&head[..], &proof[..16]].concat()
+}
+
+/// The port of the device `from`, if it asks for the device `to`.
+fn asks_for(packet: &[u8], from: &str, to: &str) -> Option<u16> {
+    if packet.len() != WHERE_LENGTH || packet[0] != WHERE { return None; }
+    let port = u16::from_be_bytes([packet[9], packet[10]]);
+    (packet == where_are_you(from, to, port, packet[1..9].try_into().expect("eight bytes"))).then_some(port)
+}
+
 struct Detour { until: Instant, times: u32 }
 
 /// A place that takes orders for the office.
 struct Desk { orders: mpsc::UnboundedSender<Order>, public: [u8; 32], open: bool, task: tauri::async_runtime::JoinHandle<()> }
 
+/// How often lost devices were asked for, and when to do it again.
+#[derive(Default)]
+struct Asking { times: usize, next: Option<Instant> }
+
 #[derive(Default)]
 pub(super) struct Lines {
+    asking: Mutex<Asking>,
     desk: Mutex<Option<Desk>>,
     /// Whether each device still has to show that it shares this one's history.
     teach: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -108,6 +138,7 @@ impl Lines {
         let last = self.looked.lock().expect("looked lock").replace(now);
         let slept = last.is_some_and(|last| now.duration_since(last).is_ok_and(|passed| passed > ASLEEP));
         if moved { self.detours.lock().expect("detours lock").clear(); }
+        if moved || slept { *self.asking.lock().expect("asking lock") = Asking::default(); }
         if moved || slept { self.order(Order::Wake { moved }); }
     }
 }
@@ -130,7 +161,7 @@ async fn answered_or<T>(mut told: oneshot::Receiver<()>, wait: bool, otherwise: 
     }
 }
 
-struct Mailbox { socket: UdpSocket, group: Option<Arc<Group>> }
+struct Mailbox { socket: UdpSocket, group: Option<Arc<Group>>, manager: SyncManager, listened: Mutex<Option<Instant>> }
 
 impl Post for Mailbox {
     async fn receive(&self) -> (Vec<u8>, SocketAddr) {
@@ -143,6 +174,14 @@ impl Post for Mailbox {
                 arrived = everyone => arrived.inspect(|(length, _)| buffer[..*length].copy_from_slice(&shared[..*length])),
             };
             match arrived {
+                Ok((WHERE_LENGTH, from)) if buffer[0] == WHERE => {
+                    // Only those to everyone come from port 0.
+                    let mut listened = self.listened.lock().expect("listened lock");
+                    if from.port() == 0 && listened.is_none_or(|last| last.elapsed() >= LISTEN_EVERY) {
+                        *listened = Some(Instant::now());
+                        self.manager.hear_where(&buffer[..WHERE_LENGTH], from.ip());
+                    }
+                }
                 Ok((length, from)) => return (buffer[..length].to_vec(), from),
                 // Windows says here that nobody was there for an earlier packet.
                 Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
@@ -179,11 +218,45 @@ impl SyncManager {
         let public = keys.public;
         let office = Office::new(self.inner.db.clone(), self.device_uuid(), keys, self.inner.links.next_id.clone(), self.inner.limits.clone(), tokio::time::Instant::now());
         let manager = self.clone();
-        let task = tauri::async_runtime::spawn(office.run(taken, Mailbox { socket, group }, move |news| manager.hear_news(news)));
+        let task = tauri::async_runtime::spawn(office.run(taken, Mailbox { socket, group, manager: self.clone(), listened: Mutex::default() }, move |news| manager.hear_news(news)));
         self.inner.links.lines.here.lock().expect("here lock").clear();
         *self.inner.links.lines.desk.lock().expect("desk lock") = Some(Desk { orders, public, open: true, task });
         self.inner.links.lines.call_me(&self.device_info().name);
         Ok(())
+    }
+
+    fn own_fingerprint(&self) -> Option<String> {
+        self.inner.identity.read().expect("identity lock").as_ref().map(|identity| identity::fingerprint_of(identity.cert_der()))
+    }
+
+    /// Called several times a minute. Asks everyone on this network, if there is no other way.
+    pub(super) fn ask_for_lost_devices(&self) {
+        let lines = &self.inner.links.lines;
+        let Some(group) = lines.group.lock().expect("group lock").clone() else { return };
+        {
+            let mut asking = lines.asking.lock().expect("asking lock");
+            if asking.next.is_some_and(|next| Instant::now() < next) { return; }
+            asking.next = Some(Instant::now() + ASK_AGAIN[asking.times.min(ASK_AGAIN.len() - 1)]);
+            asking.times += 1;
+        }
+        let Some(own) = self.own_fingerprint() else { return };
+        let port = self.inner.listener_port.load(Ordering::Relaxed);
+        for peer in conn_peers(&self.inner.db) {
+            if self.inner.links.has(&peer.device_uuid) || !self.addr_candidates_for_peer(&peer.device_uuid).is_ok_and(|routes| routes.is_empty()) { continue; }
+            let nonce = uuid::Uuid::new_v4().as_bytes()[..8].try_into().expect("eight bytes");
+            group.send(&where_are_you(&own, &peer.cert_fp, port, nonce));
+        }
+    }
+
+    /// A packet that may come from a paired device which has lost this one. Whoever answers at
+    /// that address still has to show the certificate of that device.
+    fn hear_where(&self, packet: &[u8], ip: IpAddr) {
+        let Some(own) = self.own_fingerprint() else { return };
+        let Some((peer, port)) = conn_peers(&self.inner.db).into_iter().find_map(|peer| asks_for(packet, &peer.cert_fp, &own).map(|port| (peer.device_uuid, port))) else { return };
+        if port == 0 || self.inner.links.has(&peer) || !self.inner.links.may_look_after(&peer) { return; }
+        self.remember_routes(&peer, &[SocketAddr::new(ip, port)], true);
+        let manager = self.clone();
+        tauri::async_runtime::spawn(async move { let _ = manager.sync_to_peer(&peer, "automatic").await; });
     }
 
     /// Goodbyes from the sessions still go out.
@@ -328,6 +401,17 @@ impl SyncManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_two_devices_understand_who_asks_for_whom() {
+        let (a, b, c) = ("aa11", "bb22", "cc33");
+        let packet = where_are_you(a, b, 50_123, [7; 8]);
+        assert_eq!(packet.len(), WHERE_LENGTH);
+        assert_eq!(asks_for(&packet, a, b), Some(50_123));
+        for (from, to) in [(a, c), (c, b), (b, a)] { assert_eq!(asks_for(&packet, from, to), None); }
+        for index in 0..WHERE_LENGTH { let mut other = packet.clone(); other[index] ^= 1; assert_eq!(asks_for(&other, a, b), None, "byte {index}"); }
+        assert_ne!(packet[11..], where_are_you(a, b, 50_123, [8; 8])[11..], "the same packet twice would give them away");
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_call_that_is_called_off_leaves_it_to_a_connection() {

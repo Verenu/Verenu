@@ -117,6 +117,8 @@ struct Contact {
     race: Option<Instant>,
     /// Attempts to tell something about this device, and when the next one is due.
     tell: Option<(u32, Instant)>,
+    /// When it was last told something.
+    told: Instant,
     /// Attempts without an answer since this device was last in touch, woke up, or moved.
     missed: u32,
     /// Packets from this device that no line can read.
@@ -230,7 +232,7 @@ impl Office {
         self.drop_contact(peer);
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         let (arrivals, arriving) = mpsc::unbounded_channel();
-        self.contacts.insert(peer.to_string(), Contact { id, key, addresses, moved: false, arrivals, phase, since: now, trouble: false, silent: false, knocks: None, closed: Vec::new(), race: None, tell: None, missed: 0, unreadable: 0, ending: None });
+        self.contacts.insert(peer.to_string(), Contact { id, key, addresses, moved: false, arrivals, phase, since: now, trouble: false, silent: false, knocks: None, closed: Vec::new(), race: None, tell: None, told: now, missed: 0, unreadable: 0, ending: None });
         self.news.push(News::Start { peer: peer.to_string(), id, first, arrivals: arriving });
     }
 
@@ -365,6 +367,7 @@ impl Office {
     /// Something about this device is new. Devices that know it differently are told.
     fn tell(&mut self, now: Instant) {
         for (peer, contact) in &mut self.contacts {
+            if let Phase::Talking { line, .. } = &mut contact.phase { line.stop_telling(); }
             contact.tell = self.facts.plan(peer, now).filter(|_| matches!(contact.phase, Phase::Talking { .. }));
         }
     }
@@ -510,6 +513,7 @@ impl Office {
             self.facts.note(peer, fact);
             contact.tell = self.facts.untold(peer).map(|_| (0, now));
         }
+        if contact.tell.is_none() { contact.tell = self.facts.plan(peer, now); }
         for message in heard.messages { let _ = contact.arrivals.send(Arrival::Message(message)); }
         if heard.confirmed > 0 { let _ = contact.arrivals.send(Arrival::Confirmed { messages: heard.confirmed, window: line.way.window(), round_trip: line.way.round_trip() }); }
         Self::watch(&mut self.news, peer, contact, now);
@@ -571,7 +575,13 @@ impl Office {
                                 None => {}
                             }
                             *tries += 1;
+                            contact.told = now;
+                            // Tells a build that does not know the packet from a device that is asleep.
+                            if *tries == TELLS { packets.push(line.ping(false)); }
                             *next = now + line.way.patience(0, now).max(Duration::from_secs(1)) * 2;
+                        } else if line.way.heard().is_none_or(|heard| heard < contact.told) {
+                            // Goes on when there is a sign of life.
+                            contact.tell = None;
                         } else {
                             // This build does not know the packet. It may know the next one.
                             if let Some(fact) = self.facts.untold(peer) { self.facts.note(peer, fact); }

@@ -796,6 +796,34 @@ async fn strangers_cannot_get_in_the_way() {
     assert_eq!(a.contents(), b.contents());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_device_that_slept_through_a_new_name_gets_it_later() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    meet(&a, &b);
+    let net = Net::new(1, 0.0, Duration::from_millis(2));
+    let (left, right) = (App::start(&net, &a, address(1)), App::start(&net, &b, address(2)));
+    left.call(&b, &[address(2)]);
+    settle(&[&left, &right]).await;
+    let door = net.doors.lock().unwrap().remove(&address(2)).unwrap();
+    left.orders.send(Order::Name("Kitchen laptop".into())).unwrap();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    let total = net.total();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    assert_eq!(net.total(), total, "it is not asked again and again");
+    net.doors.lock().unwrap().insert(address(2), door);
+    arrives(&b, &a, "Gdynia").await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(right.log().iter().filter(|entry| *entry == "named Kitchen laptop").count(), 1, "{:?}", right.log());
+
+    // The answer to the first of two names says nothing about the second one.
+    let now = Instant::now();
+    left.orders.send(Order::Name("One".into())).unwrap();
+    while !net.seen.lock().unwrap().iter().rev().take(1).any(|(packet, ..)| packet[0] == 0b1100_0111) { assert!(now.elapsed() < Duration::from_secs(10)); tokio::time::sleep(Duration::from_millis(1)).await; }
+    left.orders.send(Order::Name("Two".into())).unwrap();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(right.log().last().unwrap(), "named Two");
+}
+
 /// Random work on three devices, with packets lost, apps restarted, and devices moving to
 /// other addresses at any moment.
 #[test]

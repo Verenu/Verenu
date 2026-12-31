@@ -89,7 +89,8 @@ needs no other device, so the same answer there means the permission.
 
 A name that somebody typed is never changed. Verenu remembers from now on whether it made the
 name itself (`sync_made_name`). For a name from an older version it cannot know, so it only
-replaces one that equals the old automatic name or is obvious junk.
+replaces "localhost" and names that are this computer's hostname, with or without an ending
+such as ".local".
 
 Paired devices hear a new name over the encrypted line, in one packet, and answer it. The same
 name is not told twice while Verenu runs. A version that does not know the packet gets it three
@@ -228,6 +229,14 @@ paired device can read it, and it answers directly. Nobody else can tell from it
 or for whom it is: it has no name, no ID, and no Tailscale address, and it leaves from a random
 port. A stranger does see that some device at this address uses Verenu. The packet does not
 leave the local network.
+
+Versions up to 0.21.0 noted no addresses at all, because every device was visible all the
+time. A device that knows no address for a paired one asks the same group for it, with 27
+bytes: a random number, its port, and a hash over those and the certificate fingerprints of
+both devices. Only the other device can check the hash. It then connects, which still takes
+the right certificate. This happens after 0, 5, 15, and 45 seconds and then every 10 minutes,
+again from the start after a change of network, and ends once the two have met. If only one of
+the two was updated, the older one cannot see it any more, so the newer one makes the contact.
 
 This does not work across networks, on Wi-Fi that keeps its devices apart, or through a
 firewall on the receiving device that blocks the group. A firewall on the sending device that

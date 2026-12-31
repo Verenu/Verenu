@@ -74,7 +74,7 @@ impl SyncManager {
         });
     }
 
-    async fn update_nearby(&self, renamed: bool) {
+    pub(super) async fn update_nearby(&self, renamed: bool) {
         if let Err(error) = self.reconcile_nearby(renamed).await { log::warn!("sync: devices nearby cannot be found: {error:#}"); }
     }
 
