@@ -746,8 +746,9 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         strokeJoin = Paint.Join.ROUND
     }
     private val words = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        // Larger text in Android's settings must still fit the pill.
-        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13f, resources.displayMetrics).coerceAtMost(17 * density)
+        // Larger text in Android's settings must still fit the pill. Not `density`, which is
+        // this paint's own in here.
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13f, resources.displayMetrics).coerceAtMost(17 * resources.displayMetrics.density)
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
     }
     private val rect = RectF()

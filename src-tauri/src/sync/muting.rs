@@ -518,14 +518,25 @@ impl Inner {
     }
 }
 
+/// The paired device's name as the settings show it: two devices can have the same one.
+fn shown_name(inner: &Inner, uuid: &str) -> String {
+    let here = inner.identity.read().ok().and_then(|identity| identity.clone());
+    let peers = conn_peers(&inner.db);
+    let names = here.iter().map(|here| (here.uuid.as_str(), here.name.as_str()))
+        .chain(peers.iter().map(|peer| (peer.device_uuid.as_str(), peer.name.as_str())));
+    names::told_apart(names).remove(uuid)
+        .or_else(|| peers.iter().find(|peer| peer.device_uuid == uuid).map(|peer| peer.name.clone()))
+        .unwrap_or_default()
+}
+
 /// Shows who silences this device now, or that nobody does. Called often, because a dictation
 /// on this device takes the pill for itself in between.
 fn show_holders(inner: &Arc<Inner>) {
     let inner = inner.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let is_named = inner.holders().describe(Instant::now()).is_some();
-        if is_named && crate::media::sound::is_heard_despite_mute() {
-            inner.holders().heard();
+        if inner.holders().holds() {
+            let heard = crate::media::sound::is_heard_despite_mute();
+            inner.holders().is_heard(heard);
         }
         crate::pipeline::show_muted_pill(&inner.app, || inner.holders().describe(Instant::now()));
     });
@@ -642,7 +653,7 @@ pub(super) async fn receive(
     }
     let id = NEXT_OWNER.fetch_add(1, Ordering::Relaxed);
     let pause = pauses(&inner.app);
-    let name = inner.db.lock().ok().and_then(|conn| sync_store::get_peer(&conn, &uuid).ok().flatten()).map_or_else(String::new, |peer| peer.name);
+    let name = shown_name(&inner, &uuid);
     let dictation = dictation.filter(|id| id.len() <= MAX_MUTE_DICTATION_BYTES);
     let silences = inner.holders().arrive(id, &uuid, &name, dictation, Instant::now());
     let mut holding = Holding { inner: inner.clone(), id, ended: false };
@@ -674,7 +685,7 @@ pub(super) async fn receive(
     holding.ended = wait_for_release(
         &mut tls,
         || allowed(&inner.app) && trusted(&inner, &uuid, &fingerprint),
-        || if inner.holders().describe(Instant::now()).is_some() { show_holders(&inner) },
+        || if inner.holders().holds() { show_holders(&inner) },
         &mut last_heartbeat,
         LEASE_TIMEOUT,
         STATE_CHECK,

@@ -21,6 +21,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -238,7 +239,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         override fun onReceive(context: Context, intent: Intent) {
             val alone = mutedAlone()
             screenOff = true
-            if (alone) hideOverlay()
+            if (alone) hideOverlay(atOnce = true)
         }
     }
 
@@ -458,7 +459,7 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
             mainHandler.post {
                 stopDictationService()
                 setOverlayState(VerenuOverlayView.State.IDLE)
-                hideOverlay()
+                hideOverlay(atOnce = true)
             }
         } else {
             hydrateCredentials()
@@ -1219,9 +1220,10 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
     }
 
     /** [sink] is for a pill dropped on the hide area, which goes down into it. */
-    private fun hideOverlay(sink: Boolean = false) {
+    /** [atOnce] is for a screen that must not show it for another moment, so it does not move away. */
+    private fun hideOverlay(sink: Boolean = false, atOnce: Boolean = false) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { hideOverlay(sink) }
+            mainHandler.post { hideOverlay(sink, atOnce) }
             return
         }
         mainHandler.removeCallbacks(hideOverlayRunnable)
@@ -1237,6 +1239,15 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         overlayParams = null
         overlayAttached = false
         spot = null
+        if (atOnce) {
+            area?.detach()
+            try {
+                windowManager.removeViewImmediate(view)
+            } catch (e: Exception) {
+                Log.w(TAG, "overlay already detached", e)
+            }
+            return
+        }
         view.animateOut(sink) {
             if (sink) mainHandler.postDelayed({ area?.detach() }, SINK_MS * 2) else area?.detach()
             try {

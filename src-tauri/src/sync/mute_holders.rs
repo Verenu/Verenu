@@ -35,6 +35,9 @@ struct Overruled {
 #[derive(Default)]
 pub(crate) struct MuteHolders {
     holders: Vec<Holder>,
+    /// Something can be heard here all the same: the user has turned the sound on in the system's
+    /// own settings, or listens on another output.
+    heard: bool,
     /// By device. Each has one dictation at a time.
     overruled: HashMap<String, Overruled>,
 }
@@ -66,7 +69,8 @@ impl MuteHolders {
 
     /// Its mute has reached the speakers, which were silent already if there is no `since`.
     pub(crate) fn silenced(&mut self, id: u64, since: Option<Instant>) {
-        // Whoever still asked after the sound was turned on elsewhere is behind this one as well.
+        self.heard &= since.is_none();
+        // Whoever found it silent already, and turned out not to be alone, is behind this one too.
         for holder in &mut self.holders {
             if holder.id == id || since.is_some() && holder.silent_since.is_none() {
                 holder.silent_since = since;
@@ -74,10 +78,13 @@ impl MuteHolders {
         }
     }
 
-    /// Something can be heard here again, though nobody took their mute back: the user has turned
-    /// the sound on in the system's own settings.
-    pub(crate) fn heard(&mut self) {
-        self.holders.iter_mut().for_each(|holder| holder.silent_since = None);
+    /// Whether there is a mute that someone may want to know about, if it still works.
+    pub(crate) fn holds(&self) -> bool {
+        self.holders.iter().any(|holder| !holder.overruled && holder.silent_since.is_some())
+    }
+
+    pub(crate) fn is_heard(&mut self, heard: bool) {
+        self.heard = heard;
     }
 
     /// `ended` is false if the connection only broke off. The dictation may go on then.
@@ -119,7 +126,7 @@ impl MuteHolders {
     fn names(&self, now: Instant) -> Vec<&str> {
         let mut devices: Vec<&Holder> = Vec::new();
         for holder in &self.holders {
-            let counts = !holder.overruled && holder.silent_since.is_some_and(|since| now.duration_since(since) >= UNMENTIONED);
+            let counts = !self.heard && !holder.overruled && holder.silent_since.is_some_and(|since| now.duration_since(since) >= UNMENTIONED);
             // A device that connects again can be here twice for a moment.
             if counts && !devices.iter().any(|other| other.device == holder.device) {
                 devices.push(holder);
@@ -152,8 +159,13 @@ fn short(name: &str, most: usize) -> String {
     if name.chars().count() <= most {
         return name;
     }
-    let cut: String = name.chars().take(most - 1).collect();
-    format!("{}…", cut.trim_end())
+    // What tells two devices with the same name apart, as in "Laptop (AB12)", has to stay.
+    let (name, mark) = match name.rfind(" (") {
+        Some(at) if name.ends_with(')') && name[at..].chars().count() == 7 => name.split_at(at),
+        _ => (name.as_str(), ""),
+    };
+    let cut: String = name.chars().take(most - 1 - mark.chars().count()).collect();
+    format!("{}…{mark}", cut.trim_end())
 }
 
 /// When a new mute may first be mentioned.
@@ -305,8 +317,12 @@ mod tests {
     fn sound_that_was_turned_on_elsewhere_ends_the_message_until_the_next_mute() {
         let (mut holders, now) = (MuteHolders::default(), Instant::now());
         silence(&mut holders, 1, "Fold", Some("a"), now);
-        holders.heard();
+        holders.is_heard(true);
         assert_eq!(holders.describe(now + LATER), None);
+        assert!(holders.holds(), "it may be back on the silent output later");
+        holders.is_heard(false);
+        assert_eq!(holders.describe(now + LATER).unwrap(), "Fold requested mute");
+        holders.is_heard(true);
         silence(&mut holders, 2, "Laptop", Some("b"), now);
         assert_eq!(holders.describe(now + LATER).unwrap(), "Fold and Laptop requested mute");
         holders.leave(2, true, now);
@@ -330,5 +346,9 @@ mod tests {
         holders.arrive(2, "two", " ", None, now);
         holders.silenced(2, Some(now));
         assert_eq!(holders.describe(now + LATER).unwrap(), "Long name Long… and Another device requested mute");
+        holders.leave(1, true, now);
+        holders.arrive(3, "three", "Kitchen computer (AB12)", None, now);
+        holders.silenced(3, Some(now));
+        assert_eq!(holders.describe(now + LATER).unwrap(), "Another device and Kitchen… (AB12) requested mute");
     }
 }
