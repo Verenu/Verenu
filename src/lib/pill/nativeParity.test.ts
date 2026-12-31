@@ -113,6 +113,10 @@ const SCENARIOS: Scenario[] = [
   story('another app records, and its name is long')
     .state(1, 'handsfree', { context: 'A very long name of an application that takes more than one line of the pill to show', context_is_app: true })
     .talk(21, 1501).then(701, 'hover', true).more(1601, { edge: 'left' }).state(3001, 'idle').end(3800),
+  story('a website records twice, and is named both times')
+    .state(1, 'handsfree', { context: 'Browser: claude.ai', context_is_app: true }).talk(21, 2401).then(2001, 'hover', true).then(2301, 'hover', false)
+    .state(2501, 'processing', { stage: 'transcribing' }).state(3001, 'idle', { context: null, context_is_app: false })
+    .state(3601, 'handsfree', { context: 'Browser: claude.ai', context_is_app: true }).talk(3621, 5701).state(5801, 'idle', { context: null, context_is_app: false }).end(6600),
   story('a paste that fails, and a copy')
     .state(1, 'paste_failed', { message: 'Partly pasted' }).then(501, 'hover', true).then(1301, 'press', 'copy').then(1801, 'hover', false)
     .state(4401, 'copied', { message: 'Copied last dictation' }).state(5201, 'interrupted').then(5701, 'cleared').end(6600),
