@@ -1412,6 +1412,7 @@ impl SyncManager {
     }
 
     /// A code is on screen here or on the other device.
+    #[cfg(target_os = "linux")]
     pub fn is_pairing(&self) -> bool {
         self.inner.pairing_status.lock().is_ok_and(|pairing| pairing.as_ref().is_some_and(|pairing| pairing.phase != "failed"))
     }
