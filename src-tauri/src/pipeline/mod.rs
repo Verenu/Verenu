@@ -760,6 +760,7 @@ async fn work_on_recording(recording: StoppedRecording) {
             raw_rms: rms,
             stream_error: false,
             recovery_write_failed: false,
+            speech_model: None,
         })
     } else if let Some(session) = session {
         stop_and_capture_audio(&app, session, exclusive_mic_session_id).await
@@ -785,6 +786,7 @@ async fn work_on_recording(recording: StoppedRecording) {
         mut raw_rms,
         stream_error,
         recovery_write_failed,
+        speech_model,
     } = stopped_capture;
     if recovery_write_failed {
         ids.recovery = None;
@@ -952,6 +954,7 @@ async fn work_on_recording(recording: StoppedRecording) {
     let vad_handle = tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
         let result = crate::media::vad::analyze_speech_with_sensitivity(
+            speech_model,
             &vad_samples,
             active_gain,
             sensitivity_level,

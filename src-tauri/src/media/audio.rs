@@ -678,6 +678,7 @@ pub struct RecordingResult {
     pub termination: RecordingTermination,
     /// The on-disk recovery copy is incomplete.
     pub recovery_write_failed: bool,
+    pub speech_model: Option<crate::media::vad::SpeechModel>,
     /// Whether echo cancellation ran throughout, or `None` when it was off.
     #[cfg(target_os = "linux")]
     pub echo_outcome: Option<std::result::Result<(), crate::media::pipewire_echo::EchoProblem>>,
@@ -691,8 +692,8 @@ pub enum RecordingTermination {
     StreamError,
 }
 
-/// Samples, why capture ended, raw input level, and whether the recovery copy failed.
-type ProcessedAudio = (Vec<f32>, RecordingTermination, f32, bool);
+/// Samples, why capture ended, raw input level, whether the recovery copy failed, and the speech model.
+type ProcessedAudio = (Vec<f32>, RecordingTermination, f32, bool, Option<crate::media::vad::SpeechModel>);
 
 struct ProcessingWorker {
     stop: Arc<AtomicBool>,
@@ -1206,7 +1207,7 @@ impl RecordingSession {
                     }
                 }
                 log_input_levels(&input_levels, gain);
-                (samples_16k, termination, input_levels.rms(), recovery_write_failed)
+                (samples_16k, termination, input_levels.rms(), recovery_write_failed, live_vad.into_model())
             });
             let worker = ProcessingWorker {
                 stop: Arc::clone(&stop_processing),
@@ -1297,7 +1298,7 @@ impl RecordingSession {
             raw_level_w.store(0f32.to_bits(), Ordering::Relaxed);
             stop_processing.store(true, Ordering::Relaxed);
 
-            let (samples_16k, termination, raw_rms, recovery_write_failed) = match worker.finish() {
+            let (samples_16k, termination, raw_rms, recovery_write_failed, speech_model) = match worker.finish() {
                 Ok(samples) => samples,
                 Err(_) => {
                     let _ =
@@ -1333,6 +1334,7 @@ impl RecordingSession {
                         raw_rms,
                         termination,
                         recovery_write_failed,
+                        speech_model,
                         #[cfg(target_os = "linux")]
                         echo_outcome: echo_cancellation
                             .then(|| echo_problem.get().map_or(Ok(()), |problem| Err(*problem))),
@@ -1907,7 +1909,7 @@ mod tests {
                     std::thread::yield_now();
                 }
                 drop(worker_retained);
-                (Vec::new(), super::RecordingTermination::Complete, 0.0, false)
+                (Vec::new(), super::RecordingTermination::Complete, 0.0, false, None)
             })),
         };
         drop(worker);
