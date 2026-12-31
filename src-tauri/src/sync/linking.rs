@@ -163,6 +163,9 @@ impl Links {
     pub fn listen(&self) -> watch::Receiver<u64> { self.changed.subscribe() }
     pub fn remember(&self, peer: &str, address: SocketAddr) { self.reached.lock().expect("reached lock").insert(peer.to_string(), address); }
 
+    /// Whether a paired device was reached at this address.
+    pub fn knows(&self, address: IpAddr) -> bool { self.reached.lock().expect("reached lock").values().any(|reached| reached.ip() == address) }
+
     pub fn last_address(&self, peer: &str) -> Option<SocketAddr> { self.reached.lock().expect("reached lock").get(peer).copied() }
 
     pub(super) fn replace(&self, peer: &str, link: Running) {
@@ -267,9 +270,10 @@ impl SyncManager {
         }
     }
 
-    /// Whether a device that cannot be reached has changes waiting for it.
+    /// Whether a device that cannot be reached has changes waiting for it. One that was only
+    /// introduced gets them from others for now, and there may be no direct way to it at all.
     pub(super) fn has_changes_for(&self, peer: &str) -> bool {
-        self.lock_db().is_ok_and(|conn| sync_store::peer_send_position(&conn, peer)
+        self.lock_db().is_ok_and(|conn| introductions::introduced_by(&conn, peer).is_none() && sync_store::peer_send_position(&conn, peer)
             .and_then(|(sent, _)| crate::sync::ledger::waiting_for(&conn, peer, sent, 1)).is_ok_and(|waiting| waiting > 0))
     }
 
@@ -357,7 +361,7 @@ impl SyncManager {
         let links = &self.inner.links;
         let id = links.next_id.fetch_add(1, Ordering::Relaxed);
         let own = socket.try_clone().ok();
-        let (handle, control) = link::control(Box::new(move || own.as_ref().and_then(path::look).map(|path| path.round_trip)), links.lines.setup(&peer.device_uuid));
+        let (handle, control) = link::control(Box::new(move || own.as_ref().and_then(path::look).map(|path| path.round_trip)), links.lines.setup(&peer.device_uuid, Quota::new(&self.inner.limits, &peer.device_uuid)));
         {
             let mut running = links.lock();
             if let Some(other) = running.get(&peer.device_uuid) {
@@ -402,6 +406,7 @@ impl SyncManager {
             Event::Ready => {
                 self.reset_backoff(peer);
                 note(PeerState::Syncing);
+                self.note_meeting(peer);
                 self.inner.emit_devices_changed();
             }
             Event::Settled => {
@@ -412,6 +417,7 @@ impl SyncManager {
             Event::Busy if self.inner.links.is_silent(peer) => {}
             Event::Busy => note(PeerState::Syncing),
             Event::Applied(summary) => self.announce(summary),
+            Event::Letters(news) => self.hear_letters(news),
         }
     }
 

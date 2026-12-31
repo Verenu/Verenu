@@ -609,6 +609,7 @@ pub(super) struct TestHost {
     badges: Option<std::sync::Arc<super::badges::Badges>>,
     refused_setting: Option<String>,
     db_probe: Option<DbHandle>,
+    quota: Option<super::limits::Quota>,
     settings: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
     stamps: std::sync::Mutex<std::collections::HashMap<String, (i64, String)>>,
     setting_batch_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -624,6 +625,7 @@ impl TestHost {
             badges: None,
             refused_setting: None,
             db_probe: None,
+            quota: None,
             settings: Default::default(),
             stamps: Default::default(),
             setting_batch_calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -664,6 +666,8 @@ impl SyncHost for TestHost {
     }
 
     fn badges(&self) -> Option<std::sync::Arc<super::badges::Badges>> { self.badges.clone() }
+
+    fn pace(&self, _peer: &str, kind: super::limits::Kind) -> Option<tokio::time::Instant> { self.quota.as_ref()?.spend(kind) }
 
     fn check_setting(&self, key: &str, _value: &serde_json::Value) -> Result<(), String> {
         if self.refused_setting.as_deref() == Some(key) { return Err("unknown choice".into()); }
@@ -723,6 +727,7 @@ fn peer_of(device_uuid: &str) -> sync_store::SyncPeer {
         send_cursor: 0,
         needs_snapshot: true,
         last_error: None,
+        refuses_mute: false,
     }
 }
 
@@ -2108,6 +2113,26 @@ async fn session_exchanges_changes_incrementally() {
     assert_eq!(count(&conn_b, "SELECT COUNT(*) FROM snippets"), 1);
 }
 
+/// A version from before the lasting link has the same limit as every other one.
+#[tokio::test(start_paused = true)]
+async fn an_older_version_that_sends_too_much_waits_and_loses_nothing() {
+    let a = test_db(&uuid("aaaa"));
+    let b = test_db(&uuid("bbbb"));
+    let host_a = TestHost::new(&uuid("aaaa"));
+    let mut host_b = TestHost::new(&uuid("bbbb"));
+    let quota = super::limits::Quota::default();
+    host_b.quota = Some(quota.clone());
+    db::insert_dictionary_entry_returning(&a, "one", None, None).expect("entry");
+    run_two_sessions(&a, &b, &host_a, &host_b).await;
+
+    for _ in 0..600 + 80 { quota.spend(super::limits::Kind::Changes); }
+    db::insert_dictionary_entry_returning(&a, "two", None, None).expect("entry");
+    let started = tokio::time::Instant::now();
+    run_two_sessions(&a, &b, &host_a, &host_b).await;
+    assert!(started.elapsed() >= std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    assert_eq!(count(&b.lock().expect("lock"), "SELECT COUNT(*) FROM dictionary"), 2);
+}
+
 async fn run_two_sessions(a: &DbHandle, b: &DbHandle, host_a: &TestHost, host_b: &TestHost) {
     for (db, peer_uuid) in [(a, &host_b.uuid), (b, &host_a.uuid)] {
         let conn = db.lock().expect("lock");
@@ -2309,6 +2334,7 @@ fn syncable_settings_exclude_device_local_keys() {
         crate::data::store::HISTORY_RETENTION,
         crate::data::store::SYNC_PEER_ADDRESSES,
         crate::data::store::SYNC_MUTING_ENABLED,
+        crate::data::store::SYNC_MUTE_ALLOWED,
         crate::data::store::TRANSCRIPTION_PROVIDER,
         crate::data::store::CLEANUP_PROVIDER,
         crate::data::store::TRANSCRIPTION_MODEL,

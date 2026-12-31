@@ -2,19 +2,22 @@ use super::*;
 
 const HEARTBEAT: Duration = Duration::from_secs(1);
 const LEASE_TIMEOUT: Duration = Duration::from_secs(4);
+/// Heartbeats that may arrive within one second, for example after a stall. They come once a second.
+const MOST_HEARTBEATS: u32 = 30;
 const BUSY_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_TRANSPORT_RETRY_EXPONENT: u32 = 3;
 const STATE_CHECK: Duration = Duration::from_millis(100);
 static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 
-fn enabled(app: &AppHandle) -> bool {
+/// This device asks the others to be silent while it records.
+fn enabled(app: &AppHandle) -> bool { turned_on(app, store::SYNC_MUTING_ENABLED) }
+
+/// The others may silence this device.
+fn allowed(app: &AppHandle) -> bool { turned_on(app, store::SYNC_MUTE_ALLOWED) }
+
+fn turned_on(app: &AppHandle, key: &str) -> bool {
     if crate::legal_consent::require_network().is_err() { return false; }
-    store::settings_snapshot(app).is_ok_and(|settings| {
-        settings
-            .get(store::SYNC_MUTING_ENABLED)
-            .and_then(|v| v.as_bool())
-            == Some(true)
-    })
+    store::settings_snapshot(app).is_ok_and(|settings| settings.get(key).and_then(|v| v.as_bool()) == Some(true))
 }
 
 fn recording_session(app: &AppHandle) -> Option<Arc<AtomicBool>> {
@@ -210,7 +213,7 @@ where
 }
 
 fn handoff_to_mute_lease(
-    incoming: tokio::sync::OwnedSemaphorePermit,
+    incoming: impl Sized,
     lease_slots: &Arc<Semaphore>,
 ) -> Option<tokio::sync::OwnedSemaphorePermit> {
     let lease = lease_slots.clone().try_acquire_owned().ok()?;
@@ -250,6 +253,25 @@ impl SyncManager {
         }
     }
 
+    /// Remembers whether a device let this one mute it, for its row on the Sync page.
+    fn note_mute_answer(&self, uuid: &str, refuses: bool) {
+        let noted = self.lock_db().and_then(|conn| sync_store::note_mute_answer(&conn, uuid, refuses));
+        match noted {
+            Ok(true) => self.inner.emit_devices_changed(),
+            Ok(false) => {}
+            Err(error) => log::warn!("sync: could not save a mute answer: {error:#}"),
+        }
+    }
+
+    /// A new pair mutes each other from the start. Someone confirmed it with a code on both devices.
+    pub(super) fn turn_on_muting(&self) -> bool {
+        let on = serde_json::Value::Bool(true);
+        let saved = store::settings_handle(&self.inner.app)
+            .and_then(|settings| settings.save_values([(store::SYNC_MUTING_ENABLED, on.clone()), (store::SYNC_MUTE_ALLOWED, on)]));
+        if let Err(error) = &saved { log::warn!("sync: could not turn on muting after pairing: {error}"); }
+        saved.is_ok()
+    }
+
     async fn send_mute(&self, uuid: &str, active: Arc<AtomicBool>) -> Result<()> {
         let peer = {
             let conn = self.lock_db()?;
@@ -264,6 +286,11 @@ impl SyncManager {
         let mut rejected_routes = std::collections::HashSet::new();
         let mut transport_failures = 0u32;
         loop {
+            if !self.inner.limits.allow(Kind::OwnMute, uuid) {
+                let goes_on = || sender_is_authorized(|| enabled(&self.inner.app) && same_recording(&self.inner.app, &active), || trusted(&self.inner, uuid, &peer.cert_fp));
+                if wait_for_busy_retry(goes_on, BUSY_RETRY_DELAY).await { continue; }
+                return Ok(());
+            }
             let addresses = self.addr_candidates_for_peer(uuid)?;
             let connector_for_candidates = connector.clone();
             let peer_uuid = uuid.to_string();
@@ -369,8 +396,7 @@ impl SyncManager {
             }
             let ack = tokio::time::timeout(CONNECT_TIMEOUT, read_message(&mut tls)).await;
             match classify_mute_ack(&ack) {
-                MuteAckDisposition::Enabled => {
-                }
+                MuteAckDisposition::Enabled => self.note_mute_answer(uuid, false),
                 MuteAckDisposition::Busy => {
                     transport_failures = 0;
                     if wait_for_busy_retry(
@@ -392,6 +418,7 @@ impl SyncManager {
                     return Ok(());
                 }
                 MuteAckDisposition::Declined => {
+                    self.note_mute_answer(uuid, true);
                     wait_for_recording_to_end(|| {
                         sender_is_authorized(
                             || enabled(&self.inner.app) && same_recording(&self.inner.app, &active),
@@ -479,12 +506,12 @@ pub(super) async fn receive(
     mut tls: TlsStream<tokio::net::TcpStream>,
     uuid: String,
     fingerprint: String,
-    incoming_permit: tokio::sync::OwnedSemaphorePermit,
+    incoming_permit: limits::Place,
 ) {
     if !trusted(&inner, &uuid, &fingerprint) {
         return;
     }
-    let consent = enabled(&inner.app);
+    let consent = allowed(&inner.app);
     if !consent {
         let _ = send_message(
             &mut tls,
@@ -496,7 +523,9 @@ pub(super) async fn receive(
         .await;
         return;
     }
-    let Some(_lease_permit) = handoff_to_mute_lease(incoming_permit, &inner.mute_lease_slots)
+    // The other device asks again after a second.
+    let seat = if inner.limits.allow(Kind::Mute, &uuid) { inner.limits.start_mute(&uuid) } else { None };
+    let Some((_seat, _lease_permit)) = seat.and_then(|seat| Some((seat, handoff_to_mute_lease(incoming_permit, &inner.mute_lease_slots)?)))
     else {
         log::debug!("sync: active mute lease limit reached");
         let _ = send_message(
@@ -514,7 +543,7 @@ pub(super) async fn receive(
         let _ = send_message(&mut tls, Message::DictationMuteAck { enabled: false, busy: true }).await;
         return;
     };
-    if !trusted(&inner, &uuid, &fingerprint) || !enabled(&inner.app) {
+    if !trusted(&inner, &uuid, &fingerprint) || !allowed(&inner.app) {
         let _ = send_message(
             &mut tls,
             Message::DictationMuteAck {
@@ -546,7 +575,7 @@ pub(super) async fn receive(
     let mut last_heartbeat = Instant::now();
     wait_for_release(
         &mut tls,
-        || enabled(&inner.app) && trusted(&inner, &uuid, &fingerprint),
+        || allowed(&inner.app) && trusted(&inner, &uuid, &fingerprint),
         &mut last_heartbeat,
         LEASE_TIMEOUT,
         STATE_CHECK,
@@ -561,17 +590,28 @@ async fn wait_for_release<R: tokio::io::AsyncRead + Unpin>(
     lease_timeout: Duration,
     state_check: Duration,
 ) {
+    let mut checked: Option<Instant> = None;
+    let mut heard = (Instant::now(), 0);
     loop {
-        if !consent() || last_heartbeat.elapsed() >= lease_timeout {
-            return;
+        if last_heartbeat.elapsed() >= lease_timeout { return; }
+        // Costs a look into the database, so not for each of many messages.
+        if checked.is_none_or(|at| at.elapsed() >= state_check) {
+            if !consent() { return; }
+            checked = Some(Instant::now());
         }
-        let read = read_message(stream);
+        let read = super::super::protocol::read_mute_control(stream);
         tokio::pin!(read);
         loop {
             tokio::select! {
                 message = &mut read => {
                     match message {
-                        Ok(Message::DictationMuteHeartbeat) => *last_heartbeat = Instant::now(),
+                        Ok(Message::DictationMuteHeartbeat) => {
+                            *last_heartbeat = Instant::now();
+                            if heard.0.elapsed() >= Duration::from_secs(1) { heard = (Instant::now(), 0); }
+                            heard.1 += 1;
+                            // Even reading one costs something, so whoever overdoes it is let go.
+                            if heard.1 > MOST_HEARTBEATS { return; }
+                        }
                         _ => return,
                     }
                     break;
@@ -651,6 +691,27 @@ mod tests {
         assert!(!peer_trusted(&db, &uuid, "pinned"));
     }
 
+    #[test]
+    fn the_last_answer_of_each_device_is_kept_until_it_changes_or_the_pair_ends() {
+        let db = crate::data::db::open(":memory:").unwrap();
+        let conn = db.lock().unwrap();
+        let refuses = |uuid: &str| sync_store::get_peer(&conn, uuid).unwrap().unwrap().refuses_mute;
+        for uuid in ["one", "two"] { sync_store::upsert_peer(&conn, uuid, "Fixture peer", "pinned").unwrap(); }
+        assert!(!refuses("one"));
+        assert!(!sync_store::note_mute_answer(&conn, "one", false).unwrap(), "nothing new to show");
+        assert!(sync_store::note_mute_answer(&conn, "one", true).unwrap());
+        assert!(!sync_store::note_mute_answer(&conn, "one", true).unwrap());
+        assert!(refuses("one") && !refuses("two"));
+        assert!(sync_store::list_peers(&conn).unwrap().iter().any(|peer| peer.refuses_mute));
+        assert!(sync_store::note_mute_answer(&conn, "one", false).unwrap());
+        assert!(!refuses("one"));
+        sync_store::note_mute_answer(&conn, "one", true).unwrap();
+        sync_store::remove_peer(&conn, "one").unwrap();
+        assert!(!sync_store::note_mute_answer(&conn, "one", true).unwrap(), "a late answer does not bring it back");
+        sync_store::upsert_peer(&conn, "one", "Fixture peer", "pinned").unwrap();
+        assert!(!refuses("one"));
+    }
+
     #[tokio::test]
     async fn sender_stops_route_fallback_and_retry_after_peer_unpair() {
         let db = crate::data::db::open(":memory:").unwrap();
@@ -712,6 +773,36 @@ mod tests {
             Duration::from_millis(5),
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_pile_of_heartbeats_does_not_hold_up_the_end() {
+        crate::legal_consent::enable_test_consent();
+        for (count, released) in [(20u32, true), (2000, false)] {
+            let (mut near, mut far) = tokio::io::duplex(1 << 20);
+            for _ in 0..count { send_message(&mut far, Message::DictationMuteHeartbeat).await.unwrap(); }
+            send_message(&mut far, Message::SyncDone).await.unwrap();
+            let asked = std::cell::Cell::new(0);
+            let started = Instant::now();
+            wait_for_release(&mut near, || { asked.set(asked.get() + 1); true }, &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
+            assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+            assert!(asked.get() < 12, "the database was asked {} times", asked.get());
+            // Nothing is left of the short pile. Of the long one, most was never read.
+            let left = tokio::time::timeout(Duration::from_millis(50), read_message(&mut near)).await;
+            assert_eq!(left.is_err(), released);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_big_message_ends_a_mute_at_its_header() {
+        use tokio::io::AsyncWriteExt;
+        for header in [1u32 << 20, 1 << 31 | 64] {
+            let (mut near, mut far) = tokio::io::duplex(64);
+            far.write_all(&header.to_be_bytes()).await.unwrap();
+            let started = Instant::now();
+            wait_for_release(&mut near, || true, &mut Instant::now(), LEASE_TIMEOUT, STATE_CHECK).await;
+            assert!(started.elapsed() < Duration::from_secs(1), "it waited for the rest");
+        }
     }
 
     #[tokio::test]

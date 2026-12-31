@@ -226,3 +226,134 @@ test('Motion plays when motion is allowed', async ({ page }) => {
   expect(heights[0], 'starts collapsed').toBeLessThan(heights.at(-1));
   expect(new Set(heights).size, 'height changes over several frames').toBeGreaterThan(2);
 });
+
+test('A new pair says that muting is on, and turning it off there is saved', async ({ page, session }) => {
+  const keys = ['sync_muting_enabled', 'sync_mute_allowed'];
+  const before = await session.invoke('get_all_settings');
+  try {
+    await openSync(page, snapshot({ peers: [] }));
+    // What Rust does before it reports the pair.
+    for (const key of keys) await session.invoke('save_setting', { key, value: true });
+    const fresh = { uuid: 'synthetic-new', name: 'Pixel Fold', added_at: ago(0), last_sync_at: null, state: 'connecting', error: null, online: true, connection_address: null };
+    await page.evaluate(async ([uuid, name]) => {
+      const { syncStore } = await import('/src/lib/syncStore.svelte.ts');
+      syncStore.paired = { uuid, name, muting: true };
+    }, [fresh.uuid, fresh.name]);
+    await setStatus(page, snapshot({ peers: [fresh] }));
+    const dialog = page.getByRole('dialog', { name: 'Paired with Pixel Fold' });
+    await expect(dialog.getByText('Verenu turned both of these on.')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Done' })).toBeFocused();
+    const mine = dialog.getByRole('switch', { name: 'Mute my other devices while I dictate' });
+    const theirs = dialog.getByRole('switch', { name: 'Let my other devices mute this one' });
+    await expect(mine).toBeChecked();
+    await expect(theirs).toBeChecked();
+    expect(await fitsWidth(dialog)).toEqual({ scrolls: false, overflowing: [] });
+    await theirs.click();
+    await expect(theirs).not.toBeChecked();
+    await expect.poll(async () => { const now = await session.invoke('get_all_settings'); return keys.map((key) => now[key]); }).toEqual([true, false]);
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(dialog).toHaveCount(0);
+    // The page behind it shows the same, and does not announce the pair a second time.
+    await expect(page.getByRole('switch', { name: 'Let my other devices mute this one' })).not.toBeChecked();
+    await expect(page.getByText('Paired with Pixel Fold.')).toHaveCount(0);
+  } finally {
+    for (const key of keys) await session.invoke('save_setting', { key, value: before[key] ?? false });
+  }
+});
+
+test('A device that refuses to be muted says so on its row while muting is on', async ({ page, session }) => {
+  const before = await session.invoke('get_all_settings');
+  try {
+    await session.invoke('save_setting', { key: 'sync_muting_enabled', value: true });
+    const refusing = snapshot();
+    refusing.peers[0].refuses_mute = true;
+    await openSync(page, refusing);
+    const [first, second] = [page.locator('.device').nth(0), page.locator('.device').nth(1)];
+    await expect(first).toContainText('Does not let this device mute it.');
+    await expect(first).toContainText('On Pixel Fold, open Settings > Sync and turn on "Let my other devices mute this one".');
+    await expect(first).toContainText('In sync');
+    await expect(second).not.toContainText('mute it');
+    expect(await fitsWidth(first)).toEqual({ scrolls: false, overflowing: [] });
+    await page.getByRole('switch', { name: 'Mute my other devices while I dictate' }).click();
+    await expect(first).not.toContainText('mute it');
+  } finally { await session.invoke('save_setting', { key: 'sync_muting_enabled', value: before.sync_muting_enabled ?? false }); }
+});
+
+const links = (...introductions) => snapshot({ discovered: [], introductions: introductions.map((link, index) => ({ uuid: `synthetic-link-${index}`, name: 'Tablet', via: 'Studio PC', state: 'known', quiet: false, ...link })) });
+
+/** Answers the Sync commands here, with whatever status is on screen. Returns what the page sent. */
+async function holdSync(page) {
+  const sent = [];
+  let current = links();
+  await page.route('**/__verenu_dev/invoke', async (route) => {
+    const { command, args } = route.request().postDataJSON();
+    if (!command.startsWith('sync_')) return route.fallback();
+    if (/link/.test(command)) sent.push(`${command} ${args.deviceUuid}`);
+    return route.fulfill({ json: command === 'sync_get_status' ? current : null });
+  });
+  return { sent, show: async (status) => { current = status; await setStatus(page, status); } };
+}
+
+test('A device that another one knows can be linked, and says where the request is', async ({ page }) => {
+  const sync = await holdSync(page);
+  await openSync(page, links({}));
+  await sync.show(links({}));
+  const row = page.locator('.linkable', { hasText: 'Tablet' });
+  await expect(row).toContainText('Known through Studio PC');
+  await row.getByRole('button', { name: 'Link', exact: true }).click();
+  await expect.poll(() => sync.sent).toEqual(['sync_link_through synthetic-link-0']);
+
+  const states = { asked: /Asked through Studio PC.*within 7 days/, answered: /You said yes/, declined: /said no/, expired: /Nobody answered within 7 days/, gone: /can no longer link/, full: /too many requests/, unmet: /never reached each other directly/ };
+  for (const [state, text] of Object.entries(states)) {
+    await sync.show(links({ state, name: 'Synthetic tablet with an extremely long device name that must wrap cleanly' }));
+    const waiting = page.locator('.linkable');
+    await expect(waiting).toContainText(text);
+    await expect(waiting.getByRole('button', { name: 'Ask again' })).toHaveCount(['asked', 'answered', 'gone'].includes(state) ? 0 : 1);
+    expect(await fitsWidth(waiting), state).toEqual({ scrolls: false, overflowing: [] });
+  }
+  await sync.show(links({ state: 'asked' }));
+  await expect(row).toContainText('Choose Link on Tablet');
+  await row.getByRole('button', { name: 'Cancel the request to Tablet' }).click();
+  await expect.poll(() => sync.sent.at(-1)).toBe('sync_decline_link synthetic-link-0');
+});
+
+test('One that was turned down is only offered where a device is added', async ({ page }) => {
+  await openSync(page, links({ quiet: true }));
+  await expect(page.getByText('Link directly')).toHaveCount(0);
+  if (await page.locator('html').getAttribute('data-phone') === 'true') await page.getByRole('button', { name: 'Add a device' }).click();
+  const row = page.locator('.linkable', { hasText: 'Tablet' });
+  await expect(row.getByRole('button')).toHaveText(['Link']);
+});
+
+test('A request asks on any page, names who passed it on, and waits when it is closed', async ({ page }) => {
+  const sync = await holdSync(page);
+  await sync.show(links({ state: 'asks' }));
+  const dialog = page.getByRole('dialog', { name: 'Link with Tablet?' });
+  await expect(dialog).toContainText('asks through Studio PC');
+  expect(await fitsWidth(dialog)).toEqual({ scrolls: false, overflowing: [] });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(sync.sent).toEqual([]);
+  await openSync(page, links({ state: 'asks' }));
+  await expect(page.locator('.linkable').getByRole('button', { name: 'Link', exact: true })).toBeVisible();
+
+  // Asked again later, it is a new question.
+  await sync.show(links());
+  await sync.show(links({ state: 'asks' }));
+  await dialog.getByRole('button', { name: 'Link', exact: true }).click();
+  await expect.poll(() => sync.sent).toEqual(['sync_link_through synthetic-link-0']);
+  await sync.show(links());
+  await sync.show(links({ state: 'asks' }));
+  await dialog.getByRole('button', { name: "Don't link" }).click();
+  await expect.poll(() => sync.sent.at(-1)).toBe('sync_decline_link synthetic-link-0');
+});
+
+test('A linked device without a direct way to it says so', async ({ page }) => {
+  const linked = (over) => snapshot({ peers: [{ uuid: 'synthetic-p1', name: 'Tablet', added_at: ago(5), last_sync_at: null, state: 'offline', error: null, online: false, introduced_by: 'Studio PC', ...over }] });
+  await openSync(page, linked({ reason: 'no_answer', error: 'Synthetic technical detail' }));
+  const device = page.locator('.device');
+  await expect(device).toContainText('No direct connection yet');
+  if (await page.locator('html').getAttribute('data-phone') === 'true') await device.click();
+  await expect(page.getByText(/cannot reach each other directly.*Tailscale on both/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+});

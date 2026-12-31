@@ -96,3 +96,18 @@ it('cleans up late listener registrations without starting requests after dispos
   expect(vi.getTimerCount()).toBe(0);
   stop = undefined;
 });
+
+it('announces a new pair once, and not a device that was paired again or failed', async () => {
+  syncStore.paired = null;
+  stop = startSyncListeners();
+  await vi.advanceTimersByTimeAsync(0);
+  const result = (payload: object) => (handlers.get('verenu:sync-pair-result') as unknown as (event: { payload: object }) => void)({ payload });
+  result({ uuid: 'a', ok: false, message: 'declined' });
+  result({ uuid: 'a', ok: true, name: 'Laptop', new: false, muting: false });
+  expect(syncStore.paired).toBeNull();
+  result({ uuid: 'a', ok: true, name: 'Laptop', new: true, muting: true });
+  // The device that typed the code reports the same pair a second time, without details.
+  result({ uuid: 'a', ok: true, message: 'Paired with Laptop' });
+  expect(syncStore.paired).toEqual({ uuid: 'a', name: 'Laptop', muting: true });
+  syncStore.paired = null;
+});

@@ -6,11 +6,13 @@
   import { unfold } from '../../../motion';
   import type { PairedDevice } from '../../../syncStore.svelte';
   import ConnectionEditor from './ConnectionEditor.svelte';
-  import { describeDevice, deviceIcon, relativeTime, type NextStep } from './deviceState';
+  import { REFUSES_MUTE, describeDevice, deviceIcon, howToAllowMute, relativeTime, type NextStep } from './deviceState';
 
-  let { device, now, syncing, blocked, removing, editing, onsync, onstep, onedit, onremove, onsaved }: {
+  let { device, now, mutes, syncing, blocked, removing, editing, onsync, onstep, onedit, onremove, onsaved }: {
     device: PairedDevice;
     now: number;
+    /** This device mutes the others while it records. */
+    mutes: boolean;
     /** This row asked for a sync. */
     syncing: boolean;
     /** Another row's sync is starting. */
@@ -77,6 +79,12 @@
     </div>
   {/if}
 
+  {#if mutes && device.refuses_mute}
+    <div class="problem" transition:unfold>
+      <p><strong><Icon name="warning" size={14} />{REFUSES_MUTE}.</strong> {howToAllowMute(device.name)}</p>
+    </div>
+  {/if}
+
   {#if editing}
     <div class="problem" transition:unfold>
       <ConnectionEditor {device} onclose={closeEditor} onsaved={() => { closeEditor(); onsaved(); }} />
@@ -101,6 +109,8 @@
   .sync-glyph.spin { animation: sync-spin 1s linear infinite; }
   .problem { margin-left: 54px; }
   .problem p { color: var(--ink-soft); font-size: 13px; line-height: 1.5; margin: 0; max-width: 60ch; overflow-wrap: anywhere; padding-top: 8px; text-wrap: pretty; }
+  .problem strong { color: var(--warning); font-weight: 500; }
+  .problem strong :global(svg) { display: inline-block; margin-right: 6px; vertical-align: -2px; }
   .problem-actions { align-items: flex-start; display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 0 4px; }
   .problem-actions :global(.disclosure) { min-width: 0; }
   .raw { color: var(--ink-mute); display: block; font-family: var(--mono); font-size: var(--fs-caption); line-height: 1.5; overflow-wrap: anywhere; padding: 4px 0; user-select: text; }

@@ -133,6 +133,15 @@ describe('settings search', () => {
     });
   });
 
+  it.each(['let other devices mute this one', 'mute this device', 'allow mute'])('finds the permission to be muted with "%s"', (query) => {
+    expect(searchSettings(query, ['sync'])[0]).toMatchObject({ label: 'Let my other devices mute this one', section: 'sync', target: 'sync-mute-allowed' });
+  });
+
+  it('offers both directions to someone who only types "mute"', () => {
+    const labels = searchSettings('mute my devices', ['sync']).map((entry) => entry.label);
+    expect(labels).toEqual(expect.arrayContaining(['Mute my other devices while I dictate', 'Let my other devices mute this one']));
+  });
+
   it('routes LAN device sync search to paired devices', () => {
     expect(searchSettings('LAN device sync', ['sync'])[0]).toMatchObject({
       label: 'LAN device sync',

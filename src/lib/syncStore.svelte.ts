@@ -37,6 +37,24 @@ export interface PairedDevice {
   connection_address?: string | null;
   /** The kind of network in use right now. */
   route?: 'lan' | 'tailscale' | null;
+  /** The device that introduced the two, until they have met directly. */
+  introduced_by?: string | null;
+  /** It did not let this device mute it the last time. */
+  refuses_mute?: boolean;
+}
+
+/**
+ * A device that a paired device knows. `asks` waits for an answer here, `asked` for the other
+ * person, `answered` for the device in the middle. The last five ended, and say why.
+ */
+export interface Introduction {
+  uuid: string;
+  name: string;
+  /** The paired device that knows both. */
+  via: string;
+  state: 'known' | 'asks' | 'asked' | 'answered' | 'declined' | 'expired' | 'gone' | 'full' | 'unmet';
+  /** Only offered where one looks for a device to add. */
+  quiet: boolean;
 }
 
 export interface PairingState {
@@ -54,12 +72,23 @@ export interface SyncStatus {
   pairing: PairingState | null;
   discovered: DiscoveredDevice[];
   peers: PairedDevice[];
+  introductions?: Introduction[];
   /** Why sync is not running on this device. */
   problem?: SyncReason | null;
   last_error_hint: string | null;
 }
 
+/** A device that was just paired for the first time. */
+export interface NewPair {
+  uuid: string;
+  name: string;
+  /** Both muting settings were turned on along with it. */
+  muting: boolean;
+}
+
 export const syncStore = $state({
+  /** Until someone has seen the message about it. */
+  paired: null as NewPair | null,
   loaded: false,
   status: null as SyncStatus | null,
 });
@@ -139,7 +168,8 @@ export function startSyncListeners(): () => void {
     listen<{ uuid: string; name: string }>('verenu:sync-pair-request', () => {
       poll.request();
     }),
-    listen<{ uuid: string; ok: boolean; message: string }>('verenu:sync-pair-result', () => {
+    listen<{ uuid: string; ok: boolean; message: string; name?: string; new?: boolean; muting?: boolean }>('verenu:sync-pair-result', ({ payload }) => {
+      if (payload.ok && payload.new) syncStore.paired = { uuid: payload.uuid, name: payload.name ?? 'your device', muting: !!payload.muting };
       poll.request();
     }),
     listen<{ tables: string[] }>('verenu:sync-data-changed', (event) => {

@@ -466,6 +466,9 @@ pub fn run() {
             let settings = crate::data::store::SettingsHandle::open(app.handle())
                 .map_err(std::io::Error::other)?;
             crate::legal_consent::install_network_settings(settings.clone());
+            if let Err(error) = crate::data::store::split_sync_muting(&settings) {
+                log::warn!("Failed to split the muting setting: {error}");
+            }
             let setting_text = |key: &str| {
                 settings
                     .get(key)
@@ -1125,6 +1128,8 @@ pub fn run() {
             commands::sync_now,
             commands::sync_pair_again,
             commands::sync_restart,
+            commands::sync_link_through,
+            commands::sync_decline_link,
             commands::sync_get_diagnostics,
             commands::android_get_platform_info,
             #[cfg(all(debug_assertions, feature = "android-local-testing", target_os = "android"))]

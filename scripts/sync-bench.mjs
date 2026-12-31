@@ -7,6 +7,7 @@
 //                                                  In `update`, both start on `--other`, the older one.
 //                               [--wall udp|answers]             a firewall that stops packets
 //                               [--icon file.png]                the icon in the `app` scenario
+//                               [--old 0|1|2]                    which device runs `--other` in `mixed`
 //                               [--retries 41] [--receipts 2352]   more records in `first` and `cut`
 //
 // Two devices run in separate network namespaces joined by a virtual cable. netem shapes
@@ -16,10 +17,12 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { introduce, mixed, through } from './sync-bench-three.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CORPUS = {
@@ -34,9 +37,9 @@ const LINKS = {
   onebar: { netem: 'delay 150ms rate 100kbit loss 3% limit 60', rttMs: 300 },
   quarter: { netem: 'delay 400ms rate 20kbit loss 10% limit 24', rttMs: 800 },
 };
-const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update', 'routes', 'nearby'];
-const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'];
-const ADDRESSES = ['100.64.0.1', '100.64.0.2'];
+const SCENARIOS = ['edits', 'dictation', 'app', 'idle', 'restart', 'detour', 'few', 'lot', 'first', 'cut', 'update', 'routes', 'nearby', 'limits', 'through', 'introduce', 'mixed'];
+const UUIDS = ['11111111-1111-4111-8111-111111111111', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', '99999999-9999-4999-8999-999999999999'];
+const ADDRESSES = ['100.64.0.1', '100.64.0.2', '100.64.0.3'];
 const HOME = ['192.168.50.1', '192.168.50.2'];
 
 const args = Object.fromEntries(process.argv.slice(2).join('\0').split(/(?:^|\0)--/).filter(Boolean)
@@ -139,9 +142,9 @@ class Device {
   async query(sql) { return (await this.send('query', { sql })).value; }
 
   /** Bytes and packets this device has put on the link, headers included. */
-  sent() {
+  sent(name = 'sent') {
     const [command, ...prefix] = [...this.enter, 'nft', '-j', 'list', 'counters'];
-    const counter = JSON.parse(execFileSync(command, prefix, { encoding: 'utf8' })).nftables.find((entry) => entry.counter).counter;
+    const counter = JSON.parse(execFileSync(command, prefix, { encoding: 'utf8' })).nftables.find((entry) => entry.counter?.name === name).counter;
     return { bytes: counter.bytes, packets: counter.packets };
   }
 
@@ -234,13 +237,15 @@ class Lab {
     for (;;) {
       // Slow links leave the cleanup cache out on purpose.
       const digests = await Promise.all(this.pair.map(async (device) => { const { cache, ...rest } = (await device.send('digest')).digest; return JSON.stringify(rest); }));
-      if (digests[0] === digests[1]) return true;
+      if (digests.every((digest) => digest === digests[0])) return true;
       if (Date.now() - started > limit) { log(`not equal: ${digests.join(' ')}`); return false; }
       await sleep(500);
     }
   }
 
   async teardown() {
+    const used = await Promise.all(this.pair.map(async (device) => (await device.send('status')).limits).map((asked) => asked.catch(() => null)));
+    if (used.some(Boolean)) this.record({ scenario: 'limits used at most, in percent', used });
     await Promise.all(this.pair.map((device) => device.stop()));
     if (args.keep) log(`kept ${this.root}`); else fs.rmSync(this.root, { recursive: true, force: true });
   }
@@ -336,6 +341,86 @@ class Lab {
     const moved = this.traffic(before);
     const scale = 3600_000 / (Date.now() - started);
     this.record({ scenario: 'idle', seconds, total: Math.round((moved.up + moved.down) * scale), out: Math.round(moved.up * scale), back: Math.round(moved.down * scale), packets: Math.round(moved.packets * scale) });
+  }
+
+  /** Every mix of "mute the others" and "let the others mute this one", spoken on each device in
+      turn. An older second device has a single setting for both. */
+  async muting() {
+    this.shape(LINKS[this.link].netem);
+    await this.devices(Number(args.seed ?? 1), { contexts: 1, terms: 1, history: 1, peerHistory: 1 });
+    const older = !!args.other;
+    const names = ['first', older ? 'older second' : 'second'];
+    const record = (step, ok, more = {}) => this.record({ scenario: 'muting', step, missed: ok ? 0 : 1, ...more });
+    const state = (index) => this.pair[index].send('muting');
+    const until = async (index, wanted, limit = 5000) => {
+      const started = Date.now();
+      for (;;) {
+        const seen = await state(index);
+        if (wanted(seen)) return { ms: Date.now() - started, seen };
+        if (Date.now() - started > limit) return { ms: null, seen };
+        await sleep(25);
+      }
+    };
+    const choose = async (index, asks, allows) => {
+      await this.pair[index].send('set', { key: 'sync_muting_enabled', value: asks });
+      if (!(older && index)) await this.pair[index].send('set', { key: 'sync_mute_allowed', value: allows });
+    };
+
+    await this.connect();
+    for (const index of older ? [0] : [0, 1]) {
+      const { ms, seen } = await until(index, ({ asks, allows }) => asks === true && allows === true);
+      record(`a new pair turns both on, ${names[index]} device`, ms !== null, seen);
+    }
+
+    for (const [firstAsks, firstAllows, secondAsks, secondAllows] of Array.from({ length: 16 }, (_, bits) => [1, 2, 4, 8].map((bit) => !!(bits & bit)))) {
+      if (older && secondAsks !== secondAllows) continue;
+      await choose(0, firstAsks, firstAllows);
+      await choose(1, secondAsks, secondAllows);
+      for (const [from, asks, allows] of [[0, firstAsks, secondAllows], [1, secondAsks, firstAllows]]) {
+        const to = 1 - from;
+        await this.pair[from].send('speak', { on: true });
+        let ok;
+        let ms;
+        if (asks && allows) {
+          ({ ms } = await until(to, ({ muted }) => muted));
+          // The answer is there as soon as the mute is, and nobody may show an old refusal.
+          ok = ms !== null && (older && from === 1 || (await until(from, ({ refused }) => refused === false)).ms !== null);
+        } else {
+          const told = !asks || (older && from === 1) || (await until(from, ({ refused }) => refused === true)).ms !== null;
+          await sleep(400);
+          ok = told && !(await state(to)).muted;
+        }
+        ok &&= !(await state(from)).muted;
+        await this.pair[from].send('speak', { on: false });
+        const released = await until(to, ({ muted }) => !muted);
+        record(`${names[from]} speaks, asks: ${asks}, the other allows: ${allows}`, ok && released.ms !== null, { muted_ms: ms, released_ms: ms === undefined ? undefined : released.ms });
+      }
+    }
+
+    await choose(0, true, true);
+    await choose(1, true, true);
+    await this.pair[0].send('speak', { on: true });
+    const muted = await until(1, (seen) => seen.muted);
+    await choose(1, false, false);
+    const freed = await until(1, (seen) => !seen.muted);
+    record('taking the permission back during a dictation ends the mute', muted.ms !== null && freed.ms !== null, { ms: freed.ms });
+    await this.pair[0].send('speak', { on: false });
+
+    await choose(0, false, false);
+    await this.pair[1].page(true);
+    const { code, error } = await this.pair[0].send('pair again', { uuid: this.pair[1].uuid });
+    const again = error ? { error } : await this.pair[1].send('accept', { code });
+    await this.pair[1].page(false);
+    await sleep(500);
+    const kept = await Promise.all([state(0), state(1)]);
+    record('pairing the same device again keeps the choice', !again.error && kept.every(({ asks, allows }) => asks !== true && allows !== true), { error: again.error, kept });
+
+    if (await this.pair[0].query('SELECT COUNT(*) FROM sync_peers') !== 1) record('still paired', false);
+    await this.pair[0].send('unpair', { uuid: this.pair[1].uuid });
+    await sleep(500);
+    await this.connect();
+    const fresh = await until(0, ({ asks, allows, refused }) => asks === true && allows === true && refused === false);
+    record('a removed device counts as new', fresh.ms !== null, fresh.seen);
   }
 
   /** The signal disappears, one device keeps working, then the signal returns. */
@@ -682,12 +767,80 @@ class Lab {
     this.shape(LINKS.perfect.netem);
   }
 
+  /** A stranger floods one device with connections and packets while a pair syncs. Then somebody
+      guesses codes. The pair has to stay as quick as before, and to stay a pair. */
+  async limits() {
+    await this.settledPair(Number(args.seed ?? 1), { history: 60, peerHistory: 20, terms: 40 });
+    const [a, b] = this.pair;
+    sh('ip addr add 100.64.0.9/24 dev link0');
+    const record = (step, ok, more = {}) => this.record({ scenario: 'limits', step, missed: ok ? 0 : 1, ...more });
+    const dictate = async () => {
+      const times = [];
+      for (let turn = 0; turn < 10; turn++) {
+        const [from, to] = turn % 2 ? [a, b] : [b, a];
+        const { at, uuid } = await from.send('dictate');
+        const seen = await to.send('wait', { sql: 'SELECT EXISTS(SELECT 1 FROM transcriptions WHERE uuid=?1)', value: uuid, timeout_ms: 20_000 });
+        times.push(seen.at ? Math.round((seen.at - at) / 1000) : null);
+        await sleep(700);
+      }
+      return times;
+    };
+    const usage = () => b.send('usage');
+    const calm = await dictate();
+    const before = await usage();
+    let opened = 0;
+    let refused = 0;
+    const sockets = new Set();
+    const open = () => {
+      if (sockets.size >= 200) return;
+      const socket = net.connect({ host: ADDRESSES[1], port: b.port, localAddress: '100.64.0.9' });
+      sockets.add(socket);
+      opened += 1;
+      socket.on('error', () => {});
+      socket.on('close', () => { sockets.delete(socket); refused += 1; });
+    };
+    const knocking = setInterval(() => { for (let count = 0; count < 5; count++) open(); }, 10);
+    const { createSocket } = await import('node:dgram');
+    const udp = createSocket('udp4');
+    await new Promise((resolve) => udp.bind(0, '100.64.0.9', resolve));
+    const junk = setInterval(() => { for (let count = 0; count < 20; count++) { const packet = Buffer.alloc(120, count); packet[0] = count % 2 ? 0xc0 : 7; udp.send(packet, b.port, ADDRESSES[1]); } }, 10);
+    const flooded = await dictate();
+    clearInterval(knocking);
+    clearInterval(junk);
+    udp.close();
+    const after = await usage();
+    for (const socket of sockets) socket.destroy();
+    record('flooded by a stranger', !flooded.includes(null), { calm, flooded, opened, refused, memory_kb: [before.memory_kb, after.memory_kb], cpu_ms: after.cpu_ms - before.cpu_ms });
+
+    const pairs = () => Promise.all([a, b].map((device) => device.query('SELECT COUNT(*) FROM sync_peers')));
+    const answers = [];
+    for (let guess = 1; guess <= 7; guess++) {
+      await b.page(true);
+      // It forgets its own count, as an attacker would.
+      if (guess === 6) { await a.stop(); await a.again(); await sleep(1500); }
+      const start = await a.send('pair again', { uuid: b.uuid });
+      if (start.error) { answers.push(start.error); continue; }
+      let phase;
+      for (let wait = 0; wait < 60; wait++) {
+        phase = (await a.send('status')).pairing;
+        if ((await b.send('status')).pairing?.phase === 'awaiting_code' || phase?.error) break;
+        await sleep(100);
+      }
+      answers.push(phase?.error ?? (await b.send('accept', { code: start.code === '000000' ? '000001' : '000000' })).error);
+      await sleep(300);
+    }
+    await b.page(false);
+    record('five wrong codes, then no more', answers.slice(0, 5).every((answer) => answer && !answer.includes('Too many')) && answers.slice(5).every((answer) => answer?.includes('Too many wrong codes')), { answers });
+    record('still a pair', !(await dictate()).includes(null) && (await pairs()).every((count) => count === 1) && await this.converge(20_000));
+  }
+
   async run(link, scenarios) {
     this.link = link;
+    if (scenarios.includes('muting')) { await this.muting(); await this.teardown(); scenarios = scenarios.filter((name) => name !== 'muting'); }
     const reps = Number(args.reps ?? 10);
     const history = Number(args.history ?? 2000);
     const limit = Number(args.limit ?? 1200) * 1000;
-    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby'].includes(name));
+    const steady = scenarios.filter((name) => !['first', 'cut', 'update', 'routes', 'nearby', 'limits', 'through', 'introduce', 'mixed'].includes(name));
     if (steady.length) {
       await this.settledPair(Number(args.seed ?? 1), {});
       this.shape(LINKS[link].netem);
@@ -709,6 +862,10 @@ class Lab {
     if (scenarios.includes('update')) { await this.update(); await this.teardown(); }
     if (scenarios.includes('routes')) { await this.routes(); await this.teardown(); }
     if (scenarios.includes('nearby')) { await this.nearby(); await this.teardown(); }
+    if (scenarios.includes('limits')) { await this.limits(); await this.teardown(); }
+    for (const three of [through, introduce, mixed]) {
+      if (scenarios.includes(three.name)) { await three(this, { Device, ADDRESSES, args, history, sleep, sh }); await this.teardown(); }
+    }
     if (scenarios.includes('cut')) { await this.first('cut', history, limit, true); await this.teardown(); }
   }
 }
