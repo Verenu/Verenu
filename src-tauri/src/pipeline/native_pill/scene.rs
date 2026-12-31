@@ -1,7 +1,7 @@
 //! Turns one moment of the engine into a picture. It paints what `draw` in
 //! `src/lib/pill/engine.ts` and the markup and styles of `PillApp.svelte` show.
 use super::engine::{row_at, Engine, ANGLE, BUTTON, CX, CY, FACE, FLIP, GLOW, HALF, INK, ROWS, SHOWN, STALE, THICK, VEIL, WORD, WORDS, X, Y};
-use super::glyphs::STROKES;
+use super::glyphs::{bent, STROKES};
 use super::icons::{self, boxed};
 use super::layout::{Button, Face, Tone, BUTTONS, LINE, RADIUS, ROW};
 use super::raster::{Area, Canvas, Paint, Place, Rgb, Round};
@@ -193,17 +193,25 @@ impl Scene<'_> {
         let cx = within(p[CX] + ox, pose.x - pose.sx, pose.w) + pose.sx;
         let cy = within(p[CY] + oy, pose.y - pose.sy, pose.h) + pose.sy;
         let ink = [p[INK], p[INK + 1], p[INK + 2]];
+        let glow_of = |i: usize| p[GLOW + i].clamp(0.0, 1.0) * p[VEIL];
         for i in 0..STROKES {
-            let glow = p[GLOW + i].clamp(0.0, 1.0) * p[VEIL];
+            let glow = glow_of(i);
             if glow < 0.02 {
                 continue;
             }
             let half = p[HALF + i].max(0.02);
-            let (sin, cos) = p[ANGLE + i].sin_cos();
-            let (x, y) = (cx + p[X + i], cy + p[Y + i]);
-            let line = [[x - cos * half, y - sin * half], [x + cos * half, y + sin * half]];
-            // Mixed with the body instead of see-through, so touching ends never show.
-            canvas.strokes(place, &[line], p[THICK + i].max(0.5), Paint::solid(mix(look.body, ink, glow)));
+            let (x, y, angle) = (p[X + i], p[Y + i], p[ANGLE + i]);
+            let mut stroke = |line: [[f64; 2]; 2], glow| {
+                let line = line.map(|[x, y]| [cx + x, cy + y]);
+                // Mixed with the body instead of see-through, so touching ends never show.
+                canvas.strokes(place, &[line], p[THICK + i].max(0.5), Paint::solid(mix(look.body, ink, glow)));
+            };
+            if engine.circle {
+                bent(i, [x, y], angle, half, glow_of).into_iter().for_each(|(line, glow)| stroke(line, glow));
+            } else {
+                let (sin, cos) = angle.sin_cos();
+                stroke([[x - cos * half, y - sin * half], [x + cos * half, y + sin * half]], glow);
+            }
         }
         canvas.unclip();
         let hair = super::springs::round(engine.scale).max(1.0) / engine.scale;

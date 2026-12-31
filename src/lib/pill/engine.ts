@@ -9,7 +9,7 @@ import { cardRows, MAX_ROWS, rowTime, troubleOf, troubleText, type Row } from '.
 import { isListening, isWorking, type PillView } from './controller';
 import type { PillEdge } from './edge';
 import { noticeOf } from './notices';
-import { clockwise, createGlyphs, FIELDS, STROKES, type GlyphName } from './glyphs';
+import { bent, clockwise, createGlyphs, FIELDS, STROKES, type GlyphName } from './glyphs';
 import {
   ANCHORS, BUTTONS, CANVAS_H, CANVAS_W, EDGE_GAP, LINE, RADIUS, ROW as ROW_H, TIME_W, describe, ellipsis, held, resized,
   type ButtonName, type Layout, type Tone,
@@ -221,6 +221,7 @@ export function createPillEngine(
     const bars = l.glyph === 'row' || l.glyph === 'column' || l.glyph === 'stack';
     voicing = isListening(state) && bars;
     chasing = l.glyph === 'spokes' ? 0.95 : l.glyph === 'ring' ? 0.8 : 0;
+    circle = l.glyph === 'ring' || l.glyph === 'dial';
     if (l.glyph === 'dial') {
       if (!filling) filled = 0;
       filling = true;
@@ -737,6 +738,8 @@ export function createPillEngine(
   }
 
   /* ---------- signals that move the strokes ---------- */
+  /** The strokes make up a circle, also while it fades away. */
+  let circle = false;
   let turn = 0;
   let spoken = 0;
   function sampleVoice(now: number, dt: number) {
@@ -821,19 +824,25 @@ export function createPillEngine(
     paint.lineCap = 'round';
     const cx = within(p[CX] + offX, x - sx, w) + sx;
     const cy = within(p[CY] + offY, y - sy, h) + sy;
-    for (let i = 0; i < STROKES; i++) {
-      const glow = Math.max(0, Math.min(1, p[GLOW + i])) * p[VEIL];
-      if (glow < 0.02) continue;
-      const half = Math.max(0.02, p[HALF + i]);
-      const dx = Math.cos(p[ANGLE + i]) * half;
-      const dy = Math.sin(p[ANGLE + i]) * half;
+    const glowOf = (i: number) => Math.max(0, Math.min(1, p[GLOW + i])) * p[VEIL];
+    const stroke = (x0: number, y0: number, x1: number, y1: number, glow: number) => {
       // Mixed with the body instead of see-through, so touching ends never show.
       paint.strokeStyle = `rgb(${mixed(0, glow)},${mixed(1, glow)},${mixed(2, glow)})`;
-      paint.lineWidth = Math.max(0.5, p[THICK + i]);
       paint.beginPath();
-      paint.moveTo(cx + p[X + i] - dx, cy + p[Y + i] - dy);
-      paint.lineTo(cx + p[X + i] + dx, cy + p[Y + i] + dy);
+      paint.moveTo(cx + x0, cy + y0);
+      // On a Mac, WebKit joins plain lines of one style and drops their round ends. This is no plain line.
+      paint.lineTo(cx + (x0 + x1) / 2, cy + (y0 + y1) / 2);
+      paint.lineTo(cx + x1, cy + y1);
       paint.stroke();
+    };
+    for (let i = 0; i < STROKES; i++) {
+      const glow = glowOf(i);
+      if (glow < 0.02) continue;
+      const half = Math.max(0.02, p[HALF + i]);
+      const x = p[X + i], y = p[Y + i], angle = p[ANGLE + i];
+      paint.lineWidth = Math.max(0.5, p[THICK + i]);
+      if (circle) bent(i, x, y, angle, half, glowOf, stroke);
+      else stroke(x - Math.cos(angle) * half, y - Math.sin(angle) * half, x + Math.cos(angle) * half, y + Math.sin(angle) * half, glow);
     }
     paint.restore();
     const hair = Math.max(1, Math.round(scale)) / scale;

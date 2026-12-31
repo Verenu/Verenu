@@ -40,6 +40,32 @@ fn piece([x1, y1, x2, y2]: [f64; 4], n: usize, i: usize, thickness: f64) -> Stro
     )
 }
 
+/// How far the strokes of the ring are from its centre.
+const RADIUS: f64 = 6.2;
+/// Short lines that a bent stroke is drawn with.
+const BITS: usize = 5;
+
+/// A stroke on the ring, which follows the circle and passes its light on to the next one, as
+/// short lines with their glow. `round` says how much of a circle there is where it is now.
+pub(super) fn bent(i: usize, [x, y]: [f64; 2], angle: f64, half: f64, glow: impl Fn(usize) -> f64) -> [([[f64; 2]; 2], f64); BITS] {
+    let (radius, around) = (x.hypot(y), y.atan2(x));
+    let along = (angle - around).sin();
+    let round = (1.0 - (radius - RADIUS).abs() / 1.5).max(0.0) * along * along;
+    let at = |part: f64| {
+        let (sin, cos) = (around + along.signum() * part * half / radius.max(1.0)).sin_cos();
+        let bend = |straight: f64, circle: f64| straight + (circle - straight) * round;
+        [bend(x + angle.cos() * part * half, cos * radius), bend(y + angle.sin() * part * half, sin * radius)]
+    };
+    std::array::from_fn(|bit| {
+        let part = |edge: usize| (bit + edge) as f64 / BITS as f64 * 2.0 - 1.0;
+        let middle = (part(0) + part(1)) / 2.0 * along.signum() * half / RADIUS;
+        // The strokes are numbered against the clock.
+        let next = if middle > 0.0 { (i + STROKES - 1) % STROKES } else { (i + 1) % STROKES };
+        let own = glow(i);
+        ([at(part(0)), at(part(1))], own + (glow(next) - own) * round * middle.abs() * STROKES as f64 / (PI * 2.0))
+    })
+}
+
 /// Where a stroke comes on the clock, counted clockwise from twelve.
 pub(super) fn clockwise(i: usize) -> usize {
     (20 - i) % STROKES
@@ -60,9 +86,9 @@ pub(super) fn glyph(name: Glyph, bar: f64, pitch: f64) -> [Stroke; STROKES] {
                 ..stroke(0.0, offset(i.clamp(3, 8)), 0.0, 0.0, bar)
             },
             // Twelve dots that join into a ring as a model loads.
-            Glyph::Dial => round(6.2, clock - PI / 2.0, 0.0, 1.8),
+            Glyph::Dial => round(6.2, clock - PI / 2.0, 0.0, 1.6),
             Glyph::Spokes => round(5.8, clock, 1.2, 1.6),
-            Glyph::Ring => round(6.2, clock - PI / 2.0, 1.62, 1.8),
+            Glyph::Ring => round(6.2, clock - PI / 2.0, 1.62, 1.6),
             Glyph::Check if i < 4 => piece([-5.0, 0.3, -1.6, 3.8], 4, i, 2.0),
             Glyph::Check => piece([-1.6, 3.8, 5.2, -3.8], 8, i - 4, 2.0),
             Glyph::Bang if i < 9 => piece([0.0, -5.6, 0.0, 1.1], 9, i, 2.1),

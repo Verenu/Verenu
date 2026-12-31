@@ -185,6 +185,8 @@ pub(super) struct Engine {
     voicing: bool,
     voiced: u32,
     chasing: f64,
+    /// The strokes make up a circle, also while it fades away.
+    pub(super) circle: bool,
     /// A model is loading, for this many seconds, and how much of its finish is left to show.
     filling: bool,
     filled: f64,
@@ -300,6 +302,7 @@ impl Engine {
             voicing: false,
             voiced: 0,
             chasing: 0.0,
+            circle: false,
             filling: false,
             filled: 0.0,
             bloom: 0.0,
@@ -424,6 +427,7 @@ impl Engine {
         let g = self.glyph(l.glyph);
         let bars = matches!(l.glyph, Glyph::Row | Glyph::Column | Glyph::Stack);
         self.voicing = self.state.is_listening() && bars;
+        self.circle = matches!(l.glyph, Glyph::Ring | Glyph::Dial);
         self.chasing = match l.glyph {
             Glyph::Spokes => 0.95,
             Glyph::Ring => 0.8,
