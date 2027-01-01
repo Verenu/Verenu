@@ -6,7 +6,12 @@
   // previous content at once instead of flashing the loading state while the refresh runs.
   let homeCache: { recents: CachedEntry[]; stats: CachedStats; hasMore: boolean } | null = null;
   let pruneWatched = false;
+
+  // One offer on Home at a time. The one for a second device waits for the next start once context
+  // groups were offered. An offer still open then is remembered, so Home does not swap the two.
+  const GROUPS_OFFER_KEY = 'verenu-home-groups';
   let offeredGroups = false;
+  try { offeredGroups = localStorage.getItem(GROUPS_OFFER_KEY) === 'open'; } catch { /* Then the two swap once. */ }
 
   /** Deleting history elsewhere must also drop the remembered rows, even while Home is not mounted. */
   function watchHistoryPruned() {
@@ -119,10 +124,15 @@
   let installedApps: InstalledApp[] = [];
   let installedAppsKnown = false;
   let suggestingGroups = false;
-  // One offer at a time. The one for a second device comes back with the next start of the app.
   let groupsOffered = offeredGroups;
-  $: if (suggestingGroups) rememberGroupsOffer();
-  function rememberGroupsOffer() { groupsOffered = offeredGroups = true; }
+  $: rememberGroupsOffer(suggestingGroups);
+  function rememberGroupsOffer(showing: boolean) {
+    if (showing) groupsOffered = offeredGroups = true;
+    try {
+      if (showing) localStorage.setItem(GROUPS_OFFER_KEY, 'open');
+      else localStorage.removeItem(GROUPS_OFFER_KEY);
+    } catch { /* As above. */ }
+  }
   /** The search and app the rows on screen answer. Empty for the whole history. */
   let resultsFor = '';
   let searchTimer: ReturnType<typeof setTimeout> | null = null;

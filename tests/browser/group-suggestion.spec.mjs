@@ -80,6 +80,14 @@ for (const phone of [false, true]) {
 
     test('takes no for an answer, also after a restart of the page', async ({ page, session }, info) => {
       await dictated(page, session, async () => {
+        await expect(card(page)).toBeVisible();
+        // While the offer is open, the next start does not show the other one first.
+        await page.addInitScript(() => {
+          new MutationObserver(() => { if (document.querySelector('.devices-card')) window.__sawDevices = true; }).observe(document, { childList: true, subtree: true });
+        });
+        await page.reload();
+        await expect(card(page)).toBeVisible();
+        expect(await page.evaluate(() => window.__sawDevices ?? false)).toBe(false);
         await card(page).getByRole('button', { name: 'No thanks', exact: true }).click();
         await expect(card(page)).toBeHidden();
         const notice = page.locator('.notices .notice', { hasText: 'No groups added.' });
