@@ -80,7 +80,8 @@ fn resolve_llama_server_binary(app: &AppHandle) -> anyhow::Result<PathBuf> {
         ];
 
         for candidate in candidates {
-            if candidate.is_file() {
+            let unfinished = candidate.parent().is_some_and(|dir| super::binary::unfinished_marker(dir).exists());
+            if candidate.is_file() && !unfinished {
                 return Ok(candidate);
             }
         }

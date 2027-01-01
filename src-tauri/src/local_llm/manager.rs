@@ -187,12 +187,12 @@ impl LocalLlmManager {
             let started_at = Instant::now();
             let result = download_model(&app_handle, &manifest, &root, Arc::clone(&cancel)).await;
             report.end(&app_handle, &result, cancel.load(Ordering::Relaxed));
-            if let Ok(mut guard) = manager.download_task.lock() {
-                *guard = None;
-            }
+            // Free again only after the leftovers are gone, or a new download could lose its first files to that.
+            let release = || if let Ok(mut guard) = manager.download_task.lock() { *guard = None; };
 
             match &result {
                 Ok(()) => {
+                    release();
                     log::info!(
                         "local-llm: download finished id={} elapsed_ms={}",
                         manifest.id,
@@ -228,6 +228,7 @@ impl LocalLlmManager {
                         );
                     })
                     .await;
+                    release();
 
                     if !was_cancelled {
                         crate::analytics::local_model_failed(&app_handle, err);
@@ -290,12 +291,12 @@ impl LocalLlmManager {
             let started_at = Instant::now();
             let result = ensure_llama_server_binary(&app_handle, &cancel).await;
             report.end(&app_handle, &result, cancel.load(Ordering::Relaxed));
-            if let Ok(mut guard) = manager.runtime_download.lock() {
-                *guard = None;
-            }
+            // Free again only after the leftovers are gone, or a new download could lose its first files to that.
+            let release = || if let Ok(mut guard) = manager.runtime_download.lock() { *guard = None; };
 
             match &result {
                 Ok(_) => {
+                    release();
                     log::info!(
                         "local-llm: runtime download finished elapsed_ms={}",
                         started_at.elapsed().as_millis()
@@ -317,6 +318,7 @@ impl LocalLlmManager {
                         super::binary::cleanup_failed_runtime_download(&runtime_root);
                     })
                     .await;
+                    release();
 
                     if !was_cancelled {
                         crate::analytics::local_model_failed(&app_handle, err);

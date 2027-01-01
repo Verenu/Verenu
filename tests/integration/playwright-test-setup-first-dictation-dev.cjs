@@ -335,6 +335,7 @@ const STARTER = 'moonshine-small';
       const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq'), transcription_provider: 'groq', transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' } });
       const choose = (group, name) => page.getByTestId('setup-choices').getByRole('radiogroup', { name: group }).getByRole('radio', { name, exact: true }).click();
       await expect(heading(page, 'Make it yours.')).toBeVisible();
+      await page.waitForTimeout(400); // setup ignores a click right after a screen change
       await choose('Writing', 'Strong');
       await expect(page.getByTestId('setup-sample')).toHaveText('We should ship it tomorrow.');
       await choose('Tone', 'Very casual');

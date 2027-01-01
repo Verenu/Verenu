@@ -31,8 +31,8 @@
   const download = $derived(flow.plan ? nextDownload(flow.plan, localSttStore.models) : null);
 
   function typed() {
-    // The first letters of a key say whose it is.
-    const match = providerOfKey(draft) ?? (/^sk-(?!or-|ant-)/.test(draft.trim()) ? 'openai' : null);
+    // The first letters of a key say whose it is. A bare "sk-" does not: several services use it.
+    const match = providerOfKey(draft) ?? (/^sk-(proj|svcacct)-/.test(draft.trim()) ? 'openai' : null);
     if (match && match !== flow.keyProvider) choose(match);
   }
 

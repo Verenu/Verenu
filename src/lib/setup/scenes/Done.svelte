@@ -60,7 +60,7 @@
       <button class="btn-quiet main" disabled={flow.finishing} onclick={() => flow.finish()}>{onlyWaiting ? 'Open Verenu' : 'Open Verenu anyway'}</button>
     </div>
     {@render problem()}
-    {#if !isAndroid && (onlyWaiting || onlyShortcut)}<Extras />{/if}
+    {#if !isAndroid}<Extras sends={onlyWaiting || onlyShortcut} />{/if}
   </div>
 {:else}
   <h1 tabindex="-1">{#if isAndroid}Tap the button above your keyboard.{:else}Hold <Chord /> in any app.{/if}</h1>

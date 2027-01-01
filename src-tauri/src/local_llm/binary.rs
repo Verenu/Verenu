@@ -187,7 +187,8 @@ pub fn is_runtime_installed(root: &Path) -> bool {
 }
 
 /// There while an install runs. The program can arrive before the libraries it needs, as with CUDA.
-fn unfinished_marker(root: &Path) -> PathBuf {
+#[cfg(not(target_os = "android"))]
+pub(super) fn unfinished_marker(root: &Path) -> PathBuf {
     root.join(".download-tmp").join("unfinished")
 }
 
