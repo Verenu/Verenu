@@ -155,3 +155,17 @@ async fn an_older_version_hears_that_the_group_offer_is_over_once_it_is_updated(
     sync(&a, &old).await;
     assert_eq!(old.host.settings.lock().unwrap().get(GROUP_SUGGESTION_DONE), Some(&true.into()));
 }
+
+#[tokio::test]
+async fn pairing_does_not_keep_out_the_answer_to_the_group_offer() {
+    use crate::data::store::GROUP_SUGGESTION_DONE;
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    a.host.settings.lock().unwrap().insert(GROUP_SUGGESTION_DONE.into(), true.into());
+    a.host.stamps.lock().unwrap().insert(GROUP_SUGGESTION_DONE.into(), (1, A.into()));
+    // What pairing does on a device that is set up and never got an answer.
+    for key in super::engine::settings_chosen_by_pairing() { b.host.stamps.lock().unwrap().insert(key, (50, B.into())); }
+    super::store::seed_setting_stamps(&b.db.lock().unwrap(), B, &super::engine::settings_chosen_by_pairing()).unwrap();
+    sync(&a, &b).await;
+    assert_eq!(b.host.settings.lock().unwrap().get(GROUP_SUGGESTION_DONE), Some(&true.into()));
+}
