@@ -12,9 +12,7 @@ use windows::{
     Win32::{
         Foundation::HMODULE,
         System::{
-            Diagnostics::Debug::{
-                GetErrorMode, SetErrorMode, SEM_FAILCRITICALERRORS, THREAD_ERROR_MODE,
-            },
+            Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS},
             LibraryLoader::{GetProcAddress, LoadLibraryW},
         },
     },
@@ -205,10 +203,12 @@ fn extend(window: &WebviewWindow, theme: Option<Theme>) -> Result<NativeMetrics,
     let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     let mut native = NativeMetrics::default();
     let dark = i32::from(resolved_dark(window, theme));
-    // A damaged DLL is an error for the log, not a message box that holds up the start. This is
-    // for the whole process, because Windows loads what a DLL needs on other threads.
-    unsafe { SetErrorMode(THREAD_ERROR_MODE(GetErrorMode()) | SEM_FAILCRITICALERRORS) };
-    let hr = unsafe { (bridge()?.enable)(hwnd, dark, &mut native) };
+    // A damaged DLL is an error for the log, not a message box that holds up the start. Windows
+    // loads DLLs on its own threads too, so this has to be the mode of the whole process.
+    let previous = unsafe { SetErrorMode(SEM_FAILCRITICALERRORS) };
+    let result = bridge().map(|bridge| unsafe { (bridge.enable)(hwnd, dark, &mut native) });
+    unsafe { SetErrorMode(previous) };
+    let hr = result?;
     if hr < 0 {
         return Err(format!(
             "AppWindowTitleBar initialization failed with HRESULT 0x{:08X}",
