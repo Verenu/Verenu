@@ -24,7 +24,7 @@
     const list: Missing[] = [];
     if (arriving) list.push({ id: 'model', name: `Speech model, ${Math.round(pace.progress * 100)}%`, why: 'The download carries on after you open Verenu.' });
     else if (kind === 'download-failed') list.push({ id: 'model', name: 'Speech model', why: 'The download stopped.', action: 'Try again', run: () => { flow.retryDownload(); flow.go('try'); } });
-    else if (kind === 'needs-key' || kind === 'key-rejected') list.push({ id: 'key', name: 'API key', why: kind === 'needs-key' ? 'No key is saved yet.' : 'The saved key was refused.', action: 'Add a key', run: () => flow.go('key') });
+    else if (kind === 'needs-key' || kind === 'key-rejected') list.push({ id: 'key', name: 'API key', why: kind === 'needs-key' ? 'No key is saved yet.' : 'That key was refused.', action: 'Add a key', run: () => flow.go('key') });
     else if (kind !== 'ready' && kind !== 'checking') {
       list.push(download
         ? { id: 'model', name: 'Speech model', why: 'It turns your voice into words. Free, no account.', action: `Download, ${sizeLabel(download.sizeMb)}`, run: () => { flow.chooseDevice(); flow.go(permissions.microphoneGranted ? 'try' : 'microphone'); } }

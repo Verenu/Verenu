@@ -874,8 +874,11 @@ describe('services', () => {
     await fireEvent.click(view.getByRole('radio', { name: /Groq/ }));
     expect(view.getByRole('alert').textContent).toContain("Groq didn't accept that key");
     expect(view.queryByRole('button', { name: 'Continue' })).toBeNull();
+    await fireEvent.input(view.getByLabelText('Groq API key'), { target: { value: 'gsk_placeholder' } });
+    await invoke('save_api_key', { provider: 'groq', key: 'gsk_from_settings' });
     window.dispatchEvent(new CustomEvent('verenu:api-key-saved', { detail: { provider: 'groq' } }));
     await waitFor(() => expect(view.getByRole('button', { name: 'Continue' })).toBeTruthy());
+    expect((view.getByLabelText('Groq API key') as HTMLInputElement).value).toBe('');
   });
 
   it('chooses no service for someone who quits before going on with one', async () => {
@@ -970,6 +973,25 @@ describe('own key', () => {
     expect(await flow.saveKey('gsk_wrong')).toBe(false);
     expect(flow.readiness.kind).toBe('key-rejected');
     expect(flow.canDictate).toBe(false);
+    expect(calls('save_api_key')).toEqual([]);
+  });
+
+  it('keeps the key that works when a new one is refused', async () => {
+    backend({ keys: { groq: true }, validation: 'invalid' });
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    const view = render(Key, { flow, onnext: () => {}, ondevice: () => {} });
+    const field = view.getByLabelText('Groq API key');
+    await fireEvent.input(field, { target: { value: 'gsk_wrong' } });
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain("didn't accept that key"));
+    expect(calls('save_api_key')).toEqual([]);
+    await fireEvent.input(field, { target: { value: '' } });
+    expect(view.queryByRole('alert')).toBeNull();
+    expect(view.getByRole('button', { name: 'Continue' })).toBeTruthy();
+    flow.go('try');
+    expect(flow.readiness.kind).toBe('ready');
   });
 
   it('accepts a key that cannot be checked right now', async () => {

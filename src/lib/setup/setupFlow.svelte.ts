@@ -110,7 +110,7 @@ export class SetupFlow {
   keys = $state<Partial<Record<ProviderId, boolean>>>({ local: true });
   keySaving = $state(false);
   keyError = $state('');
-  /** What each service said about its key. It holds until that key changes, whichever service is in view. */
+  /** What each service said about the last key pasted for it, whichever service is in view. A refused one is not stored. */
   private keyAnswers = $state<Partial<Record<KeyProvider, KeyCheck>>>({});
   readonly keyCheck = $derived<KeyCheck>(this.keyAnswers[this.keyProvider] ?? { status: 'idle', message: '' });
   private keyChecks: Partial<Record<KeyProvider, number>> = {};
@@ -232,7 +232,7 @@ export class SetupFlow {
       transcriptionFallbacks: this.speechFallbacks,
       language: this.language,
       keys: this.keys as Record<string, boolean>,
-      rejectedKeyProvider: this.keyCheck.status === 'invalid' ? this.keyProvider : null,
+      rejectedKeyProvider: this.keyCheck.status === 'invalid' && !this.hasKey ? this.keyProvider : null,
       speechModels: localSttStore.models,
       speechModelsLoaded: this.modelsLoaded,
       transcriptionState: localSttStore.state,
@@ -518,13 +518,27 @@ export class SetupFlow {
     return this.keyChecks[provider] = (this.keyChecks[provider] ?? 0) + 1;
   }
 
+  /** Checked first, like in Settings: a refused key is never stored, and never replaces one that works. */
   async saveKey(raw: string): Promise<boolean> {
     const key = raw.trim();
     const provider = this.keyProvider;
-    if (!key || this.keySaving) return false;
-    this.keySaving = true;
+    if (!key || this.keySaving || this.keyCheck.status === 'checking') return false;
     this.keyError = '';
     const check = this.forgetAnswer(provider);
+    this.keyAnswers[provider] = { status: 'checking', message: '' };
+    let result: KeyCheck;
+    try {
+      const answer = await invoke<KeyCheck>('validate_api_key', { provider, key });
+      result = { status: answer.status, message: answer.message };
+    } catch (err) {
+      result = { status: 'unknown', message: formatIpcError(err, 'Could not check this key') };
+    }
+    if (check !== this.keyChecks[provider]) return false;
+    if (result.status === 'invalid') {
+      this.keyAnswers[provider] = result;
+      return false;
+    }
+    this.keySaving = true;
     try {
       if (isAndroid) {
         await invoke('plugin:verenu-security|saveCredential', { provider, key })
@@ -537,24 +551,15 @@ export class SetupFlow {
       }
       this.keyRevision++;
       this.keys = { ...this.keys, [provider]: true };
+      this.keyAnswers[provider] = result;
     } catch (err) {
-      this.keyError = formatIpcError(err, 'Could not save your key on this device');
+      this.forgetAnswer(provider);
+      if (provider === this.keyProvider) this.keyError = formatIpcError(err, 'Could not save your key on this device');
       return false;
     } finally {
       this.keySaving = false;
     }
-    if (check !== this.keyChecks[provider]) return false;
-    this.keyAnswers[provider] = { status: 'checking', message: '' };
-    let result: KeyCheck;
-    try {
-      const answer = await invoke<KeyCheck>('validate_api_key', { provider, key });
-      result = { status: answer.status, message: answer.message };
-    } catch (err) {
-      result = { status: 'unknown', message: formatIpcError(err, 'Could not check this key') };
-    }
-    if (check !== this.keyChecks[provider]) return false;
-    this.keyAnswers[provider] = result;
-    return provider === this.keyProvider && result.status !== 'invalid';
+    return provider === this.keyProvider;
   }
 
   private values(baseline: Record<string, unknown>): Record<string, unknown> {

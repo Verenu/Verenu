@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import { openExternal } from '../../openExternal';
   import { computerWord } from '../words';
@@ -27,8 +27,8 @@
   /** Nobody has to look for the one that is picked. */
   const showsMore = $derived(unfolded || MORE_PROVIDERS.includes(flow.keyProvider));
   const checking = $derived(flow.keySaving || flow.keyCheck.status === 'checking');
-  const refused = $derived(flow.keyCheck.status === 'invalid');
-  const saved = $derived(flow.hasKey && !refused && !draft.trim());
+  const saved = $derived(flow.hasKey && !draft.trim());
+  const refused = $derived(flow.keyCheck.status === 'invalid' && !saved);
   const download = $derived(flow.plan ? nextDownload(flow.plan, localSttStore.models) : null);
 
   function typed() {
@@ -50,6 +50,13 @@
 
   let gone = false;
   onDestroy(() => { gone = true; });
+
+  onMount(() => {
+    // Saved in Settings, so what is still in the field must not replace it.
+    const heard = (event: Event) => { if ((event as CustomEvent<{ provider?: string } | null>).detail?.provider === flow.keyProvider) draft = ''; };
+    window.addEventListener('verenu:api-key-saved', heard);
+    return () => window.removeEventListener('verenu:api-key-saved', heard);
+  });
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
