@@ -603,6 +603,22 @@ describe('on-device AI clean-up', () => {
     expect(flow.cleanupOffer?.id ?? null).toBe(id);
   });
 
+  it('offers a smaller model when the language brings a larger speech model', async () => {
+    backend({ ramMb: 4800, settings: { ...READY, transcription_language: 'zh' } });
+    const stop = startLocalLlmListeners();
+    await tick();
+    const { flow } = await start();
+    flow.chooseDevice();
+    expect(flow.cleanupOffer?.id).toBe('qwen2.5-1.5b-instruct');
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.language = 'en';
+    await waitFor(() => expect(cleanupDownload.planned).toBeNull());
+    expect(flow.cleanupOffer?.id).toBe('qwen2.5-0.5b-instruct');
+    await sentence();
+    stop();
+  });
+
   it('uses a model that is here already without a download', async () => {
     backend({ cleanupHere: 'qwen2.5-1.5b-instruct', engineHere: true, settings: READY });
     const { flow } = await start();

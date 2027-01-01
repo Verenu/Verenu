@@ -18,6 +18,12 @@ export function cleanupModelFor({ hardware, models, speechMb }: { hardware: Hard
   return fitting.find((model) => model.is_downloaded) ?? fitting[0] ?? null;
 }
 
+/** False once a model they agreed to no longer fits, because the speech model next to it has changed. */
+export const cleanupModelFits = (id: string, { hardware, models, speechMb }: { hardware: Hardware; models: LocalLlmModelInfo[]; speechMb: number }): boolean => {
+  const model = models.find((known) => known.id === id);
+  return !model || fitsHardware(hardware, [speechMb, model.size_mb]);
+};
+
 /** The model someone agreed to download. Per device, like the models, and dropped as soon as it is here. */
 const FLAG = 'verenu-cleanup-download';
 /** The level they want with it. Settings only learn it once dictation works, which can take longer than the app stays open. */
@@ -157,7 +163,13 @@ class CleanupDownload {
       engine && localLlmStore.runtime.is_downloading && cancelLocalLlmRuntimeDownload(),
     ]).finally(() => { this.stopping = false; });
     // The backend cleans up after it says yes. Starting before that would join the download that is ending.
-    for (let tries = 0; tries < 100 && cancelPending(id); tries++) await new Promise((resolve) => setTimeout(resolve, 100));
+    for (let idle = 0; idle < 3 && cancelPending(id);) {
+      for (let i = 0; i < 10 && cancelPending(id); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+      if (!cancelPending(id)) return;
+      await Promise.all([refreshLocalLlmState(), refreshLocalLlmRuntimeInfo()]);
+      // It can have ended just before it was told to stop, and then nothing reports that.
+      idle = localLlmStore.state.downloading_model_id === id || localLlmStore.runtime.is_downloading ? 0 : idle + 1;
+    }
   }
 
   /** Someone stopped or removed it elsewhere, such as in Settings. Null is the engine. */

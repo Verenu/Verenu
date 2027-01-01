@@ -432,11 +432,16 @@ const STARTER = 'moonshine-small';
       const page = await open({ consent: 'unanswered' });
       await expect(button(page, 'Get started')).toBeVisible({ timeout: 15_000 });
       await page.waitForTimeout(400);
-      await button(page, 'Get started').click();
       const accept = button(page, 'Accept');
-      await expect(accept).toBeVisible();
-      await page.waitForTimeout(400);
-      await accept.dispatchEvent('click', { detail: 2 });
+      // Timed in the page: on a busy machine the way there and back takes longer than a double-click.
+      const second = page.evaluate(async () => {
+        const find = () => [...document.querySelectorAll('[data-testid="setup"] button')].find(node => node.textContent.trim() === 'Accept');
+        while (!find()) await new Promise(requestAnimationFrame);
+        await new Promise(resolve => setTimeout(resolve, 400));
+        find().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+      });
+      await button(page, 'Get started').click();
+      await second;
       await page.waitForTimeout(150);
       await expect(accept).toBeEnabled();
       await expect(heading(page, 'First, the small print.')).toBeVisible();

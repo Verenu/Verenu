@@ -11,7 +11,7 @@ import { isAndroid, isMac } from '../platform';
 import { loadHotkey } from '../hotkey.svelte';
 import { downloadLocalModel, localSttStore, refreshLocalModels, refreshLocalState } from '../localSttStore.svelte';
 import { localLlmStore } from '../localLlmStore.svelte';
-import { cleanupDownload, cleanupModelFor, refreshCleanupModels } from './cleanupDownload.svelte';
+import { cleanupDownload, cleanupModelFits, cleanupModelFor, refreshCleanupModels } from './cleanupDownload.svelte';
 import { setAppearanceMode } from '../appearanceActions';
 import { migrateSpeechPicks, splitModelId } from '../components/settings/models';
 import { getHardware, type Hardware } from '../components/settings/modelPresets';
@@ -190,14 +190,17 @@ export class SetupFlow {
     if (this.engine === 'saved') return splitModelId(this.savedModels.cleanup)?.provider === 'local';
     return this.engine === 'device' || (this.engine === 'key' && !setupProvider(this.keyProvider).cleans);
   });
+  /** What the speech model takes, so the cleanup model has to fit next to it. */
+  private readonly speechMb = $derived.by(() => {
+    const speech = this.speechModel ? splitModelId(this.speechModel) : null;
+    return (this.engine === null ? this.plan?.main.sizeMb
+      : speech?.provider === 'local' ? localSttStore.models.find((model) => model.id === speech.model)?.size_mb : 0) ?? 0;
+  });
   /** The AI cleanup this machine can run. Undefined while unknown, null when it cannot run any. */
   readonly cleanupOffer = $derived.by(() => {
     if (this.localSupported === null || !this.hardware || !this.cleanupModelsLoaded) return undefined;
     if (!this.localSupported) return null;
-    const speech = this.speechModel ? splitModelId(this.speechModel) : null;
-    const speechMb = this.engine === null ? this.plan?.main.sizeMb
-      : speech?.provider === 'local' ? localSttStore.models.find((model) => model.id === speech.model)?.size_mb : 0;
-    return cleanupModelFor({ hardware: this.hardware, models: localLlmStore.models, speechMb: speechMb ?? 0 });
+    return cleanupModelFor({ hardware: this.hardware, models: localLlmStore.models, speechMb: this.speechMb });
   });
   private readonly cleanupModel = $derived.by(() => {
     if (this.wantsLocalCleanup && this.pickedCleanup) return `local/${this.pickedCleanup}`;
@@ -270,6 +273,12 @@ export class SetupFlow {
         cleanupDownload.reconnected();
         if (cleanupDownload.error && this.wantsLocalCleanup) this.downloadCleanup();
       });
+    });
+
+    $effect(() => {
+      // Another language can bring a larger speech model. Then the row offers what fits next to that one.
+      if (!this.loaded || !this.pickedCleanup || !this.wantsLocalCleanup || this.cleanupOffer === undefined || !this.hardware) return;
+      if (!cleanupModelFits(this.pickedCleanup, { hardware: this.hardware, models: localLlmStore.models, speechMb: this.speechMb })) untrack(() => this.cancelCleanup());
     });
 
     $effect(() => {
