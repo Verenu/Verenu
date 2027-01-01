@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { appStore } from '../../stores';
   import { loadSettingsSnapshot, saveSetting } from '../../settings';
   import { DEFAULT_SEND_PHRASE } from '../../sendPhrase';
   import { openSetupSettings } from '../../settingsNavigation';
@@ -11,7 +11,8 @@
   let on = $state(false);
   let error = $state('');
 
-  onMount(() => {
+  $effect(() => {
+    void appStore.settingsOpen; // both can change there
     void loadSettingsSnapshot().then((saved) => {
       phrase = saved.send_phrase || DEFAULT_SEND_PHRASE;
       on = saved.send_phrase_enabled === true;

@@ -431,10 +431,8 @@ export class SetupFlow {
   downloadCleanup() {
     const id = this.pickedCleanup ?? this.cleanupOffer?.id;
     if (!id) return;
-    if (!this.pickedCleanup && (this.cleanupLevel === 'none' || this.cleanupLevel === 'rules')) {
-      if (this.cleanup === 'none') cleanupDownload.rememberOff();
-      this.cleanup = 'medium';
-    }
+    if (!this.pickedCleanup) cleanupDownload.rememberOff(this.cleanup === 'none');
+    if (!this.pickedCleanup && (this.cleanupLevel === 'none' || this.cleanupLevel === 'rules')) this.cleanup = 'medium';
     this.pickedCleanup = id;
     void cleanupDownload.start(id);
   }
@@ -442,6 +440,7 @@ export class SetupFlow {
   cancelCleanup() {
     this.pickedCleanup = null;
     if (this.cleanup !== 'none') this.cleanup = cleanupDownload.wasOff ? 'none' : null;
+    cleanupDownload.rememberOff(false);
     void cleanupDownload.cancel();
   }
 

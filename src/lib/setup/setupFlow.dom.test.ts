@@ -485,6 +485,11 @@ describe('on-device AI clean-up', () => {
     again.cancelCleanup();
     expect(again.cleanupLevel).toBe('none');
     await sentence();
+    again.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await cancelLocalLlmRuntimeDownload();
+    await waitFor(() => expect(again.cleanupLevel).toBe('none'));
+    await sentence();
     stop();
   });
 

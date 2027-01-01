@@ -30,7 +30,7 @@ const FLAG = 'verenu-cleanup-download';
 const LEVEL_FLAG = 'verenu-cleanup-level';
 /** The cleanup model that was saved last, to see after a restart whether someone chose another one since. */
 const BEFORE_FLAG = 'verenu-cleanup-before';
-/** They had no clean-up at all before this download. Cancelling goes back to that. */
+/** They had no clean-up at all before this download. Cancelling goes back to that, so setup clears it and not `forget`. */
 const OFF_FLAG = 'verenu-cleanup-was-off';
 
 function read(key: string): string | null {
@@ -68,7 +68,7 @@ class CleanupDownload {
   rememberLevel(level: string | null): void { if (level) write(LEVEL_FLAG, level); else remove(LEVEL_FLAG); }
 
   get wasOff(): boolean { return read(OFF_FLAG) !== null; }
-  rememberOff(): void { write(OFF_FLAG, '1'); }
+  rememberOff(off: boolean): void { if (off) write(OFF_FLAG, '1'); else remove(OFF_FLAG); }
 
   rememberSaved(model: string): void { if (this.planned) write(BEFORE_FLAG, model); }
   /** Settings hold another choice than the one this download was for, or that was there before it. */
@@ -160,7 +160,6 @@ class CleanupDownload {
     this.retry = false;
     remove(FLAG);
     remove(BEFORE_FLAG);
-    remove(OFF_FLAG);
     remove(LEVEL_FLAG);
   }
 
