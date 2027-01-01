@@ -703,22 +703,22 @@ pub(crate) fn last_audio_level() -> f32 {
     f32::from_bits(audio_level_cell().load(std::sync::atomic::Ordering::Relaxed))
 }
 
-/// Android's `SystemClock.uptimeMillis()`.
+/// The clock behind Android's `SystemClock.uptimeMillis()`.
 #[cfg(unix)]
-fn uptime_ms() -> u64 {
+fn uptime() -> Duration {
     let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
-    time.tv_sec as u64 * 1000 + time.tv_nsec as u64 / 1_000_000
+    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
 }
 
 #[cfg(not(unix))]
-fn uptime_ms() -> u64 {
-    0
+fn uptime() -> Duration {
+    Duration::ZERO
 }
 
-fn at_uptime(ms: u64) -> Instant {
-    let now = Instant::now();
-    now.checked_sub(Duration::from_millis(uptime_ms().saturating_sub(ms))).unwrap_or(now)
+/// When the uptime was `then`, given that it is `uptime` at `now`.
+fn at_uptime(then: Duration, now: Instant, uptime: Duration) -> Instant {
+    now.checked_sub(uptime.saturating_sub(then)).unwrap_or(now)
 }
 
 async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
@@ -922,7 +922,7 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let Some(tapped) = serde_json::from_slice::<Value>(&req.body).ok().and_then(|body| body["uptimeMs"].as_u64()) else {
                 return err(400, "Bad Request", "uptimeMs is missing");
             };
-            sync.overrule_mutes(at_uptime(tapped));
+            sync.overrule_mutes(at_uptime(Duration::from_millis(tapped), Instant::now(), uptime()));
             ok(json!({}))
         }
         ("POST", "/v1/pill/position") => {
@@ -1503,16 +1503,29 @@ mod tests {
         assert!(body["pendingInsertion"].is_null());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_tap_keeps_its_time_however_long_the_request_takes() {
-        let tapped = uptime_ms();
+        let start = Instant::now();
+        let at = |micros: u64| start + Duration::from_micros(micros);
+        // The uptime is 100 ms at the start. Android rounds a tap 0.1 ms later down to 100 ms.
+        let tapped = Duration::from_millis(100);
+        for handled in [100, 900, 20_900, 3_000_000] {
+            let counted = at_uptime(tapped, at(handled), tapped + Duration::from_micros(handled));
+            assert_eq!(counted, start);
+            assert!(counted < at(500), "a device that joined after the tap is not part of it");
+        }
+        assert_eq!(at_uptime(tapped, start, Duration::from_millis(99)), start, "never in the future");
+    }
+
+    // macOS keeps `Instant` on another clock.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn the_uptime_runs_with_the_clock_of_the_mutes() {
+        let (before, uptime_before) = (Instant::now(), uptime());
         std::thread::sleep(Duration::from_millis(20));
-        let joined = Instant::now();
-        std::thread::sleep(Duration::from_millis(20));
-        let counted = at_uptime(tapped);
-        assert!(counted < joined, "a device that joined after the tap is not part of it");
-        assert!(joined - counted < Duration::from_secs(5));
+        let (uptime_after, after) = (uptime(), Instant::now());
+        let passed = uptime_after - uptime_before;
+        assert!(passed >= Duration::from_millis(20) && passed <= after - before);
     }
 
     #[tokio::test]

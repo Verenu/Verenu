@@ -661,16 +661,15 @@ class VerenuAccessibilityService : AccessibilityService(), VerenuOverlayView.Lis
         showMutedBy(null)
     }
 
-    override fun onPillUnmute() {
+    override fun onPillUnmute(uptimeMs: Long) {
         if (heard || mutedBy == null) return
         heard = true
-        val tappedAtMs = SystemClock.uptimeMillis()
         unmuteAnsweredAtMs = Long.MAX_VALUE
         applyOverlayPresentation()
         mainHandler.postDelayed(endHeard, HEARD_MS)
         runOnBridge {
             try {
-                bridge.unmute(tappedAtMs)
+                bridge.unmute(uptimeMs)
             } finally {
                 // If it did not work, the next state names the device again.
                 unmuteAnsweredAtMs = SystemClock.elapsedRealtime()
