@@ -73,7 +73,7 @@ impl Device {
 }
 
 /// A running link between two devices.
-pub(super) struct Joined { handles: [Handle; 2], bytes: Arc<[AtomicU64; 2]>, messages: Arc<AtomicUsize>, settled: watch::Receiver<[bool; 2]>, tasks: Vec<tokio::task::JoinHandle<anyhow::Result<()>>>, applied: Arc<Mutex<[usize; 2]>>,
+pub(super) struct Joined { pub(super) handles: [Handle; 2], bytes: Arc<[AtomicU64; 2]>, messages: Arc<AtomicUsize>, settled: watch::Receiver<[bool; 2]>, tasks: Vec<tokio::task::JoinHandle<anyhow::Result<()>>>, applied: Arc<Mutex<[usize; 2]>>,
     /// What each device showed of a big sync.
     seen: Arc<Mutex<[Vec<View>; 2]>> }
 
