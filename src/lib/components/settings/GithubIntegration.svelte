@@ -127,14 +127,14 @@
 {#snippet details()}
   <dl class="int-facts">
     <dt>Reads</dt><dd>{githubState.snapshot?.warning ? 'Your public commits' : 'Your public contribution calendar, without signing in'}</dd>
-    <dt>Sends</dt><dd>Only your username, to GitHub. Your dictated text stays on this device.</dd>
+    <dt>Sends</dt><dd>Only your username, to GitHub. Your paired devices get it too, with the daily counts. Nothing from your dictations goes to GitHub.</dd>
   </dl>
 {/snippet}
 
 {#if confirmDisconnect !== null}
   <IntegrationConfirmDialog
     title={`Disconnect @${confirmDisconnect}?`}
-    body="Verenu forgets this account and the contributions it saved on this device. Insights stops showing them until you connect again."
+    body="Verenu forgets this account and its saved contributions, here and on your paired devices. Insights stops showing them until you connect again."
     confirmLabel={saving ? 'Disconnecting…' : 'Disconnect'}
     busy={saving}
     oncancel={() => (confirmDisconnect = null)}

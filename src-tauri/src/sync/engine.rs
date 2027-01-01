@@ -31,6 +31,7 @@ pub struct SnapshotProgress {
 
 pub const SYNCABLE_SETTINGS: &[&str] = &[
     store::TRANSCRIPTION_LANGUAGE,
+    store::GITHUB_USERNAME,
     store::CLEANUP_ENABLED,
     store::VOICE_COMMANDS_ENABLED,
     store::SEND_PHRASE_ENABLED,
@@ -44,6 +45,12 @@ pub const SYNCABLE_SETTINGS: &[&str] = &[
     store::VERENU_SERVICE_CHECKS_ENABLED,
 ];
 
+/// The settings that count as chosen when two devices pair. The GitHub username does not, or an
+/// empty one would keep out the one that the other device has.
+pub(super) fn settings_chosen_by_pairing() -> Vec<String> {
+    SYNCABLE_SETTINGS.iter().filter(|key| **key != store::GITHUB_USERNAME).map(|key| key.to_string()).collect()
+}
+
 const UNRESOLVED_APP_PREFIX: &str = "?::";
 const NATURAL_KEY_TOMBSTONE_TABLE: &str = "dictionary_natural_key";
 const USER_DELETED_TRANSCRIPTION: &str = word_counts::USER_DELETED;
@@ -51,6 +58,8 @@ const USER_DELETED_TRANSCRIPTION: &str = word_counts::USER_DELETED;
 const WORD_COUNTS_SINCE: u32 = 4;
 /// The data version that takes news.
 const NEWS_SINCE: u32 = 5;
+/// The data version that takes the GitHub username.
+const GITHUB_SINCE: u32 = 6;
 const VOCABULARY_POLICY: &str = "vocabulary_expiration_policy";
 const VOCABULARY_TOPOLOGY: &str = "vocabulary_expiration_topology";
 
@@ -3876,7 +3885,9 @@ pub fn apply_settings_exchange(
 /// Settings, vocabulary policy and word counts as separate values, so that only the ones
 /// that changed are sent. `version` is the data version of the other device, once it is known.
 pub(super) fn shared_items(conn: &Connection, settings: Vec<SettingRecord>, version: Option<u32>) -> Result<Vec<Item>> {
-    let mut items: Vec<Item> = settings.into_iter().chain([vocabulary_policy(conn)?])
+    // An older version would drop the username, and would not get it again once it is updated.
+    let knows_github = version.is_some_and(|version| version >= GITHUB_SINCE);
+    let mut items: Vec<Item> = settings.into_iter().filter(|record| knows_github || record.key != store::GITHUB_USERNAME).chain([vocabulary_policy(conn)?])
         .map(|record| Item { key: format!("setting:{}", record.key), ts_ms: record.ts_ms, origin: record.origin, value: record.value }).collect();
     let plain = |key: String, value: serde_json::Value| Item { key, ts_ms: 0, origin: String::new(), value };
     for entry in serde_json::from_value::<Vec<VocabularyTopology>>(vocabulary_topology(conn)?.value)? {
@@ -3904,11 +3915,12 @@ pub(super) fn apply_shared_items(conn: &Connection, host: &dyn SyncHost, peer: &
     let own = sync_store::self_uuid(conn)?.unwrap_or_default();
     let mut settings = Vec::new();
     let mut topology = Vec::new();
+    let mut news = Vec::new();
     for item in items {
         if let Some(key) = item.key.strip_prefix("setting:") {
             settings.push(SettingRecord { key: key.into(), value: item.value.clone(), ts_ms: item.ts_ms, origin: item.origin.clone() });
         } else if let Some(key) = item.key.strip_prefix("news:") {
-            host.hear_news(key, &item.value);
+            news.push((key, &item.value));
         } else if item.key.starts_with("topology:") {
             topology.push(item.value.clone());
         } else if let Some((kind @ ("count" | "stats"), device)) = item.key.split_once(':') {
@@ -3921,6 +3933,8 @@ pub(super) fn apply_shared_items(conn: &Connection, host: &dyn SyncHost, peer: &
         }
     }
     let changed = apply_settings_exchange(conn, host, &settings)? + usize::from(apply_vocabulary_policy(conn, peer, &settings)?);
+    // Contributions are only taken for the username, which may have come along.
+    for (key, value) in news { host.hear_news(key, value); }
     if !topology.is_empty() {
         // The other device does not send back a policy it took over, only that it has it now.
         for entry in serde_json::from_value::<Vec<VocabularyTopology>>(topology.clone().into())?.iter().filter(|entry| entry.device == peer) {

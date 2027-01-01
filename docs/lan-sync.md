@@ -510,8 +510,16 @@ shared values as settings (`news:` in `engine.rs`).
 - **Nobody there.** A device that knows nothing recent asks GitHub. After a start, it first
   gives its paired devices 20 seconds to say what they know. **Check for updates** always
   asks GitHub.
-- **Older versions.** A device from before data version 5 is told nothing and keeps asking
-  GitHub itself. It gets the latest answer once it is updated.
+- **Contributions.** `news:github` holds the username, when GitHub was asked, the last day,
+  and 90 daily counts, less than 400 bytes. A device takes it only for its own username and
+  its own day, and then does not ask for an hour. Counts from the public commit search are
+  not shared.
+- **GitHub username.** It is a synced setting, and the last change wins. Pairing does not
+  count as a change, so a device without a username takes the one of the other. A login or
+  token is never sent.
+- **Older versions.** A device from before data version 5 is told nothing, one from before
+  version 6 nothing about the username and contributions. They keep asking GitHub
+  themselves. They get the latest answer once they are updated.
 
 ### Devices without the link
 

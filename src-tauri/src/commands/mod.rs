@@ -12,7 +12,7 @@ pub(crate) const LOCAL_MODELS_UNAVAILABLE_ON_MACOS_INTEL: &str =
 mod analytics;
 mod android;
 mod contexts;
-mod github;
+pub(crate) mod github;
 mod history;
 mod library;
 mod local_llm;

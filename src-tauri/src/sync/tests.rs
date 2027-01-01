@@ -612,6 +612,7 @@ pub(super) struct TestHost {
     quota: Option<super::limits::Quota>,
     settings: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
     stamps: std::sync::Mutex<std::collections::HashMap<String, (i64, String)>>,
+    pub(super) contributions: std::sync::Mutex<Option<serde_json::Value>>,
     pub(super) answers: std::sync::Mutex<serde_json::Value>,
     setting_batch_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     fail_setting_batch: bool,
@@ -629,6 +630,7 @@ impl TestHost {
             quota: None,
             settings: Default::default(),
             stamps: Default::default(),
+            contributions: Default::default(),
             answers: Default::default(),
             setting_batch_calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             fail_setting_batch: false,
@@ -638,6 +640,15 @@ impl TestHost {
     pub(super) fn set_badges(&mut self, badges: std::sync::Arc<super::badges::Badges>) { self.badges = Some(badges); }
     pub(super) fn clear_badges(&mut self) { self.badges = None; }
     pub(super) fn set_data_versions(&mut self, versions: (u32, u32)) { self.data_versions = versions; }
+
+    pub(super) fn github_username(&self) -> String {
+        self.settings.lock().unwrap().get(crate::data::store::GITHUB_USERNAME).and_then(|name| name.as_str().map(str::to_owned)).unwrap_or_default()
+    }
+
+    pub(super) fn set_github_username(&self, name: &str, stamp: (i64, &str)) {
+        self.settings.lock().unwrap().insert(crate::data::store::GITHUB_USERNAME.into(), name.into());
+        self.stamps.lock().unwrap().insert(crate::data::store::GITHUB_USERNAME.into(), (stamp.0, stamp.1.into()));
+    }
 
     fn with_db_probe(mut self, db: &DbHandle) -> Self {
         self.db_probe = Some(db.clone());
@@ -669,9 +680,17 @@ impl SyncHost for TestHost {
 
     fn badges(&self) -> Option<std::sync::Arc<super::badges::Badges>> { self.badges.clone() }
 
-    fn news(&self) -> Vec<(String, serde_json::Value)> { crate::api::update_answers::told(&self.answers.lock().unwrap()) }
+    fn news(&self) -> Vec<(String, serde_json::Value)> {
+        let contributions = self.contributions.lock().unwrap().clone().and_then(|cache| crate::commands::github::told(cache, &self.github_username()));
+        crate::api::update_answers::told(&self.answers.lock().unwrap()).into_iter().chain(contributions.map(|value| ("github".into(), value))).collect()
+    }
 
     fn hear_news(&self, key: &str, value: &serde_json::Value) {
+        if key == "github" {
+            let mut cache = self.contributions.lock().unwrap();
+            if let Some(new) = crate::commands::github::heard(cache.clone(), &self.github_username(), value, &crate::commands::github::Here::read()) { *cache = Some(new); }
+            return;
+        }
         let mut answers = self.answers.lock().unwrap();
         if let Some(new) = crate::api::update_answers::heard(answers.clone(), key, value, chrono::Utc::now().timestamp()) { *answers = new; }
     }
