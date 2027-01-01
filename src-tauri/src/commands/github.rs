@@ -269,7 +269,7 @@ pub async fn get_github_username_suggestion() -> Result<Option<GithubUsernameSug
     run_blocking("github_username_suggestion", move || {
         let _consent = consent;
         #[cfg(not(target_os = "android"))]
-        {
+        if crate::api::github_access::Site::Web.is_real() {
             let args = ["api", "--hostname", "github.com", "user", "--jq", ".login"];
             let username = command_username("gh", &args, 8);
             #[cfg(target_os = "macos")]
@@ -419,6 +419,7 @@ pub async fn get_github_commits(
         },
         manual_refresh,
         cancel_on_generation_change(refresh_generation, refresh_cancellation, async {
+            if let Some(limited) = crate::api::github_access::must_wait().filter(|_| !manual_refresh) { return Err(limited.to_string()); }
             match tokio::time::timeout(
                 std::time::Duration::from_secs(60),
                 crate::api::github::fetch_commits(&username),

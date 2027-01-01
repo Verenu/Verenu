@@ -17,6 +17,13 @@ describe('storage-full errors', () => {
 });
 
 describe('actionable errors', () => {
+  it('keeps when GitHub can be asked again', () => {
+    for (const end of ['a minute', '40 minutes', 'about an hour', 'a few minutes', 'about 3 hours']) {
+      const text = `Your network has asked GitHub too often. Try again in ${end}.`;
+      expect(formatIpcError(text, 'Could not check for updates')).toContain(text);
+    }
+  });
+
   it('does not treat parenthesized counts or durations as HTTP statuses', () => {
     expect(classifyIpcError('database is locked (500 ms)').kind).toBe('database');
     expect(classifyIpcError('Recording too short (400 samples)').kind).toBe('too-short');

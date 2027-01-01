@@ -4,7 +4,8 @@ import { saveSetting } from './settings';
 import { invoke } from './tauri';
 import { ensureNotificationPermission } from './notifications';
 
-const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** Verenu itself decides whether GitHub is asked, at most every 6 hours. */
+const UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 let automaticCheckInFlight = false;
 /** Kept with the page memory, so reopening the window does not ask again. */
 export const updateChecks = { at: 0, restored: false, noted: () => {} };
@@ -18,7 +19,7 @@ async function checkForAutomaticUpdates(active: () => boolean): Promise<void> {
   let update: UpdateInfo | null = null;
 
   try {
-    update = await invoke<UpdateInfo | null>('check_for_update');
+    update = await invoke<UpdateInfo | null>('check_for_update', { automatic: true });
     updateChecks.at = Date.now();
     updateChecks.noted();
   } catch (error) {

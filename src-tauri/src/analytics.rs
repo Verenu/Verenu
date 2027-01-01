@@ -432,7 +432,7 @@ impl FailureCategory {
         if provider == crate::data::store::LOCAL && message.contains(crate::local_stt::MODEL_NOT_DOWNLOADED) {
             return Self::ModelNotDownloaded;
         }
-        if crate::api::is_quota_error(error) {
+        if crate::api::is_quota_error(error) || error.is::<crate::api::github_access::Limited>() {
             return Self::RateLimited;
         }
         if crate::api::parse_auth_401_error(&message).is_some() {

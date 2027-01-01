@@ -77,6 +77,13 @@ path but returns text through events. The default limit is 30 dictation/cleanup
 attempts per worker. `--max-runs N` adjusts it; this is an attempt limit, not a
 currency budget. Provider calls use your account.
 
+A dev session never asks the real GitHub, because its checks would use up the
+60 API requests an hour that your whole network shares. **Check for updates** says
+that GitHub is unavailable. Set `VERENU_DEV_GITHUB` to `http://127.0.0.1:<port>`
+to use a stand-in, such as `tests/dev-session/helpers/github.mjs`, or to `live`
+when you have to test against the real one. Other debug builds ask only when you
+press a button.
+
 `npm run dev:fixtures` creates public synthetic speech and silence in
 `~/.cache/verenu/test-audio`. It requires `espeak-ng` and `ffmpeg`. The manifest
 in `tests/fixtures/dev-audio.json` covers plain speech, punctuation, correction,

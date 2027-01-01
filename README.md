@@ -106,7 +106,7 @@ Verenu's own server (`api.verenu.com`) serves public app metadata such as provid
 - Local transcription plus cloud cleanup keeps audio on device but sends transcript text to the cleanup provider
 - Cloud transcription sends recorded audio to your chosen transcription provider
 - Context instructions, cleanup settings, and selected model metadata go with cleanup requests
-- Update checks hit GitHub release metadata
+- Update checks read the public release feed and checksums on github.com
 - Accepting the terms sends a random install ID, the accepted versions, and the time to `api.verenu.com`
 - Optional GitHub Insights sends a username and date range to GitHub's public contribution calendar. If the profile owner enables **Show private contributions**, GitHub may include anonymized private counts. Verenu does not send dictated text or sign in to GitHub for this feature; public commit search is used only when the calendar cannot be read.
 - Provider status, health, and terms version checks hit `api.verenu.com` (public status only, no dictated content, keys, or history). You can disable these background checks in Settings → Privacy.

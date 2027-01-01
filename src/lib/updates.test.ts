@@ -91,5 +91,5 @@ it('opens Home and checks again when the Android update notification is tapped',
   invoke.mockClear();
   browser.dispatchEvent(new Event('verenu-show-update'));
   expect(state).toMatchObject({ settingsOpen: false, currentPage: 'home' });
-  expect(invoke).toHaveBeenCalledWith('check_for_update');
+  expect(invoke).toHaveBeenCalledWith('check_for_update', { automatic: true });
 });

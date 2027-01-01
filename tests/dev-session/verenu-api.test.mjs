@@ -16,7 +16,7 @@ test('a dev session never reaches api.verenu.com', { timeout: 960_000 }, async (
   proxy.on('connect', (request, socket) => { hosts.push(request.url); socket.on('error', () => {}); socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); });
   await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${proxy.address().port}`;
-  const overrides = { HTTPS_PROXY: url, https_proxy: url, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' };
+  const overrides = { HTTPS_PROXY: url, https_proxy: url, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', VERENU_DEV_GITHUB: 'live' };
   const previous = Object.fromEntries(Object.keys(overrides).map((name) => [name, process.env[name]]));
   Object.assign(process.env, overrides);
   let session;

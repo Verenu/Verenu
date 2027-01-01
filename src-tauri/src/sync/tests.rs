@@ -612,6 +612,7 @@ pub(super) struct TestHost {
     quota: Option<super::limits::Quota>,
     settings: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
     stamps: std::sync::Mutex<std::collections::HashMap<String, (i64, String)>>,
+    pub(super) answers: std::sync::Mutex<serde_json::Value>,
     setting_batch_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     fail_setting_batch: bool,
 }
@@ -628,6 +629,7 @@ impl TestHost {
             quota: None,
             settings: Default::default(),
             stamps: Default::default(),
+            answers: Default::default(),
             setting_batch_calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             fail_setting_batch: false,
         }
@@ -666,6 +668,13 @@ impl SyncHost for TestHost {
     }
 
     fn badges(&self) -> Option<std::sync::Arc<super::badges::Badges>> { self.badges.clone() }
+
+    fn news(&self) -> Vec<(String, serde_json::Value)> { crate::api::update_answers::told(&self.answers.lock().unwrap()) }
+
+    fn hear_news(&self, key: &str, value: &serde_json::Value) {
+        let mut answers = self.answers.lock().unwrap();
+        if let Some(new) = crate::api::update_answers::heard(answers.clone(), key, value, chrono::Utc::now().timestamp()) { *answers = new; }
+    }
 
     fn pace(&self, _peer: &str, kind: super::limits::Kind) -> Option<tokio::time::Instant> { self.quota.as_ref()?.spend(kind) }
 
