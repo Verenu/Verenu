@@ -172,9 +172,9 @@ class CleanupDownload {
     }
   }
 
-  /** Someone stopped or removed it elsewhere, such as in Settings. Null is the engine. */
+  /** Someone stopped or removed one part elsewhere, such as in Settings. Null is the engine. The other part is no use alone. */
   dropped(id: string | null): void {
-    if (!this.stopping && (id === null || id === this.planned)) this.forget();
+    if (!this.stopping && this.planned && (id === null || id === this.planned)) void this.cancel();
   }
 }
 

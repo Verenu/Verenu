@@ -473,12 +473,13 @@ describe('on-device AI clean-up', () => {
   });
 
   it('does not fetch the engine again after it was stopped in Settings', async () => {
-    const { flow, ai, stop } = await open();
+    const { flow, stop } = await open();
     flow.downloadCleanup();
     await waitFor(() => expect(cleanupDownload.running).toBe(true));
     await cancelLocalLlmRuntimeDownload();
-    await ai.end('model');
     await sentence();
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(1);
+    expect(localLlmStore.state.is_downloading).toBe(false);
     expect(asked()).toHaveLength(1);
     expect(flow.canRewrite).toBe(false);
     expect(flow.cleanupLevel).toBe('rules');
@@ -706,6 +707,22 @@ describe('services', () => {
 });
 
 describe('own key', () => {
+  it('does not hand a key to a service it cannot be from', async () => {
+    backend();
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    const view = render(Key, { flow, onnext: () => {}, ondevice: () => {} });
+    await fireEvent.input(view.getByLabelText('Groq API key'), { target: { value: 'sk-placeholder' } });
+    expect(flow.keyProvider).toBe('groq');
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    expect(view.getByRole('alert').textContent).toContain('not a key from Groq');
+    expect(calls('save_api_key')).toEqual([]);
+    await fireEvent.click(view.getByRole('radio', { name: /OpenAI/ }));
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    await waitFor(() => expect(calls('save_api_key')).toEqual([{ provider: 'openai', key: 'sk-placeholder' }]));
+  });
+
   it('unlocks dictation once the key is saved', async () => {
     const { settings } = backend();
     const { flow } = await start();

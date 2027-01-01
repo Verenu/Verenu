@@ -49,6 +49,11 @@
     if (checking) return;
     if (saved) { flow.chooseKey(flow.keyProvider); onnext(); return; }
     if (!draft.trim()) return;
+    // Never hand a key to a service it cannot be from. OpenAI and OpenRouter are the two here that use "sk-".
+    if (/^sk-/.test(draft.trim()) && !['openai', 'openrouter'].includes(flow.keyProvider)) {
+      flow.keyError = `That is not a key from ${chosen.name}. Pick who it is from.`;
+      return;
+    }
     const accepted = await flow.saveKey(draft);
     // Checking can take a while, and they may have gone somewhere else by then.
     if (gone || flow.scene !== 'key') return;

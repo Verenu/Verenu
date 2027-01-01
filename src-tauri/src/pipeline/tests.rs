@@ -760,6 +760,17 @@ async fn pipeline_uses_basic_rules_while_the_local_cleanup_model_is_missing() {
         let result = run_pipeline_fixture(base_request(config)).await.unwrap();
         assert_eq!(result.final_text_before_dictionary, expected, "{intensity} {language} {model}");
     }
+    // A snippet says exactly what was saved, its "um" included.
+    reset(); set_enabled(true);
+    let mut config = base_config();
+    config.cleanup_intensity = "medium".into();
+    config.cleanup_default_model = "local/not-downloaded".into();
+    config.key_openai = String::new();
+    fixture("transcription", "groq", "whisper-large-v3-turbo", Some("um hello greeting"), None, None);
+    let mut request = base_request(config);
+    request.snippets.push(PipelineTestSnippet { trigger: "greeting".into(), expansion: "from um and co".into(), instructions: String::new() });
+    let result = run_pipeline_fixture(request).await.unwrap();
+    assert_eq!(result.final_text_before_dictionary, "Hello from um and co");
     reset();
 }
 

@@ -490,6 +490,7 @@ pub fn delete_runtime(root: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::LlamaBackend;
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn an_engine_without_its_libraries_is_not_installed() {
         let root = std::env::temp_dir().join(format!("verenu-engine-{}", uuid::Uuid::new_v4()));
