@@ -257,6 +257,8 @@
     declined = false;
     await focusCard();
     await saveSetting('group_suggestion_done', false).catch(() => {});
+    // The week may have ended meanwhile.
+    look();
   }
 
   function leaveOut(group: SuggestedGroup) {

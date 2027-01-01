@@ -148,6 +148,17 @@ describe('GroupSuggestion', () => {
     expect(settings.group_suggestion_done).toBe(true);
   });
 
+  it('does not come back from Undo once the week is over', async () => {
+    await show();
+    await vi.advanceTimersByTimeAsync(7 * 86_400_000 - 2000);
+    await fireEvent.click(button('No thanks'));
+    await vi.advanceTimersByTimeAsync(4000);
+    await fireEvent.click(button('Undo'));
+    await settle();
+    expect(title()).toBeNull();
+    expect(settings.group_suggestion_done).toBe(true);
+  });
+
   it('waits for messages, app names, and the end of a dictation', async () => {
     dictation.phase = 'listening';
     const view = await show({ blocked: true, installedApps: null });
