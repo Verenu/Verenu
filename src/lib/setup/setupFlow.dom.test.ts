@@ -484,6 +484,63 @@ describe('on-device AI clean-up', () => {
     stop();
   });
 
+  it('waits for a cancelled download to end before it starts another', async () => {
+    const { flow, ai, stop } = await open();
+    const backendAnswer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command: string, args: Record<string, unknown>) =>
+      command.startsWith('cancel_local_llm') ? undefined : backendAnswer(command, args));
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.cancelCleanup();
+    await waitFor(() => expect(calls('cancel_local_llm_model_download')).toHaveLength(1));
+    flow.downloadCleanup();
+    await sentence();
+    expect(asked()).toHaveLength(1);
+    await ai.end('model', 'Download cancelled');
+    await ai.end('engine', 'Download cancelled');
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    expect(cleanupDownload.error).toBeNull();
+    stop();
+  });
+
+  it('keeps an unsaved level when the cleanup model arrives before the speech model', async () => {
+    const { ai } = backend({ settings: READY });
+    const stop = startLocalLlmListeners();
+    await tick();
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.downloadCleanup();
+    flow.cleanup = 'high';
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await ai.end('model');
+    await ai.end('engine');
+    cleanupDownload.settle();
+    expect(cleanupDownload.planned).toBeNull();
+    cleanup();
+    const again = await start();
+    expect(again.flow.cleanupLevel).toBe('high');
+    stop();
+  });
+
+  it('tries once more when it fails from a connection that is already back', async () => {
+    const { flow, ai, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    cleanupDownload.reconnected();
+    await ai.end('model', 'connection lost');
+    cleanupDownload.settle();
+    expect(asked()).toHaveLength(1);
+    await ai.end('engine', 'connection lost');
+    cleanupDownload.settle();
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    await ai.end('model', 'connection lost');
+    await ai.end('engine', 'connection lost');
+    cleanupDownload.settle();
+    await sentence();
+    expect(asked()).toHaveLength(2);
+    stop();
+  });
+
   it('comes back to the level they wanted when it was not saved yet', async () => {
     cleanupDownload.planned = 'qwen2.5-3b-instruct';
     cleanupDownload.rememberLevel('medium');
@@ -555,6 +612,27 @@ describe('on-device AI clean-up', () => {
     expect(asked()).toEqual([]);
   });
 
+  it('offers the model next to Apple Intelligence until that is turned on', async () => {
+    backend({ settings: READY });
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command: string, args: Record<string, unknown>) =>
+      command === 'get_apple_intelligence_availability' ? { state: 'available', available: true, message: '' } : answer(command, args));
+    const stop = startLocalLlmListeners();
+    await tick();
+    const { flow } = await start();
+    flow.chooseDevice();
+    const view = render(Choices, { flow, onnext: () => {}, onkey: () => {} });
+    await waitFor(() => expect(view.getByLabelText('Use Apple Intelligence')).toBeTruthy());
+    await fireEvent.click(view.getByRole('button', { name: /^Download, / }));
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await fireEvent.click(view.getByLabelText('Use Apple Intelligence'));
+    await waitFor(() => expect(view.queryByText('AI clean-up')).toBeNull());
+    expect(cleanupDownload.planned).toBeNull();
+    expect(flow.cleanupLevel).toBe('medium');
+    await sentence();
+    stop();
+  });
+
   it('shows the rule behind a level, or the instructions someone wrote for it', async () => {
     const { settings } = backend({ cleanupHere: 'qwen2.5-3b-instruct', engineHere: true, settings: { ...READY, style_prompt_instructions: { high: 'Write like a pirate' } } });
     const { flow } = await start();
@@ -591,6 +669,8 @@ describe('services', () => {
     flow.chooseKey('xai');
     expect(cleanupDownload.planned).toBeNull();
     expect(flow.cleanupLevel).toBe('medium');
+    await sentence();
+    expect(localLlmStore.state.is_downloading).toBe(false);
   });
 
   it('keeps three in view, unfolds the rest, and finds the one a key belongs to', async () => {

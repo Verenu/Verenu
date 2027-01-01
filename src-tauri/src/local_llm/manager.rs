@@ -263,7 +263,7 @@ impl LocalLlmManager {
     }
 
     pub fn download_runtime(&self, app: &AppHandle) -> anyhow::Result<()> {
-        if super::binary::is_runtime_installed(&super::binary::runtime_root()) {
+        if super::binary::is_runtime_available() {
             let _ = app.emit(
                 "local-llm-runtime-download-complete",
                 LocalLlmRuntimeEventPayload { error: None },

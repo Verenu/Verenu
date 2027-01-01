@@ -59,9 +59,10 @@
 <div class="choices" data-testid="setup-choices">
   {#if flow.engine === 'device' && flow.appleStatus?.available}
     <Row label="Apple Intelligence" description="Rewrites on this Mac. Free, no key.">
-      <Toggle checked={flow.appleCleanup} label="Use Apple Intelligence" onchange={(value) => { flow.appleCleanup = value; if (flow.cleanup !== 'none') flow.cleanup = null; }} />
+      <Toggle checked={flow.appleCleanup} label="Use Apple Intelligence" onchange={(value) => flow.setAppleCleanup(value)} />
     </Row>
-  {:else if flow.wantsLocalCleanup && flow.cleanupOffer !== undefined && !flow.deviceBlocked}
+  {/if}
+  {#if flow.wantsLocalCleanup && flow.cleanupOffer !== undefined && !flow.deviceBlocked}
     <CleanupModel {flow} />
   {/if}
   <Row label="Writing" description={DETAIL[flow.cleanupLevel]}>

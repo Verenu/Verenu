@@ -7,7 +7,9 @@
   /** What the AI is told at this level, word for word: the person's own instructions, or the ones built into the app. */
   let { level }: { level: Exclude<CleanupIntensity, 'none' | 'rules'> } = $props();
 
-  let rule = $state('');
+  let loaded = $state({ level: '', text: '' });
+  /** Never the rule of the level they just left. */
+  const rule = $derived(loaded.level === level ? loaded.text : '');
   let open = $state(false);
   let cut = $state(false);
   let text = $state<HTMLElement>();
@@ -31,7 +33,7 @@
     void Promise.all([
       invoke<Partial<Record<string, string>> | null>('get_setting', { key: 'style_prompt_instructions' }),
       invoke<string>('get_default_cleanup_prompt', { intensity }),
-    ]).then(([own, builtIn]) => { if (current) rule = own?.[intensity]?.trim() || builtIn || ''; }).catch(() => { if (current) rule = ''; });
+    ]).then(([own, builtIn]) => { if (current) loaded = { level: intensity, text: own?.[intensity]?.trim() || builtIn || '' }; }).catch(() => { if (current) loaded = { level: intensity, text: '' }; });
     return () => { current = false; };
   });
 

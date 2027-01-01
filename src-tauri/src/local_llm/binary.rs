@@ -197,7 +197,7 @@ pub struct LocalLlmRuntimeInfo {
 pub fn runtime_info(is_downloading: bool) -> LocalLlmRuntimeInfo {
     let backend = detect_backend();
     LocalLlmRuntimeInfo {
-        installed: is_runtime_installed(&runtime_root()),
+        installed: is_runtime_available(),
         is_downloading,
         backend,
         approx_download_mb: if cfg!(target_os = "android") {

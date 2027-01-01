@@ -44,6 +44,8 @@ const cancelledDownloads = new Set<string>();
 let runtimeCancelled = false;
 /** Told when someone stops a download or removes a model, so nothing fetches it again behind their back. Null is the engine. */
 export const droppedByUser = new Set<(modelId: string | null) => void>();
+/** A cancelled download of this model, or of the engine, has not reported its end yet. */
+export const cancelPending = (modelId: string | null) => runtimeCancelled || (modelId !== null && cancelledDownloads.has(modelId));
 const STOPPED = 'The download stopped before it finished.';
 
 function setDownloadError(modelId: string, error: string | undefined) {

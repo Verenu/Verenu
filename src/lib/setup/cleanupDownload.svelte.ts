@@ -1,6 +1,7 @@
+import { untrack } from 'svelte';
 import { invoke, type LocalLlmModelInfo } from '../tauri';
 import {
-  cancelLocalLlmModelDownload, cancelLocalLlmRuntimeDownload, downloadLocalLlmModel, droppedByUser, localLlmStore,
+  cancelPending, cancelLocalLlmModelDownload, cancelLocalLlmRuntimeDownload, downloadLocalLlmModel, droppedByUser, localLlmStore,
   refreshLocalLlmModels, refreshLocalLlmRuntimeInfo, refreshLocalLlmState,
 } from '../localLlmStore.svelte';
 import { fitsHardware, type Hardware } from '../components/settings/modelPresets';
@@ -26,6 +27,10 @@ function read(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
 }
 
+function remove(key: string): void {
+  try { localStorage.removeItem(key); } catch { /* nothing to forget */ }
+}
+
 function write(key: string, value: string): void {
   try { localStorage.setItem(key, value); } catch { /* It still holds for this session. */ }
 }
@@ -40,15 +45,17 @@ class CleanupDownload {
   private starts = $state(0);
   private readonly starting = $derived(this.starts > 0);
   private stopping = false;
+  /** The connection came back while this was still failing from its loss, so the failure is worth one more try. */
+  private retry = false;
   /** What was missing when this began, so the progress starts at nothing. */
   private engineMb = $state(0);
   private ours = { model: false, engine: false };
   /** Starting and stopping wait for each other: the backend can only stop what it knows about. */
   private turn: Promise<unknown> = Promise.resolve();
 
-  /** The level to come back to after a restart. */
-  get level(): string | null { return this.planned ? read(LEVEL_FLAG) : null; }
-  rememberLevel(level: string): void { if (this.planned) write(LEVEL_FLAG, level); }
+  /** The level to come back to after a restart. It outlives the download: speech can take longer, and only then is it saved. */
+  get level(): string | null { return read(LEVEL_FLAG); }
+  rememberLevel(level: string | null): void { if (level) write(LEVEL_FLAG, level); else remove(LEVEL_FLAG); }
 
   ready(id: string): boolean {
     return localLlmStore.runtime.installed && localLlmStore.models.some((model) => model.id === id && model.is_downloaded);
@@ -108,16 +115,29 @@ class CleanupDownload {
     await downloadLocalLlmModel(id, { quiet: true });
   }
 
-  /** Call from an effect: once the model is here, there is nothing left to remember. */
+  /** The connection is back. A download that has not noticed the loss yet gets its next try when it does. */
+  reconnected(): void { if (this.running) this.retry = true; }
+
+  /** Call from an effect: once the model is here, there is nothing left to fetch. */
   settle(): void {
-    if (!this.planned || this.starting || !this.ready(this.planned)) return;
-    this.forget();
+    const id = this.planned;
+    if (id && this.error && !localLlmStore.runtime.is_downloading && this.retry) {
+      this.retry = false;
+      untrack(() => void this.start(id));
+      return;
+    }
+    if (!id || this.starting || !this.ready(id)) return;
+    this.planned = null;
+    this.retry = false;
+    remove(FLAG);
     this.ours = { model: false, engine: false };
   }
 
   forget(): void {
     this.planned = null;
-    try { localStorage.removeItem(FLAG); localStorage.removeItem(LEVEL_FLAG); } catch { /* nothing to forget */ }
+    this.retry = false;
+    remove(FLAG);
+    remove(LEVEL_FLAG);
   }
 
   async cancel(): Promise<void> {
@@ -130,11 +150,14 @@ class CleanupDownload {
   private async stop(id: string | null): Promise<void> {
     const { model, engine } = this.ours;
     this.ours = { model: false, engine: false };
+    await Promise.all([refreshLocalLlmState(), refreshLocalLlmRuntimeInfo()]);
     this.stopping = true;
     await Promise.all([
-      id && model && !localLlmStore.models.some((known) => known.id === id && known.is_downloaded) && cancelLocalLlmModelDownload(id),
-      engine && !localLlmStore.runtime.installed && cancelLocalLlmRuntimeDownload(),
+      id && model && localLlmStore.state.downloading_model_id === id && cancelLocalLlmModelDownload(id),
+      engine && localLlmStore.runtime.is_downloading && cancelLocalLlmRuntimeDownload(),
     ]).finally(() => { this.stopping = false; });
+    // The backend cleans up after it says yes. Starting before that would join the download that is ending.
+    for (let tries = 0; tries < 100 && cancelPending(id); tries++) await new Promise((resolve) => setTimeout(resolve, 100));
   }
 
   /** Someone stopped or removed it elsewhere, such as in Settings. Null is the engine. */
@@ -161,7 +184,8 @@ export async function resumeCleanupDownload(): Promise<void> {
     const chosen = await invoke<string | null>('get_setting', { key: 'cleanup_default_model' }).catch(() => undefined);
     if (chosen === undefined || cleanupDownload.planned !== id) return;
     if (cleanupDownload.ready(id) || chosen !== `local/${id}`) return cleanupDownload.forget();
-    if (!cleanupDownload.running) await cleanupDownload.start(id);
+    if (cleanupDownload.running) cleanupDownload.reconnected();
+    else await cleanupDownload.start(id);
   } finally {
     resuming = false;
   }

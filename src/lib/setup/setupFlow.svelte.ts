@@ -266,7 +266,10 @@ export class SetupFlow {
 
     $effect(() => {
       if (!appStore.isOnline) return;
-      untrack(() => { if (cleanupDownload.error && this.wantsLocalCleanup) this.downloadCleanup(); });
+      untrack(() => {
+        cleanupDownload.reconnected();
+        if (cleanupDownload.error && this.wantsLocalCleanup) this.downloadCleanup();
+      });
     });
 
     $effect(() => {
@@ -416,6 +419,12 @@ export class SetupFlow {
     void cleanupDownload.cancel();
   }
 
+  setAppleCleanup(on: boolean) {
+    this.appleCleanup = on;
+    if (this.cleanup !== 'none') this.cleanup = null;
+    if (on && this.pickedCleanup) this.cancelCleanup();
+  }
+
   chooseKey(provider: KeyProvider) {
     if (provider !== this.keyProvider || this.engine !== 'key') {
       this.keyError = '';
@@ -527,17 +536,20 @@ export class SetupFlow {
     const baseline = this.baseline;
     if (!baseline) return;
     const values = this.values(baseline);
-    if (JSON.stringify(values) === JSON.stringify(baseline)) return;
+    const level = this.cleanupLevel;
+    const saved = () => { if (level === this.cleanupLevel) cleanupDownload.rememberLevel(null); };
+    if (JSON.stringify(values) === JSON.stringify(baseline)) return saved();
     ++appStore.cleanupChangeVersion;
     await invoke('save_model_settings_if_unchanged', { expected: baseline, values });
     this.baseline = values;
+    saved();
     // Kept from here on: after a restart these models count as already chosen, and nothing else would fetch the main one.
     if (this.engine === 'device' && this.plan && this.approved.includes(this.plan.main.id)) planSpeechUpgrade(this.plan.main.id);
     window.dispatchEvent(new Event('verenu:setting-saved'));
     void refreshTranscriptionModel().catch((error) => console.error('Failed to refresh transcription model:', error));
     const version = ++appStore.cleanupChangeVersion;
-    const saved = await invoke<boolean | null>('get_setting', { key: 'cleanup_enabled' });
-    if (version === appStore.cleanupChangeVersion) appStore.cleanupEnabled = saved ?? true;
+    const enabled = await invoke<boolean | null>('get_setting', { key: 'cleanup_enabled' });
+    if (version === appStore.cleanupChangeVersion) appStore.cleanupEnabled = enabled ?? true;
   }
 
   /** Rewriting needs a language model. One that is still downloading can be planned for already. */
