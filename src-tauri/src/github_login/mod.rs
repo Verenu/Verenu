@@ -247,6 +247,7 @@ impl Desk {
     fn is_current(&self, number: u64) -> bool { self.attempt().as_ref().is_some_and(|attempt| attempt.number == number) }
 
     /// Whether a restart would lose something.
+    #[cfg_attr(not(lean_tray), allow(dead_code))]
     pub(crate) fn is_busy(&self) -> bool { self.working.load(Ordering::Acquire) > 0 || self.attempt().is_some() }
 
     /// Whether nobody but the user may change the GitHub username right now.

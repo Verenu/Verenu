@@ -8,7 +8,13 @@ use super::secret::{Login, Secret};
 
 /// Why the store did not do what it should.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StoreProblem { Missing, Locked, Failed }
+pub(crate) enum StoreProblem {
+    Missing,
+    /// Windows and Android do not report this.
+    #[cfg_attr(any(windows, target_os = "android"), allow(dead_code))]
+    Locked,
+    Failed,
+}
 
 /// A secret store. None of these may ever wait for somebody to unlock it. They block, so they
 /// never run on a thread that drives other work.
