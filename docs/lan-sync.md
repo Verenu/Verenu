@@ -519,7 +519,8 @@ shared values as settings (`news:` in `engine.rs`).
   token is never sent.
 - **Older versions.** A device from before data version 5 is told nothing, one from before
   version 6 nothing about the username and contributions. They keep asking GitHub
-  themselves. They get the latest answer once they are updated.
+  themselves. They get the latest answer once they are updated. The answer to the offer for
+  context groups waits for version 6 in the same way.
 
 ### Devices without the link
 

@@ -140,3 +140,18 @@ async fn an_older_version_gets_the_username_once_it_is_updated() {
     sync(&a, &old).await;
     assert_eq!(old.host.github_username(), "octocat");
 }
+
+#[tokio::test]
+async fn an_older_version_hears_that_the_group_offer_is_over_once_it_is_updated() {
+    use crate::data::store::GROUP_SUGGESTION_DONE;
+    let (a, mut old) = (Device::new(A), Device::new(B));
+    std::sync::Arc::get_mut(&mut old.host).unwrap().set_data_versions((5, 1));
+    a.pair(&old);
+    a.host.settings.lock().unwrap().insert(GROUP_SUGGESTION_DONE.into(), true.into());
+    a.host.stamps.lock().unwrap().insert(GROUP_SUGGESTION_DONE.into(), (1, A.into()));
+    sync(&a, &old).await;
+    assert_eq!(a.count("SELECT COUNT(*) FROM sync_known_items WHERE item='setting:group_suggestion_done' AND sent IS NOT NULL"), 0);
+    std::sync::Arc::get_mut(&mut old.host).unwrap().set_data_versions((super::compat::DATA_VERSION, 1));
+    sync(&a, &old).await;
+    assert_eq!(old.host.settings.lock().unwrap().get(GROUP_SUGGESTION_DONE), Some(&true.into()));
+}

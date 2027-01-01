@@ -59,7 +59,7 @@ const USER_DELETED_TRANSCRIPTION: &str = word_counts::USER_DELETED;
 const WORD_COUNTS_SINCE: u32 = 4;
 /// The data version that takes news.
 const NEWS_SINCE: u32 = 5;
-/// The data version that takes the GitHub username.
+/// The data version that takes the GitHub username, and the answer to the offer for context groups.
 const GITHUB_SINCE: u32 = 6;
 const VOCABULARY_POLICY: &str = "vocabulary_expiration_policy";
 const VOCABULARY_TOPOLOGY: &str = "vocabulary_expiration_topology";
@@ -3886,9 +3886,10 @@ pub fn apply_settings_exchange(
 /// Settings, vocabulary policy and word counts as separate values, so that only the ones
 /// that changed are sent. `version` is the data version of the other device, once it is known.
 pub(super) fn shared_items(conn: &Connection, settings: Vec<SettingRecord>, version: Option<u32>) -> Result<Vec<Item>> {
-    // An older version would drop the username, and would not get it again once it is updated.
+    // An older version would drop these, and would not get them again once it is updated.
     let knows_github = version.is_some_and(|version| version >= GITHUB_SINCE);
-    let mut items: Vec<Item> = settings.into_iter().filter(|record| knows_github || record.key != store::GITHUB_USERNAME).chain([vocabulary_policy(conn)?])
+    let newer = [store::GITHUB_USERNAME, store::GROUP_SUGGESTION_DONE];
+    let mut items: Vec<Item> = settings.into_iter().filter(|record| knows_github || !newer.contains(&record.key.as_str())).chain([vocabulary_policy(conn)?])
         .map(|record| Item { key: format!("setting:{}", record.key), ts_ms: record.ts_ms, origin: record.origin, value: record.value }).collect();
     let plain = |key: String, value: serde_json::Value| Item { key, ts_ms: 0, origin: String::new(), value };
     for entry in serde_json::from_value::<Vec<VocabularyTopology>>(vocabulary_topology(conn)?.value)? {
