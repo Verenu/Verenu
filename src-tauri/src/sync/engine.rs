@@ -43,6 +43,7 @@ pub const SYNCABLE_SETTINGS: &[&str] = &[
     store::CONTEXTUAL_FORMATTING,
     store::CLEANUP_PROMPT_OVERRIDE,
     store::VERENU_SERVICE_CHECKS_ENABLED,
+    store::GROUP_SUGGESTION_DONE,
 ];
 
 /// The settings that count as chosen when two devices pair. The GitHub username does not, or an

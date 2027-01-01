@@ -622,6 +622,10 @@ pub const DEV_MODE_ON_STARTUP: &str = "dev_mode_on_startup";
 pub const DICTATION_ARCHIVE_ENABLED: &str = "dictation_archive_enabled";
 /// Also keeps the recording. Off by default, and does nothing without the archive.
 pub const DICTATION_ARCHIVE_AUDIO_ENABLED: &str = "dictation_archive_audio_enabled";
+/// Home offered context groups and got an answer, or the offer ended. Synced, so one answer counts everywhere.
+pub const GROUP_SUGGESTION_DONE: &str = "group_suggestion_done";
+/// When this device first showed the offer, as an ISO time. It ends a week later.
+pub const GROUP_SUGGESTION_SHOWN_AT: &str = "group_suggestion_shown_at";
 pub const ADVANCED_MODEL_UI: &str = "advanced_model_ui";
 pub const CLEANUP_PROMPT_OVERRIDE: &str = "cleanup_prompt_override";
 pub const STYLE_PROMPT_INSTRUCTIONS: &str = "style_prompt_instructions";

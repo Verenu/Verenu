@@ -472,6 +472,7 @@ fn allowed(command: &str) -> bool {
             | "save_benchmark_label"
             | "delete_benchmark_label"
             | "get_history_apps"
+            | "get_group_suggestion_usage"
             | "get_stats"
             | "get_insights"
             | "get_insights_pricing"

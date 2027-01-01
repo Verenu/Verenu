@@ -31,6 +31,7 @@
   import AddDeviceDialog from '../devices/AddDeviceDialog.svelte';
   import FirstDictation from './home/FirstDictation.svelte';
   import UpdateBanner from './home/UpdateBanner.svelte';
+  import GroupSuggestion from './home/GroupSuggestion.svelte';
   import HiddenPillBanner from './home/HiddenPillBanner.svelte';
   import ProviderStatusBanner from './home/ProviderStatusBanner.svelte';
   import GlobalMessageBanner from './home/GlobalMessageBanner.svelte';
@@ -114,6 +115,8 @@
   let appFilter: string | null = null;
   let apps: string[] = [];
   let installedApps: InstalledApp[] = [];
+  let installedAppsKnown = false;
+  let suggestingGroups = false;
   /** The search and app the rows on screen answer. Empty for the whole history. */
   let resultsFor = '';
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -392,7 +395,8 @@
   onMount(() => {
     invoke<InstalledApp[]>('get_installed_apps')
       .then(list => { installedApps = list ?? []; })
-      .catch(() => { installedApps = []; });
+      .catch(() => { installedApps = []; })
+      .finally(() => { installedAppsKnown = true; });
     getVersion().then(v => currentVersion = v);
     void refreshApps();
     loadHotkey()
@@ -531,7 +535,10 @@
       onDismiss={dismissUpdate}
     />
   {/if}
-  {#if showLesson}<FirstDictation {keyLabels} android={isAndroid} done={hasDictated} />{/if}
+  <!-- By the time there are groups to offer, the lesson has done its job. -->
+  {#if showLesson && !suggestingGroups}<FirstDictation {keyLabels} android={isAndroid} done={hasDictated} />{/if}
+  <GroupSuggestion bind:showing={suggestingGroups} installedApps={installedAppsKnown ? installedApps : null}
+    blocked={!heroSettled || !readinessKnown || setupIncomplete || shortcutUnavailable || Boolean(historyError || failedEntry || cancelledEntry || appStore.recoveryStorageWarning || appStore.globalMessage) || appStore.providerStatusAlerts.length > 0} />
   {#if phone.on && showHint}<HomeHero {keyLabels} {offerable} onadd={() => (addingDevice = true)} />{/if}
 {/snippet}
 

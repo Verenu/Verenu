@@ -983,6 +983,7 @@ pub fn run() {
             commands::save_benchmark_label,
             commands::delete_benchmark_label,
             commands::get_history_apps,
+            commands::get_group_suggestion_usage,
             commands::get_stats,
             commands::get_insights,
             commands::get_insights_pricing,

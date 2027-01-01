@@ -376,6 +376,54 @@ pub fn query_distinct_apps(db: &Db) -> Result<Vec<String>> {
     Ok(rows)
 }
 
+/// How many recent dictations look for a pattern. Enough to see one, and a bound on the work.
+const GROUP_SUGGESTION_SAMPLE: i64 = 200;
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct DictatedPlace {
+    pub app_name: Option<String>,
+    pub website_domain: Option<String>,
+    pub dictations: i64,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct GroupSuggestionUsage {
+    /// A group exists, or one did before. Ids are never used twice, so a deleted one still counts.
+    pub had_groups: bool,
+    /// Where the last dictations on this device went, most used first.
+    pub places: Vec<DictatedPlace>,
+}
+
+/// What Home needs to offer fitting context groups. Dictations that synced from another device are
+/// left out, because that device's apps are not the ones used here.
+pub fn query_group_suggestion_usage(db: &Db) -> Result<GroupSuggestionUsage> {
+    let conn = lock_conn(db)?;
+    let had_groups: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM contexts WHERE is_everywhere = 0)
+             OR COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'contexts'), 0) > ?1",
+        params![EVERYWHERE_CONTEXT_ID],
+        |r| r.get(0),
+    )?;
+    if had_groups {
+        return Ok(GroupSuggestionUsage { had_groups, places: Vec::new() });
+    }
+    let mut stmt = conn.prepare(
+        "SELECT NULLIF(app_name, ''), NULLIF(website_domain, ''), COUNT(*) AS dictations
+           FROM (SELECT app_name, website_domain FROM transcriptions t
+                  WHERE NOT EXISTS (SELECT 1 FROM sync_log l
+                                     WHERE l.table_name = 'transcriptions' AND l.row_uuid = t.uuid
+                                       AND l.origin <> (SELECT uuid FROM sync_identity))
+                  ORDER BY id DESC LIMIT ?1)
+          GROUP BY 1, 2 ORDER BY dictations DESC, 1, 2",
+    )?;
+    let places = stmt
+        .query_map(params![GROUP_SUGGESTION_SAMPLE], |r| {
+            Ok(DictatedPlace { app_name: r.get(0)?, website_domain: r.get(1)?, dictations: r.get(2)? })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(GroupSuggestionUsage { had_groups, places })
+}
+
 /// Dictations that produced text. Deleting one from history lowers this.
 pub fn completed_dictations(db: &Db) -> Result<i64> {
     Ok(lock_conn(db)?.query_row(
@@ -1152,5 +1200,48 @@ mod tests {
             apps,
             vec!["code.exe".to_string(), "outlook.exe".to_string()]
         );
+    }
+
+    fn place(app: Option<&str>, site: Option<&str>, dictations: i64) -> super::DictatedPlace {
+        super::DictatedPlace { app_name: app.map(Into::into), website_domain: site.map(Into::into), dictations }
+    }
+
+    #[test]
+    fn group_suggestion_usage_counts_places_dictated_into_on_this_device() {
+        let db = crate::data::db::open(":memory:").expect("db");
+        for (app, site) in [(Some("chrome"), Some("mail.example.test")), (Some("chrome"), Some("mail.example.test")), (Some("code"), None), (Some("chrome"), None), (None, None)] {
+            super::insert_transcription_with_website(&db, "synthetic", "synthetic", 1, 1000, "test", app, None, site).unwrap();
+        }
+        let synced = insert_transcription_returning(&db, "synthetic", "synthetic", 1, 1000, "test", Some("com.example.phone"), None).unwrap();
+        {
+            let conn = db.lock().unwrap();
+            conn.execute("DELETE FROM sync_identity", []).unwrap();
+            conn.execute("INSERT INTO sync_identity(uuid) VALUES ('this-device')", []).unwrap();
+            conn.execute("UPDATE sync_log SET origin = 'this-device'", []).unwrap();
+            conn.execute(
+                "INSERT INTO sync_log(table_name,row_uuid,op,ts_ms,origin,origin_seq) SELECT 'transcriptions',uuid,'upsert',1,'other-device',1 FROM transcriptions WHERE id=?1",
+                [synced.id],
+            ).unwrap();
+        }
+        let usage = super::query_group_suggestion_usage(&db).unwrap();
+        assert!(!usage.had_groups);
+        assert_eq!(usage.places, vec![
+            place(Some("chrome"), Some("mail.example.test"), 2),
+            place(None, None, 1),
+            place(Some("chrome"), None, 1),
+            place(Some("code"), None, 1),
+        ]);
+    }
+
+    #[test]
+    fn group_suggestion_usage_remembers_a_deleted_group() {
+        let db = crate::data::db::open(":memory:").expect("db");
+        insert_transcription_returning(&db, "synthetic", "synthetic", 1, 1000, "test", Some("code"), None).unwrap();
+        assert!(!super::query_group_suggestion_usage(&db).unwrap().had_groups);
+        db.lock().unwrap().execute("INSERT INTO contexts(name) VALUES ('Synthetic')", []).unwrap();
+        assert!(super::query_group_suggestion_usage(&db).unwrap().had_groups);
+        db.lock().unwrap().execute("DELETE FROM contexts WHERE name = 'Synthetic'", []).unwrap();
+        let usage = super::query_group_suggestion_usage(&db).unwrap();
+        assert!(usage.had_groups && usage.places.is_empty());
     }
 }

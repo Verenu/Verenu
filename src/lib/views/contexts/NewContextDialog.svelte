@@ -119,7 +119,11 @@
         </button>
       {/each}
     </div>
-    {#if template?.instructions}<p class="hint" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>With the instruction "{template.instructions}"</p>{/if}
+    {#if template}
+      <div class="hint" in:fade={{ duration: motionMs(MOTION_MS.fast) }}>With these instructions, which you can change later:
+        <ul>{#each template.instructions.split('\n') as rule (rule)}<li>{rule}</li>{/each}</ul>
+      </div>
+    {/if}
   </div>
 
   <div class="part">
@@ -158,6 +162,7 @@
   .template-desc { grid-column: 1 / -1; color: var(--ink-mute); font-size: var(--fs-caption); line-height: 1.4; }
   #context-name { width: 100%; }
   .hint { margin: 6px 0 0; color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; overflow-wrap: anywhere; text-wrap: pretty; }
+  .hint ul { margin: 2px 0 0; padding-left: 18px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s-2); }
   .save-error { margin: 6px 0 0; color: var(--danger); font-size: var(--fs-small); line-height: 1.5; }
   @media (max-width: 560px) { .templates { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

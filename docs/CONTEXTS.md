@@ -45,10 +45,20 @@ group layers its own settings and content over Everywhere.
 Everywhere cannot have app or website targets because it already covers every
 dictation.
 
+## Suggested groups
+
+If you have never made a group, Home offers ready-made ones once you have dictated a little. It looks at your last 200 dictations on this device and needs at least five, with three or more in the same kind of place: email, code, chat, or notes. It offers only the kinds it found, and a group gets only the apps and websites you dictated into.
+
+For each group, the card shows one sentence as Verenu writes it now and as the group would write it. Use the × to leave a group out, then select **Add**. **Undo** deletes the new groups again.
+
+The card asks once. **No thanks** ends it on all of your synced devices, and so does leaving it unanswered for seven days. It does not appear when cleanup is off or set to Basic, when the legacy pages are on, or when you have made a group before, even if you deleted it. The same groups are always available as templates.
+
+Everything here happens on your device. The card sends nothing to Verenu or to an AI provider.
+
 ## Create a context
 
 1. Select **+** next to **Contexts** in the sidebar.
-2. Optionally start from a template: **Email**, **Code**, **Chat**, or **Notes**. A template sets a tone and cleanup level and picks matching apps you have installed.
+2. Optionally start from a template: **Email**, **Code**, **Chat**, or **Notes**. A template sets a tone, a cleanup level, and a few instructions, and picks matching apps you have installed.
 3. Under **Use it in**, search your apps or type a website. If something already belongs to another group, Verenu names that group and moves the app or website when you create the new one.
 4. Check the name. Verenu suggests one from the template or the first app. Names can be up to 30 characters.
 5. Select **Create context group**. You can change everything later.

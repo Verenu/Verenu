@@ -1,0 +1,186 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { invoke, listeners } = vi.hoisted(() => ({ invoke: vi.fn(), listeners: new Map<string, (event: { payload: unknown }) => void>() }));
+vi.mock('../../tauri', () => ({
+  invoke, emit: vi.fn(),
+  listen: async (event: string, heard: (event: { payload: unknown }) => void) => { listeners.set(event, heard); return () => listeners.delete(event); },
+}));
+import { contextsStore } from '../../contextsStore.svelte';
+import { appStore } from '../../stores';
+import GroupSuggestion from './GroupSuggestion.svelte';
+import { dictation } from './dictationPhase.svelte';
+
+const everywhere = { id: 1, name: 'Everywhere', is_everywhere: true };
+let contexts: { id: number; name: string; is_everywhere: boolean; cleanup_intensity?: string }[];
+let settings: Record<string, unknown>;
+let usage: { had_groups: boolean; dictating: boolean; places: unknown[] };
+let failOn: string;
+let focused: boolean;
+
+const settle = () => vi.advanceTimersByTimeAsync(50);
+const title = () => screen.queryByRole('heading', { name: /^You dictate/ })?.textContent ?? null;
+const button = (name: string) => screen.getByRole('button', { name });
+const show = async (props: { blocked?: boolean; installedApps?: [] | null } = {}) => {
+  const view = render(GroupSuggestion, { blocked: false, installedApps: [], ...props });
+  await settle();
+  return view;
+};
+
+describe('GroupSuggestion', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    Element.prototype.animate = () => ({ cancel() {}, set onfinish(done: () => void) { queueMicrotask(done); } }) as unknown as Animation;
+    contexts = [everywhere];
+    settings = {};
+    usage = { had_groups: false, dictating: false, places: [{ app_name: 'chrome', website_domain: 'mail.google.com', dictations: 4 }, { app_name: 'code', website_domain: null, dictations: 3 }] };
+    failOn = '';
+    focused = true;
+    vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
+    contextsStore.loaded = false;
+    contextsStore.contexts = [];
+    appStore.legacyFeaturesEnabled = false;
+    appStore.currentPage = 'home';
+    dictation.phase = 'ready';
+    invoke.mockReset().mockImplementation(async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === failOn) throw new Error('synthetic failure');
+      switch (command) {
+        case 'get_group_suggestion_usage': return usage;
+        case 'get_all_settings': return { ...settings };
+        case 'get_setting': return settings[args.key as string] ?? null;
+        case 'save_setting': settings[args.key as string] = args.value; return null;
+        case 'get_contexts': return [...contexts];
+        case 'create_context': { const made = { id: contexts.length + 1, name: args.name as string, is_everywhere: false }; contexts.push(made); return made; }
+        case 'delete_context': contexts = contexts.filter(({ id }) => id !== args.contextId); return null;
+        case 'assign_context_target': case 'assign_context_website': return { id: 1, context_id: args.contextId, executable: args.executable ?? '', domain: args.domain ?? '' };
+        case 'get_app_icon': case 'get_site_icon': return null;
+        default: return [];
+      }
+    });
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+  it('offers fitting groups, adds them with one click, and takes them back', async () => {
+    await show();
+    expect(title()).toBe('You dictate email and code. Write them differently?');
+    expect(settings.group_suggestion_shown_at).toBe(new Date(Date.now() - 50).toISOString());
+    await fireEvent.click(button('Add both'));
+    await settle();
+    expect(contexts.map(({ name }) => name)).toEqual(['Everywhere', 'Email', 'Code']);
+    expect(screen.getByRole('status').textContent).toContain('Email and Code added. They start with your next dictation in Gmail or Code.');
+    expect(settings.group_suggestion_done).toBe(true);
+    await fireEvent.click(button('Undo'));
+    await settle();
+    expect(contexts).toEqual([everywhere]);
+    expect(title()).toBeNull();
+    expect(screen.getByText('Email and Code removed.')).toBeTruthy();
+  });
+
+  it('leaves one out', async () => {
+    await show();
+    await fireEvent.click(button('Leave out Code'));
+    await settle();
+    expect(screen.queryByRole('button', { name: /^Leave out/ })).toBeNull();
+    await fireEvent.click(button('Add Email'));
+    await settle();
+    expect(contexts.map(({ name }) => name)).toEqual(['Everywhere', 'Email']);
+  });
+
+  it('takes no for an answer, and can take the no back', async () => {
+    const first = await show();
+    await fireEvent.click(button('No thanks'));
+    await settle();
+    expect(title()).toBeNull();
+    expect(settings.group_suggestion_done).toBe(true);
+    await fireEvent.click(button('Undo'));
+    await settle();
+    expect(title()).not.toBeNull();
+    expect(settings.group_suggestion_done).toBe(false);
+    await fireEvent.click(button('No thanks'));
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(screen.queryByText(/No groups added/)).toBeNull();
+    first.unmount();
+    await show();
+    expect(title()).toBeNull();
+  });
+
+  it.each([
+    ['someone who has or had groups', () => { usage.had_groups = true; }],
+    ['someone who answered before', () => { settings.group_suggestion_done = true; }],
+    ['someone with cleanup off', () => { settings.cleanup_enabled = false; }],
+    ['someone on Basic', () => { settings.cleanup_intensity = 'rules'; }],
+    ['someone whose Everywhere group is off', () => { contexts = [{ ...everywhere, cleanup_intensity: 'none' }]; }],
+    ['someone on the legacy pages', () => { appStore.legacyFeaturesEnabled = true; }],
+    ['someone who just started', () => { usage.places = [{ app_name: 'code', website_domain: null, dictations: 4 }]; }],
+  ])('offers nothing to %s', async (_who, set) => {
+    set();
+    await show();
+    expect(title()).toBeNull();
+    expect(settings.group_suggestion_shown_at).toBeUndefined();
+  });
+
+  it('ends by itself after a week', async () => {
+    settings.group_suggestion_shown_at = new Date(Date.now() - 8 * 86_400_000).toISOString();
+    await show();
+    expect(title()).toBeNull();
+    expect(settings.group_suggestion_done).toBe(true);
+  });
+
+  it('waits for messages, app names, and the end of a dictation', async () => {
+    dictation.phase = 'listening';
+    const view = await show({ blocked: true, installedApps: null });
+    expect(title()).toBeNull();
+    await view.rerender({ blocked: false });
+    await view.rerender({ installedApps: [] });
+    await settle();
+    expect(title()).toBeNull();
+    dictation.phase = 'ready';
+    await settle();
+    expect(title()).not.toBeNull();
+    // Once it is there, the next dictation does not move the page.
+    dictation.phase = 'listening';
+    await settle();
+    expect(title()).not.toBeNull();
+  });
+
+  it('does not come up under the pointer while Home is in use', async () => {
+    const { places } = usage;
+    usage.places = [];
+    await show();
+    usage.places = places;
+    listeners.get('verenu:history-updated')!({ payload: {} });
+    await settle();
+    expect(title()).toBeNull();
+    // Another app has the focus, and the backend is still finishing that dictation.
+    focused = false;
+    usage.dictating = true;
+    listeners.get('verenu:history-updated')!({ payload: {} });
+    await settle();
+    expect(title()).toBeNull();
+    usage.dictating = false;
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(title()).not.toBeNull();
+  });
+
+  it('leaves when a group of their own appears', async () => {
+    await show();
+    contextsStore.contexts = [...contextsStore.contexts, { id: 9, name: 'Mine', is_everywhere: false } as never];
+    await settle();
+    expect(title()).toBeNull();
+  });
+
+  it('says what went wrong and adds nothing by halves', async () => {
+    await show();
+    failOn = 'assign_context_target';
+    await fireEvent.click(button('Add both'));
+    await settle();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(contexts).toEqual([everywhere]);
+    expect(title()).not.toBeNull();
+    failOn = '';
+    await fireEvent.click(button('Add both'));
+    await settle();
+    expect(contexts).toHaveLength(3);
+  });
+});

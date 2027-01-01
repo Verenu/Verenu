@@ -161,6 +161,10 @@ export type SettingsValueMap = {
   update_dismissed_version: string | null;
   update_notified_version: string | null;
   last_seen_version: string | null;
+  /** Home's offer of context groups got an answer, or ended. Synced between devices. */
+  group_suggestion_done: boolean;
+  /** When this device first showed that offer, as an ISO time. */
+  group_suggestion_shown_at: string | null;
   beta_updates_enabled: boolean;
   verenu_service_checks_enabled: boolean;
   model_details_online: boolean;
