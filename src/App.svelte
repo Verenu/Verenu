@@ -298,9 +298,13 @@
     // Setup may end on a small speech model. Fetch the better one it chose.
     if (appStore.setupComplete && appStore.isOnline && !localSttStore.state.is_downloading) void resumeSpeechUpgrade();
   });
+  let wasOffline = false;
   $effect(() => {
     // The same for the cleanup model.
-    if (appStore.setupComplete && appStore.isOnline) untrack(() => void resumeCleanupDownload());
+    if (!appStore.isOnline) { wasOffline = true; return; }
+    const reconnected = wasOffline;
+    wasOffline = false;
+    if (appStore.setupComplete) untrack(() => void resumeCleanupDownload(reconnected));
   });
   $effect(() => cleanupDownload.settle());
 

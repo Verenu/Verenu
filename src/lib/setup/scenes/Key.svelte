@@ -49,14 +49,17 @@
     if (checking) return;
     if (saved) { flow.chooseKey(flow.keyProvider); onnext(); return; }
     if (!draft.trim()) return;
-    // Never hand a key to a service it cannot be from. OpenAI and OpenRouter are the two here that use "sk-".
+    // Never hand a key to a service it cannot be from. Only OpenAI and OpenRouter use "sk-", and only AssemblyAI has nothing but 32 digits.
+    const text = draft.trim();
+    const fits = /^sk-/.test(text) ? ['openai', 'openrouter'] : /^[0-9a-f]{32}$/i.test(text) ? ['assemblyai'] : [flow.keyProvider];
     if (isAnthropicKey(draft)) {
       unfolded = true; // that is where the way to Settings is
       flow.keyError = 'That key is from Anthropic. Connect it in Settings, below.';
       return;
     }
     const from = providerOfKey(draft);
-    if (from ? from !== flow.keyProvider : /^sk-/.test(draft.trim()) && !['openai', 'openrouter'].includes(flow.keyProvider)) {
+    if (from ? from !== flow.keyProvider : !fits.includes(flow.keyProvider)) {
+      unfolded = true;
       flow.keyError = `That is not a key from ${chosen.name}. Pick who it is from.`;
       return;
     }

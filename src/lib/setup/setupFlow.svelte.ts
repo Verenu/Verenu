@@ -104,6 +104,8 @@ export class SetupFlow {
   tone = $state<ToneId>('casual');
   usesHeadphones = $state(true);
   appleCleanup = $state(false);
+  /** What they had before the download raised it, to go back to when they cancel. */
+  private levelBefore: CleanupIntensity | null = null;
   /** The on-device cleanup model they agreed to. It is used from here on, and the built-in rules stand in until it arrives. */
   private pickedCleanup = $state<string | null>(cleanupDownload.planned);
 
@@ -431,14 +433,18 @@ export class SetupFlow {
   downloadCleanup() {
     const id = this.pickedCleanup ?? this.cleanupOffer?.id;
     if (!id) return;
-    if (!this.pickedCleanup && (this.cleanupLevel === 'none' || this.cleanupLevel === 'rules')) this.cleanup = 'medium';
+    if (!this.pickedCleanup && (this.cleanupLevel === 'none' || this.cleanupLevel === 'rules')) {
+      this.levelBefore = this.cleanup;
+      this.cleanup = 'medium';
+    }
     this.pickedCleanup = id;
     void cleanupDownload.start(id);
   }
 
   cancelCleanup() {
     this.pickedCleanup = null;
-    if (this.cleanup !== 'none') this.cleanup = null;
+    if (this.cleanup !== 'none') this.cleanup = this.levelBefore === 'none' ? 'none' : null;
+    this.levelBefore = null;
     void cleanupDownload.cancel();
   }
 

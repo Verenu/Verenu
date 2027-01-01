@@ -472,6 +472,18 @@ describe('on-device AI clean-up', () => {
     stop();
   });
 
+  it('goes back to no clean-up at all when that is what they had', async () => {
+    const { flow, stop } = await open();
+    flow.cleanup = 'none';
+    flow.downloadCleanup();
+    expect(flow.cleanupLevel).toBe('medium');
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.cancelCleanup();
+    expect(flow.cleanupLevel).toBe('none');
+    await sentence();
+    stop();
+  });
+
   it('does not fetch the engine again after it was stopped in Settings', async () => {
     const { flow, stop } = await open();
     flow.downloadCleanup();
@@ -562,12 +574,14 @@ describe('on-device AI clean-up', () => {
     await waitFor(() => expect(cleanupDownload.running).toBe(true));
     expect(await flow.finish()).toBe(true);
     cleanup();
-    await resumeCleanupDownload();
+    await resumeCleanupDownload(false);
     expect(asked()).toHaveLength(1);
     await ai.end('model', 'connection lost');
     await ai.end('engine', 'connection lost');
     expect(cleanupDownload.error).toBeTruthy();
-    await resumeCleanupDownload();
+    await resumeCleanupDownload(false);
+    expect(asked()).toHaveLength(1);
+    await resumeCleanupDownload(true);
     expect(asked()).toHaveLength(2);
     stop();
   });
@@ -728,6 +742,9 @@ describe('own key', () => {
     flow.chooseKey('groq');
     flow.go('key');
     const view = render(Key, { flow, onnext: () => {}, ondevice: () => {} });
+    await fireEvent.input(view.getByLabelText('Groq API key'), { target: { value: '0123456789abcdef0123456789abcdef' } });
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    expect(view.getByRole('alert').textContent).toContain('not a key from Groq');
     await fireEvent.input(view.getByLabelText('Groq API key'), { target: { value: 'sk-placeholder' } });
     expect(flow.keyProvider).toBe('groq');
     await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));

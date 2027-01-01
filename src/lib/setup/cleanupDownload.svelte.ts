@@ -196,8 +196,8 @@ export const refreshCleanupModels = () => Promise.all([refreshLocalLlmModels(), 
 
 let resuming = false;
 
-/** Call when the app is running and past setup, each time it comes online. */
-export async function resumeCleanupDownload(): Promise<void> {
+/** Call when the app is running and past setup, each time it comes online. What failed otherwise waits for the person. */
+export async function resumeCleanupDownload(reconnected: boolean): Promise<void> {
   const id = cleanupDownload.planned;
   if (!id || resuming) return;
   resuming = true;
@@ -207,6 +207,7 @@ export async function resumeCleanupDownload(): Promise<void> {
     const chosen = await invoke<string | null>('get_setting', { key: 'cleanup_default_model' }).catch(() => undefined);
     if (chosen === undefined || cleanupDownload.planned !== id) return;
     if (cleanupDownload.ready(id) || chosen !== `local/${id}`) return cleanupDownload.forget();
+    if (cleanupDownload.error && !reconnected) return;
     if (cleanupDownload.running) cleanupDownload.reconnected();
     else await cleanupDownload.start(id);
   } finally {
