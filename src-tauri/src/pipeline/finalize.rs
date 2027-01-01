@@ -106,6 +106,46 @@ impl UsageCounts {
     }
 }
 
+/// What comes out exactly as it was written, also in a search box: vocabulary, the snippets that were spoken, and the
+/// clipboard.
+fn verbatim_texts(
+    raw: &str,
+    dict_entries: &[db::DictionaryEntry],
+    snippets: &[db::Snippet],
+    clipboard: Option<&str>,
+) -> Vec<String> {
+    let snippets = snippets
+        .iter()
+        .filter(|snippet| crate::data::snippets::has_snippet_trigger(raw, std::slice::from_ref(snippet)))
+        .map(|snippet| snippet.expansion.clone());
+    let terms = dictionary::protected_spellings(dict_entries).into_iter().map(str::to_string);
+    snippets.chain(terms).chain(clipboard.map(str::to_string)).collect()
+}
+
+/// The text for a search box.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn text_for_search(
+    text: &str,
+    raw: &str,
+    db: &DbHandle,
+    context_id: i64,
+    dict_entries: &[db::DictionaryEntry],
+    clipboard: Option<&str>,
+    language: &str,
+    all_capitals: bool,
+) -> String {
+    let snippets = db::query_effective_snippets_for_context(db, context_id).unwrap_or_default();
+    crate::core::search_text::for_search(
+        text,
+        &crate::core::search_text::Spoken {
+            transcript: raw,
+            verbatim: &verbatim_texts(raw, dict_entries, &snippets, clipboard),
+            language,
+            lower_sentence_starts: !all_capitals,
+        },
+    )
+}
+
 pub(super) async fn finalize_pipeline_completion(
     app: &AppHandle,
     state: &SharedState,
@@ -311,6 +351,18 @@ pub(super) async fn finalize_pipeline_completion(
     if let Some(app_session) = app_session {
         app_session.done(delivered_text.clone());
     }
+    let search_text = || {
+        text_for_search(
+            &delivered_text,
+            ctx.raw,
+            db_handle.inner(),
+            ctx.context.id,
+            ctx.dict_entries,
+            ctx.clipboard_plan.map(|plan| plan.clipboard_text.as_str()),
+            &ctx.cfg.transcription_language,
+            apply_caps_lock_upper,
+        )
+    };
     let injected = if matches!(delivery, Delivery::App | Delivery::Events) {
         injection::InjectionOutcome {
             text: delivered_text.clone(),
@@ -340,6 +392,7 @@ pub(super) async fn finalize_pipeline_completion(
     } else {
         match injection::inject_text(
             &delivered_text,
+            &search_text,
             &ctx.target,
             ctx.cfg.contextual_formatting_enabled
                 && !apply_caps_lock_upper
@@ -357,11 +410,17 @@ pub(super) async fn finalize_pipeline_completion(
             Ok(outcome) => outcome,
             Err(e) => {
                 log::error!("inject: {e}");
+                // Start is always a search, so the user gets to paste one.
+                let in_start = ctx.target.process_name().is_some_and(|process| injection::start_menu::is_start(&process));
+                let offered = if in_start { search_text() } else { delivered_text.clone() };
                 if let Ok(mut st) = lock_state(state) {
                     // The pill can offer one text, so it offers both in the order they were spoken.
                     let earlier = st.paste_failure.take().filter(|_| st.holds_paste_failure());
                     st.paste_failure = Some(PasteFailure {
-                        text: earlier.map_or_else(|| delivered_text.clone(), |earlier| format!("{} {delivered_text}", earlier.text.trim_end())),
+                        text: match earlier {
+                            None => offered,
+                            Some(earlier) => format!("{} {offered}", earlier.text.trim_end()),
+                        },
                         captured_at: std::time::Instant::now(),
                     });
                 }
@@ -479,8 +538,9 @@ pub(super) async fn finalize_pipeline_completion(
         super::show_done_pill(app);
     }
 
-    // Enter empties the field, which would look like the user had deleted the text.
+    // Enter empties the field, which would look like the user had deleted the text. So does a search.
     if ctx.clipboard_plan.is_none()
+        && injected.case_decision != crate::core::insertion::SEARCH_BOX
         && injected.enter != injection::Enter::Pressed
         && !matches!(
             injected.case_decision,
@@ -553,6 +613,21 @@ mod tests {
             inherited_from_everywhere: false,
             assigned_to_context: false,
         }
+    }
+
+    #[test]
+    fn a_search_keeps_vocabulary_and_spoken_snippets_as_written() {
+        let db = db::open(":memory:").unwrap();
+        let address = "Jane Doe, Main St. 5, Springfield.";
+        db::insert_snippet_returning(&db, "my address", address, "", None).unwrap();
+        let search = |text: &str, raw: &str, terms: &[db::DictionaryEntry], capitals: bool| {
+            text_for_search(text, raw, &db, 1, terms, None, "en", capitals)
+        };
+        assert_eq!(search(&format!("Map of {address}"), "map of my address", &[], false), format!("map of {address}"));
+        // The same words without the trigger are an ordinary dictation.
+        assert_eq!(search(&format!("Map of {address}"), "map of main street", &[], false), "map of Jane Doe Main St. 5 Springfield");
+        assert_eq!(search("Yahoo! finance.", "yahoo finance", &[entry("Yahoo!")], false), "Yahoo! finance");
+        assert_eq!(search("A MAP.", "a map", &[], true), "A MAP");
     }
 
     fn count(db: &DbHandle, sql: &str) -> i64 {

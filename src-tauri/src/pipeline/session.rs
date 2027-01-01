@@ -772,6 +772,10 @@ fn open_recording(
                 // Afterwards, because a new recording clears what the last one said.
                 super::stages_style::announce_cleanup_in_background(app, target.clone(), recording_context.id);
             }
+            #[cfg(target_os = "windows")]
+            if options.app_session.is_none() {
+                follow_late_start(app.clone(), state.clone(), active_arc.clone(), target.clone());
+            }
             spawn_capture_end_watcher(
                 app.clone(),
                 state.clone(),
@@ -1175,6 +1179,53 @@ pub(super) fn release_starting_reservation_for_claim(
 }
 
 /// Runs the pipeline when capture ends without the user stopping it.
+/// Aims the recording at Start when Start opens only after the shortcut was pressed. See `start_menu::LateStart`.
+#[cfg(target_os = "windows")]
+fn follow_late_start(
+    app: AppHandle,
+    state: SharedState,
+    active: Arc<std::sync::atomic::AtomicBool>,
+    before: crate::core::window_geometry::WindowTarget,
+) {
+    use crate::core::injection::start_menu::{is_start, LateStart, Turn};
+    use crate::core::window_geometry::WindowTarget;
+    if before.process_name().is_some_and(|process| is_start(&process)) {
+        return;
+    }
+    let context = lock_state(&state).ok().and_then(|st| st.recording_context.clone());
+    tauri::async_runtime::spawn(async move {
+        let began = std::time::Instant::now();
+        let mut late = LateStart::default();
+        let mut seen = (before.id, false);
+        while active.load(Ordering::Acquire) && !late.is_over(began.elapsed()) {
+            let front = crate::core::window_context::get_foreground_hwnd();
+            if front != seen.0 {
+                let process = crate::core::window_context::get_process_name_for_hwnd(front);
+                seen = (front, process.is_some_and(|process| is_start(&process)));
+            }
+            if let Some(turn) = late.look(seen.1, began.elapsed()) {
+                let (target, context) = match turn {
+                    Turn::ToStart => {
+                        let target = WindowTarget::capture_foreground();
+                        let context = emit_context_for_window(&app, &target);
+                        (target, context.or_else(|| Some(ResolvedContextIdentity::everywhere())))
+                    }
+                    Turn::Back => (before.clone(), context.clone()),
+                };
+                let Ok(mut st) = lock_state(&state) else { return };
+                // The next recording has its own target.
+                if !active.load(Ordering::Acquire) || !st.is_capturing() {
+                    return;
+                }
+                log::info!("pipeline: Start opened or closed during the recording turn={turn:?}");
+                st.target = target;
+                st.recording_context = context;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    });
+}
+
 fn spawn_capture_end_watcher(
     app: AppHandle,
     state: SharedState,

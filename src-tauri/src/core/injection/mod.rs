@@ -51,6 +51,7 @@ use crate::core::insertion::{self, Options, Place, Plan};
 #[cfg(any(desktop, test))]
 mod chunks;
 mod enter;
+pub mod start_menu;
 #[cfg(desktop)]
 pub use enter::remember_field;
 pub use enter::Enter;
@@ -61,6 +62,8 @@ pub(crate) use chunks::ChunkedPasteError;
 mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(all(test, target_os = "windows"))]
+mod windows_live;
 #[cfg(target_os = "linux")]
 mod linux;
 
@@ -224,6 +227,22 @@ fn forget_sent(enter: Enter, place: &Place) {
     }
 }
 
+/// What to write: `text`, or the words alone in a search box. `search_text` is only asked when it is needed.
+#[cfg(desktop)]
+fn plan_for(
+    text: &str,
+    search_text: SearchText<'_>,
+    options: &Options<'_>,
+    place: &Place,
+    probe: &InjectionContextProbe,
+) -> Plan {
+    if place.is_search(probe) {
+        insertion::plan_search(&search_text(), options, place, probe)
+    } else {
+        insertion::plan(text, options, place, probe)
+    }
+}
+
 #[cfg(desktop)]
 fn unavailable_injection_probe() -> InjectionContextProbe {
     InjectionContextProbe::unavailable(ContextProbeSource::Unavailable, "unavailable")
@@ -263,10 +282,14 @@ pub async fn read_current_clipboard_text() -> Option<String> {
     }
 }
 
+/// The text as it should look in a search box.
+pub type SearchText<'a> = &'a (dyn Fn() -> String + Send + Sync);
+
 #[allow(unused_variables)]
 #[allow(clippy::too_many_arguments)]
 pub async fn inject_text(
     text: &str,
+    search_text: SearchText<'_>,
     target: &crate::core::window_geometry::WindowTarget,
     contextual_caps: bool,
     auto_spacing: bool,
@@ -309,11 +332,11 @@ pub async fn inject_text(
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let quiet = Quiet(is_talking);
     #[cfg(target_os = "windows")]
-    return quiet.insert(|| windows::inject_text(text, target, &options, paste_in_chunks, press_enter, &quiet)).await;
+    return quiet.insert(|| windows::inject_text(text, search_text, target, &options, paste_in_chunks, press_enter, &quiet)).await;
     #[cfg(target_os = "macos")]
-    return quiet.insert(|| macos::inject_text(text, target, &options, paste_in_chunks, press_enter, &quiet)).await;
+    return quiet.insert(|| macos::inject_text(text, search_text, target, &options, paste_in_chunks, press_enter, &quiet)).await;
     #[cfg(target_os = "linux")]
-    return quiet.insert(|| linux::inject_text(text, target, &options, paste_in_chunks, press_enter, &quiet)).await;
+    return quiet.insert(|| linux::inject_text(text, search_text, target, &options, paste_in_chunks, press_enter, &quiet)).await;
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
@@ -322,6 +345,7 @@ pub async fn inject_text(
             let seq = crate::android::bridge::publish_android_insertion_with(
                 text,
                 Some(crate::android::bridge::InsertionFormat {
+                    search_text: search_text(),
                     contextual_caps,
                     auto_spacing,
                     profile: profile.to_string(),

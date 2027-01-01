@@ -555,6 +555,8 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 - Reduced dictation memory allocations by encoding Gemini and OpenRouter audio directly into a preallocated JSON request, releasing cached WAV uploads before cleanup, and trimming completed PCM buffers before retry storage. Native windows now load browser test mocks only in browser preview mode. Added repeatable audio-request allocation measurements.
 
 - Deferred secondary pages, settings sections, onboarding, and optional dialogs until opened. The development worker skips loading the application UI. Settings search and keyboard focus wait for deferred sections, and failed loads offer an app reload.
+- Dictation into the search of the Windows Start menu no longer fails when Start opens slowly. Before, if you pressed your shortcut before Start was there, Verenu aimed at the window behind it and said that nothing was focused. It now follows you into Start, types the words there without using your clipboard, and never brings another window to the front, which would close Start. If Start closes first, Verenu offers you the text as after any other failed paste.
+- In a search box, Verenu leaves out what makes a dictation a sentence: the period, question mark, exclamation mark and commas, the capital at the start, and line breaks. "What is the weather in Paris?" becomes `what is the weather in Paris`. Names, `node.js`, `3.5`, "AT&T", web addresses, and marks you ask for by name stay, and snippets and vocabulary come out as you wrote them. It works in address bars and in search boxes of apps and websites that say what they are, on Windows, macOS, Linux and Android. Chats and boxes such as "Search or ask AI" still get normal text.
 
 ## 0.18.1
 

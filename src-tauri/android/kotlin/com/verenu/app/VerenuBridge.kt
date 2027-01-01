@@ -266,6 +266,16 @@ class VerenuBridge(appContext: Context) {
         val selected: String,
         val leftReliable: Boolean,
         val rightReliable: Boolean,
+        val field: FieldNames,
+    )
+
+    /** What the app calls the field. Only used to recognise a search box. */
+    class FieldNames(
+        val viewId: String,
+        val webRole: String,
+        val hint: String,
+        val description: String,
+        val multiline: Boolean,
     )
 
     fun formatInsertion(seq: Long, caret: CaretText, timeoutMs: Int = 500): String? =
@@ -277,7 +287,12 @@ class VerenuBridge(appContext: Context) {
                 .put("right", caret.right)
                 .put("selected", caret.selected)
                 .put("leftReliable", caret.leftReliable)
-                .put("rightReliable", caret.rightReliable),
+                .put("rightReliable", caret.rightReliable)
+                .put("viewId", caret.field.viewId)
+                .put("webRole", caret.field.webRole)
+                .put("hint", caret.field.hint)
+                .put("description", caret.field.description)
+                .put("multiline", caret.field.multiline),
             timeoutMs = timeoutMs.coerceIn(1, 500),
         )?.optString("text", "")?.takeIf { it.isNotEmpty() }
 
