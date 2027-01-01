@@ -737,6 +737,61 @@ async fn pipeline_basic_never_calls_cleanup_and_preserves_raw_history() {
     reset();
 }
 
+#[cfg(not(target_os = "android"))]
+#[tokio::test(flavor = "current_thread")]
+async fn pipeline_uses_basic_rules_while_the_local_cleanup_model_is_missing() {
+    let _guard = harness_test_lock().lock().expect("harness lock");
+    for (intensity, language, model, expected) in [
+        ("medium", "en", "local/not-downloaded", "Send it tomorrow"),
+        ("light", "en", "openai/gpt-4o-mini", "send send it tomorrow"),
+        ("none", "en", "local/not-downloaded", "um send send it tomorrow"),
+        ("medium", "fr", "local/not-downloaded", "send send it tomorrow"),
+        // The model is here, but its engine is not.
+        ("medium", "en", "local/gemma-4-e2b", "Send it tomorrow"),
+    ] {
+        reset(); set_enabled(true);
+        let _models = install_local_cleanup_models(&["gemma-4-e2b"]);
+        std::fs::remove_dir_all(crate::local_llm::binary::runtime_root()).unwrap();
+        let mut config = base_config();
+        config.cleanup_intensity = intensity.into();
+        config.transcription_language = language.into();
+        config.cleanup_default_model = model.into();
+        config.key_openai = String::new();
+        fixture("transcription", "groq", "whisper-large-v3-turbo", Some("um send send it tomorrow"), None, None);
+        let result = run_pipeline_fixture(base_request(config)).await.unwrap();
+        assert_eq!(result.final_text_before_dictionary, expected, "{intensity} {language} {model}");
+    }
+    // A snippet says exactly what was saved, its "um" included.
+    reset(); set_enabled(true);
+    let mut config = base_config();
+    config.cleanup_intensity = "medium".into();
+    config.cleanup_default_model = "local/not-downloaded".into();
+    config.key_openai = String::new();
+    fixture("transcription", "groq", "whisper-large-v3-turbo", Some("um hello greeting"), None, None);
+    let mut request = base_request(config);
+    request.snippets.push(PipelineTestSnippet { trigger: "greeting".into(), expansion: "from um and co".into(), instructions: String::new() });
+    let result = run_pipeline_fixture(request).await.unwrap();
+    assert_eq!(result.final_text_before_dictionary, "Hello from um and co");
+    reset();
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn local_cleanup_runs_with_an_engine_from_somewhere_else() {
+    let _guard = harness_test_lock().lock().expect("harness lock");
+    let _models = install_local_cleanup_models(&["gemma-4-e2b"]);
+    std::fs::remove_dir_all(crate::local_llm::binary::runtime_root()).unwrap();
+    let mut config = base_config();
+    config.cleanup_intensity = "medium".into();
+    config.cleanup_default_model = "local/gemma-4-e2b".into();
+    config.key_openai = String::new();
+    assert!(!super::chains::has_cleanup_key_in_chain(&config));
+    std::env::set_var("VERENU_LLAMA_SERVER_PATH", "/somewhere/llama-server");
+    let found = super::chains::has_cleanup_key_in_chain(&config);
+    std::env::remove_var("VERENU_LLAMA_SERVER_PATH");
+    assert!(found);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_basic_language_off_and_payload_contracts() {
     let _guard = harness_test_lock().lock().expect("harness lock");
@@ -1147,6 +1202,14 @@ fn install_local_cleanup_models(downloaded_model_ids: &[&str]) -> LocalModelsTes
         .expect("create local cleanup model root");
     unsafe {
         std::env::set_var("VERENU_APP_DATA_DIR_OVERRIDE", &root);
+    }
+
+    // A model only counts together with the engine that runs it. Android brings its own.
+    #[cfg(not(target_os = "android"))]
+    {
+        let engine = crate::local_llm::binary::runtime_root();
+        std::fs::create_dir_all(&engine).expect("create engine folder");
+        std::fs::write(engine.join(crate::local_llm::binary::runtime_binary_name()), b"fixture-engine").expect("write engine");
     }
 
     let models_root = crate::local_llm::LocalLlmManager::models_root();
@@ -2048,6 +2111,7 @@ async fn pipeline_fixture_falls_back_from_retryable_local_failure_to_cloud() {
     reset();
 }
 
+#[cfg(not(target_os = "android"))]
 #[tokio::test(flavor = "current_thread")]
 async fn pipeline_fixture_runs_local_cleanup_without_cloud_credentials() {
     let _guard = harness_test_lock().lock().expect("harness lock");

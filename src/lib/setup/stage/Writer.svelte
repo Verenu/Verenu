@@ -14,6 +14,7 @@
       let current = -1;
       let done = 0;
       const uncover = () => {
+        if (!alive) return;
         const x = mark.barX(2);
         for (let i = done; i <= current; i++) {
           const r = spans[i].getBoundingClientRect();
@@ -21,7 +22,7 @@
           if (left <= 0) { spans[i].style.clipPath = 'none'; if (done === i) done++; }
           else if (left < 1) spans[i].style.clipPath = `inset(-20% ${left * 100}% -20% 0)`;
         }
-        if (alive && !written) requestAnimationFrame(uncover);
+        if (!written) requestAnimationFrame(uncover);
       };
       mark.set({ kind: 'caret', el: spans[0], edge: 'start' });
       await wait(430);

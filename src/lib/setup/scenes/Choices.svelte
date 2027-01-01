@@ -15,24 +15,27 @@
   import { transcriptionLanguages, type TranscriptionLanguageCode } from '../../transcriptionLanguages';
   import { cleanupCards, toneCards } from '../setupData';
   import { nextDownload, sizeLabel } from '../speechPlan';
+  import CleanupModel from './CleanupModel.svelte';
+  import RuleText from './RuleText.svelte';
   import { chordNames, computerWord } from '../words';
   import type { SetupFlow } from '../setupFlow.svelte';
 
   /** The first settings, asked once dictation has already worked. Every row has a sensible answer picked. */
-  let { flow, next, onnext, onkey }: { flow: SetupFlow; next: string; onnext: () => void; onkey: () => void } = $props();
+  let { flow, onnext, onkey }: { flow: SetupFlow; onnext: () => void; onkey: () => void } = $props();
 
   const levels = $derived([
     { value: 'none' as CleanupIntensity, label: 'Off' },
     ...(!flow.canRewrite || flow.cleanupLevel === 'rules' ? [{ value: 'rules' as CleanupIntensity, label: 'Basic' }] : []),
-    ...(flow.canRewrite ? cleanupCards.filter((card) => card.id !== 'none').map((card) => ({ value: card.id, label: card.name })) : []),
+    // A level that came from another device stays in view, even while nothing here can do it.
+    ...cleanupCards.filter((card) => card.id !== 'none' && (flow.canRewrite || card.id === flow.cleanupLevel)).map((card) => ({ value: card.id, label: card.name })),
   ]);
-  const DETAIL: Record<CleanupIntensity, string> = {
+  const DETAIL: Record<CleanupIntensity, string> = $derived({
     none: 'Exactly what you said.',
-    rules: 'Drops the "um"s and fixes spacing.',
+    rules: flow.language === 'en' ? 'Drops the "um"s and fixes spacing. No AI.' : 'Only works in English so far.',
     light: 'Fixes slips, not wording.',
     medium: 'Smoother, nothing left out.',
     high: 'Short and clear.',
-  };
+  });
   const rewrites = $derived(flow.canRewrite && !['none', 'rules'].includes(flow.cleanupLevel));
   const looks: { value: AppearanceMode; label: string }[] = [
     { value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' },
@@ -56,12 +59,18 @@
 <div class="choices" data-testid="setup-choices">
   {#if flow.engine === 'device' && flow.appleStatus?.available}
     <Row label="Apple Intelligence" description="Rewrites on this Mac. Free, no key.">
-      <Toggle checked={flow.appleCleanup} label="Use Apple Intelligence" onchange={(value) => { flow.appleCleanup = value; if (flow.cleanup !== 'none') flow.cleanup = null; }} />
+      <Toggle checked={flow.appleCleanup} label="Use Apple Intelligence" onchange={(value) => flow.setAppleCleanup(value)} />
     </Row>
+  {/if}
+  {#if flow.wantsLocalCleanup && flow.cleanupOffer !== undefined && !flow.deviceBlocked}
+    <CleanupModel {flow} />
   {/if}
   <Row label="Writing" description={DETAIL[flow.cleanupLevel]}>
     <Segmented value={flow.cleanupLevel} options={levels} label="Writing" onchange={(value) => (flow.cleanup = value)} />
-    {#snippet below()}{#if !flow.canRewrite}<button class="ui-link more" onclick={() => openSetupSettings('models')}>Add AI that rewrites sentences</button>{/if}{/snippet}
+    {#snippet below()}
+      {#if flow.cleanupLevel !== 'none' && flow.cleanupLevel !== 'rules'}<RuleText level={flow.cleanupLevel} />{/if}
+      {#if !flow.canRewrite && !flow.wantsLocalCleanup}<button class="ui-link more" onclick={() => openSetupSettings('models')}>Add AI that rewrites sentences</button>{/if}
+    {/snippet}
   </Row>
   {#if rewrites}
     <Row label="Tone">
@@ -102,7 +111,7 @@
     <button class="btn-ghost btn-compact" aria-label="Change the speech model" onclick={() => openSetupSettings('models')}>Change</button>
   </Row>
   <div class="acts finish">
-    <button class="btn-primary main" data-primary disabled={flow.finishing || flow.deviceBlocked || flow.needsDownloadApproval} onclick={onnext}>{next}</button>
+    <button class="btn-primary main" data-primary disabled={flow.finishing || flow.deviceBlocked || flow.needsDownloadApproval} onclick={onnext}>Continue</button>
   </div>
   {#if flow.saveError}
     <p class="note bad" role="alert">{flow.saveError} {#if flow.conflict}<button class="ui-link" onclick={() => location.reload()}>Reload setup</button>{/if}</p>

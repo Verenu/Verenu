@@ -624,7 +624,8 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
         );
     }
 
-    let pure_expansion = if cfg.cleanup_intensity == "rules" || snippet_instructions.is_empty() {
+    let only_rules = effective_intensity(cfg) == "rules";
+    let pure_expansion = if only_rules || snippet_instructions.is_empty() {
         snippets::try_pure_snippet_expand_from(raw, &db_snippets, db_handle)
     } else {
         None
@@ -632,7 +633,7 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
     let rules_active = cfg.cleanup_enabled && cfg.cleanup_intensity != "none"
         && super::text_rules::explicit_english(&cfg.transcription_language);
     let commands_active = rules_active && cfg.voice_commands_enabled;
-    let basic_active = rules_active && cfg.cleanup_intensity == "rules";
+    let basic_active = rules_active && only_rules;
     let terms = dictionary::protected_spellings(&dict_entries);
     let expanded = pure_expansion.clone().unwrap_or_else(|| {
         if basic_active || commands_active {
@@ -649,7 +650,7 @@ pub(super) async fn run_cleanup_and_snippets_for_db(
     if let (true, Some(telemetry)) = (basic_active, telemetry) {
         telemetry.cleanup_ran();
     }
-    if cfg.cleanup_intensity == "rules" || (commands_active && expanded.trim().is_empty()) {
+    if only_rules || (commands_active && expanded.trim().is_empty()) {
         return Ok((expanded, dict_entries, String::new(), String::new(), String::new(), snippet_expansions));
     }
     log::debug!(

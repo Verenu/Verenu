@@ -33,7 +33,7 @@ pub(super) fn announce_cleanup_in_background(app: &AppHandle, target: WindowTarg
 }
 
 pub(super) fn announce_cleanup(app: &AppHandle, cfg: &store::PipelineConfig) {
-    super::emit_pill_cleanup(app, if cfg.cleanup_enabled { &cfg.cleanup_intensity } else { "none" });
+    super::emit_pill_cleanup(app, if cfg.cleanup_enabled { effective_intensity(cfg) } else { "none" });
 }
 
 pub(super) fn apply_app_style_overrides(

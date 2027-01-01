@@ -23,7 +23,86 @@ const STARTER = 'moonshine-small';
     await (await import('/src/lib/syncStore.svelte.ts')).refreshSyncStatus();
   }, { this_device: { uuid: 'me', name: 'Studio PC', port: 48211 }, listener_active: true, pairing: null, discovered: [], peers: [], last_error_hint: null, ...more });
 
+  const onDevice = (more = {}) => ({ settings: { ...at(STEP.choices, 'local', { downloading: [MAIN] }), ...more }, localSttModels: { [MAIN]: { downloaded: true } } });
+  const cleanupRow = page => setup(page).locator('.setup-cleanup-model');
+
   const cases = {
+    async 'AI clean-up is offered with its size, and skipping it changes nothing'() {
+      const page = await open(onDevice());
+      await expect(cleanupRow(page)).toContainText('Free, no key.');
+      await expect(button(page, 'Download, 2.0 GB')).toBeVisible();
+      await press(page, 'Continue');
+      await press(page, 'Open Verenu');
+      await expect(setup(page)).toHaveCount(0);
+      assert(!(await commands(page)).includes('download_local_llm_model'), 'downloaded without asking');
+      assert.equal((await savedSettings(page)).cleanup_intensity, 'rules');
+      return page;
+    },
+    async 'AI clean-up can be chosen before it has arrived'() {
+      const page = await open(onDevice());
+      await press(page, 'Download, 2.0 GB');
+      await expect(cleanupRow(page)).toContainText('Basic clean-up runs until it is here.');
+      await expect(page.getByRole('radio', { name: 'Medium', exact: true })).toBeChecked();
+      await expect(page.getByTestId('setup-rule')).toContainText('Cleanup: Medium.');
+      await page.getByRole('radio', { name: 'Strong', exact: true }).click();
+      await expect(page.getByTestId('setup-rule')).toContainText('Cleanup: Strong.');
+      await expect(cleanupRow(page)).toContainText('Ready', { timeout: 10_000 });
+      const saved = await savedSettings(page);
+      assert.deepEqual([saved.cleanup_intensity, saved.cleanup_default_model], ['high', 'local/qwen2.5-3b-instruct']);
+      return page;
+    },
+    async 'a failed AI clean-up download says why, and neither blocks setup nor comes back by itself'() {
+      const page = await open(onDevice());
+      await press(page, 'Download, 2.0 GB');
+      await page.evaluate(() => localStorage.setItem('verenu:dev-local-llm-state', '{}'));
+      await emit(page, 'local-llm-model-download-failed', { model_id: 'qwen2.5-3b-instruct', error: 'no space left on device' });
+      await expect(page.getByTestId('cleanup-failed')).toBeVisible();
+      await expect(button(page, 'Continue')).toBeEnabled();
+      await page.waitForTimeout(600);
+      assert.equal((await commands(page)).filter(command => command === 'download_local_llm_model').length, 1);
+      await press(page, 'Try again');
+      await expect(cleanupRow(page)).toContainText('Ready', { timeout: 10_000 });
+      return page;
+    },
+    async 'a cancelled AI clean-up download goes back to the offer'() {
+      const page = await open(onDevice());
+      await press(page, 'Download, 2.0 GB');
+      await press(page, 'Cancel the AI clean-up download');
+      await expect(button(page, /^Download, [12]\.\d GB$/)).toBeVisible();
+      await expect.poll(async () => (await savedSettings(page)).cleanup_intensity).toBe('rules');
+      return page;
+    },
+    async 'a computer with too little memory is told so, and can use a service'() {
+      const page = await open(onDevice({ __hardware: { total_ram_mb: 3600, free_ram_mb: 900, gpus: [] } }));
+      await expect(cleanupRow(page)).toContainText('too little memory');
+      await press(page, 'Use a cloud service');
+      await expect(page.locator('.settings-page').getByRole('heading', { name: 'Models & providers', exact: true })).toBeVisible();
+      return page;
+    },
+    async 'all six services are there, and a pasted key finds its own'() {
+      const page = await open({ settings: at(STEP.key, 'groq') });
+      await expect(page.getByRole('radio')).toHaveCount(3);
+      await press(page, 'AssemblyAI, xAI, OpenRouter');
+      await expect(page.getByRole('radio')).toHaveCount(6);
+      await page.getByLabel('Groq API key').fill('xai-dev-session-placeholder');
+      await expect(page.getByRole('radio', { name: /xAI/ })).toBeChecked();
+      await press(page, 'Use this key');
+      await askToTalk(page);
+      assert.equal((await savedSettings(page)).transcription_default_model, 'xai/grok-voice-transcribe-2.0');
+      return page;
+    },
+    async 'the last screen points to what else a computer can do'() {
+      const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq') } });
+      await press(page, 'Continue');
+      const extras = page.getByTestId('setup-extras');
+      await expect(extras).toContainText('End with "okay, send it" and Verenu presses Enter once it sees your text arrive.');
+      await press(page, 'Turn it on');
+      await expect(extras).toContainText('It is on.');
+      assert.equal((await savedSettings(page)).send_phrase_enabled, true);
+      await press(page, 'Integrations');
+      await expect(page.locator('.settings-page').getByRole('heading', { name: 'Integrations', exact: true })).toBeVisible();
+      return page;
+    },
     async 'Home stays hidden while setup is still loading'() {
       const page = await open();
       let release;
@@ -60,6 +139,7 @@ const STARTER = 'moonshine-small';
       await expect(page.getByTestId('setup-words')).toContainText('Order without me.');
       await press(page, 'Continue');
       await expect(heading(page, 'Make it yours.')).toBeVisible();
+      await press(page, 'Continue');
       await press(page, 'Open Verenu');
       await expect(setup(page)).toHaveCount(0);
       assert.equal((await savedSettings(page)).setup_complete, true);
@@ -255,6 +335,7 @@ const STARTER = 'moonshine-small';
       const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq'), transcription_provider: 'groq', transcription_default_model: 'groq/whisper-large-v3-turbo', cleanup_default_model: 'groq/qwen/qwen3.8-27b' } });
       const choose = (group, name) => page.getByTestId('setup-choices').getByRole('radiogroup', { name: group }).getByRole('radio', { name, exact: true }).click();
       await expect(heading(page, 'Make it yours.')).toBeVisible();
+      await page.waitForTimeout(400); // setup ignores a click right after a screen change
       await choose('Writing', 'Strong');
       await expect(page.getByTestId('setup-sample')).toHaveText('We should ship it tomorrow.');
       await choose('Tone', 'Very casual');
@@ -262,6 +343,7 @@ const STARTER = 'moonshine-small';
       await choose('You listen with', 'Speakers');
       await choose('Theme', 'Dark');
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await press(page, 'Continue');
       await press(page, 'Open Verenu');
       await expect(setup(page)).toHaveCount(0);
       const saved = await savedSettings(page);
@@ -275,6 +357,7 @@ const STARTER = 'moonshine-small';
       await page.evaluate(async () => { const { invoke } = await import('/src/lib/tauri.ts'); await invoke('save_setting', { key: 'transcription_default_model', value: 'groq/whisper-large-v3' }); });
       await page.keyboard.press('Escape');
       await expect(heading(page, 'Make it yours.')).toBeVisible();
+      await press(page, 'Continue');
       await press(page, 'Open Verenu');
       await expect(setup(page)).toHaveCount(0);
       assert.equal((await savedSettings(page)).transcription_default_model, 'groq/whisper-large-v3');
@@ -286,6 +369,8 @@ const STARTER = 'moonshine-small';
       await press(page, 'Continue');
       await expect(heading(page, 'Talk on one. The others go quiet.')).toBeVisible();
       await press(page, 'Just this one');
+      await expect(page.getByTestId('setup-ready')).toBeVisible();
+      await press(page, 'Open Verenu');
       await expect(setup(page)).toHaveCount(0);
       assert.equal((await savedSettings(page)).setup_complete, true);
       return page;
@@ -329,6 +414,7 @@ const STARTER = 'moonshine-small';
       await page.evaluate(async () => { const { invoke } = await import('/src/lib/tauri.ts'); await invoke('save_setting', { key: 'default_tone', value: 'formal' }); });
       await emit(page, 'verenu:sync-data-changed', { tables: ['settings'] });
       await page.waitForTimeout(300);
+      await press(page, 'Continue');
       await press(page, 'Open Verenu');
       await expect(setup(page)).toHaveCount(0);
       await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -337,6 +423,7 @@ const STARTER = 'moonshine-small';
     },
     async 'the logo ends up in the sidebar'() {
       const page = await open({ motion: true, settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq') } });
+      await press(page, 'Continue');
       await press(page, 'Open Verenu');
       await expect(setup(page)).toHaveCount(0);
       await expect(page.locator('.rail .brand svg')).toHaveCSS('opacity', '1');
@@ -344,12 +431,18 @@ const STARTER = 'moonshine-small';
     },
     async 'a slow double-click on Get started does not answer the terms'() {
       const page = await open({ consent: 'unanswered' });
+      await expect(button(page, 'Get started')).toBeVisible({ timeout: 15_000 });
       await page.waitForTimeout(400);
-      await button(page, 'Get started').click();
       const accept = button(page, 'Accept');
-      await expect(accept).toBeVisible();
-      await page.waitForTimeout(400);
-      await accept.dispatchEvent('click', { detail: 2 });
+      // Timed in the page: on a busy machine the way there and back takes longer than a double-click.
+      const second = page.evaluate(async () => {
+        const find = () => [...document.querySelectorAll('[data-testid="setup"] button')].find(node => node.textContent.trim() === 'Accept');
+        while (!find()) await new Promise(requestAnimationFrame);
+        await new Promise(resolve => setTimeout(resolve, 400));
+        find().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+      });
+      await button(page, 'Get started').click();
+      await second;
       await page.waitForTimeout(150);
       await expect(accept).toBeEnabled();
       await expect(heading(page, 'First, the small print.')).toBeVisible();
@@ -357,6 +450,7 @@ const STARTER = 'moonshine-small';
     },
     async 'the same steps work on Windows by keyboard alone'() {
       const page = await open({ os: 'windows' });
+      await expect(button(page, 'Get started')).toBeVisible({ timeout: 15_000 });
       await page.waitForTimeout(400);
       await page.keyboard.press('Enter');
       await expect(heading(page, 'Verenu needs a speech model.')).toBeVisible();
@@ -372,6 +466,9 @@ const STARTER = 'moonshine-small';
       await page.waitForTimeout(400);
       await page.keyboard.press('Enter');
       await expect(heading(page, 'Make it yours.')).toBeVisible();
+      await page.waitForTimeout(400);
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('setup-ready')).toBeVisible();
       await page.waitForTimeout(400);
       await page.keyboard.press('Enter');
       await expect(setup(page)).toHaveCount(0);
@@ -448,9 +545,10 @@ const STARTER = 'moonshine-small';
       await expect(button(page, 'Continue')).toBeDisabled();
       await page.waitForTimeout(500);
       assert.deepEqual(await installed(), ['moonshine-tiny'], 'downloaded a model for the new language without asking');
-      await press(page, /^Download, \d+ MB$/);
+      await page.getByTestId('language-download').getByRole('button', { name: /^Download, \d+ MB$/ }).click();
       await expect.poll(async () => (await savedSettings(page)).transcription_default_model).toBe('local/sense-voice');
       assert.deepEqual(await installed(), ['moonshine-tiny', 'sense-voice']);
+      await press(page, 'Continue');
       await press(page, 'Open Verenu');
       await expect(setup(page)).toHaveCount(0);
       return page;
@@ -478,6 +576,7 @@ const STARTER = 'moonshine-small';
       await expect(heading(page, 'It can type for you now.')).toBeVisible();
       await press(page, 'Continue');
       await expect(page.getByTestId('setup-ready')).toBeVisible();
+      await expect(page.getByTestId('setup-extras')).toHaveCount(0);
       return page;
     },
   };

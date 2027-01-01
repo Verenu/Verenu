@@ -22,17 +22,38 @@ import type { SetupFlow } from './setupFlow.svelte';
 import type { TryRecorder } from './tryRecorder.svelte';
 import { appStore } from '../stores';
 import { localSttStore } from '../localSttStore.svelte';
+import { cancelLocalLlmRuntimeDownload, localLlmStore, startLocalLlmListeners } from '../localLlmStore.svelte';
+import { cleanupDownload, resumeCleanupDownload } from './cleanupDownload.svelte';
+import Key from './scenes/Key.svelte';
+import Extras from './scenes/Extras.svelte';
+import CleanupModel from './scenes/CleanupModel.svelte';
 import { SETUP_PROGRESS_VERSION } from './setupProgress';
 
 const model = (id: string, size_mb: number) => ({ id, name: id, size_mb, is_downloaded: false, is_downloading: false, install_kind: 'managed' });
 
 /** Backend double. Downloads wait until the test finishes them. */
-function backend(options: { settings?: Record<string, unknown>; keys?: Record<string, boolean>; validation?: string; local?: boolean; ramMb?: number } = {}) {
+function backend(options: { settings?: Record<string, unknown>; keys?: Record<string, boolean>; validation?: string; local?: boolean; ramMb?: number; cleanupHere?: string; engineHere?: boolean } = {}) {
   const settings: Record<string, unknown> = { ...options.settings };
   const keys: Record<string, boolean> = { ...options.keys };
   const models = [model('parakeet-v3', 456), model('moonshine-small', 99), model('sense-voice', 152), model('whisper-small', 465)];
   const downloads: Array<{ id: string; finish: () => void; fail: (why: string) => void }> = [];
   let downloading: string | null = null;
+  const cleanupModels = [['qwen2.5-3b-instruct', 1960], ['qwen2.5-1.5b-instruct', 1080], ['qwen2.5-0.5b-instruct', 430]]
+    .map(([id, size]) => ({ ...model(id as string, size as number), is_downloaded: id === options.cleanupHere }));
+  const engine = { installed: options.engineHere ?? false, is_downloading: false, backend: 'vulkan', approx_download_mb: 30 };
+  let cleanupDownloading: string | null = null;
+  /** The engine and the model arrive, or fail, on their own. */
+  const ai = {
+    async end(part: 'model' | 'engine', error?: string) {
+      const id = cleanupDownloading;
+      if (part === 'engine') { engine.is_downloading = false; engine.installed = !error; } else {
+        cleanupDownloading = null;
+        if (!error) cleanupModels.find((entry) => entry.id === id)!.is_downloaded = true;
+      }
+      say(`local-llm-${part === 'engine' ? 'runtime' : 'model'}-download-${error ? 'failed' : 'complete'}`, { model_id: id, error: error ?? null });
+      await sentence();
+    },
+  };
   invoke.mockImplementation(async (command: string, args: Record<string, unknown> = {}) => {
     switch (command) {
       case 'get_all_settings': return { ...settings };
@@ -61,10 +82,21 @@ function backend(options: { settings?: Record<string, unknown>; keys?: Record<st
           fail: (why) => { downloading = null; reject(new Error(why)); },
         }));
       }
+      case 'list_local_llm_models': return cleanupModels.map((entry) => ({ ...entry, is_downloading: entry.id === cleanupDownloading }));
+      case 'get_local_llm_state': return { current_model_id: null, is_loaded: false, is_loading: false, is_downloading: cleanupDownloading !== null, downloading_model_id: cleanupDownloading, endpoint: null };
+      case 'get_local_llm_runtime_info': return { ...engine };
+      case 'download_local_llm_model': {
+        if (!engine.installed) engine.is_downloading = true;
+        if (!cleanupModels.find((entry) => entry.id === args.modelId)!.is_downloaded) cleanupDownloading = args.modelId as string;
+        return undefined;
+      }
+      case 'cancel_local_llm_model_download': if (cleanupDownloading) void ai.end('model', 'Download cancelled'); return undefined;
+      case 'cancel_local_llm_runtime_download': if (engine.is_downloading) void ai.end('engine', 'Download cancelled'); return undefined;
+      case 'get_default_cleanup_prompt': return `Rule for ${args.intensity}`;
       default: return undefined;
     }
   });
-  return { settings, downloads };
+  return { settings, downloads, ai };
 }
 
 async function start({ shown = true } = {}): Promise<{ flow: SetupFlow; recorder: TryRecorder }> {
@@ -88,6 +120,9 @@ beforeEach(() => {
   appStore.isOnline = true;
   appStore.setupComplete = false;
   localSttStore.models = [];
+  cleanupDownload.forget();
+  Object.assign(localLlmStore, { models: [], downloadError: {}, runtimeError: undefined, downloadProgress: {}, downloadStage: {} });
+  localLlmStore.state = { current_model_id: null, is_loaded: false, is_loading: false, is_downloading: false, downloading_model_id: null, endpoint: null };
   localSttStore.downloadError = {};
   localSttStore.state = { current_model_id: null, is_loaded: false, is_loading: false, is_downloading: false, downloading_model_id: null };
 });
@@ -172,7 +207,7 @@ describe('changing the language after choosing on-device speech', () => {
     flow.go('choices');
     return { ...made, flow, recorder };
   }
-  const choices = (flow: SetupFlow, onkey = vi.fn()) => ({ onkey, ...render(Choices, { flow, next: 'Continue', onnext: vi.fn(), onkey }) });
+  const choices = (flow: SetupFlow, onkey = vi.fn()) => ({ onkey, ...render(Choices, { flow, onnext: vi.fn(), onkey }) });
 
   it('never saves a cloud service because the language has no model here', async () => {
     const { flow, settings } = await speaking(small);
@@ -340,7 +375,632 @@ describe('terms', () => {
   });
 });
 
+describe('on-device AI clean-up', () => {
+  const READY = { setup_progress: { version: 3, step: 5, provider: 'local', downloading: ['parakeet-v3'] } };
+  const open = async (options: Parameters<typeof backend>[0] = {}) => {
+    const made = backend({ ...options, settings: { ...READY, ...options.settings } });
+    const stop = startLocalLlmListeners();
+    await tick();
+    const { flow } = await start();
+    flow.chooseDevice();
+    // Dictation works from here on, which is what lets the choices be saved.
+    await waitFor(() => expect(made.downloads.length).toBeGreaterThan(0));
+    made.downloads[0].finish();
+    await waitFor(() => expect(flow.engineReady).toBe(true));
+    return { ...made, flow, stop };
+  };
+  const asked = () => calls('download_local_llm_model').map((args) => args.modelId);
+
+  it('fetches nothing by itself, and skipping it leaves the built-in rules', async () => {
+    const { flow, settings, stop } = await open();
+    expect(flow.cleanupOffer?.id).toBe('qwen2.5-3b-instruct');
+    expect(cleanupDownload.missingMb(flow.cleanupOffer!)).toBe(1990);
+    expect(await flow.finish()).toBe(true);
+    expect(asked()).toEqual([]);
+    expect(settings.cleanup_intensity).toBe('rules');
+    stop();
+  });
+
+  it('can be used for the choices at once, and is ready only with its engine', async () => {
+    const { flow, settings, ai, stop } = await open();
+    flow.downloadCleanup();
+    expect(flow.cleanupLevel).toBe('medium');
+    expect(flow.canRewrite).toBe(true);
+    await waitFor(() => expect(settings.cleanup_intensity).toBe('medium'));
+    expect(settings.cleanup_default_model).toBe('local/qwen2.5-3b-instruct');
+    await ai.end('model');
+    expect(flow.localCleanupReady).toBe(false);
+    expect(cleanupDownload.running).toBe(true);
+    await ai.end('engine');
+    expect(flow.localCleanupReady).toBe(true);
+    expect(asked()).toHaveLength(1);
+    stop();
+  });
+
+  it('says why it stopped, waits for the person, and fetches only what is missing', async () => {
+    const { flow, ai, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await ai.end('model');
+    await ai.end('engine', 'no space left on device');
+    expect(cleanupDownload.error).toBeTruthy();
+    expect(asked()).toHaveLength(1);
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    expect(cleanupDownload.error).toBeNull();
+    await ai.end('engine');
+    expect(flow.localCleanupReady).toBe(true);
+    stop();
+  });
+
+  it('offers to try the engine again while the model still comes down', async () => {
+    const { flow, ai, stop } = await open();
+    const row = render(CleanupModel, { flow });
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await ai.end('engine', 'no space left on device');
+    expect(localLlmStore.state.is_downloading).toBe(true);
+    expect(row.container.textContent).toContain('Basic clean-up runs');
+    flow.cleanup = 'none';
+    await waitFor(() => expect(row.container.textContent).not.toContain('Basic clean-up runs'));
+    flow.cleanup = 'medium';
+    await fireEvent.click(row.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    expect(row.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
+    await ai.end('engine');
+    await ai.end('model');
+    expect(flow.localCleanupReady).toBe(true);
+    stop();
+  });
+
+  it('goes back to the built-in rules when cancelled, and stays cancelled', async () => {
+    const { flow, settings, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.cancelCleanup();
+    await sentence();
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(1);
+    expect(calls('cancel_local_llm_runtime_download')).toHaveLength(1);
+    expect(cleanupDownload.error).toBeNull();
+    expect(asked()).toHaveLength(1);
+    await waitFor(() => expect(settings.cleanup_intensity).toBe('rules'));
+    expect(localStorage.getItem('verenu-cleanup-download')).toBeNull();
+    stop();
+  });
+
+  it('stops a download that was only just asked for, and can start it again', async () => {
+    const { flow, stop } = await open();
+    const backendAnswer = invoke.getMockImplementation()!;
+    let accept = () => {};
+    invoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+      if (command === 'download_local_llm_model') await new Promise<void>((resolve) => { accept = resolve; });
+      return backendAnswer(command, args);
+    });
+    flow.downloadCleanup();
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    flow.cancelCleanup();
+    await sentence();
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
+    accept();
+    await waitFor(() => expect(calls('cancel_local_llm_model_download')).toHaveLength(1));
+    expect(calls('cancel_local_llm_runtime_download')).toHaveLength(1);
+    await sentence();
+    expect(localLlmStore.state.is_downloading).toBe(false);
+    expect(cleanupDownload.planned).toBeNull();
+    invoke.mockImplementation(backendAnswer);
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    expect(asked()).toHaveLength(2);
+    stop();
+  });
+
+  it('goes back to no clean-up at all when that is what they had', async () => {
+    const { flow, stop } = await open();
+    flow.cleanup = 'none';
+    flow.downloadCleanup();
+    expect(flow.cleanupLevel).toBe('medium');
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await waitFor(() => expect(flow.save).toBe('saved'));
+    cleanup();
+    const again = (await start()).flow;
+    expect(again.cleanupLevel).toBe('medium');
+    again.cancelCleanup();
+    expect(again.cleanupLevel).toBe('none');
+    await sentence();
+    again.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await cancelLocalLlmRuntimeDownload();
+    await waitFor(() => expect(again.cleanupLevel).toBe('none'));
+    await sentence();
+    stop();
+  });
+
+  it('keeps the level when they quit while looking at services', async () => {
+    const { flow, settings, stop } = await open();
+    flow.downloadCleanup();
+    flow.cleanup = 'high';
+    await waitFor(() => expect(settings.cleanup_intensity).toBe('high'));
+    flow.chooseKey('groq');
+    flow.go('key');
+    await sentence();
+    cleanup();
+    expect((await start()).flow.cleanupLevel).toBe('high');
+    stop();
+  });
+
+  it('does not fetch the engine again after it was stopped in Settings', async () => {
+    const { flow, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await cancelLocalLlmRuntimeDownload();
+    await sentence();
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(1);
+    expect(localLlmStore.state.is_downloading).toBe(false);
+    expect(asked()).toHaveLength(1);
+    expect(flow.canRewrite).toBe(false);
+    expect(flow.cleanupLevel).toBe('rules');
+    expect(cleanupDownload.planned).toBeNull();
+    stop();
+  });
+
+  it('waits for a cancelled download to end before it starts another', async () => {
+    const { flow, ai, stop } = await open();
+    const backendAnswer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command: string, args: Record<string, unknown>) =>
+      command.startsWith('cancel_local_llm') ? undefined : backendAnswer(command, args));
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.cancelCleanup();
+    await waitFor(() => expect(calls('cancel_local_llm_model_download')).toHaveLength(1));
+    flow.downloadCleanup();
+    await sentence();
+    expect(asked()).toHaveLength(1);
+    await ai.end('model', 'Download cancelled');
+    await ai.end('engine', 'Download cancelled');
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    expect(cleanupDownload.error).toBeNull();
+    stop();
+  });
+
+  it('keeps an unsaved level when the cleanup model arrives before the speech model', async () => {
+    const { ai } = backend({ settings: READY });
+    const stop = startLocalLlmListeners();
+    await tick();
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.downloadCleanup();
+    flow.cleanup = 'high';
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await ai.end('model');
+    await ai.end('engine');
+    cleanupDownload.settle();
+    expect(cleanupDownload.planned).toBeNull();
+    cleanup();
+    const again = await start();
+    expect(again.flow.cleanupLevel).toBe('high');
+    stop();
+  });
+
+  it('tries once more when it fails from a connection that is already back', async () => {
+    const { flow, ai, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    cleanupDownload.reconnected();
+    await ai.end('model', 'connection lost');
+    cleanupDownload.settle();
+    expect(asked()).toHaveLength(1);
+    await ai.end('engine', 'connection lost');
+    cleanupDownload.settle();
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    await ai.end('model', 'connection lost');
+    await ai.end('engine', 'connection lost');
+    cleanupDownload.settle();
+    await sentence();
+    expect(asked()).toHaveLength(2);
+    stop();
+  });
+
+  it('comes back to the level they wanted when it was not saved yet', async () => {
+    cleanupDownload.planned = 'qwen2.5-3b-instruct';
+    cleanupDownload.rememberLevel('medium');
+    const { settings } = backend({ settings: {
+      transcription_default_model: 'groq/whisper-large-v3', cleanup_default_model: 'local/qwen2.5-3b-instruct', cleanup_intensity: 'rules',
+    }, keys: { groq: true } });
+    const { flow } = await start();
+    flow.go('choices');
+    expect(flow.cleanupLevel).toBe('medium');
+    await waitFor(() => expect(settings.cleanup_intensity).toBe('medium'));
+  });
+
+  it('tries again each time the connection returns after setup', async () => {
+    const { flow, ai, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    expect(await flow.finish()).toBe(true);
+    cleanup();
+    await resumeCleanupDownload(false);
+    expect(asked()).toHaveLength(1);
+    await ai.end('model', 'connection lost');
+    await ai.end('engine', 'connection lost');
+    expect(cleanupDownload.error).toBeTruthy();
+    await resumeCleanupDownload(false);
+    expect(asked()).toHaveLength(1);
+    await resumeCleanupDownload(true);
+    expect(asked()).toHaveLength(2);
+    stop();
+  });
+
+  it('tries a failed engine once more after a reconnect, when the model is done too', async () => {
+    const { flow, ai, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    appStore.isOnline = false;
+    await ai.end('engine', 'connection lost');
+    appStore.isOnline = true;
+    await sentence();
+    cleanupDownload.settle();
+    expect(asked()).toHaveLength(1);
+    expect(cleanupDownload.error).toBeTruthy();
+    appStore.isOnline = false; // gone again, so a try now would be wasted
+    await ai.end('model');
+    cleanupDownload.settle();
+    await sentence();
+    expect(asked()).toHaveLength(1);
+    appStore.isOnline = true;
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await ai.end('engine', 'connection lost');
+    cleanupDownload.settle();
+    await sentence();
+    expect(asked()).toHaveLength(2);
+    stop();
+  });
+
+  it('drops the download after a restart when another model was chosen in between', async () => {
+    const { flow, settings, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(settings.cleanup_default_model).toBe('local/qwen2.5-3b-instruct'));
+    await waitFor(() => expect(flow.save).toBe('saved'));
+    cleanup();
+    settings.cleanup_default_model = 'local/qwen2.5-0.5b-instruct';
+    const again = await start();
+    expect(cleanupDownload.planned).toBeNull();
+    again.flow.go('choices');
+    await sentence();
+    expect(settings.cleanup_default_model).toBe('local/qwen2.5-0.5b-instruct');
+    stop();
+  });
+
+  it('continues after a restart, with the saved models left alone', async () => {
+    cleanupDownload.planned = 'qwen2.5-1.5b-instruct';
+    const { settings } = backend({ settings: {
+      transcription_default_model: 'groq/whisper-large-v3', cleanup_default_model: 'local/qwen2.5-3b-instruct', cleanup_intensity: 'high',
+    }, keys: { groq: true } });
+    const { flow } = await start();
+    expect(flow.engine).toBe('saved');
+    await waitFor(() => expect(asked()).toEqual(['qwen2.5-1.5b-instruct']));
+    flow.go('choices');
+    await waitFor(() => expect(settings.cleanup_default_model).toBe('local/qwen2.5-1.5b-instruct'));
+    expect(settings.transcription_default_model).toBe('groq/whisper-large-v3');
+    expect(settings.cleanup_intensity).toBe('high');
+  });
+
+  it('drops the download when another cleanup model is chosen in Settings', async () => {
+    const { flow, settings, stop } = await open();
+    flow.downloadCleanup();
+    await waitFor(() => expect(settings.cleanup_intensity).toBe('medium'));
+    Object.assign(settings, { cleanup_provider: 'groq', cleanup_model: 'groq/qwen/qwen3.8-27b', cleanup_default_model: 'groq/qwen/qwen3.8-27b', cleanup_intensity: 'high' });
+    await flow.adoptSettings();
+    await sentence();
+    expect(cleanupDownload.planned).toBeNull();
+    expect(settings.cleanup_default_model).toBe('groq/qwen/qwen3.8-27b');
+    expect(flow.cleanupLevel).toBe('high');
+    stop();
+  });
+
+  it.each([[5100, 'qwen2.5-1.5b-instruct'], [4200, 'qwen2.5-0.5b-instruct'], [3400, null]])('with %i MB of memory it offers %s', async (ramMb, id) => {
+    backend({ ramMb, settings: READY });
+    const { flow } = await start();
+    flow.chooseDevice();
+    expect(flow.cleanupOffer?.id ?? null).toBe(id);
+  });
+
+  it('offers a smaller model when the language brings a larger speech model', async () => {
+    backend({ ramMb: 4800, settings: { ...READY, transcription_language: 'zh' } });
+    const stop = startLocalLlmListeners();
+    await tick();
+    const { flow } = await start();
+    flow.chooseDevice();
+    expect(flow.cleanupOffer?.id).toBe('qwen2.5-1.5b-instruct');
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.language = 'en';
+    await waitFor(() => expect(cleanupDownload.planned).toBeNull());
+    expect(flow.cleanupOffer?.id).toBe('qwen2.5-0.5b-instruct');
+    await sentence();
+    stop();
+  });
+
+  it('does not use a model that is here but too large', async () => {
+    backend({ ramMb: 3400, cleanupHere: 'qwen2.5-3b-instruct', engineHere: true, settings: READY });
+    const { flow } = await start();
+    flow.chooseDevice();
+    expect(flow.cleanupOffer).toBeNull();
+    expect(flow.localCleanupReady).toBe(false);
+    expect(flow.cleanupLevel).toBe('rules');
+  });
+
+  it('uses a model that is here already without a download', async () => {
+    backend({ cleanupHere: 'qwen2.5-1.5b-instruct', engineHere: true, settings: READY });
+    const { flow } = await start();
+    flow.chooseDevice();
+    expect(flow.localCleanupReady).toBe(true);
+    expect(flow.cleanupLevel).toBe('medium');
+    expect(asked()).toEqual([]);
+  });
+
+  it('offers the model next to Apple Intelligence until that is turned on', async () => {
+    backend({ settings: READY });
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command: string, args: Record<string, unknown>) =>
+      command === 'get_apple_intelligence_availability' ? { state: 'available', available: true, message: '' } : answer(command, args));
+    const stop = startLocalLlmListeners();
+    await tick();
+    const { flow } = await start();
+    flow.chooseDevice();
+    const view = render(Choices, { flow, onnext: () => {}, onkey: () => {} });
+    await waitFor(() => expect(view.getByLabelText('Use Apple Intelligence')).toBeTruthy());
+    await fireEvent.click(view.getByRole('button', { name: /^Download, / }));
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await fireEvent.click(view.getByLabelText('Use Apple Intelligence'));
+    await waitFor(() => expect(view.queryByText('AI clean-up')).toBeNull());
+    expect(cleanupDownload.planned).toBeNull();
+    expect(flow.cleanupLevel).toBe('medium');
+    await sentence();
+    stop();
+  });
+
+  it('shows the rule behind a level, or the instructions someone wrote for it', async () => {
+    const { settings } = backend({ cleanupHere: 'qwen2.5-3b-instruct', engineHere: true, settings: { ...READY, style_prompt_instructions: { high: 'Write like a pirate' } } });
+    const { flow } = await start();
+    flow.chooseDevice();
+    render(Choices, { flow, onnext: () => {}, onkey: () => {} });
+    await waitFor(() => expect(document.querySelector('[data-testid="setup-rule"]')?.textContent).toBe('Rule for medium'));
+    flow.cleanup = 'high';
+    await waitFor(() => expect(document.querySelector('[data-testid="setup-rule"]')?.textContent).toBe('Write like a pirate'));
+    settings.style_prompt_instructions = { high: 'Write like a poet' };
+    window.dispatchEvent(new Event('verenu:setting-saved'));
+    await waitFor(() => expect(document.querySelector('[data-testid="setup-rule"]')?.textContent).toBe('Write like a poet'));
+  });
+});
+
+it('shows the send phrase a paired device brings', async () => {
+  const { settings } = backend();
+  const view = render(Extras);
+  await waitFor(() => expect(view.getByRole('button', { name: 'Turn it on' })).toBeTruthy());
+  Object.assign(settings, { send_phrase: 'over and out', send_phrase_enabled: true });
+  for (const heard of listeners.get('verenu:sync-data-changed') ?? []) heard({ payload: null });
+  await waitFor(() => expect(view.getByTestId('setup-extras').textContent).toContain('End with "over and out"'));
+  expect(view.getByTestId('setup-extras').textContent).toContain('It is on.');
+});
+
+describe('services', () => {
+  it('asks a service that only hears for speech and never sends the writing to another one', async () => {
+    const { settings } = backend({ keys: { groq: true } });
+    const { flow } = await start();
+    flow.chooseKey('assemblyai');
+    flow.go('key');
+    expect(await flow.saveKey('0123456789abcdef0123456789abcdef')).toBe(true);
+    flow.go('choices');
+    await waitFor(() => expect(settings.transcription_default_model).toBe('assemblyai/universal-3-6-pro'));
+    expect(settings.cleanup_default_model).toBe('local/qwen2.5-3b-instruct');
+    expect(settings.cleanup_intensity).toBe('rules');
+    expect(flow.wantsLocalCleanup).toBe(true);
+  });
+
+  it('stops the cleanup download for a service that rewrites too', async () => {
+    backend({ settings: { setup_progress: { version: 3, step: 5, provider: 'local' } } });
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.downloadCleanup();
+    flow.go('key');
+    flow.chooseKey('xai');
+    await sentence();
+    expect(cleanupDownload.planned).not.toBeNull(); // only looking
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
+    expect(await flow.saveKey('xai-placeholder')).toBe(true);
+    flow.go('try');
+    await waitFor(() => expect(cleanupDownload.planned).toBeNull());
+    expect(flow.cleanupLevel).toBe('medium');
+    await sentence();
+    expect(localLlmStore.state.is_downloading).toBe(false);
+  });
+
+  it('keeps the cleanup download for someone who looks at services and stays on the device', async () => {
+    backend({ settings: { setup_progress: { version: 3, step: 5, provider: 'local' } } });
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.go('key');
+    flow.chooseKey('groq');
+    await sentence();
+    flow.chooseDevice();
+    flow.go('try');
+    await sentence();
+    expect(cleanupDownload.running).toBe(true);
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
+  });
+
+  it('goes back to what was chosen when they leave the services without picking one', async () => {
+    const { settings } = backend({ keys: { groq: true }, settings: { setup_progress: { version: 3, step: 5, provider: 'local' } } });
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.chooseKey(flow.keyProvider);
+    flow.go('key');
+    flow.chooseKey('groq');
+    await sentence();
+    expect(String(settings.transcription_default_model ?? '')).not.toContain('groq/');
+    flow.go('engine');
+    flow.go('welcome');
+    await sentence();
+    expect(flow.engine).toBe('device');
+    expect(flow.cleanupLevel).toBe('medium');
+    expect(cleanupDownload.running).toBe(true);
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
+  });
+
+  it('keeps what was chosen for someone who finishes later or quits while looking at services', async () => {
+    const { settings } = backend({ keys: { groq: true }, settings: { setup_progress: { version: 3, step: 5, provider: 'local' } } });
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.chooseKey(flow.keyProvider);
+    flow.go('key');
+    await waitFor(() => expect(settings.setup_progress).toMatchObject({ step: 2, provider: 'local' }));
+    flow.go('done', 'skipped');
+    await sentence();
+    expect(flow.engine).toBe('device');
+    expect(cleanupDownload.running).toBe(true);
+  });
+
+  it('keeps the models picked in Settings when they then leave the services', async () => {
+    const { settings } = backend({ keys: { groq: true } });
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.chooseKey('groq');
+    flow.go('key');
+    Object.assign(settings, { transcription_default_model: 'openai/gpt-4o-mini-transcribe', cleanup_default_model: 'openai/gpt-5-mini' });
+    await flow.adoptSettings();
+    flow.chooseKey('groq');
+    flow.go('engine', 'jumped');
+    expect(flow.engine).toBe('saved');
+    await sentence();
+    expect(settings.transcription_default_model).toBe('openai/gpt-4o-mini-transcribe');
+  });
+
+  it('does not blame one service for what another said about its key', async () => {
+    backend({ keys: { groq: true }, validation: 'invalid' });
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    flow.go('try');
+    flow.chooseKey('groq');
+    flow.go('key');
+    flow.chooseKey('openai');
+    expect(await flow.saveKey('sk-placeholder')).toBe(false);
+    flow.go('engine', 'jumped');
+    expect(flow.keyProvider).toBe('groq');
+    expect(flow.keyCheck.status).toBe('idle');
+  });
+
+  it('still knows a key was refused after they looked at another service', async () => {
+    backend({ validation: 'invalid' });
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    expect(await flow.saveKey('gsk_placeholder')).toBe(false);
+    flow.go('done', 'skipped');
+    flow.go('key');
+    flow.chooseKey('openai');
+    flow.chooseKey('groq');
+    flow.go('done', 'skipped');
+    expect(flow.readiness.kind).toBe('key-rejected');
+    flow.go('key');
+    flow.chooseKey('openai');
+    flow.go('done', 'skipped');
+    expect(flow.keyProvider).toBe('groq');
+    expect(flow.readiness.kind).toBe('key-rejected');
+
+    flow.go('key');
+    const view = render(Key, { flow, onnext: () => {}, ondevice: () => {} });
+    await fireEvent.click(view.getByRole('radio', { name: /OpenAI/ }));
+    await fireEvent.click(view.getByRole('radio', { name: /Groq/ }));
+    expect(view.getByRole('alert').textContent).toContain("Groq didn't accept that key");
+    expect(view.queryByRole('button', { name: 'Continue' })).toBeNull();
+    await fireEvent.input(view.getByLabelText('Groq API key'), { target: { value: 'gsk_placeholder' } });
+    flow.keyError = 'Could not save your key on this device';
+    await invoke('save_api_key', { provider: 'groq', key: 'gsk_from_settings' });
+    window.dispatchEvent(new CustomEvent('verenu:api-key-saved', { detail: { provider: 'groq' } }));
+    await waitFor(() => expect(view.getByRole('button', { name: 'Continue' })).toBeTruthy());
+    expect((view.getByLabelText('Groq API key') as HTMLInputElement).value).toBe('');
+    expect(view.queryByRole('alert')).toBeNull();
+  });
+
+  it('chooses no service for someone who quits before going on with one', async () => {
+    const { settings } = backend({ keys: { groq: true } });
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    await waitFor(() => expect(settings.setup_progress).toMatchObject({ step: 2 }));
+    expect(settings.setup_progress).not.toHaveProperty('provider');
+    cleanup();
+    const again = (await start()).flow;
+    expect(again.scene).toBe('key');
+    await sentence();
+    expect(settings.transcription_default_model).toBeUndefined();
+    expect(await again.saveKey('gsk_placeholder')).toBe(true);
+    again.go('try');
+    await waitFor(() => expect(String(settings.transcription_default_model)).toContain('groq/'));
+  });
+
+  it('moves the focus to the services it unfolds, and picks none of them', async () => {
+    backend();
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    const view = render(Key, { flow, onnext: () => {}, ondevice: () => {} });
+    await fireEvent.click(view.getByRole('button', { name: /AssemblyAI, xAI/ }));
+    await waitFor(() => expect(document.activeElement).toBe(view.getByRole('radio', { name: /AssemblyAI/ })));
+    expect(flow.keyProvider).toBe('groq');
+  });
+
+  it('keeps three in view, unfolds the rest, and finds the one a key belongs to', async () => {
+    backend();
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    const view = render(Key, { flow, onnext: () => {}, ondevice: () => {} });
+    expect(view.getAllByRole('radio')).toHaveLength(3);
+    await fireEvent.input(view.getByLabelText('Groq API key'), { target: { value: 'sk-or-v1-placeholder' } });
+    expect(view.getAllByRole('radio')).toHaveLength(6);
+    expect(flow.keyProvider).toBe('openrouter');
+    expect(view.getByLabelText('OpenRouter API key')).toBeTruthy();
+  });
+});
+
 describe('own key', () => {
+  it('does not hand a key to a service it cannot be from', async () => {
+    backend();
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    const view = render(Key, { flow, onnext: () => {}, ondevice: () => {} });
+    await fireEvent.input(view.getByLabelText('Groq API key'), { target: { value: '0123456789abcdef0123456789abcdef' } });
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    expect(view.getByRole('alert').textContent).toContain('not a key from Groq');
+    await fireEvent.input(view.getByLabelText('Groq API key'), { target: { value: 'sk-placeholder' } });
+    expect(flow.keyProvider).toBe('groq');
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    expect(view.getByRole('alert').textContent).toContain('not a key from Groq');
+    expect(calls('save_api_key')).toEqual([]);
+    await fireEvent.click(view.getByRole('radio', { name: /OpenAI/ }));
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    await waitFor(() => expect(calls('save_api_key')).toEqual([{ provider: 'openai', key: 'sk-placeholder' }]));
+    await fireEvent.input(view.getByLabelText('OpenAI API key'), { target: { value: 'sk-or-v1-placeholder' } });
+    await fireEvent.click(view.getByRole('radio', { name: /OpenAI/ }));
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    expect(view.getByRole('alert').textContent).toContain('not a key from OpenAI');
+    await fireEvent.input(view.getByLabelText('OpenAI API key'), { target: { value: 'sk-ant-placeholder' } });
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    expect(view.getByRole('alert').textContent).toContain('from Anthropic');
+    expect(calls('save_api_key')).toHaveLength(1);
+  });
+
   it('unlocks dictation once the key is saved', async () => {
     const { settings } = backend();
     const { flow } = await start();
@@ -349,6 +1009,7 @@ describe('own key', () => {
     expect(flow.readiness.kind).toBe('needs-key');
     expect(await flow.saveKey('  gsk_test  ')).toBe(true);
     expect(calls('save_api_key')).toEqual([{ provider: 'groq', key: 'gsk_test' }]);
+    flow.go('try');
     await waitFor(() => expect(flow.canDictate).toBe(true));
     expect(settings.transcription_default_model).toBe('groq/whisper-large-v3-turbo');
     expect(settings.cleanup_intensity).toBe('medium');
@@ -362,6 +1023,25 @@ describe('own key', () => {
     expect(await flow.saveKey('gsk_wrong')).toBe(false);
     expect(flow.readiness.kind).toBe('key-rejected');
     expect(flow.canDictate).toBe(false);
+    expect(calls('save_api_key')).toEqual([]);
+  });
+
+  it('keeps the key that works when a new one is refused', async () => {
+    backend({ keys: { groq: true }, validation: 'invalid' });
+    const { flow } = await start();
+    flow.chooseKey('groq');
+    flow.go('key');
+    const view = render(Key, { flow, onnext: () => {}, ondevice: () => {} });
+    const field = view.getByLabelText('Groq API key');
+    await fireEvent.input(field, { target: { value: 'gsk_wrong' } });
+    await fireEvent.click(view.getByRole('button', { name: 'Use this key' }));
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain("didn't accept that key"));
+    expect(calls('save_api_key')).toEqual([]);
+    await fireEvent.input(field, { target: { value: '' } });
+    expect(view.queryByRole('alert')).toBeNull();
+    expect(view.getByRole('button', { name: 'Continue' })).toBeTruthy();
+    flow.go('try');
+    expect(flow.readiness.kind).toBe('ready');
   });
 
   it('accepts a key that cannot be checked right now', async () => {

@@ -1,6 +1,7 @@
 import { contextsStore } from './contextsStore.svelte';
 import { catchUpWithDictations, dictationHealth } from './dictationHealthStore.svelte';
 import { isAndroid } from './platform';
+import { cleanupDownload } from './setup/cleanupDownload.svelte';
 import { speechUpgradePlanned } from './setup/speechUpgrade.svelte';
 import { appStore, type UpdateInfo, type GlobalMessage, type ProviderStatusAlert } from './stores.svelte';
 import { serviceChecks } from './serviceStatus';
@@ -78,7 +79,7 @@ export function keepPage(): void {
   $effect(() => keep('storageFull', appStore.recoveryStorageWarning || null));
   $effect(() => {
     // Setup would start over, an update would lose its messages, and only this page continues a planned download.
-    const busy = appStore.setupComplete === false || appStore.updateInstalling || (!appStore.isOnline && speechUpgradePlanned());
+    const busy = appStore.setupComplete === false || appStore.updateInstalling || (!appStore.isOnline && (speechUpgradePlanned() || cleanupDownload.planned !== null));
     void invoke('set_page_busy', { busy }).catch(() => {});
   });
 }

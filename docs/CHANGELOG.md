@@ -4,6 +4,12 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- Setup can now set up everything on your device. With on-device speech, it also offers the AI model that cleans up your text, shows its size, and picks one that fits your memory. You can use Verenu while it downloads, skip it, or stop it. If the download fails, setup says why, and a restart continues it.
+- Setup offers every built-in service: xAI, OpenRouter, and AssemblyAI are now there next to Groq, Gemini, and OpenAI. Paste a key, and setup finds the service it belongs to when the key says so.
+- Setup checks a pasted key before saving it, like Settings does. A key the service refuses no longer replaces one that works.
+- Setup shows the rule behind each cleanup level, word for word as the AI gets it.
+- Setup ends with how to start a dictation. On a computer, it also lets you turn on "okay, send it" and points to **Settings → Integrations**.
+- If your on-device cleanup model is missing, for example while it downloads, English dictation now gets the built-in basic cleanup. Before, only some filler words were removed.
 - **Settings > Integrations** has a prompt for your coding agent. Copy it into Claude Code, Codex or another agent, and it suggests context groups for the apps you use and sets up the ones you pick. On a computer without Verenu, it installs Verenu first.
 - **Verenu for Browsers** has its own row in **Settings > Integrations**, with an install guide and whether it has access to Verenu. The extension lets you dictate with a website's own microphone button. It is in beta and not in the Chrome Web Store yet.
 - Agents that set up context groups ask for every permission they need at once. Before, Verenu refused to add apps and websites to a new group unless you had also allowed deleting entries.

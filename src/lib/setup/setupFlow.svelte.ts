@@ -10,16 +10,18 @@ import { getTranscriptionLanguageLabel, transcriptionLanguages, type Transcripti
 import { isAndroid, isMac } from '../platform';
 import { loadHotkey } from '../hotkey.svelte';
 import { downloadLocalModel, localSttStore, refreshLocalModels, refreshLocalState } from '../localSttStore.svelte';
-import { localLlmStore, refreshLocalLlmModels } from '../localLlmStore.svelte';
+import { localLlmStore } from '../localLlmStore.svelte';
+import { cleanupDownload, cleanupModelFits, cleanupModelFor, refreshCleanupModels } from './cleanupDownload.svelte';
 import { setAppearanceMode } from '../appearanceActions';
 import { migrateSpeechPicks, splitModelId } from '../components/settings/models';
 import { getHardware, type Hardware } from '../components/settings/modelPresets';
+import { BUILTIN_PROVIDERS, type BuiltinProviderId } from '../components/settings/builtinProviders';
 import { customProviderStore } from '../customProviders.svelte';
 import { appleIntelligence, refreshAppleIntelligence } from '../appleIntelligence.svelte';
 import { APPLE_CLEANUP_MODEL, appleCleanupReadiness } from './appleCleanup';
 import { credentialStatusWithin } from './credentialStatus';
 import { parseSetupProgress, resumeScene, SCENES, SETUP_PROGRESS_VERSION, type Scene, type SetupProgress } from './setupProgress';
-import { SETUP_APPEARANCE_MODE, setupDefaultModels } from './setupData';
+import { SETUP_APPEARANCE_MODE, setupDefaultModels, setupProvider } from './setupData';
 import { nextDownload, speechPlan, systemLanguage, type SpeechPlan } from './speechPlan';
 import { planSpeechUpgrade } from './speechUpgrade.svelte';
 import { tryItReadiness } from './tryItReadiness';
@@ -27,8 +29,7 @@ import type { SetupBlockReason } from './setupBlock';
 
 /** Where speech becomes text: a model on this device, the person's own key, or whatever is already saved. */
 export type Engine = 'device' | 'key' | 'saved';
-export type KeyProvider = 'groq' | 'google' | 'openai';
-export const KEY_PROVIDERS: KeyProvider[] = ['groq', 'google', 'openai'];
+export type KeyProvider = BuiltinProviderId;
 type KeyCheck = { status: 'idle' | 'checking' | 'valid' | 'invalid' | 'unknown'; message: string };
 
 const RECONCILE_FLAG = 'verenu-setup-reconcile';
@@ -75,6 +76,8 @@ function withModels(base: ProviderModelMap, ids: string[]): ProviderModelMap {
   return map;
 }
 
+const isLevel = (value: unknown): value is CleanupIntensity => ['none', 'rules', 'light', 'medium', 'high'].includes(value as string);
+
 const firstModel = (values: unknown[], fallback: string) =>
   values.find((value): value is string => typeof value === 'string' && splitModelId(value) !== null) ?? fallback;
 
@@ -101,17 +104,24 @@ export class SetupFlow {
   tone = $state<ToneId>('casual');
   usesHeadphones = $state(true);
   appleCleanup = $state(false);
+  /** The on-device cleanup model they agreed to. It is used from here on, and the built-in rules stand in until it arrives. */
+  private pickedCleanup = $state<string | null>(cleanupDownload.planned);
 
   keys = $state<Partial<Record<ProviderId, boolean>>>({ local: true });
   keySaving = $state(false);
   keyError = $state('');
-  keyCheck = $state<KeyCheck>({ status: 'idle', message: '' });
-  private keyChecks = 0;
+  /** What each service said about the last key pasted for it, whichever service is in view. A refused one is not stored. */
+  private keyAnswers = $state<Partial<Record<KeyProvider, KeyCheck>>>({});
+  readonly keyCheck = $derived<KeyCheck>(this.keyAnswers[this.keyProvider] ?? { status: 'idle', message: '' });
+  private keyChecks: Partial<Record<KeyProvider, number>> = {};
   private keyRevision = 0;
+  /** What was chosen before they opened the services. It stays chosen until they go on with one of those. */
+  private beforeKey = $state<{ engine: Engine | null; keyProvider: KeyProvider; cleanup: CleanupIntensity | null } | null>(null);
 
   /** The on-device models the person agreed to download. Nothing else is ever fetched. */
   private approved = $state<string[]>([]);
   modelsLoaded = $state(false);
+  private cleanupModelsLoaded = $state(false);
   localSupported = $state<boolean | null>(null);
   localUnsupportedReason = $state('');
   private fetching = $state(false);
@@ -178,14 +188,39 @@ export class SetupFlow {
       : this.engine === 'device' && this.plan?.starter ? [`local/${this.plan.starter.id}`] : [],
   );
   readonly speechProvider = $derived((this.speechModel && splitModelId(this.speechModel)?.provider) || null);
-  private readonly cleanupModel = $derived(
-    this.engine === 'saved' ? this.savedModels.cleanup
-      : this.appleCleanup ? APPLE_CLEANUP_MODEL
-      : setupDefaultModels(this.engine === 'key' ? this.keyProvider : 'local').cleanupDefaultModel,
-  );
-  /** On-device speech has no AI cleanup model, so it starts with the built-in rules. */
+  /** The speech on its own rewrites nothing: it runs here, or at a service that only hears. */
+  readonly wantsLocalCleanup = $derived.by(() => {
+    if (this.appleCleanup) return false;
+    if (this.engine === 'saved') return splitModelId(this.savedModels.cleanup)?.provider === 'local';
+    return this.engine === 'device' || (this.engine === 'key' && !setupProvider(this.keyProvider).cleans);
+  });
+  /** What the speech model takes, so the cleanup model has to fit next to it. */
+  private readonly speechMb = $derived.by(() => {
+    const speech = this.speechModel ? splitModelId(this.speechModel) : null;
+    return (this.engine === null ? this.plan?.main.sizeMb
+      : speech?.provider === 'local' ? localSttStore.models.find((model) => model.id === speech.model)?.size_mb : 0) ?? 0;
+  });
+  /** The AI cleanup this machine can run. Undefined while unknown, null when it cannot run any. */
+  readonly cleanupOffer = $derived.by(() => {
+    if (this.localSupported === null || !this.hardware || !this.cleanupModelsLoaded) return undefined;
+    if (!this.localSupported) return null;
+    return cleanupModelFor({ hardware: this.hardware, models: localLlmStore.models, speechMb: this.speechMb });
+  });
+  private readonly cleanupModel = $derived.by(() => {
+    if (this.wantsLocalCleanup && this.pickedCleanup) return `local/${this.pickedCleanup}`;
+    if (this.engine === 'saved') return this.savedModels.cleanup;
+    if (this.appleCleanup) return APPLE_CLEANUP_MODEL;
+    if (this.wantsLocalCleanup && this.cleanupOffer) return `local/${this.cleanupOffer.id}`;
+    return setupDefaultModels(this.engine === 'key' ? this.keyProvider : 'local').cleanupDefaultModel;
+  });
+  /** The chosen on-device cleanup model and its engine are both here. Setup never picks one that does not fit, even if it is. */
+  readonly localCleanupReady = $derived.by(() => {
+    const model = splitModelId(this.cleanupModel);
+    return model?.provider === 'local' && (this.engine === 'saved' || !!this.cleanupOffer) && cleanupDownload.ready(model.model);
+  });
+  /** Without AI cleanup, it starts with the built-in rules. */
   readonly cleanupLevel = $derived<CleanupIntensity>(
-    this.cleanup ?? (this.engine === 'device' && !this.appleCleanup ? 'rules' : 'medium'),
+    this.cleanup ?? (this.wantsLocalCleanup && !this.pickedCleanup && !this.localCleanupReady ? 'rules' : 'medium'),
   );
 
   readonly hasKey = $derived(this.keys[this.keyProvider] === true);
@@ -197,7 +232,7 @@ export class SetupFlow {
       transcriptionFallbacks: this.speechFallbacks,
       language: this.language,
       keys: this.keys as Record<string, boolean>,
-      rejectedKeyProvider: this.keyCheck.status === 'invalid' ? this.keyProvider : null,
+      rejectedKeyProvider: this.keyCheck.status === 'invalid' && !this.hasKey ? this.keyProvider : null,
       speechModels: localSttStore.models,
       speechModelsLoaded: this.modelsLoaded,
       transcriptionState: localSttStore.state,
@@ -229,8 +264,49 @@ export class SetupFlow {
     });
 
     $effect(() => {
+      // They agreed to the cleanup model, here or before a restart. What failed waits for them or the connection.
+      if (!this.loaded || !this.wantsLocalCleanup || !appStore.isOnline || !this.cleanupModelsLoaded) return;
+      const id = cleanupDownload.planned;
+      if (!id || cleanupDownload.running || cleanupDownload.error || cleanupDownload.ready(id)) return;
+      untrack(() => void cleanupDownload.start(id));
+    });
+
+    $effect(() => {
+      if (!appStore.isOnline) return;
+      untrack(() => void cleanupDownload.reconnected());
+    });
+
+    $effect(() => {
+      // Stopped or removed in Settings, which can open on top of setup. The same as cancelling it here.
+      if (!this.loaded || !this.pickedCleanup || !this.cleanupModelsLoaded || cleanupDownload.planned || cleanupDownload.ready(this.pickedCleanup)) return;
+      untrack(() => this.cancelCleanup());
+    });
+
+    $effect(() => {
+      // They went on with a service that does the writing too. While they are still looking at services, the download goes on.
+      if (!this.loaded || !this.pickedCleanup || this.engine !== 'key' || this.wantsLocalCleanup || !this.hasKey) return;
+      if (this.scene !== 'engine' && this.scene !== 'key') untrack(() => this.cancelCleanup());
+    });
+
+    $effect(() => {
+      // Another language can bring a larger speech model. Then the row offers what fits next to that one.
+      if (!this.loaded || !this.pickedCleanup || !this.wantsLocalCleanup || this.cleanupOffer === undefined || !this.hardware) return;
+      if (!cleanupModelFits(this.pickedCleanup, { hardware: this.hardware, models: localLlmStore.models, speechMb: this.speechMb })) untrack(() => this.cancelCleanup());
+    });
+
+    $effect(() => {
+      // The services reset the level, and nobody has chosen one of those yet.
+      if (this.loaded && this.pickedCleanup && this.scene !== 'key') cleanupDownload.rememberLevel(this.cleanupLevel);
+    });
+
+    $effect(() => {
+      if (this.loaded && this.pickedCleanup) cleanupDownload.rememberSaved(String(this.baseline?.cleanup_default_model ?? ''));
+    });
+
+    $effect(() => {
       // Recording reads saved settings, so any change to them needs a save before the next test.
-      if (!this.loaded || !this.baseline || this.scene === 'welcome') return;
+      // Looking at a service does not choose it yet.
+      if (!this.loaded || !this.baseline || this.scene === 'welcome' || this.scene === 'key') return;
       void [this.speechModel, this.speechFallbacks, this.language, this.cleanupLevel, this.tone, this.usesHeadphones, this.cleanupModel];
       if (this.engineReady) untrack(() => this.saveChoices());
     });
@@ -240,13 +316,20 @@ export class SetupFlow {
       const tested = this.scene === 'try' && this.firstWords !== '';
       const reached: Scene = tested ? 'choices' : this.scene;
       const progress: SetupProgress = { version: SETUP_PROGRESS_VERSION, step: SCENES.indexOf(reached) };
-      if (this.engine) progress.provider = this.engine === 'key' ? this.keyProvider : 'local';
-      if (this.engine === 'device' && this.approved.length) progress.downloading = [...this.approved];
+      const { engine, keyProvider } = this.scene === 'key' && this.beforeKey ? this.beforeKey : this;
+      if (engine) progress.provider = engine === 'key' ? keyProvider : 'local';
+      if (engine === 'device' && this.approved.length) progress.downloading = [...this.approved];
       if (this.loaded && !this.keepSavedProgress) void saveSetting('setup_progress', progress).catch(() => {});
     });
 
     $effect(() => {
-      const refresh = () => void this.refreshKeys();
+      const refresh = (event: Event) => {
+        // Settings saved or removed a key.
+        const { provider } = (event as CustomEvent<{ provider?: KeyProvider } | null>).detail ?? {};
+        if (provider) this.forgetAnswer(provider);
+        if (provider === this.keyProvider) this.keyError = '';
+        void this.refreshKeys();
+      };
       window.addEventListener('verenu:api-key-saved', refresh);
       window.addEventListener('verenu:api-key-deleted', refresh);
       return () => {
@@ -266,6 +349,7 @@ export class SetupFlow {
       refreshLocalState(),
       getHardware().then((hardware) => { this.hardware = hardware; }),
       this.loadLocalSupport(),
+      refreshCleanupModels().finally(() => { this.cleanupModelsLoaded = true; }),
     ]);
     try {
       const keyRequest = this.refreshKeys();
@@ -276,13 +360,22 @@ export class SetupFlow {
         credentialStatusWithin(local, 4000),
       ]);
       this.applySnapshot(snapshot as Record<string, unknown>);
-      const saved = parseSetupProgress(progress, [...KEY_PROVIDERS, 'local']);
+      if (this.pickedCleanup && cleanupDownload.overruled(String(this.baseline?.cleanup_default_model ?? ''))) {
+        this.pickedCleanup = null;
+        cleanupDownload.forget();
+      }
+      if (isLevel(cleanupDownload.level)) this.cleanup = cleanupDownload.level;
+      const saved = parseSetupProgress(progress, [...BUILTIN_PROVIDERS.map((provider) => provider.id), 'local']);
       if (saved?.provider && this.engine !== 'saved') {
         this.engine = saved.provider === 'local' ? 'device' : 'key';
         if (this.engine === 'key') this.keyProvider = saved.provider as KeyProvider;
       }
       this.approved = this.engine === 'device' ? saved?.downloading ?? [] : [];
       this.scene = resumeScene(saved?.step ?? 0, { asksPermission: this.asksPermission, engineReady: this.engineReady, downloading: this.downloading });
+      if (this.scene === 'key') {
+        this.beforeKey = this.choice();
+        this.engine ??= 'key'; // the one in view is what a key pasted now is for
+      }
       this.keepSavedProgress = (!keysKnown || localKnown === null) && SCENES.indexOf(this.scene) < (saved?.step ?? 0);
     } catch (err) {
       console.error('Failed to load setup:', err);
@@ -302,7 +395,7 @@ export class SetupFlow {
     if (reconcile || MODEL_KEYS.some((key) => key !== 'transcription_provider' && snapshot[key] != null)) this.engine = 'saved';
     const { transcription_language: language, cleanup_intensity: intensity, default_tone: tone } = snapshot;
     this.language = transcriptionLanguages.find((known) => known.code === language)?.code ?? systemLanguage();
-    if (['none', 'rules', 'light', 'medium', 'high'].includes(intensity as string)) this.cleanup = intensity as CleanupIntensity;
+    if (isLevel(intensity)) this.cleanup = intensity;
     if (snapshot.cleanup_enabled === false) {
       this.cleanup = 'none';
       this.keepDisabledIntensity = true;
@@ -354,12 +447,42 @@ export class SetupFlow {
     if (this.failedDownload) this.retryDownload();
   }
 
+  /** Agrees to the cleanup model, or tries it again. It asks for AI, so a level without it makes way. */
+  downloadCleanup() {
+    const id = this.pickedCleanup ?? this.cleanupOffer?.id;
+    if (!id) return;
+    if (!this.pickedCleanup) cleanupDownload.rememberOff(this.cleanup === 'none');
+    if (!this.pickedCleanup && (this.cleanupLevel === 'none' || this.cleanupLevel === 'rules')) this.cleanup = 'medium';
+    this.pickedCleanup = id;
+    void cleanupDownload.start(id);
+  }
+
+  cancelCleanup() {
+    this.pickedCleanup = null;
+    if (this.cleanup !== 'none') this.cleanup = cleanupDownload.wasOff ? 'none' : null;
+    cleanupDownload.rememberOff(false);
+    void cleanupDownload.cancel();
+  }
+
+  setAppleCleanup(on: boolean) {
+    this.appleCleanup = on;
+    if (this.cleanup !== 'none') this.cleanup = null;
+    if (on && this.pickedCleanup) this.cancelCleanup();
+  }
+
+  private choice() { return { engine: this.engine, keyProvider: this.keyProvider, cleanup: this.cleanup }; }
+
+  /** They left the services without going on with one. */
+  private unchooseKey(before: NonNullable<typeof this.beforeKey>) {
+    this.engine = before.engine;
+    this.cleanup = before.cleanup;
+    if (before.engine === 'key') this.keyProvider = before.keyProvider;
+    this.keyError = '';
+  }
+
   chooseKey(provider: KeyProvider) {
-    if (provider !== this.keyProvider || this.engine !== 'key') {
-      this.keyError = '';
-      this.keyCheck = { status: 'idle', message: '' };
-      this.keyChecks++;
-    }
+    if (this.scene !== 'key') this.beforeKey = this.choice();
+    if (provider !== this.keyProvider || this.engine !== 'key') this.keyError = '';
     this.keyProvider = provider;
     this.engine = 'key';
     this.cleanup = this.cleanup === 'none' ? 'none' : null;
@@ -387,14 +510,33 @@ export class SetupFlow {
     }
   }
 
+  /** The key changes, so an answer about the last one, or one still on its way, no longer counts. */
+  private forgetAnswer(provider: KeyProvider): number {
+    delete this.keyAnswers[provider];
+    return this.keyChecks[provider] = (this.keyChecks[provider] ?? 0) + 1;
+  }
+
+  /** Checked first, like in Settings: a refused key is never stored, and never replaces one that works. */
   async saveKey(raw: string): Promise<boolean> {
     const key = raw.trim();
     const provider = this.keyProvider;
-    if (!key || this.keySaving) return false;
-    this.keySaving = true;
+    if (!key || this.keySaving || this.keyCheck.status === 'checking') return false;
     this.keyError = '';
-    this.keyCheck = { status: 'idle', message: '' };
-    const check = ++this.keyChecks;
+    const check = this.forgetAnswer(provider);
+    this.keyAnswers[provider] = { status: 'checking', message: '' };
+    let result: KeyCheck;
+    try {
+      const answer = await invoke<KeyCheck>('validate_api_key', { provider, key });
+      result = { status: answer.status, message: answer.message };
+    } catch (err) {
+      result = { status: 'unknown', message: formatIpcError(err, 'Could not check this key') };
+    }
+    if (check !== this.keyChecks[provider]) return false;
+    if (result.status === 'invalid') {
+      this.keyAnswers[provider] = result;
+      return false;
+    }
+    this.keySaving = true;
     try {
       if (isAndroid) {
         await invoke('plugin:verenu-security|saveCredential', { provider, key })
@@ -407,23 +549,15 @@ export class SetupFlow {
       }
       this.keyRevision++;
       this.keys = { ...this.keys, [provider]: true };
+      this.keyAnswers[provider] = result;
     } catch (err) {
-      this.keyError = formatIpcError(err, 'Could not save your key on this device');
+      this.forgetAnswer(provider);
+      if (provider === this.keyProvider) this.keyError = formatIpcError(err, 'Could not save your key on this device');
       return false;
     } finally {
       this.keySaving = false;
     }
-    this.keyCheck = { status: 'checking', message: '' };
-    let result: KeyCheck;
-    try {
-      const answer = await invoke<KeyCheck>('validate_api_key', { provider, key });
-      result = { status: answer.status, message: answer.message };
-    } catch (err) {
-      result = { status: 'unknown', message: formatIpcError(err, 'Could not check this key') };
-    }
-    if (check !== this.keyChecks) return false;
-    this.keyCheck = result;
-    return result.status !== 'invalid';
+    return provider === this.keyProvider;
   }
 
   private values(baseline: Record<string, unknown>): Record<string, unknown> {
@@ -448,6 +582,13 @@ export class SetupFlow {
       'auto_spacing_enabled', 'caps_lock_uppercase_enabled', 'auto_learn_enabled']) values[key] = baseline[key] ?? true;
     // Without a speech model of their own choice, whatever was saved stays. Setup never picks a service for them.
     if (this.engine === 'saved' || !speech) for (const key of MODEL_KEYS) values[key] = baseline[key];
+    if (this.engine === 'saved' && this.wantsLocalCleanup && this.pickedCleanup) {
+      // The one thing about the saved models they changed here.
+      Object.assign(values, {
+        cleanup_provider: 'local', cleanup_model: cleanup, cleanup_default_model: cleanup,
+        cleanup_models_by_provider: withModels((baseline.cleanup_models_by_provider as ProviderModelMap | null) ?? CLEANUP_MODELS, [cleanup]),
+      });
+    }
     if (this.keepDisabledIntensity && this.cleanupLevel === 'none') values.cleanup_intensity = baseline.cleanup_intensity;
     return values;
   }
@@ -456,26 +597,28 @@ export class SetupFlow {
     const baseline = this.baseline;
     if (!baseline) return;
     const values = this.values(baseline);
-    if (JSON.stringify(values) === JSON.stringify(baseline)) return;
+    const level = this.cleanupLevel;
+    const saved = () => { if (level === this.cleanupLevel) cleanupDownload.rememberLevel(null); };
+    if (JSON.stringify(values) === JSON.stringify(baseline)) return saved();
     ++appStore.cleanupChangeVersion;
     await invoke('save_model_settings_if_unchanged', { expected: baseline, values });
     this.baseline = values;
+    saved();
     // Kept from here on: after a restart these models count as already chosen, and nothing else would fetch the main one.
     if (this.engine === 'device' && this.plan && this.approved.includes(this.plan.main.id)) planSpeechUpgrade(this.plan.main.id);
     window.dispatchEvent(new Event('verenu:setting-saved'));
     void refreshTranscriptionModel().catch((error) => console.error('Failed to refresh transcription model:', error));
     const version = ++appStore.cleanupChangeVersion;
-    const saved = await invoke<boolean | null>('get_setting', { key: 'cleanup_enabled' });
-    if (version === appStore.cleanupChangeVersion) appStore.cleanupEnabled = saved ?? true;
+    const enabled = await invoke<boolean | null>('get_setting', { key: 'cleanup_enabled' });
+    if (version === appStore.cleanupChangeVersion) appStore.cleanupEnabled = enabled ?? true;
   }
 
-  /** Rewriting needs a language model. On-device speech alone brings none. */
+  /** Rewriting needs a language model. One that is still downloading can be planned for already. */
   readonly canRewrite = $derived.by(() => {
     if (this.appleCleanup) return true;
-    if (this.engine === 'device') return false;
-    const model = splitModelId(this.cleanupModel);
-    if (model?.provider !== 'local') return !!model && (this.keys[model.provider as ProviderId] === true || model.provider === 'apple-intelligence' || model.provider.startsWith('custom'));
-    return localLlmStore.models.some((known) => known.id === model.model && known.is_downloaded);
+    if (this.wantsLocalCleanup) return !!this.pickedCleanup || this.localCleanupReady;
+    const provider = splitModelId(this.cleanupModel)?.provider;
+    return !!provider && (this.keys[provider as ProviderId] === true || provider === 'apple-intelligence' || provider.startsWith('custom'));
   });
 
   /** Changes the look right away, in line with the other saves so neither mistakes the other for an outside change. */
@@ -492,14 +635,22 @@ export class SetupFlow {
     const before = this.baseline;
     if (!this.loaded || !before) return;
     void refreshLocalModels();
-    void refreshLocalLlmModels();
+    void refreshCleanupModels();
     try {
       const snapshot = await loadSettingsSnapshot() as Record<string, unknown>;
       const changed = (key: string) => JSON.stringify(snapshot[key] ?? null) !== JSON.stringify(before[key] ?? null);
       if (!SETUP_KEYS.some(changed)) return;
       const engine = this.engine;
+      // Another cleanup model was chosen there, so this one has no use any more.
+      if (this.pickedCleanup && changed('cleanup_default_model') && snapshot.cleanup_default_model !== `local/${this.pickedCleanup}`) {
+        this.pickedCleanup = null;
+        void cleanupDownload.cancel();
+      }
       this.applySnapshot(snapshot);
       this.engine = MODEL_KEYS.some(changed) ? 'saved' : engine;
+      // What they chose there also counts when they then leave the services.
+      if (this.beforeKey && this.engine === 'saved') this.beforeKey = this.choice();
+      else if (this.beforeKey && ['cleanup_intensity', 'cleanup_enabled'].some(changed)) this.beforeKey.cleanup = this.cleanup;
     } catch (err) {
       console.error('Failed to read changed settings:', err);
     }
@@ -587,6 +738,13 @@ export class SetupFlow {
   go(target: Scene, result: 'completed' | 'skipped' | 'jumped' = 'completed') {
     if (target === this.scene || this.finishing) return;
     this.keepSavedProgress = false;
+    if (this.scene === 'key') {
+      const before = this.beforeKey;
+      this.beforeKey = null;
+      const back = SCENES.indexOf(target) < SCENES.indexOf('key');
+      // Someone who finishes later and had nothing before keeps the service they were on, so the last screen can ask for its key.
+      if (before && this.engine === 'key' && (back || (before.engine && result !== 'completed'))) this.unchooseKey(before);
+    } else if (target === 'key') this.beforeKey ??= this.choice();
     if (this.needsTerms) {
       this.scene = target;
       return;

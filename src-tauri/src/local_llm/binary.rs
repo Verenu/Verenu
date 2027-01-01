@@ -141,7 +141,7 @@ fn nvidia_gpu_present() -> bool {
         .unwrap_or(false)
 }
 
-fn runtime_binary_name() -> &'static str {
+pub(crate) fn runtime_binary_name() -> &'static str {
     #[cfg(windows)]
     {
         "llama-server.exe"
@@ -161,11 +161,37 @@ pub fn runtime_root() -> PathBuf {
     super::LocalLlmManager::shared_models_root().join("bin")
 }
 
+/// An engine can run here: the downloaded one, one named by `VERENU_LLAMA_SERVER_PATH`, or one shipped with the app.
+/// `runtime::resolve_llama_server_binary` picks between the same three.
+pub fn is_runtime_available() -> bool {
+    if is_runtime_installed(&runtime_root()) {
+        return true;
+    }
+    #[cfg(target_os = "android")]
+    return false;
+    #[cfg(not(target_os = "android"))]
+    {
+        std::env::var_os("VERENU_LLAMA_SERVER_PATH").is_some()
+            || BUNDLED_RUNTIME.get().is_some_and(|binary| binary.is_file())
+    }
+}
+
+/// Where an engine shipped with the app would be. Set once at startup, because only the running app knows its folder.
+#[cfg(not(target_os = "android"))]
+pub static BUNDLED_RUNTIME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 pub fn is_runtime_installed(root: &Path) -> bool {
     #[cfg(target_os = "android")]
     return root.join(crate::android::local_ai::LLAMA_BINARY).is_file();
     #[cfg(not(target_os = "android"))]
-    root.join(runtime_binary_name()).is_file()
+    {
+        root.join(runtime_binary_name()).is_file() && !unfinished_marker(root).exists()
+    }
+}
+
+/// There while an install runs. The program can arrive before the libraries it needs, as with CUDA.
+pub(super) fn unfinished_marker(root: &Path) -> PathBuf {
+    root.join(".download-tmp").join("unfinished")
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -179,7 +205,7 @@ pub struct LocalLlmRuntimeInfo {
 pub fn runtime_info(is_downloading: bool) -> LocalLlmRuntimeInfo {
     let backend = detect_backend();
     LocalLlmRuntimeInfo {
-        installed: is_runtime_installed(&runtime_root()),
+        installed: is_runtime_available(),
         is_downloading,
         backend,
         approx_download_mb: if cfg!(target_os = "android") {
@@ -381,7 +407,7 @@ async fn ensure_llama_server_binary_inner(
         tokio::fs::remove_dir_all(&root).await?;
     }
 
-    if binary_path.is_file() {
+    if is_runtime_installed(&root) {
         return Ok(binary_path);
     }
 
@@ -391,6 +417,7 @@ async fn ensure_llama_server_binary_inner(
 
     let tmp_dir = root.join(".download-tmp");
     tokio::fs::create_dir_all(&tmp_dir).await?;
+    tokio::fs::write(unfinished_marker(&root), b"").await?;
 
     let mut downloaded = 0u64;
     for (idx, asset) in assets.iter().enumerate() {
@@ -431,6 +458,7 @@ async fn ensure_llama_server_binary_inner(
             .await??;
         let _ = tokio::fs::remove_file(&archive_path).await;
     }
+    tokio::fs::remove_file(unfinished_marker(&root)).await?;
     let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
 
     if !binary_path.is_file() {
@@ -461,6 +489,19 @@ pub fn delete_runtime(root: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::LlamaBackend;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn an_engine_without_its_libraries_is_not_installed() {
+        let root = std::env::temp_dir().join(format!("verenu-engine-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join(".download-tmp")).unwrap();
+        std::fs::write(root.join(super::runtime_binary_name()), b"").unwrap();
+        std::fs::write(super::unfinished_marker(&root), b"").unwrap();
+        assert!(!super::is_runtime_installed(&root));
+        std::fs::remove_file(super::unfinished_marker(&root)).unwrap();
+        assert!(super::is_runtime_installed(&root));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn cuda_ships_main_build_plus_separate_cudart_bundle() {

@@ -33,7 +33,24 @@ export const localLlmStore = $state({
     approx_download_mb: 0,
   } as LocalLlmRuntimeInfo,
   runtimeDownloadProgress: undefined as LocalLlmRuntimeDownloadProgressPayload | undefined,
+  /** Why the last download of a model stopped. Cleared by a retry, a cancel, or success. */
+  downloadError: {} as Record<string, string | undefined>,
+  /** The same for the engine. */
+  runtimeError: undefined as string | undefined,
 });
+
+// The backend reports a cancelled download through the same failure event.
+const cancelledDownloads = new Set<string>();
+let runtimeCancelled = false;
+/** Told when someone stops a download or removes a model, so nothing fetches it again behind their back. Null is the engine. */
+export const droppedByUser = new Set<(modelId: string | null) => void>();
+/** A cancelled download of this model, or of the engine, has not reported its end yet. */
+export const cancelPending = (modelId: string | null) => runtimeCancelled || (modelId !== null && cancelledDownloads.has(modelId));
+const STOPPED = 'The download stopped before it finished.';
+
+function setDownloadError(modelId: string, error: string | undefined) {
+  localLlmStore.downloadError = { ...localLlmStore.downloadError, [modelId]: error };
+}
 
 export async function refreshLocalLlmModels() {
   try {
@@ -60,6 +77,8 @@ export async function refreshLocalLlmRuntimeInfo() {
 }
 
 export async function downloadLocalLlmRuntime() {
+  runtimeCancelled = false;
+  localLlmStore.runtimeError = undefined;
   try {
     await invoke('download_local_llm_runtime');
     await refreshLocalLlmRuntimeInfo();
@@ -70,17 +89,21 @@ export async function downloadLocalLlmRuntime() {
 }
 
 export async function cancelLocalLlmRuntimeDownload() {
+  runtimeCancelled = true;
+  droppedByUser.forEach((tell) => tell(null));
   try {
     await invoke('cancel_local_llm_runtime_download');
     await refreshLocalLlmRuntimeInfo();
     localLlmStore.runtimeDownloadProgress = undefined;
   } catch (err) {
+    runtimeCancelled = false;
     console.error('cancel local cleanup runtime download failed', err);
     void emit('verenu:error', formatIpcError(err, 'Could not cancel the cleanup engine download'));
   }
 }
 
 export async function deleteLocalLlmRuntime() {
+  droppedByUser.forEach((tell) => tell(null));
   try {
     await invoke('delete_local_llm_runtime');
     await refreshLocalLlmRuntimeInfo();
@@ -91,20 +114,29 @@ export async function deleteLocalLlmRuntime() {
   }
 }
 
-export async function downloadLocalLlmModel(modelIdValue: string): Promise<boolean> {
+/** Fetches the engine too when it is missing. `quiet` is for downloads the app starts and shows itself, as setup does. */
+export async function downloadLocalLlmModel(modelIdValue: string, { quiet = false } = {}): Promise<boolean> {
+  cancelledDownloads.delete(modelIdValue);
+  runtimeCancelled = false;
+  setDownloadError(modelIdValue, undefined);
+  localLlmStore.runtimeError = undefined;
   try {
-    ensureNotificationPermission().catch(() => {});
+    if (!quiet) ensureNotificationPermission().catch(() => {});
     await invoke('download_local_llm_model', { modelId: modelIdValue });
     await Promise.all([refreshLocalLlmModels(), refreshLocalLlmState(), refreshLocalLlmRuntimeInfo()]);
     return true;
   } catch (err) {
     console.error('download local cleanup model failed', err);
-    emit('verenu:error', formatIpcError(err, 'Could not start the cleanup model download'));
+    const message = formatIpcError(err, 'Could not start the cleanup model download');
+    setDownloadError(modelIdValue, message);
+    if (!quiet) emit('verenu:error', message);
     return false;
   }
 }
 
 export async function cancelLocalLlmModelDownload(modelIdValue: string) {
+  cancelledDownloads.add(modelIdValue);
+  droppedByUser.forEach((tell) => tell(modelIdValue));
   try {
     await invoke('cancel_local_llm_model_download', { modelId: modelIdValue });
     await Promise.all([refreshLocalLlmModels(), refreshLocalLlmState()]);
@@ -113,12 +145,14 @@ export async function cancelLocalLlmModelDownload(modelIdValue: string) {
     delete localLlmStore.downloadStage[modelIdValue];
     localLlmStore.downloadStage = { ...localLlmStore.downloadStage };
   } catch (err) {
+    cancelledDownloads.delete(modelIdValue);
     console.error('cancel local cleanup model download failed', err);
     void emit('verenu:error', formatIpcError(err, 'Could not cancel the cleanup model download'));
   }
 }
 
 export async function deleteLocalLlmModel(modelIdValue: string) {
+  droppedByUser.forEach((tell) => tell(modelIdValue));
   try {
     await invoke('delete_local_llm_model', { modelId: modelIdValue });
     await Promise.all([refreshLocalLlmModels(), refreshLocalLlmState()]);
@@ -199,6 +233,11 @@ export function startLocalLlmListeners(): () => void {
     ]) {
       registerUnlisten(
         await listen<LocalLlmModelEventPayload>(eventName, async (event) => {
+          const id = event.payload?.model_id;
+          if (id) {
+            const failed = eventName === 'local-llm-model-download-failed' && !cancelledDownloads.delete(id);
+            setDownloadError(id, failed ? formatIpcError(event.payload.error ?? STOPPED) : undefined);
+          }
           await Promise.all([refreshLocalLlmModels(), refreshLocalLlmState()]);
           if (event.payload?.model_id) {
             delete localLlmStore.downloadProgress[event.payload.model_id];
@@ -225,7 +264,10 @@ export function startLocalLlmListeners(): () => void {
       'local-llm-runtime-deleted',
     ]) {
       registerUnlisten(
-        await listen<LocalLlmRuntimeEventPayload>(eventName, async () => {
+        await listen<LocalLlmRuntimeEventPayload>(eventName, async (event) => {
+          const failed = eventName === 'local-llm-runtime-download-failed' && !runtimeCancelled;
+          runtimeCancelled = false;
+          localLlmStore.runtimeError = failed ? formatIpcError(event.payload?.error ?? STOPPED) : undefined;
           await refreshLocalLlmRuntimeInfo();
           localLlmStore.runtimeDownloadProgress = undefined;
         }),

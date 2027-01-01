@@ -4,6 +4,7 @@
   import { appStore } from '../../stores';
   import { dictationReadiness, hasCloudSpeechCandidate, hasReadyOfflineSpeech, type ReadinessIssue } from '../../dictationReadiness';
   import { loadReadinessInput } from '../../readinessInput';
+  import { cleanupDownload } from '../../setup/cleanupDownload.svelte';
   import { openSetupSettings } from '../../settingsNavigation';
   import Callout from '../../components/Callout.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -15,7 +16,9 @@
     /** `blocked` while speech recognition cannot run. A cleanup problem alone does not block dictation, but it is `incomplete`. */
     onchange: (blocked: boolean, incomplete: boolean) => void;
   } = $props();
-  let issues = $state<ReadinessIssue[]>([]);
+  let found = $state<ReadinessIssue[]>([]);
+  /** A cleanup model on its way is nothing to fix. */
+  const issues = $derived(cleanupDownload.running ? found.filter(issue => issue.task !== 'cleanup') : found);
   let checking = $state(true);
   let failed = $state(false);
   let cloudSpeechConfigured = $state(false);
@@ -38,7 +41,7 @@
     try {
       const input = await loadReadinessInput(isOnline);
       if (!mounted || current !== sequence) return;
-      issues = dictationReadiness(input);
+      found = dictationReadiness(input);
       cloudSpeechConfigured = hasCloudSpeechCandidate(input);
       offlineSpeechReady = hasReadyOfflineSpeech(input);
       failed = false;
@@ -122,7 +125,7 @@
           <h2>{next.task === 'transcription' ? 'Finish dictation setup' : 'Cleanup is not ready'}</h2>
           <p>{next.message}</p>
           {#if next.task === 'cleanup'}
-            <p class="next-later">Dictation still works. Your words are pasted as you said them.</p>
+            <p class="next-later">Dictation still works, without AI clean-up.</p>
           {/if}
           {#each issues.slice(1) as issue}
             <p class="next-later">{issue.message}</p>

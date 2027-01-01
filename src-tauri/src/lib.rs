@@ -376,6 +376,8 @@ pub fn run() {
 
     builder
         .setup(move |app| {
+            #[cfg(not(target_os = "android"))]
+            let _ = local_llm::binary::BUNDLED_RUNTIME.set(local_llm::runtime::bundled_runtime(app.handle()));
             #[cfg(target_os = "windows")]
             if !is_dev_session() {
                 crate::single_instance::listen_for_takeover(app.handle());
