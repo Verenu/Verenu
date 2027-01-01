@@ -89,13 +89,15 @@ class CleanupDownload {
   private get missingEngineMb() { return localLlmStore.runtime.installed ? 0 : localLlmStore.runtime.approx_download_mb; }
 
   private get modelBusy() {
-    return localLlmStore.state.downloading_model_id === this.planned || localLlmStore.models.some((model) => model.id === this.planned && model.is_downloading);
+    return this.planned !== null && (localLlmStore.state.downloading_model_id === this.planned || localLlmStore.models.some((model) => model.id === this.planned && model.is_downloading));
   }
 
-  /** Why it stopped. Null while it runs, waits, or nobody asked for it. */
+  /** Why one of the two stopped, even while the other still runs: trying again joins that one. Null when nothing is wrong. */
   readonly error = $derived.by(() => {
-    if (this.planned === null || this.starting || this.modelBusy || this.ready(this.planned)) return null;
-    return localLlmStore.downloadError[this.planned] ?? (localLlmStore.runtime.is_downloading ? null : localLlmStore.runtimeError ?? null);
+    if (this.planned === null || this.starting || this.ready(this.planned)) return null;
+    const { installed, is_downloading: engineBusy } = localLlmStore.runtime;
+    return (this.modelBusy ? null : localLlmStore.downloadError[this.planned])
+      ?? (installed || engineBusy ? null : localLlmStore.runtimeError ?? null);
   });
   readonly running = $derived(this.planned !== null && !this.error && !this.ready(this.planned)
     && (this.starting || this.modelBusy || localLlmStore.runtime.is_downloading));
@@ -136,12 +138,12 @@ class CleanupDownload {
   }
 
   /** The connection is back. A download that has not noticed the loss yet gets its next try when it does. */
-  reconnected(): void { if (this.running) this.retry = true; }
+  reconnected(): void { if (this.running || this.modelBusy) this.retry = true; }
 
   /** Call from an effect: once the model is here, there is nothing left to fetch. */
   settle(): void {
     const id = this.planned;
-    if (id && this.error && !localLlmStore.runtime.is_downloading && this.retry) {
+    if (id && this.error && !this.modelBusy && !localLlmStore.runtime.is_downloading && this.retry) {
       this.retry = false;
       untrack(() => void this.start(id));
       return;
@@ -214,8 +216,8 @@ export async function resumeCleanupDownload(reconnected: boolean): Promise<void>
     if (chosen === undefined || cleanupDownload.planned !== id) return;
     if (cleanupDownload.ready(id) || chosen !== `local/${id}`) return cleanupDownload.forget();
     if (cleanupDownload.error && !reconnected) return;
+    if (reconnected) cleanupDownload.reconnected();
     if (!cleanupDownload.running) await cleanupDownload.start(id);
-    else if (reconnected) cleanupDownload.reconnected();
   } finally {
     resuming = false;
   }

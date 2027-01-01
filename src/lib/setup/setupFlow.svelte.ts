@@ -330,6 +330,7 @@ export class SetupFlow {
         // Settings saved or removed a key.
         const { provider } = (event as CustomEvent<{ provider?: KeyProvider } | null>).detail ?? {};
         if (provider) this.forgetAnswer(provider);
+        if (provider === this.keyProvider) this.keyError = '';
         void this.refreshKeys();
       };
       window.addEventListener('verenu:api-key-saved', refresh);

@@ -26,6 +26,7 @@ import { cancelLocalLlmRuntimeDownload, localLlmStore, startLocalLlmListeners } 
 import { cleanupDownload, resumeCleanupDownload } from './cleanupDownload.svelte';
 import Key from './scenes/Key.svelte';
 import Extras from './scenes/Extras.svelte';
+import CleanupModel from './scenes/CleanupModel.svelte';
 import { SETUP_PROGRESS_VERSION } from './setupProgress';
 
 const model = (id: string, size_mb: number) => ({ id, name: id, size_mb, is_downloaded: false, is_downloading: false, install_kind: 'managed' });
@@ -428,6 +429,23 @@ describe('on-device AI clean-up', () => {
     await waitFor(() => expect(cleanupDownload.running).toBe(true));
     expect(cleanupDownload.error).toBeNull();
     await ai.end('engine');
+    expect(flow.localCleanupReady).toBe(true);
+    stop();
+  });
+
+  it('offers to try the engine again while the model still comes down', async () => {
+    const { flow, ai, stop } = await open();
+    const row = render(CleanupModel, { flow });
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    await ai.end('engine', 'no space left on device');
+    expect(localLlmStore.state.is_downloading).toBe(true);
+    await fireEvent.click(row.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    expect(row.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
+    await ai.end('engine');
+    await ai.end('model');
     expect(flow.localCleanupReady).toBe(true);
     stop();
   });
@@ -875,10 +893,12 @@ describe('services', () => {
     expect(view.getByRole('alert').textContent).toContain("Groq didn't accept that key");
     expect(view.queryByRole('button', { name: 'Continue' })).toBeNull();
     await fireEvent.input(view.getByLabelText('Groq API key'), { target: { value: 'gsk_placeholder' } });
+    flow.keyError = 'Could not save your key on this device';
     await invoke('save_api_key', { provider: 'groq', key: 'gsk_from_settings' });
     window.dispatchEvent(new CustomEvent('verenu:api-key-saved', { detail: { provider: 'groq' } }));
     await waitFor(() => expect(view.getByRole('button', { name: 'Continue' })).toBeTruthy());
     expect((view.getByLabelText('Groq API key') as HTMLInputElement).value).toBe('');
+    expect(view.queryByRole('alert')).toBeNull();
   });
 
   it('chooses no service for someone who quits before going on with one', async () => {
