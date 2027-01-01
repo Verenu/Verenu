@@ -35,7 +35,7 @@ pub use prompts::*;
 
 const CLEANUP_PROMPT_OVERRIDE_CHAR_LIMIT: usize = 20_000;
 
-fn github_identity_changed(current: Option<&str>, next: &str) -> bool {
+pub(crate) fn github_identity_changed(current: Option<&str>, next: &str) -> bool {
     current.is_none_or(|current| !current.eq_ignore_ascii_case(next))
 }
 
@@ -1734,14 +1734,16 @@ mod github_setting_tests {
     use serde_json::json;
 
     #[test]
-    fn github_username_is_readable_but_not_exported_or_synced() {
+    fn github_username_is_synced_but_not_exported() {
         assert!(validate_setting(store::GITHUB_USERNAME, &json!("octocat")).is_ok());
         assert!(validate_setting(store::GITHUB_USERNAME, &json!("")).is_ok());
         assert!(validate_setting(store::GITHUB_USERNAME, &json!("a repo:private")).is_err());
         assert!(validate_setting(store::GITHUB_COMMIT_CACHE, &json!({})).is_err());
         assert!(is_readable_setting_key(store::GITHUB_USERNAME));
         assert!(!is_exportable_setting_key(store::GITHUB_USERNAME));
-        assert!(!crate::sync::engine::SYNCABLE_SETTINGS.contains(&store::GITHUB_USERNAME));
+        assert!(crate::sync::engine::SYNCABLE_SETTINGS.contains(&store::GITHUB_USERNAME));
+        // A login or a token is no setting, and nothing of GitHub but the username is one that syncs.
+        assert_eq!(crate::sync::engine::SYNCABLE_SETTINGS.iter().filter(|key| key.contains("github")).count(), 1);
         assert!(!is_readable_setting_key(store::GITHUB_COMMIT_CACHE));
         assert!(!is_exportable_setting_key(store::GITHUB_COMMIT_CACHE));
     }

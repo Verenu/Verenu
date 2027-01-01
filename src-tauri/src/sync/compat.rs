@@ -22,7 +22,8 @@ use crate::data::db::CachedStatements as _;
 /// 3 reads letters (see `introductions`) and says which changes it has (see `compare`).
 /// 4 says how recent a word counter is, and how many words a deleted dictation had (see `word_counts`).
 /// 5 hears which Verenu version is the newest (see `api::update_answers`).
-pub const DATA_VERSION: u32 = 5;
+/// 6 takes the GitHub username and contributions.
+pub const DATA_VERSION: u32 = 6;
 /// Raise this to `DATA_VERSION` only when older builds would damage or misread the new
 /// data: a field was removed or changed its meaning. They then stop syncing until updated.
 pub const OLDEST_DATA_VERSION: u32 = 1;
@@ -238,7 +239,7 @@ pub(super) mod tests {
     fn changing_the_synced_fields_changes_the_data_version() {
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(format!("{DATA_VERSION} {SYNCED:?} {NAMED:?}"));
-        assert_eq!(digest[..4], [102, 215, 130, 238], "raise DATA_VERSION, then update this digest");
+        assert_eq!(digest[..4], [83, 223, 232, 114], "raise DATA_VERSION, then update this digest");
     }
 
     fn build(app: &str, data: Option<(u32, u32)>) -> Build<'_> { Build { app_version: app, data } }

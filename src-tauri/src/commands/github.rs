@@ -2,7 +2,11 @@ use super::*;
 use crate::api::github::{ActivitySource, CommitSnapshot};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const CACHE_SECONDS: i64 = 15 * 60;
+/// One device reads the calendar for all with the same username, so this is how often GitHub is asked.
+const CACHE_SECONDS: i64 = 60 * 60;
+const RETRY_SECONDS: i64 = 15 * 60;
+/// Clocks of paired devices differ a little.
+const CLOCKS: i64 = 10 * 60;
 const REFRESH_COOLDOWN_SECONDS: i64 = 60;
 const MAX_TZ_OVERRIDE_BYTES: usize = 4096;
 
@@ -146,7 +150,7 @@ fn cache_is_fresh(
         .is_some_and(|(cached, current)| cached == current);
     timezone_matches
         && cache.snapshot.matches(username, today, current_offset)
-        && (0..CACHE_SECONDS).contains(&(now - cache.snapshot.fetched_at))
+        && (-CLOCKS..CACHE_SECONDS).contains(&(now - cache.snapshot.fetched_at))
 }
 
 fn refresh_attempt_is_throttled(
@@ -166,10 +170,71 @@ fn refresh_attempt_is_throttled(
     let cooldown = if manual_refresh || !same_timezone_context {
         REFRESH_COOLDOWN_SECONDS
     } else {
-        CACHE_SECONDS
+        RETRY_SECONDS
     };
     let elapsed = now.checked_sub(last_attempt.attempted_at)?;
     (0..cooldown).contains(&elapsed).then_some(cooldown)
+}
+
+/// What paired devices get to know: whose contributions, when they were read, the last day, and
+/// one number for each day. Only GitHub's own calendar, which is the same for everybody who asks.
+pub(crate) fn told(cache: serde_json::Value, username: &str) -> Option<serde_json::Value> {
+    let snapshot = cached_snapshot_for_user(Some(cache), username)?.snapshot;
+    if snapshot.source != ActivitySource::Contributions || !snapshot.complete { return None; }
+    let counts: Vec<u64> = snapshot.daily.iter().map(|day| day.commits).collect::<Option<_>>()?;
+    Some(serde_json::json!([snapshot.username, snapshot.fetched_at, snapshot.end_day, counts]))
+}
+
+/// Where and when this device is.
+pub(crate) struct Here { pub now: i64, pub today: chrono::NaiveDate, pub offset: i32, pub timezone: Option<String> }
+
+impl Here {
+    pub fn read() -> Self {
+        let now = chrono::Local::now();
+        Self { now: now.timestamp(), today: now.date_naive(), offset: now.offset().local_minus_utc(), timezone: current_timezone_id() }
+    }
+}
+
+/// The saved form of what another device read, if it is about the same user and day, and news.
+pub(crate) fn heard(cache: Option<serde_json::Value>, username: &str, value: &serde_json::Value, here: &Here) -> Option<serde_json::Value> {
+    use crate::api::github::{CommitDay, HISTORY_DAYS};
+    /// More than anybody does in a day.
+    const MOST: u64 = 100_000;
+    let (name, fetched_at, end_day, counts): (String, i64, String, Vec<u64>) = serde_json::from_value(value.clone()).ok()?;
+    let fits = !username.is_empty() && name.eq_ignore_ascii_case(username) && end_day == here.today.to_string()
+        && counts.len() as i64 == HISTORY_DAYS && counts.iter().all(|count| *count <= MOST) && fetched_at <= here.now + CLOCKS;
+    let known = cached_snapshot_for_user(cache, username).filter(|cache| cache.snapshot.source == ActivitySource::Contributions && cache.snapshot.end_day == end_day);
+    if !fits || known.is_some_and(|known| known.snapshot.fetched_at >= fetched_at) { return None; }
+    let start = here.today - chrono::Duration::days(HISTORY_DAYS - 1);
+    let snapshot = CommitSnapshot {
+        source: ActivitySource::Contributions,
+        username: name.to_ascii_lowercase(),
+        fetched_at,
+        start_day: start.to_string(),
+        end_day,
+        utc_offset: here.offset,
+        complete: true,
+        daily: counts.into_iter().zip(0..).map(|(commits, day)| CommitDay { day: (start + chrono::Duration::days(day)).to_string(), commits: Some(commits) }).collect(),
+        warning: None,
+    };
+    serde_json::to_value(CachedCommitSnapshot { snapshot, timezone_id: here.timezone.clone() }).ok()
+}
+
+fn saved_username(settings: &store::SettingsHandle) -> Option<String> {
+    settings.get(store::GITHUB_USERNAME)?.as_str().filter(|name| !name.is_empty()).map(str::to_owned)
+}
+
+pub(crate) fn contributions_to_tell(settings: &store::SettingsHandle) -> Option<serde_json::Value> {
+    told(settings.get(store::GITHUB_COMMIT_CACHE)?, &saved_username(settings)?)
+}
+
+/// Another device read the contributions of a user.
+pub(crate) fn hear_contributions(settings: &store::SettingsHandle, value: &serde_json::Value) -> bool {
+    let generation = REFRESH_GENERATION.load(Ordering::Acquire);
+    let Some(username) = saved_username(settings) else { return false };
+    let Some(cache) = heard(settings.get(store::GITHUB_COMMIT_CACHE), &username, value, &Here::read()) else { return false };
+    settings.save_value_if_owner_matches_when(store::GITHUB_USERNAME, &serde_json::json!(username), store::GITHUB_COMMIT_CACHE, cache,
+        || REFRESH_GENERATION.load(Ordering::Acquire) == generation).inspect_err(|error| log::warn!("could not save shared contributions: {error}")).unwrap_or(false)
 }
 
 fn cached_failure_snapshot(
@@ -355,7 +420,7 @@ where
             context.utc_offset,
             context.generation,
         ) {
-            return Err(if cooldown == CACHE_SECONDS {
+            return Err(if cooldown == RETRY_SECONDS {
                 "Automatic refresh is paused for up to 15 minutes after the last attempt."
                     .to_owned()
             } else {
@@ -365,6 +430,23 @@ where
         *attempt = Some(context);
     }
     fetch.await
+}
+
+/// Another device answered while this one waited. Nobody reads this, the cache has the answer.
+const HEARD: &str = "A paired device already read the contributions.";
+
+/// Right after the start, paired devices need a moment to say what they know.
+async fn others_may_know(app: &AppHandle, settings: &store::SettingsHandle, username: &str) -> bool {
+    static WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !app.try_state::<crate::sync::SyncManager>().is_some_and(|manager| manager.has_peers()) || WAITED.swap(true, Ordering::AcqRel) { return false; }
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    fresh_cache(settings, username).is_some()
+}
+
+fn fresh_cache(settings: &store::SettingsHandle, username: &str) -> Option<CachedCommitSnapshot> {
+    let here = Here::read();
+    cached_snapshot_for_user(settings.get(store::GITHUB_COMMIT_CACHE), username)
+        .filter(|cache| cache_is_fresh(cache, username, here.today, here.offset, here.timezone.as_deref(), here.now))
 }
 
 #[tauri::command]
@@ -419,6 +501,7 @@ pub async fn get_github_commits(
         },
         manual_refresh,
         cancel_on_generation_change(refresh_generation, refresh_cancellation, async {
+            if !manual_refresh && others_may_know(&app, &settings, &username).await { return Err(HEARD.to_owned()); }
             if let Some(limited) = crate::api::github_access::must_wait().filter(|_| !manual_refresh) { return Err(limited.to_string()); }
             match tokio::time::timeout(
                 std::time::Duration::from_secs(60),
@@ -457,12 +540,14 @@ pub async fn get_github_commits(
             })
             .await?;
             if committed && REFRESH_GENERATION.load(Ordering::Acquire) == refresh_generation {
+                if let Some(manager) = app.try_state::<crate::sync::SyncManager>() { manager.mark_dirty(); }
                 Ok(Some(snapshot))
             } else {
                 Ok(None)
             }
         }
         Err(_error) if REFRESH_GENERATION.load(Ordering::Acquire) != refresh_generation => Ok(None),
+        Err(error) if error == HEARD => Ok(fresh_cache(&settings, &username).map(|cache| cache.snapshot)),
         Err(error) => match cached {
             Some(cache) => {
                 let current_offset = chrono::Local::now().offset().local_minus_utc();
@@ -573,7 +658,7 @@ mod cache_tests {
                     -28_800,
                     0
                 ),
-                Some(CACHE_SECONDS),
+                Some(RETRY_SECONDS),
                 "known-zone retries remain throttled at {now}"
             );
         }
@@ -597,7 +682,7 @@ mod cache_tests {
         };
         assert_eq!(
             refresh_attempt_is_throttled(Some(&unknown), "octocat", 999, false, None, -28_800, 0),
-            Some(CACHE_SECONDS)
+            Some(RETRY_SECONDS)
         );
         assert_eq!(
             refresh_attempt_is_throttled(Some(&unknown), "octocat", 1_000, false, None, -28_800, 0),
@@ -735,7 +820,7 @@ mod cache_tests {
                 -28_800,
                 0
             ),
-            Some(CACHE_SECONDS)
+            Some(RETRY_SECONDS)
         );
 
         let overflowed_attempt = RefreshAttempt {
@@ -959,7 +1044,7 @@ mod cache_tests {
                 -28_800,
                 current_generation
             ),
-            Some(CACHE_SECONDS),
+            Some(RETRY_SECONDS),
             "a failed post-reconnect automatic attempt uses the 15-minute cooldown"
         );
 
@@ -1123,5 +1208,28 @@ mod cache_tests {
         let value = serde_json::to_value(cache("octocat", 0, Some("Etc/UTC"))).unwrap();
         assert!(cached_snapshot_for_user(Some(value.clone()), "OCTOCAT").is_some());
         assert!(cached_snapshot_for_user(Some(value), "other-user").is_none());
+    }
+
+    #[test]
+    fn only_the_same_user_and_day_are_taken_over_from_another_device() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let here = Here { now: 1_800_000_000, today, offset: -25_200, timezone: Some("iana:America/Edmonton".into()) };
+        let value = |name: &str, at: i64, day: &str, counts: Vec<u64>| serde_json::json!([name, at, day, counts]);
+        let good = value("octocat", here.now - 60, "2026-12-31", (0..90).collect());
+        let saved = heard(None, "OctoCat", &good, &here).unwrap();
+        let cache = cached_snapshot_for_user(Some(saved.clone()), "octocat").unwrap();
+        assert!(cache_is_fresh(&cache, "octocat", today, here.offset, here.timezone.as_deref(), here.now));
+        assert_eq!((cache.snapshot.daily[0].day.as_str(), cache.snapshot.daily[89].commits), ("2026-10-03", Some(89)));
+        assert_eq!(told(saved.clone(), "octocat").unwrap(), good, "passed on without a change, so it does not go round in circles");
+        assert!(good.to_string().len() < 400, "{} bytes", good.to_string().len());
+        let days = || vec![1; 90];
+        for bad in [value("other", here.now, "2026-12-31", days()), value("octocat", here.now, "2026-12-30", days()), value("octocat", here.now + 601, "2026-12-31", days()),
+            value("octocat", here.now, "2026-12-31", vec![1; 89]), value("octocat", here.now, "2026-12-31", vec![u64::MAX; 90]), serde_json::json!({"token": "x"})] {
+            assert!(heard(None, "octocat", &bad, &here).is_none(), "{bad}");
+        }
+        assert!(heard(Some(saved.clone()), "octocat", &good, &here).is_none(), "nothing new");
+        assert!(heard(Some(saved.clone()), "octocat", &value("octocat", here.now, "2026-12-31", days()), &here).is_some());
+        assert!(heard(None, "", &value("", here.now, "2026-12-31", days()), &here).is_none());
+        assert!(told(saved, "other").is_none());
     }
 }

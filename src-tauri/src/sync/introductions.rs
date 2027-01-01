@@ -288,7 +288,7 @@ fn read(conn: &Connection, own: &str, from: &str, letter: Letter, now: i64, news
             let name = Some(names::tidy(&name)).filter(|name| !name.is_empty()).unwrap_or(link.name);
             sync_store::upsert_peer(conn, &who, &name, &key)?;
             sync_store::set_pairing_id(conn, &who, Some(&pair))?;
-            let settings: Vec<String> = engine::SYNCABLE_SETTINGS.iter().map(|key| key.to_string()).collect();
+            let settings = engine::settings_chosen_by_pairing();
             sync_store::seed_setting_stamps(conn, own, &settings)?;
             conn.execute("INSERT OR REPLACE INTO sync_introduced(device_uuid, via, via_name, until_ms) VALUES (?1,?2,?3,?4)", params![who, from, via_name, link.until])?;
             conn.execute("DELETE FROM sync_unwanted WHERE device_uuid=?1", [&who])?;

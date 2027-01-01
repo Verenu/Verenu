@@ -375,10 +375,13 @@ cover the requested dates, Insights falls back to GitHub's public commit-search 
 activity outside GitHub's public index and is limited to 1,000 results. Partial
 search results preserve returned counts as incomplete values and leave days
 without indexed results unknown. The UI labels this source **Public commits**.
-Counts refresh automatically every 15 minutes while the app is running, and
+Counts refresh automatically once an hour while the app is running, and
 cached counts remain available when GitHub cannot be reached with their source
-label intact. Disconnecting removes the saved username and cached counts. These
-settings are excluded from device sync and settings exports.
+label intact. Paired devices share the username, so you enter it once.
+One of them asks GitHub and sends the others the daily counts over the encrypted
+link. A GitHub login or token is never sent, and Verenu does not have one.
+Disconnecting removes the username and the counts on every paired device. Both
+are excluded from settings exports.
 
 Settings > Integrations can suggest the active GitHub CLI username, or an
 explicit global `github.user` Git setting. The CLI authenticates its own request

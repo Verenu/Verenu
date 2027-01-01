@@ -1,4 +1,4 @@
-//! Which version is the newest, told over real links.
+//! What one device learned from GitHub, told over real links.
 
 use super::link_tests::{join, Device, A, B, C};
 use crate::api::update_answers::{asked, read, Answer};
@@ -92,4 +92,51 @@ async fn an_older_version_is_not_told_until_it_is_updated() {
     std::sync::Arc::get_mut(&mut old.host).unwrap().set_data_versions((super::compat::DATA_VERSION, 1));
     sync(&a, &old).await;
     assert_eq!(old.answer().unwrap().version, NEW);
+}
+
+fn contributions(name: &str, count: u64) -> serde_json::Value {
+    let here = crate::commands::github::Here::read();
+    let value = serde_json::json!([name, here.now, here.today.to_string(), vec![count; 90]]);
+    crate::commands::github::heard(None, name, &value, &here).unwrap()
+}
+
+#[tokio::test]
+async fn a_username_and_its_contributions_reach_every_device() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    // From before usernames were synced.
+    a.host.set_github_username("octocat", (1, A));
+    *a.host.contributions.lock().unwrap() = Some(contributions("octocat", 3));
+    sync(&a, &b).await;
+    assert_eq!(b.host.github_username(), "octocat");
+    assert_eq!(*b.host.contributions.lock().unwrap(), *a.host.contributions.lock().unwrap(), "in the same step");
+    // A later choice wins, and so does disconnecting.
+    b.host.set_github_username("", (now() * 1000, B));
+    sync(&a, &b).await;
+    assert_eq!(a.host.github_username(), "");
+}
+
+#[tokio::test]
+async fn another_username_keeps_its_own_contributions() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    for device in [&a, &b] { super::store::set_setting_stamp(&device.db.lock().unwrap(), crate::data::store::GITHUB_USERNAME, 50, B).unwrap(); device.host.set_github_username("other", (50, B)); }
+    *a.host.contributions.lock().unwrap() = Some(contributions("octocat", 3));
+    *b.host.contributions.lock().unwrap() = Some(contributions("other", 5));
+    let before = b.host.contributions.lock().unwrap().clone();
+    sync(&a, &b).await;
+    assert_eq!(*b.host.contributions.lock().unwrap(), before);
+}
+
+#[tokio::test]
+async fn an_older_version_gets_the_username_once_it_is_updated() {
+    let (a, mut old) = (Device::new(A), Device::new(B));
+    std::sync::Arc::get_mut(&mut old.host).unwrap().set_data_versions((5, 1));
+    a.pair(&old);
+    a.host.set_github_username("octocat", (1, A));
+    sync(&a, &old).await;
+    assert_eq!(a.count("SELECT COUNT(*) FROM sync_known_items WHERE item='setting:github_username' AND sent IS NOT NULL"), 0);
+    std::sync::Arc::get_mut(&mut old.host).unwrap().set_data_versions((super::compat::DATA_VERSION, 1));
+    sync(&a, &old).await;
+    assert_eq!(old.host.github_username(), "octocat");
 }
