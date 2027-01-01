@@ -160,6 +160,18 @@ mod tests {
     }
 
     #[test]
+    fn classify_validation_response_flags_a_wrong_key_reported_as_a_bad_request() {
+        for body in [
+            r#"{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}"#,
+            r#"{"code":"Client specified an invalid argument","error":"Incorrect API key provided: xa***er."}"#,
+        ] {
+            assert_eq!(classify_validation_response(400, body).status, "invalid");
+        }
+        let other = r#"{"error":{"code":400,"message":"Invalid page size."}}"#;
+        assert_eq!(classify_validation_response(400, other).status, "unknown");
+    }
+
+    #[test]
     fn classify_validation_response_treats_other_statuses_as_inconclusive() {
         let result = classify_validation_response(503, "");
         assert!(!result.ok);

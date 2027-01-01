@@ -118,7 +118,10 @@ pub fn classify_validation_response(status: u16, body: &str) -> KeyValidationRes
             message: "This key is not allowed to list models, so Verenu could not check it. Try a dictation to be sure.".to_string(),
         };
     }
-    if status == 401 || status == 403 {
+    // Google and xAI answer a wrong key with a 400.
+    let wrong_key = status == 400
+        && ["api key not valid", "api_key_invalid", "incorrect api key"].iter().any(|sign| body_lower.contains(sign));
+    if status == 401 || status == 403 || wrong_key {
         let message = match crate::api::classify_unauthorized_body(body) {
             crate::api::AuthErrorCategory::InvalidOrRevokedKey => {
                 "This key looks invalid or revoked. Replace it with an active key from your provider account.".to_string()
