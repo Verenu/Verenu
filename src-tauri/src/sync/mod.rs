@@ -39,6 +39,8 @@ mod link_tests;
 #[cfg(test)]
 mod line_tests;
 #[cfg(test)]
+mod news_tests;
+#[cfg(test)]
 mod office_tests;
 #[cfg(test)]
 mod wire_tests;

@@ -35,7 +35,7 @@ pub use prompts::*;
 
 const CLEANUP_PROMPT_OVERRIDE_CHAR_LIMIT: usize = 20_000;
 
-fn github_identity_changed(current: Option<&str>, next: &str) -> bool {
+pub(crate) fn github_identity_changed(current: Option<&str>, next: &str) -> bool {
     current.is_none_or(|current| !current.eq_ignore_ascii_case(next))
 }
 
@@ -504,7 +504,7 @@ fn is_model_picker(value: &serde_json::Value) -> bool {
 
 const SETUP_PROGRESS_MAX_STEP: u64 = 12;
 /// Steps without a version were saved by the longer setup before it.
-const SETUP_PROGRESS_VERSION: u64 = 2;
+const SETUP_PROGRESS_VERSIONS: std::ops::RangeInclusive<u64> = 2..=3;
 
 fn is_setup_progress(value: &serde_json::Value) -> bool {
     if value.is_null() {
@@ -518,7 +518,7 @@ fn is_setup_progress(value: &serde_json::Value) -> bool {
             .as_u64()
             .is_some_and(|step| step <= SETUP_PROGRESS_MAX_STEP),
         "provider" => value.as_str().is_some_and(|v| store::PROVIDERS.contains(&v)),
-        "version" => value.as_u64() == Some(SETUP_PROGRESS_VERSION),
+        "version" => value.as_u64().is_some_and(|version| SETUP_PROGRESS_VERSIONS.contains(&version)),
         // The names of the speech models the user agreed to. Older setups saved only whether there was one.
         "downloading" => value.is_boolean() || value.as_array().is_some_and(|models| {
             models.len() <= 16 && models.iter().all(|model| model.as_str().is_some_and(|id| id.len() <= 64))
@@ -680,6 +680,7 @@ mod setting_key_tests {
             serde_json::json!({"step": 4, "provider": "groq"}),
             serde_json::json!({"step": 12, "provider": "local"}),
             serde_json::json!({"version": 2, "step": 3, "provider": "groq"}),
+            serde_json::json!({"version": 3, "step": 7, "provider": "groq"}),
             serde_json::json!({"version": 2, "step": 4, "provider": "local", "downloading": true}),
             serde_json::json!({"version": 2, "step": 4, "provider": "local", "downloading": ["parakeet-v3"]}),
         ] {
@@ -689,7 +690,7 @@ mod setting_key_tests {
             serde_json::json!({}),
             serde_json::json!({"provider": "groq"}),
             serde_json::json!({"step": 13}),
-            serde_json::json!({"version": 3, "step": 1}),
+            serde_json::json!({"version": 4, "step": 1}),
             serde_json::json!({"version": 2, "step": 1, "downloading": "yes"}),
             serde_json::json!({"version": 2, "step": 1, "downloading": [3]}),
             serde_json::json!({"version": 2, "step": 1, "downloading": ["x".repeat(65)]}),
@@ -1734,14 +1735,16 @@ mod github_setting_tests {
     use serde_json::json;
 
     #[test]
-    fn github_username_is_readable_but_not_exported_or_synced() {
+    fn github_username_is_synced_but_not_exported() {
         assert!(validate_setting(store::GITHUB_USERNAME, &json!("octocat")).is_ok());
         assert!(validate_setting(store::GITHUB_USERNAME, &json!("")).is_ok());
         assert!(validate_setting(store::GITHUB_USERNAME, &json!("a repo:private")).is_err());
         assert!(validate_setting(store::GITHUB_COMMIT_CACHE, &json!({})).is_err());
         assert!(is_readable_setting_key(store::GITHUB_USERNAME));
         assert!(!is_exportable_setting_key(store::GITHUB_USERNAME));
-        assert!(!crate::sync::engine::SYNCABLE_SETTINGS.contains(&store::GITHUB_USERNAME));
+        assert!(crate::sync::engine::SYNCABLE_SETTINGS.contains(&store::GITHUB_USERNAME));
+        // A login or a token is no setting, and nothing of GitHub but the username is one that syncs.
+        assert_eq!(crate::sync::engine::SYNCABLE_SETTINGS.iter().filter(|key| key.contains("github")).count(), 1);
         assert!(!is_readable_setting_key(store::GITHUB_COMMIT_CACHE));
         assert!(!is_exportable_setting_key(store::GITHUB_COMMIT_CACHE));
     }

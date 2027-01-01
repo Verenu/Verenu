@@ -612,6 +612,8 @@ pub(super) struct TestHost {
     quota: Option<super::limits::Quota>,
     settings: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
     stamps: std::sync::Mutex<std::collections::HashMap<String, (i64, String)>>,
+    pub(super) contributions: std::sync::Mutex<Option<serde_json::Value>>,
+    pub(super) answers: std::sync::Mutex<serde_json::Value>,
     setting_batch_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     fail_setting_batch: bool,
 }
@@ -628,6 +630,8 @@ impl TestHost {
             quota: None,
             settings: Default::default(),
             stamps: Default::default(),
+            contributions: Default::default(),
+            answers: Default::default(),
             setting_batch_calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             fail_setting_batch: false,
         }
@@ -636,6 +640,15 @@ impl TestHost {
     pub(super) fn set_badges(&mut self, badges: std::sync::Arc<super::badges::Badges>) { self.badges = Some(badges); }
     pub(super) fn clear_badges(&mut self) { self.badges = None; }
     pub(super) fn set_data_versions(&mut self, versions: (u32, u32)) { self.data_versions = versions; }
+
+    pub(super) fn github_username(&self) -> String {
+        self.settings.lock().unwrap().get(crate::data::store::GITHUB_USERNAME).and_then(|name| name.as_str().map(str::to_owned)).unwrap_or_default()
+    }
+
+    pub(super) fn set_github_username(&self, name: &str, stamp: (i64, &str)) {
+        self.settings.lock().unwrap().insert(crate::data::store::GITHUB_USERNAME.into(), name.into());
+        self.stamps.lock().unwrap().insert(crate::data::store::GITHUB_USERNAME.into(), (stamp.0, stamp.1.into()));
+    }
 
     fn with_db_probe(mut self, db: &DbHandle) -> Self {
         self.db_probe = Some(db.clone());
@@ -666,6 +679,21 @@ impl SyncHost for TestHost {
     }
 
     fn badges(&self) -> Option<std::sync::Arc<super::badges::Badges>> { self.badges.clone() }
+
+    fn news(&self) -> Vec<(String, serde_json::Value)> {
+        let contributions = self.contributions.lock().unwrap().clone().and_then(|cache| crate::commands::github::told(cache, &self.github_username()));
+        crate::api::update_answers::told(&self.answers.lock().unwrap()).into_iter().chain(contributions.map(|value| ("github".into(), value))).collect()
+    }
+
+    fn hear_news(&self, key: &str, value: &serde_json::Value) {
+        if key == "github" {
+            let mut cache = self.contributions.lock().unwrap();
+            if let Some(new) = crate::commands::github::heard(cache.clone(), &self.github_username(), value, &crate::commands::github::Here::read()) { *cache = Some(new); }
+            return;
+        }
+        let mut answers = self.answers.lock().unwrap();
+        if let Some(new) = crate::api::update_answers::heard(answers.clone(), key, value, chrono::Utc::now().timestamp()) { *answers = new; }
+    }
 
     fn pace(&self, _peer: &str, kind: super::limits::Kind) -> Option<tokio::time::Instant> { self.quota.as_ref()?.spend(kind) }
 
@@ -2274,6 +2302,42 @@ fn newer_remote_settings_are_applied_in_one_batch() {
         1,
         "one settings document write should cover the exchange"
     );
+}
+
+#[tokio::test]
+async fn a_device_paired_during_setup_takes_the_settings_of_the_other_one() {
+    let (a, b) = (test_db(&uuid("settled")), test_db(&uuid("fresh")));
+    let (host_a, host_b) = (TestHost::new(&uuid("settled")), TestHost::new(&uuid("fresh")));
+    host_a.settings.lock().expect("s").insert("default_tone".into(), json!("formal"));
+    host_b.settings.lock().expect("s").insert("default_tone".into(), json!("casual"));
+    {
+        // Setup on the new device answered last, long after the other one.
+        let conn = a.lock().expect("lock");
+        sync_store::set_setting_stamp(&conn, "default_tone", 1_000, &uuid("settled")).expect("stamp");
+        host_a.stamps.lock().expect("s").insert("default_tone".into(), (1_000, uuid("settled")));
+        let conn = b.lock().expect("lock");
+        let keys = ["default_tone".to_string()];
+        sync_store::set_setting_stamp(&conn, "default_tone", sync_store::now_ms(), &uuid("fresh")).expect("stamp");
+        sync_store::yield_setting_stamps(&conn, &uuid("fresh"), &keys).expect("yield");
+        sync_store::seed_setting_stamps(&conn, &uuid("fresh"), &keys).expect("seed");
+        let stamp = sync_store::get_setting_stamp(&conn, "default_tone").expect("read").expect("stamp");
+        host_b.stamps.lock().expect("s").insert("default_tone".into(), (stamp.ts_ms, stamp.origin));
+    }
+    run_two_sessions(&a, &b, &host_a, &host_b).await;
+    for host in [&host_a, &host_b] {
+        assert_eq!(host.settings.lock().expect("s").get("default_tone"), Some(&json!("formal")));
+    }
+}
+
+#[test]
+fn a_second_device_paired_during_setup_does_not_replace_what_the_first_one_brought() {
+    let db = test_db(&uuid("fresh"));
+    let conn = db.lock().expect("lock");
+    sync_store::upsert_peer(&conn, &uuid("first"), "First", "fp").expect("peer");
+    sync_store::set_setting_stamp(&conn, "default_tone", 1_000, &uuid("first")).expect("stamp");
+    sync_store::yield_setting_stamps(&conn, &uuid("fresh"), &["default_tone".to_string()]).expect("yield");
+    let stamp = sync_store::get_setting_stamp(&conn, "default_tone").expect("read").expect("stamp");
+    assert_eq!((stamp.ts_ms, stamp.origin), (1_000, uuid("first")));
 }
 
 #[test]

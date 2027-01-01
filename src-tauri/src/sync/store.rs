@@ -559,6 +559,14 @@ pub fn seed_setting_stamps(conn: &Connection, origin: &str, keys: &[String]) -> 
     Ok(())
 }
 
+/// For a device that is still being set up. What it holds are first answers, so they lose to the
+/// first device it is paired with. Call before that one is stored: the next ones get what it brought.
+pub fn yield_setting_stamps(conn: &Connection, origin: &str, keys: &[String]) -> Result<()> {
+    if !list_peers(conn)?.is_empty() { return Ok(()); }
+    for key in keys { set_setting_stamp(conn, key, 0, origin)?; }
+    Ok(())
+}
+
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

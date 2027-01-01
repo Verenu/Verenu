@@ -485,9 +485,10 @@ export class SetupFlow {
     });
   }
 
-  /** Takes over what the person just changed in Settings, which setup can open on top of itself. */
-  async adoptSettings() {
-    await this.pendingSave;
+  /** Takes over what changed outside: in Settings, which can open on top of setup, or on a paired device. In line with the saves, so none of them works from what was there before. */
+  adoptSettings() { return this.pendingSave = this.pendingSave.then(() => this.adopt()); }
+
+  private async adopt() {
     const before = this.baseline;
     if (!this.loaded || !before) return;
     void refreshLocalModels();
@@ -572,9 +573,9 @@ export class SetupFlow {
     return true;
   }
 
-  /** The step names analytics already knows. Typing is the second half of `permissions`, so it sends none of its own. */
+  /** The step names analytics already knows. Typing is the second half of `permissions`, so it sends none of its own. Neither does `devices`, which has no name there. */
   readonly analyticsName: Record<Scene, string | null> = {
-    welcome: 'intro', engine: 'provider', key: 'api_key', microphone: 'permissions', try: 'try_it', choices: 'writing_style', typing: null, done: 'done',
+    welcome: 'intro', engine: 'provider', key: 'api_key', microphone: 'permissions', try: 'try_it', choices: 'writing_style', typing: null, devices: null, done: 'done',
   };
 
   enter() {

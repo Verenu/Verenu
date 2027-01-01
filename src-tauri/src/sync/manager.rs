@@ -651,6 +651,11 @@ impl SyncManager {
             let conn = self.lock_db()?;
             let (name, made) = names::choose(stored_device_name(&conn)?.as_deref(), sync_store::made_name(&conn)?.as_deref(), &names::hostname(), &identity.name);
             sync_store::ensure_self_identity(&conn, &identity.uuid, &name)?;
+            // A username from before it was synced has no stamp. Any later choice beats this one.
+            let username = store::settings_handle(&self.inner.app).ok().and_then(|settings| settings.get(store::GITHUB_USERNAME));
+            if username.is_some_and(|name| name.as_str().is_some_and(|name| !name.is_empty())) && sync_store::get_setting_stamp(&conn, store::GITHUB_USERNAME)?.is_none() {
+                sync_store::set_setting_stamp(&conn, store::GITHUB_USERNAME, 1, &identity.uuid)?;
+            }
             sync_store::note_made_name(&conn, if made { &name } else { "" })?;
             name
         };
@@ -1463,15 +1468,15 @@ impl SyncManager {
         }
         let fp = identity::fingerprint_of(&outcome.cert_der);
         let is_new = sync_store::get_peer(&*self.lock_db()?, &outcome.device_uuid)?.is_none();
+        let in_setup = store::settings_handle(&self.inner.app)
+            .is_ok_and(|settings| settings.get(store::SETUP_COMPLETE).and_then(|done| done.as_bool()) != Some(true));
         {
             let conn = self.lock_db()?;
             let tx = conn.unchecked_transaction()?;
+            let keys = engine::settings_chosen_by_pairing();
+            if in_setup { sync_store::yield_setting_stamps(&tx, &self.device_uuid(), &keys)?; }
             sync_store::upsert_peer(&tx, &outcome.device_uuid, &names::tidy(&outcome.device_name), &fp)?;
             sync_store::set_pairing_id(&tx, &outcome.device_uuid, outcome.pairing_id.as_deref())?;
-            let keys: Vec<String> = engine::SYNCABLE_SETTINGS
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
             sync_store::seed_setting_stamps(&tx, &self.device_uuid(), &keys)?;
             tx.commit()?;
         }
@@ -1778,6 +1783,10 @@ impl SyncManager {
         let name = names::tidy(name);
         if name.is_empty() { return; }
         if self.lock_db().and_then(|conn| sync_store::rename_peer(&conn, peer_uuid, &name)).unwrap_or(false) { self.inner.emit_devices_changed(); }
+    }
+
+    pub(crate) fn has_peers(&self) -> bool {
+        self.inner.available.load(Ordering::Acquire) && self.lock_db().and_then(|conn| sync_store::list_peers(&conn)).is_ok_and(|peers| !peers.is_empty())
     }
 
     pub fn mark_dirty(&self) {
@@ -2726,6 +2735,20 @@ impl SyncHost for ManagerHost {
         self.app.try_state::<SyncManager>().and_then(|manager| manager.addr_candidates_for_peer(device).ok()).unwrap_or_default()
     }
 
+    fn news(&self) -> Vec<(String, serde_json::Value)> {
+        let updates = self.settings.get(store::UPDATE_ANSWERS).map(|saved| crate::api::update_answers::told(&saved)).unwrap_or_default();
+        let contributions = crate::commands::github::contributions_to_tell(&self.settings);
+        updates.into_iter().chain(contributions.map(|value| ("github".into(), value))).collect()
+    }
+
+    fn hear_news(&self, key: &str, value: &serde_json::Value) {
+        // Others may not be connected to the device that said it.
+        let new = if key == "github" { crate::commands::github::hear_contributions(&self.settings, value) } else { crate::commands::hear_about_updates(&self.settings, key, value) };
+        if new {
+            if let Some(manager) = self.app.try_state::<SyncManager>() { manager.mark_dirty(); }
+        }
+    }
+
     fn pace(&self, peer: &str, kind: Kind) -> Option<tokio::time::Instant> { Quota::new(&self.limits, peer).spend(kind) }
 
     fn device_uuid(&self) -> String {
@@ -2796,6 +2819,13 @@ impl SyncHost for ManagerHost {
                 values.push((store::CONTEXTUAL_FORMATTING, value.clone()));
                 values.push((store::CONTEXTUAL_CAPS, value.clone()));
                 values.push((store::AUTO_SPACING, value.clone()));
+            } else if key == store::GITHUB_USERNAME {
+                let current = self.settings.get(key).and_then(|name| name.as_str().map(str::to_owned));
+                if crate::commands::settings::github_identity_changed(current.as_deref(), value.as_str().unwrap_or_default()) {
+                    crate::commands::github::invalidate_github_refresh_owner();
+                    values.push((store::GITHUB_USERNAME, value.clone()));
+                    values.push((store::GITHUB_COMMIT_CACHE, serde_json::Value::Null));
+                }
             } else {
                 values.push((key.as_str(), value.clone()));
             }

@@ -1,11 +1,11 @@
 import type { ProviderId } from '../settings';
 
 /** The screens of setup in order. Their position is what `setup_progress.step` stores. */
-export const SCENES = ['welcome', 'engine', 'key', 'microphone', 'try', 'choices', 'typing', 'done'] as const;
+export const SCENES = ['welcome', 'engine', 'key', 'microphone', 'try', 'choices', 'typing', 'devices', 'done'] as const;
 export type Scene = (typeof SCENES)[number];
 
-/** Marks steps that count `SCENES`. The longer setup before it saved steps without a version. */
-export const SETUP_PROGRESS_VERSION = 2;
+/** Marks steps that count `SCENES`. Version 2 had no `devices`. The longer setup before it saved steps without a version. */
+export const SETUP_PROGRESS_VERSION = 3;
 
 export interface SetupProgress {
   version?: number;
@@ -23,15 +23,21 @@ function sceneOfOlderStep(step: number, provider: string | null): Scene {
   return 'microphone';
 }
 
+function sceneIndex(version: unknown, step: number, provider: string | null): number {
+  if (version === SETUP_PROGRESS_VERSION) return step;
+  if (version === 2) return step >= SCENES.indexOf('devices') ? step + 1 : step;
+  return SCENES.indexOf(sceneOfOlderStep(step, provider));
+}
+
 export function parseSetupProgress(raw: unknown, providers: readonly string[]): SetupProgress | null {
   if (!raw || typeof raw !== 'object') return null;
   const { version, step, provider, downloading } = raw as Partial<Record<keyof SetupProgress, unknown>>;
   if (typeof step !== 'number' || !Number.isInteger(step) || step < 0) return null;
   const known = typeof provider === 'string' && providers.includes(provider) ? provider as ProviderId : null;
-  const agreed = version === SETUP_PROGRESS_VERSION && Array.isArray(downloading)
+  const agreed = (version === SETUP_PROGRESS_VERSION || version === 2) && Array.isArray(downloading)
     ? downloading.filter((id): id is string => typeof id === 'string') : [];
   return {
-    step: version === SETUP_PROGRESS_VERSION ? step : SCENES.indexOf(sceneOfOlderStep(step, known)),
+    step: sceneIndex(version, step, known),
     ...(known ? { provider: known } : {}),
     // The longer setup had other downloads, and only said that there was one. Those have to be agreed to again.
     ...(agreed.length ? { downloading: agreed } : {}),

@@ -45,6 +45,8 @@ test('setup keeps a speech model that already works, and a theme picked while it
   try {
     await expect(setup.getByRole('heading', { name: 'Your speech model is ready.' })).toBeVisible();
     await press('Keep it');
+    // The backend must accept how far setup got, or a restart begins at the first screen.
+    await expect.poll(() => session.invoke('get_setting', { key: 'setup_progress' })).toMatchObject({ version: 3 });
     await press('Finish later');
     // This machine may have no microphone or shortcut, and then the last screen lists what is missing.
     await expect(page.getByTestId(/^setup-(ready|missing)$/)).toBeVisible();

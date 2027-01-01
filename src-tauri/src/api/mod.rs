@@ -10,6 +10,7 @@ pub(crate) mod fetch;
 pub mod gemini_types;
 pub mod github;
 pub(crate) mod github_access;
+pub(crate) mod update_answers;
 pub(crate) mod model_download;
 pub mod openrouter;
 pub mod prompts;
