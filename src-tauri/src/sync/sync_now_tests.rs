@@ -122,6 +122,39 @@ fn someone_who_keeps_dictating_does_not_hold_up_the_answer() {
     }
 }
 
+/// New changes fill every message, so history never has one to itself.
+#[test]
+fn new_changes_in_every_message_do_not_hold_up_history() {
+    for line in [false, true] {
+        let (a, b) = (Device::new(A), Device::new(B));
+        a.pair(&b);
+        let (mut left, mut right) = sessions(&a, &b, line);
+        words(&b, 300);
+        let answer = press(&mut left);
+        until_answered(&mut left, &mut right, answer, || dictations(&b, 4));
+        assert_eq!(a.count("SELECT COUNT(*) FROM dictionary"), 300, "line {line}");
+    }
+}
+
+/// The other device confirmed the question and went silent before its answer.
+#[test]
+fn giving_up_does_not_count_as_in_sync_until_something_is_heard() {
+    let (a, b) = (Device::new(A), Device::new(B));
+    a.pair(&b);
+    let (mut left, mut right) = sessions(&a, &b, true);
+    let mut settled = Vec::new();
+    let answer = press(&mut left);
+    while pass(&mut left, &mut right) {}
+    left.report(&mut |event| settled.push(matches!(event, Event::Settled))).unwrap();
+    drop(answer);
+    left.answer_asks();
+    left.report(&mut |event| settled.push(matches!(event, Event::Settled))).unwrap();
+    assert!(left.asks.is_empty() && !settled.contains(&true), "{settled:?}");
+    left.hear();
+    left.report(&mut |event| settled.push(matches!(event, Event::Settled))).unwrap();
+    assert_eq!(settled.last(), Some(&true));
+}
+
 /// The other device answers, and what it needs again whole is still on its way to it.
 #[test]
 fn the_answer_waits_until_the_other_device_has_rows_that_are_sent_again() {
@@ -183,7 +216,8 @@ fn the_answer_waits_for_a_row_that_changed_again_before_it_was_sent() {
         while pass(&mut left, &mut right) {}
         dictations(&b, 12);
         db::update_context(&b.db, context, "Work mail").unwrap();
-        let sent = until_answered(&mut left, &mut right, answer, || {});
+        // Another device has everything, so entries that were replaced are cleaned up.
+        let sent = until_answered(&mut left, &mut right, answer, || { sync_store::compact_log(&b.db.lock().unwrap()).unwrap(); });
         assert_eq!(a.count("SELECT COUNT(*) FROM contexts WHERE name='Work mail'"), 1, "line {line}: done after {sent} messages");
     }
 }

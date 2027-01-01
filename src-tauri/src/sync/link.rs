@@ -547,9 +547,9 @@ struct Ask {
     done: oneshot::Sender<()>,
 }
 
-/// The part of the log that somebody waits for, after what was sent by then. `looked` once this
-/// device has looked for changes since.
-struct Had { from: i64, up_to: i64, looked: bool }
+/// The part of the log that somebody waits for. `looked` once this device has looked for changes
+/// since. Rows that changed `again` before they were sent come after that part.
+struct Had { up_to: i64, looked: bool, again: Vec<(String, String)> }
 
 #[derive(Clone, Copy)]
 struct Line { trouble: bool, window: usize, round_trip: Option<Duration> }
@@ -642,6 +642,8 @@ struct Session<'a> {
     asked_all: u64,
     answered_all: u64,
     their_asks: VecDeque<Had>,
+    /// Somebody stopped waiting, and nothing was heard since.
+    gave_up: bool,
     heard: Instant,
     settled: bool,
     kept_house: Instant,
@@ -760,7 +762,7 @@ async fn work(
                 None => { session.save_held(&mut event)?; return Ok(false); }
                 Some(Arrival::Message(message)) => {
                     used = Some(Instant::now());
-                    session.heard = Instant::now();
+                    session.hear();
                     let frame = session.read(message)?;
                     slowed = session.setup.quota.spend(frame.kind());
                     let (saved, goes_on) = session.take(frame, &mut event)?;
@@ -769,7 +771,7 @@ async fn work(
                 }
                 Some(Arrival::Confirmed { messages, window, round_trip }) => {
                     if let Some(line) = &mut session.line { (line.window, line.round_trip) = (window, round_trip); }
-                    if messages > 0 { session.heard = Instant::now(); session.answered(messages as u64)?; }
+                    if messages > 0 { session.hear(); session.answered(messages as u64)?; }
                 }
                 Some(Arrival::Trouble(trouble)) => if let Some(line) = &mut session.line { line.trouble = trouble; },
             },
@@ -858,7 +860,7 @@ impl<'a> Session<'a> {
             position, received: 0, confirmed: 0, held: Held::default(), tally: Tally::new(), owes: None, answer_now: false,
             badges: host.badges(), asked: VecDeque::new(), questions: VecDeque::new(), looking_up: None, answer: None,
             comparison: None, turn: 0, notes: VecDeque::new(), mail: false, posted: false, paused: None, full: None,
-            asks: Vec::new(), asked_all: 0, answered_all: 0, their_asks: VecDeque::new(), heard: Instant::now(), settled: false, kept_house: Instant::now(),
+            asks: Vec::new(), asked_all: 0, answered_all: 0, their_asks: VecDeque::new(), gave_up: false, heard: Instant::now(), settled: false, kept_house: Instant::now(),
         })
     }
 
@@ -918,7 +920,9 @@ impl<'a> Session<'a> {
             }
         }
         if self.their.is_some() && room {
-            if self.backfill.is_none() { self.add_cache(&mut frame)?; } else if frame.live.is_none() && self.comparison.is_none() {
+            // New changes go first, but must not hold up history that somebody waits for.
+            let alone = frame.live.is_none() || !self.asks.is_empty() || !self.their_asks.is_empty();
+            if self.backfill.is_none() { self.add_cache(&mut frame)?; } else if alone && self.comparison.is_none() {
                 match self.size_note()? {
                     Some(note) if !frame.has_content() => return self.write(Frame { note: Some(note), ..Frame::default() }).map(Some),
                     // It has to leave before the first page does.
@@ -972,26 +976,34 @@ impl<'a> Session<'a> {
     /// The answer to the other device's question, or a question from this one. A question is an
     /// empty message, and an ask is answered once everything sent up to it is confirmed.
     fn ask_or_answer(&mut self) -> Result<Option<Frame>> {
-        if self.their_asks.front().map_or(Ok(false), |had| self.has_sent(had))? {
+        if self.their_asks.front().is_some_and(|had| self.has_sent(had)) {
             self.their_asks.pop_front();
             return Ok(Some(Frame { live: Some(Batch { from: None, to: self.out_steps.live, ops: Vec::new() }), ..Frame::default() }));
         }
         // Whoever asked first waits for the least.
         let Some(next) = self.asks.iter().position(|ask| ask.number == u64::MAX) else { return Ok(None) };
-        if !self.has_sent(&self.asks[next].had)? { return Ok(None); }
+        if !self.has_sent(&self.asks[next].had) { return Ok(None); }
         self.asked_all += 1;
         let ask = &mut self.asks[next];
         ask.number = self.sent + 1;
-        if ask.question.is_none() || std::mem::take(&mut ask.incomplete) { ask.question = Some(self.asked_all); }
+        if std::mem::take(&mut ask.incomplete) || ask.question.is_none() { ask.question = Some(self.asked_all); }
         Ok(Some(Frame { want_ack: self.line.is_none(), ..Frame::default() }))
     }
 
-    fn has_now(&self) -> Result<Had> { Ok(Had { from: self.backfill.map_or(self.live, |backfill| backfill.low), up_to: ledger::log_head(&*self.conn()?)?, looked: false }) }
+    fn has_now(&self) -> Result<Had> { Ok(Had { up_to: ledger::log_head(&*self.conn()?)?, looked: false, again: Vec::new() }) }
 
     /// Later changes do not count, except to rows that were not sent before they changed again.
-    fn has_sent(&self, had: &Had) -> Result<bool> {
-        let through = had.looked && self.their.is_some() && self.backfill.is_none() && !self.wants && self.wanted.is_empty() && self.live >= had.up_to;
-        Ok(through && !ledger::replaced(&*self.conn()?, &self.peer, had.from, had.up_to, self.live)?)
+    fn has_sent(&self, had: &Had) -> bool {
+        had.looked && had.again.is_empty() && self.their.is_some() && self.backfill.is_none() && !self.wants && self.wanted.is_empty() && self.live >= had.up_to
+    }
+
+    /// Notes which rows after `from` were left out because they changed again after `to`. The
+    /// older entry may be gone once the other device confirms what comes after it.
+    fn note_again(&mut self, conn: &rusqlite::Connection, from: i64, to: i64) -> Result<()> {
+        for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) {
+            had.again = ledger::changed_again(conn, &self.peer, from, had.up_to, to, &had.again)?;
+        }
+        Ok(())
     }
 
     /// Both devices have to know how.
@@ -1139,8 +1151,9 @@ impl<'a> Session<'a> {
         self.look = to < ledger::log_head(&conn)?;
         // With nothing for this device in between, the next batch still continues the last one.
         if !ops.is_empty() { frame.live = Some(Batch { from: self.live_from.take(), to, ops }); self.told = to; }
+        let from = self.backfill.map_or(self.live, |backfill| backfill.low);
         self.live = to;
-        Ok(())
+        self.note_again(&conn, from, to)
     }
 
     /// After a long dead spot, the newest dictation should not wait for all the others.
@@ -1179,6 +1192,7 @@ impl<'a> Session<'a> {
                 if limit == 1 || ops.iter().map(text_bytes).sum::<usize>() <= HOLD_BYTES { break ops; }
                 (place, limit) = (start, limit / 2);
             };
+            if place.done() { self.note_again(&conn, place.low, self.live)?; }
             self.shaped(&conn, ops)?
         };
         self.backfill = (!place.done()).then_some(place);
@@ -1492,8 +1506,7 @@ impl<'a> Session<'a> {
         self.look = true;
         // What was sent or promised before may have to come again.
         for ask in &mut self.asks { (ask.number, ask.question, ask.here) = (u64::MAX, None, false); }
-        let from = self.backfill.map_or(self.live, |backfill| backfill.low);
-        for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) { (had.from, had.looked) = (from, false); }
+        for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) { had.looked = false; }
         tx.commit()?;
         drop(conn);
         let first = self.their.replace(hello).is_none();
@@ -1541,10 +1554,14 @@ impl<'a> Session<'a> {
         }
     }
 
+    fn hear(&mut self) { (self.heard, self.gave_up) = (Instant::now(), false); }
+
     /// Lets those go who wait for both devices to have everything.
     fn answer_asks(&mut self) {
         // Nobody waits any more after giving up on a device that does not answer.
+        let before = self.asks.len();
         self.asks.retain(|ask| !ask.done.is_closed());
+        self.gave_up |= self.asks.len() < before;
         let answered = self.confirmed_up_to();
         // An older version does not say when it has sent everything.
         let here = !self.can_say_all_sent() && self.position.backfill.is_none();
@@ -1564,9 +1581,9 @@ impl<'a> Session<'a> {
         if self.kept_house.elapsed() < CHORES { return Ok(()); }
         // Also when there is nothing to do yet, or the caller would not wait any more.
         self.kept_house = Instant::now();
-        let waits = !self.asks.is_empty() || !self.their_asks.is_empty();
+        let waits = self.gave_up || !self.asks.is_empty() || !self.their_asks.is_empty();
         // The system can keep a connection open for an app that is frozen. Whoever waits hears that it failed.
-        if self.heard.elapsed() >= STUCK { self.asks.clear(); }
+        if self.heard.elapsed() >= STUCK && !self.asks.is_empty() { self.asks.clear(); self.gave_up = true; }
         // A device that only listens does not notice that the signal is gone, so it asks again.
         let confirmed = self.confirmed_up_to();
         if self.waits_for_history() { for ask in self.asks.iter_mut().filter(|ask| ask.number <= confirmed && !ask.here) { ask.number = u64::MAX; } }
@@ -1583,7 +1600,7 @@ impl<'a> Session<'a> {
         // to get everything again that it has not saved. A connection confirms small changes
         // only later, so those do not count.
         let waits = |sent: &Sent| if self.line.is_some() { !sent.aside } else { sent.asked };
-        let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none() && self.held.pages.is_empty() && self.asks.is_empty() && self.their_asks.is_empty() && !self.unanswered.iter().any(waits);
+        let settled = self.their.is_some() && !self.look && self.backfill.is_none() && self.position.backfill.is_none() && self.held.pages.is_empty() && self.asks.is_empty() && self.their_asks.is_empty() && !self.gave_up && !self.unanswered.iter().any(waits);
         self.report_catch_up(settled, event)?;
         if settled != self.settled && self.their.is_some() {
             self.settled = settled;

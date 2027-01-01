@@ -160,12 +160,14 @@ pub fn waiting_for(conn: &Connection, peer: &str, from: i64, most: usize) -> Res
     Ok(entries(conn, peer, &format!("table_name NOT IN {CACHE}"), "seq", from, i64::MAX, most)?.len())
 }
 
-/// Whether a row with an entry after `from` and up to `up_to` changed again after `sent`.
-pub fn replaced(conn: &Connection, peer: &str, from: i64, up_to: i64, sent: i64) -> Result<bool> {
-    Ok(conn.query_row_cached(&format!(
-        "SELECT EXISTS(SELECT 1 FROM sync_log AS newer CROSS JOIN sync_log AS older ON older.table_name = newer.table_name AND older.row_uuid = newer.row_uuid
-         WHERE newer.seq > ?3 AND older.seq > ?1 AND older.seq <= ?2 AND newer.table_name NOT IN {CACHE} AND (newer.known_by IS NULL OR instr(newer.known_by, ?4) = 0))"),
-        params![from, up_to, sent, tag(peer)], |r| r.get(0))?)
+/// Rows that changed after `sent` and either had an entry after `from` and up to `up_to`, or are in `before`.
+pub fn changed_again(conn: &Connection, peer: &str, from: i64, up_to: i64, sent: i64, before: &[(String, String)]) -> Result<Vec<(String, String)>> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT DISTINCT table_name, row_uuid, EXISTS(SELECT 1 FROM sync_log AS older WHERE older.table_name = newer.table_name
+                AND older.row_uuid = newer.row_uuid AND older.seq > ?1 AND older.seq <= ?2)
+         FROM sync_log AS newer WHERE seq > ?3 AND table_name NOT IN {CACHE} AND (known_by IS NULL OR instr(known_by, ?4) = 0)"))?;
+    let rows = statement.query_map(params![from, up_to, sent, tag(peer)], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?.collect::<rusqlite::Result<Vec<((String, String), bool)>>>()?;
+    Ok(rows.into_iter().filter(|(row, older)| *older || before.contains(row)).map(|(row, _)| row).collect())
 }
 
 /// The next changes in the order they were made, and the position they reach.
