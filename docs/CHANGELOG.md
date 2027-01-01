@@ -4,6 +4,9 @@ Notable project changes are recorded here. GitHub Release pages remain the sourc
 
 ## Unreleased
 
+- **Settings > Integrations** has a prompt for your coding agent. Copy it into Claude Code, Codex or another agent, and it suggests context groups for the apps you use and sets up the ones you pick. On a computer without Verenu, it installs Verenu first.
+- **Verenu for Browsers** has its own row in **Settings > Integrations**, with an install guide and whether it is connected. The extension lets you dictate with a website's own microphone button. It is in beta and not in the Chrome Web Store yet.
+- Agents that set up context groups ask for every permission they need at once. Before, Verenu refused to add apps and websites to a new group unless you had also allowed deleting entries.
 - Setup can now add your other devices. Near the end, it shows what a second device is for, finds one nearby, or helps you get Verenu there with a QR code, and pairs the two without leaving setup. **Just this one** skips it in one click. Other devices can find this one while that step is open, just as with **Settings > Sync**.
 - If you use Verenu on one device, Home offers to add another in place of the shortcut banner. Closing the card or pairing a device removes it for good.
 - A device you pair while setting it up takes the language, cleanup, and tone of the device you already use. Before, the first answers in setup were newer and replaced them there too.

@@ -21,6 +21,17 @@ export type AccessRequest = { id: string; code: string; persistent: boolean; cli
 export type BrowserStatus = { id: string; name: string; detected: boolean; registered: boolean; supported?: boolean };
 export type BrowserApps = { apps: string[]; browsers: BrowserStatus[] };
 
+/** Verenu for Browsers: the ID its manifest key gives it everywhere, and what it calls itself when it asks. */
+const EXTENSION_ID = 'dljgkicopabbnkkpdlfchhcoaafimjfc';
+const EXTENSION_GRANT = 'Mic buttons in your browser';
+
+/** What Verenu knows about its own extension. Access does not record an ID, so its name has to do. */
+export function extensionAccess({ apps, browsers }: BrowserApps, grants: readonly AccessGrant[]): { added: boolean; grant: AccessGrant | null } {
+  const added = apps.includes(EXTENSION_ID) && browsers.some((browser) => browser.registered);
+  const grant = grants.find(({ kind, name }) => kind === 'browser_app' && name === EXTENSION_GRANT);
+  return { added, grant: (added && grant) || null };
+}
+
 export const ACCESS_PERMISSIONS = [
   { id: 'metadata', label: 'Read settings, Contexts, and library' },
   { id: 'dictation', label: 'Record with your microphone and get the text' },

@@ -7,7 +7,7 @@
   import { unfold } from '../../motion';
   import IntegrationRow, { type IntegrationProblem, type IntegrationState } from './IntegrationRow.svelte';
 
-  let current = $state<BrowserApps | null>(null);
+  let { current = $bindable(null) }: { current?: BrowserApps | null } = $props();
   let draft = $state('');
   let busy = $state(false);
   let error = $state('');

@@ -10,8 +10,8 @@ features, or recommendations for Context groups, also read
 `setup/SKILL.md` next to this file before collecting evidence or making changes.
 
 1. Locate this skill's `scripts/verenu-agent.mjs`. Run it with Node 20+ and
-   `--help`, then `status`. A saved skill finds its own long-term grant, so if
-   `status` says `approved`, continue without asking for access again. If this
+   `--help`, then `status`. If Node is missing, ask before installing it.
+   A saved skill finds its own long-term grant, so if `status` says `approved`, continue without asking for access again. If this
    session has no grant, first settle temporary or long-term access as described
    below. For temporary access, create a private session directory and set
    `VERENU_AGENT_GRANT_FILE` to a new file inside it.
@@ -51,7 +51,10 @@ features, or recommendations for Context groups, also read
    native app remains responsible for SQLite and native credential storage.
    The approval dialog selects permissions for this agent, including separate
    transcript reads, writes, destructive changes, credentials and integrations.
-   Explain the permissions the task needs. Do not approve for the user. A missing
+   Explain the permissions the task needs, by the names in the dialog. Giving a
+   Context group its apps or websites, or taking them away, needs both "Change
+   Contexts" and "Delete entries and other data", because an assignment can move
+   an app out of another group. Do not approve for the user. A missing
    grant does not require permanent skill installation.
 2. Read `get_all_settings`, `get_contexts`, `get_context_targets` and
    `get_context_websites` before proposing changes. For Context cleanup, also
