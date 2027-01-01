@@ -257,7 +257,8 @@ class VerenuOverlayView(context: Context) : ViewGroup(context) {
         }
         if (next != null) {
             val most = resources.displayMetrics.widthPixels * 0.75f - size * 1.5f
-            label = TextUtils.ellipsize("Muted by ${next.who}", words, most, TextUtils.TruncateAt.END).toString()
+            // In the middle, because the end tells two devices with the same name apart.
+            label = TextUtils.ellipsize("Muted by ${next.who}", words, most, TextUtils.TruncateAt.MIDDLE).toString()
         }
         aim(jump = p[SHOWN] < 0.05f)
     }

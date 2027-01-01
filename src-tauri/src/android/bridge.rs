@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone)]
@@ -542,8 +542,6 @@ fn state_payload(state: &BridgeState) -> Value {
         "lifecycle": lifecycle,
         "dictationActive": dictation_active,
         "audioMuteRequested": crate::system::volume::android_mute_requested(),
-        // Read before the name, so a tap never speaks for someone it did not name.
-        "nextMute": state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).map(|sync| sync.next_mute()),
         "mutedBy": state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).and_then(|sync| sync.muted_by()),
         // The service looks more often while another device may ask for silence at any moment.
         "syncMutingEnabled": may_be_muted,
@@ -902,15 +900,13 @@ async fn handle_request(state: &BridgeState, req: HttpRequest) -> Vec<u8> {
             let Some(sync) = state.app.as_ref().and_then(|app| app.try_state::<crate::sync::SyncManager>()).map(|sync| sync.inner().clone()) else {
                 return err(503, "Service Unavailable", "backend not ready");
             };
-            // The tap can have waited behind other requests, so it says what it was about.
-            let Some(tapped) = serde_json::from_slice::<Value>(&req.body).ok().and_then(|body| body["nextMute"].as_u64()) else {
-                return err(400, "Bad Request", "nextMute is missing");
+            // The tap can have waited behind other requests, so it says how long ago it was.
+            let Some(ago) = serde_json::from_slice::<Value>(&req.body).ok().and_then(|body| body["agoMs"].as_u64()) else {
+                return err(400, "Bad Request", "agoMs is missing");
             };
-            // What played is asked to go on, which can take a moment.
-            match tokio::task::spawn_blocking(move || sync.overrule_mutes(tapped)).await {
-                Ok(()) => ok(json!({})),
-                Err(_) => err(500, "Internal Server Error", "could not turn the sound back on"),
-            }
+            let now = Instant::now();
+            sync.overrule_mutes(now.checked_sub(Duration::from_millis(ago)).unwrap_or(now));
+            ok(json!({}))
         }
         ("POST", "/v1/pill/position") => {
             let value = str_field("value");
