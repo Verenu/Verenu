@@ -207,6 +207,8 @@
     const close = untrack(() => { add = new AddDevice('start'); return add.open(); });
     return close;
   });
+  // Saved before the two are paired. Saved later, the choices would count as newer than the other device's settings.
+  $effect(() => { if (screen === 'devices' && add.peer) untrack(() => { if (flow.engine && !flow.deviceBlocked) flow.saveChoices(); }); });
   // The device it was paired with brings its settings along, now or on the last screen.
   $effect(() => {
     const heard = listenForSyncCompletion(() => void flow.adoptSettings());

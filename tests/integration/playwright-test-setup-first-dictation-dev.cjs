@@ -290,6 +290,22 @@ const STARTER = 'moonshine-small';
       assert.equal((await savedSettings(page)).setup_complete, true);
       return page;
     },
+    async 'choices that were not saved yet are saved before pairing'() {
+      const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq') } });
+      await expect.poll(async () => (await savedSettings(page)).mute_audio).toBe(false);
+      // Without a working speech model nothing is saved on the way.
+      await page.evaluate(async () => { await (await import('/src/lib/tauri.ts')).invoke('save_setting', { key: '__provider_connected', value: {} }); window.dispatchEvent(new Event('verenu:api-key-deleted')); });
+      await page.waitForTimeout(300);
+      await page.getByTestId('setup-choices').getByRole('radio', { name: 'Speakers', exact: true }).click();
+      await syncStatus(page, {});
+      await press(page, 'Continue');
+      await press(page, 'Add a device');
+      assert.equal((await savedSettings(page)).mute_audio, false);
+      await syncStatus(page, { pairing: { kind: 'outgoing', phase: 'waiting_for_code', peer_uuid: 'p', peer_name: 'Pixel Fold', code: '481920', error: null } });
+      await expect(heading(page, 'Type this on Pixel Fold.')).toBeVisible();
+      await expect.poll(async () => (await savedSettings(page)).mute_audio).toBe(true);
+      return page;
+    },
     async 'another device is paired without leaving setup'() {
       const near = { uuid: 'p', name: 'Pixel Fold', addresses: [], port: 1, paired: false, last_seen_ms: 0 };
       const page = await open({ settings: { __provider_connected: { groq: true }, ...at(STEP.choices, 'groq') } });

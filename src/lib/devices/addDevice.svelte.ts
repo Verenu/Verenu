@@ -107,12 +107,12 @@ export class AddDevice {
     this.step = 'look';
     try {
       await invoke<string>('sync_start_pairing', { deviceUuid: device.uuid });
+      await this.started();
     } catch (err) {
       this.error = formatSyncError(err, `Could not start pairing with ${device.name}`);
-    } finally {
-      await this.started();
-      this.starting = '';
+      await refreshSyncStatus();
     }
+    this.starting = '';
   }
 
   /** Someone can leave before the other device was even asked. Then nobody is there to go on. */

@@ -71,6 +71,20 @@ it('takes back a request that was still on its way when it was closed', async ()
   await waitFor(() => expect(calls('sync_cancel_pairing')).toHaveLength(1));
 });
 
+it('leaves a pairing alone that someone else began', async () => {
+  let refused!: (why: Error) => void;
+  invoke.mockImplementation(async (command: string) => command === 'sync_get_status' ? structuredClone(status)
+    : command === 'sync_start_pairing' ? new Promise<void>((_, reject) => { refused = reject; }) : undefined);
+  const view = render(AddDeviceDialog, { onclose: () => {} });
+  await now({ discovered: [near('p', 'Pixel Fold')] });
+  await heading('Found your phone.');
+  await fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
+  view.unmount();
+  refused(new Error('a pairing is already in progress'));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(calls('sync_cancel_pairing')).toHaveLength(0);
+});
+
 it('offers Tailscale when only other devices are nearby', async () => {
   render(AddDeviceDialog, { onclose: () => {} });
   await now({ discovered: [near('tv', 'Living room PC')] });
