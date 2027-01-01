@@ -772,6 +772,26 @@ describe('services', () => {
     expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
   });
 
+  it('goes back to what was chosen when they leave the services without picking one', async () => {
+    const { settings } = backend({ keys: { groq: true }, settings: { setup_progress: { version: 3, step: 5, provider: 'local' } } });
+    const { flow } = await start();
+    flow.chooseDevice();
+    flow.downloadCleanup();
+    await waitFor(() => expect(cleanupDownload.running).toBe(true));
+    flow.chooseKey(flow.keyProvider);
+    flow.go('key');
+    flow.chooseKey('groq');
+    await sentence();
+    expect(String(settings.transcription_default_model ?? '')).not.toContain('groq/');
+    flow.go('engine');
+    flow.go('welcome');
+    await sentence();
+    expect(flow.engine).toBe('device');
+    expect(flow.cleanupLevel).toBe('medium');
+    expect(cleanupDownload.running).toBe(true);
+    expect(calls('cancel_local_llm_model_download')).toHaveLength(0);
+  });
+
   it('moves the focus to the services it unfolds, and picks none of them', async () => {
     backend();
     const { flow } = await start();
@@ -833,6 +853,7 @@ describe('own key', () => {
     expect(flow.readiness.kind).toBe('needs-key');
     expect(await flow.saveKey('  gsk_test  ')).toBe(true);
     expect(calls('save_api_key')).toEqual([{ provider: 'groq', key: 'gsk_test' }]);
+    flow.go('try');
     await waitFor(() => expect(flow.canDictate).toBe(true));
     expect(settings.transcription_default_model).toBe('groq/whisper-large-v3-turbo');
     expect(settings.cleanup_intensity).toBe('medium');

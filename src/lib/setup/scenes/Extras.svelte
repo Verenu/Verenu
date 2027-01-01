@@ -37,8 +37,8 @@
     error = '';
     try {
       await saveSetting('send_phrase_enabled', true);
-      reads++; // what was asked before this is out of date
       on = true;
+      read(); // what was asked before this is out of date
     } catch (err) {
       error = formatIpcError(err, 'Could not turn this on');
     }

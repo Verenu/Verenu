@@ -113,6 +113,8 @@ export class SetupFlow {
   keyCheck = $state<KeyCheck>({ status: 'idle', message: '' });
   private keyChecks = 0;
   private keyRevision = 0;
+  /** What was chosen before they opened the services. Backing out returns to it. */
+  private beforeKey: { engine: Engine | null; keyProvider: KeyProvider; cleanup: CleanupIntensity | null } | null = null;
 
   /** The on-device models the person agreed to download. Nothing else is ever fetched. */
   private approved = $state<string[]>([]);
@@ -303,7 +305,8 @@ export class SetupFlow {
 
     $effect(() => {
       // Recording reads saved settings, so any change to them needs a save before the next test.
-      if (!this.loaded || !this.baseline || this.scene === 'welcome') return;
+      // Looking at a service does not choose it yet.
+      if (!this.loaded || !this.baseline || this.scene === 'welcome' || this.scene === 'key') return;
       void [this.speechModel, this.speechFallbacks, this.language, this.cleanupLevel, this.tone, this.usesHeadphones, this.cleanupModel];
       if (this.engineReady) untrack(() => this.saveChoices());
     });
@@ -457,6 +460,7 @@ export class SetupFlow {
   }
 
   chooseKey(provider: KeyProvider) {
+    if (this.scene !== 'key') this.beforeKey = { engine: this.engine, keyProvider: this.keyProvider, cleanup: this.cleanup };
     if (provider !== this.keyProvider || this.engine !== 'key') {
       this.keyError = '';
       this.keyCheck = { status: 'idle', message: '' };
@@ -703,6 +707,15 @@ export class SetupFlow {
   go(target: Scene, result: 'completed' | 'skipped' | 'jumped' = 'completed') {
     if (target === this.scene || this.finishing) return;
     this.keepSavedProgress = false;
+    if (this.scene === 'key') {
+      const before = this.beforeKey;
+      this.beforeKey = null;
+      if (before && SCENES.indexOf(target) < SCENES.indexOf('key')) {
+        this.engine = before.engine;
+        this.cleanup = before.cleanup;
+        if (before.engine === 'key') this.keyProvider = before.keyProvider;
+      }
+    }
     if (this.needsTerms) {
       this.scene = target;
       return;
