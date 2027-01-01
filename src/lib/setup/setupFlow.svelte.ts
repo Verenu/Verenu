@@ -110,11 +110,13 @@ export class SetupFlow {
   keys = $state<Partial<Record<ProviderId, boolean>>>({ local: true });
   keySaving = $state(false);
   keyError = $state('');
-  keyCheck = $state<KeyCheck>({ status: 'idle', message: '' });
-  private keyChecks = 0;
+  /** What each service said about its key. It holds until that key changes, whichever service is in view. */
+  private keyAnswers = $state<Partial<Record<KeyProvider, KeyCheck>>>({});
+  readonly keyCheck = $derived<KeyCheck>(this.keyAnswers[this.keyProvider] ?? { status: 'idle', message: '' });
+  private keyChecks: Partial<Record<KeyProvider, number>> = {};
   private keyRevision = 0;
   /** What was chosen before they opened the services. It stays chosen until they go on with one of those. */
-  private beforeKey = $state<{ engine: Engine | null; keyProvider: KeyProvider; cleanup: CleanupIntensity | null; keyCheck: KeyCheck } | null>(null);
+  private beforeKey = $state<{ engine: Engine | null; keyProvider: KeyProvider; cleanup: CleanupIntensity | null } | null>(null);
 
   /** The on-device models the person agreed to download. Nothing else is ever fetched. */
   private approved = $state<string[]>([]);
@@ -324,7 +326,12 @@ export class SetupFlow {
     });
 
     $effect(() => {
-      const refresh = () => void this.refreshKeys();
+      const refresh = (event: Event) => {
+        // Settings saved or removed a key.
+        const { provider } = (event as CustomEvent<{ provider?: KeyProvider } | null>).detail ?? {};
+        if (provider) this.forgetAnswer(provider);
+        void this.refreshKeys();
+      };
       window.addEventListener('verenu:api-key-saved', refresh);
       window.addEventListener('verenu:api-key-deleted', refresh);
       return () => {
@@ -465,27 +472,19 @@ export class SetupFlow {
     if (on && this.pickedCleanup) this.cancelCleanup();
   }
 
-  private choice() { return { engine: this.engine, keyProvider: this.keyProvider, cleanup: this.cleanup, keyCheck: this.keyCheck }; }
+  private choice() { return { engine: this.engine, keyProvider: this.keyProvider, cleanup: this.cleanup }; }
 
   /** They left the services without going on with one. */
   private unchooseKey(before: NonNullable<typeof this.beforeKey>) {
     this.engine = before.engine;
     this.cleanup = before.cleanup;
-    // A newer answer about the same key counts. What another service said about its own does not.
-    if (before.engine !== 'key' || (before.keyProvider === this.keyProvider && this.keyCheck.status !== 'idle')) return;
-    this.keyProvider = before.keyProvider;
+    if (before.engine === 'key') this.keyProvider = before.keyProvider;
     this.keyError = '';
-    this.keyCheck = before.keyCheck;
-    this.keyChecks++;
   }
 
   chooseKey(provider: KeyProvider) {
     if (this.scene !== 'key') this.beforeKey = this.choice();
-    if (provider !== this.keyProvider || this.engine !== 'key') {
-      this.keyError = '';
-      this.keyCheck = { status: 'idle', message: '' };
-      this.keyChecks++;
-    }
+    if (provider !== this.keyProvider || this.engine !== 'key') this.keyError = '';
     this.keyProvider = provider;
     this.engine = 'key';
     this.cleanup = this.cleanup === 'none' ? 'none' : null;
@@ -513,14 +512,19 @@ export class SetupFlow {
     }
   }
 
+  /** The key changes, so an answer about the last one, or one still on its way, no longer counts. */
+  private forgetAnswer(provider: KeyProvider): number {
+    delete this.keyAnswers[provider];
+    return this.keyChecks[provider] = (this.keyChecks[provider] ?? 0) + 1;
+  }
+
   async saveKey(raw: string): Promise<boolean> {
     const key = raw.trim();
     const provider = this.keyProvider;
     if (!key || this.keySaving) return false;
     this.keySaving = true;
     this.keyError = '';
-    this.keyCheck = { status: 'idle', message: '' };
-    const check = ++this.keyChecks;
+    const check = this.forgetAnswer(provider);
     try {
       if (isAndroid) {
         await invoke('plugin:verenu-security|saveCredential', { provider, key })
@@ -539,7 +543,8 @@ export class SetupFlow {
     } finally {
       this.keySaving = false;
     }
-    this.keyCheck = { status: 'checking', message: '' };
+    if (check !== this.keyChecks[provider]) return false;
+    this.keyAnswers[provider] = { status: 'checking', message: '' };
     let result: KeyCheck;
     try {
       const answer = await invoke<KeyCheck>('validate_api_key', { provider, key });
@@ -547,9 +552,9 @@ export class SetupFlow {
     } catch (err) {
       result = { status: 'unknown', message: formatIpcError(err, 'Could not check this key') };
     }
-    if (check !== this.keyChecks) return false;
-    this.keyCheck = result;
-    return result.status !== 'invalid';
+    if (check !== this.keyChecks[provider]) return false;
+    this.keyAnswers[provider] = result;
+    return provider === this.keyProvider && result.status !== 'invalid';
   }
 
   private values(baseline: Record<string, unknown>): Record<string, unknown> {

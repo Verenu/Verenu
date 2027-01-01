@@ -867,6 +867,15 @@ describe('services', () => {
     flow.go('done', 'skipped');
     expect(flow.keyProvider).toBe('groq');
     expect(flow.readiness.kind).toBe('key-rejected');
+
+    flow.go('key');
+    const view = render(Key, { flow, onnext: () => {}, ondevice: () => {} });
+    await fireEvent.click(view.getByRole('radio', { name: /OpenAI/ }));
+    await fireEvent.click(view.getByRole('radio', { name: /Groq/ }));
+    expect(view.getByRole('alert').textContent).toContain("Groq didn't accept that key");
+    expect(view.queryByRole('button', { name: 'Continue' })).toBeNull();
+    window.dispatchEvent(new CustomEvent('verenu:api-key-saved', { detail: { provider: 'groq' } }));
+    await waitFor(() => expect(view.getByRole('button', { name: 'Continue' })).toBeTruthy());
   });
 
   it('chooses no service for someone who quits before going on with one', async () => {
