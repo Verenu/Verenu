@@ -501,6 +501,8 @@ test('Set up turns into Cancel in the same place', async ({ page, session }) => 
     return parent?.scrollTop ?? 0;
   });
   const cancel = page.getByRole('region', { name: 'GitHub' }).getByRole('button', { name: 'Cancel' });
+  // GitHub is not the first row. With its form below the edge, focusing the field would have to scroll.
+  await page.getByRole('region', { name: 'GitHub' }).evaluate((node) => node.scrollIntoView({ block: 'center' }));
   // The page has settled.
   await page.waitForTimeout(600);
   const [before, scroll] = [await place(open), await scrolled()];

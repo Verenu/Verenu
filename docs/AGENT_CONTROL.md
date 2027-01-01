@@ -12,6 +12,9 @@ the installed resources on Windows/Linux).
 
 ## Connect an agent
 
+**Settings > Integrations > Set up with your agent** has a prompt to paste into an
+agent. Its text is in `src/lib/agentPrompt.ts`, and verenu.com shows the same one.
+
 Start Verenu normally. The agent creates a private session directory, sets
 `VERENU_AGENT_GRANT_FILE` to a new file there, and runs the CLI `connect`
 command. The CLI returns a code; compare it with the request in Verenu before

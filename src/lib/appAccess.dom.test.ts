@@ -19,6 +19,7 @@ import AgentApproval from './components/AgentApproval.svelte';
 import AppAccess from './components/settings/AppAccess.svelte';
 import BrowserApps from './components/settings/BrowserApps.svelte';
 import IntegrationsSection from './components/settings/IntegrationsSection.svelte';
+import { AGENT_PROMPT } from './agentPrompt';
 import { permissionText, type AccessGrant, type AccessRequest } from './appAccess';
 
 const pairing: AccessRequest = {
@@ -358,6 +359,74 @@ describe('browser apps', () => {
     render(IntegrationsSection);
     await screen.findByText('Keyboard');
     expect(screen.queryByText('Browser apps')).toBeNull();
+    expect(screen.queryByText('Verenu for Browsers')).toBeNull();
+    expect(screen.queryByText('Set up with your agent')).toBeNull();
     expect(calls('browser_apps_status')).toEqual([]);
+  });
+});
+
+describe('Verenu for Browsers', () => {
+  const extension = 'dljgkicopabbnkkpdlfchhcoaafimjfc';
+  const access = (over: Partial<AccessGrant> = {}) => grant({ name: 'Mic buttons in your browser', ...over });
+  const browser = (registered: boolean) => ({ id: 'chrome', name: 'Google Chrome', detected: true, registered, supported: true });
+  const row = () => within(screen.getByRole('region', { name: 'Verenu for Browsers' }));
+
+  it.each([
+    ['nothing is set up', [], false, [], 'Not connected'],
+    ['its ID is missing', ['a'.repeat(32)], true, [access()], 'Has access, but is not set up in a browser'],
+    ['no browser is set up', [extension], false, [access()], 'Has access, but is not set up in a browser'],
+    ['only another browser app has access', [extension], true, [grant()], 'Added, not connected yet'],
+    ['a program took its name', [extension], true, [access({ kind: 'app' })], 'Added, not connected yet'],
+    ['it has access', [extension], true, [access({ id: 'new', last_used_at: null }), access()], 'Has access'],
+  ])('says so when %s', async (_, apps, registered, grants, text) => {
+    replies.browser_apps_status = { apps, browsers: [browser(registered)] };
+    replies.access_list = grants;
+    render(IntegrationsSection);
+    await waitFor(() => expect(row().getByText(text)).toBeTruthy());
+    expect(!!row().queryByText(/^Used /)).toBe(text.startsWith('Has access'));
+  });
+
+  it('follows the rows below it, and claims nothing when access is unknown', async () => {
+    replies.browser_apps_status = { apps: [], browsers: [browser(false)] };
+    replies.browser_apps_set = { apps: [extension], browsers: [browser(true)] };
+    replies.access_list = [];
+    render(IntegrationsSection);
+    await waitFor(() => expect(row().getByText('Not connected')).toBeTruthy());
+    await fireEvent.click(screen.getByRole('button', { name: 'Add a browser app' }));
+    await fireEvent.input(await screen.findByLabelText('App ID'), { target: { value: extension } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(row().getByText('Added, not connected yet')).toBeTruthy());
+    replies.access_list = [access()];
+    listeners.get('verenu:access-changed')?.();
+    await waitFor(() => expect(row().getByText('Has access')).toBeTruthy());
+    replies.access_list = new Error('database is locked');
+    listeners.get('verenu:access-changed')?.();
+    await waitFor(() => expect(row().queryByText('Has access')).toBeNull());
+  });
+});
+
+describe('Set up with your agent', () => {
+  const row = () => within(screen.getByRole('region', { name: 'Set up with your agent' }));
+  const clipboard = (writeText: (text: string) => Promise<void>) => vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue({ writeText } as unknown as Clipboard);
+  afterEach(() => vi.restoreAllMocks());
+
+  it('copies the one prompt, which is also the one it shows', async () => {
+    const writeText = vi.fn(async () => {});
+    clipboard(writeText);
+    render(IntegrationsSection);
+    expect(screen.queryByText(/SHA256SUMS/)).toBeNull();
+    await fireEvent.click(row().getByRole('button', { name: 'Copy prompt' }));
+    await row().findByRole('button', { name: 'Copied' });
+    expect(writeText).toHaveBeenCalledWith(AGENT_PROMPT);
+    await fireEvent.click(row().getByRole('button', { name: 'Read the prompt' }));
+    expect((await row().findByText(/SHA256SUMS/)).textContent).toBe(AGENT_PROMPT);
+  });
+
+  it('shows the text to select when the clipboard refuses', async () => {
+    clipboard(async () => { throw new Error('denied'); });
+    render(IntegrationsSection);
+    await fireEvent.click(row().getByRole('button', { name: 'Copy prompt' }));
+    await row().findByText(/Could not copy/);
+    await row().findByText(/SHA256SUMS/);
   });
 });
