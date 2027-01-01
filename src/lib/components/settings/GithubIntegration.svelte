@@ -111,8 +111,8 @@
       <label for="github-username">GitHub username</label>
       <div class="int-row">
         <input id="github-username" class="ui-input" bind:value={draft} maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={saving} aria-invalid={!!error} aria-describedby="github-help" onkeydown={(event) => { if (event.key === 'Escape' && !saving) { event.preventDefault(); closeForm(); } }} oninput={() => { error = ''; }} />
-        <button type="submit" class="btn-primary" disabled={saving || !draft.trim()}>{saving ? 'Connecting…' : connected ? 'Save account' : 'Connect GitHub'}</button>
         {#if phone.on}<button type="button" class="btn-ghost" disabled={saving} onclick={closeForm}>Cancel</button>{/if}
+        <button type="submit" class="btn-primary" disabled={saving || !draft.trim()}>{saving ? 'Connecting…' : connected ? 'Save account' : 'Connect GitHub'}</button>
       </div>
       <p id="github-help" class="int-help">{suggestion && draft === suggestion.username ? `Found in your ${suggestion.source === 'github_cli' ? 'GitHub CLI' : 'Git settings'}. ` : ''}Verenu reads only what GitHub shows publicly, so you do not need to sign in.</p>
     </form>

@@ -38,4 +38,5 @@
   .search input { width: 100%; min-width: 0; height: 32px; padding-inline: 32px 30px; }
   .clear { position: absolute; right: 4px; width: 24px; height: 24px; }
   .add { min-height: 32px; }
+  :global(:root[data-phone]) .add { flex-basis: 100%; }
 </style>

@@ -105,6 +105,9 @@
   .integration :global(.int-form label) { color: var(--ink-strong); display: block; font-size: 13px; font-weight: 500; margin: 0 0 6px; }
   .integration :global(.int-row) { align-items: stretch; display: flex; flex-wrap: wrap; gap: 8px; }
   .integration :global(.int-row .ui-input) { flex: 1 1 200px; min-width: 0; }
+  /* A phone form has a Cancel: it sits beside the field, and the main button takes the row below. */
+  :global(:root[data-phone]) .integration :global(.int-row:has(> .btn-ghost) .ui-input) { flex-basis: 0; }
+  :global(:root[data-phone]) .integration :global(.int-row > .btn-ghost ~ .btn-primary) { flex-basis: 100%; }
   .integration :global(.int-help) { color: var(--ink-mute); font-size: var(--fs-small); line-height: 1.5; margin: 8px 0 0; max-width: 62ch; text-wrap: pretty; }
   .integration :global(.int-error) { color: var(--danger); font-size: var(--fs-small); line-height: 1.5; margin: 8px 0 0; overflow-wrap: anywhere; }
   .integration :global(.int-facts) { display: grid; font-size: var(--fs-small); gap: 4px 16px; grid-template-columns: max-content minmax(0, 1fr); line-height: 1.5; margin: 4px 0 2px; }
