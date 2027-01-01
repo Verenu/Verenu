@@ -167,7 +167,9 @@ export async function createSuggestedGroups(groups: SuggestedGroup[]): Promise<n
 /** Takes each id out of `ids` once its group is gone, so a second try only does what is left. */
 export async function removeSuggestedGroups(ids: number[]): Promise<void> {
   while (ids.length > 0) {
-    await deleteContext(ids[ids.length - 1]);
+    const id = ids[ids.length - 1];
+    // They may have deleted it by hand in the meantime.
+    if (contextsStore.contexts.some((context) => context.id === id)) await deleteContext(id);
     ids.pop();
   }
 }

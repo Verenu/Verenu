@@ -34,6 +34,8 @@
 
   /** There may be something to offer. It is checked once everything about the moment is right. */
   let due = $state(false);
+  /** It may only come up while another app has the focus. */
+  let behind = false;
   let tone = $state('casual');
   let groups = $state.raw<SuggestedGroup[]>([]);
   /** Groups the person just added here, and can still take back. */
@@ -62,8 +64,9 @@
    * opens, when the window comes back, or while another app has the focus. An open card stays as it
    * is, or leaves if it got an answer on another device or its time is over.
    */
-  function look() {
+  function look(whileAway = false) {
     clearTimeout(retryTimer);
+    behind = whileAway;
     if (groups.length > 0) void check();
     else due = true;
   }
@@ -98,9 +101,11 @@
       if (groups.length > 0) return;
       // Something changed while this was read. It comes back once the moment is right again.
       if (!ready || !installedApps) { due = true; return; }
+      if (behind && document.hasFocus()) return;
       if (found.usage.dictating) {
         // A dictation is stored a moment before it is over.
-        if (tries > 0) retryTimer = setTimeout(() => { if (ready && !document.hasFocus()) void check(tries - 1); }, RETRY_MS);
+        behind = true;
+        if (tries > 0) retryTimer = setTimeout(() => { if (ready) void check(tries - 1); }, RETRY_MS);
         return;
       }
       const apps = installedApps;
@@ -121,6 +126,7 @@
   }
 
   // Tabs on the phone stay in place, so coming back to Home counts as opening it.
+  let seeing = false;
   let wasHome = untrack(() => atHome);
   $effect(() => {
     const home = atHome;
@@ -129,7 +135,9 @@
       wasHome = home;
       if (home) return look();
       due = false;
-      added = null;
+      // They may look at the new groups and still take them back.
+      if (!seeing) added = null;
+      seeing = false;
       hideNotice();
     });
   });
@@ -143,7 +151,7 @@
     const stops: (() => void)[] = [];
     const on = (event: string, heard: () => void) => void listen(event, heard)
       .then((stop) => { if (mounted) stops.push(stop); else stop(); }).catch(() => {});
-    on('verenu:transcribed', () => { if (groups.length > 0 || (atHome && !document.hasFocus())) look(); });
+    on('verenu:transcribed', () => { if (groups.length > 0 || (atHome && !document.hasFocus())) look(true); });
     on('verenu:sync-data-changed', () => { if (groups.length > 0) look(); });
     return () => {
       mounted = false;
@@ -266,7 +274,7 @@
       {#if error}<p class="problem" role="alert">{error}</p>{/if}
       {#if phone.on}
         <div class="ph-note-actions">
-          <button type="button" class="ph-btn main" onclick={() => goTab('contexts')}>See groups</button>
+          <button type="button" class="ph-btn main" onclick={() => { seeing = true; goTab('contexts'); }}>See groups</button>
           <button type="button" class="ph-btn" disabled={busy} onclick={undoAdd}>Undo</button>
         </div>
       {/if}

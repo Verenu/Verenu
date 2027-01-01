@@ -53,7 +53,7 @@ For each group, the card shows one sentence as Verenu writes it now and as the g
 
 The card asks once. **No thanks** ends it on all of your synced devices, and so does leaving it unanswered for seven days. It does not appear when cleanup is off or set to Basic, when the legacy pages are on, or when you have made a group before, even if you deleted it. The same groups are always available as templates.
 
-Your dictations are counted on your device, and nothing about them is sent to Verenu or to an AI provider. Website icons come from the same place as the ones in your history.
+Your dictations are counted on your device, and the counts are not sent anywhere. Groups you add sync to your own paired devices like any other group, with their apps and websites. If you already made a group with the same name on another device, that one stays. Website icons come from the same place as the ones in your history.
 
 ## Create a context
 

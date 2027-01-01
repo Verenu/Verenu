@@ -462,6 +462,9 @@ pub fn insert_suggested_groups(db: &Db, groups: &[SuggestedGroup]) -> Result<Opt
         for website in &group.websites {
             tx.execute("INSERT INTO context_website_targets (context_id, domain) VALUES (?1, ?2)", params![id, normalize_domain(website)?])?;
         }
+        // Of two groups with one name, sync keeps the newer. A group someone made on another device
+        // has to win over a suggestion, so this counts as old until the person changes it.
+        tx.execute("UPDATE sync_log SET ts_ms = 1 WHERE table_name = 'contexts' AND row_uuid = (SELECT uuid FROM contexts WHERE id = ?1)", params![id])?;
         ids.push(id);
     }
     tx.commit()?;

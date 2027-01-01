@@ -106,6 +106,7 @@ describe('adding the groups', () => {
   it('keeps what is left to remove when a removal fails', async () => {
     invoke.mockImplementation(async (command: string, args?: { contextId?: number }) => { if (command === 'delete_context' && args?.contextId === 2) throw new Error('synthetic failure'); return []; });
     const ids = [2, 3];
+    contextsStore.contexts = ids.map((id) => ({ id, is_everywhere: false }) as never);
     await expect(removeSuggestedGroups(ids)).rejects.toThrow('synthetic failure');
     expect(ids).toEqual([2]);
   });

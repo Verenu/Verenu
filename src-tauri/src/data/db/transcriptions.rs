@@ -406,7 +406,7 @@ pub fn query_group_suggestion_usage(db: &Db) -> Result<GroupSuggestionUsage> {
         "SELECT NULLIF(app_name, ''), NULLIF(website_domain, ''), COUNT(*) AS dictations
            FROM (SELECT app_name, website_domain FROM transcriptions t
                   WHERE NOT EXISTS (SELECT 1 FROM sync_log l
-                                     WHERE l.table_name = 'transcriptions' AND l.row_uuid = t.uuid
+                                     WHERE l.table_name IN ('transcriptions', 'held_transcriptions', 'held_hourly_transcriptions') AND l.row_uuid = t.uuid
                                        AND l.origin <> (SELECT uuid FROM sync_identity))
                   ORDER BY id DESC LIMIT ?1)
           GROUP BY 1, 2 ORDER BY dictations DESC, 1, 2",
@@ -1207,16 +1207,19 @@ mod tests {
         for (app, site) in [(Some("chrome"), Some("mail.example.test")), (Some("chrome"), Some("mail.example.test")), (Some("code"), None), (Some("chrome"), None), (None, None)] {
             super::insert_transcription_with_website(&db, "synthetic", "synthetic", 1, 1000, "test", app, None, site).unwrap();
         }
-        let synced = insert_transcription_returning(&db, "synthetic", "synthetic", 1, 1000, "test", Some("com.example.phone"), None).unwrap();
+        let tables = ["transcriptions", "held_transcriptions", "held_hourly_transcriptions"];
+        let synced = tables.map(|table| (table, insert_transcription_returning(&db, "synthetic", "synthetic", 1, 1000, "test", Some("com.example.phone"), None).unwrap().id));
         {
             let conn = db.lock().unwrap();
             conn.execute("DELETE FROM sync_identity", []).unwrap();
             conn.execute("INSERT INTO sync_identity(uuid) VALUES ('this-device')", []).unwrap();
             conn.execute("UPDATE sync_log SET origin = 'this-device'", []).unwrap();
-            conn.execute(
-                "INSERT INTO sync_log(table_name,row_uuid,op,ts_ms,origin,origin_seq) SELECT 'transcriptions',uuid,'upsert',1,'other-device',1 FROM transcriptions WHERE id=?1",
-                [synced.id],
-            ).unwrap();
+            for (table, id) in synced {
+                conn.execute(
+                    "INSERT INTO sync_log(table_name,row_uuid,op,ts_ms,origin,origin_seq) SELECT ?1,uuid,'upsert',1,'other-device',?2 FROM transcriptions WHERE id=?2",
+                    rusqlite::params![table, id],
+                ).unwrap();
+            }
         }
         let usage = super::query_group_suggestion_usage(&db).unwrap();
         assert!(!usage.had_groups);

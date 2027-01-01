@@ -7,7 +7,8 @@ vi.mock('../../tauri', () => ({
   invoke, emit: vi.fn(),
   listen: async (event: string, heard: (event: { payload: unknown }) => void) => { listeners.set(event, heard); return () => listeners.delete(event); },
 }));
-import { contextsStore } from '../../contextsStore.svelte';
+import { contextsStore, deleteContext } from '../../contextsStore.svelte';
+import { goTab, phone } from '../../phone/phone.svelte';
 import { appStore } from '../../stores';
 import GroupSuggestion from './GroupSuggestion.svelte';
 import { dictation } from './dictationPhase.svelte';
@@ -43,6 +44,7 @@ describe('GroupSuggestion', () => {
     appStore.legacyFeaturesEnabled = false;
     appStore.currentPage = 'home';
     dictation.phase = 'ready';
+    phone.on = false;
     invoke.mockReset().mockImplementation(async (command: string, args: Record<string, unknown> = {}) => {
       if (command === failOn) throw new Error('synthetic failure');
       switch (command) {
@@ -165,6 +167,50 @@ describe('GroupSuggestion', () => {
     usage.dictating = false;
     await vi.advanceTimersByTimeAsync(900);
     expect(title()).not.toBeNull();
+  });
+
+  it('stays away when the focus comes back while it still checks', async () => {
+    const { places } = usage;
+    usage.places = [];
+    await show();
+    usage.places = places;
+    focused = false;
+    listeners.get('verenu:transcribed')!({ payload: {} });
+    focused = true;
+    await settle();
+    expect(title()).toBeNull();
+  });
+
+  it('can still be taken back after a look at the new groups on a phone', async () => {
+    phone.on = true;
+    await show();
+    await fireEvent.click(button('Add both'));
+    await settle();
+    await fireEvent.click(button('See groups'));
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    goTab('home');
+    await settle();
+    await fireEvent.click(button('See groups'));
+    await settle();
+    await deleteContext(3);
+    goTab('home');
+    await settle();
+    await fireEvent.click(button('Undo'));
+    await settle();
+    expect(contexts).toEqual([everywhere]);
+  });
+
+  it('keeps Undo on a phone only until they move on', async () => {
+    phone.on = true;
+    await show();
+    await fireEvent.click(button('Add both'));
+    await settle();
+    goTab('contexts');
+    await settle();
+    goTab('home');
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 
   it('leaves when a group of their own appears', async () => {
