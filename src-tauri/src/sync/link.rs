@@ -1188,7 +1188,7 @@ impl<'a> Session<'a> {
             if place.done() {
                 // History leaves out rows that changed again meanwhile. Their new versions are among the new changes.
                 let head = ledger::log_head(&conn)?;
-                for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) { had.up_to = head; }
+                for had in self.their_asks.iter_mut().chain(self.asks.iter_mut().map(|ask| &mut ask.had)) { (had.up_to, self.look) = (head, true); }
             }
             self.shaped(&conn, ops)?
         };

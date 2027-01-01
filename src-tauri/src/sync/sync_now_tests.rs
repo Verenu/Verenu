@@ -143,18 +143,23 @@ fn the_answer_waits_for_history_that_changed_again() {
         let (a, b) = (Device::new(A), Device::new(B));
         a.pair(&b);
         let (mut left, mut right) = sessions(&a, &b, line);
-        words(&b, 100);
-        let answer = press(&mut left);
+        words(&b, 60);
+        let mut answer = press(&mut left);
         while pass(&mut left, &mut right) {}
-        right.look = true;
-        pass(&mut right, &mut left);
-        assert!(right.backfill.is_some(), "line {line}: it has to be history");
-        dictations(&b, 12);
-        b.db.lock().unwrap().execute("UPDATE sync_peers SET needs_snapshot=1", []).unwrap();
-        b.db.lock().unwrap().execute("UPDATE dictionary SET term='Changed' WHERE term='Word99'", []).unwrap();
-        sync_store::compact_log(&b.db.lock().unwrap()).unwrap();
-        let sent = until_answered(&mut left, &mut right, answer, || {});
-        assert_eq!(a.count("SELECT COUNT(*) FROM dictionary WHERE term='Changed'"), 1, "line {line}: done after {sent} messages");
+        // Long rows, so eight in a message.
+        let mut next = |left: &mut Session| { (right.row_bytes, right.look) = (10_000.0, true); pass(&mut right, left); while pass(left, &mut right) {} right.backfill.is_some() };
+        for _ in 0..6 { assert!(next(&mut left), "line {line}: history has to go on"); }
+        // Enough that the new version still waits when history ends.
+        dictations(&b, 30);
+        {
+            let conn = b.db.lock().unwrap();
+            conn.execute("UPDATE sync_peers SET needs_snapshot=1", []).unwrap();
+            conn.execute("UPDATE dictionary SET term='Changed' WHERE term='Word59'", []).unwrap();
+            sync_store::compact_log(&conn).unwrap();
+        }
+        let done = (0..50).any(|_| { next(&mut left); left.answer_asks(); answer.try_recv().is_ok() });
+        assert!(done, "line {line}: no answer");
+        assert_eq!(a.count("SELECT COUNT(*) FROM dictionary WHERE term='Changed'"), 1, "line {line}: done too early");
     }
 }
 
