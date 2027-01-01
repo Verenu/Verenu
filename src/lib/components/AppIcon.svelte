@@ -14,6 +14,9 @@
 </script>
 
 <script lang="ts">
+  import { appLogo } from '../placeLogos';
+  import PlaceLogo from './PlaceLogo.svelte';
+
   let { exe, label = '', size = 18 }: { exe: string; label?: string; size?: number } = $props();
 
   let dataUri = $state<string | null>(null);
@@ -90,6 +93,7 @@
     };
   });
 
+  const logo = $derived(appLogo(exe));
   const initial = $derived(exe.startsWith('?::') ? '?' : (label || exe || '?').trim().slice(0, 1).toUpperCase());
 </script>
 
@@ -101,6 +105,8 @@
   >
     <img class="app-icon" src={dataUri} alt="" onload={assessIconContrast} style="width: {size}px; height: {size}px;" />
   </span>
+{:else if logo}
+  <PlaceLogo {logo} {size} />
 {:else}
   <span class="app-icon app-icon-fallback" style="width: {size}px; height: {size}px; font-size: {Math.round(size * 0.55)}px;" aria-hidden="true">{initial}</span>
 {/if}

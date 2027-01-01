@@ -12,8 +12,8 @@
   let { suspended = false, onchange }: {
     /** Something more urgent is on screen, so keep checking but show nothing. */
     suspended?: boolean;
-    /** True while speech recognition cannot run. A cleanup problem alone does not block dictation. */
-    onchange: (blocked: boolean) => void;
+    /** `blocked` while speech recognition cannot run. A cleanup problem alone does not block dictation, but it is `incomplete`. */
+    onchange: (blocked: boolean, incomplete: boolean) => void;
   } = $props();
   let issues = $state<ReadinessIssue[]>([]);
   let checking = $state(true);
@@ -55,7 +55,7 @@
   });
   $effect(() => {
     // While the first check runs, Home keeps the state it remembered from the last visit.
-    if (!checking) onchange(failed || connectionWarning || issues.some(issue => issue.task === 'transcription'));
+    if (!checking) onchange(failed || connectionWarning || issues.some(issue => issue.task === 'transcription'), failed || connectionWarning || issues.length > 0);
   });
 
   onMount(() => {

@@ -43,14 +43,17 @@ pub const SYNCABLE_SETTINGS: &[&str] = &[
     store::CONTEXTUAL_FORMATTING,
     store::CLEANUP_PROMPT_OVERRIDE,
     store::VERENU_SERVICE_CHECKS_ENABLED,
+    store::GROUP_SUGGESTION_DONE,
 ];
 
-/// The settings that count as chosen when two devices pair. The GitHub username does not, or an
-/// empty one would keep out the one that the other device has.
+/// The settings that count as chosen when two devices pair. Not these, or a device that has none
+/// would keep out the GitHub username, or the answer to the offer for groups, that the other has.
 pub(super) fn settings_chosen_by_pairing() -> Vec<String> {
-    SYNCABLE_SETTINGS.iter().filter(|key| **key != store::GITHUB_USERNAME).map(|key| key.to_string()).collect()
+    SYNCABLE_SETTINGS.iter().filter(|key| !NEW_IN_6.contains(key)).map(|key| key.to_string()).collect()
 }
 
+/// Settings that data version 6 takes, and an older one would drop.
+const NEW_IN_6: [&str; 2] = [store::GITHUB_USERNAME, store::GROUP_SUGGESTION_DONE];
 const UNRESOLVED_APP_PREFIX: &str = "?::";
 const NATURAL_KEY_TOMBSTONE_TABLE: &str = "dictionary_natural_key";
 const USER_DELETED_TRANSCRIPTION: &str = word_counts::USER_DELETED;
@@ -58,7 +61,7 @@ const USER_DELETED_TRANSCRIPTION: &str = word_counts::USER_DELETED;
 const WORD_COUNTS_SINCE: u32 = 4;
 /// The data version that takes news.
 const NEWS_SINCE: u32 = 5;
-/// The data version that takes the GitHub username.
+/// The data version that takes the GitHub username, and the answer to the offer for context groups.
 const GITHUB_SINCE: u32 = 6;
 const VOCABULARY_POLICY: &str = "vocabulary_expiration_policy";
 const VOCABULARY_TOPOLOGY: &str = "vocabulary_expiration_topology";
@@ -3885,9 +3888,9 @@ pub fn apply_settings_exchange(
 /// Settings, vocabulary policy and word counts as separate values, so that only the ones
 /// that changed are sent. `version` is the data version of the other device, once it is known.
 pub(super) fn shared_items(conn: &Connection, settings: Vec<SettingRecord>, version: Option<u32>) -> Result<Vec<Item>> {
-    // An older version would drop the username, and would not get it again once it is updated.
+    // An older version would drop these, and would not get them again once it is updated.
     let knows_github = version.is_some_and(|version| version >= GITHUB_SINCE);
-    let mut items: Vec<Item> = settings.into_iter().filter(|record| knows_github || record.key != store::GITHUB_USERNAME).chain([vocabulary_policy(conn)?])
+    let mut items: Vec<Item> = settings.into_iter().filter(|record| knows_github || !NEW_IN_6.contains(&record.key.as_str())).chain([vocabulary_policy(conn)?])
         .map(|record| Item { key: format!("setting:{}", record.key), ts_ms: record.ts_ms, origin: record.origin, value: record.value }).collect();
     let plain = |key: String, value: serde_json::Value| Item { key, ts_ms: 0, origin: String::new(), value };
     for entry in serde_json::from_value::<Vec<VocabularyTopology>>(vocabulary_topology(conn)?.value)? {

@@ -610,8 +610,8 @@ pub(super) struct TestHost {
     refused_setting: Option<String>,
     db_probe: Option<DbHandle>,
     quota: Option<super::limits::Quota>,
-    settings: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
-    stamps: std::sync::Mutex<std::collections::HashMap<String, (i64, String)>>,
+    pub(super) settings: std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
+    pub(super) stamps: std::sync::Mutex<std::collections::HashMap<String, (i64, String)>>,
     pub(super) contributions: std::sync::Mutex<Option<serde_json::Value>>,
     pub(super) answers: std::sync::Mutex<serde_json::Value>,
     setting_batch_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1784,6 +1784,37 @@ fn natural_key_conflict_converges_to_one_row() {
         };
         assert_eq!(uuids, other_uuids, "same row must win on both devices");
     }
+}
+
+#[test]
+fn a_suggested_group_gives_way_to_one_made_by_hand() {
+    let suggest = |db: &DbHandle| {
+        let group = serde_json::from_value(serde_json::json!({
+            "name": "Email", "icon": "mail", "tone": "formal", "cleanup_intensity": "medium",
+            "custom_instructions": "Suggested.", "apps": [], "websites": ["mail.example.test"],
+        })).expect("group");
+        db::insert_suggested_groups(db, &[group]).expect("suggest").expect("added")[0]
+    };
+    let instructions = |db: &DbHandle| -> Vec<Option<String>> {
+        db::query_contexts(db).expect("contexts").into_iter().filter(|c| !c.is_everywhere).map(|c| c.custom_instructions).collect()
+    };
+    let a = test_db(&uuid("aaaa"));
+    let b = test_db(&uuid("bbbb"));
+    db::insert_context_returning(&a, "Email", None, None, None, Some("By hand."), false).expect("by hand");
+    suggest(&b);
+    exchange(&a, &b);
+    assert_eq!(instructions(&a), [Some("By hand.".to_string())]);
+    assert_eq!(instructions(&b), [Some("By hand.".to_string())]);
+
+    // Without such a clash it syncs like any group, and so does taking it back.
+    let c = test_db(&uuid("cccc"));
+    let d = test_db(&uuid("dddd"));
+    let id = suggest(&c);
+    exchange(&c, &d);
+    assert_eq!(instructions(&d), [Some("Suggested.".to_string())]);
+    db::delete_context(&c, id).expect("undo");
+    exchange(&c, &d);
+    assert!(instructions(&d).is_empty());
 }
 
 #[test]

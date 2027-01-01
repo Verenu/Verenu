@@ -5,6 +5,13 @@ import { isLikelyValidDomain, normalizeDomainInput } from './contextTargets';
 const app = (name: string) => ({ name, exe: name.toLowerCase() });
 
 describe('context templates', () => {
+  it('has instructions that fit the field of a group', () => {
+    for (const { instructions } of CONTEXT_TEMPLATES) {
+      expect(instructions.length).toBeLessThanOrEqual(300);
+      expect(instructions.split('\n').every((line) => line.trim() === line && line.endsWith('.'))).toBe(true);
+    }
+  });
+
   it('offers sites the website field would accept as typed', () => {
     for (const site of CONTEXT_TEMPLATES.flatMap((template) => template.sites)) {
       expect(normalizeDomainInput(site)).toBe(site);

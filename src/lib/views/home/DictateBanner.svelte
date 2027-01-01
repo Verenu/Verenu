@@ -1,25 +1,6 @@
 <script module lang="ts">
-  import { listen } from '../../tauri';
-
-  type Phase = 'ready' | 'listening' | 'writing';
-  const PHASES: Record<string, Phase> = {
-    recording: 'listening', handsfree: 'listening',
-    processing: 'writing', transcribing: 'writing', loading_local_model: 'writing', loading_model: 'writing',
-  };
-
   // The keys show themselves once per run of the app, not on every visit.
   let introduced = false;
-  // Followed from the first visit on, so coming back to Home in the middle of a dictation shows it.
-  let phase = $state<Phase>('ready');
-  let following = false;
-
-  function follow() {
-    if (following) return;
-    following = true;
-    const hear = ({ payload }: { payload: { state?: string } | null }) => { phase = PHASES[payload?.state ?? ''] ?? 'ready'; };
-    // A dev session has no pill window, so it names the state in an event of its own.
-    for (const event of ['pill-snapshot', 'verenu:pill-state']) listen<{ state?: string } | null>(event, hear).catch(() => { following = false; });
-  }
 </script>
 
 <script lang="ts">
@@ -28,6 +9,7 @@
   import { quartOut } from 'svelte/easing';
   import { MOTION_MS, MOTION_PX, motionMs, motionPx } from '../../motion';
   import DictateHint from './DictateHint.svelte';
+  import { dictation, followDictation } from './dictationPhase.svelte';
 
   /** The shortcut, kept in view on Home. While someone dictates, it says so and the keys stay down. */
   let { keyLabels, android = false }: { keyLabels: string[]; android?: boolean } = $props();
@@ -36,7 +18,8 @@
   let press = $state<'intro' | 'hover' | null>(introduced ? null : 'intro');
   introduced = true;
 
-  onMount(follow);
+  const phase = $derived(dictation.phase);
+  onMount(followDictation);
   $effect(() => { if (phase !== 'ready') press = null; });
 
   const rise = (node: Element) => fly(node, { y: motionPx(MOTION_PX.nudge), duration: motionMs(MOTION_MS.base), easing: quartOut });

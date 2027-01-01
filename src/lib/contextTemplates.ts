@@ -1,48 +1,63 @@
 import type { InstalledApp } from './appMappings';
+import { knownApp, type PlaceKind } from './knownPlaces';
 import type { ToneId } from './settings';
 import type { AiCleanup } from './styleExamples';
 
 export type ContextTemplate = {
-  id: string;
+  id: PlaceKind;
   name: string;
   icon: 'pencil' | 'code' | 'chat' | 'book';
   tone: ToneId;
   cleanup: AiCleanup;
-  instructions: string | null;
-  /** Installed apps this is usually for. */
-  apps: RegExp;
+  /** One rule per line. Each line becomes a rule of its own for the cleanup model. */
+  instructions: string;
   sites: string[];
 };
 
 export const CONTEXT_TEMPLATES: ContextTemplate[] = [
   {
-    id: 'email', name: 'Email', icon: 'pencil', tone: 'formal', cleanup: 'medium', instructions: null,
-    apps: /\b(thunderbird|outlook|mail|gmail|airmail|mailspring|geary|evolution|superhuman)\b/i,
+    id: 'email', name: 'Email', icon: 'pencil', tone: 'formal', cleanup: 'medium',
+    instructions: [
+      'Put a spoken greeting on its own line, and a spoken sign-off and name on their own lines at the end.',
+      'Start a new paragraph when the topic changes.',
+      'Do not add a greeting, sign-off, or subject line that was not spoken.',
+    ].join('\n'),
     sites: ['mail.google.com', 'outlook.office.com', 'mail.proton.me'],
   },
   {
     id: 'code', name: 'Code', icon: 'code', tone: 'casual', cleanup: 'light',
-    instructions: 'Keep code names, file names, and commands exactly as spoken.',
-    apps: /\b(visual studio|vs ?code|code|cursor|windsurf|zed|intellij|webstorm|pycharm|rider|xcode|android studio|sublime text|neovide|terminal|ghostty|alacritty|kitty|iterm2?)\b/i,
+    instructions: [
+      'Write spoken code names, file names, paths, commands, and flags in code form, such as getUser for "get user" and useAuth.ts for "use auth dot ts".',
+      'Keep technical terms and error messages word for word.',
+      'Do not add backticks, code blocks, or code that was not spoken.',
+    ].join('\n'),
     sites: ['github.com', 'gitlab.com'],
   },
   {
-    id: 'chat', name: 'Chat', icon: 'chat', tone: 'very_casual', cleanup: 'light', instructions: null,
-    apps: /\b(slack|discord|teams|telegram|signal|whatsapp|messages|element|zulip|mattermost)\b/i,
+    id: 'chat', name: 'Chat', icon: 'chat', tone: 'very_casual', cleanup: 'light',
+    instructions: [
+      'Keep it as one short message, without paragraphs or lists unless they were dictated.',
+      'Do not end the message with a period.',
+      'Keep slang and jokes as spoken.',
+    ].join('\n'),
     sites: ['app.slack.com', 'discord.com', 'web.whatsapp.com'],
   },
   {
     id: 'notes', name: 'Notes', icon: 'book', tone: 'casual', cleanup: 'medium',
-    instructions: 'Write separate points as a bulleted list.',
-    apps: /\b(obsidian|notion|notes|onenote|logseq|joplin|evernote|bear|craft)\b/i,
+    instructions: [
+      'Write separate points as a bulleted list, with each point on its own line starting with a hyphen.',
+      'Keep a single thought as plain text, without a bullet.',
+      'Do not add headings that were not spoken.',
+    ].join('\n'),
     sites: ['www.notion.so', 'keep.google.com'],
   },
 ];
 
 const APP_LIMIT = 6;
 
+/** Installed apps a group from this template is usually for. */
 export function templateApps(template: ContextTemplate, installed: InstalledApp[]): InstalledApp[] {
-  return installed.filter((app) => template.apps.test(app.name)).slice(0, APP_LIMIT);
+  return installed.filter((app) => (knownApp(app.exe) ?? knownApp(app.name))?.kind === template.id).slice(0, APP_LIMIT);
 }
 
 /** A free name, since two groups cannot share one. */

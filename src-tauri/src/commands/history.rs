@@ -109,6 +109,21 @@ pub async fn get_history_apps(app: AppHandle) -> Result<Vec<String>, String> {
     run_db(&app, "get_history_apps", db::query_distinct_apps).await
 }
 
+#[derive(serde::Serialize)]
+pub struct GroupSuggestionUsage {
+    #[serde(flatten)]
+    usage: db::GroupSuggestionUsage,
+    /// Home waits with an offer until nobody is speaking.
+    dictating: bool,
+}
+
+/// Only read on this device, to offer context groups on Home.
+#[tauri::command]
+pub async fn get_group_suggestion_usage(app: AppHandle) -> Result<GroupSuggestionUsage, String> {
+    let usage = run_db(&app, "get_group_suggestion_usage", db::query_group_suggestion_usage).await?;
+    Ok(GroupSuggestionUsage { usage, dictating: crate::app_dictation::is_busy(&app) })
+}
+
 #[tauri::command]
 pub async fn get_stats(app: AppHandle) -> Result<db::Stats, String> {
     run_db(&app, "get_stats", db::query_stats).await

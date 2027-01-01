@@ -1,0 +1,160 @@
+import { normalizeExe } from './appMappings';
+import { isBrowser, joinNames } from './contextTargets';
+import { CONTEXT_TEMPLATES, type ContextTemplate } from './contextTemplates';
+import { knownApp, knownSite, type PlaceKind } from './knownPlaces';
+import { contextsStore, deleteContext, loadContexts } from './contextsStore.svelte';
+import type { ToneId } from './settings';
+import { invoke } from './tauri';
+
+/** One app or website that dictations went to. A page in a browser has both. */
+export type DictatedPlace = { app_name: string | null; website_domain: string | null; dictations: number };
+export type GroupSuggestionUsage = { had_groups: boolean; dictating: boolean; places: DictatedPlace[] };
+
+export type SuggestedPlace =
+  | { kind: 'app'; key: string; label: string; exe: string }
+  | { kind: 'website'; key: string; label: string; domain: string };
+export type SuggestedGroup = { template: ContextTemplate; places: SuggestedPlace[] };
+
+/** Enough dictations to know someone a little, and enough of one kind to call it a habit. */
+const MIN_DICTATIONS = 5;
+const MIN_OF_A_KIND = 3;
+/** Three out of two hundred is no habit. */
+const MIN_SHARE = 0.05;
+/** An offer nobody answers ends by itself. */
+export const OFFER_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The same words as the app writes them now, in the tone it uses now, and as the group would. */
+const EXAMPLES: Record<PlaceKind, { now: Record<ToneId, string>; then: string }> = {
+  email: {
+    now: {
+      very_casual: "hi sam, i can't make tuesday, could we do wednesday? thanks, alex",
+      casual: "Hi Sam, I can't make Tuesday. Could we do Wednesday? Thanks, Alex",
+      formal: 'Hi Sam, I cannot make Tuesday. Could we do Wednesday? Thanks, Alex',
+    },
+    then: 'Hi Sam,\nI cannot make Tuesday. Could we do Wednesday?\nThanks,\nAlex',
+  },
+  code: {
+    now: {
+      very_casual: 'rename get user to fetch user in use auth dot ts',
+      casual: 'Rename get user to fetch user in use auth dot ts.',
+      formal: 'Rename get user to fetch user in use auth dot ts.',
+    },
+    then: 'Rename getUser to fetchUser in useAuth.ts.',
+  },
+  chat: {
+    now: {
+      very_casual: "i'm running like ten minutes late, start without me, i'll catch up",
+      casual: "I'm running like ten minutes late. Start without me, I'll catch up.",
+      formal: 'I am running about ten minutes late. Start without me, and I will catch up.',
+    },
+    then: "i'm running like ten minutes late, start without me, i'll catch up",
+  },
+  notes: {
+    now: {
+      very_casual: 'book the venue, email the caterer, and check the projector',
+      casual: 'Book the venue, email the caterer, and check the projector.',
+      formal: 'Book the venue, email the caterer, and check the projector.',
+    },
+    then: '- Book the venue\n- Email the caterer\n- Check the projector',
+  },
+};
+
+export function groupExample(template: ContextTemplate, tone: string): { now: string; then: string } {
+  const example = EXAMPLES[template.id];
+  return { now: example.now[tone as ToneId] ?? example.now.casual, then: example.then };
+}
+
+function placeOf(place: DictatedPlace): { kind: PlaceKind; target: SuggestedPlace } | null {
+  if (place.website_domain) {
+    const domain = place.website_domain.toLowerCase();
+    const site = knownSite(domain);
+    // Never the browser itself: a group for it would take every other page along.
+    return site && { kind: site.kind, target: { kind: 'website', key: `site:${domain}`, label: site.label, domain } };
+  }
+  if (!place.app_name || isBrowser(place.app_name)) return null;
+  const exe = normalizeExe(place.app_name);
+  const app = knownApp(exe);
+  return app && { kind: app.kind, target: { kind: 'app', key: `app:${exe}`, label: app.label, exe } };
+}
+
+/** Groups that fit where someone really dictates, most used first. Empty when it is too early to say. */
+export function suggestGroups(places: DictatedPlace[], tone: string): SuggestedGroup[] {
+  const total = places.reduce((sum, place) => sum + place.dictations, 0);
+  if (total < MIN_DICTATIONS) return [];
+  const found = new Map<PlaceKind, { count: number; places: Map<string, SuggestedPlace> }>();
+  // The most used place of a group is the one it shows.
+  for (const place of [...places].sort((a, b) => b.dictations - a.dictations)) {
+    const match = placeOf(place);
+    if (!match) continue;
+    const entry = found.get(match.kind) ?? { count: 0, places: new Map() };
+    entry.count += place.dictations;
+    if (!entry.places.has(match.target.key)) entry.places.set(match.target.key, match.target);
+    found.set(match.kind, entry);
+  }
+  return [...found]
+    .filter(([, entry]) => entry.count >= Math.max(MIN_OF_A_KIND, total * MIN_SHARE))
+    .sort(([, a], [, b]) => b.count - a.count)
+    .map(([kind, entry]) => ({ template: CONTEXT_TEMPLATES.find(({ id }) => id === kind)!, places: [...entry.places.values()] }))
+    // Someone who writes very casually everywhere would see no difference.
+    .filter(({ template }) => template.id !== 'chat' || tone !== 'very_casual');
+}
+
+export function offerExpired(shownAt: string | null | undefined, now = Date.now()): boolean {
+  const since = shownAt ? Date.parse(shownAt) : NaN;
+  return Number.isFinite(since) && now - since >= OFFER_MS;
+}
+
+export function offerTitle(groups: SuggestedGroup[]): string {
+  const one = groups.length === 1 && groups[0].template.id !== 'notes';
+  return `Give ${joinNames(groups.map(({ template }) => template.id), groups.length)} ${one ? 'its' : 'their'} own style?`;
+}
+
+/** `of` is how many were offered. */
+export function addLabel(groups: SuggestedGroup[], of = groups.length): string {
+  if (groups.length === 1) return `Add ${groups[0].template.name}`;
+  if (groups.length < of) return groups.length === 0 ? 'Add' : `Add ${groups.length} groups`;
+  return groups.length === 2 ? 'Add both' : `Add all ${groups.length}`;
+}
+
+/** What the places are called, each once: Outlook has several websites. */
+export const placeNames = (places: SuggestedPlace[]): string[] => [...new Set(places.map(({ label }) => label))];
+
+export const groupNames = (groups: SuggestedGroup[]): string => joinNames(groups.map(({ template }) => template.name), groups.length);
+
+export function startsIn(groups: SuggestedGroup[]): string {
+  const labels = placeNames(groups.flatMap(({ places }) => places));
+  // "Gmail or Slack", "Gmail, Slack, or 2 more places".
+  const where = joinNames(labels).replace(/ and (?=[^,]*$)/, ' or ').replace(/\d+ more$/, '$& places');
+  return `${groups.length === 1 ? 'It starts' : 'They start'} with your next dictation in ${where}.`;
+}
+
+export const hasOwnGroups = (): boolean => contextsStore.contexts.some((context) => !context.is_everywhere);
+
+/** Makes all of them or none. Null when a group of their own appeared meanwhile, such as through sync. */
+export async function createSuggestedGroups(groups: SuggestedGroup[]): Promise<number[] | null> {
+  const ids = await invoke<number[] | null>('add_suggested_groups', {
+    groups: groups.map(({ template, places }) => ({
+      name: template.name,
+      icon: template.icon,
+      tone: template.tone,
+      cleanup_intensity: template.cleanup,
+      custom_instructions: template.instructions,
+      apps: places.flatMap((place) => (place.kind === 'app' ? [{ executable: place.exe, name: place.label }] : [])),
+      websites: places.flatMap((place) => (place.kind === 'website' ? [place.domain] : [])),
+    })),
+  });
+  await loadContexts(true);
+  if (ids) window.dispatchEvent(new Event('verenu:context-saved'));
+  return ids;
+}
+
+/** Takes each id out of `ids` once its group is gone, so a second try only does what is left. */
+export async function removeSuggestedGroups(ids: number[]): Promise<void> {
+  // They may have deleted one by hand in the meantime.
+  const there = new Set((await invoke<{ id: number }[]>('get_contexts')).map(({ id }) => id));
+  while (ids.length > 0) {
+    const id = ids[ids.length - 1];
+    if (there.has(id)) await deleteContext(id);
+    ids.pop();
+  }
+}

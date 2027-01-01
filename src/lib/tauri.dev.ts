@@ -114,7 +114,7 @@ const DEV_LOCAL_LLM_STATE_KEY = 'verenu:dev-local-llm-state';
 const DEV_LOCAL_LLM_RUNTIME_KEY = 'verenu:dev-local-llm-runtime';
 /** Optional synthetic history for the browser preview. Set this localStorage key to an array of rows, newest first. */
 const DEV_HISTORY_KEY = 'verenu:dev-history';
-type DevHistoryEntry = { id: number; clean_text: string; words: number; created_at: string; app_name?: string | null };
+type DevHistoryEntry = { id: number; clean_text: string; words: number; created_at: string; app_name?: string | null; website_domain?: string | null };
 
 function devHistoryPage(args?: CommandArgs): DevHistoryEntry[] {
   const search = String(args?.search ?? '').toLowerCase();
@@ -924,6 +924,17 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       writeDevList(DEV_CONTEXTS_KEY, [...rows, context]);
       return context as T;
     }
+    case 'add_suggested_groups': {
+      if (readDevContexts().some((context) => !context.is_everywhere)) return null as T;
+      const ids: number[] = [];
+      for (const group of args?.groups as { name: string; icon: string; tone: string; cleanup_intensity: string; custom_instructions: string; apps: { executable: string; name: string }[]; websites: string[] }[]) {
+        const { id } = await devInvoke<DevContext>('create_context', { name: group.name, icon: group.icon, tone: group.tone, cleanupIntensity: group.cleanup_intensity, customInstructions: group.custom_instructions });
+        for (const app of group.apps) await devInvoke('assign_context_target', { contextId: id, executable: app.executable, appName: app.name });
+        for (const domain of group.websites) await devInvoke('assign_context_website', { contextId: id, domain });
+        ids.push(id);
+      }
+      return ids as T;
+    }
     case 'update_context': {
       const id = Number(args?.contextId ?? args?.context_id);
       const name = assertDevText(args?.name, 'Context name').trim();
@@ -1329,6 +1340,15 @@ export async function devInvoke<T>(command: string, args?: CommandArgs): Promise
       return devHistoryPage(args) as T;
     case 'get_history_apps':
       return [...new Set(readDevList<DevHistoryEntry>(DEV_HISTORY_KEY).flatMap((row) => row.app_name ? [row.app_name] : []))] as T;
+    case 'get_group_suggestion_usage': {
+      const had_groups = readDevContexts().some((context) => !context.is_everywhere);
+      const places = new Map<string, { app_name: string | null; website_domain: string | null; dictations: number }>();
+      for (const { app_name = null, website_domain = null } of had_groups ? [] : readDevList<DevHistoryEntry>(DEV_HISTORY_KEY)) {
+        const key = JSON.stringify([app_name, website_domain]);
+        places.set(key, { app_name, website_domain, dictations: (places.get(key)?.dictations ?? 0) + 1 });
+      }
+      return { had_groups, dictating: false, places: [...places.values()] } as T;
+    }
     case 'get_echo_cancellation_problem':
       return null as T;
     case 'get_microphones':

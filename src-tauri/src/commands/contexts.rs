@@ -34,6 +34,11 @@ pub async fn create_context(
 }
 
 #[tauri::command]
+pub async fn add_suggested_groups(app: AppHandle, groups: Vec<db::SuggestedGroup>) -> Result<Option<Vec<i64>>, String> {
+    run_db(&app, "add_suggested_groups", move |db| db::insert_suggested_groups(db, &groups)).await
+}
+
+#[tauri::command]
 pub async fn duplicate_context(app: AppHandle, context_id: i64) -> Result<db::Context, String> {
     run_db(&app, "duplicate_context", move |db| db::duplicate_context(db, context_id))
         .await
